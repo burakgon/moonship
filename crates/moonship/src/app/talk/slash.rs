@@ -104,6 +104,8 @@ pub fn typed<'t>(text: &'t str, facts: &Facts<'_>) -> Option<(&'static Slash, &'
 pub struct Told {
     pub name: String,
     pub about: String,
+    /// The same in a few words, where it has some of its own for a list.
+    pub short: String,
     pub hint: String,
     /// Where it is from: "agent", "project", "you" or "plugin" with its name;
     /// nothing from a program before 0.51.
@@ -115,7 +117,7 @@ pub struct Told {
 impl Told {
     pub fn of(c: &J) -> Option<Told> {
         let words = |key: &str| c.str(key).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
-        Some(Told { name: c.str("name")?.to_owned(), about: words("about"), hint: words("hint"), from: words("from"), file: c.str("path").filter(|path| path.starts_with('/')).map(str::to_owned) })
+        Some(Told { name: c.str("name")?.to_owned(), about: words("about"), short: words("short"), hint: words("hint"), from: words("from"), file: c.str("path").filter(|path| path.starts_with('/')).map(str::to_owned) })
     }
 
     /// Whether it was given to the agent by a file: such a one it is told of
@@ -137,7 +139,8 @@ impl Told {
     fn row(&self, facts: &Facts<'_>) -> Row {
         // One that takes nothing after it goes as it is chosen.
         let (puts, does) = if self.hint.is_empty() { (self.name.clone(), Does::Send) } else { (format!("{} ", self.name), Does::Write) };
-        Row { name: self.name.clone(), hint: self.hint.clone(), aside: self.about.clone(), from: self.whose(facts), file: self.file.clone(), puts, does, ..Row::default() }
+        let (aside, whole) = if self.short.is_empty() || self.short == self.about { (self.about.clone(), String::new()) } else { (self.short.clone(), self.about.clone()) };
+        Row { name: self.name.clone(), hint: self.hint.clone(), aside, whole, from: self.whose(facts), file: self.file.clone(), puts, does, ..Row::default() }
     }
 }
 
@@ -159,7 +162,7 @@ fn nearest(rows: Vec<Row>, typed: &str, about: bool) -> Vec<Row> {
         .into_iter()
         .filter_map(|row| {
             let of_name = nearest::score(row.name.trim_start_matches('/'), typed, &name);
-            let of_about = if about && long { nearest::score(&row.aside, typed, &ABOUT) } else { None };
+            let of_about = if about && long { [row.aside.as_str(), row.whole.as_str()].into_iter().filter_map(|words| nearest::score(words, typed, &ABOUT)).min() } else { None };
             Some((of_name.into_iter().chain(of_about).min()?, row))
         })
         .collect();
@@ -248,6 +251,12 @@ mod tests {
         assert_eq!(whose, ["Moonship", "Claude Code", "Yours", "orbit", "Project"]);
         // Only a whole path is a file that can be opened.
         assert_eq!((rows("tidy")[0].file.as_deref(), rows("preview")[0].file.as_deref()), (Some("/home/ada/.claude/commands/tidy.md"), None));
+        // What it says of itself in few words is beside it, all of it is
+        // said of the lit one, and both are looked in.
+        let short = [told(r#"{"name":"/review","about":"Review the current diff, or a pull request by its number","short":"Review a change","from":"agent"}"#)];
+        let row = &offered(&short, &facts, "number")[0];
+        assert_eq!((row.aside.as_str(), row.says()), ("Review a change", "Review the current diff, or a pull request by its number"));
+        assert_eq!(rows("preview")[0].says(), "Show it");
         // A program that does not tell whose they are has none said.
         let older = [told(r#"{"name":"/review","about":"Review"}"#)];
         assert!(offered(&older, &facts, "").iter().all(|row| row.from.is_empty()));

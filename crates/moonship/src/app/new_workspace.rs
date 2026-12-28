@@ -613,7 +613,7 @@ fn offered(bar: &Bar) -> Option<Vec<Profile>> {
 /// its id, the key of a branch of it, or "" for what is there now, and the
 /// way to it from there, "" for that folder itself.
 type Naming = Vec<(String, String, String)>;
-type Files = Result<Vec<String>, String>;
+type Files = Result<std::sync::Arc<Vec<String>>, String>;
 
 /// What a computer answers, in its words, and what was asked of it with
 /// what that is about.
@@ -1726,9 +1726,12 @@ impl NewWorkspace {
                 let known: Vec<String> = known.map(str::to_owned).collect();
                 self.knows.extend(known);
             }
-            None if self.naming.as_ref().is_none_or(|(of, _)| *of != key) && names_in(self.composer.text()).next().is_some() => self.ask_named(key),
+            None if self.naming.as_ref().is_none_or(|(of, _)| *of != key) && names_in(self.composer.text()).next().is_some() => self.ask_named(key.clone()),
             _ => {}
         }
+        // The words show which of them are there.
+        let there = self.named.as_ref().filter(|(of, _)| *of == key).and_then(|(_, files)| files.as_ref().ok());
+        self.composer.knows(there.cloned().map(talk::pills::Paths::Of), "", None);
     }
 
     /// Those of them that are no files where it goes now: a project that is
@@ -1759,7 +1762,7 @@ impl NewWorkspace {
                     Err(_) => {}
                 }
             }
-            Ok(mentions::with_folders(files))
+            Ok(std::sync::Arc::new(mentions::with_folders(files)))
         };
         let asking = std::thread::Builder::new().name("files".into()).spawn(move || {
             if tx.send(read()).is_ok()
@@ -2138,6 +2141,9 @@ impl NewWorkspace {
             Event::Text(words) | Event::Paste(words) => {
                 self.focus = Part::Words;
                 self.write(words);
+                if matches!(event, Event::Paste(_)) {
+                    self.composer.editor.settle();
+                }
             }
             Event::Marked { text, selected } => match self.field_in_focus() {
                 Some(field) => {
@@ -2196,7 +2202,10 @@ impl NewWorkspace {
                 let by = if scroll.precise { scroll.dy } else { scroll.dy * 16. };
                 self.scrolled = (self.scrolled - by).clamp(0., f64::from(form.most) / scale);
             }
-            Event::Left => (self.hover, self.held) = (None, None),
+            Event::Left => {
+                (self.hover, self.held) = (None, None);
+                self.composer.editor.point_at(None);
+            }
             Event::Mouse(mouse) if let Some((_, rows)) = &form.menu && let Some(n) = rows.iter().position(|r| r.contains(mouse.x, mouse.y)) => {
                 window::set_pointer(Pointer::Link);
                 if mouse.kind == MouseKind::Down && mouse.button == 0 {
@@ -2277,6 +2286,8 @@ impl NewWorkspace {
                 let part = self.at(&form, mouse.x, mouse.y);
                 match mouse.kind {
                     MouseKind::Moved => {
+                        let thing = self.thing_at(&form, mouse.x, mouse.y, scale);
+                        self.composer.editor.point_at(thing.as_ref());
                         window::set_pointer(match part {
                             Some(Part::Words) => Pointer::Text,
                             Some(_) => Pointer::Link,
@@ -2888,6 +2899,12 @@ impl NewWorkspace {
         }
     }
 
+    /// What has a name of its own in the words at a pixel, as a file.
+    fn thing_at(&self, form: &page::Form, x: f64, y: f64, scale: f64) -> Option<super::multiline::pieces::Piece> {
+        let (scale, _size) = talk::grown(scale);
+        self.composer.editor.thing_at(x, y, form.card.words, scale)
+    }
+
     /// More of what is at a pixel than it says itself.
     pub fn tip(&self, x: f64, y: f64, world: &World<'_>, room: Room) -> Option<String> {
         if self.branches.is_some() || self.over() {
@@ -2897,6 +2914,7 @@ impl NewWorkspace {
         let form = self.form(world, room);
         let project = || self.source.as_ref().map(|source| visible(&source.project)).unwrap_or_default();
         match self.at(&form, x, y)? {
+            Part::Words => self.thing_at(&form, x, y, room.scale).map(|thing| visible(&thing.whole)),
             Part::Project => self.whole_way(world),
             Part::Computer if matches!(form.lead.named, lead::Name::Computer(_)) => self.whole_way(world),
             Part::Way => self.aim.makes_at(world).map(|way| visible(&way)),
@@ -3322,7 +3340,7 @@ mod tests {
         let mut card = opened();
         card.composer.set("Ask @ada about @README.md, @src/render.rs and @docs/.");
         let there = |card: &mut NewWorkspace, files: &[&str]| {
-            card.named = Some((card.naming_key().unwrap(), Ok(mentions::with_folders(files.iter().map(|file| (*file).to_owned()).collect()))));
+            card.named = Some((card.naming_key().unwrap(), Ok(std::sync::Arc::new(mentions::with_folders(files.iter().map(|file| (*file).to_owned()).collect())))));
             card.look_for_names();
         };
         there(&mut card, &["README.md", "docs/guide.md", "src/render.rs"]);

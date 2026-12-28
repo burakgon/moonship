@@ -56,6 +56,7 @@ pub(crate) mod panel;
 mod parts;
 mod paths;
 mod pace;
+pub(crate) mod pills;
 mod place;
 mod plan_lines;
 mod plan_notes;
@@ -543,7 +544,10 @@ impl Talks {
                 redraw |= visible;
             }
             talk.say_draft(false);
-            if talk.composer.menu.is_some() || talk.files_coming.is_some() {
+            if visible {
+                talk.asks_commands();
+            }
+            if talk.composer.menu.is_some() || talk.files_coming.is_some() || visible && talk.names_files() {
                 let before = talk.files_coming.is_some();
                 let there = talk.route.same(route).then_some((bar, talk.terminal));
                 talk.read_files(view, |folder| there.map(|(bar, id)| bar.folders_beside(id, folder)).unwrap_or_default());
@@ -703,7 +707,7 @@ impl Talks {
     /// Nothing is lit in any chat but `over`.
     fn left_by_pointer(&mut self, view: View, over: Option<u32>) {
         for t in self.talks.get_mut().iter_mut().filter(|t| over != Some(t.terminal)) {
-            if t.hover.take().is_some() | t.dock_hover.take().is_some() | t.over.take().is_some() | t.plans.over.take().is_some() {
+            if t.hover.take().is_some() | t.dock_hover.take().is_some() | t.over.take().is_some() | t.plans.over.take().is_some() | t.composer.editor.point_at(None) {
                 view.tool_tip(None);
                 view.request_frame();
             }
@@ -745,8 +749,9 @@ impl Talks {
         let talks = self.talks.get_mut();
         let talk = talks.iter_mut().find(|t| t.terminal == shown.id && t.route.same(route))?;
         // Those of the Files panel, until they are read for an "@".
-        if talk.files.is_none() {
+        if talk.files.is_none() && files.is_some() {
             talk.files = files;
+            talk.knows_names();
         }
         let frame = Self::frame(talk, &shown, scale);
         if talk.pictured_input(view, &frame, event) {
@@ -798,6 +803,10 @@ impl Talks {
                         view.request_frame();
                     }
                     let dock = talk.dock_at(m.x, m.y);
+                    let thing = talk.thing_at(m.x, m.y, scale);
+                    if talk.composer.editor.point_at(thing.as_ref()) {
+                        view.request_frame();
+                    }
                     let hit = if dock.is_some() || card.is_some() { None } else { talk.hit(&frame, m.x, m.y) };
                     let read = match &hit {
                         Some(Hit::Read(spot)) => Some(spot.clone()),
@@ -810,6 +819,7 @@ impl Talks {
                     }
                     desktop::window::set_pointer(match (&dock, &hit) {
                         _ if card.is_some() => Pointer::Link,
+                        (Some(composer::Press::Field), _) if thing.as_ref().is_some_and(|thing| talk.opens_thing(thing)) => Pointer::Link,
                         (Some(composer::Press::Field), _) => Pointer::Text,
                         (Some(composer::Press::Said), _) if talk.composer.said_in().is_none() => Pointer::Arrow,
                         (Some(_), _) => Pointer::Link,
@@ -822,7 +832,7 @@ impl Talks {
                     let lit = hit.filter(|h| !matches!(h, Hit::Text(_)));
                     let dock = dock.filter(|d| *d != composer::Press::Field);
                     let over = if dock.is_some() || in_dock { None } else { talk.over_at(&frame, m.x, m.y) };
-                    let panel_tip = if talk.panel_at(m.x, m.y) { talk.panel.as_ref().and_then(|open| open.panel.tip(m.x, m.y)) } else { talk.card_tip(m.x, m.y) };
+                    let panel_tip = if talk.panel_at(m.x, m.y) { talk.panel.as_ref().and_then(|open| open.panel.tip(m.x, m.y)) } else { talk.card_tip(m.x, m.y).or_else(|| thing.map(|thing| thing.whole).filter(|whole| !whole.is_empty())) };
                     if talk.hover != lit || talk.dock_hover != dock || talk.panel_tip != panel_tip {
                         // The picture of a button says little: it has words.
                         view.tool_tip(match (&dock, &lit) {

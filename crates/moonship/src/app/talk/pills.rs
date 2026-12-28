@@ -1,0 +1,537 @@
+//! What stands in a field's words with a name of its own, and is drawn as
+//! one (`multiline::pieces`): a file or a folder after an "@", a command or a
+//! skill after a "/", and a conversation as a message names it. The words are
+//! what the agent reads, and stay as they were written.
+
+use super::composer::Press;
+use super::slash::{self, Facts, Told};
+use super::view::{Talk, Want};
+use crate::agents::Agent;
+use crate::app::{
+    icons::Icon,
+    multiline::{
+        Editor, code,
+        pieces::{Names, Piece, Sort},
+    },
+    sidebar::Rect,
+};
+use crate::chat::js::J;
+use crate::review::files::Catalog;
+use std::{cell::RefCell, collections::HashMap, ops::Range, sync::Arc};
+
+/// A text longer than this is not looked through for them, and no more than
+/// so many names are looked for among the files.
+const LONG: usize = 200 << 10;
+const MOST: usize = 500;
+/// So many files of one text are told apart where they have one name.
+const TOLD_APART: usize = 64;
+/// What may stand before the sign of a name, but for a blank, and behind a
+/// name without being of it.
+const OPENS: [char; 8] = ['(', '[', '{', '"', '\'', '“', '‘', '«'];
+const ENDS: [char; 15] = [',', '.', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '”', '’', '»', '…'];
+
+/// The files and folders that can be named in a field: those of the chat's
+/// folder, or of where new work starts.
+#[derive(Debug, Clone)]
+pub enum Paths {
+    Read(Arc<Catalog>),
+    Of(Arc<Vec<String>>),
+}
+
+impl Paths {
+    fn all(&self) -> &[String] {
+        match self {
+            Paths::Read(catalog) => &catalog.paths,
+            Paths::Of(paths) => paths,
+        }
+    }
+
+    fn same(&self, other: &Paths) -> bool {
+        match (self, other) {
+            (Paths::Read(one), Paths::Read(other)) => Arc::ptr_eq(one, other),
+            (Paths::Of(one), Paths::Of(other)) => Arc::ptr_eq(one, other),
+            _ => false,
+        }
+    }
+}
+
+/// A command there is: what it does, the file that says so, and whether it is
+/// one the agent can be told of within a message too.
+#[derive(Debug, Clone, PartialEq)]
+struct Command {
+    name: String,
+    about: String,
+    file: Option<String>,
+    within: bool,
+}
+
+/// What a press on one opens.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Opens {
+    /// A file by its way from the chat's folder, at a line or 0.
+    File(String, usize),
+    Folder(String),
+    /// The file that says what a command does.
+    Said(String),
+    Talk(Talked),
+}
+
+/// What is known, where a field stands, of what its words may name.
+#[derive(Debug, Default)]
+pub struct Known {
+    paths: Option<Paths>,
+    /// The whole path of the folder they are in.
+    folder: String,
+    commands: Vec<Command>,
+    /// The names looked for among the files, and what each is.
+    looked: RefCell<HashMap<String, Option<Sort>>>,
+}
+
+impl Known {
+    /// What there is now; none where it is what `before` has already.
+    pub fn anew(before: &Known, paths: Option<Paths>, folder: &str, told: &[Told], facts: Option<&Facts<'_>>) -> Option<Known> {
+        let commands = facts.map_or_else(Vec::new, |facts| {
+            let within: Vec<String> = slash::within(told, facts, "").into_iter().filter(|row| !row.puts.is_empty()).map(|row| row.name).collect();
+            slash::offered(told, facts, "").into_iter().map(|row| Command { within: within.contains(&row.name), about: row.says().to_owned(), name: row.name, file: row.file }).collect()
+        });
+        let same = match (&before.paths, &paths) {
+            (Some(before), Some(paths)) => before.same(paths),
+            (None, None) => true,
+            _ => false,
+        };
+        (!same || before.folder != folder || before.commands != commands).then(|| Known { paths, folder: folder.to_owned(), commands, looked: RefCell::default() })
+    }
+
+    /// The file or folder of this name, by its way from the folder.
+    fn named(&self, name: &str) -> Option<(String, Sort)> {
+        let within = if self.folder.is_empty() { None } else { name.strip_prefix(self.folder.as_str()).and_then(|way| way.strip_prefix('/')) };
+        let way = within.or_else(|| name.strip_prefix("./")).unwrap_or(name);
+        let all = self.paths.as_ref()?.all();
+        let mut looked = self.looked.borrow_mut();
+        let sort = match looked.get(way) {
+            Some(sort) => *sort,
+            None if way.is_empty() || looked.len() >= MOST => return None,
+            None => {
+                // A folder is there with its "/", and may be named without.
+                let bare = way.trim_end_matches('/');
+                let is = |path: &&String| path.strip_prefix(bare).is_some_and(|rest| rest == "/" || rest.is_empty() && bare == way);
+                let sort = all.iter().find(is).map(|path| if path.ends_with('/') { Sort::Folder } else { Sort::File });
+                looked.insert(way.to_owned(), sort);
+                sort
+            }
+        }?;
+        Some((way.to_owned(), sort))
+    }
+
+    /// The file a word that begins with an "@" names, with the lines of it,
+    /// and how much of the word that is.
+    fn file<'w>(&self, word: &'w str) -> Option<(usize, File<'w>)> {
+        let rest = word.strip_prefix('@')?;
+        let of = |name: &'w str| {
+            if let Some((way, sort)) = self.named(name) {
+                return Some(File { way, sort, lines: "" });
+            }
+            let (bare, lines) = with_lines(name);
+            let (way, sort) = self.named(bare).filter(|(_, sort)| !lines.is_empty() && *sort == Sort::File)?;
+            Some(File { way, sort, lines })
+        };
+        // Its path has a blank in it.
+        if let Some(quoted) = rest.strip_prefix('"') {
+            let name = &quoted[..quoted.find('"')?];
+            return Some((name.len() + 3, of(name)?));
+        }
+        let mut name = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
+        loop {
+            if let Some(file) = of(name) {
+                return Some((name.len() + 1, file));
+            }
+            name = name.strip_suffix(ENDS)?;
+        }
+    }
+
+    /// The command a word that begins with a "/" names.
+    fn command(&self, word: &str, first: bool) -> Option<&Command> {
+        let name = word[1..].find(|c: char| !(c.is_alphanumeric() || "-_:.".contains(c))).map_or(word, |end| &word[..=end]);
+        let of = |name: &str| self.commands.iter().find(|command| command.name == name && (first || command.within));
+        // What goes on behind it, as a path does, is no name of one.
+        if word[name.len()..].starts_with('/') {
+            return None;
+        }
+        of(name).or_else(|| of(name.trim_end_matches(['.', ':'])))
+    }
+
+    /// The thing that begins at `at` in the line that ends at `end`.
+    fn begins(&self, text: &str, at: usize, end: usize) -> Option<Piece> {
+        let words = &text[at..end];
+        let piece = |long: usize, sort: Sort, name: String, whole: String| Piece { at: at..at + long, sort, name, whole };
+        match words.as_bytes()[0] {
+            b'@' => {
+                let (long, file) = self.file(words)?;
+                Some(piece(long, file.sort, format!("{}{}", last(&file.way, 1), file.lines), file.whole()))
+            }
+            b'/' => {
+                let command = self.command(words, text[..at].trim().is_empty())?;
+                Some(piece(command.name.len(), Sort::Skill, command.name.clone(), command.about.clone()))
+            }
+            _ => {
+                let (talked, long) = Talked::read(words)?;
+                Some(piece(long, Sort::Talk(Icon::agent(&talked.agent)), talked.name.clone(), talked.says()))
+            }
+        }
+    }
+
+    /// What a press on the thing these words are opens.
+    pub fn opens(&self, words: &str) -> Option<Opens> {
+        match words.as_bytes().first()? {
+            b'@' => {
+                let (_, file) = self.file(words)?;
+                let line = file.line();
+                Some(if file.sort == Sort::Folder { Opens::Folder(file.way) } else { Opens::File(file.way, line) })
+            }
+            b'/' => Some(Opens::Said(self.command(words, true)?.file.clone()?)),
+            _ => Talked::read(words).map(|(talked, _)| Opens::Talk(talked)),
+        }
+    }
+}
+
+/// A file as a word names it: its way from the folder, and its lines as they
+/// were written, `:12-30` or `#L12-30`.
+struct File<'w> {
+    way: String,
+    sort: Sort,
+    lines: &'w str,
+}
+
+impl File<'_> {
+    /// All of it, as it was named.
+    fn whole(&self) -> String {
+        format!("{}{}", self.way, self.lines)
+    }
+
+    fn line(&self) -> usize {
+        self.lines.trim_start_matches([':', '#', 'L']).split(|c: char| !c.is_ascii_digit()).next().and_then(|line| line.parse().ok()).unwrap_or(0)
+    }
+}
+
+/// The last `parts` of a path; a folder's with its "/".
+fn last(path: &str, parts: usize) -> &str {
+    let bare = path.trim_end_matches('/');
+    let from = bare.rmatch_indices('/').nth(parts.max(1) - 1).map_or(0, |(at, _)| at + 1);
+    &path[from..]
+}
+
+/// A name without the lines behind it, and those: `:12`, `:12-30`, `:12:5`,
+/// `#L12`, `#L12-30`, `#L12-L30`.
+fn with_lines(name: &str) -> (&str, &str) {
+    let of_a_line = |c: char| c.is_ascii_digit() || matches!(c, ':' | '-' | 'L' | '#');
+    let from = name.trim_end_matches(of_a_line).len();
+    let from = name[from..].find([':', '#']).map_or(name.len(), |at| from + at);
+    let lines = &name[from..];
+    let numbers = lines.strip_prefix("#L").or_else(|| lines.strip_prefix(':')).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()) && rest.ends_with(|c: char| c.is_ascii_digit()));
+    if numbers { (&name[..from], lines) } else { (name, "") }
+}
+
+/// What of a text is words: each line outside its blocks of code, without
+/// what stands between ticks.
+fn words_of(text: &str) -> Vec<Range<usize>> {
+    let mut words = Vec::new();
+    let (mut blocks, mut start) = (code::blocks(text).into_iter().peekable(), 0);
+    for line in text.split_inclusive('\n') {
+        let (from, end) = (start, start + line.trim_end_matches('\n').len());
+        start += line.len();
+        while blocks.next_if(|block| block.end() < from).is_some() {}
+        if blocks.peek().is_none_or(|block| block.opens.start > from) {
+            outside_ticks(text, from..end, &mut words);
+        }
+    }
+    words
+}
+
+/// The parts of a line that do not stand between two rows of as many ticks.
+fn outside_ticks(text: &str, line: Range<usize>, words: &mut Vec<Range<usize>>) {
+    let row = |at: usize| text[at..line.end].len() - text[at..line.end].trim_start_matches('`').len();
+    let (mut from, mut at) = (line.start, line.start);
+    while let Some(opens) = text[at..line.end].find('`').map(|tick| at + tick) {
+        let long = row(opens);
+        let mut next = opens + long;
+        let closes = loop {
+            let Some(tick) = text[next..line.end].find('`').map(|tick| next + tick) else { break None };
+            let row = row(tick);
+            next = tick + row;
+            if row == long {
+                break Some(next);
+            }
+        };
+        at = closes.unwrap_or(opens + long);
+        if closes.is_some() {
+            words.push(from..opens);
+            from = at;
+        }
+    }
+    words.push(from..line.end);
+}
+
+/// Files of one name are called with the folder each is in too, as far as it
+/// takes to tell them apart.
+fn tell_apart(found: &mut [Piece]) {
+    let files: Vec<usize> = (0..found.len()).filter(|&n| matches!(found[n].sort, Sort::File | Sort::Folder)).take(TOLD_APART + 1).collect();
+    if files.len() > TOLD_APART {
+        return;
+    }
+    let ways: Vec<(String, String)> = files.iter().map(|&n| { let (way, lines) = with_lines(&found[n].whole); (way.to_owned(), lines.to_owned()) }).collect();
+    for (k, &n) in files.iter().enumerate() {
+        let (way, lines) = &ways[k];
+        let most = way.trim_end_matches('/').matches('/').count() + 1;
+        let alone = |parts: &usize| ways.iter().all(|(other, _)| other == way || last(other, *parts) != last(way, *parts));
+        found[n].name = format!("{}{lines}", last(way, (1..most).find(alone).unwrap_or(most)));
+    }
+}
+
+impl Names for Known {
+    fn pieces(&self, text: &str) -> Vec<Piece> {
+        const SIGNS: [char; 3] = ['@', '/', '“'];
+        if text.len() > LONG || !text.contains(SIGNS) {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        for words in words_of(text) {
+            let mut at = words.start;
+            while let Some(sign) = text[at..words.end].find(SIGNS).map(|sign| at + sign) {
+                let begins = text[words.start..sign].chars().next_back().map_or(words.start == 0 || !text[..words.start].ends_with('`'), |before| before.is_whitespace() || OPENS.contains(&before));
+                match if begins { self.begins(text, sign, words.end) } else { None } {
+                    Some(piece) => {
+                        at = piece.at.end;
+                        found.push(piece);
+                    }
+                    None => at = sign + text[sign..].chars().next().map_or(1, char::len_utf8),
+                }
+            }
+        }
+        tell_apart(&mut found);
+        found
+    }
+}
+
+/// A conversation as a message names it, alike in every client: its name in
+/// curly quotes, and the command that reads it, which the agent runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Talked {
+    pub name: String,
+    /// The computer it is on, where that is another than the message's.
+    pub on: Option<String>,
+    pub agent: String,
+    pub session: String,
+}
+
+impl Talked {
+    /// How a message says it.
+    #[cfg(test)]
+    pub fn words(&self) -> String {
+        let name: Vec<&str> = self.name.split_whitespace().collect();
+        let name = name.join(" ").replace(['“', '”'], "\"");
+        let on = self.on.as_ref().map_or(String::new(), |on| format!("--on {} ", if on.contains(char::is_whitespace) { format!("'{on}'") } else { on.clone() }));
+        format!("“{}” (moonship {on}chat read {}:{})", if name.is_empty() { "A conversation" } else { &name }, self.agent, self.session)
+    }
+
+    /// The one that `words` begin with, and how much of them it is.
+    pub fn read(words: &str) -> Option<(Talked, usize)> {
+        let (name, command) = words.strip_prefix('“')?.split_once("” (moonship ")?;
+        let (command, _) = command.split_once(')')?;
+        if name.is_empty() || name.contains(['“', '”', '\n']) || command.contains('\n') {
+            return None;
+        }
+        let (on, read) = match command.strip_prefix("--on ") {
+            Some(rest) => {
+                let (on, read) = match rest.strip_prefix('\'') {
+                    Some(rest) => rest.split_once("' ")?,
+                    None => rest.split_once(' ')?,
+                };
+                (Some(on.to_owned()), read)
+            }
+            None => (None, command),
+        };
+        let (agent, session) = read.strip_prefix("chat read ")?.split_once(':')?;
+        let plain = |word: &str| !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'));
+        let long = '“'.len_utf8() + name.len() + "” (moonship ".len() + command.len() + 1;
+        (plain(agent) && plain(session)).then(|| (Talked { name: name.to_owned(), on, agent: agent.to_owned(), session: session.to_owned() }, long))
+    }
+
+    /// What is said of it to who points at it.
+    fn says(&self) -> String {
+        let with = Agent::offered(&self.agent).map_or(String::new(), |agent| format!(" with {}", agent.title()));
+        let on = self.on.as_ref().map_or(String::new(), |on| format!(" on {on}"));
+        format!("Open this conversation{with}{on}")
+    }
+}
+
+/// The things in a field's words, for the control channel: where each is, what
+/// it is, how it is called and what stands in the words for it.
+pub fn describe(editor: &Editor, field: Rect, out: &mut String) {
+    use std::fmt::Write as _;
+    for (thing, r) in editor.things_in(field) {
+        let sort = match thing.sort {
+            Sort::File => "file",
+            Sort::Folder => "folder",
+            Sort::Skill => "skill",
+            Sort::Talk(_) => "talk",
+        };
+        let words = editor.field.value.get(thing.at.clone()).unwrap_or_default();
+        let _ = writeln!(out, "field-thing {sort} {} {} {} {} {} | {words}", r.x, r.y, r.width, r.height, thing.name);
+    }
+}
+
+impl Talk {
+    /// Tells the field what its words may name now.
+    pub(super) fn knows_names(&mut self) {
+        let paths = self.files.clone().map(Paths::Read);
+        let facts = Facts { agent: self.conv.hello.str("agent").unwrap_or_default(), state: &self.conv.state };
+        self.composer.knows(paths, self.conv.folder().trim_end_matches('/'), Some(&facts));
+    }
+
+    /// Whether its words name files and nobody has told of those that are
+    /// there: a draft of before does, and words that were put in the field.
+    pub(super) fn names_files(&self) -> bool {
+        self.files.is_none() && self.files_failed < 3 && super::mentions::named_in(self.composer.text()).next().is_some()
+    }
+
+    /// The same of commands: they are asked for once.
+    pub(super) fn asks_commands(&mut self) {
+        let names = |text: &str| text.split_whitespace().any(|word| word.strip_prefix('/').is_some_and(|rest| !rest.is_empty() && !rest.contains('/')));
+        if self.composer.commands.is_none() && !self.composer.asked_commands && self.conv.ready && names(self.composer.text()) {
+            self.composer.asked_commands = true;
+            self.ask(J::obj().with("do", "commands"));
+        }
+    }
+
+    /// What was pasted is whole, wherever the caret is, and is not named on.
+    pub(super) fn pasted_whole(&mut self) {
+        self.composer.editor.settle();
+        self.follow_menu();
+    }
+
+    /// The thing at a point of the field, in pixels.
+    pub(super) fn thing_at(&self, x: f64, y: f64, scale: f64) -> Option<Piece> {
+        let here = self.dock_at(x, y) == Some(Press::Field) && self.own_field().is_none() && self.note_place().is_none();
+        if here { self.composer.editor.thing_at(x, y, self.dock.field, scale) } else { None }
+    }
+
+    /// Whether a press on it opens something.
+    pub(super) fn opens_thing(&self, thing: &Piece) -> bool {
+        match self.composer.opens(thing) {
+            Some(Opens::Folder(_)) => !self.route.remote(),
+            opens => opens.is_some(),
+        }
+    }
+
+    /// Opens what a thing in the field is: a file or a folder as one named in
+    /// the conversation, a command by the file that says what it does.
+    pub(super) fn open_thing(&mut self, thing: &Piece) {
+        match self.composer.opens(thing) {
+            Some(Opens::File(way, line)) => self.press_file(&way, line),
+            Some(Opens::Folder(way)) if !self.route.remote() => {
+                let whole = format!("{}/{way}", self.conv.folder().trim_end_matches('/'));
+                self.wants.push(Want::Show(whole));
+            }
+            Some(Opens::Said(file)) => self.press_file(&file, 1),
+            Some(Opens::Talk(talked)) => {
+                let place = self.composer.editor.things_in(self.dock.field).into_iter().find(|(there, _)| there == thing).map_or(self.dock.field, |(_, place)| place);
+                self.wants.push(Want::Talked(talked, place));
+            }
+            Some(Opens::Folder(_)) | None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn known(paths: &[&str]) -> Known {
+        let state = J::parse(r#"{"can":["clear"],"options":[]}"#).unwrap();
+        let told = [
+            r#"{"name":"/review","about":"Review a pull request","from":"agent"}"#,
+            r#"{"name":"/tidy","about":"Clear what is done with","from":"you","path":"/home/ada/.claude/commands/tidy.md"}"#,
+            r#"{"name":"/orbit:plan","about":"Plan an orbit","from":"plugin orbit"}"#,
+        ];
+        let told: Vec<Told> = told.iter().filter_map(|line| Told::of(&J::parse(line)?)).collect();
+        let paths = super::super::mentions::with_folders(paths.iter().map(|path| (*path).to_owned()).collect());
+        Known::anew(&Known::default(), Some(Paths::Of(Arc::new(paths))), "/w/orbit", &told, Some(&Facts { agent: "claude", state: &state })).unwrap()
+    }
+
+    /// Each thing in `text`: its words, and what it is called.
+    fn named(known: &Known, text: &str) -> Vec<(String, String)> {
+        known.pieces(text).into_iter().map(|piece| (text[piece.at].to_owned(), piece.name)).collect()
+    }
+
+    fn pairs(all: &[(&str, &str)]) -> Vec<(String, String)> {
+        all.iter().map(|(words, name)| ((*words).to_owned(), (*name).to_owned())).collect()
+    }
+
+    /// A file and a folder are told by their paths, with the lines behind
+    /// them, in quotes where they have a blank, and without what ends a
+    /// sentence. What is no file there stays letters, as somebody's name does,
+    /// and nothing is one in code.
+    #[test]
+    fn a_file_that_is_there_is_told_wherever_it_stands_in_the_words() {
+        let known = known(&["README.md", "src/app/feed.rs", "src/app/talk/feed.rs", "my notes.md", "docs/a(1).md"]);
+        let told = named(&known, "See @README.md, (@src/app/) and @\"my notes.md\": ada@README.md, @ada, @src/ap/feed.rs, @docs/a(1).md.");
+        assert_eq!(told, pairs(&[("@README.md", "README.md"), ("@src/app/", "app/"), ("@\"my notes.md\"", "my notes.md"), ("@docs/a(1).md", "a(1).md")]));
+        let told = named(&known, "@src/app/feed.rs:12-30, @./README.md#L4 and @/w/orbit/README.md:7:2 or @src/app");
+        assert_eq!(told, pairs(&[("@src/app/feed.rs:12-30", "feed.rs:12-30"), ("@./README.md#L4", "README.md#L4"), ("@/w/orbit/README.md:7:2", "README.md:7:2"), ("@src/app", "app")]));
+        // Two of one name say in which folder each is.
+        let told = named(&known, "@src/app/feed.rs as @src/app/talk/feed.rs:3 and @src/app/feed.rs");
+        assert_eq!(told, pairs(&[("@src/app/feed.rs", "app/feed.rs"), ("@src/app/talk/feed.rs:3", "talk/feed.rs:3"), ("@src/app/feed.rs", "app/feed.rs")]));
+        let told = named(&known, "`@README.md` ``a ` @README.md`` @README.md ` @README.md\n```\n@README.md\n```\n@README.md");
+        assert_eq!(told, pairs(&[("@README.md", "README.md"), ("@README.md", "README.md"), ("@README.md", "README.md")]));
+        assert_eq!(known.pieces("Look at @src/app/feed.rs:12")[0].whole, "src/app/feed.rs:12");
+        assert_eq!(known.opens("@src/app/feed.rs:12-30"), Some(Opens::File("src/app/feed.rs".into(), 12)));
+        assert_eq!(known.opens("@/w/orbit/README.md#L4"), Some(Opens::File("README.md".into(), 4)));
+        assert_eq!(known.opens("@src/app"), Some(Opens::Folder("src/app".into())));
+        assert!(named(&Known::default(), "@README.md").is_empty());
+    }
+
+    /// Every command is one at the beginning of a message, and within it
+    /// what the agent can be told of there. A path is none.
+    #[test]
+    fn a_command_is_told_at_the_beginning_and_a_skill_everywhere() {
+        let known = known(&[]);
+        assert_eq!(named(&known, "/review the change, then /review and /tidy. Then /orbit:plan!"), pairs(&[("/review", "/review"), ("/tidy", "/tidy"), ("/orbit:plan", "/orbit:plan")]));
+        assert_eq!(named(&known, "/clear"), pairs(&[("/clear", "/clear")]));
+        assert!(named(&known, "/tidy/up and a/tidy or /tidying, /unknown").is_empty());
+        assert_eq!(known.opens("/tidy"), Some(Opens::Said("/home/ada/.claude/commands/tidy.md".into())));
+        assert_eq!(known.opens("/review"), None);
+        assert_eq!(known.pieces("/tidy up")[0].whole, "Clear what is done with");
+    }
+
+    /// A conversation is one thing from its first quote to the bracket that
+    /// ends it, wherever it is, and says the same again when it is written.
+    #[test]
+    fn a_conversation_is_told_as_every_client_writes_it() {
+        let here = "“Mend the parser” (moonship chat read claude:3f2a9c1e-7a10-4b8e-9b0e-0c5a4d1f2e33)";
+        let there = "“Tidy up the feed” (moonship --on workbench chat read codex:0199aa)";
+        let text = format!("“Said so”, as in {here} and {there}.");
+        let known = Known::default();
+        assert_eq!(named(&known, &text), pairs(&[(here, "Mend the parser"), (there, "Tidy up the feed")]));
+        let told = known.pieces(&text);
+        assert_eq!((told[0].sort, told[1].sort), (Sort::Talk(Icon::Claude), Sort::Talk(Icon::Codex)));
+        assert_eq!(told[1].whole, "Open this conversation with Codex on workbench");
+        for words in [here, there] {
+            let (talked, long) = Talked::read(words).unwrap();
+            assert_eq!((talked.words().as_str(), long), (words, words.len()));
+        }
+        let blanks = Talked { name: "Say “no”\n twice".into(), on: Some("my box".into()), agent: "pi".into(), session: "a1".into() };
+        assert_eq!(blanks.words(), "“Say \"no\" twice” (moonship --on 'my box' chat read pi:a1)");
+        assert_eq!(Talked::read(&blanks.words()).unwrap().0.on.as_deref(), Some("my box"));
+        assert!(named(&known, "“Mend” (moonship chat read claude) “Mend” (moonship chat send claude:1 “Mend” (see claude:1)").is_empty());
+    }
+
+    /// It is told anew only where something of it changed.
+    #[test]
+    fn what_is_known_is_told_anew_only_where_it_changed() {
+        let paths = Paths::Of(Arc::new(vec!["a.rs".to_owned()]));
+        let first = Known::anew(&Known::default(), Some(paths.clone()), "/w", &[], None).unwrap();
+        assert!(Known::anew(&first, Some(paths), "/w", &[], None).is_none());
+        assert!(Known::anew(&first, Some(Paths::Of(Arc::new(vec!["a.rs".to_owned()]))), "/w", &[], None).is_some());
+        assert!(Known::anew(&first, None, "/w", &[], None).is_some());
+    }
+}

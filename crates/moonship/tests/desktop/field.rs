@@ -3,7 +3,7 @@
 //! sends knows whether it stands in one of them.
 use super::pull_page::a_reply_begun;
 use super::send_key::set;
-use super::starting::{new_card, orbit, words};
+use super::starting::{git, new_card, orbit, words};
 use super::talking::{COMMAND, OPTION, RUNNING, SHIFT, answer_of, approval, composer, open, play, press, takes_a_yes, waits_for, written};
 use super::*;
 
@@ -318,6 +318,110 @@ fn a_slash_lists_every_command_and_names_a_skill_within_a_message() {
     until(|| access(&mut app).contains(" | plan on"));
     enter(&mut app, 0);
     until(|| said_so(&host, &id, "Then write them with /release-notes "));
+}
+
+/// What stands in the field's words as one thing: what it is, how it is
+/// called, and its words.
+fn things(app: &mut App) -> Vec<String> {
+    let scene = app.scene();
+    let things = scene.lines().filter_map(|line| line.strip_prefix("field-thing ")).map(|line| {
+        let parts: Vec<&str> = line.splitn(6, ' ').collect();
+        format!("{} {}", parts[0], parts[5])
+    });
+    things.collect()
+}
+
+/// A file named in the words is one thing once it is whole: an arrow goes
+/// over it as over a letter, Backspace takes all of it and Undo has it back,
+/// a press opens it, and the agent reads its path. A path that leads nowhere
+/// stays letters. A draft of before shows the same when it opens again.
+#[test]
+fn a_file_in_the_words_is_one_thing_and_the_agent_reads_its_path() {
+    let host = Client::new();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    for name in ["src/feed.rs", "my notes.md", "README.md"] {
+        std::fs::write(folder.join(name), "One\nTwo\n").unwrap();
+    }
+    git(&host, &["init", "-q", "-b", "main"]);
+    let id = play(&host, RESTS);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    let feed = "file feed.rs | @src/feed.rs";
+    app.ask("commit Look at @fee");
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-dock menu-0 ") && line.contains("feed.rs")));
+    assert!(things(&mut app).is_empty(), "{}", app.scene());
+    enter(&mut app, 0);
+    until(|| things(&mut app) == [feed]);
+    // One that is typed is one once a blank stands behind it.
+    app.ask("commit and @README.md");
+    until(|| composer(&mut app) == "Look at @src/feed.rs and @README.md");
+    assert_eq!(things(&mut app), [feed]);
+    app.ask("commit  or @src/fed.rs");
+    let readme = "file README.md | @README.md";
+    until(|| things(&mut app) == [feed, readme]);
+    app.ask("commit  now");
+    until(|| composer(&mut app).ends_with("@src/fed.rs now"));
+    assert_eq!(things(&mut app), [feed, readme]);
+    // Back over " or @src/fed.rs now", and with one step over the file.
+    for _ in 0.." or @src/fed.rs now".len() + 1 {
+        press(&mut app, 0x7b, 0, [""; 3]);
+    }
+    app.ask("commit the ");
+    until(|| composer(&mut app) == "Look at @src/feed.rs and the @README.md or @src/fed.rs now");
+    press(&mut app, 0x75, 0, [""; 3]);
+    until(|| composer(&mut app) == "Look at @src/feed.rs and the  or @src/fed.rs now");
+    assert_eq!(things(&mut app), [feed]);
+    press(&mut app, 0x06, COMMAND, ["z"; 3]);
+    until(|| things(&mut app) == [feed, readme]);
+    // A press opens it, and leaves the words as they are.
+    app.click("field-thing file");
+    until(|| app.scene().lines().any(|line| line.starts_with("file-tab ") && line.contains("feed.rs")));
+    app.click(&format!("tab {id}"));
+    until(|| things(&mut app) == [feed, readme]);
+    // The window that opens next shows them too.
+    drop(app);
+    let mut app = open(&host);
+    app.ask("focus in");
+    until(|| things(&mut app) == [feed, readme]);
+    app.ask("commit , and @note");
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-dock menu-0 ") && line.contains("my notes.md")));
+    enter(&mut app, 0);
+    until(|| things(&mut app) == [feed, readme, "file my notes.md | @\"my notes.md\""]);
+    enter(&mut app, 0);
+    until(|| said_so(&host, &id, "Look at @src/feed.rs and the @README.md or @src/fed.rs now, and @\\\"my notes.md\\\""));
+    until(|| things(&mut app).is_empty());
+}
+
+/// A conversation named in the words is one thing with its name. Pressed, it
+/// is looked for on its computer, and where it is no more that is said. The
+/// words of new work show what they name too.
+#[test]
+fn a_conversation_in_the_words_is_one_thing_with_its_name() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    std::fs::write(host.0.join("Orbit/README.md"), "Orbit\n").unwrap();
+    git(&host, &["add", "README.md"]);
+    git(&host, &["commit", "-qm", "Read me"]);
+    new_card(&mut app);
+    let mend = "“Mend the parser” (moonship chat read claude:3f2a9c1e-7a10-4b8e-9b0e-0c5a4d1f2e33)";
+    app.ask(&format!("paste-lines Go on from {mend}"));
+    until(|| things(&mut app) == [format!("talk Mend the parser | {mend}")]);
+    app.ask("commit  with @READ");
+    until(|| app.scene().lines().any(|line| line.starts_with("new-menu ") && line.contains(" README.md")));
+    enter(&mut app, 0);
+    until(|| things(&mut app).last().is_some_and(|last| last == "file README.md | @README.md"));
+    assert_eq!(words(&mut app), format!("Go on from {mend} with @README.md "));
+    let id = play(&host, RESTS);
+    see(&mut app, &format!("\ntab {id} "));
+    app.click(&format!("tab {id}"));
+    see(&mut app, "\ntalk-caret ");
+    app.ask(&format!("paste-lines {mend}"));
+    until(|| things(&mut app) == [format!("talk Mend the parser | {mend}")]);
+    app.click("field-thing talk");
+    until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.contains("“Mend the parser” is no longer among the conversations")));
+    assert_eq!(composer(&mut app), mend);
 }
 
 /// Every folder conversations are kept in, of those below `folder`.

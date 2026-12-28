@@ -579,6 +579,7 @@ impl NewWorkspace {
         let _ = writeln!(out, "new-words field {}{} text {}", card.words, self.composer.editor.field.describe(), visible(&words.replace('\n', "⏎")));
         let _ = writeln!(out, "new-hint field {} {}{}", card.words, self.asks(), self.second().map(|second| format!(" | {second}")).unwrap_or_default());
         let _ = writeln!(out, "new-composer page {}", card.rect);
+        talk::pills::describe(&self.composer.editor, card.words, out);
         // Its caret, where it has the keys, as a chat's says.
         if self.focus == Part::Words && keys {
             let _ = writeln!(out, "new-caret page 0 0 0 0");

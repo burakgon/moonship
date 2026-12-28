@@ -263,7 +263,8 @@ impl Talk {
     }
 
     /// The menu for what is written now.
-    fn follow_menu(&mut self) {
+    pub(super) fn follow_menu(&mut self) {
+        self.knows_names();
         let files = self.files.clone();
         let names = files.as_deref().map(|c| c.paths.as_slice()).ok_or(if self.files_failed > 0 { Names::Failed } else { Names::Coming });
         let of_files = matches!(self.composer.token(), Some((Naming::File, ..)));
@@ -321,6 +322,8 @@ impl Talk {
     fn fill_menu(&mut self) {
         if self.composer.menu.is_some() {
             self.follow_menu();
+        } else {
+            self.knows_names();
         }
     }
 
@@ -523,6 +526,9 @@ impl Talk {
         if self.focused && !self.fieldless() {
             let _ = writeln!(out, "talk-caret {} 0 0 0 0", self.terminal);
         }
+        if self.own_field().is_none() && !self.fieldless() {
+            super::pills::describe(&self.composer.editor, self.dock.field, out);
+        }
         for (n, quote) in self.composer.quotes.iter().enumerate() {
             let _ = writeln!(out, "write-quote {} {n} 0 0 0 {} | {} lines", self.terminal, quote.from, quote.lines());
         }
@@ -576,7 +582,7 @@ impl Talk {
                 Press::Queued(id) => self.queued().into_iter().find(|(q, _)| q == id).and_then(|(_, words)| words.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned)).unwrap_or_default(),
                 Press::Whole(id) if self.waiting_open(id) => "open".to_owned(),
                 Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), super::menu::Row::describe),
-                Press::Said => self.composer.menu.as_ref().and_then(super::menu::Menu::lit).map_or(String::new(), |row| format!("{} | {}", row.aside, row.file.as_deref().unwrap_or("-"))),
+                Press::Said => self.composer.menu.as_ref().and_then(super::menu::Menu::lit).map_or(String::new(), |row| format!("{} | {}", row.says(), row.file.as_deref().unwrap_or("-"))),
                 Press::Model | Press::Mode => {
                     let id = if *press == Press::Model { "model" } else { "mode" };
                     let shown = |id: &str| self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
@@ -1671,12 +1677,14 @@ impl Talk {
             return;
         }
         self.insert(text);
+        self.pasted_whole();
     }
 
     /// Reads the files of the chat's folder for "@", as the Files panel
     /// does: anew for each "@", since the agent makes files meanwhile. What
     /// is known is offered until then, and a reading that failed is made
-    /// again, less and less often while the same "@" stays. `others` tells the
+    /// again, less and less often while the same "@" stays. For words that
+    /// name files, as a draft of before does, they are read once. `others` tells the
     /// folders of the workspace beside the one the agent works in: their files
     /// come by the way there from it.
     pub fn read_files(&mut self, view: View, others: impl FnOnce(&str) -> Vec<(String, Call)>) {
@@ -1698,9 +1706,13 @@ impl Talk {
             }
             return;
         }
-        let Some((Naming::File, at, _)) = self.composer.token() else {
-            self.files_at = None;
-            return;
+        let at = match self.composer.token() {
+            Some((Naming::File, at, _)) => at,
+            _ if self.names_files() => usize::MAX,
+            _ => {
+                self.files_at = None;
+                return;
+            }
         };
         if self.files_at.replace(at) != Some(at) {
             (self.files_due, self.files_failed) = (Some(Instant::now()), 0);
@@ -2206,6 +2218,7 @@ impl Talk {
                     if self.own_field().is_some() && !self.writing_own() {
                         self.write_own();
                     }
+                    self.thing_pressed = self.thing_at(m.x, m.y, scale).filter(|_| m.clicks == 1 && m.modifiers & modifiers::SHIFT == 0);
                     self.field().mouse(m, place, scale);
                     self.dock_pressed = None;
                     return true;
@@ -2233,6 +2246,12 @@ impl Talk {
             MouseKind::Up if m.button == 0 => {
                 if self.field().field.dragging {
                     self.field().mouse(m, place, scale);
+                    // Pressed and let go on one thing, with nothing chosen.
+                    if let Some(thing) = self.thing_pressed.take().filter(|_| self.composer.editor.field.selection().is_none())
+                        && self.thing_at(m.x, m.y, scale).as_ref() == Some(&thing)
+                    {
+                        self.open_thing(&thing);
+                    }
                     return true;
                 }
                 if let Some(drag) = self.composer.drag.take().filter(|d| d.moved) {

@@ -6,6 +6,7 @@
 
 use super::chips::{self, Quote};
 use super::mentions::{self, Names, Shut};
+use super::pills::{Known, Opens, Paths};
 pub use super::menu::{Does, Menu, Row, Shows};
 #[cfg(test)]
 pub use super::menu::Sign;
@@ -15,7 +16,7 @@ use crate::app::{
     card::{Paint, tint},
     glyphs::Style,
     icons::Icon,
-    multiline::Editor,
+    multiline::{Editor, pieces::Piece},
     renderer::{Align, Mark},
     text_field::TextField,
     sidebar::Rect,
@@ -91,6 +92,8 @@ pub struct Composer {
     pub menu: Option<Menu>,
     /// The sign whose menu Esc closed.
     shut: Option<Shut>,
+    /// What is known of the names in its words, which are drawn as one.
+    known: std::rc::Rc<Known>,
     /// The agent's commands, once asked.
     pub commands: Option<Vec<Told>>,
     pub asked_commands: bool,
@@ -302,6 +305,7 @@ impl Composer {
             asked: None,
             menu: None,
             shut: None,
+            known: std::rc::Rc::default(),
             commands: None,
             asked_commands: false,
             disk,
@@ -590,6 +594,27 @@ impl Composer {
         self.editor = Editor::chat(text.to_owned());
         let end = self.editor.field.value.len();
         self.editor.field.set_cursor(end, false);
+        self.editor.named_by(self.known.clone());
+        self.editor.settle();
+    }
+
+    /// Tells the field what its words may name now: the files and folders of
+    /// `paths`, by their ways from `folder`, and the commands the chat in
+    /// front has, by `facts`, where there is one.
+    pub fn knows(&mut self, paths: Option<Paths>, folder: &str, facts: Option<&super::slash::Facts<'_>>) {
+        let facts = facts.filter(|_| self.text().contains('/'));
+        let Some(known) = Known::anew(&self.known, paths, folder, self.commands.as_deref().unwrap_or_default(), facts) else { return };
+        self.known = std::rc::Rc::new(known);
+        self.editor.named_by(self.known.clone());
+        // The word that is being written goes on, where its menu is open.
+        if self.menu.is_none() {
+            self.editor.settle();
+        }
+    }
+
+    /// What a press on a thing in its words opens.
+    pub fn opens(&self, thing: &Piece) -> Option<Opens> {
+        self.known.opens(self.text().get(thing.at.clone())?)
     }
 
     /// The waiting message that is changed here and stays where it waits.
@@ -635,9 +660,10 @@ impl Composer {
 
     /// What is being named at the cursor, if anything is: where its sign is,
     /// and what was written after that. Nothing is in a block of code, nor
-    /// with a "/" in a line to run.
+    /// with a "/" in a line to run, nor where the name is whole.
     pub fn token(&self) -> Option<(Naming, usize, String)> {
-        token_in(&self.editor.field).filter(|(naming, ..)| !self.editor.in_code() && !(self.bang && *naming != Naming::File))
+        let whole = || self.editor.things().iter().any(|thing| thing.at.end == self.editor.field.cursor);
+        token_in(&self.editor.field).filter(|(naming, ..)| !self.editor.in_code() && !(self.bang && *naming != Naming::File) && !whole())
     }
 
     /// The same, but not the word a person wants as it is: one whose menu
@@ -1415,7 +1441,7 @@ mod tests {
     }
 
     fn told(name: &str, about: &str, hint: &str, from: &str) -> Told {
-        Told { name: name.into(), about: about.into(), hint: hint.into(), from: from.into(), file: None }
+        Told { name: name.into(), about: about.into(), hint: hint.into(), short: String::new(), from: from.into(), file: None }
     }
 
     /// What the menu offers, by the names of its rows.

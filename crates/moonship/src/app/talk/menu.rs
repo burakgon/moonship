@@ -69,6 +69,8 @@ pub struct Row {
     pub hint: String,
     /// What is beside it: where a file is, what a command does.
     pub aside: String,
+    /// All that it says of itself, where that is more than what is beside it.
+    pub whole: String,
     /// Whose it is, in a word or two at the row's end.
     pub from: String,
     /// The file that says what it does.
@@ -174,7 +176,7 @@ impl Menu {
             return lines;
         }
         let stands = self.items.iter().any(|row| row.file.is_some() || row.cut(width));
-        let lines = if stands { self.items.iter().map(|row| about(&row.aside, width).len()).max().unwrap_or(0).clamp(1, LINES) } else { 0 };
+        let lines = if stands { self.items.iter().map(|row| about(row.says(), width).len()).max().unwrap_or(0).clamp(1, LINES) } else { 0 };
         self.shows.lines = Some((of, lines));
         lines
     }
@@ -202,7 +204,7 @@ impl Menu {
             let line = Rect { y: rows.y + rows.height, height: p.px(1.), ..r };
             p.fill(line, 0., c.rule);
             let inner = Rect { x: r.x + p.px(14.), y: line.y + p.px(APART), width: r.width - p.px(28.), height: p.px(LINE) };
-            for (n, words) in about(&lit.aside, f64::from(width) / p.scale).into_iter().enumerate() {
+            for (n, words) in about(lit.says(), f64::from(width) / p.scale).into_iter().enumerate() {
                 p.text(Rect { y: inner.y + p.px(LINE * n as f64), ..inner }, &words, Style::Message, Align::Start, c.secondary);
             }
             // A press there is none on what lies under it.
@@ -305,10 +307,15 @@ impl Row {
         (if self.sign == Sign::None { 0. } else { 25. } + wide(Style::Title, &self.name, 10.) + wide(Style::Mono, &self.hint, 10.), wide(Style::Note, &self.from, 12.))
     }
 
+    /// All that it says of itself.
+    pub fn says(&self) -> &str {
+        if self.whole.is_empty() { &self.aside } else { &self.whole }
+    }
+
     /// Whether what it says of itself has no room in its row.
     fn cut(&self, width: f64) -> bool {
         let (left, right) = self.beside();
-        self.sign == Sign::None && !self.aside.is_empty() && text::wide(Style::Message, &self.aside) > width - 28. - left - right
+        self.sign == Sign::None && !self.aside.is_empty() && (!self.whole.is_empty() || text::wide(Style::Message, &self.aside) > width - 28. - left - right)
     }
 }
 

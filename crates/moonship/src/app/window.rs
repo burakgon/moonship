@@ -98,6 +98,7 @@ mod apart;
 mod roads;
 mod onward;
 mod sending;
+mod talked;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -625,6 +626,7 @@ fn open(
         awake_card: None,
         desk: Default::default(),
         tidying: Default::default(),
+        sought: None,
         sleeping: Default::default(),
         carry: Default::default(),
         linked: None,
@@ -1365,6 +1367,8 @@ pub(super) struct Viewer {
     desk: actions::Desk,
     /// What is done to keep the list tidy, and the bell's list.
     tidying: tidying::Tidying,
+    /// A conversation named in a message that is looked for, to be opened.
+    sought: Option<talked::Sought>,
     /// Agents that were put to sleep or woken here, and the bars of those
     /// in sight.
     sleeping: sleeping::Sleeping,
@@ -1759,6 +1763,7 @@ impl Viewer {
         self.tend_usage();
         self.tend_awake();
         self.tend_tidy(view);
+        self.tend_talked(view);
         self.tend_sleeping(view);
         let now = Instant::now();
         let sections = self.updatable_sections(view, now);
@@ -2207,6 +2212,7 @@ impl Viewer {
                 super::talk::Want::Run(id, command) => self.put_in_terminal(view, id, command),
                 super::talk::Want::Bring { terminal, from, root, path } => self.bring_file(view, terminal, &from, root, path),
                 super::talk::Want::Onward => self.sent_onward(view),
+                super::talk::Want::Talked(talked, under) => self.open_talked(view, talked, under),
                 super::talk::Want::Stays { computer, terminal, why } => self.message_stays(view, &computer, terminal, &why),
             }
         }

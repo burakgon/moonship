@@ -325,6 +325,8 @@ pub struct Talk {
     /// When Esc last closed something over the field.
     pub(super) closed: Option<Instant>,
     pub(super) dock_hover: Option<super::composer::Press>,
+    /// The thing in the field's words that was pressed.
+    pub(super) thing_pressed: Option<crate::app::multiline::pieces::Piece>,
     pub(super) dock_pressed: Option<super::composer::Press>,
     /// When a key or a word was last typed in it.
     pub typed: Option<Instant>,
@@ -593,6 +595,9 @@ pub enum Want {
     Stays { computer: String, terminal: u32, why: String },
     /// What was sent went: on to the next waiting agent.
     Onward,
+    /// A conversation named in the words of a message, to open; and where
+    /// these stand.
+    Talked(super::pills::Talked, Rect),
 }
 
 impl Talk {
@@ -625,6 +630,7 @@ impl Talk {
             went: None,
             closed: None,
             dock_hover: None,
+            thing_pressed: None,
             dock_pressed: None,
             typed: None,
             asking: None,

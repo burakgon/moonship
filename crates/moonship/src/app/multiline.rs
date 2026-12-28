@@ -1,7 +1,8 @@
 //! One editing surface for multiline drafts. Coordinates use the same
 //! font, line breaks and scroll offset for drawing, IME and pointer input.
-mod code;
+pub(super) mod code;
 mod lists;
+pub(super) mod pieces;
 
 use super::{
     card::{Paint, tint},
@@ -9,16 +10,18 @@ use super::{
     renderer::Align,
     sidebar::Rect,
     text_field::TextField,
-    theme::Theme,
+    theme::{Rgb, Theme},
     undo::Run,
 };
 use desktop::{
     font::Font,
     window::{Key, Mouse, MouseKind, View, modifiers},
 };
+use pieces::{Among, Laid, Names, Piece, Stretch, Told};
 use std::{
     cell::{Cell, Ref, RefCell},
     ops::Range,
+    rc::Rc,
 };
 
 /// How its text looks: the letters, how far apart the lines are and how far
@@ -62,6 +65,10 @@ struct Layout {
     scale: f64,
     rows: Vec<Range<usize>>,
     style: Option<Style>,
+    /// What stands in the text as things: as they were told of what is
+    /// written, and as they are drawn.
+    told: Rc<Vec<Piece>>,
+    laid: Vec<Laid>,
 }
 
 #[derive(Debug)]
@@ -87,6 +94,11 @@ pub(super) struct Editor {
     /// Words being said into the field, shown at its cursor until they
     /// land (voice, 0.29).
     pub heard: Option<crate::app::voice::Shown>,
+    /// Tells what stands in the words as things, and what it told last; and
+    /// where the one begins that the pointer is over.
+    names: Option<Rc<dyn Names>>,
+    told: RefCell<Told>,
+    over: Cell<Option<usize>>,
 }
 
 #[derive(Clone, Copy)]
@@ -165,43 +177,7 @@ pub(super) fn lines_in(text: &str, room: f64, font: Option<&Font>, measure: impl
 }
 
 pub(super) fn wrap(text: &str, room: f64, measure: impl Fn(&str) -> f64) -> Vec<Range<usize>> {
-    let mut rows = Vec::new();
-    let mut start = 0;
-    for part in text.split('\n') {
-        let end = start + part.len();
-        while start < end {
-            let mut bounds = vec![start];
-            let mut stop = start;
-            // Only measure a bounded prefix, even for a single large paste.
-            for cluster in vt::graphemes(&text[start..end]).take((room.ceil() as usize + 4).max(16))
-            {
-                stop += cluster.len();
-                bounds.push(stop);
-            }
-            let mut next = stop;
-            if measure(&text[start..stop]) > room {
-                let count = bounds.partition_point(|&i| measure(&text[start..i]) <= room);
-                next = bounds[count.saturating_sub(1).max(1)];
-                if let Some((i, ch)) = text[start..next]
-                    .char_indices()
-                    .rev()
-                    .find(|(_, ch)| ch.is_whitespace())
-                {
-                    let space = start + i + ch.len_utf8();
-                    if space > start + (next - start) / 3 {
-                        next = space;
-                    }
-                }
-            }
-            rows.push(start..next);
-            start = next;
-        }
-        if part.is_empty() {
-            rows.push(start..start);
-        }
-        start = end + 1;
-    }
-    rows
+    pieces::lines(text, room, |at| at + vt::graphemes(&text[at..]).next().map_or(0, str::len), |of| measure(&text[of]))
 }
 
 impl Layout {
@@ -210,9 +186,12 @@ impl Layout {
             .partition_point(|r| r.start <= pos)
             .saturating_sub(1)
     }
+    fn among(&self) -> Among<'_> {
+        Among { text: &self.text, laid: &self.laid, style: self.style.unwrap_or(Style::Entry) }
+    }
     fn x(&self, i: usize, pos: usize) -> f64 {
         let r = &self.rows[i];
-        self.style.unwrap_or(Style::Entry).wide(&self.text[r.start..pos.clamp(r.start, r.end)]) * self.scale
+        self.among().wide(r.start..pos.clamp(r.start, r.end)) * self.scale
     }
     fn pos(&self, i: usize, x: f64) -> usize {
         let r = &self.rows[i];
@@ -221,8 +200,8 @@ impl Layout {
         }
         let mut positions = vec![r.start];
         let mut n = r.start;
-        for s in vt::graphemes(&self.text[r.clone()]) {
-            n += s.len();
+        while n < r.end {
+            n = self.among().next(n).clamp(n + 1, r.end);
             positions.push(n);
         }
         if positions.len() > 1 && self.rows.get(i + 1).is_some_and(|next| next.start == r.end) {
@@ -256,6 +235,9 @@ impl Editor {
             closed: None,
             led_out: None,
             heard: None,
+            names: None,
+            told: RefCell::default(),
+            over: Cell::new(None),
         }
     }
     /// The message of a commit, in the panel.
@@ -284,6 +266,61 @@ impl Editor {
     fn area(&self, rect: Rect, scale: f64) -> Area {
         Area::new(rect, scale, self.look)
     }
+    /// What stands in its words as things is told by `names` from here on.
+    pub fn named_by(&mut self, names: Rc<dyn Names>) {
+        self.names = Some(names);
+        self.told.get_mut().anew();
+    }
+    /// Every thing in its words is whole, also one the caret is right behind:
+    /// it was pasted, or put there.
+    pub fn settle(&mut self) {
+        if let Some(names) = &self.names {
+            self.told.get_mut().settle(&**names, &self.field.value);
+        }
+    }
+    /// What stands in its words as things.
+    pub fn things(&self) -> Rc<Vec<Piece>> {
+        let mut told = self.told.borrow_mut();
+        match &self.names {
+            Some(names) => told.of(&**names, &self.field.value, self.field.cursor),
+            None => Rc::clone(&told.pieces),
+        }
+    }
+    /// The thing at a point, in pixels.
+    pub fn thing_at(&self, x: f64, y: f64, rect: Rect, scale: f64) -> Option<Piece> {
+        let a = self.area(rect, scale);
+        let (l, _) = self.layout(a);
+        if l.laid.is_empty() || !a.r.contains(x, y) {
+            return None;
+        }
+        let i = ((y - a.r.y as f64) / a.line as f64 + self.offset.get()).floor().max(0.) as usize;
+        let row = l.rows.get(i)?;
+        let x = x - a.r.x as f64;
+        let over = |laid: &&Laid| laid.piece.at.start >= row.start && laid.piece.at.end <= row.end && x >= l.x(i, laid.piece.at.start) && x < l.x(i, laid.piece.at.end);
+        l.told.get(l.laid.iter().position(|laid| over(&laid))?).cloned()
+    }
+    /// The things in sight, and where each is, in pixels, as it was last drawn
+    /// in `rect`.
+    pub fn things_in(&self, rect: Rect) -> Vec<(Piece, Rect)> {
+        let l = self.layout.borrow();
+        if l.laid.is_empty() || l.scale == 0. {
+            return Vec::new();
+        }
+        let a = self.area(rect, l.scale);
+        let place = |laid: &Laid, piece: &Piece| {
+            let i = l.row(laid.piece.at.start);
+            let y = ((i as f64 - self.offset.get()) * a.line as f64).round() as i32;
+            let (x, end) = (l.x(i, laid.piece.at.start), l.x(i, laid.piece.at.end));
+            let r = Rect { x: a.r.x + x.round() as i32, y: a.r.y + y, width: (end - x).round() as i32, height: a.line };
+            (y > -a.line && y < a.r.height).then(|| (piece.clone(), r))
+        };
+        l.laid.iter().zip(l.told.iter()).filter_map(|(laid, piece)| place(laid, piece)).collect()
+    }
+    /// Lights the thing that the pointer is over; whether that changed.
+    pub fn point_at(&self, thing: Option<&Piece>) -> bool {
+        let over = thing.map(|thing| thing.at.start);
+        self.over.replace(over) != over
+    }
     /// How high it is with every line in sight, in pixels.
     pub fn height(&self, width: i32, scale: f64) -> i32 {
         let px = |n: f64| (scale * n).round() as i32;
@@ -303,6 +340,7 @@ impl Editor {
         } else {
             f.cursor + f.composing.len() + heard.len()
         };
+        let told = self.things();
         {
             let mut cached = self.layout.borrow_mut();
             if cached.room != a.r.width
@@ -310,18 +348,28 @@ impl Editor {
                 || !f.composing.is_empty()
                 || !heard.is_empty()
                 || cached.text != f.value
+                || !Rc::ptr_eq(&cached.told, &told)
             {
                 let mut text = f.value.clone();
                 text.insert_str(f.cursor, &f.composing);
                 text.insert_str(f.cursor + f.composing.len(), heard);
-                let style = self.look.style;
-                let rows = wrap(&text, (a.r.width as f64 / a.scale - 3.).max(3.), |s| style.wide(s));
+                let (style, room) = (self.look.style, (a.r.width as f64 / a.scale - 3.).max(3.));
+                // Behind the caret all stands further on by what is not
+                // written yet.
+                let mut laid = pieces::laid(&told, style, room);
+                for laid in laid.iter_mut().filter(|laid| laid.piece.at.start >= f.cursor) {
+                    let by = f.composing.len() + heard.len();
+                    laid.piece.at = laid.piece.at.start + by..laid.piece.at.end + by;
+                }
+                let rows = Among { text: &text, laid: &laid, style }.lines(room);
                 *cached = Layout {
                     text,
                     room: a.r.width,
                     scale: a.scale,
                     rows,
                     style: Some(style),
+                    told,
+                    laid,
                 };
                 self.reveal.set(true);
             }
@@ -392,6 +440,10 @@ impl Editor {
             to.push(std::mem::replace(&mut self.field, prev));
             self.field.dragging = false;
             self.led_out = None;
+            if let Some(names) = &self.names {
+                self.told.get_mut().again(&**names, &self.field.value);
+                self.whole_things();
+            }
         }
         self.run.end();
     }
@@ -518,6 +570,18 @@ impl Editor {
         self.remember(before, start..end, "");
         true
     }
+    /// What is chosen begins and ends at things, and in none: whoever came
+    /// into one by a word or a double click takes the whole.
+    fn whole_things(&mut self) {
+        let things = self.things();
+        if things.is_empty() {
+            return;
+        }
+        let f = &mut self.field;
+        let backwards = f.cursor < f.anchor;
+        f.cursor = pieces::outside(&things, f.cursor, !backwards);
+        f.anchor = pieces::outside(&things, f.anchor, backwards);
+    }
     /// Where the line the cursor is in begins or ends, as it is written.
     fn line(&self, at: usize) -> Range<usize> {
         let text = &self.field.value;
@@ -581,6 +645,7 @@ impl Editor {
         self.run.end();
         self.field.dragging = true;
         if drag { self.field.drag_to(at) } else { self.field.press_at(at, m.modifiers & modifiers::SHIFT != 0, m.clicks) }
+        self.whole_things();
         true
     }
     /// A place in what is laid out, as a place in what is written: the
@@ -683,6 +748,7 @@ impl Editor {
                 .then(|| self.edge(left, ctrl, deleting, rect, scale))
                 // From a line's edge, deleting takes the break after it.
                 .filter(|&to| to != self.field.cursor || !deleting);
+            let things = self.things();
             let f = &mut self.field;
             let to = if matches!(key.code, 0x7e | 0x7d)
                 || (primary && matches!(key.code, 0x73 | 0x77))
@@ -710,12 +776,21 @@ impl Editor {
                         .next()
                         .map_or(0, str::len)
             };
+            // Over a thing it goes as over one letter.
+            let to = pieces::outside(&things, to, !left);
             if deleting {
                 let before = f.clone();
                 let cut = to.min(f.cursor)..to.max(f.cursor);
                 f.set_cursor(to, true);
                 f.delete_selection();
+                let thing = things.iter().any(|piece| piece.at.start < cut.end && piece.at.end > cut.start);
+                if thing {
+                    self.run.end();
+                }
                 self.remember(before, cut, "");
+                if thing {
+                    self.run.end();
+                }
             } else {
                 f.set_cursor(to, shift);
                 self.run.end();
@@ -741,6 +816,18 @@ impl Editor {
                 Some(self.insert("\n"))
             }
             _ => None,
+        }
+    }
+    /// Draws a part of line `i` in its place in `r`, the letters in `ink` and
+    /// each thing as one.
+    fn paint_part(&self, p: &mut Paint<'_, '_>, r: Rect, (l, i): (&Layout, usize), of: Range<usize>, ink: Rgb, theme: &Theme) {
+        for stretch in l.among().stretches(of) {
+            let x = l.x(i, stretch.start()).round() as i32;
+            let r = Rect { x: r.x + x, width: (r.width - x).max(0), ..r };
+            match stretch {
+                Stretch::Letters(at) => p.text(r, &l.text[at], self.look.style, Align::Start, ink),
+                Stretch::Thing(laid) => pieces::paint(p, r, laid, self.look.style, self.over.get() == Some(laid.piece.at.start), theme),
+            }
         }
     }
     pub fn draw_focused(&self, p: &mut Paint<'_, '_>, rect:Rect, theme:&Theme, placeholder:&str, focused:bool) -> Rect {
@@ -821,20 +908,13 @@ impl Editor {
                 let mut at = row.start;
                 for (to, ink) in [(start, theme.chrome.label), (soft, theme.chrome.label), (end, theme.chrome.tertiary), (row.end, theme.chrome.label)] {
                     let to = to.clamp(at, row.end);
-                    if to > at && l.text.is_char_boundary(at) && let Some(piece) = l.text.get(at..to) {
-                        let x = l.x(i, at).round() as i32;
-                        p.text(Rect { x: r.x + x, width: (r.width - x).max(0), ..r }, piece, self.look.style, Align::Start, ink);
+                    if to > at && l.text.is_char_boundary(at) && l.text.is_char_boundary(to) {
+                        self.paint_part(p, r, (&l, i), at..to, ink, theme);
                     }
                     at = to;
                 }
             } else {
-                p.text(
-                    r,
-                    &l.text[row.clone()],
-                    self.look.style,
-                    Align::Start,
-                    theme.chrome.label,
-                );
+                self.paint_part(p, r, (&l, i), row.clone(), theme.chrome.label, theme);
             }
         }
         p.marks.push(super::renderer::Mark::Clip(page));

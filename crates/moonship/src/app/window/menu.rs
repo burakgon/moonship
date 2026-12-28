@@ -1245,6 +1245,9 @@ impl Viewer {
             Offer::Shell(workspace) => self.open_workspace_tab(view, workspace),
             Offer::Resume(route, conversation, chat) => {
                 self.put_search_away(view);
+                if !route.same(&self.connection) && !self.activate(view, route.name(), None) {
+                    return self.no_answer(view, route.name());
+                }
                 self.resume_conversation(view, route, conversation, Some(chat));
             }
             Offer::Tab(Tab::Panes(ids)) => {

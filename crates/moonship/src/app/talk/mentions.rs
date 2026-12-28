@@ -112,7 +112,7 @@ pub fn found(paths: &[String], typed: &str, lately: &[String]) -> Vec<Row> {
     found.sort_unstable();
     let row = |path: &String| {
         let (folder, name) = parts(path);
-        Row { sign: if name.ends_with('/') { Sign::Folder } else { Sign::File }, name: name.to_owned(), aside: folder.to_owned(), puts: format!("@{path} "), ..Row::default() }
+        Row { sign: if name.ends_with('/') { Sign::Folder } else { Sign::File }, name: name.to_owned(), aside: folder.to_owned(), puts: format!("{} ", at(path)), ..Row::default() }
     };
     found.into_iter().map(|(.., path)| row(path)).collect()
 }
@@ -149,9 +149,24 @@ fn rank(path: &str, name: &str, typed: &str) -> Option<u8> {
     }
 }
 
+/// How a message names the file or the folder at `path`: in quotes where the
+/// path has a blank.
+pub fn at(path: &str) -> String {
+    if path.contains(char::is_whitespace) { format!("@\"{path}\"") } else { format!("@{path}") }
+}
+
 /// The paths a person's message names with "@", as they stand there.
 pub fn named_in(text: &str) -> impl DoubleEndedIterator<Item = &str> {
-    text.split_whitespace().filter_map(|word| word.strip_prefix('@')).map(|path| path.trim_end_matches([',', ';', ':', ')', '?', '!'])).filter(|path| !path.is_empty())
+    let begins = |at: &usize| text[..*at].chars().next_back().is_none_or(char::is_whitespace);
+    let ats = text.match_indices('@').map(|(at, _)| at).filter(begins);
+    ats.filter_map(|at| {
+        let rest = &text[at + 1..];
+        let name = match rest.strip_prefix('"') {
+            Some(quoted) => &quoted[..quoted.find('"')?],
+            None => rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())].trim_end_matches([',', ';', ':', ')', '?', '!']),
+        };
+        (!name.is_empty()).then_some(name)
+    })
 }
 
 thread_local! {
@@ -221,5 +236,8 @@ mod tests {
         opened("local", "/work/api", "other.rs");
         assert_eq!(opened_from("studio", "/work/api"), ["../web/index.html", "src/main.rs"]);
         assert_eq!(named_in("See @src/a.rs, and @b.md (@c)").collect::<Vec<_>>(), ["src/a.rs", "b.md"]);
+        let names = format!("{} and {}, ada@home", at("my notes.md"), at("src/a.rs"));
+        assert_eq!(names, "@\"my notes.md\" and @src/a.rs, ada@home");
+        assert_eq!(named_in(&names).rev().collect::<Vec<_>>(), ["src/a.rs", "my notes.md"]);
     }
 }
