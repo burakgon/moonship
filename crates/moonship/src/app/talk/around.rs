@@ -139,7 +139,7 @@ impl Talk {
     pub(super) fn out_of_card(&mut self) {
         let Some(Beside::Hit(Hit::Read(spot))) = &self.walk.beside else { return };
         let opener = match (spot, self.reading.about) {
-            (Spot::Rename | Spot::Parts | Spot::EndServer(_) | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Halt(_), Some(anchor)) => opens_about(anchor),
+            (Spot::Rename | Spot::Parts | Spot::EndServer(_) | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Whole(_) | Spot::Halt(_), Some(anchor)) => opens_about(anchor),
             (Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll, _) => opens_list(),
             _ => return,
         };

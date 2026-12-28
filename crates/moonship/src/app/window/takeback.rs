@@ -212,7 +212,7 @@ impl Viewer {
         if self.bar.as_ref().and_then(Bar::focus) != Some(terminal) {
             self.look_at(view, terminal);
         }
-        let all = self.turn_in(terminal, parts, &format!("Turn {n} of this chat"));
+        let all = self.turn_in(terminal, parts, &if n == 0 { crate::app::changes::ALL_OF_CHAT.to_owned() } else { format!("Turn {n} of this chat") });
         let of = at.and_then(|file| self.turn_in(terminal, std::slice::from_ref(&file.part), "").into_iter().next()).map(|one| one.of);
         let Some(one) = all.iter().find(|one| Some(&one.of) == of.as_ref()).or(all.first()).cloned() else { return };
         self.open_review(view, Some(&one.of), one.shown, &one.called);

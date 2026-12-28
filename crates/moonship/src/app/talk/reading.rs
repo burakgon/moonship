@@ -113,6 +113,8 @@ pub enum Spot {
     Pull(String),
     File(String),
     Changes,
+    /// All that the conversation changed in one repository (0.53).
+    Whole(Box<super::several::Part>),
     /// In the card: a conversation this one came from, or that came of it.
     Kin(Other),
     Card,
@@ -121,7 +123,7 @@ pub enum Spot {
 impl Spot {
     /// Whether it belongs to a card that is open.
     fn in_card(&self) -> bool {
-        matches!(self, Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll | Spot::Rename | Spot::Parts | Spot::EndServer(_) | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Kin(_) | Spot::Card)
+        matches!(self, Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll | Spot::Rename | Spot::Parts | Spot::EndServer(_) | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Whole(_) | Spot::Kin(_) | Spot::Card)
     }
 }
 
@@ -257,6 +259,7 @@ enum Line {
     /// One that listens: its name, whether its command is over, its port and
     /// address, and whether it was asked to end.
     Server { name: String, left: bool, port: u16, url: String, ends: bool },
+    Whole(super::whole::Whole),
     Pull(String, String),
     File(String, f64, f64),
     More(String),
@@ -273,7 +276,7 @@ impl Line {
             Line::Fill(_) => 12.,
             Line::Section(_) => 28.,
             Line::Running { .. } | Line::Server { .. } => 32.,
-            Line::Pull(..) | Line::File(..) | Line::Kin(_) => 26.,
+            Line::Pull(..) | Line::Whole(_) | Line::File(..) | Line::Kin(_) => 26.,
             Line::More(_) => 30.,
             Line::Rule => 13.,
         }
@@ -329,21 +332,6 @@ fn address(out: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// The last pull request a command of the conversation told of: its
-/// number and address.
-fn pull(conv: &Conversation) -> Option<(String, String)> {
-    conv.items.iter().rev().filter(|i| i.kind == "step" && i.str("verb") == "run").find_map(|item| {
-        let out = item.str("out");
-        let at = out.rfind("https://github.com/")?;
-        let rest = &out[at..];
-        let end = rest.find(|c: char| c.is_whitespace() || "\"'<>)]".contains(c)).unwrap_or(rest.len());
-        let url = &rest[..end];
-        let (head, number) = url.rsplit_once("/pull/")?;
-        let number: String = number.chars().take_while(char::is_ascii_digit).collect();
-        (!number.is_empty() && head.matches('/').count() == 4).then(|| (number.clone(), format!("{head}/pull/{number}")))
-    })
 }
 
 /// The files the conversation changed, by its steps: each with the lines
@@ -467,9 +455,13 @@ impl Talk {
                 lines.push(Line::Running { id: item.id.clone(), what, letters, address: address(item.str("out")), stop: item.j.flag("stop") });
             }
         }
-        if let Some((number, url)) = pull(&self.conv).filter(|_| card.has(Shows::Pull)) {
+        // What came of all of it.
+        let changed = if card.has(Shows::Files) { super::whole::changed(&self.conv) } else { Vec::new() };
+        let pulls = if card.has(Shows::Pull) { super::whole::pulls(&self.conv) } else { Vec::new() };
+        if !changed.is_empty() || !pulls.is_empty() {
             lines.push(Line::Rule);
-            lines.push(Line::Pull(number, url));
+            lines.extend(changed.into_iter().map(Line::Whole));
+            lines.extend(pulls.into_iter().map(|(number, url)| Line::Pull(number, url)));
         }
         let files = if card.has(Shows::Files) { files(&self.conv) } else { Vec::new() };
         if !files.is_empty() {
@@ -569,6 +561,7 @@ impl Talk {
                     parts.extend(stop.then(|| (end(54., 0.), Spot::Halt(id))));
                 }
                 Line::Pull(_, url) => parts.push((r, Spot::Pull(url))),
+                Line::Whole(whole) => parts.push((r, Spot::Whole(Box::new(whole.part)))),
                 Line::File(path, ..) => parts.push((r, Spot::File(path))),
                 Line::More(_) => parts.push((r, Spot::Changes)),
                 Line::Kin(other) if !other.gone => parts.push((r, Spot::Kin(other))),
@@ -752,6 +745,10 @@ impl Talk {
             Spot::File(path) => {
                 self.reading.about = None;
                 self.wants.push(Want::Changed(self.terminal, path.clone()));
+            }
+            Spot::Whole(part) => {
+                self.reading.about = None;
+                self.wants.push(Want::Takeback(Ask::Turn { terminal: self.terminal, parts: vec![(**part).clone()], n: 0, at: None }));
             }
             Spot::Changes => {
                 self.reading.about = None;
@@ -1021,14 +1018,32 @@ impl Talk {
                 let after = if *left { format!(":{port} · left running") } else { format!(":{port}") };
                 p.text(Rect { x: x + past, width: (words.width - past).max(0), ..words }, &after, Style::Note, Align::Start, c.secondary);
             }
-            Line::Pull(number, _) => {
-                let lit = matches!(hover, Some(Spot::Pull(_)));
+            Line::Pull(number, address) => {
+                let lit = matches!(hover, Some(Spot::Pull(url)) if url == address);
                 if lit {
                     p.fill(Rect { x: r.x - p.px(6.), width: r.width + p.px(12.), ..r }, 6., c.hover);
                 }
                 let mark = Rect { x: r.x, y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
                 p.sized(mark, Icon::PullRequest, 14., c.secondary);
                 p.text(Rect { x: mark.x + p.px(24.), width: r.width - p.px(24.), ..r }, &format!("Pull request #{number}"), Style::Tab, Align::Start, t.accent());
+            }
+            Line::Whole(whole) => {
+                if matches!(hover, Some(Spot::Whole(part)) if **part == whole.part) {
+                    p.fill(Rect { x: r.x - p.px(6.), width: r.width + p.px(12.), ..r }, 6., c.hover);
+                }
+                let (add, del) = (&whole.add, &whole.del);
+                let counts = super::feed::counted(*add, *del);
+                let place = right(p, &counts.iter().map(|(words, _)| words.as_str()).collect::<Vec<_>>().join(" "), Style::Note);
+                let mut at = place.x;
+                for (words, came) in &counts {
+                    let wide = p.px(Style::Note.wide(words) + 4.);
+                    p.text(Rect { x: at, width: place.x + place.width - at, ..place }, words, Style::Note, Align::Start, c.status[if *came { 3 } else { 4 }]);
+                    at += wide;
+                }
+                let mark = Rect { x: r.x, y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
+                p.sized(mark, Icon::Branch, 14., c.secondary);
+                let x = mark.x + p.px(24.);
+                p.text(Rect { x, width: (place.x - x - p.px(8.)).max(0), ..r }, &whole.called, Style::Tab, Align::Start, c.label);
             }
             Line::File(path, add, del) => {
                 if hover == Some(&Spot::File(path.clone())) {
@@ -1099,6 +1114,7 @@ impl Talk {
                     Line::Running { what, address, stop, .. } => format!("running {what}{}{}", address.as_ref().map_or(String::new(), |a| format!(" at {a}")), if *stop { " stop" } else { "" }),
                     Line::Server { name, left, port, ends, .. } => format!("server {name} {port}{}{}", if *left { " left" } else { "" }, if *ends { " ends" } else { "" }),
                     Line::Pull(number, url) => format!("pull #{number} {url}"),
+                    Line::Whole(whole) => format!("whole {} +{} -{}", whole.called, whole.add, whole.del),
                     Line::File(path, add, del) => format!("file {path} +{add} -{del}"),
                     Line::More(words) => format!("more {words}"),
                     Line::Kin(other) => format!("kin {}", other.called()),
@@ -1137,7 +1153,7 @@ mod tests {
         let mut conv = Conversation::default();
         let line = J::parse(r#"{"n":1,"set":[{"id":"r","kind":"step","verb":"run","title":"Ran","what":"gh pr create","state":"done","out":"https://github.com/bgn/orbit/pull/42\n"},{"id":"q","kind":"step","verb":"run","title":"Ran","what":"echo","state":"done","out":"see https://github.com/bgn/orbit/pulls"}]}"#).unwrap();
         conv.apply(&line);
-        assert_eq!(pull(&conv), Some(("42".into(), "https://github.com/bgn/orbit/pull/42".into())));
+        assert_eq!(super::super::whole::pulls(&conv), [("42".into(), "https://github.com/bgn/orbit/pull/42".into())]);
     }
 
     /// One change of Codex to several files is each of them, with its own

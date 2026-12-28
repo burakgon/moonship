@@ -1653,7 +1653,7 @@ impl Changes {
                 Some(base) => format!("{files} against {base}"),
                 None => files,
             },
-            Some(Source { turn: Some(_), .. }) => format!("{files} changed in this turn"),
+            Some(Source { turn: Some(_), name, .. }) => format!("{files} changed in this {}", if name.starts_with(ALL_OF_CHAT) { "chat" } else { "turn" }),
             Some(source) if source.compare => format!("{files} against {}", source.name),
             Some(_) => format!("{files} in this commit"),
             None => format!("{files} not committed"),
@@ -1670,9 +1670,15 @@ impl Changes {
     }
 }
 
+/// What the changes of a whole conversation are called (0.53).
+pub(super) const ALL_OF_CHAT: &str = "All of this chat";
+
 /// "Turn 3": what a turn is called in a tab, of "Turn 3 · Skip idle frames"
 /// or "Turn 3 of this chat".
 fn turn_name(name: &str) -> String {
+    if name.starts_with(ALL_OF_CHAT) {
+        return ALL_OF_CHAT.to_owned();
+    }
     name.split(" of ").next().unwrap_or(name).split(" · ").next().unwrap_or(name).to_owned()
 }
 

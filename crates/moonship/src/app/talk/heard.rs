@@ -276,6 +276,7 @@ impl Talk {
             Spot::Pull(url) => format!("Pull request {url}"),
             Spot::File(path) => path.clone(),
             Spot::Changes => "All Changes".to_owned(),
+            Spot::Whole(_) => "All of This Chat’s Changes".to_owned(),
             Spot::Kin(other) => other.name.clone(),
             Spot::Mark(_) | Spot::Message(_) | Spot::Sought | Spot::Messages => "Find a message".to_owned(),
             Spot::Table(_) => "Copy Table".to_owned(),

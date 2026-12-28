@@ -138,6 +138,7 @@ mod server_asks;
 mod waits;
 mod whose;
 pub(crate) mod visual;
+mod whole;
 mod work;
 mod writing;
 pub(crate) mod panels;
