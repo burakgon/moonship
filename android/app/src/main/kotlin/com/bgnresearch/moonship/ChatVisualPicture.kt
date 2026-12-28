@@ -9,9 +9,9 @@ import android.hardware.HardwareBuffer
 import android.media.ImageReader
 import android.os.Build
 import android.webkit.WebView
-import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
 import kotlin.coroutines.resume
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -63,66 +63,65 @@ private fun WebView.shown(wide: Int, high: Int, share: Float, from: Float): Bitm
     }
 }
 
-/** All of the page as it stands now and nothing beside it, also what is out of sight: for that it stands there as high as it is for a moment. None where it is too much for this phone. */
+/** All of the page as it stands now and nothing beside it, also what is out of sight: it is gone through from its beginning, and what is seen on the way is put together. A web view draws
+ * no more than some way around what is in sight, so to stand there as high as all of it would leave the rest empty. None where it is too much for this phone. */
 internal suspend fun PageWeb.whole(): Bitmap? {
-    val room = view.layoutParams as? FrameLayout.LayoutParams ?: return null
     // Two fingers may have brought a part of it closer.
     view.zoomBy(FARTHEST)
     delay(120)
-    val high = min((tall * view.resources.displayMetrics.density).roundToInt(), HIGHEST)
-    if (high <= 0 || view.width <= 0) return null
-    if (high <= view.height) return joined(high)
-    val (x, y) = view.scrollX to view.scrollY
-    keeps()
+    val density = view.resources.displayMetrics.density
+    val high = min((tall * density).roundToInt(), HIGHEST)
+    val (wide, seen) = view.width to view.height
+    if (high <= 0 || wide <= 0 || seen <= 0) return null
+    val share = min(1f, sqrt(ALL / (wide.toFloat() * high)))
+    val scrolls = high > seen
+    if (scrolls) keeps()
     try {
-        view.settings.offscreenPreRaster = true
-        view.layoutParams = FrameLayout.LayoutParams(room.width, high)
-        withTimeoutOrNull(2_000) { while (view.height != high) delay(16) }
-        withTimeoutOrNull(2_000) {
-            suspendCancellableCoroutine<Unit> { drawn ->
-                view.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
-                    override fun onComplete(requestId: Long) { if (drawn.isActive) drawn.resume(Unit) }
-                })
+        val all = Bitmap.createBitmap(max(1, (wide * share).toInt()), max(1, (high * share).toInt()), Bitmap.Config.ARGB_8888)
+        val on = Canvas(all)
+        for (from in 0 until high step seen) {
+            // The last part begins where it ends with the page.
+            val at = min(from, max(0, high - seen))
+            if (scrolls) {
+                stands(at / density)
+                delay(80)
+                drawn()
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                val part = view.shown(all.width, min(all.height, ceil(seen * share).toInt()), share, 0f) ?: return null
+                on.drawBitmap(part.plain() ?: return null, 0f, at * share, null)
+            } else {
+                on.save()
+                on.translate(0f, at * share)
+                view.on(on, share, 0f)
+                on.restore()
             }
         }
-        delay(400)
-        return joined(high)
-    } catch (cancelled: CancellationException) { throw cancelled } catch (_: RuntimeException) {
+        return all
+    } catch (_: OutOfMemoryError) { return null } catch (cancelled: CancellationException) { throw cancelled } catch (_: RuntimeException) {
         // It was left meanwhile.
         return null
-    } finally {
-        view.settings.offscreenPreRaster = false
-        view.layoutParams = room
-        view.postDelayed({
-            view.scrollTo(x, y)
-            back()
-        }, 60)
-    }
+    } finally { if (scrolls) back() }
 }
 
-/** The page from its beginning down to [high], put together of parts: none is higher than what every phone's graphics can hold. */
-private fun PageWeb.joined(high: Int): Bitmap? {
-    try {
-        val share = min(1f, sqrt(ALL / (view.width.toFloat() * high)))
-        val all = Bitmap.createBitmap(max(1, (view.width * share).toInt()), max(1, (high * share).toInt()), Bitmap.Config.ARGB_8888)
-        val on = Canvas(all)
-        if (Build.VERSION.SDK_INT >= 29) {
-            for (from in 0 until all.height step PART) {
-                val part = view.shown(all.width, min(PART, all.height - from), share, from.toFloat()) ?: return null
-                on.drawBitmap(part.plain() ?: return null, 0f, from.toFloat(), null)
-            }
-        } else view.on(on, share, 0f)
-        return all
-    } catch (_: OutOfMemoryError) { return null } catch (_: RuntimeException) { return null }
+/** Until what the page says now is what the view would draw. */
+private suspend fun PageWeb.drawn() {
+    withTimeoutOrNull(2_000) {
+        suspendCancellableCoroutine<Unit> { drawn ->
+            view.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) { if (drawn.isActive) drawn.resume(Unit) }
+            })
+        }
+    }
+    delay(120)
 }
 
 /** One that can be written to a file. */
 private fun Bitmap.plain(): Bitmap? = if (config == Bitmap.Config.HARDWARE) copy(Bitmap.Config.ARGB_8888, false) else this
 
 private const val LARGEST = 3_000_000f
-/** So many pixels of a page at most are in a picture of it that is given away, so high is the page then, and so high each part that it is put together of. */
+/** So many pixels of a page at most are in a picture of it that is given away, and it goes so far down. */
 private const val ALL = 24_000_000f
 private const val HIGHEST = 16_000
-private const val PART = 2_048
 /** What a web view is told to have it stand as far away as it can. */
 private const val FARTHEST = .02f

@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -229,7 +230,7 @@ internal fun rememberTalker(talk: Talk, names: () -> List<String>): Talker {
             sounds?.abandonAudioFocusRequest(quiet)
         }
     }
-    LaunchedEffect(talk, busy) { if (busy) app.getSystemService(AudioManager::class.java)?.let { untilCalled(it, app.mainExecutor); talk.finish() } }
+    LaunchedEffect(talk, busy) { if (busy) app.getSystemService(AudioManager::class.java)?.let { untilCalled(it, ContextCompat.getMainExecutor(app)); talk.finish() } }
     // A person who does not look at it feels when to begin.
     val haptic = LocalHapticFeedback.current
     val listens = talk.phase == Talk.Phase.Listens

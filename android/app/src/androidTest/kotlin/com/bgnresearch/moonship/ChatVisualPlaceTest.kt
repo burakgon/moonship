@@ -172,7 +172,7 @@ internal class ChatVisualPlaceTest {
     }
 
     @Test fun whatIsUnderAPageThatIsOutOfSightStaysWhereItIs() {
-        show(mapOf("one" to DrawnPages.bars), answer("w1", words(1, 8) + "\n\n" + line("one") + "\n\n" + words(9, 20)), waits = true)
+        show(mapOf("one" to DrawnPages.bars), answer("w1", words(1, 8) + "\n\n" + line("one") + "\n\n" + words(9, 32)), waits = true)
         brings(-.35f) { all("page-head").firstOrNull() }
         val under = moved("Paragraph 12:") {
             ui.runOnUiThread { chat.answers() }
@@ -339,7 +339,7 @@ internal class ChatVisualPlaceTest {
         show(mapOf("one" to DrawnPages.long), answer("w1", words(1, 2) + "\n\n" + line("one")), runs = true)
         until("it stands") { all("page-web").size == 1 }
         val small = webs().single()
-        brings(.2f) { all("page-head").firstOrNull() }
+        brings(.15f) { all("page-head").firstOrNull() }
         ui.onNodeWithTag("page-head").performClick()
         until("it is large") { all("page-large-web").size == 1 }
         val large = webs().single()
@@ -355,6 +355,7 @@ internal class ChatVisualPlaceTest {
         // As a picture: sixty rows of 50 dp, though a few of them are in sight.
         val drawn = hands("page-picture")
         assertEquals("image/png" to "Page one.png", drawn.type to drawn.name)
+        if (InstrumentationRegistry.getArguments().getString("capture") == "yes") java.io.File(ui.activity.cacheDir, "test-whole-page.png").writeBytes(drawn.bytes)
         val picture = checkNotNull(BitmapFactory.decodeByteArray(drawn.bytes, 0, drawn.bytes.size))
         assertEquals("all of it, and nothing under it", 3_000f, picture.height / density, 30f)
         val last = (picture.height - (50 * density).toInt() until picture.height).any { y -> (0 until picture.width).any { x -> contrasts(picture.getPixel(x, y), picture.getPixel(2, 2)) } }

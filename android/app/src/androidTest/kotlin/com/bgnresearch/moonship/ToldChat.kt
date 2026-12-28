@@ -278,7 +278,8 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
             "answer" -> {
                 val given = JSONObject().put("by", "Ada’s phone")
                 for (name in listOf("choice", "answers", "words")) given.putOpt(name, request.opt(name))
-                tells(JSONObject(items.getValue(request.getString("ask")).toString()).put("state", "answered").put("answer", given))
+                // What an agent asks that the chat's own began is none of its items.
+                items[request.getString("ask")]?.let { tells(JSONObject(it.toString()).put("state", "answered").put("answer", given)) }
             }
             // Back to before the message: it goes with all that came after it, and its words are the answer.
             "rewind" -> {

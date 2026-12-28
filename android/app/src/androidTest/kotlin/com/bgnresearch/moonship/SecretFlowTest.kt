@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -8,7 +9,6 @@ import androidx.compose.ui.test.performTextInput
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -30,7 +30,9 @@ internal class SecretFlowTest {
         stage.settles()
         ui.onNodeWithTag("secret-save").assertIsNotEnabled()
         ui.onNodeWithTag("secret-field-NPM_TOKEN").performTextInput("hunter2")
-        assertFalse("nobody reads it over a shoulder", stage.reads("hunter2"))
+        // Its dots are seen in the picture; who hears the screen is told that it is a password, as of every other one.
+        assertTrue(SemanticsProperties.Password in ui.onNodeWithTag("secret-field-NPM_TOKEN").fetchSemanticsNode().config)
+        stage.shows("typed")
         stage.tap("secret-save")
         ui.waitUntil("it is given", 5_000) { stage.chat.heard("answer").isNotEmpty() }
         assertEquals("""{"NPM_TOKEN":"hunter2"}""", stage.chat.heard("answer").single().getJSONObject("secret").toString())

@@ -127,6 +127,8 @@ internal object PageWalls {
     const val COLORS = "c"
     const val KEEPS = "k"
     const val BACK = "b"
+    /** With how far down, in the page's own measure: it stands there at once, with no bar beside it, until it goes back. */
+    const val STANDS = "s"
 
     /** Runs at the start of each document, before anything of the page does: what only this may say to the app is out of the page's reach by then, and so are calls to other browsers, for which
      * no policy has a word. In the page's own frame, and in none that the page makes, it goes on: it says how high the page is at which width, which parts of it a finger moves, each with its
@@ -142,7 +144,8 @@ let told=0,width=0,box=0,out=0,due=false,seeks=false,parts="",at=0;
 say('"here":1');
 port.addEventListener("message",event=>{const words=event.data,own=doc.getElementById("${PageColors.THEME}");
  if(words==="$HEARS")say('"hears":1');else if(words[0]==="$COLORS"){if(own)own.textContent=words.slice(1)}else if(words==="$KEEPS")at=self.scrollY;
- else if(words==="$BACK"){const goes=()=>go(0,at);goes();self.addEventListener("resize",goes,{once:true});after(()=>self.removeEventListener("resize",goes),1500)}});
+ else if(words[0]==="$STANDS"){doc.documentElement.style.scrollbarWidth="none";go({left:0,top:+words.slice(1),behavior:"instant"})}
+ else if(words==="$BACK"){doc.documentElement.style.scrollbarWidth="";const goes=()=>go(0,at);goes();self.addEventListener("resize",goes,{once:true});after(()=>self.removeEventListener("resize",goes),1500)}});
 const measure=()=>{due=false;const all=doc.documentElement;if(!all||!doc.body)return;
  const high=ceil(all.getBoundingClientRect().height-.1),whole=all.scrollHeight,wide=round(self.innerWidth);
  if(whole>self.innerHeight&&whole>high)out=whole;else if(high!==box)out=0;
@@ -436,6 +439,7 @@ internal class PageWeb(context: Context, val page: VisualPage, private val net: 
     /** Has it keep in mind how far it is scrolled in itself, and go back there. */
     fun keeps() { reply?.postMessage(PageWalls.KEEPS) }
     fun back() { reply?.postMessage(PageWalls.BACK) }
+    fun stands(down: Float) { reply?.postMessage(PageWalls.STANDS + down) }
 
     /** It is shown in [context]'s window from now on. */
     fun comes(context: Context) {
