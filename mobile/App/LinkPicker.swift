@@ -14,6 +14,8 @@ struct PressedLink: Identifiable {
     /// Where a program of the computer waits for the answer of the sign-in
     /// that the link begins.
     let signIn: OwnPort?
+    /// It was read whole and pressed to be opened on this phone: it is not asked where.
+    var here = false
 
     init?(_ url: URL, host: Computer, terminal: Terminal?) {
         guard let address = WebAddress(url.absoluteString) else { return nil }
@@ -103,6 +105,8 @@ extension Fleet {
 struct LinkQuestion: ViewModifier {
     /// Nothing else is shown over the window.
     let ready: Bool
+    /// Leads out of the app, as a link of any app does.
+    static var leave: (URL) -> Void = { UIApplication.shared.open($0) }
     @State private var signing: Task<Void, Never>?
     @Environment(Fleet.self) private var fleet
     @Environment(\.webAuthenticationSession) private var signIn
@@ -114,7 +118,7 @@ struct LinkQuestion: ViewModifier {
         content
             .askInMiddle(
                 Text(verbatim: fleet.link.map { Self.shown($0.url) } ?? ""),
-                item: Binding(get: { ready ? fleet.link : nil }, set: { fleet.link = $0 }),
+                item: Binding(get: { ready && fleet.link?.here == false ? fleet.link : nil }, set: { fleet.link = $0 }),
                 message: fleet.link.map(words)
             ) { item in
                 Button("Open on This Phone") { openHere(item) }
@@ -125,6 +129,11 @@ struct LinkQuestion: ViewModifier {
                     .accessibilityIdentifier("link-copy")
             }
             .onChange(of: gone) { _, gone in if gone { fleet.link = nil } }
+            .onChange(of: fleet.link?.here == true ? fleet.link?.id : nil, initial: true) { _, id in
+                guard id != nil, let link = fleet.link else { return }
+                fleet.link = nil
+                openHere(link)
+            }
     }
 
     private func words(_ item: PressedLink) -> Text {
@@ -144,7 +153,7 @@ struct LinkQuestion: ViewModifier {
     }
 
     private func openHere(_ item: PressedLink) {
-        guard let port = item.signIn else { return UIApplication.shared.open(item.url) }
+        guard let port = item.signIn else { return Self.leave(item.url) }
         signing?.cancel()
         signing = Task {
             // The browser comes back to this phone's own address: for as long
@@ -185,6 +194,20 @@ extension Fleet {
         }
         guard let pressed = PressedLink(url, host: host, terminal: terminal) else { return false }
         if pressed.isOwn { browse(pressed) } else { link = pressed }
+        return true
+    }
+
+    /// Opens a page that the person read the address of, without asking where: in their own
+    /// browser on this phone, or one of the computer itself in that computer's. False where it is
+    /// no page of the web.
+    func openHere(_ url: URL, on host: Computer, in terminal: Terminal?) -> Bool {
+        guard var pressed = PressedLink(url, host: host, terminal: terminal) else { return false }
+        if pressed.isOwn {
+            browse(pressed)
+        } else {
+            pressed.here = true
+            link = pressed
+        }
         return true
     }
 

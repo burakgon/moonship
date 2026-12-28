@@ -320,6 +320,7 @@ struct ChatSheets: ViewModifier {
                 case .pasted(let id):
                     if let file = feed.attached.first(where: { $0.id == id }) { ChatPastedSheet(feed: feed, file: file) }
                 case .choice(let look): ChatPreviewSheet(feed: feed, look: look)
+                case .form(let ask): ChatFormSheet(feed: feed, ask: ask)
                 case .panel, .about: EmptyView()
                 }
             }

@@ -1840,6 +1840,30 @@
 "Or write your own" = "Ya da kendiniz yazın";
 "Add a note to your choice" = "Seçiminize bir not ekleyin";
 "An answer takes up to %lld files." = "Bir yanıtla en çok %lld dosya gider.";
+"Decline" = "Reddet";
+"Accept" = "Kabul Et";
+"Fill In…" = "Doldur…";
+"Needed" = "Gerekli";
+"Filled in" = "Dolduruldu";
+"Accepted" = "Kabul edildi";
+"Declined" = "Reddedildi";
+"Opened" = "Açıldı";
+"Open Page" = "Sayfayı Aç";
+"Open Again" = "Yeniden Aç";
+"Opened in your browser." = "Tarayıcınızda açıldı.";
+"This is needed." = "Bu gerekli.";
+"This is no number." = "Bu bir sayı değil.";
+"Only a whole number fits here." = "Buraya yalnızca tam sayı yazılabilir.";
+"This is no email address." = "Bu bir e-posta adresi değil.";
+"This is no address." = "Bu bir adres değil.";
+"At least %@." = "En az %@.";
+"At most %@." = "En çok %@.";
+"At least 1 letter." = "En az 1 harf.";
+"At least %lld letters." = "En az %lld harf.";
+"At most 1 letter." = "En çok 1 harf.";
+"At most %lld letters." = "En çok %lld harf.";
+"Choose at least %lld." = "En az %lld tane seçin.";
+"Choose at most %lld." = "En çok %lld tane seçin.";
 "It went to the agent before it could be edited." = "Düzenlenemeden ajana gitti.";
 
 /* A message whose conversation ended before it could go. */

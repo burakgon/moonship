@@ -118,6 +118,42 @@ import XCTest
         stage.host.browser.reset()
     }
 
+    /// A page whose address was read and pressed to be opened, as a server's sign-in, is not
+    /// asked about once more: it opens in the person's own browser, once, also where a Duo is
+    /// folded with it. One of the computer itself opens in that computer's, and what is no page
+    /// of the web nowhere.
+    func testAPageThatWasReadBeforeOpensWithoutBeingAskedAbout() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let before = LinkQuestion.leave
+        var left: [String] = []
+        LinkQuestion.leave = { left.append($0.absoluteString) }
+        defer { LinkQuestion.leave = before }
+        stage.fleet.compactColumn = .detail
+        try await stage.until("No Terminal is in sight") { stage.canvas != nil }
+        let terminal = try XCTUnwrap(stage.host.terminals[1])
+        func open(_ address: String) throws -> Bool {
+            stage.fleet.openHere(try XCTUnwrap(URL(string: address)), on: stage.host, in: terminal)
+        }
+        XCTAssertTrue(try open("https://" + address))
+        try await stage.until("The page did not open") { !left.isEmpty }
+        for open in [true, false] { try await stage.fold(open: open) }
+        XCTAssertEqual(left, ["https://" + address])
+        XCTAssertNil(stage.fleet.link)
+        XCTAssertNil(stage.over)
+        nothingOpened(in: stage)
+        for address in ["file:///etc/hosts", "ssh://office.invalid", "javascript:alert(1)"] {
+            XCTAssertFalse(try open(address), address)
+            XCTAssertNil(stage.fleet.link, address)
+        }
+        XCTAssertTrue(try open("http://localhost:4173/?week=w12#plan"))
+        try await stage.until("The computer's browser is not in sight") { stage.host.browser.current != nil }
+        XCTAssertEqual(stage.host.browser.current?.address.absoluteString, "http://localhost:4173/?week=w12#plan")
+        guard case .browser? = stage.fleet.panel else { return XCTFail("The browser is not in sight.") }
+        XCTAssertEqual(left.count, 1)
+        stage.host.browser.reset()
+    }
+
     /// The program that waits for a sign-in is told by the address that the
     /// sign-in comes back to, as the window reads it.
     func testASignInThatComesBackToTheComputerIsKnown() throws {

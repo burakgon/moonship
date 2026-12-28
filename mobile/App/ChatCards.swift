@@ -250,8 +250,23 @@ enum ChatAsk {
     /// The sign of that line: a no has no tick.
     static func sign(_ item: ChatItem) -> String {
         if item.state == "gone" { return "minus.circle" }
+        if isServers(item) { return declined(item) ? "xmark.circle" : "checkmark.circle" }
         let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == item["answer"]?["choice"]?.string }
         return named?["no"]?.bool == true ? "xmark.circle" : "checkmark.circle"
+    }
+
+    /// A server that the agent works with asks it (`ChatServerCard`).
+    static func isServers(_ item: ChatItem) -> Bool { ["form", "link"].contains(item["of"]?.string ?? "") }
+
+    /// What a server asked was not given.
+    private static func declined(_ item: ChatItem) -> Bool { item["answer"]?["choice"]?.string == "decline" }
+
+    /// How what a server asked was answered.
+    private static func answered(_ item: ChatItem) -> String {
+        if declined(item) { return String(localized: "Declined") }
+        if item["of"]?.string == "link" { return String(localized: "Opened") }
+        return item["fields"]?.array?.isEmpty == false
+            ? String(localized: "Filled in") : String(localized: "Accepted")
     }
 
     /// The folders the question of trust is about, whole: where they are
@@ -279,6 +294,11 @@ enum ChatAsk {
             words =
                 (item["of"]?.string == "choose" ? ChatMarkdown.line(title) : title) + " "
                 + String(localized: "(withdrawn)")
+        } else if isServers(item) {
+            // "Filled in: Where should the report go?", "Declined: Sign in to orbit".
+            let title = item["title"]?.string ?? ""
+            let asked = ChatAsk.words(title) ?? item["server"]?.string ?? ""
+            words = asked.isEmpty ? answered(item) : "\(answered(item)): \(asked)"
         } else if item["trust"]?.bool == true {
             // "Trusted orbit", "Not trusted: web and server".
             let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == answer?["choice"]?.string }

@@ -163,7 +163,7 @@ import Testing
             told = [self.line(["n": 0, "state": state])]
         case "answer":
             guard let id = line["ask"] as? String, asks.contains(id) else { return [refusal(key, "It was withdrawn.")] }
-            var given = line.filter { ["choice", "answers", "words", "notes"].contains($0.key) }
+            var given = line.filter { ["choice", "answers", "words", "notes", "form"].contains($0.key) }
             given["by"] = UIDevice.current.name
             given["files"] = (line["files"] as? [String: [String]])?.mapValues { $0.map { ["name": named[$0] ?? $0] } }
             told = [unask(id, as: "answered", given)]
@@ -528,6 +528,21 @@ import Testing
     /// The sheet over the chat.
     var sheet: UISheetPresentationController? {
         window?.rootViewController?.presentedViewController?.sheetPresentationController
+    }
+
+    /// Presses the sign at the end of that sheet's bar, once it takes a press.
+    func confirm(_ place: SourceLocation = #_sourceLocation) async throws {
+        func page(_ of: UIViewController?) -> UINavigationController? {
+            (of as? UINavigationController) ?? of?.children.lazy.compactMap(page).first
+        }
+        var sign: UIBarButtonItem? {
+            page(sheet?.presentedViewController)?.topViewController?
+                .navigationItem.trailingItemGroups.last?.barButtonItems.last
+        }
+        try await until({ sign?.isEnabled == true }, place)
+        let pressed = try #require(sign, sourceLocation: place)
+        _ = pressed.target?.perform(pressed.action, with: pressed)
+        try await Task.sleep(for: .milliseconds(60))
     }
 
     /// What these words scroll in, on that sheet where there is one: the

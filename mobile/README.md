@@ -213,6 +213,14 @@ the answer. Fold the card with its arrow, and the field is for a message. A
 sub-agent that asks is named on a line of its own, and a tap on that leads to
 its step.
 
+A server the agent works with, over MCP, may ask too, and its name stands on
+the card. A yes or no is **Accept** or **Decline**. Where it wants to know
+more, **Fill In…** opens a form with a row for each thing: what the server put
+in there is yours to change, what does not fit is said under its row, and what
+you filled in is kept until you send it or the card goes. A page to sign in at
+shows its whole address and the name of its site first. **Open Page** opens it
+in your own browser, and **Done** tells the server that you are through there.
+
 The last line of a conversation says what the agent does now and for how long.
 What it thinks is such a line, too, and a tap opens its words. Over the field
 stands the list of what it set out to do, where it keeps one, with the step it

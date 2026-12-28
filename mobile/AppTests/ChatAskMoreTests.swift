@@ -191,7 +191,9 @@ import Testing
         #expect(told.answers == ["a": ["As here"], "b": []])
         #expect(told.files == ["a": ["ring.png"], "b": ["box.log", "late.png"]])
         #expect(talk.asked("file").count == 3 && talk.asked("send").isEmpty)
-        #expect(feed.attached.isEmpty && feed.writing.answers.isEmpty && feed.draft.isEmpty)
+        // Once it hears that they were taken, the phone has nothing of them left.
+        try await talk.until { feed.writing.answers.isEmpty }
+        #expect(feed.attached.isEmpty && feed.draft.isEmpty)
         let item = try #require(feed.items.first { $0.id == "q1" })
         let lines = ChatAsk.given(item, said: nil, me: "x", device: "iPhone").map { $0.answer.map(\.text).joined() }
         #expect(lines == ["As here · ring.png", "box.log · late.png"])

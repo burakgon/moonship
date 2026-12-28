@@ -138,13 +138,14 @@ struct FactRow<Name: View>: View {
     }
 }
 
-/// A field's name, and the field at the row's end; at the largest sizes
-/// under its name, as wide as the row.
+/// A field's name, and the field at the row's end; at the largest sizes, and
+/// where its name is that long (`over`), under its name, as wide as the row.
 struct FieldRow: LabeledContentStyle {
+    var over = false
     @Environment(\.dynamicTypeSize) private var type
 
     func makeBody(configuration: Configuration) -> some View {
-        if type.isAccessibilitySize {
+        if over || type.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 2) {
                 configuration.label
                 configuration.content

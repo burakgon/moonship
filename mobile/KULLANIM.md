@@ -224,6 +224,15 @@ yanıtla birlikte fotoğraf ya da dosya verir. Kartı okuyla katlarsanız alan b
 mesaj içindir. Soran bir alt ajansa adı ayrı bir satırda yazar; dokununca
 adımına gidersiniz.
 
+Ajanın MCP ile çalıştığı bir sunucu da soru sorabilir; o zaman kartta
+sunucunun adı yazar. Evet ya da hayır isteyene **Kabul Et** ya da **Reddet**
+dersiniz. Daha fazlasını isteyen için **Doldur…**, her şeyin kendi satırında
+durduğu bir form açar: sunucunun yazdıklarını değiştirebilirsiniz, uymayan
+kendi satırının altında söylenir, doldurduklarınız siz gönderene ya da kart
+gidene kadar kalır. Oturum açmanız istenen bir sayfanın önce tam adresi ve
+sitesinin adı gösterilir. **Sayfayı Aç** onu kendi tarayıcınızda açar,
+**Bitti** de sunucuya orada işinizin bittiğini bildirir.
+
 Konuşmanın son satırı ajanın şu an ne yaptığını ve bunun ne kadardır sürdüğünü
 söyler. Düşündüğü de böyle bir satırdır; dokununca sözleri açılır. Ajan bir
 yapılacaklar listesi tutuyorsa liste, hangi adımda olduğu ve ne kadarının

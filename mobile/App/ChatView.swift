@@ -246,6 +246,10 @@ struct ChatView: View {
         }
         if let ask, ask["of"]?.string == "choose" {
             ChatQuestionCard(item: ask, feed: feed, typing: typing, folded: folded, unfold: unfold).id(ask.id)
+        } else if let ask, ChatAsk.isServers(ask) {
+            ChatServerCard(
+                item: ask, feed: feed, host: host, terminal: terminal, typing: typing, folded: folded, unfold: unfold
+            ).id(ask.id)
         } else if let ask {
             ChatApprovalCard(item: ask, feed: feed, typing: typing, folded: folded, unfold: unfold).id(ask.id)
         } else {

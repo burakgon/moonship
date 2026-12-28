@@ -393,7 +393,7 @@ extension ChatSheet {
     var page: Bool {
         switch self {
         case .panel, .about: true
-        case .running, .continueWith, .access, .shows, .note, .ran, .output, .pasted, .choice: false
+        case .running, .continueWith, .access, .shows, .note, .ran, .output, .pasted, .choice, .form: false
         }
     }
 }

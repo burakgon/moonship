@@ -1541,6 +1541,8 @@ enum ChatSheet: Identifiable, Equatable {
     case ran(String), output(String)
     /// A long paste in the field, and what a choice of the question would look like.
     case pasted(UUID), choice(ChatPreview.Look)
+    /// The form that a server asks to be filled in, by its card.
+    case form(String)
     var id: String {
         switch self {
         case .panel(let panel): "panel-" + panel.rawValue
@@ -1548,6 +1550,7 @@ enum ChatSheet: Identifiable, Equatable {
         case .output(let step): "output-" + step
         case .pasted(let file): "pasted-" + file.uuidString
         case .choice(let look): "choice-" + look.ask
+        case .form(let ask): "form-" + ask
         case .access: "access"
         case .shows: "shows"
         case .note: "note"
@@ -1591,6 +1594,7 @@ extension ChatFeed {
         } else if questions.ask != nil {
             notAsking()
         }
+        followForms()
     }
 
     /// The question the agent asks now: what was chosen and written for it

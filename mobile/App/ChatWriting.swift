@@ -97,6 +97,15 @@ final class ChatWriting {
     /// Notes on the plans of the conversation, which go with the answers to
     /// them, and what is typed of one.
     var plans: PlanBook { didSet { if plans != oldValue { keepPlans() } } }
+    /// What was filled in of the forms that servers of the agent's ask for, by what each asks
+    /// (`ChatForm.print`): it is there again as the sheet is opened next, also after the app ended.
+    var forms: [String: ChatFormFill] {
+        didSet {
+            guard let chat, forms != oldValue, !Self.pictured else { return }
+            let kept = forms.isEmpty ? nil : try? Self.json.encode(forms)
+            UserDefaults.standard.set(kept, forKey: Self.filled + chat)
+        }
+    }
     /// The words are a line to run: a "!" was typed into the empty field (`ChatFeed.staysLine`).
     /// That is known here alone and only for now: words that are kept are words.
     var isLine = false
@@ -142,6 +151,9 @@ final class ChatWriting {
         card = chat.flatMap { UserDefaults.standard.string(forKey: Self.answers + $0) }
         let noted = chat.flatMap(Self.noted)
         plans = noted?.book ?? PlanBook()
+        forms =
+            chat.flatMap { UserDefaults.standard.data(forKey: Self.filled + $0) }
+            .flatMap { try? JSONDecoder().decode([String: ChatFormFill].self, from: $0) } ?? [:]
         agreed = kept?.agreed ?? ChatShared(words)
         said = kept?.said
         let beside = chat.flatMap(Self.beside)
@@ -194,7 +206,7 @@ final class ChatWriting {
 
     static let files = "chat-files-", plans = "chat-plans-"
     private static let words = "chat-draft-", untold = "chat-untold-", answers = "chat-answers-",
-        changed = "chat-editing-"
+        changed = "chat-editing-", filled = "chat-forms-"
     private static let json: JSONEncoder = {
         let json = JSONEncoder()
         json.outputFormatting = .sortedKeys
@@ -254,6 +266,7 @@ final class ChatWriting {
     func forget() {
         dropFiles()
         plans = PlanBook()
+        forms = [:]
     }
 
     /// The computer was removed: the files chosen for its chats go with it,
