@@ -161,6 +161,12 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   It is asked `{"n":1,"until":MS,"do":"show","id"?}` (a new conversation without `id`), `"do":"compact"` with `words`,
   or `"do":"context"` with `"whole":true` for what fills it, and answers `{"n":1,"ok":…}` or `{"n":1,"error":WHY}`. What it
   hears of after `until` it does not do.
+  Its MCP servers it tells behind the first line and at each change, `{"servers":[{"name","scope"?,"state"}]}`, and takes
+  `"do":"mcp"` with `"args":"disable NAME"` (`enable`, `reconnect`), where `can` has "mcp" (0.53). A compaction asked for over
+  the line that comes to nothing is `{"uncompacted":WHY}`. What a server asks comes from a hook of the mod's, `moonship hook
+  claude-asks`, which waits at the same program: `{"form":ID,"request":{…}}` to the follower, with none of it once the hook is
+  gone, and back `{"form":ID,"reply":{"action":"accept|decline","content"?}}`, or without a reply where the Terminal is to ask.
+  The follower says `{"forms":true}` while a client is there: until then, and after `false`, no hook waits.
   The mod brings a skill (0.51), `moonship:visuals`: how Claude Code draws a page, an HTML file, into its answer, in its
   Terminal and in a chat alike. Its words name the folder for the pages of that very conversation,
   `<state>/visuals/claude-SESSION`, which `moonship hook visuals claude SESSION` makes for its owner alone and says. What

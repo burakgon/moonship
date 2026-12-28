@@ -78,6 +78,13 @@ impl Follow {
                 Said::Question(asked) => self.is_asked(&asked),
                 Said::Over(ended) => self.is_over(&ended),
                 Said::Asks(asked) => self.is_to_allow(&asked),
+                Said::Servers(servers) => self.servers_are(&servers),
+                Said::Uncompacted(why) => {
+                    self.grow();
+                    self.reader.not_compacted(&why, now_ms());
+                    self.tell();
+                }
+                Said::Form(id, asked) => self.is_to_fill(&id, asked.as_ref()),
                 Said::Answer(n, said) => {
                     if self.measured.asked.take_if(|asked| *asked == n).is_some() {
                         self.holds_now(&said.unwrap_or_default());

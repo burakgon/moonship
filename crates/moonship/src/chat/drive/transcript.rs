@@ -184,6 +184,11 @@ pub struct Transcript {
     pub version: Option<String>,
     /// What the conversation is called.
     pub called: called::Called,
+    /// The goal it works for (0.53).
+    pub goal: Option<goal::Goal>,
+    /// When it was told last that compacting came to nothing: heard of it in
+    /// two ways it is said once.
+    uncompacted: Option<f64>,
     /// How full it was when Claude Code last compacted it by itself: the
     /// transcript tells no other size.
     pub room: Option<f64>,
@@ -1509,6 +1514,17 @@ impl Transcript {
                     self.set(J::obj().with("id", format!("r-{uuid}")).with("kind", "note").with("tone", "plain").with("text", format!("Recap: {words}")).with("of", "recap"));
                 }
             }
+            // A command of its own that came to nothing.
+            Some("local_command") => {
+                let command = record.get("commandRun").and_then(|run| run.str("command"));
+                let failed = record.get("commandOutcome").and_then(|outcome| outcome.str("kind")) == Some("failed");
+                if command == Some("compact") && failed {
+                    let words = record.str("content").unwrap_or_default();
+                    let words = tag(words, "local-command-stderr").or_else(|| tag(words, "local-command-stdout")).unwrap_or_default();
+                    let id = format!("r-{}", record.str("uuid").unwrap_or_default());
+                    self.is_not_compacted(words, &id, when);
+                }
+            }
             // Claude Code's own words to the person, such as on a limit. What
             // it says of Moonship's mod was asked for in the chat, which shows
             // what came of it.
@@ -1611,7 +1627,19 @@ impl Transcript {
         }
     }
 
-    fn attachment(&mut self, record: &J) {
+    /// Claude Code could not compact: written down where it was asked in the
+    /// Terminal, and told by Moonship's mod where from the chat.
+    pub fn not_compacted(&mut self, words: &str, when: f64) {
+        self.is_not_compacted(words, &format!("uncompacted-{when:.0}"), when);
+    }
+
+    fn is_not_compacted(&mut self, words: &str, id: &str, when: f64) {
+        if self.uncompacted.replace(when).is_none_or(|before| (when - before).abs() > 10_000.) {
+            self.set(crate::chat::failed::not_compacted("Claude Code", words, J::obj().with("id", id)));
+        }
+    }
+
+    fn attachment(&mut self, record: &J, when: f64) {
         let attachment = record.get("attachment").cloned().unwrap_or_default();
         if goal::heard(&mut self.goal, &attachment, when) {
             return;

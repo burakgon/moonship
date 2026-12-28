@@ -616,8 +616,16 @@ impl Claude {
 
     fn note(&mut self, tone: &str, text: &str, action: Option<(&str, &str)>) {
         self.notes += 1;
-        let id = format!("note-{}-{}", self.notes, &crate::chat::journal_id()[..8]);
-        let mut note = J::obj().with("id", id).with("kind", "note").with("tone", tone).with("text", text);
+        J::obj().with("id", format!("note-{}-{}", self.notes, &crate::chat::journal_id()[..8]))
+    }
+
+    fn not_compacted(&mut self, said: &str) {
+        let note = self.note_anew();
+        self.events.push(Event::Set(crate::chat::failed::not_compacted("Claude Code", said, note)));
+    }
+
+    fn note(&mut self, tone: &str, text: &str, action: Option<(&str, &str)>) {
+        let mut note = self.note_anew().with("kind", "note").with("tone", tone).with("text", text);
         if let Some((id, name)) = action {
             note.set("action", J::obj().with("id", id).with("name", name));
         }
@@ -785,6 +793,10 @@ impl Claude {
             "status" => {
                 self.told_mode(frame);
                 self.compacting = frame.str("status") == Some("compacting");
+                if frame.str("compact_result") == Some("failed") {
+                    self.idles = false;
+                    self.not_compacted(frame.str("compact_error").unwrap_or_default());
+                }
                 let phase = if self.compacting { J::obj().with("phase", "compacting") } else { J::obj().with("phase", J::Null).with("doing", J::Null) };
                 self.events.push(Event::State(phase));
             }

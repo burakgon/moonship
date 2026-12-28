@@ -386,9 +386,11 @@ async function idle(ask, $, act) {
     throw why;
 }
 
-// Compacting takes as long as an answer: whoever asked hears that it began.
-// What stands in its way is said at once.
+// Compacting takes as long as an answer: whoever asked hears that it began, and
+// that nothing came of it, where it is so. What stands in its way is said at
+// once.
 function begun($, compacting) {
-    compacting.catch(() => {});
-    return Promise.race([compacting.then(({ skip }) => ({ skip })), $.clock.sleep(250).then(() => ({}))]);
+    let under;
+    compacting.catch((error) => under && say($, { uncompacted: String(error?.message ?? error) }));
+    return Promise.race([compacting.then(({ skip }) => ({ skip })), $.clock.sleep(250).then(() => ((under = true), {}))]);
 }

@@ -286,6 +286,12 @@ impl Line {
                 all.push(Said::Question(said));
             } else if said.str("over").is_some() {
                 all.push(Said::Over(said));
+            } else if let Some(servers) = said.get("servers") {
+                all.push(Said::Servers(servers.clone()));
+            } else if let Some(why) = said.str("uncompacted") {
+                all.push(Said::Uncompacted(why.to_owned()));
+            } else if let Some(form) = said.str("form") {
+                all.push(Said::Form(form.to_owned(), said.get("request").cloned()));
             } else if said.str("asks").is_some() {
                 all.push(Said::Asks(said));
             }
@@ -498,7 +504,7 @@ mod tests {
         assert_eq!(code.next().text(), r#"{"compacts":{"instructions":"the tests"}}"#);
         code.answer().unwrap();
         // One that takes its time is told as it began; that it failed is
-        // Claude Code's to say, and no fault of the mod's.
+        // told once it did, and no fault of the mod's.
         code.is(r#""heavy":6000"#);
         code.asks(r#"{"do":"compact"}"#, 9000.);
         let began = Instant::now();
@@ -506,6 +512,7 @@ mod tests {
         code.answer().unwrap();
         assert!(began.elapsed() < Duration::from_millis(5500), "{:?}", began.elapsed());
         std::thread::sleep(Duration::from_millis(6200).saturating_sub(began.elapsed()));
+        assert_eq!(code.said().text(), r#"{"uncompacted":"the summary failed"}"#);
         code.asks(r#"{"do":"nothing it knows"}"#, 9000.);
         assert_eq!(code.answer().unwrap_err(), "unknown");
     }

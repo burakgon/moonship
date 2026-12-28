@@ -283,6 +283,22 @@ pub fn too_old(agent: &str, said: &str) -> Failed {
     failed
 }
 
+/// The note, laid on `note` with its id, that a conversation was not compacted
+/// and is as it was, by what its agent `said` of that (0.53).
+pub fn not_compacted(agent: &str, said: &str, note: J) -> J {
+    let said = quoted(said);
+    let bare = ["Error during compaction:", "Compaction failed ·", "Compaction failed:"].iter().find_map(|begins| said.strip_prefix(begins)).unwrap_or(&said).trim();
+    let little = ["No messages to compact", "Not enough messages to compact"].iter().any(|words| bare.starts_with(words));
+    let stopped = ["Compaction canceled", "Compaction cancelled"].iter().any(|words| bare.starts_with(words));
+    let (tone, text) = match (little, stopped) {
+        (true, _) => ("plain", "There is too little said here to compact.".to_owned()),
+        (_, true) => ("plain", "Compacting was stopped. The conversation is as it was.".to_owned()),
+        _ if bare.is_empty() => ("warn", format!("{agent} could not compact the conversation. It is as it was.")),
+        _ => ("warn", format!("{agent} could not compact the conversation. It is as it was. It said: {bare}")),
+    };
+    note.with("kind", "note").with("tone", tone).with("text", text)
+}
+
 /// When a limit starts anew, as this computer's clock shows it: "14:00",
 /// "Tue 14:00".
 fn clock(ms: f64) -> String {
@@ -586,6 +602,18 @@ mod tests {
 
     /// Each kind as Claude Code 2.1.358 told it in a conversation of its
     /// own, the words of its service made up.
+    #[test]
+    fn a_compaction_that_failed_says_why_and_that_nothing_is_lost() {
+        let says = |said: &str| {
+            let note = not_compacted("Claude Code", said, J::obj());
+            format!("{} {}", note.str("tone").unwrap(), note.str("text").unwrap())
+        };
+        assert_eq!(says("Error during compaction: API Error: Connection refused"), "warn Claude Code could not compact the conversation. It is as it was. It said: API Error: Connection refused");
+        assert_eq!(says(""), "warn Claude Code could not compact the conversation. It is as it was.");
+        assert_eq!(says("Error during compaction: Not enough messages to compact."), "plain There is too little said here to compact.");
+        assert_eq!(says("Compaction canceled."), "plain Compacting was stopped. The conversation is as it was.");
+    }
+
     #[test]
     fn each_failure_of_claude_code_has_its_kind_its_sentence_and_what_helps() {
         let said = |text: &str| format!(r#""message":{{"content":[{{"type":"text","text":"{text}"}}]}}"#);
