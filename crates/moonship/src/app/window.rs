@@ -78,6 +78,7 @@ mod tidying;
 mod welcome;
 mod voice;
 mod browser_more;
+mod saying;
 mod sent_notes;
 mod forward;
 mod network;
@@ -1662,6 +1663,7 @@ impl Handler for Viewer {
         if self.closed {
             return;
         }
+        self.said_waits(view);
         if self.awaits(view) {
             return self.tell_sight(view);
         }
@@ -4586,11 +4588,19 @@ impl Viewer {
         if self.writes() {
             super::voice::hide();
         }
-        if let (Some(bar), Some(pane)) = (self.find_bar(), self.panes.get(self.focused))
+        if let (Some(mut bar), Some(pane)) = (self.find_bar(), self.panes.get(self.focused))
             && let Some(says) = pane.says()
-            && let Some(caret) = bar.draw(&says, self.card_lit(), (&self.marked.0, self.marked.1), &self.theme, &mut self.glyphs, &mut over)
         {
-            view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
+            // What is said into it stands there as what is being composed.
+            let said = self.said_to_find(pane);
+            bar.talked = said.is_some();
+            let composing = said.as_ref().map_or((self.marked.0.as_str(), self.marked.1), |said| (said.as_str(), said.chars().count()));
+            if let Some(caret) = bar.draw(&says, self.card_lit(), composing, &self.theme, &mut self.glyphs, &mut over) {
+                view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
+                if said.is_some() {
+                    self.draw_said_to_find(&bar, pane, &says, caret, &mut over);
+                }
+            }
         }
         // What a tool or a message to an agent covers stays in view behind.
         if let Some(file) = self.files.as_mut().filter(|_| self.renaming.is_some()) {

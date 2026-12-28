@@ -112,9 +112,9 @@ impl Viewer {
         let starting = self.starting_part(view, route, &goes);
         let (opening, waiting) = self.opening_part(route, &goes, |id| starting.has(id));
         let into = |target: &talking::Target| match target {
-            talking::Target::Chat(of, id) | talking::Target::Terminal(of, id) => of.same(route) && goes.has(*id),
+            talking::Target::Chat(of, id) | talking::Target::Terminal(of, id) | talking::Target::Find(of, id) => of.same(route) && goes.has(*id),
             talking::Target::NewWork(id) => starting.writing() && draft == Some(*id),
-            talking::Target::Test => false,
+            talking::Target::Field(..) | talking::Target::Test => false,
         };
         let part = Part {
             route: route.clone(),

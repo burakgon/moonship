@@ -92,14 +92,14 @@ impl Review {
 
     /// Whether there is something in it to keep.
     pub fn begun(&self) -> bool {
-        self.sending || self.verdict != 0 || !self.editor.field.value.trim().is_empty()
+        self.sending || self.verdict != 0 || self.editor.begun()
     }
 
     /// Whether Submit Review sends it, with `pending` line comments
     /// waiting: not while it is on its way; changes asked for say which;
     /// a comment has words or line comments.
     pub fn ready(&self, pending: u64) -> bool {
-        let said = !self.editor.field.value.trim().is_empty();
+        let said = self.editor.begun();
         !self.sending && (self.verdict != 2 || said) && (self.verdict != 0 || pending > 0 || said)
     }
 }

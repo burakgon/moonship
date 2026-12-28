@@ -1,12 +1,11 @@
 //! Talking instead of typing, as the window has it (0.29): the key and the
 //! menu's item, the presses on the microphones, where the words go, and
-//! their landing there: in a chat's field and the New Work page's, as
-//! if typed at the cursor; in a Terminal as a paste at its cursor, never
-//! with a Return.
+//! their landing there: in a chat's field, the New Work page's and the others
+//! (see [`super::saying`]), as if typed at the cursor; in a Terminal as a
+//! paste at its cursor, never with a Return.
 use super::*;
-use crate::app::multiline::Editor;
 use super::menu::{Menu, Offer};
-use crate::app::voice::{self as talking, Hit, Landing, heard_by::{self, Wants}};
+use crate::app::voice::{self as talking, Hit, Landing, fields::Took, heard_by::{self, Wants}};
 
 /// The menu item's titles, as talking is.
 const START: &str = "Start Talking";
@@ -597,7 +596,10 @@ impl Viewer {
 
     /// Where words would go now: the field or the Terminal with the keys,
     /// if nothing covers it.
-    fn voice_front(&self) -> Option<talking::Target> {
+    fn voice_front(&mut self) -> Option<talking::Target> {
+        if let Some(field) = self.field_with_keys() {
+            return Some(field);
+        }
         if self.voice_covered() {
             return None;
         }
@@ -615,11 +617,14 @@ impl Viewer {
         if bar.browsers.active.is_some() {
             return None;
         }
+        if let Some(find) = self.find_with_keys() {
+            return Some(find);
+        }
         if self.talks.typing(&self.connection, bar) {
             return bar.selection().map(|id| talking::Target::Chat(self.connection.clone(), id));
         }
         let pane = self.panes.get(self.focused)?;
-        if pane.talk || pane.asleep || pane.copying() || pane.finding().is_some() || bar.selection() != Some(pane.id) {
+        if pane.talk || pane.asleep || pane.copying() || bar.selection() != Some(pane.id) {
             return None;
         }
         Some(talking::Target::Terminal(self.connection.clone(), pane.id))
@@ -628,7 +633,7 @@ impl Viewer {
     /// Whether a card, a sheet or a page covers the fields words go in, and
     /// talking's controls with them. The page new work is written on has a
     /// field of its own.
-    fn voice_covered(&self) -> bool {
+    pub(super) fn voice_covered(&self) -> bool {
         self.card_in_front()
             || self.desk.page.is_some()
             || self.usage_popover.is_some()
@@ -658,7 +663,7 @@ impl Viewer {
     /// them.
     fn voice_project(&self, target: &talking::Target) -> Option<&String> {
         let (bar, root) = match target {
-            talking::Target::Chat(route, id) | talking::Target::Terminal(route, id) => {
+            talking::Target::Chat(route, id) | talking::Target::Terminal(route, id) | talking::Target::Find(route, id) => {
                 let bar = if route.same(&self.connection) { self.bar.as_ref() } else { self.fleet.bar(route) }?;
                 (bar, bar.projects.workspace(*id)?.root.clone())
             }
@@ -667,6 +672,9 @@ impl Viewer {
                 let bar = if self.connection.name() == computer { self.bar.as_ref() } else { self.fleet.routes().into_iter().find(|route| route.name() == computer).and_then(|route| self.fleet.bar(&route)) }?;
                 (bar, root)
             }
+            // The page, the panel and what is beside the chat are of the
+            // workspace in front.
+            talking::Target::Field(..) => (self.bar.as_ref()?, self.bar.as_ref()?.workspace_in_front()?.root.clone()),
             talking::Target::Test => return None,
         };
         bar.projects.words.get(&root)
@@ -694,6 +702,7 @@ impl Viewer {
         if !self.voice.possible() {
             return false;
         }
+        self.said_waits(view);
         let now = Instant::now();
         let taken = match event {
             Event::Wake => {
@@ -738,7 +747,7 @@ impl Viewer {
     }
 
     fn voice_mouse(&mut self, view: View, mouse: &native::Mouse, now: Instant) -> bool {
-        let at = talking::hit(mouse.x, mouse.y).filter(|_| !self.voice_covered() && !self.floats_over(mouse.x, mouse.y));
+        let at = talking::hit(mouse.x, mouse.y).filter(|_| !self.voice_field_covered() && !self.floats_over(mouse.x, mouse.y));
         match mouse.kind {
             MouseKind::Moved => {
                 let hit = at.map(|(hit, _)| hit);
@@ -808,7 +817,7 @@ impl Viewer {
 
     /// Lands the words that came to their end, opens what a note offers,
     /// and wakes the window when talking next needs it.
-    fn voice_after(&mut self, view: View, now: Instant) {
+    pub(super) fn voice_after(&mut self, view: View, now: Instant) {
         if self.voice.take_began() {
             windows::tell_others(view, || windows::Word::Hush);
         }
@@ -821,6 +830,13 @@ impl Viewer {
                 }))
             });
         }
+        // Nobody sees what is said into a field that has gone.
+        if self.voice_field_gone() {
+            self.voice.hush(now);
+        }
+        // Told before the words stand, so that what waited for them does not
+        // wait again.
+        self.voice.tell_field();
         for landing in self.voice.take_landing() {
             self.voice_land(view, landing, now);
         }
@@ -859,12 +875,12 @@ impl Viewer {
     /// still stand as tidied, just before the cursor.
     fn voice_raw(&mut self, view: View) {
         let Some((target, tidied, raw)) = self.voice.tidied.take() else { return };
-        let Some(editor) = self.voice_editor(&target) else { return };
-        let cursor = editor.field.cursor;
-        let value = editor.field.value.clone();
-        let Some(start) = value.get(..cursor).and_then(|before| before.rfind(tidied.as_str())).filter(|at| at + tidied.len() == cursor) else { return };
-        editor.field.anchor = start;
-        editor.insert(&raw);
+        self.voice_into(&target, &mut |editor| {
+            let cursor = editor.field.cursor;
+            let Some(start) = editor.field.value.get(..cursor).and_then(|before| before.rfind(tidied.as_str())).filter(|at| at + tidied.len() == cursor) else { return Took::Seen };
+            editor.field.anchor = start;
+            Took::Typed(editor.insert(&raw))
+        });
         match &target {
             talking::Target::Chat(route, id) => {
                 if let Some(composer) = self.talks.composer(route, *id) {
@@ -877,21 +893,13 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// The field words go in, if it is still there.
-    fn voice_editor(&mut self, target: &talking::Target) -> Option<&mut Editor> {
-        match target {
-            talking::Target::Chat(route, id) => self.talks.hears_in(route, *id),
-            talking::Target::NewWork(draft) => self.starting.card_with(*draft).map(|card| &mut card.composer.editor),
-            talking::Target::Terminal(..) | talking::Target::Test => None,
-        }
-    }
-
     /// Puts what was heard where it goes: at the cursor of its field, as a
     /// step of its own to undo, or at the Terminal's cursor as a paste.
-    /// Where the field went, it goes on the clipboard.
+    /// Where the field went, or has no room for it, it goes on the clipboard.
     fn voice_land(&mut self, view: View, landing: Landing, now: Instant) {
-        let Landing { target, text, then_return } = landing;
+        let Landing { target, text, then_return, waits } = landing;
         let in_front = self.voice_front().is_some_and(|front| front.same(&target));
+        let mut full = false;
         let landed = match &target {
             talking::Target::Terminal(route, id) => {
                 let index = self.panes.iter().position(|pane| pane.id == *id && !pane.asleep).filter(|_| route.same(&self.connection));
@@ -920,14 +928,35 @@ impl Viewer {
             // Where Return sends, and the field is still the one in front, it
             // goes as if pressed there.
             talking::Target::Chat(route, id) => self.talks.said(route, *id, &text, then_return && in_front),
-            field => self.voice_editor(field).is_some_and(|editor| talking::land(editor, &text)),
+            talking::Target::Find(route, id) => {
+                let fits = self.said_into_find(view, route, *id, &text);
+                full = fits == Some(false);
+                fits == Some(true)
+            }
+            field => {
+                self.voice_into(field, &mut |editor| {
+                    if text.is_empty() {
+                        return Took::Seen;
+                    }
+                    full = !talking::land(editor, &text);
+                    Took::Typed(!full)
+                }) && !full
+            }
         };
         if !landed {
+            if text.is_empty() {
+                return;
+            }
             if let Err(reason) = view.set_pasteboard_text(&text) {
                 eprintln!("moonship: {reason}");
             }
-            self.voice.lost(now);
+            self.voice.lost(full, now);
             return;
+        }
+        if let (talking::Target::Field(number, _), Some(held)) = (&target, waits)
+            && !self.said_goes_on(view, *number, held)
+        {
+            self.voice.stays(now);
         }
         if matches!(target, talking::Target::NewWork(_)) {
             self.starting.keep();
@@ -953,16 +982,17 @@ impl Viewer {
         match self.voice.shown.take() {
             Some(talking::Target::Chat(route, id)) => self.talks.shows_nothing_said(&route, id),
             Some(was) if ghost.as_ref().is_none_or(|(target, _)| !target.same(&was)) => {
-                if let Some(editor) = self.voice_editor(&was) {
+                self.voice_into(&was, &mut |editor| {
                     editor.heard = None;
-                }
+                    Took::Seen
+                });
             }
             _ => {}
         }
         if let Some((target, shown)) = ghost {
-            if let Some(editor) = self.voice_editor(&target) {
+            self.voice_into(&target, &mut |editor| {
                 // Shown as it will land: a space where it would touch a word.
-                let mut shown = shown;
+                let mut shown = shown.clone();
                 let f = &editor.field;
                 let before = f.value.get(..f.cursor).unwrap_or_default();
                 if !shown.text.is_empty() && talking::words::spacing(before, &shown.text, "").0 == " " {
@@ -970,9 +1000,28 @@ impl Viewer {
                     shown.settled += 1;
                 }
                 editor.heard = Some(shown);
-            }
+                Took::Seen
+            });
             self.voice.shown = Some(target);
         }
+    }
+
+    /// What is heard so far of what is said to be looked for in the Pane in
+    /// front, with the space it lands with.
+    pub(super) fn said_to_find(&self, pane: &Pane) -> Option<String> {
+        let (_, shown) = self.voice.ghost(Instant::now()).filter(|(target, _)| matches!(target, talking::Target::Find(route, id) if *id == pane.id && route.same(&self.connection)))?;
+        let field = &pane.finding()?.text;
+        let (lead, _) = talking::words::spacing(field.value.get(..field.cursor).unwrap_or_default(), &shown.text, "");
+        Some(format!("{lead}{}", shown.text))
+    }
+
+    /// The level behind the caret of the find bar, and what is said of it
+    /// under that: over it are the tabs.
+    pub(super) fn draw_said_to_find(&self, bar: &crate::app::find_bar::FindBar, pane: &Pane, says: &crate::app::find_bar::Says, caret: Rect, over: &mut Vec<Mark<'_>>) {
+        let empty = says.text.is_some_and(|text| text.value.is_empty()) && self.said_to_find(pane).is_some_and(|said| said.is_empty());
+        over.push(Mark::Clip(Some(self.card_area(pane))));
+        talking::at_caret(&mut crate::app::card::Paint { marks: over, scale: self.glyphs.scale }, &self.theme, caret, bar.typed(says), empty);
+        over.push(Mark::Clip(None));
     }
 
     /// Draws what talking shows over a Terminal it listens into.

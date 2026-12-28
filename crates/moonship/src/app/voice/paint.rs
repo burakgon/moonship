@@ -1,14 +1,16 @@
 //! How talking looks: the microphone beside a field's Send, the strip
 //! that stands in the field's line of controls while it listens (Cancel,
 //! the microphone's level as bars, how long, and Stop), the word about
-//! what happened above the field, and over a Terminal a strip of its own
-//! with the words as they come.
+//! what happened above the field; over a Terminal a strip of its own with
+//! the words as they come; and in a field that has no line of controls the
+//! level behind its caret.
 
 use super::{Hit, Look, drawn, look};
 use crate::app::{
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
+    multiline::wrap,
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::{Rgba, Theme},
@@ -64,37 +66,145 @@ fn button(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, icon: Icon, lit: bool) {
     p.sized(r, icon, 14., if lit { c.label } else { c.secondary });
 }
 
+/// The recording's red, a little lighter under the pointer.
+fn recording(t: &Theme, lit: bool) -> [u8; 3] {
+    let red = t.chrome.status[4];
+    if lit { std::array::from_fn(|i| red[i].saturating_add((0xff - red[i]) / 8)) } else { red }
+}
+
 /// Listening: the microphone, white in a round of the recording's red,
 /// which a press stops. Not a square: that is an agent's Stop, beside it.
 fn stop(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, lit: bool) {
-    let red = t.chrome.status[4];
-    let ink = if lit { std::array::from_fn(|i| red[i].saturating_add((0xff - red[i]) / 8)) } else { red };
-    p.fill(r, f64::from(r.height) / p.scale / 2., tint(ink, 0xff));
+    p.fill(r, f64::from(r.height) / p.scale / 2., tint(recording(t, lit), 0xff));
     p.sized(r, Icon::Mic, 16., [0xff; 3]);
 }
 
-/// The word about what happened: a small card of its own, its middle at
-/// `middle` and its foot at `foot`, at most `most` wide; the microphone,
-/// the words and the button of what it offers.
-fn note(p: &mut Paint<'_, '_>, t: &Theme, middle: i32, foot: i32, most: i32, (text, warn, act): &(String, bool, Option<&'static str>), lit: bool) {
-    let c = &t.chrome;
-    let (pad, icon, gap) = (p.px(14.), p.px(14.), p.px(8.));
-    let text_w = p.px(Style::Message.wide(text)) + p.px(2.);
-    let act_w = act.map_or(0, |a| p.px(Style::Message.wide(a)) + p.px(2.));
-    let act_gap = if act.is_some() { p.px(14.) } else { 0 };
-    let width = (pad + icon + gap + text_w + act_gap + act_w + pad).min(most);
-    if width < p.px(120.) {
-        return;
+/// The word about what happened, as it is laid out: the words in their
+/// lines, and whether the button of what it offers stands under them.
+struct Note<'a> {
+    said: &'a (String, bool, Option<&'static str>),
+    rows: Vec<&'a str>,
+    words: i32,
+    below: bool,
+    width: i32,
+    height: i32,
+}
+
+/// Lays it out at most `most` wide: on one line where that has room for it.
+fn laid<'a>(p: &Paint<'_, '_>, most: i32, said: &'a (String, bool, Option<&'static str>)) -> Option<Note<'a>> {
+    let wide = |words: &str| p.px(Style::Message.wide(words)) + p.px(2.);
+    let sides = p.px(14. + 14. + 8. + 14.);
+    let act = said.2.map_or(0, |act| p.px(14.) + wide(act));
+    let (whole, room) = (wide(&said.0), most - sides - act);
+    if whole <= room {
+        return Some(Note { said, rows: vec![&said.0], words: whole, below: false, width: sides + whole + act, height: p.px(34.) });
     }
-    let r = Rect { x: middle - width / 2, y: foot - p.px(34.), width, height: p.px(34.) };
-    card::small(r, 17., p.scale, t, &mut *p.marks);
-    p.sized(Rect { x: r.x + pad, width: icon, ..r }, Icon::Mic, 13., if *warn { c.status[2] } else { c.secondary });
-    let words = Rect { x: r.x + pad + icon + gap, width: (r.width - 2 * pad - icon - gap - act_gap - act_w).max(0), ..r };
-    p.text(words, text, Style::Message, Align::Start, if *warn { c.label } else { c.secondary });
-    if let Some(act) = act {
-        let b = Rect { x: words.x + words.width + act_gap, width: act_w, ..r };
-        p.text(b, act, Style::Message, Align::Start, if lit { c.label } else { t.accent() });
-        drawn(Hit::Act, Rect { x: b.x - p.px(6.), width: b.width + p.px(12.), ..r });
+    let below = said.2.is_some() && room < p.px(200.);
+    let room = if below { most - sides } else { room };
+    if room < p.px(70.) {
+        return None;
+    }
+    let rows: Vec<&str> = wrap(&said.0, f64::from(room) / p.scale - 2., |words| Style::Message.wide(words)).into_iter().map(|row| said.0[row].trim_end()).collect();
+    let words = rows.iter().map(|row| wide(row)).max().unwrap_or(0);
+    let lines = rows.len() as i32 + i32::from(below);
+    let width = sides + if below { words.max(act - p.px(14.)) } else { words + act };
+    Some(Note { said, rows, words, below, width, height: p.px(16.) + lines * p.px(18.) })
+}
+
+impl Note<'_> {
+    /// Draws it, a small card of its own, its middle at `middle` and its
+    /// foot at `foot`: the microphone, the words and the button.
+    fn draw(&self, p: &mut Paint<'_, '_>, t: &Theme, middle: i32, foot: i32, lit: bool) {
+        let c = &t.chrome;
+        let (_, warn, act) = self.said;
+        let r = Rect { x: middle - self.width / 2, y: foot - self.height, width: self.width, height: self.height };
+        card::small(r, 17., p.scale, t, &mut *p.marks);
+        let single = self.rows.len() == 1 && !self.below;
+        let (first, high) = (r.y + p.px(8.), p.px(18.));
+        let line = |at: usize| if single { r } else { Rect { y: first + at as i32 * high, height: high, ..r } };
+        let words = r.x + p.px(14. + 14. + 8.);
+        p.sized(Rect { x: r.x + p.px(14.), width: p.px(14.), ..line(0) }, Icon::Mic, 13., if *warn { c.status[2] } else { c.secondary });
+        for (at, row) in self.rows.iter().enumerate() {
+            p.text(Rect { x: words, width: self.words, ..line(at) }, row, Style::Message, Align::Start, if *warn { c.label } else { c.secondary });
+        }
+        if let Some(act) = act {
+            let at = if self.below { Rect { x: words, ..line(self.rows.len()) } } else { Rect { x: words + self.words + p.px(14.), ..line(self.rows.len() - 1) } };
+            let b = Rect { width: p.px(Style::Message.wide(act)) + p.px(2.), ..at };
+            p.text(b, act, Style::Message, Align::Start, if lit { c.label } else { t.accent() });
+            drawn(Hit::Act, Rect { x: b.x - p.px(6.), width: b.width + p.px(12.), ..b });
+        }
+    }
+}
+
+/// The word about what happened, its foot at `foot`.
+fn note(p: &mut Paint<'_, '_>, t: &Theme, middle: i32, foot: i32, most: i32, said: &(String, bool, Option<&'static str>), lit: bool) {
+    if let Some(note) = laid(p, most, said) {
+        note.draw(p, t, middle, foot, lit);
+    }
+}
+
+/// The step a turning arc is at.
+fn step(look: &Look) -> u8 {
+    (look.elapsed.as_millis() / crate::app::icons::STEP.as_millis().max(1) % u128::from(crate::app::icons::TURN)) as u8
+}
+
+/// Draws talking in a field that has no line of controls, while it is talked
+/// into: the level right behind its caret, which stands at the start of
+/// `caret` in the line that is, a press on which stops; and what happened
+/// over the `field`. With nothing in it yet (`empty`), that it listens, in
+/// place of what it asks for.
+pub fn at_caret(p: &mut Paint<'_, '_>, t: &Theme, caret: Rect, field: Rect, empty: bool) {
+    let look = look();
+    let c = &t.chrome;
+    if look.listening || look.finishing {
+        let (high, inner) = (p.px(20.), p.px(14.));
+        let says = look.ending;
+        let width = if look.finishing { p.px(3. + 14. + 5. + 8.) + p.px(Style::Message.wide(says)) + p.px(2.) } else { p.px(3. + 14. + 5. + 7. * 5. - 2. + 7.) };
+        // Where the line ends first it stands over the end of the line
+        // before, and not on what is under the field.
+        let (x, end) = (caret.x + caret.width + p.px(5.), field.x + field.width - p.px(4.));
+        let middle = caret.y + caret.height / 2;
+        let r = if x + width <= end {
+            Rect { x, y: middle - high / 2, width, height: high }
+        } else {
+            Rect { x: (end - width).max(field.x), y: caret.y - high, width, height: high }
+        };
+        card::small(r, 10., p.scale, t, &mut *p.marks);
+        let first = Rect { x: r.x + p.px(3.), y: r.y + (high - inner) / 2, width: inner, height: inner };
+        let after = Rect { x: first.x + inner + p.px(5.), width: r.x + r.width - first.x - inner - p.px(5.), ..r };
+        if look.finishing {
+            p.sized(first, Icon::Spinner(step(&look)), 12., c.secondary);
+            p.text(after, says, Style::Message, Align::Start, c.secondary);
+        } else {
+            let lit = look.hover == Some(Hit::Done);
+            p.fill(first, 7., tint(recording(t, lit), 0xff));
+            p.sized(first, Icon::Mic, 9., [0xff; 3]);
+            bars(p, &look.bars, after.x, p.px(7. * 5. - 2.), r.y + high / 2, if look.loud { c.status[2] } else { c.secondary });
+            drawn(Hit::Done, r);
+            let says = if look.loud {
+                "Too loud"
+            } else if look.after {
+                "Words come when you stop"
+            } else {
+                "Listening…"
+            };
+            let words = Rect { x: r.x + r.width + p.px(8.), y: caret.y, width: p.px(Style::Message.wide(says)) + p.px(2.), height: caret.height };
+            if empty && words.x + words.width <= end {
+                p.text(words, says, Style::Message, Align::Start, if look.loud { c.status[2] } else { c.tertiary });
+            }
+        }
+        super::in_sight();
+    }
+    let page = p.clip();
+    let most = (field.width - p.px(16.)).max(p.px(300.)).min(page.map_or(i32::MAX, |page| page.width - p.px(16.)));
+    if let Some(note) = look.note.as_ref().and_then(|said| laid(p, most, said)) {
+        let gap = p.px(6.);
+        let over = field.y - gap;
+        let foot = if page.is_none_or(|page| over - note.height >= page.y) { over } else { field.y + field.height + gap + note.height };
+        let half = note.width / 2;
+        let middle = field.x + field.width / 2;
+        let middle = page.map_or(middle, |page| middle.max(page.x + p.px(8.) + half).min(page.x + page.width - p.px(8.) - half));
+        note.draw(p, t, middle, foot, look.hover == Some(Hit::Act));
     }
 }
 
@@ -112,6 +222,7 @@ pub fn dock(p: &mut Paint<'_, '_>, t: &Theme, card: Rect, top: i32, send: Rect, 
     let mic = Rect { x: send.x - p.px(GAP + MIC), width: p.px(MIC), ..send };
     let busy = here && (look.listening || look.finishing);
     if busy {
+        super::in_sight();
         // The strip covers the field's controls from the card's edge.
         let strip = Rect { x: card.x + p.px(8.), y: send.y, width: mic.x - p.px(GAP) - card.x - p.px(8.), height: send.height };
         p.fill(Rect { x: strip.x, y: strip.y - p.px(2.), width: strip.width + p.px(4.), height: strip.height + p.px(4.) }, 8., face);
@@ -153,8 +264,7 @@ pub fn dock(p: &mut Paint<'_, '_>, t: &Theme, card: Rect, top: i32, send: Rect, 
             p.text(r, &says, Style::Message, Align::End, if look.loud { c.status[2] } else { c.tertiary });
         }
         if look.finishing {
-            let step = (look.elapsed.as_millis() / crate::app::icons::STEP.as_millis().max(1) % u128::from(crate::app::icons::TURN)) as u8;
-            p.sized(mic, Icon::Spinner(step), 16., c.secondary);
+            p.sized(mic, Icon::Spinner(step(&look)), 16., c.secondary);
         } else {
             stop(p, t, mic, look.hover == Some(Hit::Mic));
         }
@@ -196,6 +306,7 @@ pub fn terminal(id: u32, pane: Rect, scale: f64, t: &Theme, marks: &mut Vec<Mark
     if width < p.px(200.) {
         return;
     }
+    super::in_sight();
     let h = p.px(44.);
     let r = Rect { x: pane.x + (pane.width - width) / 2, y: pane.y + pane.height - h - p.px(14.), width, height: h };
     card::small(r, 14., scale, t, &mut *p.marks);
@@ -205,8 +316,7 @@ pub fn terminal(id: u32, pane: Rect, scale: f64, t: &Theme, marks: &mut Vec<Mark
     drawn(Hit::Cancel, cancel);
     let done = Rect { x: inner.x + inner.width - p.px(32.), width: p.px(32.), ..inner };
     if look.finishing {
-        let step = (look.elapsed.as_millis() / crate::app::icons::STEP.as_millis().max(1) % u128::from(crate::app::icons::TURN)) as u8;
-        p.sized(done, Icon::Spinner(step), 16., c.secondary);
+        p.sized(done, Icon::Spinner(step(&look)), 16., c.secondary);
     } else {
         stop(&mut p, t, done, look.hover == Some(Hit::Done));
         drawn(Hit::Done, done);

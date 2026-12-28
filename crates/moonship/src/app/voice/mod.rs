@@ -20,6 +20,7 @@
 
 pub mod ear;
 pub mod english;
+pub mod fields;
 pub mod heard_by;
 pub mod microphones;
 pub mod misheard;
@@ -28,13 +29,13 @@ pub mod stream;
 mod record;
 pub mod words;
 
-pub use paint::{covers, dock, room, terminal};
+pub use paint::{at_caret, covers, dock, room, terminal};
 
 use crate::app::{connection::Connection, menus::Command, shortcuts::{self, Chord}, sidebar::Rect, windows::Each};
 use desktop::window::{Key, KeyKind, Waker, modifiers};
 use ear::{Access, Ear, Failure, Hearing, Heard, How, Language};
 use misheard::Words;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -46,6 +47,8 @@ use words::{Meter, Settling};
 pub struct Shown {
     pub text: String,
     pub settled: usize,
+    /// The field has no controls of talking: the level stands at its caret.
+    pub at_caret: bool,
 }
 
 /// How the talk key works.
@@ -461,6 +464,10 @@ pub enum Target {
     NewWork(u64),
     /// A Terminal, at its cursor.
     Terminal(Connection, u32),
+    /// Another field, by its number, and what one writes there.
+    Field(u64, &'static str),
+    /// What a Terminal's find bar looks for, in it or in its chat.
+    Find(Connection, u32),
     /// Settings' test of the microphone: the words are said there.
     Test,
 }
@@ -474,8 +481,8 @@ impl fmt::Debug for Target {
 impl Target {
     pub fn same(&self, other: &Target) -> bool {
         match (self, other) {
-            (Target::Chat(a, x), Target::Chat(b, y)) | (Target::Terminal(a, x), Target::Terminal(b, y)) => x == y && a.same(b),
-            (Target::NewWork(a), Target::NewWork(b)) => a == b,
+            (Target::Chat(a, x), Target::Chat(b, y)) | (Target::Terminal(a, x), Target::Terminal(b, y)) | (Target::Find(a, x), Target::Find(b, y)) => x == y && a.same(b),
+            (Target::NewWork(a), Target::NewWork(b)) | (Target::Field(a, _), Target::Field(b, _)) => a == b,
             (Target::Test, Target::Test) => true,
             _ => false,
         }
@@ -491,13 +498,21 @@ impl Target {
             Target::Chat(_, id) => format!("chat {id}"),
             Target::NewWork(_) => "new-workspace".into(),
             Target::Terminal(_, id) => format!("terminal {id}"),
+            Target::Field(_, named) => format!("field {}", named.to_lowercase().replace(' ', "-")),
+            Target::Find(_, id) => format!("find {id}"),
             Target::Test => "test".into(),
         }
     }
 
     /// Whether the words show in a field as they come.
     fn field(&self) -> bool {
-        matches!(self, Target::Chat(..) | Target::NewWork(_))
+        matches!(self, Target::Chat(..) | Target::NewWork(_)) || self.at_caret()
+    }
+
+    /// Whether the level shows at the caret there, where no controls of
+    /// talking are.
+    pub fn at_caret(&self) -> bool {
+        matches!(self, Target::Field(..) | Target::Find(..))
     }
 }
 
@@ -575,6 +590,7 @@ pub(in crate::app) fn land(editor: &mut crate::app::multiline::Editor, said: &st
     let (start, end) = f.selection().unwrap_or((f.cursor, f.cursor));
     let (before, after) = (f.value.get(..start).unwrap_or_default(), f.value.get(end..).unwrap_or_default());
     let (lead, trail) = words::spacing(before, said, after);
+    let said = if editor.one_line() { said.split_whitespace().collect::<Vec<_>>().join(" ") } else { said.to_owned() };
     editor.insert(&format!("{lead}{said}{trail}"))
 }
 
@@ -595,6 +611,8 @@ struct Session {
     held: Option<Instant>,
     /// Return is pressed once the words land.
     then_return: bool,
+    /// What was asked for in a field waits for its words: see [`fields`].
+    waits: Option<usize>,
     /// A recording of before, heard again.
     again: bool,
     /// When words last came or changed.
@@ -634,6 +652,7 @@ struct Kept {
     wav: Arc<Vec<u8>>,
     language: String,
     then_return: bool,
+    waits: Option<usize>,
 }
 
 impl Session {
@@ -661,6 +680,8 @@ pub struct Landing {
     pub target: Target,
     pub text: String,
     pub then_return: bool,
+    /// What was asked for there is done then.
+    pub waits: Option<usize>,
 }
 
 /// What the window draws of talking now, for the fields to read as they
@@ -852,6 +873,13 @@ fn level_line(bars: &[f32]) -> String {
 static KNOWN: Each<RefCell<Known>> = Each::new();
 static LOOK: Each<RefCell<Look>> = Each::new();
 static HITS: Each<RefCell<Vec<(Hit, Rect)>>> = Each::new();
+/// Whether this frame drew where one talks into.
+static IN_SIGHT: Each<Cell<bool>> = Each::new();
+
+/// What is talked into is in sight, with the level.
+fn in_sight() {
+    IN_SIGHT.set(true);
+}
 
 /// What the settings show of talking.
 pub fn known() -> Known {
@@ -1326,14 +1354,13 @@ impl Voice {
     /// What the field shows while words come into it: the target and what
     /// was heard, with how much of it has settled.
     pub fn ghost(&self, now: Instant) -> Option<(Target, Shown)> {
-        match &self.phase {
-            Phase::Listening(s) | Phase::Finishing(s, _) if s.target.field() => {
-                let (text, settled) = s.so_far(matches!(self.phase, Phase::Finishing(..)), now);
-                Some((s.target.clone(), Shown { text, settled }))
-            }
-            Phase::Asking(target) if target.field() => Some((target.clone(), Shown::default())),
-            _ => self.note.as_ref().filter(|n| n.until > now).and_then(|n| n.target.clone()).filter(Target::field).map(|t| (t, Shown::default())),
-        }
+        let (target, (text, settled)) = match &self.phase {
+            Phase::Listening(s) | Phase::Finishing(s, _) if s.target.field() => (s.target.clone(), s.so_far(matches!(self.phase, Phase::Finishing(..)), now)),
+            Phase::Asking(target) if target.field() => (target.clone(), Default::default()),
+            _ => (self.note.as_ref().filter(|n| n.until > now).and_then(|n| n.target.clone()).filter(Target::field)?, Default::default()),
+        };
+        let at_caret = target.at_caret();
+        Some((target, Shown { text, settled, at_caret }))
     }
 
     /// Where the recording goes that nobody could hear, kept to try again.
@@ -1473,6 +1500,7 @@ impl Voice {
                     moments: 0,
                     held: held.then_some(now),
                     then_return: false,
+                    waits: None,
                     again: false,
                     changed: None,
                     leveled: now,
@@ -1505,6 +1533,28 @@ impl Voice {
             Failure::NoSpeech => self.say("Nothing heard.", false, None, target, now),
             Failure::Other(why) => self.say(format!("Listening stopped: {why}"), true, None, target, now),
         }
+    }
+
+    /// What was asked for in the field that is talked into waits for what is
+    /// said there: talking ends, and then that is done.
+    pub fn waited_for(&mut self, held: usize, now: Instant) {
+        self.finish(false, now);
+        if let Phase::Finishing(s, _) = &mut self.phase {
+            s.waits = Some(held);
+            // Heard again after it could not be heard, it does so too.
+            if let Some(kept) = &mut self.kept {
+                kept.waits = Some(held);
+            }
+        }
+    }
+
+    /// The field talked into, or whose words are on their way, for the
+    /// places that have it.
+    pub fn tell_field(&self) {
+        fields::into(match self.saying() {
+            Some((Target::Field(number, _), _)) => Some(*number),
+            _ => None,
+        });
     }
 
     /// Stops listening: the words land once the last of them came.
@@ -1550,6 +1600,11 @@ impl Voice {
         };
         if text.trim().is_empty() {
             let spoke = s.meter.spoke.is_some();
+            // With nothing said there is nothing to wait for.
+            if !spoke && s.waits.is_some() {
+                self.landing.push(Landing { target: s.target, text: String::new(), then_return: false, waits: s.waits });
+                return;
+            }
             let name = self.name_of(&s.language);
             if let Some(hearer) = &s.after {
                 let text = if spoke { format!("{} heard no words.", hearer.name) } else { "Nothing heard.".to_owned() };
@@ -1566,7 +1621,7 @@ impl Voice {
             return;
         }
         let then_return = s.then_return || self.choices.sends && s.target.sends();
-        self.landing.push(Landing { target: s.target, text: text.trim().to_owned(), then_return });
+        self.landing.push(Landing { target: s.target, text: text.trim().to_owned(), then_return, waits: s.waits });
     }
 
     /// Words as heard, made the person's way: what was misheard put right,
@@ -1669,6 +1724,7 @@ impl Voice {
             moments: 0,
             held: None,
             then_return: kept.then_return,
+            waits: kept.waits,
             again: true,
             changed: None,
             leveled: now,
@@ -1774,7 +1830,7 @@ impl Voice {
                     match hear {
                         Some(hear) if pcm.len() >= SHORTEST && s.meter.spoke.is_some() => {
                             let wav = Arc::new(crate::hearing::wav(&pcm));
-                            self.kept = Some(Kept { target: s.target.clone(), wav: wav.clone(), language: s.language.clone(), then_return: s.then_return });
+                            self.kept = Some(Kept { target: s.target.clone(), wav: wav.clone(), language: s.language.clone(), then_return: s.then_return, waits: s.waits });
                             s.waiting = self.send(wav, hear, s.language.clone(), s.own.clone(), waker);
                         }
                         _ => {
@@ -1988,7 +2044,10 @@ impl Voice {
                 false
             }
             Some(KeyKind::Down) if !key.composing => {
-                let here = front.as_ref().zip(self.target()).is_some_and(|(a, b)| a.same(b));
+                // A press on Comment takes the keys from its field: while
+                // that waits for the words, Esc is still for them.
+                let waits = matches!(&self.phase, Phase::Finishing(s, _) if s.waits.is_some());
+                let here = front.as_ref().zip(self.target()).is_some_and(|(a, b)| a.same(b)) || front.is_none() && waits;
                 match key.code {
                     // Esc throws away what was said, and goes no further.
                     0x35 if self.busy() && here => {
@@ -1997,7 +2056,7 @@ impl Voice {
                         }
                         true
                     }
-                    _ if here && matches!(self.phase, Phase::Listening(_) | Phase::Finishing(..)) && let Some(sends) = finishes(key) => {
+                    _ if here && let Some((target, _)) = self.saying() && let Some(sends) = finishes(key, target) => {
                         if !key.repeat {
                             self.finish(sends, now);
                         }
@@ -2028,12 +2087,20 @@ impl Voice {
 
     /// Asked to talk where no field takes the words.
     fn nowhere(&mut self, now: Instant) {
-        self.say("Click in a chat's field or a Terminal first, then talk.", false, None, None, now);
+        self.say("Click in a field or a Terminal first, then talk.", false, None, None, now);
     }
 
-    /// The field the words were for went: they are on the clipboard.
-    pub fn lost(&mut self, now: Instant) {
-        self.say("What you said is on the clipboard: its field closed.", false, None, None, now);
+    /// The field the words were for went, or has no room for them: they are
+    /// on the clipboard.
+    pub fn lost(&mut self, there: bool, now: Instant) {
+        let why = if there { "it does not fit in its field" } else { "its field closed" };
+        self.say(format!("What you said is on the clipboard: {why}."), false, None, None, now);
+    }
+
+    /// The words stand in their field, and what was asked for there after
+    /// them could not be done.
+    pub fn stays(&mut self, now: Instant) {
+        self.say("What you said is in its field, which is not in front any more. Nothing else was done.", false, None, None, now);
     }
 
     /// The key or the microphone pressed: talks, or stops.
@@ -2106,6 +2173,7 @@ impl Voice {
     /// they are drawn. Forgets where its controls were.
     pub fn frame(&mut self, now: Instant) -> Look {
         HITS.with(|h| h.borrow_mut().clear());
+        IN_SIGHT.set(false);
         // The keyboard's language, read again each second: the settings
         // say it.
         if self.ear.is_some() && self.keyboard.as_ref().is_none_or(|(at, _)| now.saturating_duration_since(*at) >= Duration::from_secs(1)) {
@@ -2255,9 +2323,14 @@ impl Voice {
 
 /// Whether a press while talking finishes it, and then whether the words are
 /// sent once they land. Return finishes; the key that sends in a chat sends
-/// too, where that is or can be ⌘Return as where it is Return.
-fn finishes(key: &Key) -> Option<bool> {
+/// too, where that is or can be ⌘Return as where it is Return. In a field that
+/// sends nothing by itself ⌘Return is for what is about it: see
+/// [`fields::first`].
+fn finishes(key: &Key, target: &Target) -> Option<bool> {
     let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
+    if target.at_caret() {
+        return (matches!(key.code, 0x24 | 0x4c) && held == 0).then_some(false);
+    }
     let command = held == if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND };
     (matches!(key.code, 0x24 | 0x4c) && (held == 0 || command && super::talk::send_with() != crate::settings::SendWith::Return)).then(|| super::talk::sends(key, super::talk::send_held()))
 }
@@ -2448,8 +2521,12 @@ mod tests {
     #[test]
     fn the_key_that_sends_ends_talking_and_sends_what_was_said() {
         let command = if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND };
-        let pressed = |code: u16, held: usize| finishes(&Key { kind: Some(KeyKind::Down), code, modifiers: held, ..Key::default() });
+        let into = |target: Target| move |code: u16, held: usize| finishes(&Key { kind: Some(KeyKind::Down), code, modifiers: held, ..Key::default() }, &target);
+        let pressed = into(Target::NewWork(1));
+        // A comment is sent by its own keys, which it is left to.
+        let comment = into(Target::Field(1, "Comment"));
         for code in [0x24, 0x4c] {
+            assert_eq!([0, command, modifiers::SHIFT, command | modifiers::SHIFT].map(|held| comment(code, held)), [Some(false), None, None, None]);
             assert_eq!([0, command, modifiers::SHIFT, modifiers::OPTION].map(|held| pressed(code, held)), [Some(true), None, None, None]);
             let _held = crate::app::talk::ByCommandReturn::new();
             assert_eq!([0, command, modifiers::SHIFT, modifiers::OPTION, command | modifiers::OPTION].map(|held| pressed(code, held)), [Some(false), Some(true), None, None, None]);

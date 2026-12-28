@@ -1,5 +1,5 @@
 //! Talking instead of typing, from what is said to what stands: as a person
-//! and their project write it, and wherever they write.
+//! and their project write it.
 use super::send_key::set;
 use super::shipping::git_in;
 use super::talking::{COMMAND, CONTROL, DONE, composer, play, press};
@@ -8,14 +8,14 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::{Arc, Mutex};
 
 /// The key that says "this one" with Return.
-const HELD: usize = if cfg!(target_os = "linux") { CONTROL } else { COMMAND };
+pub(super) const HELD: usize = if cfg!(target_os = "linux") { CONTROL } else { COMMAND };
 
 /// What a stand-in for the services was asked: a path, and what was sent.
-type Asked = Arc<Mutex<Vec<(String, String)>>>;
+pub(super) type Asked = Arc<Mutex<Vec<(String, String)>>>;
 
 /// A stand-in for every service on this computer, `openai` at `/openai`: it
 /// answers what `answer` says of a path and what was sent there.
-fn services(answer: impl Fn(&str, &str) -> (&'static str, String) + Send + 'static) -> (String, Asked) {
+pub(super) fn services(answer: impl Fn(&str, &str) -> (&'static str, String) + Send + 'static) -> (String, Asked) {
     let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", at.local_addr().unwrap());
     let asked = Asked::default();
@@ -38,13 +38,13 @@ fn services(answer: impl Fn(&str, &str) -> (&'static str, String) + Send + 'stat
 }
 
 /// Writes what the stand-in for the microphone hears each time one talks.
-fn hears(host: &Client, script: &str) {
+pub(super) fn hears(host: &Client, script: &str) {
     std::fs::write(host.0.join("voice.txt"), format!("microphone allowed\nrecognition allowed\nkeyboard en\npreferred en-US tr-TR\nregion US\nlanguage en-US English (United States)\nlanguage tr-TR Turkish (Türkiye)\n{script}")).unwrap();
 }
 
 /// The window of `host` with a stand-in for its microphone, which hears what
 /// `script` says; `services` are at an address of this computer.
-fn hearing_at(host: &Client, script: &str, services: &str) -> App {
+pub(super) fn hearing_at(host: &Client, script: &str, services: &str) -> App {
     hears(host, script);
     let path = format!("{}:/usr/bin:/bin", host.0.display());
     let mut command = host.command(&["app", "--control"]);
@@ -59,13 +59,13 @@ fn hearing_at(host: &Client, script: &str, services: &str) -> App {
 }
 
 /// The same with no service there.
-fn hearing(host: &Client, script: &str) -> App {
+pub(super) fn hearing(host: &Client, script: &str) -> App {
     hearing_at(host, script, "")
 }
 
 /// Talks until `heard` is shown among the words being said, and stops.
 #[track_caller]
-fn say(app: &mut App, heard: &str) {
+pub(super) fn say(app: &mut App, heard: &str) {
     app.ask("command 390");
     until(|| app.scene().lines().any(|line| line.starts_with("voice listening ") && line.contains(heard)));
     app.ask("command 390");

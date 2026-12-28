@@ -5,7 +5,7 @@
 //! folded to one line. They are kept with the diff's notes in one store
 //! (`line_notes`), and sent with them in one message.
 use super::{
-    Action, Files, Outcome,
+    Action, Dialog, Files, Outcome,
     layout::{Bounds, Canvas, bottom, px, rect, right},
 };
 use crate::app::{
@@ -16,6 +16,7 @@ use crate::app::{
     renderer::{Align, Mark},
     sidebar::Rect,
     talk::text::wrap_words,
+    voice::fields::{self, Hears, Took},
 };
 use desktop::window::{Event, KeyKind, MouseKind, View, modifiers::*};
 use std::path::PathBuf;
@@ -272,7 +273,7 @@ impl Files {
         let save = if w.id.is_some() { "Save Note" } else { "Add Note" };
         let width = (Style::Message.wide(save) * b.scale).ceil() as i32 + p(24.);
         let main = rect(right(row) - width, row.y, width, row.height);
-        if w.body.field.value.trim().is_empty() {
+        if !w.body.begun() {
             c.p.fill(main, 8., tint(ch.label, 0x12));
             c.p.text(main, save, Style::Message, Align::Center, ch.tertiary);
         } else {
@@ -349,6 +350,10 @@ impl Files {
     /// message would still go: the lines as they are now with it.
     pub(super) fn save_note(&mut self) {
         let (Some(place), Some(e), Some(w)) = (self.notes_place(), &self.editor, &self.writing) else { return };
+        // What is being said into it stands there first.
+        if fields::first(&w.body, 0) {
+            return;
+        }
         let body = w.body.field.value.trim().to_owned();
         if body.is_empty() {
             self.writing = None;
@@ -613,6 +618,23 @@ pub fn sent_at(sent: u64) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let (_, month, date) = crate::crash::civil(at.div_euclid(86_400).max(0) as u64);
     format!("sent {date} {}", MONTHS[(month as usize).clamp(1, 12) - 1])
+}
+
+impl Hears for Files {
+    fn named(&self) -> &'static str {
+        "Note"
+    }
+
+    fn each(&mut self, take: &mut dyn FnMut(&mut multiline::Editor, bool) -> Took) -> bool {
+        let keys = self.opening.is_none() && self.dialog == Dialog::None;
+        let Some(w) = &mut self.writing else { return false };
+        match take(&mut w.body, keys) {
+            Took::No => return false,
+            Took::Seen | Took::Keys => {}
+            Took::Typed(fits) => w.problem = (!fits).then_some(line_notes::TOO_LONG),
+        }
+        true
+    }
 }
 
 #[cfg(test)]

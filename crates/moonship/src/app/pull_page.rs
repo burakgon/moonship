@@ -17,6 +17,7 @@ use super::{
     sidebar::Rect,
     text_field::visible,
     theme::{Rgb, Theme, scale},
+    voice::fields::{self, Hears, Took},
 };
 use crate::chat::js::J;
 use crate::projects::host::{Log as Read, Method, Page};
@@ -43,6 +44,8 @@ const RESTING: Duration = Duration::from_secs(60);
 /// How long nothing is said while a first look is taken.
 const PATIENCE: Duration = Duration::from_millis(300);
 const UPDATE: &str = "Update Moonship on this computer to see its pull requests here.";
+/// Why no more words go in a comment.
+const MOST: &str = "A comment holds up to 24 KB.";
 const MERGED: Rgb = [0xa3, 0x71, 0xf7];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1134,6 +1137,24 @@ impl PullPage {
         }
     }
 
+    /// Whether what is asked for with `spot` waits for what is being said
+    /// into its field.
+    fn said_first(&self, spot: Spot) -> bool {
+        let fields = match spot {
+            Spot::Comment => [Some(&self.comment), None],
+            Spot::Save => self.editing.as_ref().map_or([None; 2], |(title, body)| [Some(title), Some(body)]),
+            Spot::Submit => [self.review.as_ref().map(|review| &review.editor), None],
+            Spot::EditSave => [self.changing.as_ref().map(|(_, editor)| editor), None],
+            Spot::Reply(at) => [self.page.as_ref().and_then(|page| self.replies.get(&page.threads.get(at)?.id)), None],
+            _ => [None; 2],
+        };
+        fields.into_iter().flatten().any(|field| fields::first(field, 0))
+    }
+
+    fn has_reply(&self, at: usize) -> bool {
+        self.page.as_ref().and_then(|page| page.threads.get(at)).is_some_and(|thread| self.replies.contains_key(&thread.id))
+    }
+
     fn reply_text(&self, at: usize) -> &str {
         let id = self.page.as_ref().and_then(|page| page.threads.get(at)).map(|thread| thread.id.as_str()).unwrap_or_default();
         self.replies.get(id).map_or("", |editor| editor.field.value.as_str())
@@ -1252,7 +1273,7 @@ impl PullPage {
                 if let Some(editor) = self.focus.and_then(|spot| self.editor(spot))
                     && !editor.insert(words)
                 {
-                    self.says = Some(("A comment holds up to 24 KB.".into(), true));
+                    self.says = Some((MOST.into(), true));
                 }
                 view.request_frame();
             }
@@ -1404,6 +1425,11 @@ impl PullPage {
                 _ => Outcome::Stay,
             };
         };
+        // What is being said into its field stands there first.
+        if self.said_first(spot) {
+            view.request_frame();
+            return Outcome::Stay;
+        }
         // Another press puts a confirmation away; "…", where Refresh is,
         // does not.
         if !matches!(spot, Spot::Merge | Spot::Shut | Spot::More) {
@@ -2226,7 +2252,7 @@ impl PullPage {
                 let _ = writeln!(d.words, "pr {name} {rect}{} text {}", if focused { " focus" } else { "" }, visible(&editor.field.value.replace('\n', "⏎")));
             }
             let saving = self.acting.contains(&Spot::Save);
-            let ready = !title.field.value.trim().is_empty() && !saving;
+            let ready = title.begun() && !saving;
             let save_w = d.wide(Style::Tab, "Save") + d.px(32.);
             let save = Rect { x: buttons.x + buttons.width - save_w, width: save_w, ..buttons };
             let cancel_w = d.wide(Style::Tab, "Cancel") + d.px(26.);
@@ -2376,8 +2402,7 @@ impl PullPage {
                 if focused {
                     caret = Some(at_caret);
                 }
-                let text = self.reply_text(index);
-                let ready = !text.trim().is_empty() && !self.busy(Spot::Reply(index));
+                let ready = editor.begun() && !self.busy(Spot::Reply(index));
                 let send = Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(82.), height: d.px(34.) };
                 d.button(Spot::Reply(index), send, if self.acting.contains(&Spot::Reply(index)) { "Sending…" } else { "Reply" }, if ready { Look::Primary } else { Look::Plain }, ready);
             }
@@ -2402,7 +2427,7 @@ impl PullPage {
             let _ = writeln!(d.words, "pr resolve-{index} {resolve} {resolve_words}");
             let reply = self.replies.get(&thread.id);
             let _ = writeln!(d.words, "pr reply-{index} {field}{} text {}", if self.writes_in(Spot::Field(index)) { " focus" } else { "" }, reply.map_or_else(String::new, |editor| visible(&editor.field.value.replace('\n', "⏎"))));
-            let _ = writeln!(d.words, "pr send-{index} {} Reply{}", Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(82.), height: d.px(34.) }, if self.reply_text(index).trim().is_empty() { " off" } else { "" });
+            let _ = writeln!(d.words, "pr send-{index} {} Reply{}", Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(82.), height: d.px(34.) }, if reply.is_some_and(Editor::begun) { "" } else { " off" });
             d.hit(Spot::Reply(index), Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(82.), height: d.px(34.) });
             y += d.px(12.);
         }
@@ -2471,7 +2496,7 @@ impl PullPage {
                 let save = Rect { x: at.x + at.width - save_w, y, width: save_w, height: d.px(BUTTON) };
                 let cancel_w = d.wide(Style::Tab, "Cancel") + d.px(26.);
                 d.button(Spot::EditCancel, Rect { x: save.x - d.px(8.) - cancel_w, width: cancel_w, ..save }, "Cancel", Look::Quiet, !saving);
-                d.button(Spot::EditSave, save, if saving { "Saving…" } else { "Save" }, Look::Primary, !saving && !editor.field.value.trim().is_empty());
+                d.button(Spot::EditSave, save, if saving { "Saving…" } else { "Save" }, Look::Primary, !saving && editor.begun());
                 y += d.px(BUTTON + 10.);
             }
             if self.deleting.as_deref() == Some(comment.id.as_str()) {
@@ -2513,13 +2538,13 @@ impl PullPage {
                 if focused {
                     caret = Some(at_caret);
                 }
-                let ready = !self.comment.field.value.trim().is_empty() && !self.busy(Spot::Comment);
+                let ready = self.comment.begun() && !self.busy(Spot::Comment);
                 d.button(Spot::Comment, send, if self.acting.contains(&Spot::Comment) { "Sending…" } else { "Comment" }, if ready { Look::Primary } else { Look::Plain }, ready);
             }
             d.hit(Spot::CommentField, field);
             d.hit(Spot::Comment, send);
             let _ = writeln!(d.words, "pr comment-field {field}{} text {}", if self.writes_in(Spot::CommentField) { " focus" } else { "" }, visible(&self.comment.field.value.replace('\n', "⏎")));
-            let _ = writeln!(d.words, "pr comment-send {send} Comment{}", if self.comment.field.value.trim().is_empty() { " off" } else { "" });
+            let _ = writeln!(d.words, "pr comment-send {send} Comment{}", if self.comment.begun() { "" } else { " off" });
             y = field.y + field.height;
         }
         (y, caret)
@@ -2744,6 +2769,35 @@ pub(super) fn state_ink(state: &str, theme: &Theme) -> Rgb {
     }
 }
 
+
+impl Hears for PullPage {
+    fn named(&self) -> &'static str {
+        "Comment"
+    }
+
+    fn each(&mut self, take: &mut dyn FnMut(&mut Editor, bool) -> Took) -> bool {
+        if self.each_of_files(take) {
+            return true;
+        }
+        let threads = self.page.as_ref().map_or(0, |page| page.threads.len());
+        let spots = [Spot::CommentField, Spot::TitleField, Spot::BodyField, Spot::ReviewField, Spot::EditField].into_iter().chain((0..threads).map(Spot::Field));
+        for spot in spots {
+            // A field nobody wrote in yet is there once it has the keys.
+            let keys = self.focus == Some(spot);
+            if matches!(spot, Spot::Field(at) if !keys && !self.has_reply(at)) {
+                continue;
+            }
+            match self.editor(spot).map_or(Took::No, |editor| take(editor, keys)) {
+                Took::No => continue,
+                Took::Seen => {}
+                Took::Keys => self.focus = Some(spot),
+                Took::Typed(fits) => self.says = (!fits).then(|| (MOST.to_owned(), true)),
+            }
+            return true;
+        }
+        false
+    }
+}
 
 #[cfg(test)]
 mod tests {

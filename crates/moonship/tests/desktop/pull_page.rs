@@ -578,26 +578,6 @@ fn a_picture_pasted_on_a_pull_requests_page_goes_to_no_terminal_behind_it() {
     assert!(!host.ok(&["read", "1"]).contains(".png"), "{}", host.ok(&["read", "1"]));
 }
 
-/// Nor is what is said spoken into that Terminal: talking says where to
-/// click first.
-#[test]
-fn talking_on_a_pull_requests_page_never_speaks_to_the_terminal_behind_it() {
-    let host = Client::new();
-    let mut app = a_reply_begun(&host, "1500 800");
-    let first = "Click in a chat's field or a Terminal first, then talk.\n";
-    app.ask("command 390");
-    see(&mut app, "\nvoice-note ");
-    assert!(app.scene().contains(&format!("\nvoice-note 0 0 0 0 {first}")), "{}", app.scene());
-    // Beside the Terminal, as long as the page has the keys.
-    app.ask("command 19");
-    see(&mut app, "\nfile-divider right ");
-    app.ask("command 390");
-    assert!(app.scene().contains(&format!("\nvoice-note 0 0 0 0 {first}")), "{}", app.scene());
-    app.click("pane 1");
-    app.ask("command 390");
-    until(|| !app.scene().contains(&format!("\nvoice-note 0 0 0 0 {first}")));
-}
-
 /// The keys that edit text do so in the page's fields and in the message of
 /// a commit beside them, where a menu has them for what is in front of no
 /// field.

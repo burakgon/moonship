@@ -279,7 +279,7 @@ impl Viewer {
         true
     }
 
-    fn shipped_press(&mut self, view: View, pressed: Pressed) {
+    pub(super) fn shipped_press(&mut self, view: View, pressed: Pressed) {
         match pressed {
             Pressed::Stay => {}
             Pressed::Show { of, what, name } => self.open_change(view, &of, what, &name),

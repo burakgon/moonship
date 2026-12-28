@@ -19,6 +19,7 @@ use crate::app::{
     sidebar::Rect,
     text_keys,
     theme::Theme,
+    voice::fields::{self, Hears, Took},
 };
 use crate::chat::js::J;
 use crate::projects::pulls::LINE_MOVED;
@@ -230,7 +231,7 @@ impl Filler for Comments {
             };
             let note_r = Rect { x: card.x + px(12.), y: add.y, width: cancel.x - card.x - px(18.), height: add.height };
             p.text(note_r, &note, Style::Note, Align::Start, if shared.says.is_some() || field.lost { theme.danger() } else { c.tertiary });
-            let ready = !field.editor.field.value.trim().is_empty() && !shared.sending && !field.lost;
+            let ready = field.editor.begun() && !shared.sending && !field.lost;
             let hover = shared.hover.get();
             look::button(&mut p, cancel, "Cancel", None, look::Kind::Quiet, look::State::hover(hover == 1 && !shared.sending).off(shared.sending), theme);
             look::button(&mut p, now, "Comment Now", None, look::Kind::Plain, look::State::hover(hover == 2 && ready).off(!ready), theme);
@@ -273,7 +274,7 @@ impl Filler for Comments {
         let [_, text, cancel, now, add] = field_parts(at, scale);
         let sending = shared.sending;
         let Some(field) = shared.field.as_mut() else { return Some(Seen::Stay) };
-        let ready = !field.editor.field.value.trim().is_empty() && !sending && !field.lost;
+        let ready = field.editor.begun() && !sending && !field.lost;
         let mut send = None;
         match &*text_keys::made(event) {
             Event::Mouse(mouse) => {
@@ -327,6 +328,9 @@ impl Filler for Comments {
             }
             _ => {}
         }
+        // What is being said into it stands there first.
+        let waits = |now: bool| shared.field.as_ref().is_some_and(|field| fields::first(&field.editor, if now { modifiers::SHIFT } else { 0 }));
+        send = send.filter(|now| !waits(*now));
         if let (Some(now), Some(field)) = (send, shared.field.as_ref()) {
             let line = Line { path: field.path.clone(), line: field.line, old: field.old, now, text: field.editor.field.value.trim().to_owned() };
             shared.sent = Some(line);
@@ -522,6 +526,25 @@ impl PullPage {
     /// Whether keys go to the Files tab's diff.
     fn diff_has_keys(&self) -> bool {
         self.tab == Tab::Files && self.focus.is_none() && self.review.is_none()
+    }
+
+    /// The fields of the Files tab, as [`Hears::each`] shows them: the comment
+    /// on a line, and the note on lines for an agent.
+    pub(super) fn each_of_files(&mut self, take: &mut dyn FnMut(&mut Editor, bool) -> Took) -> bool {
+        let keys = self.diff_has_keys();
+        if let Some(field) = self.shared.borrow_mut().field.as_mut() {
+            match take(&mut field.editor, keys) {
+                Took::No => {}
+                took => {
+                    if took == Took::Keys {
+                        self.focus = None;
+                    }
+                    return true;
+                }
+            }
+        }
+        let Some(files) = &mut self.files else { return false };
+        files.page.each(&mut |editor, has| take(editor, has && keys))
     }
 
     /// Selects all of the comment being written on a line of the diff, which

@@ -173,6 +173,8 @@ pub struct FindBar {
     /// What is before its buttons: the field, or copy mode's words.
     lead: Rect,
     scale: f64,
+    /// One talks into it: the level stands where its hint would.
+    pub talked: bool,
 }
 
 impl FindBar {
@@ -232,7 +234,7 @@ impl FindBar {
             parts.push((Part::Field, lead));
         }
         parts.reverse();
-        FindBar { rect, parts, lead, scale }
+        FindBar { rect, parts, lead, scale, talked: false }
     }
 
     fn px(&self, points: f64) -> i32 {
@@ -305,6 +307,12 @@ impl FindBar {
     /// Where the text looked for is.
     pub fn place(&self, says: &Says) -> Place {
         self.field(says).0
+    }
+
+    /// The room its text has, as high as the field.
+    pub fn typed(&self, says: &Says) -> Rect {
+        let place = self.place(says);
+        Rect { x: place.x, width: place.room, ..self.lead }
     }
 
     /// The mouse in the text looked for, which is at `place`. Whether its
@@ -411,7 +419,9 @@ impl FindBar {
         let caret = Rect { x: place.x, y: field.y + (field.height - height) / 2, width, height };
         let shown = text.shown(glyphs, place, composing);
         shown.behind(caret, self.scale, theme, p.marks);
-        if shown.text.is_empty() {
+        if shown.text.is_empty() && self.talked {
+            // Told by the words of the level.
+        } else if shown.text.is_empty() {
             let hint = match says.name {
                 "" => PROMPT,
                 "?" => BACK,

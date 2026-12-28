@@ -147,6 +147,8 @@ mod resuming;
 mod return_to_work;
 #[path = "said.rs"]
 mod said;
+#[path = "said_into.rs"]
+mod said_into;
 #[path = "search.rs"]
 mod search;
 #[path = "scheduling.rs"]

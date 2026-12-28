@@ -7,7 +7,7 @@ pub(super) const RETURN: &str = "key down 24 100000 0d 0d 0d";
 const ESCAPE: &str = "key down 35 0 1b 1b 1b";
 
 /// GitHub's answer is a file. What was asked is one as well.
-const GH: &str = r#"#!/bin/sh
+pub(super) const GH: &str = r#"#!/bin/sh
 case "$1 $2" in
     "auth status" | "auth token") [ ! -f "$HOME/signed-out" ] ;;
     *)
@@ -197,12 +197,12 @@ pub(super) fn panel_of(app: &mut App) -> Vec<String> {
 }
 
 /// `pull` is empty, or its state and its checks.
-fn github_says(host: &Client, folder: &Path, pull: &str) {
+pub(super) fn github_says(host: &Client, folder: &Path, pull: &str) {
     std::fs::write(host.0.join("reply"), reply(host, folder, &pull_row(host, folder, pull, false))).unwrap();
 }
 
 /// What it answers once a pull request is opened there, and from then on.
-fn github_opens(host: &Client, folder: &Path, draft: bool) {
+pub(super) fn github_opens(host: &Client, folder: &Path, draft: bool) {
     let row = pull_row(host, folder, "OPEN PENDING", draft);
     std::fs::write(host.0.join("created"), format!(r#"{{"data":{{"createPullRequest":{{"pullRequest":{row}}}}}}}"#)).unwrap();
     std::fs::write(host.0.join("after"), reply(host, folder, &row)).unwrap();

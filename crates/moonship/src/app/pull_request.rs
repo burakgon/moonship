@@ -22,6 +22,7 @@ use super::{
     sidebar::Rect,
     text_field::visible,
     theme::Theme,
+    voice::fields::{self, Hears, Took},
     writer::{self, Button, Kind, Writer, Writing, Written},
 };
 use crate::chat::js::J;
@@ -32,6 +33,9 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
+
+/// Why no more goes in its title, and in what it says.
+const MOST: (&str, &str) = ("A title holds up to 512 characters.", "A description holds up to 24 KB.");
 
 /// Where a pull request goes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -571,7 +575,7 @@ impl PullRequest {
     /// Why the agent is not to write now, if so: the person's own words
     /// are never written over.
     fn why_not_write(&self) -> Option<&'static str> {
-        let own = |(written, editor): (bool, &Editor)| written && !editor.field.value.trim().is_empty();
+        let own = |(written, editor): (bool, &Editor)| written && !editor.field.value.trim().is_empty() || fields::hears(editor);
         if self.opening() {
             Some("It is on its way to GitHub.")
         } else if own((self.written.0, &self.title)) || own((self.written.1, &self.body)) {
@@ -677,7 +681,7 @@ impl PullRequest {
     /// Whether Open has something to do: the form is known and says
     /// something, or could not be had and is asked for again.
     fn ready(&self) -> bool {
-        let said = !self.title.field.value.trim().is_empty();
+        let said = self.title.begun();
         !self.lost() && self.job.is_none() && (said || self.key.is_none() || self.unpushed)
     }
 
@@ -947,6 +951,8 @@ impl PullRequest {
                 self.draft = !self.draft;
                 self.focus = Part::Draft;
             }
+            // What is being said into it stands there first.
+            Part::Open if [&self.title, &self.body].into_iter().any(|field| fields::first(field, 0)) => {}
             Part::Open if self.ready() && self.writing.is_none() => {
                 // Without a title there is only the form to ask for again,
                 // unless the branch is to be pushed first.
@@ -973,8 +979,8 @@ impl PullRequest {
 
     fn write(&mut self, words: &str) {
         let (editor, written, most) = match self.focus {
-            Part::Title => (&mut self.title, &mut self.written.0, "A title holds up to 512 characters."),
-            Part::Body => (&mut self.body, &mut self.written.1, "A description holds up to 24 KB."),
+            Part::Title => (&mut self.title, &mut self.written.0, MOST.0),
+            Part::Body => (&mut self.body, &mut self.written.1, MOST.1),
             _ => return,
         };
         let one = words.split(['\n', '\r']).map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
@@ -1074,7 +1080,7 @@ impl PullRequest {
             self.says = None;
         }
         if !fits {
-            self.says = Some(if title { "A title holds up to 512 characters." } else { "A description holds up to 24 KB." }.into());
+            self.says = Some(if title { MOST.0 } else { MOST.1 }.into());
         }
         Outcome::Stay
     }
@@ -1277,6 +1283,32 @@ const OLDER: &str = "Update Moonship on that computer to choose reviewers, label
 
 /// The card's name, in its head.
 const NAME: &str = "New Pull Request";
+
+impl Hears for PullRequest {
+    fn named(&self) -> &'static str {
+        "Pull request"
+    }
+
+    fn each(&mut self, take: &mut dyn FnMut(&mut Editor, bool) -> Took) -> bool {
+        // What is sent is no more to change, nor what the agent writes.
+        if self.opening() || self.writing.is_some() {
+            return false;
+        }
+        for (part, editor, written, most) in [(Part::Title, &mut self.title, &mut self.written.0, MOST.0), (Part::Body, &mut self.body, &mut self.written.1, MOST.1)] {
+            match take(editor, self.focus == part) {
+                Took::No => continue,
+                Took::Seen => {}
+                Took::Keys => self.focus = part,
+                Took::Typed(fits) => {
+                    *written = true;
+                    self.says = (!fits).then(|| most.to_owned());
+                }
+            }
+            return true;
+        }
+        false
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -99,7 +99,12 @@ pub(super) struct Editor {
     names: Option<Rc<dyn Names>>,
     told: RefCell<Told>,
     over: Cell<Option<usize>>,
+    /// Its own among all fields, by which what is said into it finds it.
+    pub number: u64,
 }
+
+/// The number of the field made next.
+static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 #[derive(Clone, Copy)]
 struct Area {
@@ -238,6 +243,7 @@ impl Editor {
             names: None,
             told: RefCell::default(),
             over: Cell::new(None),
+            number: NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
     /// The message of a commit, in the panel.
@@ -262,6 +268,18 @@ impl Editor {
     /// A command, a block of settings, or a program's last words.
     pub fn code(text: String) -> Self {
         Self { look: CODE, ..Self::new(text) }
+    }
+    /// Whether what it holds is one line, as a title is.
+    pub fn one_line(&self) -> bool {
+        self.look == TITLE
+    }
+    /// Other words take its place, and what is being said into it goes there.
+    pub fn becomes(&mut self, words: Self) {
+        *self = Self { number: self.number, ..words };
+    }
+    /// Whether something is written in it, or is being said into it.
+    pub fn begun(&self) -> bool {
+        !self.field.value.trim().is_empty() || super::voice::fields::hears(self)
     }
     fn area(&self, rect: Rect, scale: f64) -> Area {
         Area::new(rect, scale, self.look)
@@ -847,6 +865,9 @@ impl Editor {
         p.marks.push(super::renderer::Mark::Clip(Some(page.map_or(a.r, |page| a.r.within(page)))));
         let first = top.floor() as usize;
         let focus = l.row(pos);
+        // The level stands behind the caret where no controls of talking are.
+        let spoken = self.heard.as_ref().is_some_and(|heard| heard.at_caret);
+        let mut said_at = None;
         for (i, row) in l
             .rows
             .iter()
@@ -881,6 +902,9 @@ impl Editor {
                     if focused { tint(theme.selection, 255) } else { theme.selected_idle() },
                 );
             }
+            if i == focus && spoken {
+                said_at = Some(Rect { x: r.x + l.x(i, pos).round() as i32, width: caret.width, ..r });
+            }
             if i == focus && focused {
                 caret.x = r.x + l.x(i, pos).round() as i32;
                 caret.y = r.y + (r.height - caret.height) / 2;
@@ -888,7 +912,9 @@ impl Editor {
                     p.fill(caret, 0., tint(accent, 255));
                 }
             }
-            if l.text.is_empty() {
+            if l.text.is_empty() && said_at.is_some() {
+                // What it asks for is told by the level's words.
+            } else if l.text.is_empty() {
                 // On as many lines as there is room for: cut short, it says
                 // nothing.
                 let (style, width) = (self.look.style, r.width - p.px(4.));
@@ -934,6 +960,9 @@ impl Editor {
                 1.5,
                 tint(theme.chrome.secondary, 110),
             );
+        }
+        if let Some(at) = said_at {
+            super::voice::at_caret(p, theme, at, rect, l.text.is_empty());
         }
         caret
     }

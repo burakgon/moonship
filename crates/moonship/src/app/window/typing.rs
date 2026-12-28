@@ -111,7 +111,7 @@ impl Viewer {
     /// (Projects, Agents, MCP Servers, the browser's), of a project's
     /// actions, or of the
     /// elements pointed at.
-    fn page_typing(&self) -> bool {
+    pub(super) fn page_typing(&self) -> bool {
         self.projects_page.as_ref().is_some_and(|page| page.typing())
             || self.agents_card.as_ref().is_some_and(|page| page.typing())
             || self.desk.page.as_ref().is_some_and(|page| page.typing())
@@ -139,7 +139,7 @@ impl Viewer {
     }
 
     /// The file in front, unless a Terminal beside it has the keyboard.
-    fn file_with_keys(&self) -> Option<&Files> {
+    pub(super) fn file_with_keys(&self) -> Option<&Files> {
         let key = Event::Key(native::Key::default());
         self.files.as_deref().filter(|_| !self.for_terminal(&key))
     }

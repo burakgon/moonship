@@ -3990,7 +3990,7 @@ fn talking_on_a_page_never_speaks_to_the_chat_behind_it() {
     see(&mut app, "\ntalk-said i1 ");
     see(&mut app, "\nvoice-mic mic ");
     let mic = app.center_of("voice-mic mic");
-    let first = "Click in a chat's field or a Terminal first, then talk.";
+    let first = super::said_into::FIRST.trim_end();
     let heard = |app: &mut App| {
         let scene = app.scene();
         let of = |start: &str| scene.lines().filter(|line| line.starts_with(start)).map(str::to_owned).collect::<Vec<_>>();

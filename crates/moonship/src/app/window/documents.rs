@@ -9,6 +9,7 @@ use crate::app::projects::Projects;
 use crate::app::pull_page::PullPage;
 use crate::app::sidebar::{Goes, Stand};
 use crate::app::sidebar::documents::{Action, Document};
+use crate::app::voice::fields::Hears;
 use crate::review::files::Catalog;
 
 const MENU: isize = 1 << 20;
@@ -103,6 +104,12 @@ impl Editors {
 
     pub fn file(&self, key: u64) -> Option<&Files> {
         self.parked.iter().find(|f| f.tab == key).map(|f| &**f)
+    }
+
+    /// Those that are not in front, for what is said into a note of one.
+    pub fn hear(&mut self) -> impl Iterator<Item = &mut dyn Hears> {
+        let files = self.parked.iter_mut().map(|file| &mut **file as &mut dyn Hears);
+        files.chain(self.reviews.iter_mut().map(|review| review as &mut dyn Hears))
     }
 
     /// Draws the document that waits behind a tool, without the keyboard.

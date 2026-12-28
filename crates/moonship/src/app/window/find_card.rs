@@ -41,7 +41,7 @@ impl Viewer {
     /// under the line over it, and in a chat under its head, so that it never
     /// covers a control there; down to the bar that says an action failed,
     /// or that its agent sleeps.
-    fn card_area(&self, pane: &Pane) -> Rect {
+    pub(super) fn card_area(&self, pane: &Pane) -> Rect {
         let Some(bar) = &self.bar else {
             return Rect { x: 0, y: 0, width: self.size.0 as i32, height: self.size.1 as i32 };
         };

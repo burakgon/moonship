@@ -1196,6 +1196,9 @@ impl Shipping {
     /// in sight comes first: it is chosen, and nothing is committed anywhere.
     pub fn begin_all(&mut self, view: View, all: All, writer: Option<Writer>) {
         view.request_frame();
+        if !all.push && self.said_first(|| super::said::After::All(all.clone(), writer.clone())) {
+            return;
+        }
         let Some(several) = self.several().filter(|several| several.round.is_none() && !several.lost) else { return };
         let left: VecDeque<(String, String)> = all.ids.iter().map(|id| (id.clone(), several.name(id))).collect();
         let from = several.chosen.clone();

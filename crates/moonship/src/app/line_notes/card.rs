@@ -221,7 +221,7 @@ pub fn written(p: &mut Paint<'_, '_>, t: &Theme, (sheet, field): (Rect, Rect), n
     parts.push(Part { name: Press::Body.name(), press: Some(Press::Body), rect: sheet, words: typed.clone() });
     let row = Rect { x: sheet.x + p.px(FOOT.0), y: sheet.y + sheet.height - p.px(34.), width: sheet.width - p.px(2. * FOOT.0), height: p.px(26.) };
     let (foot, save) = (&note.foot, note.foot.save());
-    let ready = !typed.trim().is_empty();
+    let ready = note.body.begun();
     let width = look::button_wide(save, false, p.scale);
     let main = Rect { x: row.x + row.width - width, width, ..row };
     look::button(p, main, save, None, look::Kind::Main, look::State::hover(note.over == Some(Press::Save)).off(!ready), t);

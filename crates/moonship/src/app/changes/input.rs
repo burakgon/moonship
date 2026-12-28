@@ -87,7 +87,12 @@ impl Changes {
             || self.filtering
             || self.picker.is_some()
             || self.writing().is_some()
-            || self.given.as_ref().and_then(|given| given.filler.as_ref()).is_some_and(|filler| filler.typing())
+            || self.filler_types()
+    }
+
+    /// Whether what a gap is filled with has the keys.
+    pub(super) fn filler_types(&self) -> bool {
+        self.given.as_ref().and_then(|given| given.filler.as_ref()).is_some_and(|filler| filler.typing())
     }
 
     /// Lays it out where it was drawn last, as it is now.

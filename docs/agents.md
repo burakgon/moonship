@@ -307,6 +307,8 @@ The cup is always in the bar, lit with **Kept awake** while it holds, struck thr
 
 Hold **⇧⌘Space**, or **Ctrl+Shift+Space** on Linux, or press the microphone beside Send, and talk: the words stand in a chat's field, the **New Work** page or a Terminal, for you to read and send. In a Terminal Moonship never presses Return for you.
 
+The key talks into the other fields you write in as well: the message of a commit, the title and description of a pull request, its comments and your review, a note on a line, and what you look for in a conversation. The level stands at the caret there. Press **Commit**, **Comment**, **Add Note** or **Open** while you talk, or their keys: talking ends, and it goes with what you said. Esc throws away what you said and sends nothing. Where the field closed meanwhile, your words are on the clipboard.
+
 Settings › Voice shows six rows: **Talk instead of typing**, **Heard by**, **Talk key**, **Language**, **Translate to English** and **Microphone**. Models, keys and the finer settings stand under **Advanced**, where Search in Settings finds each of them too. **Heard by** is who hears your words, in one menu:
 
 | Heard by | Where your words go |

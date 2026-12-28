@@ -51,7 +51,9 @@ impl Form {
 
     /// The proposal is selected, so that typing takes its place.
     pub fn take(&mut self, preview: Preview) {
-        if !self.written && self.text.field.value.is_empty() && self.text.field.composing.is_empty() && !preview.message.is_empty() {
+        // Nor is it put where one talks: it would take the place of that.
+        let empty = self.text.field.value.is_empty() && self.text.field.composing.is_empty() && !crate::app::voice::fields::hears(&self.text);
+        if !self.written && empty && !preview.message.is_empty() {
             self.text = Editor::commit(preview.message.clone());
             // The words of the last commit are corrected, not replaced.
             if !self.amend {

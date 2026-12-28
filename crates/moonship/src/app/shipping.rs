@@ -6,6 +6,7 @@ pub mod choices;
 mod clock;
 mod form;
 mod onward;
+mod said;
 mod scene;
 mod several;
 mod state;
@@ -37,6 +38,8 @@ use std::time::{Duration, Instant};
 /// How many workspaces are kept, the one in front among them.
 const KEPT: usize = 32;
 const LOST: &str = "The connection broke off. Refresh to see where this stands.";
+/// Why no more words go in a commit's message.
+const MOST: &str = "A commit message holds up to 24 KB.";
 /// How long nothing is said while the first look is taken.
 const PATIENCE: Duration = Duration::from_millis(300);
 
@@ -1539,6 +1542,8 @@ pub struct Shipping {
     /// A question of the panel is open in the window: nothing is fetched
     /// under it.
     asking: bool,
+    /// The commit that waits for what is being said into its message.
+    after_said: Option<said::After>,
 }
 
 /// The work with Git of what goes to another window: what is written for a
@@ -1886,7 +1891,7 @@ impl Shipping {
         let (form, state) = (work.form.as_ref()?, work.state.as_ref()?);
         if form.count(&state.files) == 0 {
             Some("Stage the files it is to tell of.")
-        } else if !form.text.field.value.trim().is_empty() {
+        } else if form.text.begun() {
             Some("Empty the message to have it written anew.")
         } else {
             None
@@ -1919,7 +1924,7 @@ impl Shipping {
                 if let Some(given) = work.given.as_mut().filter(|given| given.is_empty()) {
                     *given = message.trim().to_owned();
                 }
-                form.text = Editor::commit(message);
+                form.text.becomes(Editor::commit(message));
                 form.edited();
             }
             Err(reason) => {
@@ -2027,6 +2032,9 @@ impl Shipping {
         let drawn = matches!(step, Step::Commit | Step::CommitPush | Step::CommitPushOpen) || self.several().is_some();
         if drawn && !self.takes_press() || self.several().is_some_and(|several| several.at_it().is_some()) {
             view.request_frame();
+            return Outcome::Stay;
+        }
+        if matches!(step, Step::Commit | Step::CommitPush | Step::CommitPushOpen) && self.said_first(|| said::After::Step(step)) {
             return Outcome::Stay;
         }
         self.forget_said();
@@ -2619,6 +2627,9 @@ impl Shipping {
             view.request_frame();
             return Outcome::Stay;
         }
+        if self.said_first(|| said::After::Step(Step::Commit)) {
+            return Outcome::Stay;
+        }
         self.forget_said();
         if self.work_mut().is_some_and(|work| work.commit(view, push_too, open_after)) { Outcome::Write } else { Outcome::Stay }
     }
@@ -2965,7 +2976,7 @@ impl Shipping {
             form.edited();
         }
         if !fits {
-            form.problem = Some("A commit message holds up to 24 KB.".into());
+            form.problem = Some(MOST.into());
         }
         Outcome::Stay
     }

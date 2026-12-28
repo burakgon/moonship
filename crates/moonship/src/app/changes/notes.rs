@@ -14,6 +14,7 @@ use crate::{
         multiline,
         projects::Projects,
         sidebar::Rect,
+        voice::fields::{self, Hears, Took},
     },
     consult::QUESTION,
     wire::Writer,
@@ -559,6 +560,10 @@ impl Changes {
     }
 
     pub(super) fn save_note(&mut self) {
+        // What is being said into it stands there first.
+        if self.writing().is_some_and(|editor| fields::first(&editor.body, 0)) {
+            return;
+        }
         if self.review.finish() {
             (self.selected, self.anchor) = (None, None);
         } else {
@@ -570,6 +575,28 @@ impl Changes {
     /// Leaves the note as it was. What was typed stays for these lines.
     pub(super) fn leave_note(&mut self) {
         self.review.leave();
+    }
+}
+
+impl Hears for Changes {
+    fn named(&self) -> &'static str {
+        "Note"
+    }
+
+    fn each(&mut self, take: &mut dyn FnMut(&mut multiline::Editor, bool) -> Took) -> bool {
+        // The one written has the keys before the search and the filter.
+        let keys = self.picker.is_none() && !self.filler_types() && self.writing().is_some();
+        let Some(editor) = &mut self.review.editor else { return false };
+        match take(&mut editor.body, keys) {
+            Took::No => return false,
+            Took::Seen | Took::Keys => {}
+            Took::Typed(fits) => {
+                editor.problem = (!fits).then_some(card::TOO_LARGE);
+                self.dirty = true;
+                self.keep_notes();
+            }
+        }
+        true
     }
 }
 
