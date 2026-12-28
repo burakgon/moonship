@@ -66,6 +66,9 @@ pub fn find(folders: &[PathBuf], chat: &str) -> Option<PathBuf> {
     folders.iter().map(|folder| folder.join(format!("{chat}.jsonl"))).find(|path| path.is_file())
 }
 
+/// The member of a head that says its `title` is a person's name for it, which
+/// its agent does not know.
+pub const NAMED: &str = "named";
 /// How long a conversation is kept after its tab closed.
 const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
 /// How long a copy of another conversation is kept in which nothing came about
@@ -257,6 +260,26 @@ pub fn of_sessions(agent: &str, sessions: &[String]) -> Vec<(String, PathBuf)> {
         }
     }
     all
+}
+
+/// What a person named the conversation `session` of `agent`, which keeps no
+/// names itself: as the chat has it that was here with it last.
+pub fn named(agent: &str, session: &str) -> Option<String> {
+    let written = |path: &Path| path.metadata().and_then(|meta| meta.modified()).ok();
+    let (_, path) = of_sessions(agent, &[session.to_owned()]).into_iter().max_by_key(|(_, path)| written(path))?;
+    let mut head = J::obj();
+    walk(&path, |line, _| {
+        if let Line::Head(change) = line {
+            for key in ["title", NAMED] {
+                if let Some(told) = change.get(key) {
+                    head.set(key, told.clone());
+                }
+            }
+        }
+        true
+    })
+    .ok()?;
+    head.str("title").filter(|_| head.flag(NAMED)).map(str::to_owned)
 }
 
 /// Gives each whole line of the journal at `path` to `each`, with what it

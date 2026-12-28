@@ -19,6 +19,8 @@ pub(super) struct Chat {
     /// What its agent calls the conversation, once it has begun one.
     session: String,
     title: String,
+    /// Its person named it, and its agent does not know that.
+    named: bool,
     folder: String,
     /// The profile it was started through.
     profile: String,
@@ -48,6 +50,9 @@ fn read(path: &Path, told: fn(&str) -> Option<&'static str>) -> Option<Chat> {
                 if chat.agent.is_empty() {
                     let Some(agent) = ours(&change) else { return false };
                     chat.agent = agent;
+                }
+                if let Some(named) = change.get(journal::NAMED) {
+                    chat.named = *named == J::Bool(true);
                 }
                 for (key, to) in [("session", &mut chat.session), ("title", &mut chat.title), ("folder", &mut chat.folder), ("through", &mut chat.profile)] {
                     if let Some(value) = change.str(key) {
@@ -101,6 +106,9 @@ pub(super) fn join(all: &mut Vec<Conversation>, folders: &[PathBuf], memo: &mut 
             let known = &mut all[at];
             if known.journal.is_none() {
                 known.used = known.used.max(used);
+                if chat.named {
+                    known.title = chat.title;
+                }
                 known.journal = Some(path);
             }
             continue;

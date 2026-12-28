@@ -857,6 +857,11 @@ fn program(start: Start) -> Result<(), String> {
                     head.set(id, chosen.as_str());
                 }
             }
+            // The name its person gave it is in the journal of before alone.
+            if let Some(name) = new.resume.as_deref().and_then(|session| journal::named(new.agent, session)) {
+                head.set("title", name);
+                head.set(journal::NAMED, true);
+            }
             // Opened again once its tab is gone, it goes on where it was:
             // its conversation is in the home of this profile.
             let through = agent_of(new.agent).map(|agent| crate::profiles::told(agent).profile).unwrap_or_default();

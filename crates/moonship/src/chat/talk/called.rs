@@ -9,17 +9,18 @@ use crate::chat::drive::open::Refusal;
 use crate::chat::naming::{self, By, Said};
 
 /// In the head: the name is the person's, and the agent knows nothing of it.
-const OURS: &str = "named";
+const OURS: &str = crate::chat::journal::NAMED;
 
 const NOTHING_SAID: &str = "It has a name once something was said in it.";
 const NO_NAME: &str = "Write a name.";
 
 impl Talk {
     /// Whether it can be named: it is a conversation of its agent's, and
-    /// something was said in it. The agent's own program names it while that
+    /// something was said in it, which a message that waits, as for a setup,
+    /// was not yet. The agent's own program names it while that
     /// has it; a Helper goes by what it was asked.
     pub(super) fn can_be_named(&self) -> bool {
-        !self.helper && !self.in_terminal() && self.head.str("session").is_some_and(|session| !session.is_empty()) && self.entries.iter().any(|entry| entry.kind == "user" && entry.at >= self.since)
+        !self.helper && !self.in_terminal() && self.head.str("session").is_some_and(|session| !session.is_empty()) && self.entries.iter().any(|entry| entry.kind == "user" && entry.at >= self.since && entry.item.as_ref().and_then(|item| item.str("state")) != Some("waiting"))
     }
 
     /// `name`: a name for the conversation, or with `anew` one made of what
@@ -131,6 +132,8 @@ mod tests {
         // Nothing was said: there is nothing to name.
         assert!(!talk.can_be_named());
         assert!(ask(&mut talk, &mut driver, "k0", "Mend the parser").contains(NOTHING_SAID));
+        talk.put(request(r#"{"id":"u1","kind":"user","text":"The parser drops the last line.","state":"waiting"}"#));
+        assert!(!talk.can_be_named(), "it waits still");
         talk.put(request(r#"{"id":"u1","kind":"user","text":"The parser drops the last line.","state":"sent"}"#));
         assert!(talk.state().arr("can").contains(&J::from("name")));
         assert!(ask(&mut talk, &mut driver, "k1", " \u{202e}\n ").contains(NO_NAME));

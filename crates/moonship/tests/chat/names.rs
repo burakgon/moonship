@@ -159,8 +159,9 @@ fn a_name_one_gives_a_conversation_is_its_agents_too_and_stays_once_its_tab_is_c
         assert!(told.last().unwrap().contains(&format!(r#""ok":true,"name":"{name}""#)), "{agent}: {told:#?}");
         client.told(&told, |line| line.contains(r#""state":{"phase""#) && line.contains(&format!(r#""title":"{name}""#)) && line.contains(r#""name""#));
         called(&ms, &id, &name);
-        // What its agent makes up later is no other name.
-        send(&mut client, "titled Something else");
+        // What its agent makes up later is no other name. The stand-in for
+        // Antigravity makes up none, and asks something by that word.
+        send(&mut client, if agent == "antigravity" { "something else" } else { "titled Something else" });
         turn(&mut client, "done");
         called(&ms, &id, &name);
         let (_, session) = kept(&ms, &id);
