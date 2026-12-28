@@ -600,3 +600,31 @@ fn a_failure_that_was_marked_as_done_is_no_sign_of_its_shut_project() {
     bar.turn_drawer("local", "/code/orbit");
     assert_eq!(red(&bar), [""; 0], "shut");
 }
+
+/// Mine Today has what they wrote in today, and not what an agent or a
+/// scheduled task began.
+#[test]
+fn mine_today_has_nothing_that_a_program_began() {
+    let mut bar = orbit_and_atlas();
+    opens(&mut bar, "atlas", 3);
+    told(&mut bar, Of::Terminal, "3", 0);
+    a_task_ran_in(&mut bar);
+    bar.see(tidy::Seeing { filter: tidy::Filter::MineToday, ..tidy::Seeing::default() });
+    assert_eq!(names(&mut bar), ["workspace orbit", "agent 1"]);
+}
+
+/// What was archived and closed since is not offered to be restored: it would
+/// come back to no row.
+#[test]
+fn what_was_archived_and_closed_is_not_offered_to_be_restored() {
+    let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "", "Pick the colours", "main", &[2])]);
+    [1, 2].iter().for_each(|&id| agent(&mut bar, id, "idle", ""));
+    [(1, 10 * MINUTE), (2, 5 * MINUTE)].iter().for_each(|&(id, ago)| told(&mut bar, Of::Terminal, &id.to_string(), ago));
+    told(&mut bar, Of::Project, "/code/orbit", 5 * MINUTE);
+    bar.sidebar.list.marks = vec![(Row::Workspace("id-Pick the colours".into()), Placed { put: Put::Archived, at: 100, why: crate::rows::Why::Person })];
+    assert_eq!(names(&mut bar), ["workspace orbit", "agent 1"]);
+    assert_eq!(bar.archived().iter().map(|one| one.workspace.as_str()).collect::<Vec<_>>(), ["id-Pick the colours"]);
+    closes(&mut bar, 2);
+    names(&mut bar);
+    assert!(bar.archived().is_empty());
+}

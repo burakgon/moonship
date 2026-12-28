@@ -522,9 +522,10 @@ impl Viewer {
         for (answer, route) in answered {
             if let Some(bar) = self.bar_of(&route) {
                 bar.projects.refresh();
-                if let Ok(Err(reason)) = answer {
-                    bar.word = Some(reason);
-                }
+            }
+            // Where the person is, also of a row of another computer.
+            if let (Ok(Err(reason)), Some(bar)) = (answer, &mut self.bar) {
+                bar.word = Some(reason);
             }
             view.waker().wake();
         }

@@ -369,3 +369,70 @@ fn a_computer_whose_list_was_kept_before_begins_with_what_is_known_of_then() {
     until(|| at(&host, WORKSPACE, &workspace).is_some() && at(&host, PROJECT, &root).is_some());
     assert_eq!((wrote(&host, WORKSPACE, &workspace), wrote(&host, PROJECT, &root)), (since, since));
 }
+
+/// The same of new work in the project's own folder, as New Work begins it.
+#[test]
+fn new_work_closed_before_a_word_was_written_in_it_leaves_its_project_where_it_was() {
+    let host = Host::new();
+    host.install("bin/codex", AGENT);
+    let (repo, id) = host.saved_repo();
+    let repo = repo.canonicalize().unwrap();
+    let root = repo.to_str().unwrap();
+    until(|| at(&host, PROJECT, root).is_some());
+    let before = wrote(&host, PROJECT, root);
+    let begun = later();
+    let terminal = integer(&host.ok(&["projects", "share", &id, "Review", "--agent", "codex"]), "terminal").to_string();
+    is(&host, terminal.parse().unwrap(), "idle");
+    until(|| wrote(&host, PROJECT, root) >= begun);
+    host.ok(&["close", &terminal]);
+    until(|| at(&host, TERMINAL, &terminal).is_none());
+    assert_eq!(wrote(&host, PROJECT, root), before);
+}
+
+/// Of two they began in one second the one that is open still holds its
+/// project where it is.
+#[test]
+fn the_other_of_two_begun_in_one_second_holds_its_project() {
+    let host = Host::new();
+    host.install("bin/codex", AGENT);
+    let (repo, _) = host.saved_repo();
+    let repo = repo.canonicalize().unwrap();
+    let root = repo.to_str().unwrap();
+    until(|| at(&host, PROJECT, root).is_some());
+    let begin = || String::from_utf8(host.command(&["open", "--", "sh", "-i"]).current_dir(&repo).output().unwrap().stdout).unwrap().trim().to_owned();
+    for _ in 0..8 {
+        later();
+        let (one, two) = (begin(), begin());
+        until(|| at(&host, TERMINAL, &one).is_some() && at(&host, TERMINAL, &two).is_some());
+        let (first, second) = (wrote(&host, TERMINAL, &one), wrote(&host, TERMINAL, &two));
+        host.ok(&["close", &one]);
+        until(|| at(&host, TERMINAL, &one).is_none());
+        let project = wrote(&host, PROJECT, root);
+        host.ok(&["close", &two]);
+        if first == second {
+            return assert!(project >= second, "{project} for {second}");
+        }
+    }
+    panic!("never in one second");
+}
+
+/// Work in the project's own folder that was closed has no row any more, and
+/// its name is another's to have.
+#[test]
+fn the_name_of_closed_work_can_be_given_again() {
+    let host = Host::new();
+    let (_, id) = host.saved_repo();
+    let review = |host: &Host| integer(&host.ok(&["projects", "share", &id, "Review"]), "terminal").to_string();
+    let close = |host: &Host, terminal: &str| {
+        host.ok(&["close", terminal]);
+        until(|| at(host, TERMINAL, terminal).is_none());
+    };
+    let one = review(&host);
+    let taken = host.command(&["projects", "share", &id, "Review"]).output().unwrap();
+    assert!(!taken.status.success() && String::from_utf8_lossy(&taken.stderr).contains("already in use"), "{taken:?}");
+    close(&host, &one);
+    let again = review(&host);
+    close(&host, &again);
+    host.ok(&["projects", "share", &id, "Second"]);
+    host.ok(&["projects", "rename", &row(&host, "Second"), "Review"]);
+}

@@ -195,8 +195,10 @@ impl Viewer {
     /// goes. What was written in their chats goes into the drafts of the
     /// project; where it cannot, the user is asked first, unless that was
     /// `asked` already. From the row of a computer that is not in front too:
-    /// the user stays where they are, then and as they take it back.
-    pub(super) fn close_terminals(&mut self, view: View, route: &Connection, ids: &[u32], helpers: &[u32], asked: bool) {
+    /// the user stays where they are, then and as they take it back. The
+    /// `pages` of a row go with them, and not before: a question about it may
+    /// be answered with Cancel.
+    pub(super) fn close_terminals(&mut self, view: View, route: &Connection, ids: &[u32], helpers: &[u32], pages: &[u32], asked: bool) {
         let here = self.connection.same(route);
         let Some(bar) = (if here { self.bar.as_mut() } else { self.fleet.bar_mut(route) }) else { return };
         let Some(&first) = ids.first() else { return };
@@ -219,9 +221,13 @@ impl Viewer {
             let words = Words { card: "close card", cancel: "cancel", accept: "confirm" };
             let question = Question::new(words, format!("Close “{name}”?"), lines, "Close");
             self.set_aside();
-            self.ask(view, confirm::Matter::Close { route: route.clone(), ids: ids.to_vec(), helpers, lost: true }, question);
+            self.ask(view, confirm::Matter::Close { route: route.clone(), ids: ids.to_vec(), helpers, pages: pages.to_vec(), lost: true }, question);
             return self.place();
         }
+        if here {
+            self.close_pages(view, pages);
+        }
+        let Some(bar) = (if here { self.bar.as_mut() } else { self.fleet.bar_mut(route) }) else { return };
         let aside = written.iter().any(Written::is_aside);
         let (front, mut stood) = (bar.focus(), bar.stood(&all));
         stood.front = stood.front.filter(|_| here);
@@ -246,6 +252,13 @@ impl Viewer {
         self.withdraw_undo();
         if let Some((icon, says)) = self.closings.held.last().map(|held| held.says.clone()) {
             self.offer_undo(view, icon, says);
+        }
+    }
+
+    /// The pages of a row that is closed.
+    pub(super) fn close_pages(&mut self, view: View, pages: &[u32]) {
+        for &page in pages {
+            self.close_page(view, page);
         }
     }
 

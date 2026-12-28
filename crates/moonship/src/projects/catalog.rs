@@ -1338,7 +1338,7 @@ impl Catalog {
                 let row = self.save_chosen(&temps::typed(folder)?)?;
                 self.meant(&row)?;
             }
-            ["rename", id, name] => self.rename(id, name)?,
+            ["rename", id, name] => self.rename(id, name, opened)?,
             ["forget", id] => {
                 if opened.values().any(|w| w == id) {
                     return Err("Close this workspace’s Terminals before forgetting it.".into());
@@ -1347,6 +1347,7 @@ impl Catalog {
                 let at = data.workspaces.iter().position(|w| w.id == *id).ok_or(STALE)?;
                 data.workspaces.remove(at);
                 self.save(data)?;
+                self.made.retain(|made| made != id);
             }
             ["keep", id] => self.keep(id).and_then(|()| self.meant(id))?,
             _ => return Err(super::UNKNOWN.into()),
@@ -1386,7 +1387,7 @@ impl Catalog {
     /// A forgotten worktree and a missing folder are different. Block Git
     /// creation while another card still owns the chosen location.
     pub fn creation_slot(
-        &mut self, source: &str, folder: &str, title: &str, task: Option<RawFd>,
+        &mut self, source: &str, folder: &str, title: &str, task: Option<RawFd>, opened: &BTreeMap<u32, String>,
     ) -> Result<bool, String> {
         self.saved(source)?;
         self.folder(source)?;
@@ -1410,7 +1411,7 @@ impl Catalog {
         }
         if let Some(client) = task {
             self.starting.remove(&client);
-            let names = self.names_in(source, None);
+            let names = self.names_in(source, None, opened);
             if names.taken.contains(&title.to_lowercase()) {
                 return Ok(false);
             }
@@ -1562,14 +1563,21 @@ impl Catalog {
         }
     }
 
+    /// Whether it is work in a project's own folder of which nothing is open
+    /// any more: no list shows it, and its name is another's to have.
+    fn closed(&self, w: &Workspace, opened: &BTreeMap<u32, String>) -> bool {
+        w.additional && self.known(w).unwrap_or(&w.folder) == w.folder && !opened.values().any(|id| *id == w.id)
+    }
+
     /// Compare names in the project of workspace `id`, including the branch
     /// or folder displayed for a workspace that hasn't been given its own
     /// name. Only a folder of the same project is looked at.
-    fn names_in(&self, id: &str, except: Option<&str>) -> Names {
+    fn names_in(&self, id: &str, except: Option<&str>, opened: &BTreeMap<u32, String>) -> Names {
         let own = self.data.workspaces.iter().find(|w| w.id == id);
         let root = own.map(|w| self.known(w).map_or_else(|| self.project_of(w), str::to_owned)).unwrap_or_default();
         let mut taken = BTreeSet::new();
-        for w in self.data.workspaces.iter().filter(|w| Some(w.id.as_str()) != except && self.known(w).unwrap_or(&w.folder) == root) {
+        let of = |w: &&Workspace| Some(w.id.as_str()) != except && self.known(w).unwrap_or(&w.folder) == root && !self.closed(w, opened);
+        for w in self.data.workspaces.iter().filter(of) {
             let branch = if w.title.is_empty() { super::checkout::describe(&w.folder).map(|(_, branch)| branch) } else { None };
             let name = if w.title.is_empty() { branch.as_deref().filter(|branch| !branch.is_empty()).unwrap_or(w.basename()) } else { &w.title };
             taken.insert(name.to_lowercase());
@@ -1582,7 +1590,7 @@ impl Catalog {
         Names { root, taken }
     }
 
-    fn rename(&mut self, id: &str, name: &str) -> Result<(), String> {
+    fn rename(&mut self, id: &str, name: &str, opened: &BTreeMap<u32, String>) -> Result<(), String> {
         self.stands(id)?;
         let title = name.trim();
         if title.is_empty() || !super::valid_label(name, 512) {
@@ -1602,7 +1610,7 @@ impl Catalog {
         }
         let mut data = self.data.clone();
         let entry = data.workspaces.iter_mut().find(|w| w.id == id).ok_or(STALE)?;
-        if self.names_in(id, Some(id)).taken.contains(&title.to_lowercase()) {
+        if self.names_in(id, Some(id), opened).taken.contains(&title.to_lowercase()) {
             return Err(super::NAME_USED.into());
         }
         entry.title = title.into();
@@ -1612,14 +1620,14 @@ impl Catalog {
 
     /// Sharing is always an explicit request. Ordinary shell opens and
     /// unlinked splits must never steal another group's terminals.
-    pub fn share(&mut self, source: &str, title: &str, task: Option<&str>) -> Result<(String, String), String> {
+    pub fn share(&mut self, source: &str, title: &str, task: Option<&str>, opened: &BTreeMap<u32, String>) -> Result<(String, String), String> {
         self.saved(source)?;
         let folder = self.folder(source)?;
         let mut taken = if task.is_some() {
-            self.names_in(source, None).taken
+            self.names_in(source, None, opened).taken
         } else {
             // Existing clients may use the same title in another checkout.
-            self.data.workspaces.iter().filter(|w| w.folder == folder).map(|w| w.title.to_lowercase()).collect()
+            self.data.workspaces.iter().filter(|w| w.folder == folder && !self.closed(w, opened)).map(|w| w.title.to_lowercase()).collect()
         };
         let base = Path::new(&folder).file_name().and_then(|s| s.to_str()).unwrap_or("/");
         taken.insert(base.to_lowercase());

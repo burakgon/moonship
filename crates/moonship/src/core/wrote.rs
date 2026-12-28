@@ -66,7 +66,11 @@ impl Core {
         for id in gone {
             let Some(Begun { at, before }) = self.list.begun.remove(&id) else { continue };
             for (kind, key, was) in before {
-                self.list.rows.take_back(kind, &key, at, was);
+                // Another that they began there in the same second stands.
+                let stands = self.list.begun.values().any(|begun| begun.at == at && begun.before.iter().any(|one| (one.0, &one.1) == (kind, &key)));
+                if !stands {
+                    self.list.rows.take_back(kind, &key, at, was);
+                }
                 // What was begun there after it goes back to that as well.
                 let after = self.list.begun.values_mut().flat_map(|begun| &mut begun.before);
                 after.filter(|one| (one.0, &one.1, one.2) == (kind, &key, at)).for_each(|one| one.2 = was);
@@ -148,10 +152,13 @@ impl Core {
             return;
         }
         let (now, person) = (seconds(), self.of_a_person(client));
+        // What was opened in one notes their project itself, and has to know
+        // when they had written there before.
+        let with: Vec<String> = opened.iter().filter_map(|(id, _)| self.layout.workspaces.get(id).cloned()).collect();
         for id in made {
             self.list.rows.note(Place::Workspace, &id, now, 0, now);
             // What is in no project stands there by its agents and shells.
-            if person && !self.projects.is_temp(&id) {
+            if person && !self.projects.is_temp(&id) && !with.contains(&id) {
                 self.note_project(&id, now, now);
             }
         }

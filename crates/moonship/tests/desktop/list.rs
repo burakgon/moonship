@@ -1207,3 +1207,62 @@ fn the_edges_are_dragged_and_the_window_moved_beside_the_page_of_new_work() {
         assert!(app.scene().contains(&format!("\n{page}")), "{}", app.scene());
     }
 }
+
+/// A conversation begun in a project's own folder, by its Terminal, in the
+/// list of a window.
+fn picks_the_colours(host: &Client, says: &str) -> String {
+    two_workspaces(host);
+    let id = first_workspace(&host.ok(&["projects", "list"])).to_owned();
+    let reply = host.ok(&["projects", "share", &id, "Pick the colours"]);
+    let alone: String = reply.split(r#""terminal":"#).nth(1).unwrap().chars().take_while(char::is_ascii_digit).collect();
+    host.ok(&["write", &alone, says]);
+    alone
+}
+
+/// Its Helper stays where the person says that it is to stay, as at the cross
+/// of its tab: the row had closed all that is in it, whatever they said.
+#[test]
+fn a_helper_that_is_to_stay_stays_as_its_conversation_is_closed_at_its_row() {
+    let host = Client::new();
+    let alone = picks_the_colours(&host, "printf '\\033]0;Pick the colours\\007\\033]7501;state=idle:app=codex:msg=UmVhZHk=\\007'; exec cat\r");
+    until(|| host.ok(&["status"]).lines().any(|line| line.starts_with(&format!("{alone}\t"))));
+    let script = "printf '\\033]7501;state=working:app=claude-code:msg=QnVpbGRpbmc=\\007'; exec cat";
+    let helper = host.ok(&["open", "--parent", &alone, "--", "sh", "-c", script]).trim().to_owned();
+    let mut app = window(&host, "1280 900");
+    until(|| app.scene().contains("\nworkspace local.Pick_the_colours ") && app.scene().contains("\nprojects-ready\n"));
+    app.menu_of("workspace local.Pick_the_colours");
+    app.choose("Close");
+    see(&mut app, "\nclose helpers-on ");
+    app.click("close helpers-on");
+    app.click("close confirm");
+    until(|| !super::closing::lives(&host, &alone));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(super::closing::lives(&host, &helper));
+}
+
+/// A page that is open in such work stays where the question about it is
+/// answered with Cancel, and closes with it otherwise.
+#[test]
+fn a_page_closes_with_the_row_it_is_in_and_not_before_the_question() {
+    let host = Client::new();
+    let alone = picks_the_colours(&host, "exec cat\r");
+    let mut app = window(&host, "1280 900");
+    until(|| app.scene().contains("\nworkspace local.Pick_the_colours ") && app.scene().contains("\nprojects-ready\n"));
+    app.click("workspace local.Pick_the_colours");
+    see(&mut app, &format!("\npane {alone} "));
+    app.ask("page on");
+    app.ask(&format!("page agent {alone} http://localhost:5173/docs"));
+    until(|| super::pages::pages(&mut app).len() == 1);
+    let closes = |app: &mut App, answer: &str| {
+        app.menu_of("workspace local.Pick_the_colours");
+        app.choose("Close");
+        see(app, "\nclose card ");
+        app.click(answer);
+        until(|| !app.scene().contains("\nclose card "));
+    };
+    closes(&mut app, "close cancel");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(super::pages::pages(&mut app).len(), 1);
+    closes(&mut app, "close confirm");
+    until(|| super::pages::pages(&mut app).is_empty() && !app.scene().contains("\nworkspace local.Pick_the_colours "));
+}

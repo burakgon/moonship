@@ -1518,3 +1518,22 @@ fn a_link_of_the_moonship_before_goes_on_where_no_new_one_comes_about() {
     assert!(connects.wait_with_output().unwrap().status.success());
     until(|| dials(&pair).len() == before.len() + 3 && !runs(&dials(&pair)[before.len() + 1]) && online(&pair));
 }
+
+/// A name that is taken on another computer is refused there, and whoever
+/// wrote it in the row reads so where they are.
+#[test]
+fn a_name_that_another_computer_refuses_is_said_in_front() {
+    let pair = Pair::new();
+    list::two_workspaces(&pair.there);
+    let id = first_workspace(&pair.there.ok(&["projects", "list"])).to_owned();
+    pair.there.ok(&["projects", "share", &id, "Pick the colours"]);
+    let mut app = both(&pair);
+    see(&mut app, "\nworkspace studio.Pick_the_colours ");
+    app.menu_of("workspace studio.Pick_the_colours");
+    app.choose("Rename…");
+    see(&mut app, "\nrename card ");
+    app.ask("commit Search");
+    send_key(&mut app, 0x24, 0);
+    see(&mut app, "That name is already in use here");
+    assert!(app.scene().contains("\nworkspace studio.Pick_the_colours "));
+}

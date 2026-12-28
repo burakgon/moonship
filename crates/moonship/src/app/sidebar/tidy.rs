@@ -646,11 +646,11 @@ impl Bar {
     }
 
     /// The archived workspaces of every computer in the list, the last
-    /// archived first.
+    /// archived first: what was closed since would come back to no row.
     pub fn archived(&self) -> Vec<Archived> {
         let rows = self.list.groups.iter().flat_map(|group| group.rows.iter().map(move |entry| (group, entry)));
         let mut all: Vec<Archived> = rows
-            .filter(|(_, entry)| !entry.own)
+            .filter(|(_, entry)| !entry.own && !entry.closed())
             .filter_map(|(group, entry)| {
                 let mark = entry.put.filter(|mark| mark.put == Put::Archived)?;
                 let asks = entry.state == State::Waiting || entry.agents.iter().any(|agent| agent.state == State::Waiting) || entry.helpers.iter().any(|helper| helper.state == State::Waiting);

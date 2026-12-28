@@ -123,10 +123,12 @@ impl Bar {
             return Under { rows: drawer.rows[..upper].to_vec(), older: drawer.older, tasks: self.tasks_in(group, first), away };
         }
         let midnight = tidy::midnight(crate::core::seconds());
+        // What a program began is of later than they wrote in its project.
         let wrote = |kind: Kind| {
             let Some((_, entry)) = self.list.entry(kind) else { return 0 };
             let agent = if let Kind::Agent(_, _, at) = kind { entry.agents.get(at) } else { None };
-            agent.map_or(entry.times, |agent| agent.times).wrote
+            let wrote = agent.map_or(entry.times, |agent| agent.times).wrote;
+            if wrote <= entry.whole.wrote { wrote } else { 0 }
         };
         let mut rows: Vec<Kind> = drawer.rows.iter().copied().filter(|&kind| seeing.filter.passes(self.list.state_of(kind), wrote(kind), midnight)).collect();
         // A question snoozed still needs the person: it stands with the rest.

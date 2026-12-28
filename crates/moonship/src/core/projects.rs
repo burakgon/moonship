@@ -147,7 +147,7 @@ impl Core {
                 [_, agent, executable] => startup(agent, executable, None, &Default::default()).map(drop),
                 _ => Err("Invalid launch.".into()),
             }.and_then(|()| self.projects.creation_slot(
-                source, folder, args.first().copied().unwrap_or(""), (args.len() == 3).then_some(client),
+                source, folder, args.first().copied().unwrap_or(""), (args.len() == 3).then_some(client), &self.layout.workspaces,
             ))
                 .map(|free| Reply::Text { text: if free { "ready" } else { "used" }.into() }),
             ["deletion", id] => self.may_leave(client, id).map(|facts| Reply::Text { text: facts.text() }),
@@ -333,13 +333,12 @@ impl Core {
     }
 
     /// A workspace of its own in a folder another one has, begun with
-    /// `program` of `profile`.
+    /// `program` of `profile`. With nothing open in it no list shows it, so
+    /// what cannot start leaves none.
     fn share_folder(&mut self, client: RawFd, source: &str, title: &str, task: Option<&str>, program: Startup, profile: Option<String>) -> Result<Reply, String> {
-        let (id, title) = self.projects.share(source, title, task)?;
+        let (id, title) = self.projects.share(source, title, task, &self.layout.workspaces)?;
         self.projects.began_as(&id, &title, task);
-        let terminal = self
-            .open_workspace(client, &id, program)
-            .map_err(|_| "Workspace saved. Open it from Projects to retry the terminal.")?;
+        let terminal = self.open_workspace(client, &id, program).inspect_err(|_| drop(self.projects.apply(&["forget", &id], &self.layout.workspaces)))?;
         if !self.is_run(client)
             && let Ok(folder) = self.projects.folder(&id)
         {

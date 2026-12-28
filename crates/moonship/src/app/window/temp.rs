@@ -91,11 +91,10 @@ impl Viewer {
         }
         let ids = open_in(bar, workspace);
         let pages: Vec<u32> = bar.browsers.keys().filter(|&key| bar.workspace_id(key) == Some(workspace)).collect();
-        for page in pages {
-            self.close_page(view, page);
-        }
-        if !ids.is_empty() {
-            self.ask_to_close(&ids);
+        if ids.is_empty() {
+            self.close_pages(view, &pages);
+        } else {
+            self.ask_to_close_there(&self.connection.clone(), &ids, pages);
         }
         view.request_frame();
     }
@@ -122,15 +121,17 @@ impl Viewer {
             Row::Workspace(id) => open_in(bar, &id),
         };
         if !ids.is_empty() {
-            self.ask_to_close_there(&route, &ids);
+            self.ask_to_close_there(&route, &ids, Vec::new());
         }
         view.request_frame();
     }
 }
 
-/// The Terminals that are open in a workspace, its helpers among them.
+/// The Terminals that are open in a workspace. A Helper is not named: it
+/// closes with the one that opened it, where its person does not say that it
+/// is to stay.
 fn open_in(bar: &Bar, workspace: &str) -> Vec<u32> {
-    bar.ids().into_iter().filter(|&id| bar.has_terminal(id) && bar.workspace_id(id) == Some(workspace)).collect()
+    bar.ids().into_iter().filter(|&id| bar.has_terminal(id) && bar.root(id) == id && bar.workspace_id(id) == Some(workspace)).collect()
 }
 
 #[cfg(test)]

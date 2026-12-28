@@ -1452,8 +1452,8 @@ pub(super) struct Viewer {
     /// What the computer in front noted of its pull requests.
     pull_marks: super::pull_marks::Poll,
     /// For each tab to close, how many Terminals the Core is asked about,
-    /// and what it has told of them.
-    foregrounds: Vec<(Connection, usize, pane::Foregrounds)>,
+    /// what it has told of them, and the pages that close with them.
+    foregrounds: Vec<(Connection, usize, pane::Foregrounds, Vec<u32>)>,
     app: App,
     control: bool,
     /// The other window for a real browser's pages, in a test.
@@ -3047,17 +3047,18 @@ impl Viewer {
     /// Asks the Core what runs in Terminals of the computer in front, to close
     /// them together.
     fn ask_to_close(&mut self, ids: &[u32]) {
-        self.ask_to_close_there(&self.connection.clone(), ids);
+        self.ask_to_close_there(&self.connection.clone(), ids, Vec::new());
     }
 
-    /// And in those of any computer, by the connection to it.
-    fn ask_to_close_there(&mut self, route: &Connection, ids: &[u32]) {
+    /// And in those of any computer, by the connection to it, with the pages
+    /// that are to close with them.
+    fn ask_to_close_there(&mut self, route: &Connection, ids: &[u32], pages: Vec<u32>) {
         let Some(to) = self.requests_to(route) else { return };
         let answers = pane::Foregrounds::default();
         for &id in ids {
             let _ = to.send((Request::Foreground { id }, Some(Asker::Closing(id, answers.clone()))));
         }
-        self.foregrounds.push((route.clone(), ids.len(), answers));
+        self.foregrounds.push((route.clone(), ids.len(), answers, pages));
     }
 
     /// The way to ask something of a computer, in front or not.
@@ -3221,14 +3222,14 @@ impl Viewer {
                 reply_text(&view.private_pasteboard_text().unwrap_or_default());
             }
         }
-        for (route, count, answers) in std::mem::take(&mut self.foregrounds) {
+        for (route, count, answers, pages) in std::mem::take(&mut self.foregrounds) {
             let mut told = answers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if told.len() == count {
                 let told = std::mem::take(&mut *told);
-                self.close_or_ask(view, &route, told);
+                self.close_or_ask(view, &route, told, pages);
             } else {
                 drop(told);
-                self.foregrounds.push((route, count, answers));
+                self.foregrounds.push((route, count, answers, pages));
             }
         }
         self.take_told(view);
