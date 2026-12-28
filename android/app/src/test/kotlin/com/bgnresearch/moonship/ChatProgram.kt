@@ -152,8 +152,9 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     }
 
     /** Another client wrote [text] into the field. */
-    fun drafted(text: String, by: String = "Ada's Mac", quotes: List<JSONObject> = emptyList(), files: List<JSONObject> = emptyList()) {
+    fun drafted(text: String, by: String = "Ada's Mac", quotes: List<JSONObject> = emptyList(), files: List<JSONObject> = emptyList(), anew: Boolean = false) {
         val now = JSONObject().put("text", text).put("by", by).put("at", 1)
+        if (anew) now.put("anew", true)
         if (quotes.isNotEmpty()) now.put("quotes", JSONArray(quotes))
         if (files.isNotEmpty()) now.put("files", JSONArray(files))
         draft = now
@@ -204,7 +205,7 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     private fun act(request: JSONObject, answer: JSONObject) {
         knows[request.getString("do")]?.let { told -> for (name in told.keys()) answer.put(name, told.get(name)) }
         when (request.getString("do")) {
-            "draft" -> drafted(request.optString("text"), "Ada's phone", request.optJSONArray("quotes").list(), request.optJSONArray("files").list())
+            "draft" -> drafted(request.optString("text"), "Ada's phone", request.optJSONArray("quotes").list(), request.optJSONArray("files").list(), request.optBoolean("anew"))
             "file" -> answer.put("file", "u${++last}")
             "send" -> {
                 val instead = request.opt("instead") as? String
@@ -213,6 +214,11 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
                     "sent" -> throw Refused("It arrived after all, and was not sent again.")
                     null -> throw Refused("It was sent again already, or dismissed.")
                     else -> throw Refused("It is on its way already.")
+                }
+                // The line of a new conversation, and its first message under it.
+                if (request.optBoolean("anew")) {
+                    set(JSONObject().put("id", "n${++last}").put("kind", "note").put("at", last).put("of", "new").put("text", "A new conversation begins here."))
+                    answer.putOpt("session", session)
                 }
                 val id = "m${++last}"
                 if (request.optBoolean("hold")) held = held ?: "Paused since you stopped it."

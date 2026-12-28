@@ -117,7 +117,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     // One that stays open so may lack what came before the conversation did.
     LaunchedEffect(room, room.opened.toMap()) { turns.complete() }
     // Of what this phone kept of it nobody knows what the agent does now.
-    val last = if (room.kept.shows) null else lastLine(room.state, goingWords(room.inTerminal.going), rows.firstOrNull(), beside = room.going.helpers().isNotEmpty(), tells = room.hello?.tellsNow == true)
+    val last = if (room.kept.shows) null else lastLine(room.state, goingWords(room.inTerminal.going.takeUnless { it == "new" && room.beginsAnew }), rows.firstOrNull(), beside = room.going.helpers().isNotEmpty(), tells = room.hello?.tellsNow == true)
     // What waits stands at the end: the next few of it, and the next alone where there is little room.
     val up = keyboardUp()
     val waiting = room.waitRows(if (up || shortWindow()) 1 else 3)

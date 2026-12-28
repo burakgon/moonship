@@ -111,14 +111,16 @@ internal data class Saying(
     val command: Boolean = false,
     /** A waiting message is being changed in the field. */
     val changing: Boolean = false,
+    /** They are to begin a new conversation: that waits for nothing, and does not begin while anything goes on. */
+    val anew: Boolean = false,
 ) {
     /** Whether what is said with Return or the round button goes now, and does not wait in the queue. */
-    val now: Boolean get() = instead || runs || line || !asks && (!working || steers && !command)
+    val now: Boolean get() = instead || runs || line || anew || !asks && (!working || steers && !command)
     /** Whether the words have their ways on over the field, each by its name, and leave the round button to Stop. */
     val ways: Boolean get() = !line && (changing || working && !empty && !instead)
     /** Whether they have two while the agent works: into its turn, or after it. To an agent that reads nothing meanwhile, as for a command of
      * its own, there is but the queue. */
-    val both: Boolean get() = working && steers && queues && !asks && !runs && !command
+    val both: Boolean get() = working && steers && queues && !asks && !runs && !command && !anew
 
     /** Stop is there only while a turn runs, and only where the words have their ways to go elsewhere. */
     fun act(over: Over): Act = when {
@@ -159,7 +161,8 @@ private fun saying(room: ChatRoom): Saying {
         // The agent asks also after its turn, and before its first (trust in a folder): then nothing runs that could be stopped or waited for.
         working = chat?.working == true && !clones && (!asks || chat.began != null), asks = asks, steers = "steer" in can, queues = can.isEmpty() || "queue" in can,
         stops = room.host.online && room.connected && "stop" in can && !clones, stopping = room.stops.turns(chat) && !clones, ends = room.stops.ends(chat), empty = writing.empty && !writing.waits,
-        instead = room.instead != null, runs = writing.alone && room.ours(writing.draft) != null, line = writing.runs, command = writing.quotes.isEmpty() && room.agents(writing.draft), changing = room.editing != null)
+        instead = room.instead != null, runs = writing.alone && room.ours(writing.draft) != null, line = writing.runs, command = writing.quotes.isEmpty() && room.agents(writing.draft), changing = room.editing != null,
+        anew = writing.anew)
 }
 
 /** What stands under a conversation: what the agent does as a list and what works by itself, where there is any of it; or in its place what is more pressing, one thing at a
@@ -412,22 +415,22 @@ private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, keys: Card
 @Composable
 private fun WaysOn(room: ChatRoom, says: Saying, does: ChatDoes, modifier: Modifier) {
     val writing = room.writing
-    val waits = writing.stays
-    val ready = !waits
+    val ready = !writing.stays
+    val waits = !ready && writing.fetches
     when {
         writing.editing != null -> AnswerPair(t(R.string.foot_cancel_edit), t(R.string.foot_queue), writing::leave, { does.send(false) }, modifier,
             mainEnabled = ready && !says.empty, busy = waits, plainTag = "chat-cancel-edit", mainTag = "chat-queue-button")
         says.both -> AnswerPair(t(R.string.foot_queue), t(R.string.foot_send_now), { does.send(false) }, { does.send(true) }, modifier,
-            plainEnabled = ready, busy = waits, plainTag = "chat-queue-button", mainTag = "chat-send-now")
+            plainEnabled = ready, mainEnabled = ready, busy = waits, plainTag = "chat-queue-button", mainTag = "chat-send-now")
         // A command of Moonship's is run, whenever that is.
-        says.runs -> MainAnswer(t(R.string.chat_send), modifier, "chat-send", busy = waits) { does.send(true) }
-        says.now -> MainAnswer(t(R.string.foot_send_now), modifier, "chat-send-now", busy = waits) { does.send(true) }
-        else -> MainAnswer(t(R.string.foot_queue), modifier, "chat-queue-button", busy = waits) { does.send(false) }
+        says.runs -> MainAnswer(t(R.string.chat_send), modifier, "chat-send", ready, waits) { does.send(true) }
+        says.now -> MainAnswer(t(R.string.foot_send_now), modifier, "chat-send-now", ready, waits) { does.send(true) }
+        else -> MainAnswer(t(R.string.foot_queue), modifier, "chat-queue-button", ready, waits) { does.send(false) }
     }
 }
 
-/** What the field has to say: that something stands unsent in the agent's own prompt, where its words came from, that a message waits for an answer, why something was not done, and that what
- * stands in it goes by itself. */
+/** What the field has to say: that something stands unsent in the agent's own prompt, where its words came from, that a message waits for an answer, why something was not done, that what
+ * stands in it begins a new conversation, and that it goes by itself. */
 @Composable
 private fun FootNotes(room: ChatRoom, modifier: Modifier, update: () -> Unit) {
     val writing = room.writing
@@ -439,6 +442,7 @@ private fun FootNotes(room: ChatRoom, modifier: Modifier, update: () -> Unit) {
         // Its word stands where theirs begin.
         room.offer?.let { offer -> WordButton(t(offer.title), "chat-offer", modifier.padding(start = 4.dp)) { room.take(offer, update) } }
     }
+    AnewLine(room, modifier)
     HeldLine(writing, modifier)
 }
 

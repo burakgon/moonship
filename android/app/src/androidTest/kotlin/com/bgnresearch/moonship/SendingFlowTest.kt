@@ -11,6 +11,7 @@ import androidx.compose.ui.test.pressKey
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -22,12 +23,16 @@ internal class SendingFlowTest {
     private val stage = ChatStage(ui, "sending")
     private val field get() = ui.onNodeWithTag("chat-field")
 
+    private fun opens(vararg can: String = arrayOf("queue", "steer", "stop", "draft", "move")) {
+        stage.draw(*can)
+        stage.main { stage.chat.knows["file"] = { JSONObject().put("file", "f" + stage.chat.heard("file").size) } }
+    }
     private fun file(name: String) = File(ui.activity.cacheDir, "made-$name").apply { writeText(name) }.let { ChatFile(name, "text/plain", it.length(), it) }
     /** A file that another app is still giving. */
     private fun fetches(name: String) = CompletableDeferred<ChatFile>().also { read -> stage.main { stage.room.writing.fetch({ error("it stays") }) { named -> named(name); read.await() } } }
 
     @Test fun whatWaitsForItsFilesSaysSoAndGoesByItself() {
-        stage.draw()
+        opens()
         val (first, second) = fetches("IMG_4711.jpg") to fetches("measurements of the hinge.csv")
         field.performClick()
         field.performTextInput("Which of the two is the later one?")
@@ -46,7 +51,7 @@ internal class SendingFlowTest {
     }
 
     @Test fun oneThatIsCalledOffStaysInTheField() {
-        stage.draw()
+        opens()
         val read = fetches("IMG_4711.jpg")
         field.performClick()
         field.performTextInput("And this one")
@@ -64,7 +69,7 @@ internal class SendingFlowTest {
     }
 
     @Test fun howMuchOfALargeFileIsOverStandsUnderItsMessage() {
-        stage.draw()
+        opens()
         val film = File(ui.activity.cacheDir, "made-hinge.mp4").apply { writeBytes(ByteArray(600 shl 10)) }
         stage.main { stage.chat.waits += "part" }
         stage.main { stage.room.writing.take("hinge.mp4", { error("it is there") }) { ChatFile("hinge.mp4", "video/mp4", film.length(), film) } }
@@ -75,14 +80,64 @@ internal class SendingFlowTest {
         ui.waitUntil("its first part is asked", 5_000) { stage.chat.heard("part").size == 1 }
         stage.main { stage.chat.answers(); stage.chat.waits += "part" }
         ui.waitUntil("its second", 5_000) { stage.chat.heard("part").size == 2 }
-        ui.waitUntil("it says how much", 5_000) { stage.reads("42%") }
+        ui.waitUntil("it says how much", 5_000) { stage.reads("43%") }
         stage.shows("part")
         stage.tap("unsent-more")
         stage.seen("unsent-drop")
     }
 
+    private fun said() = stage.main {
+        stage.chat.tells(JSONObject().put("id", "i1").put("kind", "user").put("at", 1).put("text", "Why does the hinge give way?").put("state", "sent"),
+            JSONObject().put("id", "i2").put("kind", "turn").put("at", 2).put("end", "done").put("ms", 41_000), JSONObject().put("id", "i3").put("kind", "text").put("turn", "i2").put("at", 3).put("text", "The pin is a tenth too thin, so it bends once the lid is open further than half."))
+    }
+
+    @Test fun aNewConversationBeginsWithTheNextMessage() {
+        opens("queue", "steer", "stop", "draft", "clear", "anew")
+        field.performClick()
+        field.performTextInput("/clear")
+        stage.tap("chat-send")
+        ui.waitForIdle()
+        assertEquals("nothing was said yet, and there is nothing to begin", "", stage.room.draft)
+        stage.seen("chat-anew", there = false)
+        said()
+        field.performTextInput("/clear Now the lid")
+        stage.tap("chat-send")
+        stage.seen("chat-anew")
+        assertEquals("Now the lid", stage.room.draft)
+        assertTrue("nobody was asked for it", stage.chat.heard("clear").isEmpty() && stage.chat.heard("send").isEmpty())
+        stage.shows("anew")
+        stage.tap("anew-back")
+        stage.seen("chat-anew", there = false)
+        assertEquals("Now the lid", stage.room.draft)
+        stage.main { stage.room.type("/clear") }
+        stage.tap("chat-send")
+        stage.seen("chat-anew")
+        stage.shows("anew-empty")
+        field.performTextInput("Now the lid")
+        stage.tap("chat-send")
+        ui.waitUntil("it went", 5_000) { stage.chat.heard("send").isNotEmpty() }
+        val sent = stage.chat.heard("send").single()
+        assertEquals("Now the lid" to "now", sent.getString("text") to sent.getString("when"))
+        assertTrue(sent.getBoolean("anew"))
+        stage.seen("chat-anew", there = false)
+    }
+
+    @Test fun whyNoneBeginsIsSaidBeforeAnyWordLeavesTheField() {
+        opens("queue", "steer", "stop", "draft", "clear", "anew")
+        said()
+        stage.main { stage.chat.tells(more = ChatStage.phase("working")) }
+        field.performClick()
+        field.performTextInput("/clear and the lid")
+        // A command of Moonship's has one way, whatever the agent does.
+        stage.tap("chat-send")
+        ui.waitUntil("why", 5_000) { stage.reads("It works now: stop it first.") }
+        assertEquals("/clear and the lid", stage.room.draft)
+        stage.seen("chat-anew", there = false)
+        assertTrue(stage.chat.heard("send").isEmpty())
+    }
+
     @Test fun aFileThatCouldNotBeReadIsReadOnceMoreAtAPress() {
-        stage.draw()
+        opens()
         var tries = 0
         stage.main { stage.room.writing.fetch({ error("it stays") }) { named -> named("IMG_4711.jpg"); if (tries++ < 2) throw IOException(); file("IMG_4711.jpg") } }
         field.performClick()

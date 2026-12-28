@@ -99,7 +99,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
             who = { if (!listens) WhoAnswers(room, opens = opens) },
             talk = { if (!listens && talker.there) TalkButton(talker) },
             listens = if (listens) ({ TalkStrip(talker) }) else null,
-            act = { RoundAct(room, says, over, (listens || !says.empty) && room.writes && !room.ended, writing.stays || room.talk.sends) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } },
+            act = { RoundAct(room, says, over, (listens || !says.empty) && !writing.stays && room.writes && !room.ended, writing.stays && writing.fetches || room.talk.sends) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } },
             pieces = writing.pieces) {
             ChatField(room, hints, proposed, if (card == null) message else hints.first(), focus, does, says, opensPieces(state, session, room), focused)
         }
@@ -145,7 +145,12 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
         if (room.asks.waits { send(now || !after && room.instead != null, after) }) return
         if (writing.empty && !writing.waits || writing.stays || !room.writes || room.ended) return
         if (writing.runs) return room.runLine()
-        val command = if (writing.alone) room.ours(writing.draft) else null
+        // What stands beside "/clear" is for the conversation it begins.
+        val command = room.ours(writing.draft)?.takeIf { writing.alone || it.first.run == Slash.Run.Clear && room.beginsAnew && writing.editing == null }
+        if (writing.anew && command == null) room.notAnew()?.let { why ->
+            room.problem = why
+            return
+        }
         // The words stay: they may be meant as they are, with more to them.
         val none = if (writing.alone) Slash.none(writing.draft, room.hello?.agent.orEmpty(), room.state, room.commands) else null
         when {
@@ -174,7 +179,14 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
         if ((slash.run == Slash.Run.Clear || slash.run == Slash.Run.Compact || slash.run == Slash.Run.Plan && words.isEmpty()) && room.early()) return
         writing.feels(Felt.Heard)
         when (slash.run) {
-            Slash.Run.Clear -> opens(FootPage.Clear)
+            Slash.Run.Clear -> if (!room.beginsAnew) opens(FootPage.Clear) else {
+                room.notAnew()?.let { why ->
+                    room.problem = why
+                    return
+                }
+                writing.leaves(typed)
+                return writing.beginsAnew(!room.saysNothing)
+            }
             Slash.Run.Compact -> return writing.give(JSONObject().put("do", "compact").apply { if (words.isNotEmpty()) put("words", words) })
             Slash.Run.Plan -> {
                 val mode = room.state?.option("mode")

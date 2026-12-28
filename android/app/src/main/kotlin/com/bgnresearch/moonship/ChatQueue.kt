@@ -122,7 +122,9 @@ internal fun ChatRoom.waitRows(most: Int): List<WaitRow> {
     val all = waiting
     // What waits for a file says so itself.
     val stands = state?.stands?.takeUnless { why -> why.startsWith("Waits for ") && all.any { it.awaits.isNotEmpty() } }
-    return waitRows(all, stands, editing?.let { it.item to it.place }, outbox, opened[ALL] == true, most)
+    // One that begins a new conversation in a Terminal is in the chat a while before that has begun, and is answered then.
+    val unsent = outbox.filterNot { out -> out.anew && items.asReversed().any { it.kind == "user" && it.json.optString("key") == out.key } }
+    return waitRows(all, stands, editing?.let { it.item to it.place }, unsent, opened[ALL] == true, most)
 }
 
 /** [rows] at the end of a list that is laid out from its end; [carry] moves the messages among them. */

@@ -39,21 +39,24 @@ internal class Outgoing(val key: String, val text: String, val files: List<ChatF
     /** The message that was not sent, in whose place it goes (0.48). */
     val instead: String? = null,
     /** The folder the conversation worked in as it was written (0.50): by the time it arrives that may be another. */
-    val within: String? = null) {
+    val within: String? = null,
+    /** It begins a new conversation with the agent, and is its first message (0.51). */
+    val anew: Boolean = false) {
     /** What it says where it can only be told of: its words, or by their names the files it was without any. */
     val told get() = text.trim().ifEmpty { (files.map { it.name } + kept.map { it.optString("name") }).joinToString("\n") }
 
     fun with(key: String = this.key, takes: String? = this.takes, place: Int? = this.place, why: String? = null, within: String? = this.within) =
-        Outgoing(key, text, files, now, kept, takes, place, once, first, why, hold, instead, within)
+        Outgoing(key, text, files, now, kept, takes, place, once, first, why, hold, instead, within, anew)
 
     fun json(): JSONObject = JSONObject().put("key", key).put("text", text).put("now", now).put("files", JSONArray(files.map { it.json() }))
         .put("kept", JSONArray(kept)).putOpt("takes", takes).putOpt("place", place).putOpt("once", once).putOpt("first", first).putOpt("why", why)
-        .apply { if (hold) put("hold", true) }.putOpt("instead", instead).putOpt("in", within)
+        .apply { if (hold) put("hold", true) }.putOpt("instead", instead).putOpt("in", within).apply { if (anew) put("anew", true) }
 
     companion object {
         fun of(json: JSONObject) = Outgoing(json.getString("key"), json.optString("text"), json.list("files").map(ChatFile::of),
             json.optBoolean("now", true), json.list("kept"), json.opt("takes") as? String, (json.opt("place") as? Number)?.toInt(),
-            json.opt("once") as? String, json.optJSONObject("first"), json.opt("why") as? String, json.optBoolean("hold"), json.opt("instead") as? String, json.opt("in") as? String)
+            json.opt("once") as? String, json.optJSONObject("first"), json.opt("why") as? String, json.optBoolean("hold"), json.opt("instead") as? String, json.opt("in") as? String,
+            json.optBoolean("anew"))
     }
 }
 
@@ -61,30 +64,34 @@ internal class Outgoing(val key: String, val text: String, val files: List<ChatF
 internal data class ChatWritten(val text: String, val files: List<ChatFile> = emptyList(), val quotes: List<JSONObject> = emptyList(),
     val kept: List<JSONObject> = emptyList(),
     /** The card the words were begun under ([ChatAsk.takes]). */
-    val card: String? = null) {
+    val card: String? = null,
+    /** They are to begin a new conversation. */
+    val anew: Boolean = false) {
     val empty get() = text.isBlank() && files.isEmpty() && quotes.isEmpty() && kept.isEmpty()
 
     fun json(): JSONObject = JSONObject().put("text", text).put("files", JSONArray(files.map { it.json() })).put("quotes", JSONArray(quotes))
-        .put("kept", JSONArray(kept)).putOpt("card", card)
+        .put("kept", JSONArray(kept)).putOpt("card", card).apply { if (anew) put("anew", true) }
 
     companion object {
         fun of(json: JSONObject) = ChatWritten(json.optString("text"), json.list("files").map(ChatFile::of).filter { it.file.isFile },
-            json.list("quotes"), json.list("kept"), json.opt("card") as? String)
+            json.list("quotes"), json.list("kept"), json.opt("card") as? String, json.optBoolean("anew"))
     }
 }
 
 /** The same as the chat's computer holds it for every client: without the files that are only on this phone. */
-internal class ChatField(val text: String, val quotes: List<JSONObject> = emptyList(), val files: List<JSONObject> = emptyList()) {
-    private val beside = quotes.joinToString("\n") + "\n\n" + files.joinToString("\n")
-    val blank get() = text.isBlank() && quotes.isEmpty() && files.isEmpty()
+internal class ChatField(val text: String, val quotes: List<JSONObject> = emptyList(), val files: List<JSONObject> = emptyList(),
+    /** What stands there is to begin a new conversation (0.51). */
+    val anew: Boolean = false) {
+    private val beside = quotes.joinToString("\n") + "\n\n" + files.joinToString("\n") + "\n\n" + anew
+    val blank get() = text.isBlank() && quotes.isEmpty() && files.isEmpty() && !anew
     override fun equals(other: Any?) = other is ChatField && text == other.text && beside == other.beside
     override fun hashCode() = text.hashCode() * 31 + beside.hashCode()
     override fun toString() = json().toString()
 
-    fun json(): JSONObject = JSONObject().put("text", text).put("quotes", JSONArray(quotes)).put("files", JSONArray(files))
+    fun json(): JSONObject = JSONObject().put("text", text).put("quotes", JSONArray(quotes)).put("files", JSONArray(files)).apply { if (anew) put("anew", true) }
 
     companion object {
-        fun of(json: JSONObject) = ChatField(json.optString("text"), json.list("quotes"), json.list("files"))
+        fun of(json: JSONObject) = ChatField(json.optString("text"), json.list("quotes"), json.list("files"), json.optBoolean("anew"))
     }
 }
 
@@ -177,7 +184,7 @@ internal class ChatKeep(private val store: ChatStore, computer: String, chat: St
     /** What stands beside the words, and the card they were begun under. */
     var beside: ChatWritten
         get() = one("beside", ChatWritten::of) ?: ChatWritten("")
-        set(value) = put("beside", value.copy(text = "").takeUnless { it.empty && it.card == null }?.json())
+        set(value) = put("beside", value.copy(text = "").takeUnless { it.empty && it.card == null && !it.anew }?.json())
     var editing: ChatEditing?
         get() = one("editing", ChatEditing::of)
         set(value) = put("editing", value?.json())

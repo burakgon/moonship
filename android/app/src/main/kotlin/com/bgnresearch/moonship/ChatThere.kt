@@ -36,6 +36,8 @@ internal class ChatThere(private val line: ChatLine, private val keep: ChatKeep,
     private var asking = 0
     private var ends: Job? = null
 
+    init { writing.begins = ::asks }
+
     /** The chat told something new. */
     fun told() {
         val now = line.state?.going
@@ -74,12 +76,12 @@ internal class ChatThere(private val line: ChatLine, private val keep: ChatKeep,
         writing.unwound()
     }
 
-    /** The conversation begins anew. */
-    suspend fun begin() = asks { line.control("clear") }
+    /** The conversation begins anew, at once: for a chat whose messages cannot begin one ([ChatRoom.beginsAnew]). */
+    suspend fun begin() { asks { line.control("clear") } }
 
-    private suspend fun asks(request: suspend () -> JSONObject) {
+    private suspend fun asks(request: suspend () -> JSONObject): JSONObject {
         asking++
-        try { answered(request()) } finally { asking-- }
+        return try { request().also(::answered) } finally { asking-- }
     }
 }
 

@@ -264,7 +264,7 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
     /** Another conversation goes on here: its cards may be called as those of the one before, which asks nothing more. */
     fun anew() {
         end()
-        writing.anew()
+        writing.another()
     }
 
     /** Follows what the chat asks: the card in sight, and for what is kept the question among all that wait, also behind an approval; again

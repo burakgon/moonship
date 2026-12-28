@@ -101,8 +101,10 @@ class ChatDraft internal constructor(json: JSONObject) {
     /** Its quotes and files, kept as they came, for a client that writes the draft again. */
     val quotes: List<JSONObject> = json.optJSONArray("quotes").objects()
     val files: List<JSONObject> = json.optJSONArray("files").objects()
+    /** The message that is written is to begin a new conversation (0.51). */
+    val anew: Boolean = json.optBoolean("anew")
     /** The field was emptied: words held for this chat are let go. */
-    val empty get() = text.isEmpty() && quotes.isEmpty() && files.isEmpty()
+    val empty get() = text.isEmpty() && quotes.isEmpty() && files.isEmpty() && !anew
 }
 
 /** A count that is a whole number of at least 0, or none. */
@@ -579,10 +581,11 @@ class ChatLine(
     /** One written for the folder of before goes, too: from a screen that shows the one the conversation works in by now. */
     suspend fun now(id: String) = ask(JSONObject().put("do", "now").put("id", id).here())
     /** What stands in the field, as this client has it now (0.29): at most 1 MB of words. */
-    suspend fun draft(text: String, quotes: List<JSONObject> = emptyList(), files: List<JSONObject> = emptyList()) =
+    suspend fun draft(text: String, quotes: List<JSONObject> = emptyList(), files: List<JSONObject> = emptyList(), anew: Boolean = false) =
         ask(JSONObject().put("do", "draft").put("text", text).apply {
             if (quotes.isNotEmpty()) put("quotes", JSONArray(quotes))
             if (files.isNotEmpty()) put("files", JSONArray(files))
+            if (anew) put("anew", true)
         }, again = false)
     /** Back to before a message that began a turn (0.29): its words and files come back, for the field; asked again with the same [key], once more.
      * [all]: the files go back in every repository that the turns after it tell of, or in none. */

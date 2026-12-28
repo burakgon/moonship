@@ -65,9 +65,6 @@ internal fun goesBackTo(item: ChatItem, items: List<ChatItem>, chat: ChatState, 
     return if ("back" in chat.can) chat.going == null else "rewind" in chat.can && !follows && item.json.optString("key").isNotEmpty()
 }
 
-/** Whether another conversation with the agent begins at this note: a new one that was asked for here, or the one its own program in the Terminal went to. */
-private val ChatItem.begins get() = kind == "note" && (text.startsWith("A new conversation begins here: ") || text == "A new conversation began in the Terminal.")
-
 /** Why the files stay as they are: in [words] of the app, with the [name] of a repository and what the computer [told] of it where there are any, or in the
  * computer's alone. */
 internal data class Stays(@param:StringRes val words: Int?, val told: String = "", val name: String = "")

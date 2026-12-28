@@ -43,6 +43,14 @@
         <item quantity="other">%d dosya daha gelince kendiliğinden gider.</item>
     </plurals>
     <string name="foot_held_not">Gönderme</string>
+    <string name="anew_line">Yeni konuşma · %1$s yukarıdakileri artık görmüyor.</string>
+    <string name="anew_back">Geri Getir</string>
+    <string name="anew_works">Şu an çalışıyor: önce durdurun.</string>
+    <string name="anew_asleep">Uykuda. Önce onu uyandırın.</string>
+    <plurals name="anew_waits">
+        <item quantity="one">Yukarıdaki konuşma için bekleyen bir mesaj var: önce onu gönderin ya da çıkarın.</item>
+        <item quantity="other">Yukarıdaki konuşma için bekleyen %d mesaj var: önce onları gönderin ya da çıkarın.</item>
+    </plurals>
     <string name="foot_held_unread">%1$s okunamadı.</string>
     <plurals name="foot_held_unread_more">
         <item quantity="one">%2$s ve bir dosya daha okunamadı.</item>

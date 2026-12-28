@@ -55,6 +55,16 @@
         <item quantity="other">Goes by itself once %d more files are there.</item>
     </plurals>
     <string name="foot_held_not">Don’t Send</string>
+    <!-- "/clear": the next message begins a new conversation. "New conversation · Claude Code no longer sees what is above." -->
+    <string name="anew_line">New conversation · %1$s no longer sees what is above.</string>
+    <string name="anew_back">Bring Back</string>
+    <!-- Why it cannot. -->
+    <string name="anew_works">It works now: stop it first.</string>
+    <string name="anew_asleep">It is asleep. Wake it first.</string>
+    <plurals name="anew_waits">
+        <item quantity="one">A message still waits for the conversation above: send it or take it out first.</item>
+        <item quantity="other">%d messages still wait for the conversation above: send them or take them out first.</item>
+    </plurals>
     <!-- Which file it was that could not be read, and how many more. -->
     <string name="foot_held_unread">%1$s could not be read.</string>
     <plurals name="foot_held_unread_more">
