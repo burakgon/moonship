@@ -232,6 +232,35 @@ fn a_sub_agents_whole_conversation_in_a_terminal_is_read_once_a_client_asks_and_
     assert!(client.ask(r#"{"do":"page","in":"toolu_none"}"#).contains("There is no such item."));
 }
 
+/// Nor does Claude Code in a Terminal say what its commands print before they
+/// end.
+#[test]
+fn what_a_command_in_a_terminal_prints_is_told_while_it_runs() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    let (go, tasks) = (ms.dir.join("go"), ms.dir.join("tasks"));
+    std::fs::create_dir_all(&tasks).unwrap();
+    let command = format!("echo \"it's one\"; until [ -e {} ]; do sleep 0.05; done; echo two", go.display());
+    let quoted = command.replace('\'', r#"'"'"'"#);
+    ms.ok(&["write", &id, &format!("runs exec > {} 2>&1; eval '{quoted}' < /dev/null && pwd -P > /dev/null\r", tasks.join("b1.output").display())]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "it runs"));
+    records(&ms, "make", &[user("u-make", "Make it", "01:00"), tool("a-make", "toolu_make", "Bash", &format!(r#"{{"command":"{}"}}"#, command.replace('"', "\\\"")), "01:01")]);
+    // Whoever comes is told what was typed last: before what is of a day gone by.
+    let (mut client, _) = Client::reach(&ms, &id);
+    say(&ms, &id, "status working", "told", 1);
+    say(&ms, &id, "append make", "appended", 1);
+    let one = client.until(|l| l.contains(r#""out":"it's one\n"#)).pop().unwrap();
+    assert!(one.contains(r#""id":"toolu_make""#) && !one.contains(r#"\ntwo"#), "{one}");
+    std::fs::write(&go, "").unwrap();
+    client.until(|l| l.contains(r#""id":"toolu_make""#) && l.contains("two\\n"));
+    // Its result has all of it once.
+    let result = r#"{"parentUuid":"a-make","isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_make","type":"tool_result","content":"it's one\ntwo"}]},"toolUseResult":{"stdout":"it's one\ntwo","stderr":"","interrupted":false},"uuid":"r-make","timestamp":"2026-12-16T15:01:09.000Z"}"#;
+    records(&ms, "made", &[result.to_owned()]);
+    say(&ms, &id, "append made", "appended", 2);
+    let done = client.until(|l| item(l, "toolu_make").is_some_and(|step| step.contains(r#""state":"done""#))).pop().unwrap();
+    assert!(done.contains(r#""out":"it's one\ntwo""#), "{done}");
+}
+
 /// Those that sub-agents began themselves stand in no record of the
 /// conversation: Claude Code's notes beside theirs say who began which.
 #[test]

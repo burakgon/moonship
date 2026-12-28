@@ -1020,6 +1020,7 @@ impl Talk {
         self.flush_growth();
         let item = if std::mem::take(&mut self.sight.made) { item } else { self.carry(item) };
         let item = self.accessed(item);
+        let item = self.printed_still(item);
         let item = self.name_pictures(item);
         let listed = listed::Beside::of(&item);
         let Some(item) = self.normalize(item) else { return false };
@@ -1848,6 +1849,7 @@ impl Talk {
                 self.put(item.with("at", at).with("turn", J::Null));
             }
             Event::Grow { id, field, text } => self.grow(&id, field, &text),
+            Event::Prints { step, text, before } => self.prints(&step, &text, before),
             Event::Gone(ids) => self.remove(&ids),
             Event::Sent(id) => {
                 self.came_after_all(&id);
@@ -2011,6 +2013,19 @@ impl Talk {
         self.gone.extend(gone.into_iter().map(|entry| (entry.id, n)));
         self.hold_unsent();
         all
+    }
+
+    /// A step under way that is told anew without what it printed has that
+    /// still (0.52).
+    fn printed_still(&self, mut item: J) -> J {
+        let goes = item.str("kind") == Some("step") && item.str("state") == Some("doing") && item.get("out").is_none();
+        let Some(before) = item.str("id").filter(|_| goes).and_then(|id| self.memory(id)).filter(|before| before.str("state") == Some("doing")) else { return item };
+        for key in ["out", "cut"] {
+            if let Some(told) = before.get(key).cloned() {
+                item.set(key, told);
+            }
+        }
+        item
     }
 
     /// Text added to an item that streams; told to clients after `GATHER`.

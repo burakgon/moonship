@@ -1847,6 +1847,24 @@ sub turn {
         tool_result('toolu_run', $output, { stdout => $output, stderr => '' });
         return finish($uuid);
     }
+    # A command that goes on until there is `go` in its home, in a shell as
+    # Claude Code gives it one: what it prints goes to a file of that shell's.
+    if ($word eq 'prints') {
+        my $command = q(echo "it's one"; until [ -e "$HOME/go" ]; do sleep 0.05; done; echo two);
+        my ($file, $quoted) = ("$ENV{HOME}/tasks/b1.output", $command =~ s/'/'"'"'/gr);
+        mkdir "$ENV{HOME}/tasks";
+        begin_message($msg);
+        tool_use($msg, 'toolu_prints', 'Bash', { command => $command });
+        my $child = fork() // die "fork: $!";
+        if (!$child) {
+            open STDIN, '<', '/dev/null'; open STDOUT, '>', $file or die "$file: $!"; open STDERR, '>&', \*STDOUT;
+            exec '/bin/sh', '-c', "true && eval '$quoted' < /dev/null && pwd -P > /dev/null";
+        }
+        waitpid $child, 0;
+        open my $printed, '<', $file or die "$file: $!"; my $output = join '', <$printed>; unlink $file;
+        tool_result('toolu_prints', $output, { stdout => $output, stderr => '' });
+        return finish($uuid);
+    }
     begin_message($msg);
     stream_text($msg, 0, 'thinking', 'Reading ', 'the message.');
     stream_text($msg, 1, 'text', 'You ', 'said: ', $text, $images ? " and $images image" : '');

@@ -5,6 +5,7 @@
 //! block is whole, a tool's result once it ran, and the end of a turn.
 use super::Event;
 use super::claude::{answered_card, filler, iso_ms, output_of, step_end, told_mode, tools};
+use super::live::Runs;
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
 use crate::chat::ran::{ENDED, HERE, PART, TAME};
@@ -109,6 +110,9 @@ pub struct Transcript {
     /// that message comes belongs to it.
     ended: Option<(String, String)>,
     steps: HashMap<String, Open>,
+    /// The commands that began: with Moonship's mod in it, Claude Code writes
+    /// down the call of one some three seconds after that alone.
+    started: HashMap<String, Runs>,
     /// Sub-agents that ended, by Claude's name for them: a message sets one
     /// to work again. And what each is called.
     rested: HashMap<String, (String, Open)>,
@@ -208,6 +212,8 @@ const TORN: &str = "A part of this conversation could not be read.";
 /// What begins the lines Claude Code writes down of what Moonship's mod did
 /// ("moonship: cleared the conversation"): its name.
 const OUR_MOD: &str = "moonship: ";
+/// How a line begins that says that a command began.
+const STARTED: &[u8] = b"{\"type\":\"call-started\"";
 
 /// Why a message that Claude Code had taken was never read: what waits in it
 /// goes with its process, and one that goes on with the conversation knows
@@ -404,6 +410,9 @@ impl Transcript {
     pub fn line(&mut self, line: &[u8]) {
         if !Self::wanted(line, self.side) {
             self.called.line(line);
+            if !self.lean && line.starts_with(STARTED) {
+                self.starts(line);
+            }
             return self.passed(line);
         }
         let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { return self.torn_here(line) };
@@ -453,6 +462,16 @@ impl Transcript {
             self.after.insert(mark(uuid.as_bytes()), after);
         }
         self.tell_flow();
+    }
+
+    /// A command began that Claude called.
+    fn starts(&mut self, line: &[u8]) {
+        let Some(began) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { return };
+        let command = began.get("input").and_then(|input| input.str("command")).filter(|_| began.str("name") == Some("Bash"));
+        if let (Some(step), Some(command)) = (began.str("toolUseId").filter(|step| !self.steps.contains_key(*step)), command) {
+            let at = began.str("timestamp").and_then(iso_ms).unwrap_or(self.last);
+            self.started.insert(step.to_owned(), Runs { step: step.to_owned(), command: command.to_owned(), began: at, file: None });
+        }
     }
 
     /// A line of the conversation that is no whole record, as where the disk was
@@ -802,6 +821,7 @@ impl Transcript {
         let ms = ms.unwrap_or(when - turn.began).max(0.0);
         self.set(turn.item().with("end", how).with("ms", ms));
         self.steps.retain(|_, open| open.behind);
+        self.started.clear();
         self.asked.clear();
         self.ended = Some((String::new(), turn.id));
     }
@@ -1027,6 +1047,7 @@ impl Transcript {
         let input = block.get("input").cloned().unwrap_or_default();
         let gone = self.flow.uses(&id, when);
         self.goes(gone);
+        self.started.remove(&id);
         self.asked.push((id.clone(), name.clone(), input.clone()));
         match name.as_str() {
             // Asked of the person: a card, not a step.
@@ -1321,6 +1342,16 @@ impl Transcript {
         Some(id)
     }
 
+    /// The commands that run, as far as the chat has their steps.
+    pub fn runs(&self) -> Vec<Runs> {
+        let run = |(step, open): (&String, &Open)| {
+            let command = open.input.str("command").filter(|_| open.name == "Bash")?;
+            Some(Runs { step: step.clone(), command: command.to_owned(), began: open.began, file: open.output.clone().filter(|_| open.behind) })
+        };
+        let early = self.started.values().filter(|run| self.flow.shows(&run.step)).cloned();
+        self.steps.iter().filter_map(run).chain(early).collect()
+    }
+
     /// The sub-agents at work, and those that may go on.
     pub fn subagents(&self) -> Vec<Subagent> {
         let at_work = self.steps.iter().filter(|(_, open)| open.item.str("verb") == Some("agent"));
@@ -1343,10 +1374,12 @@ impl Transcript {
                     }
                 }
                 "Bash" => {
-                    if let Some((out, cut, exit)) = tag(words, "output-file").or(open.output.as_deref()).and_then(output_of) {
+                    let file = tag(words, "output-file").or(open.output.as_deref());
+                    if let Some((file, (out, cut, exit))) = file.and_then(|file| Some((file, output_of(file)?))) {
                         item.set("out", out);
                         if cut > 0 {
                             item.set("cut", cut as f64);
+                            item.set("log", file);
                         }
                         if let Some(exit) = exit {
                             item.set("exit", exit);
@@ -1774,6 +1807,31 @@ mod tests {
     /// Heard a second before the transcript has any of it.
     fn flows(reader: &mut Transcript, at: &str, pieces: &str) {
         reader.flows(at, J::parse(pieces).unwrap().as_arr(), iso_ms("2026-12-26T19:00:04.000Z").unwrap());
+    }
+
+    /// The call of it is there some seconds later, where the mod has told of
+    /// it by then.
+    #[test]
+    fn a_command_runs_from_where_the_transcript_says_that_it_began() {
+        let mut reader = Transcript::new("/tmp/orbit");
+        let began = |id: &str, name: &str| format!(r#"{{"type":"call-started","toolUseId":"{id}","name":"{name}","input":{{"command":"make"}},"timestamp":"2026-12-26T19:00:05.000Z"}}"#);
+        let runs = |reader: &Transcript| reader.runs().into_iter().map(|run| (run.step, run.command, run.began)).collect::<Vec<_>>();
+        reader.line(began("toolu_1", "Bash").as_bytes());
+        reader.line(began("toolu_2", "Write").as_bytes());
+        reader.line(person("u1", "Build it").as_bytes());
+        // Not before the chat has its step.
+        assert_eq!(runs(&reader), []);
+        flows(&mut reader, "t.0", r#"[[0,{"id":"toolu_1","name":"Bash","input":{"command":"make"}}],[1,{"id":"toolu_2","name":"Write","input":{}}]]"#);
+        let at = iso_ms("2026-12-26T19:00:05.000Z").unwrap();
+        assert_eq!(runs(&reader), [("toolu_1".to_owned(), "make".to_owned(), at)]);
+        reader.line(claude("a1", r#"{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"make"}}"#, "null").as_bytes());
+        assert_eq!((runs(&reader).len(), reader.started.len()), (1, 0));
+        // Nothing runs on after its turn.
+        reader.line(began("toolu_3", "Bash").as_bytes());
+        flows(&mut reader, "t.1", r#"[[0,{"id":"toolu_3","name":"Bash","input":{"command":"make"}}]]"#);
+        assert_eq!(runs(&reader).len(), 2);
+        reader.finish("stopped");
+        assert_eq!((runs(&reader), reader.started.len()), (vec![], 0));
     }
 
     /// Its words come as they are written, and are the same item once the

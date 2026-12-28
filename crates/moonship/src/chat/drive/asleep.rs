@@ -7,6 +7,7 @@
 //! every message goes. A note at the end says how the agent stands.
 
 use super::claude::tools::AGENT;
+use super::live::Runs;
 use super::nested::All;
 use super::side::{self, Lies};
 use super::watch::{EVERY, SLOWEST, Told, Watch, worked};
@@ -554,6 +555,12 @@ impl Driver for Asleep {
         let known = step.get(AGENT).and_then(|agent| agent.str("id")).map(str::to_owned);
         let name = known.or_else(|| side::begun_by(&side::folder(&record), id));
         side::lies(&record, "", step, name.as_deref(), vec![(id.to_owned(), step.num("began").unwrap_or(0.0))])
+    }
+
+    fn runs_beside(&mut self, runs: Vec<Runs>) {
+        if let Some(inner) = self.inner_mut() {
+            inner.runs_beside(runs);
+        }
     }
 
     fn sub_agents(&mut self) -> Option<All> {

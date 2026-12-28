@@ -808,6 +808,22 @@ fn long_lines_broken_bytes_frames_it_never_heard_of_and_sub_agents_go_through() 
     assert!(screen.contains("› agent") && screen.contains("Asked a sub-agent Find the callers"), "{screen}");
 }
 
+/// Claude Code says nothing of a command it waits for: the file its shell
+/// prints to is looked for, and read as it grows.
+#[test]
+fn what_a_command_prints_is_told_while_the_agent_waits_for_it() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "prints");
+    let one = client.until(|l| l.contains(r#""out":"it's one\n"#)).pop().unwrap();
+    assert!(one.contains(r#""id":"toolu_prints""#) && !one.contains(r#"\ntwo"#), "{one}");
+    // It is there for whoever comes now.
+    assert!(client.ask(r#"{"do":"item","id":"toolu_prints"}"#).contains(r#""state":"doing""#));
+    std::fs::write(ms.dir.join("home/go"), "").unwrap();
+    let all = quiet(&mut client);
+    let step = item(&all, "toolu_prints").unwrap();
+    assert!(step.contains(r#""state":"done""#) && step.contains(r#""out":"it's one\ntwo"#) && step.matches("it's one\\n").count() == 1, "{step}");
+}
+
 #[test]
 fn a_kill_of_the_agent_the_window_or_the_core_in_a_turn_loses_nothing_said_and_sends_nothing_twice() {
     let (ms, id, mut client) = claude_chat();

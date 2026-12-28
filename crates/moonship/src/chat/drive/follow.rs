@@ -206,6 +206,10 @@ pub struct Follow {
     late: Vec<shows::Late>,
     /// What its sub-agents do, while somebody looks.
     inside: inside::Inside,
+    /// What the commands print that run now, and those of them that run for a
+    /// sub-agent whose conversation is open.
+    live: super::live::Live,
+    beside: Vec<super::live::Runs>,
     /// The line to Moonship's mod in this Claude Code, and what it measured.
     line: line::Line,
     measured: measured::Measured,
@@ -230,6 +234,8 @@ impl Follow {
             began: 0,
             behind: false,
             inside: inside::Inside::default(),
+            live: Default::default(),
+            beside: Vec::new(),
             line: line::Line::new(pid),
             measured: measured::Measured::default(),
             left: left::Left::default(),
@@ -1251,6 +1257,10 @@ impl Driver for Follow {
         self.lies(step)
     }
 
+    fn runs_beside(&mut self, runs: Vec<super::live::Runs>) {
+        self.beside = runs;
+    }
+
     fn sub_agents(&mut self) -> Option<super::nested::All> {
         let kept = super::side::folder(self.path.as_ref()?);
         Some(super::nested::All { kept, folder: self.told.folder.clone(), steps: self.reader.sub_agents() })
@@ -1310,7 +1320,8 @@ impl Driver for Follow {
         let typing = self.out.front().map(|o| o.at).or(self.drawn);
         let left = self.left.wake().filter(|_| self.chosen.seen());
         let line = self.line.wake().filter(|_| self.chosen.seen());
-        [Some(self.watch.wake()), typing, self.chosen.wake(), self.going.as_ref().map(shows::Going::wake), left, line, self.back_at(), self.hard.wake()].into_iter().flatten().min()
+        let going = self.going.as_ref().map(shows::Going::wake);
+        [Some(self.watch.wake()), typing, self.chosen.wake(), going, left, line, self.back_at(), self.hard.wake(), self.live.wake()].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1329,6 +1340,7 @@ impl Driver for Follow {
             self.hear(now);
         }
         self.look_inside(now);
+        self.look_live(now);
         if self.chosen.seen() {
             self.looks_at_prompt(now);
         }

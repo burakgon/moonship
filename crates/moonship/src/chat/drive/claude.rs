@@ -11,6 +11,7 @@ mod guess;
 pub mod narration;
 mod nears;
 mod parity;
+mod prints;
 pub(super) mod questions;
 mod servers;
 mod steered;
@@ -209,6 +210,9 @@ pub struct Claude {
     tasks: HashMap<String, Task>,
     /// When what commands in the background print was last read.
     tailed: Option<Instant>,
+    /// What those print that it waits for, and whether somebody is there.
+    live: super::live::Live,
+    seen: bool,
     /// The tokens the conversation used, as Claude tells them with each
     /// result: read fresh, read from its cache, written; and what Claude
     /// counts it cost, where it says.
@@ -303,6 +307,8 @@ impl Claude {
             called: HashMap::new(),
             tasks: HashMap::new(),
             tailed: None,
+            live: Default::default(),
+            seen: false,
             spent: (0., 0., 0.),
             cost: None,
             said_inside: HashMap::new(),
@@ -995,6 +1001,7 @@ impl Claude {
             item.set("out", out);
             if cut > 0 {
                 item.set("cut", cut as f64);
+                item.set("log", file.as_str());
             }
             if let Some(exit) = exit {
                 item.set("exit", exit);
@@ -1051,6 +1058,7 @@ impl Claude {
                 behind.item.set("out", out);
                 if cut > 0 {
                     behind.item.set("cut", cut as f64);
+                    behind.item.set("log", path.as_str());
                 }
                 self.events.push(Event::Set(behind.item.clone()));
             }
@@ -1758,6 +1766,10 @@ impl Driver for Claude {
         side::lies(&record, &self.folder, step, Some(&name), vec![(id.to_owned(), step.num("began").unwrap_or(0.0))])
     }
 
+    fn clients(&mut self, count: usize) {
+        self.is_seen(count > 0);
+    }
+
     fn sub_agents(&mut self) -> Option<super::nested::All> {
         Some(super::nested::All { kept: side::folder(&transcript(&self.session)?), folder: self.folder.clone(), ..Default::default() })
     }
@@ -1783,13 +1795,14 @@ impl Driver for Claude {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
         let boot = self.booted.map(|at| at + BOOT);
         let tail = self.behind.values().any(|b| b.output.is_some()).then(|| self.tailed.map_or_else(Instant::now, |at| at + TAILED));
-        closed.into_iter().chain(boot).chain(tail).chain(self.shell_wake()).chain(self.servers_wake()).chain(self.asking_wake()).chain(self.steered_wake()).min()
+        closed.into_iter().chain(boot).chain(tail).chain(self.live.wake()).chain(self.shell_wake()).chain(self.servers_wake()).chain(self.asking_wake()).chain(self.steered_wake()).min()
     }
 
     fn tick(&mut self, now: Instant) {
         if !self.behind.is_empty() {
             self.tail_behind(now);
         }
+        self.look_live(now);
         self.shell_tick(now);
         if self.process.as_mut().is_some_and(Process::gone) {
             self.lost();
@@ -2386,8 +2399,9 @@ pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J
                 item.set("exit", 0.0);
             }
             // The whole of a long output is in a file of Claude's alone.
-            if result.str("persistedOutputPath").is_some_and(|path| !path.is_empty()) {
+            if let Some(path) = result.str("persistedOutputPath").filter(|path| !path.is_empty()) {
                 item.set(crate::chat::ran::PART, true);
+                item.set("log", path);
             }
         }
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {

@@ -20,6 +20,7 @@ pub mod helper;
 pub mod join;
 pub mod joins;
 pub mod dialect;
+pub mod live;
 pub mod nested;
 pub mod open;
 pub mod pi;
@@ -511,6 +512,10 @@ pub enum Event {
     Above(J, String),
     /// Words added to an item's `text`, or output to its `out`.
     Grow { id: String, field: &'static str, text: String },
+    /// What the command of step `step` printed since it was told last (0.52),
+    /// one of this chat or of a sub-agent's conversation that is open. Where
+    /// some before it is left out, how many bytes there are before it.
+    Prints { step: String, text: String, before: Option<u64> },
     Gone(Vec<String>),
     /// The user message with this id is typed, and is given to the agent next:
     /// from here on it may have gone. Told by a driver that `types`.
@@ -833,6 +838,10 @@ pub trait Driver {
     fn sub_agents(&mut self) -> Option<nested::All> {
         None
     }
+    /// The commands that run for sub-agents whose conversations are open and
+    /// are told in no items of the chat (0.52): what they print is told as
+    /// that of the chat's own.
+    fn runs_beside(&mut self, _runs: Vec<live::Runs>) {}
     /// Once the agent it follows in a Terminal sleeps: its watch over that
     /// Terminal, and what the Core told. It rests from then on, with all it
     /// told; a message it was given and did not type goes back to the queue

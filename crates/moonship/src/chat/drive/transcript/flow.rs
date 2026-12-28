@@ -272,6 +272,11 @@ impl Flow {
         }
     }
 
+    /// Whether tool call `id` is a step of the chat that the transcript has not.
+    pub fn shows(&self, id: &str) -> bool {
+        self.parts.iter().any(|part| part.id == id && part.ahead() && matches!(part.what, What::Tool(..)))
+    }
+
     /// Before which item one stands that the transcript has since `when`.
     pub fn before(&self, when: f64) -> Option<&str> {
         self.parts.iter().find(|part| part.ahead() && (part.what != What::Card || part.heard >= when)).map(|part| part.id.as_str())

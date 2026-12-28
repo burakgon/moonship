@@ -920,7 +920,7 @@ program's clock. One read back from a record that does not say has none.
                                                     it is whole. The `set` that ends it has the same id and the other
                                                     kind.
     step    {"verb":"read|search|edit|run|fetch|agent|ask|tool","title":"Edited","what":"src/render.rs","state":"doing|done|
-            failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"exit"?,"ms"?,"short"?,"pictures"?,"why"?}
+            failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"log"?,"exit"?,"ms"?,"short"?,"pictures"?,"why"?}
             `pictures` are those the agent looked at or a tool gave it, at most 20: [{"type","bytes","w","h"}], `type`
             one of image/png, image/jpeg, image/gif, image/webp, read from what they are and not from what they are
             called; {"do":"picture"} gives them. One that is none of these, or is broken, is not among them.
@@ -936,6 +936,12 @@ program's clock. One read back from a record that does not say has none.
             it was at last, and of the codes of a terminal only those of colours and looks are left in it (`ESC[…m`), never
             one cut in two. A client draws them or takes them out; what it copies has none. What still comes by `grow` is as
             it was printed.
+            A command tells its `out` as it prints it, while the agent waits for it as well as in the background. Claude
+            Code says nothing of that before the command ends (0.52): the file its shell prints to is read, once a second
+            at most and while a client is there, also where Claude Code runs in its Terminal. A command that is over
+            within a second is told at its end alone, and of two that run at once with the very same words neither is.
+            `log` (0.52) is the path of the file with all that a command printed, where its agent kept a part of it
+            alone: `out` is that part then, whatever `cut` says. It lies on the chat's own computer.
             `about` (0.48) is what the agent runs a command for, in its own words and on one line, at most 200
             characters: "Run the tests of the parser", from what it says beside the command or in a comment over it. A
             client shows it as the step's line in the place of title and command, whatever language it is in, and the
@@ -1002,8 +1008,7 @@ program's clock. One read back from a record that does not say has none.
             {"do":"act","id":STEP,"action":"stop"} stops it (Claude Code, which knows it as a task by then; since 0.38 a
             sub-agent of Codex's, and one over ACP that its agent lets be cancelled; since 0.52 a sub-agent or a command
             in the background of a Claude Code in its Terminal, where Moonship's mod is in it). One of Codex's that had ended
-            unheard is told then as it ended, and `stopped` where its server does not know it. Claude Code's command in
-            the background tells its `out` as it grows, once a second, from the file it writes to.
+            unheard is told then as it ended, and `stopped` where its server does not know it.
             What another agent wrote to it is a `tool` step, "Message from a sub-agent" with what that one was begun for,
             or "Message from another agent" with the name of its session, and the words are a `text` in it (0.48).
             `why` (0.42.1) is what let a step run that is asked about otherwise: "Allowed without asking, by

@@ -7,6 +7,7 @@
 //! megabytes takes little memory.
 
 use super::Event;
+use super::live::Runs;
 use super::transcript::Transcript;
 use crate::chat::journal::Journal;
 use crate::chat::js::J;
@@ -273,6 +274,11 @@ impl Side {
                 _ => {}
             }
         }
+    }
+
+    /// Its commands that run.
+    pub fn runs(&self) -> Vec<Runs> {
+        self.reader.runs()
     }
 
     /// What it was given as it was begun.

@@ -7,11 +7,13 @@
 
 use super::super::drive::Driver;
 use super::super::drive::claude::tools::{self, AGENT};
+use super::super::drive::live::Runs;
 use super::super::drive::side::{self, Lies, Place, Side};
 use super::super::{pictures, printed, ran};
 use super::agents::Others;
 use super::sight::Marks;
 use super::{ITEM_BYTES, J, OUT_KEPT, PAGE_BYTES, PAGE_MAX, SET_BYTES, Talk, bounded, now, tail, unread, wire};
+use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -44,6 +46,10 @@ pub(super) struct Within {
     first: Vec<String>,
     /// A sub-agent's step was told anew: one that rested may go on.
     stirred: bool,
+    /// What the commands of these printed that run now, by their steps, and
+    /// how much is missing before it. The driver looks for that.
+    prints: HashMap<String, (String, f64)>,
+    runs: bool,
     /// Those that others began, for the list of all.
     pub others: Others,
 }
@@ -269,6 +275,12 @@ impl Talk {
         for key in [ran::PART, ran::TAME, ran::ENDED, ran::HERE, now::WROTE, unread::WAITED] {
             item.remove(key);
         }
+        if let Some((out, cut)) = self.within.prints.get(&id).filter(|_| item.str("state") == Some("doing") && item.get("out").is_none()) {
+            item.set("out", out.as_str());
+            if *cut > 0.0 {
+                item.set("cut", *cut);
+            }
+        }
         if let Some(settled) = item.str("out").and_then(printed::settled) {
             item.set("out", settled);
         }
@@ -314,6 +326,16 @@ impl Talk {
     /// Looks at what came to the conversations that are open, and tells it.
     pub fn look_within(&mut self, now: Instant, driver: &mut dyn Driver) {
         self.look_at_agents(now, driver);
+        self.look_at_open(now, driver);
+        let at_work = self.within.open.iter().filter(|open| open.due.is_some());
+        let runs: Vec<Runs> = at_work.filter_map(|open| if let Is::Here(side) = &open.is { Some(side.runs()) } else { None }).flatten().collect();
+        self.within.prints.retain(|step, _| runs.iter().any(|run| run.step == *step));
+        if std::mem::replace(&mut self.within.runs, !runs.is_empty()) || !runs.is_empty() {
+            driver.runs_beside(runs);
+        }
+    }
+
+    fn look_at_open(&mut self, now: Instant, driver: &mut dyn Driver) {
         if self.within.open.is_empty() {
             return;
         }
@@ -367,6 +389,30 @@ impl Talk {
                 _ => drop(self.within.open.remove(at)),
             }
         }
+    }
+
+    /// The command of step `step`, of the chat or of a conversation that is
+    /// open, printed `text` since it was told last; `before` that are so many
+    /// bytes, where some of them are left out.
+    pub(super) fn prints(&mut self, step: &str, text: &str, before: Option<u64>) {
+        if self.ids.contains_key(step) {
+            let Some(before) = before else { return self.grow(step, "out", text) };
+            if let Some(item) = self.memory(step).filter(|item| item.str("state") == Some("doing")).cloned() {
+                self.put(item.with("out", text).with("cut", before as f64));
+            }
+            return;
+        }
+        let Some((open, at)) = self.within.find(step) else { return };
+        let (out, cut) = self.within.prints.entry(step.to_owned()).or_default();
+        if let Some(before) = before {
+            (*out, *cut) = (String::new(), before as f64);
+        }
+        out.push_str(text);
+        if out.len() > OUT_KEPT {
+            let (kept, dropped) = tail(out, OUT_KEPT);
+            (*out, *cut) = (kept, *cut + dropped as f64);
+        }
+        self.tell_within(open, &[at]);
     }
 
     /// The conversation `open` was read: who waited for a page of it gets it.
@@ -554,8 +600,13 @@ mod tests {
     use super::super::tests::{Tried, person, request, talk};
     use super::*;
 
-    /// An agent whose sub-agents are written down where this says.
+    /// An agent whose sub-agents are written down where this says, and the
+    /// commands of theirs it was told of last.
     struct Beside<'a>(&'a mut dyn FnMut(&str) -> Lies);
+
+    thread_local! {
+        static BESIDE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
 
     impl Driver for Beside<'_> {
         fn events(&mut self) -> Vec<Event> {
@@ -581,6 +632,9 @@ mod tests {
         }
         fn side(&mut self, step: &J, _member: Option<&str>) -> Lies {
             (self.0)(step.str("id").unwrap_or_default())
+        }
+        fn runs_beside(&mut self, runs: Vec<Runs>) {
+            BESIDE.set(runs.into_iter().map(|run| run.command).collect());
         }
     }
 
@@ -693,6 +747,61 @@ mod tests {
         assert!(["a", "b", "c", "d"].iter().all(|step| t.around_step(step).is_some()));
         t.within.open.retain(|open| open.step != "a");
         assert!(["b", "c", "d"].iter().all(|step| t.around_step(step).is_none()));
+    }
+
+    #[test]
+    fn what_a_command_of_an_open_sub_agent_prints_is_told_and_stands_until_its_result_has_it() {
+        let records = Records::new("prints");
+        records.write("a1", &(asked(1, "Count") + &calls(2, "s1", "Bash", r#"{"command":"cargo test"}"#)));
+        let mut t = followed("within-prints");
+        let mut places = |_: &str| at(&records, "a1", "a");
+        let mut driver = Beside(&mut places);
+        // Nobody has its conversation open: nothing is looked for.
+        t.look_within(later(1), &mut driver);
+        assert_eq!(BESIDE.take(), [""; 0]);
+        asks(&mut t, &mut driver, "k1", r#""do":"page","in":"a""#);
+        t.look_within(later(1), &mut driver);
+        assert_eq!(BESIDE.take(), ["cargo test"]);
+        told_now(&mut t);
+        let printed = |t: &mut Talk| told_now(t).iter().map(|item| format!("{} in {}: {} after {}", item.str("id").unwrap(), item.str("in").unwrap_or("-"), item.str("out").unwrap_or("-"), item.num("cut").unwrap_or(0.0))).collect::<Vec<_>>();
+        t.prints("s1", "one\n", None);
+        assert_eq!(printed(&mut t), ["s1 in a: one\n after 0"]);
+        t.prints("s1", "two\n", None);
+        assert_eq!(printed(&mut t), ["s1 in a: one\ntwo\n after 0"]);
+        // More came at once than is read.
+        t.prints("s1", "nine\n", Some(4000));
+        assert_eq!(printed(&mut t), ["s1 in a: nine\n after 4000"]);
+        assert_eq!(asks(&mut t, &mut driver, "k2", r#""do":"page","in":"a""#).arr("items")[0].str("out"), Some("nine\n"));
+        assert_eq!(asks(&mut t, &mut driver, "k3", r#""do":"item","id":"s1""#).get("item").unwrap().str("out"), Some("nine\n"));
+        // It ends: what it printed is what its result says.
+        records.write("a1", &came(4, "s1", "3 passed", RAN));
+        t.look_within(later(2), &mut driver);
+        let told = told_now(&mut t);
+        let ran = told.iter().find(|item| item.str("id") == Some("s1")).unwrap();
+        assert_eq!((ran.str("state"), ran.str("out"), ran.num("cut"), BESIDE.take()), (Some("done"), Some("3 passed"), None, vec![]));
+        t.prints("s1", "late\n", None);
+        assert_eq!(asks(&mut t, &mut driver, "k4", r#""do":"item","id":"s1""#).get("item").unwrap().str("out"), Some("3 passed"));
+    }
+
+    #[test]
+    fn a_command_told_anew_while_it_runs_has_what_it_printed_until_then() {
+        let mut t = talk("within-still");
+        t.put(request(r#"{"id":"t1","kind":"turn","began":1000}"#));
+        let run = |state: &str, more: &str| request(&format!(r#"{{"id":"c1","kind":"step","verb":"run","title":"Running","what":"make","state":"{state}"{more}}}"#));
+        t.put(run("doing", ""));
+        t.prints("c1", "one\n", None);
+        t.put(run("doing", r#","background":true"#));
+        let now = t.item("c1").unwrap();
+        assert_eq!((now.str("out"), now.flag("background")), (Some("one\n"), true));
+        t.prints("c1", "nine\n", Some(4000));
+        t.put(run("doing", ""));
+        let now = t.item("c1").unwrap();
+        assert_eq!((now.str("out"), now.num("cut")), (Some("nine\n"), Some(4000.0)));
+        // Its end says what it printed, and one that says nothing printed nothing.
+        t.put(run("done", ""));
+        assert_eq!((t.item("c1").unwrap().get("out"), t.item("c1").unwrap().get("cut")), (None, None));
+        t.prints("c1", "late\n", Some(9));
+        assert_eq!(t.item("c1").unwrap().get("out"), None);
     }
 
     #[test]

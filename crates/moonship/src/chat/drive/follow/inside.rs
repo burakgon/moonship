@@ -89,9 +89,11 @@ impl Follow {
     pub(super) fn looked_inside(&mut self, seen: bool) {
         self.inside.seen = seen;
         if seen {
+            self.look_live(Instant::now());
             return self.look_inside(Instant::now());
         }
         self.inside.at = None;
+        self.live.rests();
         for (step, _) in self.inside.read.drain() {
             self.events.push(Event::Inside { step, own: Vec::new(), last: 0.0 });
         }
@@ -134,6 +136,16 @@ impl Follow {
 }
 
 impl Follow {
+    /// What the commands printed that run now, while somebody looks.
+    pub(super) fn look_live(&mut self, now: Instant) {
+        if !self.inside.seen || self.quiet.is_some() {
+            return self.live.rests();
+        }
+        let mut runs = self.reader.runs();
+        runs.extend(self.beside.iter().cloned());
+        self.events.extend(self.live.look(now, self.told.pid, &runs));
+    }
+
     /// Where the sub-agent of `step` is written down.
     pub(super) fn lies(&mut self, step: &J) -> Lies {
         let (Some(id), Some(record), Some("agent")) = (step.str("id"), &self.path, step.str("verb")) else { return Lies::Inside };

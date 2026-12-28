@@ -700,6 +700,10 @@ impl Driver for Setup {
         self.inner.side(step, member)
     }
 
+    fn runs_beside(&mut self, runs: Vec<super::live::Runs>) {
+        self.inner.runs_beside(runs);
+    }
+
     fn sub_agents(&mut self) -> Option<super::nested::All> {
         self.inner.sub_agents()
     }
