@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A search that stopped before the end: "17+ results". -->
+    <string name="found_results_more">%1$d+ results</string>
+    <string name="found_files_more">%1$d+ files</string>
+    <!-- What became of one thing in the agent’s own list. -->
+    <string name="list_done">Done: %1$s</string>
+    <string name="list_doing">In progress: %1$s</string>
+    <string name="list_added">Added: %1$s</string>
+    <string name="list_next">Next: %1$s</string>
+    <string name="list_renamed">Renamed: %1$s</string>
+    <string name="list_removed">Removed: %1$s</string>
+    <string name="list_more">And %1$d more</string>
+    <!-- What an agent wrote into its memory. -->
+    <string name="memory_line">Remembered: %1$s</string>
+    <string name="memory_changed">Memory changed</string>
+</resources>

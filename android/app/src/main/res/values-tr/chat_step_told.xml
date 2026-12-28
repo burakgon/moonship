@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="found_results_more">%1$d+ sonuç</string>
+    <string name="found_files_more">%1$d+ dosya</string>
+    <string name="list_done">Bitti: %1$s</string>
+    <string name="list_doing">Sürüyor: %1$s</string>
+    <string name="list_added">Eklendi: %1$s</string>
+    <string name="list_next">Sırada: %1$s</string>
+    <string name="list_renamed">Adı değişti: %1$s</string>
+    <string name="list_removed">Çıkarıldı: %1$s</string>
+    <string name="list_more">Ve %1$d tane daha</string>
+    <string name="memory_line">Aklında tuttu: %1$s</string>
+    <string name="memory_changed">Bellek değişti</string>
+</resources>

@@ -387,6 +387,10 @@ internal fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
     if (item.state == "failed") return t(R.string.chat_failed) to ink.danger
     if (item.state == "stopped") return t(R.string.chat_stopped) to ink.muted
     if (item.state == "refused") return t(R.string.chat_refused) to ink.muted
+    val told = remember(item) { Found.of(json) }
+    if (told != null) return told.said() to ink.muted
+    val list = remember(item) { ListStep.of(json) }
+    if (list != null && list.of > 0) return "${list.done}/${list.of}" to ink.muted
     if (json.optString("verb") == "search" && item.out.isNotBlank()) {
         val found = remember(item.out) { found(item.out) }
         return pluralStringResource(if (found.files) R.plurals.chat_files else R.plurals.chat_results, found.count, found.count) to ink.muted
@@ -424,7 +428,7 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
     val verb = json.optString("verb")
     val cut = item.missing > 0
     val why = json.optString("why")
-    val opens = json.has("diff") || item.out.isNotEmpty() || row.holds != null || verb == "run" && item.copied.isNotEmpty() || cut || why.isNotEmpty()
+    val opens = json.has("diff") || item.out.isNotEmpty() || row.holds != null || verb == "run" && item.copied.isNotEmpty() || cut || why.isNotEmpty() || json.optJSONObject("list") != null
     val open = room.opened[item.id] == true
     val doing = item.state == "doing"
     val stop = doing && (stops(item) || room.stopsLine(item))
@@ -451,6 +455,8 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
             }
             if (stop) Box(Modifier.heightIn(min = with(LocalDensity.current) { Type.row.lineHeight.toDp() } + over * 2), contentAlignment = Alignment.Center) { StepStop(room, item, title) }
         }
+        // What it will know from now on is seen without opening it.
+        json.optJSONObject("memory")?.let { MemoryNote(item, it) }
         // A command that runs shows its last lines as they come.
         if (!open && doing && verb == "run" && item.out.isNotBlank()) LiveLines(item)
         // What it looked at, or was given: seen without opening it.
@@ -459,6 +465,7 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
         if (open) {
             // What a sub-agent said stands under it in rows of its own.
             if (row.holds?.says != true) StepBody(room, session, state, item)
+            ListChanges(item)
             if (json.opt("cut") == true) WorkNote(t(R.string.chat_cut_whole), ink.muted)
             // An agent that told only part of it says so, in its words.
             json.optString("partial").takeIf { it.isNotEmpty() }?.let { WorkNote(said(it), ink.warning) }
