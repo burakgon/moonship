@@ -65,9 +65,11 @@ import Testing
         #expect(feed.given(card).index == 0 && feed.draft.isEmpty && feed.given(card).own == ["1": "The tin one"])
         feed.forth(card)
         #expect(feed.given(card).index == 1 && feed.draft == "The tin one" && feed.instead == "The tin one")
-        // Only one that was there before.
+        // Also to one that was not there yet, and no further than the last.
         feed.forth(card)
-        #expect(feed.given(card).index == 1)
+        feed.forth(card)
+        #expect(feed.given(card).index == 2 && feed.draft.isEmpty)
+        feed.back(card)
         feed.finish(card)
         #expect(feed.given(card).index == 2)
         // The last waits for the button, which sends them all.

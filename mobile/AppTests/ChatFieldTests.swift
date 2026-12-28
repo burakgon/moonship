@@ -114,7 +114,7 @@ import Testing
         #expect(talk.asked("send").isEmpty)
     }
 
-    @Test func aCardSaysWhichOfSeveralItIsAndAChoiceShowsWhatItWouldLookLike() async throws {
+    @Test func aCardNamesItsQuestionsAndAChoiceShowsWhatItWouldLookLike() async throws {
         let talk = try await ScriptedChat()
         defer { talk.end() }
         try await talk.appear()
@@ -125,7 +125,7 @@ import Testing
             ["id": "\(at)", "title": "Which?", "header": about, "choices": looks] as [String: Any]
         }
         let card = try await talk.ask(["id": "q1", "of": "choose", "questions": questions])
-        try await talk.until { talk.reads("Layout · " + String(localized: "\(1) of \(2)")) }
+        try await talk.until { talk.label("ask-step-0") == "Layout" && talk.label("ask-step-1") == "Colours" }
         #expect(ChatPreview("```\n\n[ring]  \n\t[lid]\n\n```").lines == ["[ring]", "    [lid]"])
         // A look at it chooses nothing, and a choice leaves room for a look at the others.
         try await talk.press("ask-look-1")

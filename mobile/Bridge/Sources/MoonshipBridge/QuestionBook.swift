@@ -1,21 +1,47 @@
 import Foundation
 
 /// Where a person is in an agent's question: which of its questions is in
-/// front, what is chosen, and the words of their own for each.
+/// front, what is chosen, and the words of their own for each. Those are the
+/// answer, or on a card that takes notes (0.51) go beside the one choice made.
 public struct QuestionDraft: Codable, Equatable, Sendable {
     public var index = 0
     public var chosen: [String: [String]] = [:]
     public var own: [String: String] = [:]
+    /// The files chosen for each, by the ids they have on this phone.
+    public var files: [String: [UUID]] = [:]
+    /// Those the person passed over: they are not come back to by themselves.
+    public var skipped: Set<String> = []
 
-    public init(index: Int = 0, chosen: [String: [String]] = [:], own: [String: String] = [:]) {
+    public init(
+        index: Int = 0, chosen: [String: [String]] = [:], own: [String: String] = [:], files: [String: [UUID]] = [:],
+        skipped: Set<String> = []
+    ) {
         self.index = index
         self.chosen = chosen
         self.own = own
+        self.files = files
+        self.skipped = skipped
+    }
+
+    /// One kept by an app of before 0.51 has neither files nor what was passed over.
+    public init(from decoder: any Decoder) throws {
+        let kept = try decoder.container(keyedBy: CodingKeys.self)
+        index = try kept.decode(Int.self, forKey: .index)
+        chosen = try kept.decode([String: [String]].self, forKey: .chosen)
+        own = try kept.decode([String: String].self, forKey: .own)
+        files = try kept.decodeIfPresent([String: [UUID]].self, forKey: .files) ?? [:]
+        skipped = try kept.decodeIfPresent(Set<String>.self, forKey: .skipped) ?? []
+    }
+
+    /// Whether something was given for one of them.
+    public func answers(_ question: String) -> Bool {
+        chosen[question]?.isEmpty == false || files[question]?.isEmpty == false
+            || own[question]?.contains { !$0.isWhitespace } == true
     }
 
     /// Nothing chosen and nothing written.
     public var isEmpty: Bool {
-        chosen.values.allSatisfy(\.isEmpty) && ownWords.isEmpty
+        chosen.values.allSatisfy(\.isEmpty) && ownWords.isEmpty && files.values.allSatisfy(\.isEmpty)
     }
 
     /// The words of one's own, each question's, as the field takes them.
@@ -109,7 +135,7 @@ public struct QuestionBook: Codable, Equatable, Sendable {
                 } else {
                     // The field was written on since: the words stay there
                     // alone, never in two places to be said twice.
-                    taken.draft.own = [:]
+                    (taken.draft.own, taken.draft.files) = ([:], [:])
                 }
             }
             draft = taken.draft
@@ -132,9 +158,11 @@ public struct QuestionBook: Codable, Equatable, Sendable {
             return (field, false)
         }
         let next = Self.put(draft.ownWords, after: field)
+        // Its files stand in the field then as its words do, also without any.
+        let moves = next.moved || draft.files.values.contains { !$0.isEmpty }
         left.removeAll { $0.print == print }
         if left.count >= Self.leftMost { left.removeFirst() }
-        left.append(Left(print: print, draft: draft, moved: next.moved ? Moved(before: field, after: next.field) : nil))
+        left.append(Left(print: print, draft: draft, moved: moves ? Moved(before: field, after: next.field) : nil))
         clear()
         return next
     }
@@ -157,11 +185,11 @@ public struct QuestionBook: Codable, Equatable, Sendable {
     /// Words of one's own that are no part of that answer, as where somebody
     /// else gave it, go after what stands in the field.
     public mutating func answered(_ item: ChatItem, field: String) -> (field: String, moved: Bool) {
-        let given = item["answer"]?["answers"]
+        let given = item["answer"]?["answers"], notes = item["answer"]?["notes"]
         var own = ask == item.id && !sent ? draft : QuestionDraft()
         own.own = own.own.filter { question, words in
             let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
-            return given?[question]?.array?.contains(.string(words)) != true
+            return given?[question]?.array?.contains(.string(words)) != true && notes?[question]?.string != words
         }
         answered(print: Self.print(item))
         return Self.put(own.ownWords, after: field)

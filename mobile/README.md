@@ -199,6 +199,13 @@ you write without a connection waits on the phone, where you can change it or
 take it back, and is sent once. The computer, the desktop window and the phone
 show the same conversation, and the first answer counts.
 
+Where an agent asks several things at once, their short names stand over the
+card, each with what you answered: tap one to go there, in any order. **Next**
+leads to the next one without an answer, and **Answer** sends them all. What
+you write under a question is your own answer, or a note to the choice you
+made; tap that choice again to take it back. **+** gives a photo or a file with
+the answer. Fold the card with its arrow, and the field is for a message.
+
 The last line of a conversation says what the agent does now and for how long.
 What it thinks is such a line, too, and a tap opens its words. Over the field
 stands the list of what it set out to do, where it keeps one, with the step it

@@ -224,12 +224,10 @@ enum ChatAsk {
         return written
     }
 
-    /// Whether question `index` of a card is the last that is asked: of its own, and of
-    /// those that come one card at a time. Its answer sends what was given for them all.
-    static func last(_ item: ChatItem, index: Int) -> Bool {
-        let questions = item["questions"]?.array?.count ?? 0
-        if questions == 1, let number = item["number"]?.int, let count = item["count"]?.int { return number >= count }
-        return index + 1 >= questions
+    /// Whether a card of one question is the last of those that come one card at a time.
+    static func last(_ item: ChatItem) -> Bool {
+        guard let number = item["number"]?.int, let count = item["count"]?.int else { return true }
+        return number >= count
     }
 
     /// How long a choice is seen before the next question comes.
@@ -346,6 +344,8 @@ enum ChatAsk {
 
         let question: String
         let answers: [Answer]
+        /// What went beside them: a note, and the names of files.
+        var more: [String] = []
         var who: String?
 
         /// What was asked, as it is read: a list or code in it line by line.
@@ -356,16 +356,21 @@ enum ChatAsk {
         }
         /// What was answered, as it is read.
         var answer: [MarkdownSpan] {
-            answers.enumerated().flatMap { at, one in
+            let given = answers.enumerated().flatMap { at, one in
                 (at > 0 ? [MarkdownSpan(", ")] : []) + (one.marked ? ChatMarkdown.inline(one.words) : [MarkdownSpan(one.words)])
             }
+            guard !more.isEmpty else { return given }
+            return given + [MarkdownSpan((given.isEmpty ? "" : " · ") + more.joined(separator: " · "))]
         }
     }
 
     static func given(_ item: ChatItem, said: String?, me: String, device: String) -> [Given] {
-        let answers = item["answer"]?["answers"]
+        let answers = item["answer"]?["answers"], notes = item["answer"]?["notes"], files = item["answer"]?["files"]
         var all = (item["questions"]?.array ?? []).map { question in
-            let given = (answers?[question["id"]?.string ?? ""]?.strings ?? []).map { value in
+            let id = question["id"]?.string ?? ""
+            let names = (files?[id]?.array ?? []).compactMap { ($0["name"] ?? $0).string }.map { ChatVisible.text($0) }
+            let more = [words(notes?[id]?.string).map { "“\(ChatVisible.text($0))”" }].compactMap(\.self) + names
+            let given = (answers?[id]?.strings ?? []).map { value in
                 let name = (question["choices"]?.array ?? []).first { $0["id"]?.string == value }?["name"]?.string
                 return Given.Answer(words: ChatVisible.text(name ?? value), marked: name != nil)
             }
@@ -373,7 +378,7 @@ enum ChatAsk {
             let none = answers == nil ? String(localized: "Answered") : String(localized: "Skipped")
             return Given(
                 question: ChatVisible.text(question["title"]?.string ?? ""),
-                answers: given.isEmpty ? [.init(words: none)] : given)
+                answers: given.isEmpty && more.isEmpty ? [.init(words: none)] : given, more: more)
         }
         if !all.isEmpty { all[all.count - 1].who = who(item, said: said, me: me, device: device) }
         return all
@@ -385,21 +390,13 @@ enum ChatAsk {
             && item["answer"]?["answers"] != nil
     }
 
-    /// Which of several questions a card shows: of its own, or of those
-    /// asked one card at a time.
-    static func place(_ item: ChatItem, index: Int) -> (Int, Int)? {
-        let questions = item["questions"]?.array?.count ?? 0
-        if questions == 1, let number = item["number"]?.int, let count = item["count"]?.int {
-            return count > 1 ? (number, count) : nil
-        }
-        return questions > 1 ? (index + 1, questions) : nil
-    }
-
-    /// The same beside its title, after what the question is about, in the agent's word or two:
-    /// "Layout · 2 of 3". A longer one would take the title its room.
-    static func aside(_ item: ChatItem, index: Int, about: String?) -> String? {
-        guard let (number, count) = place(item, index: index) else { return nil }
-        let about = about.map { ChatVisible.text($0) }.flatMap { words($0) }.flatMap { $0.count <= 16 ? $0 : nil }
+    /// Which it is of those that come one card at a time, beside its title and after what it is
+    /// about, in the agent's word or two: "Layout · 2 of 3". A longer one would take the title its
+    /// room. Those of one card have their names over it.
+    static func aside(_ item: ChatItem) -> String? {
+        guard let number = item["number"]?.int, let count = item["count"]?.int, count > 1 else { return nil }
+        let about = item["questions"]?.array?.first?["header"]?.string.map { ChatVisible.text($0) }
+            .flatMap { words($0) }.flatMap { $0.count <= 16 ? $0 : nil }
         return [about, String(localized: "\(number) of \(count)")].compactMap { $0 }.joined(separator: " · ")
     }
 }

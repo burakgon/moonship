@@ -211,6 +211,14 @@ yazdığınız telefonda bekler, orada değiştirilip geri alınabilir ve bir ke
 gönderilir. Bilgisayar, masaüstü penceresi ve telefon aynı konuşmayı gösterir;
 ilk verilen yanıt geçerlidir.
 
+Ajan bir kerede birkaç şey sorduğunda kısa adları kartın üstünde, her biri
+yanıtınızla birlikte durur: birine dokununca, sırası gelmeden de, ona
+gidersiniz. **Sonraki** henüz yanıtlanmamış olana götürür, **Yanıtla** hepsini
+birden gönderir. Bir sorunun altına yazdığınız kendi yanıtınızdır ya da
+yaptığınız seçime bir nottur; seçime bir daha dokunmak onu geri alır. **+**
+yanıtla birlikte fotoğraf ya da dosya verir. Kartı okuyla katlarsanız alan bir
+mesaj içindir.
+
 Konuşmanın son satırı ajanın şu an ne yaptığını ve bunun ne kadardır sürdüğünü
 söyler. Düşündüğü de böyle bir satırdır; dokununca sözleri açılır. Ajan bir
 yapılacaklar listesi tutuyorsa liste, hangi adımda olduğu ve ne kadarının

@@ -95,11 +95,12 @@ struct ChatChoice: Equatable {
 }
 
 /// A question, on the plane above the field: one at a time, its choices as
-/// rows, Skip and Answer, and the way back to the one before. What is written
-/// in the field under it is the answer of one's own: Answer, or the field's
-/// send, takes it. What stood there before it came, or was put there
-/// otherwise, is no part of the answer. Its arrow folds it to a line, and the
-/// field is for a message then.
+/// rows, Skip and Answer, and the way back to the one before; of several their
+/// short names stand over it, each with what was answered, and lead to it. What is written
+/// in the field under it is the answer of one's own, or a note to the choice
+/// that was made: Answer, or the field's send, takes it. What stood there
+/// before it came, or was put there otherwise, is no part of the answer. Its
+/// arrow folds it to a line, and the field is for a message then.
 struct ChatQuestionCard: View {
     let item: ChatItem
     let feed: ChatFeed
@@ -154,6 +155,13 @@ struct ChatQuestionCard: View {
         var many: Bool { question["many"]?.bool ?? false }
         var chosen: [String] { given.chosen[id] ?? [] }
         var choices: [ChatValue] { question["choices"]?.array ?? [] }
+        /// What was chosen, by its names: said while the choices are folded away.
+        var chosenNames: String? {
+            let names = chosen.compactMap { id in choices.first { $0["id"]?.string == id }?["name"]?.string }
+            guard !names.isEmpty else { return nil }
+            let said = names.map { ChatChoice(name: $0, about: nil).name.map(\.text).joined() }
+            return ChatAskSteps.short(said.joined(separator: ", "))
+        }
     }
 
     private var front: Front {
@@ -165,11 +173,21 @@ struct ChatQuestionCard: View {
 
     private var card: some View {
         let front = front
-        let place = ChatAsk.aside(item, index: front.given.index, about: front.question["header"]?.string) ?? feed.cards
+        let isSeveral = (item["questions"]?.array?.count ?? 0) > 1
+        let place = (isSeveral ? nil : ChatAsk.aside(item)) ?? feed.cards
+        let beside = folds ? front.chosenNames ?? place : place
         return AskPlane(
-            sign: .question, title: title(front), trailing: place.map { Text(verbatim: $0) }, folded: folds,
+            sign: .question, title: title(front), trailing: beside.map { Text(verbatim: $0) }, folded: folds,
             unfold: { fold(false) }, fold: { fold(true) }
         ) {
+            if isSeveral {
+                ChatAskSteps(
+                    steps: ChatAskSteps.of(item, front.given, field: (feed.instead, feed.filesForCard.count)),
+                    at: front.given.index
+                ) { place in
+                    if ready { feed.go(to: place, of: item) }
+                }
+            }
             choices(front)
             if let said = feed.refused[item.id] {
                 Text(verbatim: ChatWords.local(said)).font(.footnote).foregroundStyle(Ink.waitingText)
@@ -216,9 +234,9 @@ struct ChatQuestionCard: View {
                 }
                 // While something else is written in the field: they are given
                 // with the rest, or go there.
-                if let own = ChatAsk.words(front.given.own[front.id]) {
+                if let own = ChatChoice(own: front.given.own[front.id], files: front.given.files[front.id]?.count ?? 0) {
                     if !front.choices.isEmpty { line }
-                    ChatAskRow(choice: ChatChoice(own: own), on: true, many: front.many, text: text, small: small) {
+                    ChatAskRow(choice: own, on: true, many: front.many, text: text, small: small) {
                         if ready { feed.takeBack(item) }
                     }
                     .accessibilityIdentifier("ask-choice-own")
@@ -265,22 +283,23 @@ struct ChatQuestionCard: View {
     }
 
     private func answers(_ front: Front) -> some View {
-        let index = front.given.index
-        let none = !feed.answers(item)
+        let index = front.given.index, count = item["questions"]?.array?.count ?? 0, isLast = feed.isLast(item)
+        // A file for it that is still read goes along: until it is here nothing is sent.
+        let none = !feed.answers(item) || feed.reading > 0 && isLast
         // With nothing to go on to, passing it over stops the agent.
-        let stops = item["skip"]?.string == "stop" && index + 1 >= (item["questions"]?.array?.count ?? 0)
+        let stops = item["skip"]?.string == "stop" && (count > 1 ? isLast : true)
         return AnswerPair(
             plain: stops ? Text("Stop") : Text(String(localized: "ask.skip", defaultValue: "Skip")),
-            main: ChatAsk.last(item, index: index) ? Text("Answer") : Text("Next"), mainEnabled: !none,
+            main: isLast ? Text("Answer") : Text("Next"), mainEnabled: !none,
             plainID: "ask-skip", mainID: "ask-answer", onBack: index > 0 ? { feed.back(item) } : nil,
             onPlain: { finish(skip: true) }, onMain: { finish() }
         )
-        // Return goes on; ← and → go through the questions that were there.
+        // Return goes on; ← and → go through the questions.
         .background {
             Group {
                 Button("") { finish() }.keyboardShortcut(.defaultAction).disabled(none)
                 Button("") { feed.back(item) }.keyboardShortcut(.leftArrow, modifiers: []).disabled(index == 0)
-                Button("") { feed.forth(item) }.keyboardShortcut(.rightArrow, modifiers: [])
+                Button("") { feed.forth(item) }.keyboardShortcut(.rightArrow, modifiers: []).disabled(index + 1 >= count)
             }
             .opacity(0).accessibilityHidden(true)
         }
@@ -370,6 +389,10 @@ struct ChatAskRow: View {
 }
 
 extension ChatChoice {
-    /// Words of the person's own: no marks are read in them.
-    init(own: String) { (name, about, recommended) = ([MarkdownSpan("“\(own)”")], [], false) }
+    /// Words of the person's own, in which no marks are read, and how many files go with them.
+    init?(own: String?, files: Int = 0) {
+        let said = [ChatAsk.words(own).map { "“\($0)”" }, files > 0 ? ChatAskSteps.count(files) : nil].compactMap(\.self)
+        guard !said.isEmpty else { return nil }
+        (name, about, recommended) = ([MarkdownSpan(said.joined(separator: " · "))], [], false)
+    }
 }

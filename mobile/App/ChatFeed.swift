@@ -169,8 +169,9 @@ final class ChatFeed {
     var foldedAsk: String?
     /// The next question comes once the choice for this one was seen.
     @ObservationIgnored var goingOn: Task<Void, Never>?
-    /// How far the person came in the questions of a card.
-    @ObservationIgnored var reached: (ask: String, index: Int)?
+    /// When a choice was pressed last, and the files of the answer that is on its way.
+    @ObservationIgnored var chose: ContinuousClock.Instant?
+    @ObservationIgnored var goes = Set<UUID>()
     @ObservationIgnored private var lingerEnd: Task<Void, Never>?
     /// The one it asked last, as it was told.
     @ObservationIgnored private var askedLast: ChatItem?
@@ -389,8 +390,10 @@ final class ChatFeed {
     /// for that card. The computer is told a moment after.
     func write(_ words: String) {
         let isLine = staysLine(words)
-        let card = ChatAsk.card(
+        var card = ChatAsk.card(
             for: words, over: draft, written: writing.card, asked: taking, question: taking.map { given($0).index } ?? 0)
+        // Where a card takes files, words are for whatever the files beside them are for.
+        if !attached.isEmpty, ChatAsk.takesMore(taking) { card = writing.card }
         draft = words
         (writing.card, writing.isLine) = (card, isLine)
         writtenOverChoice()
@@ -405,7 +408,7 @@ final class ChatFeed {
     /// changed; and a command is no reason for a no.
     var instead: String? {
         guard let taking, let card = writing.card, card == ChatAsk.takes(taking, question: given(taking).index),
-            attached.isEmpty, reading == 0, extras.empty, editing == nil,
+            attached.isEmpty && reading == 0 || ChatAsk.takesMore(taking), extras.empty, editing == nil,
             ChatAsk.no(taking) == nil || !ChatSlash.names(draft, feed: self)
         else { return nil }
         return ChatAsk.words(draft)
@@ -413,7 +416,7 @@ final class ChatFeed {
 
     /// Where a file picked for the field goes, once it was read.
     func target() -> FileTarget {
-        let id = reads, writing = writing
+        let id = reads, writing = writing, asked = fileAsked
         return FileTarget { [weak self] more in
             if self?.reads == id { self?.reading += more }
         } add: { [weak self] file in
@@ -421,7 +424,7 @@ final class ChatFeed {
             // the chat with it: the words it was picked for are there still.
             guard let self else { return writing.attached.append(file) }
             guard reads == id else { return }
-            attached.append(file)
+            add(file, for: asked)
             writing.missing = []
         } failed: { [weak self] why in
             if self?.reads == id { self?.problemWithSend = why }
@@ -1570,6 +1573,7 @@ extension ChatFeed {
             put(questions.leave(field: draft))
         }
         let field = questions.asked(id: item.id, print: print, field: draft)
+        takeUpFiles()
         if field != draft {
             draft = field
             if fieldNote == QuestionBook.moved { fieldNote = nil }
@@ -1595,6 +1599,7 @@ extension ChatFeed {
     private func questionWent() {
         stopLingering()
         put(questions.leave(field: draft))
+        leaveFiles()
     }
 
     /// The conversation is over, or its Terminal gone, and no question of it
@@ -1613,6 +1618,7 @@ extension ChatFeed {
     private func answered(_ id: String?) -> Bool {
         guard let item = items.first(where: { $0.id == id }), item.state == "answered" else { return false }
         put(questions.answered(item, field: draft))
+        leaveFiles()
         return true
     }
 

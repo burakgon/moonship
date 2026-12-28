@@ -4,7 +4,8 @@ import SwiftUI
 /// How the card over the field is answered from here, and which words are for
 /// it. Those begun in the empty field under a card are its answer, and no
 /// other's. Those begun before it came, put in the field otherwise, or with a
-/// file or a quote beside them, are a message of their own that waits.
+/// file or a quote beside them, are a message of their own that waits; but a
+/// question may take files with its answer (`ChatAskMore`).
 extension ChatFeed {
     /// The card over the field that words can be for: what asks, or asked
     /// until a moment ago. One whose answer is on its way takes no more, and
@@ -15,15 +16,18 @@ extension ChatFeed {
 
     /// Whether the empty field is for the card over it.
     var isForCard: Bool {
-        guard let taking, attached.isEmpty, extras.empty else { return false }
+        guard let taking, attached.isEmpty || !filesForCard.isEmpty, extras.empty else { return false }
         return ChatAsk.takes(taking, question: given(taking).index) != nil
     }
 
     /// What an empty field asks for, the longest words first: a message, with what else it takes
     /// here, and while a card takes its words, with an approval's no what to do instead, else an
-    /// answer of one's own.
+    /// answer of one's own, or a note to the choice that was made.
     var wanted: [String] {
         guard let taking, isForCard else { return Self.asks(lines: runsLines) }
+        if takesNote(taking) {
+            return [String(localized: "Add a note to your choice"), String(localized: "Add a note")]
+        }
         return ChatAsk.no(taking) != nil
             ? [String(localized: "Or what should it do?")]
             : [String(localized: "Or answer in your own words"), String(localized: "Or write your own")]
@@ -38,10 +42,11 @@ extension ChatFeed {
     }
 
     /// The field's words go to the card they were written for: as its no, or
-    /// as the answer to its question. False where they are for none.
+    /// as the answer to its question, with the files beside them. False where they are for none.
     func answerWithField() -> Bool {
-        guard let words = instead, let card = taking else { return false }
+        guard let card = taking, instead != nil || !filesForCard.isEmpty else { return false }
         if let no = ChatAsk.no(card) {
+            guard let words = instead else { return false }
             Task { await answer(card, no, words: words) }
         } else {
             finish(card, words: true)
@@ -73,30 +78,36 @@ extension ChatFeed {
     func answers(_ card: ChatItem) -> Bool {
         let given = given(card), id = front(card)["id"]?.string ?? ""
         return !(given.chosen[id] ?? []).isEmpty || ChatAsk.words(given.own[id]) != nil || instead != nil
+            || !(given.files[id] ?? []).isEmpty || !filesForCard.isEmpty
     }
 
     /// A choice of the question in front, pressed. One alone is the answer in
-    /// place of words of one's own: those in the field stay there. Of several
+    /// place of words of one's own: those in the field stay there, or are a note to it where
+    /// the card takes one; pressed again there it is taken back. Of several
     /// questions the next comes once it was seen; on the last it waits for
     /// Answer, which sends them all.
     func choose(_ choice: String, of card: ChatItem) {
         Tick.light()
         goingOn?.cancel()
         if questions.ask != card.id { asking(card) }
-        let question = front(card), id = question["id"]?.string ?? ""
+        let question = front(card), id = question["id"]?.string ?? "", more = ChatAsk.takesMore(card)
         var chosen = questions.draft.chosen[id] ?? []
         if question["many"]?.bool != true {
-            chosen = [choice]
-            leaveOwn(id)
+            // Two taps in a row chose it once.
+            let again = more && chosen == [choice] && chose.map { .now - $0 > Self.turning } ?? true
+            chosen = again ? [] : [choice]
+            if !more { leaveOwn(id) }
         } else if let at = chosen.firstIndex(of: choice) {
             chosen.remove(at: at)
         } else {
             chosen.append(choice)
         }
         questions.draft.chosen[id] = chosen
+        questions.draft.skipped.remove(id)
+        chose = .now
         // Where one can see what they would look like, each is looked at first.
         let looks = (question["choices"]?.array ?? []).contains { $0["preview"]?.string?.isEmpty == false }
-        if question["many"]?.bool != true, !looks, !ChatAsk.last(card, index: given(card).index) { goOn(after: card) }
+        if question["many"]?.bool != true, !looks, !chosen.isEmpty, !isLast(card) { goOn(after: card) }
     }
 
     /// Another choice pressed in that time is for the same question, and is
@@ -110,22 +121,31 @@ extension ChatFeed {
         }
     }
 
-    /// To the question before, with its choice or its own words as they were left.
-    func back(_ card: ChatItem) {
-        let at = given(card).index
-        guard at > 0 else { return }
-        if reached?.ask != card.id || (reached?.index ?? 0) < at { reached = (card.id, at) }
-        turn(card, to: at - 1)
+    /// The next of its questions that nothing was given for and that was not passed over, after
+    /// the one in front and round again; nil where none is left.
+    func left(_ card: ChatItem) -> Int? {
+        let all = card["questions"]?.array ?? [], given = given(card)
+        return all.indices.map { (given.index + $0) % all.count }.dropFirst().first { at in
+            let id = all[at]["id"]?.string ?? ""
+            return !given.answers(id) && !given.skipped.contains(id)
+        }
     }
 
-    /// On again to one that was there before.
-    func forth(_ card: ChatItem) {
-        let next = given(card).index + 1
-        if let reached, reached.ask == card.id, next <= reached.index { turn(card, to: next) }
+    /// Whether the answer to the one in front sends all that was given: none of its questions is
+    /// left, nor of those that come one card at a time.
+    func isLast(_ card: ChatItem) -> Bool {
+        (card["questions"]?.array?.count ?? 0) > 1 ? left(card) == nil : ChatAsk.last(card)
     }
 
-    private func turn(_ card: ChatItem, to index: Int) {
-        guard questions.ask == card.id, taking?.id == card.id else { return }
+    /// To the question before, with its choice or its own words as they were left, or to the one after.
+    func back(_ card: ChatItem) { go(to: given(card).index - 1, of: card) }
+    func forth(_ card: ChatItem) { go(to: given(card).index + 1, of: card) }
+
+    /// To any of them, as it was left.
+    func go(to index: Int, of card: ChatItem) {
+        guard questions.ask == card.id, taking?.id == card.id, index != given(card).index,
+            (card["questions"]?.array ?? []).indices.contains(index)
+        else { return }
         goingOn?.cancel()
         keepWords(for: card)
         questions.draft.index = index
@@ -151,8 +171,11 @@ extension ChatFeed {
     /// The field's words that are the answer to the question in front are
     /// kept with it, and leave the field.
     private func keepWords(for card: ChatItem) {
-        let question = front(card), id = question["id"]?.string ?? ""
-        guard question["many"]?.bool == true || (questions.draft.chosen[id] ?? []).isEmpty, let words = instead else { return }
+        let question = front(card), id = question["id"]?.string ?? "", words = instead
+        keepFiles(for: id)
+        guard let words,
+            question["many"]?.bool == true || ChatAsk.takesMore(card) || (questions.draft.chosen[id] ?? []).isEmpty
+        else { return }
         keep(words, for: id)
     }
 
@@ -165,13 +188,17 @@ extension ChatFeed {
     /// Words of one's own that the question in front holds are a message
     /// again, in the field.
     func takeBack(_ card: ChatItem) {
-        if questions.ask == card.id { leaveOwn(front(card)["id"]?.string ?? "") }
+        guard questions.ask == card.id else { return }
+        let id = front(card)["id"]?.string ?? ""
+        leaveOwn(id)
+        questions.draft.files[id] = nil
+        leaveFiles()
     }
 
-    /// Written after a choice, words are the answer in its place.
+    /// Written after a choice, words are the answer in its place, or a note to it.
     func writtenOverChoice() {
         goingOn?.cancel()
-        guard instead != nil, let card = taking, questions.ask == card.id else { return }
+        guard instead != nil, let card = taking, questions.ask == card.id, !ChatAsk.takesMore(card) else { return }
         let question = front(card), id = question["id"]?.string ?? ""
         guard question["many"]?.bool != true, questions.draft.chosen[id]?.isEmpty == false else { return }
         questions.draft.chosen[id] = []
@@ -179,14 +206,14 @@ extension ChatFeed {
 
     /// Skip passes over the question in front; Answer keeps its choice, or
     /// what was written in the field for it. Sent from there (`words`), the
-    /// words are the answer whatever is chosen. The last sends them all, as
-    /// Android does; one in sight a moment after it went takes no answer.
+    /// words are the answer whatever is chosen. Then the next comes that has none; once
+    /// none is left they are all sent. One in sight a moment after it went takes no answer.
     func finish(_ card: ChatItem, skip: Bool = false, words sent: Bool = false) {
         goingOn?.cancel()
         if questions.ask != card.id { asking(card) }
-        let all = card["questions"]?.array ?? [], next = given(card).index + 1
-        let question = front(card), id = question["id"]?.string ?? "", many = question["many"]?.bool == true
-        guard next < all.count || lingering?.id != card.id else {
+        let next = left(card), question = front(card), id = question["id"]?.string ?? ""
+        let many = question["many"]?.bool == true
+        guard next != nil || lingering?.id != card.id else {
             refused[card.id] = String(
                 localized:
                     "The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays."
@@ -194,42 +221,48 @@ extension ChatFeed {
             return
         }
         if skip {
-            questions.draft.chosen[id] = nil
+            (questions.draft.chosen[id], questions.draft.files[id]) = (nil, nil)
+            questions.draft.skipped.insert(id)
             leaveOwn(id)
+            leaveFiles()
+        } else if ChatAsk.takesMore(card) {
+            keepWords(for: card)
         } else if sent || many || (questions.draft.chosen[id] ?? []).isEmpty, let words = instead {
             if !many { questions.draft.chosen[id] = [] }
             keep(words, for: id)
         }
-        if next < all.count {
+        if let next {
             questions.draft.index = next
             // As it was left, where it was there before.
             showOwn(card)
             return
         }
-        var answers = [String: [String]]()
-        for question in all {
-            guard let id = question["id"]?.string else { continue }
-            var given = questions.draft.chosen[id] ?? []
-            if let words = ChatAsk.words(questions.draft.own[id]) { given.append(words) }
-            answers[id] = given
-        }
         let given = questions.draft
+        let told = ChatAnswer(card, given, files: writing.answers)
         questions.sent(card.id)
+        goes = Set(told.files.values.joined().map(\.id))
         Task {
-            if await answer(card, answers) { return }
+            if await answer(card, told) { return }
+            goes = []
             put(questions.unsent(card.id, given, field: draft))
+            leaveFiles()
             showOwn(card)
         }
     }
 
     /// Whether the chat took what was given for all that a card asks.
-    private func answer(_ card: ChatItem, _ answers: [String: [String]]) async -> Bool {
+    private func answer(_ card: ChatItem, _ told: ChatAnswer) async -> Bool {
         guard answering.insert(card.id).inserted else { return true }
         defer { answering.remove(card.id) }
         refused[card.id] = nil
         hasRead()
         do {
-            try await session.request(session.seen(["do": "answer", "ask": card.id, "answers": answers]))
+            let writing = writing
+            var line = told.line(card.id)
+            if let files = try await files(of: told) { line["files"] = files }
+            try await session.request(session.seen(line))
+            writing.answers.removeAll { goes.contains($0.id) }
+            goes = []
             // Answered: nothing of it is carried nor kept. The next question
             // mostly comes before the chat says so.
             if questions.ask == card.id { questions.answered(print: QuestionBook.print(card)) }
@@ -247,9 +280,9 @@ extension ChatFeed {
     /// changed: in the field, unless something else is written there.
     func showOwn(_ card: ChatItem) {
         let id = front(card)["id"]?.string ?? ""
-        guard questions.ask == card.id, taking?.id == card.id, ChatAsk.words(draft) == nil,
-            let words = ChatAsk.words(questions.draft.own[id])
-        else { return }
+        guard questions.ask == card.id, taking?.id == card.id, ChatAsk.words(draft) == nil else { return }
+        guard showFiles(of: id, card) else { return }
+        guard let words = ChatAsk.words(questions.draft.own[id]) else { return }
         questions.draft.own[id] = nil
         write(words)
     }

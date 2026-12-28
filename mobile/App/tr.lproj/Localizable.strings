@@ -1836,6 +1836,8 @@
 "Open the question" = "Soruyu aç";
 "Recommended" = "Önerilen";
 "Or write your own" = "Ya da kendiniz yazın";
+"Add a note to your choice" = "Seçiminize bir not ekleyin";
+"An answer takes up to %lld files." = "Bir yanıtla en çok %lld dosya gider.";
 "It went to the agent before it could be edited." = "Düzenlenemeden ajana gitti.";
 
 /* A message whose conversation ended before it could go. */

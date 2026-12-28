@@ -776,14 +776,17 @@ import Testing
         #expect(ids(ChatFeed.rows(items(["by": "Terminal"]), state: nil, opened: [])) == ["turn-t", "words", "foot-t"])
     }
 
+    /// One of those that are asked one card at a time, as a Terminal asks them.
     @Test func aQuestionSaysWhichOfHowManyItIs() {
-        let two = ["questions": [["id": "a"], ["id": "b"]], "id": "q", "kind": "ask"] as [String: Any]
-        let one = ["questions": [["id": "q1"]], "id": "q", "kind": "ask"] as [String: Any]
-        #expect(ChatAsk.place(item(two), index: 1).map { "\($0.0) of \($0.1)" } == "2 of 2")
-        #expect(ChatAsk.place(item(one), index: 0) == nil)
-        // Asked one card at a time, as a Terminal asks them.
-        let third = one.merging(["number": 3, "count": 3]) { $1 }
-        #expect(ChatAsk.place(item(third), index: 0).map { "\($0.0) of \($0.1)" } == "3 of 3")
+        func one(_ about: String?, _ more: [String: Any] = [:]) -> ChatItem {
+            let question = ["id": "q1"].merging(about.map { ["header": $0] } ?? [:]) { $1 }
+            return item(["questions": [question], "id": "q", "kind": "ask"].merging(more) { $1 })
+        }
+        let third = String(localized: "\(3) of \(3)")
+        #expect(ChatAsk.aside(one("Layout", ["number": 3, "count": 3])) == "Layout · " + third)
+        #expect(ChatAsk.aside(one("Layout of the whole page", ["number": 3, "count": 3])) == third)
+        #expect(ChatAsk.aside(one(nil, ["number": 3, "count": 3])) == third)
+        #expect(ChatAsk.aside(one("Layout", ["number": 1, "count": 1])) == nil && ChatAsk.aside(one("Layout")) == nil)
     }
 
     @Test func timesReadAsADuration() {

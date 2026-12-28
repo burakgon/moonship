@@ -77,6 +77,9 @@ final class ChatWriting {
     var extras: ChatDraftExtras { didSet { if extras != oldValue { keep() } } }
     /// Files chosen here, to go with the words: kept as those are.
     var attached: [Attachment] { didSet { if attached.map(\.id) != oldValue.map(\.id) { keepFiles() } } }
+    /// Files chosen for a question of the agent's that is not in front, or whose answer is on
+    /// its way (`QuestionDraft.files`): while it is, they stand in the field as its words do.
+    var answers: [Attachment] { didSet { if answers.map(\.id) != oldValue.map(\.id) { keepFiles() } } }
     /// Those of them that are not on this device any more: the field says so
     /// until it is sent or emptied, or another is chosen.
     var missing: [KeptFile] { didSet { if missing != oldValue { keepFiles() } } }
@@ -143,8 +146,10 @@ final class ChatWriting {
         said = kept?.said
         let beside = chat.flatMap(Self.beside)
         let chosen = KeptFiles.read(beside?.files ?? [], for: Self.files + (chat ?? ""))
+        let given = KeptFiles.read(beside?.answers ?? [], for: Self.files + (chat ?? ""))
         attached = chosen.there
-        missing = chosen.missing
+        answers = given.there
+        missing = chosen.missing + given.missing
         home = beside?.home ?? noted?.home
         // One that was being written as the app closed is there to be seen.
         plans.resume()
@@ -177,6 +182,8 @@ final class ChatWriting {
     private struct Beside: Codable {
         let home: UUID?
         let files: [KeptFile]
+        /// Those chosen for questions (0.51).
+        var answers: [KeptFile]?
     }
 
     /// The notes on its plans, and the computer their chat is on.
@@ -220,9 +227,10 @@ final class ChatWriting {
     private func keepFiles() {
         guard let chat, !Self.pictured else { return }
         let names = missing + attached.map(KeptFile.init)
-        let kept = names.isEmpty ? nil : try? Self.json.encode(Beside(home: home, files: names))
+        let beside = Beside(home: home, files: names, answers: answers.isEmpty ? nil : answers.map(KeptFile.init))
+        let kept = names.isEmpty && answers.isEmpty ? nil : try? Self.json.encode(beside)
         UserDefaults.standard.set(kept, forKey: Self.files + chat)
-        KeptFiles.hold([attached], for: Self.files + chat)
+        KeptFiles.hold([attached, answers], for: Self.files + chat)
     }
 
     private static func noted(_ chat: String) -> Noted? {
@@ -238,6 +246,7 @@ final class ChatWriting {
     /// They stand elsewhere now, or their workspace was deleted.
     func dropFiles() {
         attached = []
+        answers = []
         missing = []
     }
 
@@ -328,7 +337,7 @@ extension ChatFeed {
         // was told: that is not told again, over what is written elsewhere.
         if changesThere { writing.agreed = before.agreed }
         takeUpQuestions(chat: chat)
-        attached += before.attached
+        attached += before.attached + before.answers
         writing.missing += before.missing
         extras = ChatShared("", extras).with(ChatShared("", before.extras)).extras
         before.dropFiles()

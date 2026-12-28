@@ -7,7 +7,8 @@ import Testing
 /// (0.31, as the window's 0.30.2): words of their own are data.
 @Suite struct QuestionsKeepTheirWords {
     static func card(
-        _ id: String, title: String = "Which renderer?", state: String = "open", answer: [String]? = nil
+        _ id: String, title: String = "Which renderer?", state: String = "open", answer: [String]? = nil,
+        note: String? = nil
     ) -> ChatItem {
         var json: [String: Any] = [
             "id": id, "kind": "ask", "of": "choose", "state": state, "title": title,
@@ -16,7 +17,9 @@ import Testing
                 "choices": [["id": "a", "name": "Metal"], ["id": "b", "name": "Vulkan"]],
             ]],
         ]
-        json["answer"] = answer.map { ["by": "MacBook", "answers": ["q1": $0]] }
+        json["answer"] = answer.map {
+            ["by": "MacBook", "answers": ["q1": $0]].merging(note.map { ["notes": ["q1": $0]] } ?? [:]) { $1 }
+        }
         return ChatItem(json: json)!
     }
 
@@ -96,6 +99,26 @@ import Testing
         #expect(try JSONDecoder().decode(QuestionBook.self, from: Data(before.utf8)).draft.own == ["q1": "mine"])
     }
 
+    @Test func filesAreGivenWithWordsOrWithoutAndAreInOnePlace() throws {
+        let file = UUID(), print = try #require(QuestionBook.print(Self.card("a1")))
+        var draft = QuestionDraft(chosen: ["q1": []], own: ["q1": " \n"])
+        #expect(draft.isEmpty && !draft.answers("q1"))
+        draft.files = ["q1": [file]]
+        #expect(!draft.isEmpty && draft.answers("q1") && !draft.answers("q2"))
+        draft.skipped = ["q2"]
+        var book = QuestionBook()
+        _ = book.asked(id: "a1", print: print, field: "")
+        book.draft = draft
+        #expect(try JSONDecoder().decode(QuestionBook.self, from: JSONEncoder().encode(book)) == book)
+        // It went, and is asked again: its files are its own again, but where the field was written on since.
+        for (since, files) in [("", ["q1": [file]]), ("As here", [:])] as [(String, [String: [UUID]])] {
+            var book = book
+            #expect(book.leave(field: "").field == "")
+            _ = book.asked(id: "a2", print: print, field: since)
+            #expect(book.draft.files == files && book.draft.skipped == ["q2"])
+        }
+    }
+
     @Test func wordsForAQuestionSomebodyElseAnsweredAreInTheField() throws {
         for (answer, field) in [
             (["a"], "Fix the list\n\nMetal, but only on the cover"), (["Metal, but only on the cover"], "Fix the list"),
@@ -107,6 +130,12 @@ import Testing
             #expect(after.field == field && after.moved == (answer == ["a"]))
             #expect(book.ask == nil && book.draft.isEmpty && book.left.isEmpty)
         }
+        // Given beside a choice, they were its note.
+        var book = QuestionBook()
+        _ = book.asked(id: "a1", print: try #require(QuestionBook.print(Self.card("a1"))), field: "")
+        book.draft = QuestionDraft(chosen: ["q1": ["a"]], own: ["q1": "On the cover "])
+        let item = Self.card("a1", state: "answered", answer: ["a"], note: "On the cover")
+        #expect(book.answered(item, field: "").field == "")
     }
 
     @Test func anotherQuestionIsNotTheSameAndWhatWasKeptSurvivesARestart() throws {

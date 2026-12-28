@@ -45,15 +45,17 @@ import Testing
     var working = false
     /// Why what waits does not go by itself.
     private(set) var held: String?
-    /// What it took of files, by their ids: how many bytes of each.
-    private(set) var files = [String: Int]()
+    /// What it took of files, by their ids: how many bytes of each, and its name.
+    private(set) var files = [String: Int](), named = [String: String]()
     private var taken = [String: String]()
     private var reached = true
     var can = ["queue", "steer", "draft", "move", "rewind", "stop"]
     /// What can be chosen in it: its modes.
     var options = [[String: Any]]()
     private var clock = 1
-    private var window: UIWindow?
+    /// How the chat looks: set before it comes into sight.
+    var theme = Theme.dark
+    private(set) var window: UIWindow?
     private var before: UIWindow?
     /// The page shown over the chat, where a test shows one: what is looked
     /// for is on it, not under it.
@@ -161,12 +163,13 @@ import Testing
             told = [self.line(["n": 0, "state": state])]
         case "answer":
             guard let id = line["ask"] as? String, asks.contains(id) else { return [refusal(key, "It was withdrawn.")] }
-            var given = line.filter { ["choice", "answers", "words"].contains($0.key) }
+            var given = line.filter { ["choice", "answers", "words", "notes"].contains($0.key) }
             given["by"] = UIDevice.current.name
+            given["files"] = (line["files"] as? [String: [String]])?.mapValues { $0.map { ["name": named[$0] ?? $0] } }
             told = [unask(id, as: "answered", given)]
         case "file":
             clock += 1
-            files["f\(clock)"] = 0
+            (files["f\(clock)"], named["f\(clock)"]) = (0, line["name"] as? String)
             more += #","file":"f\#(clock)""#
         case "part":
             guard let id = line["file"] as? String,
@@ -432,7 +435,7 @@ import Testing
         if window?.rootViewController == nil {
             window?.rootViewController = UIHostingController(
                 rootView: Pane(host: host, shown: shown)
-                    .environment(fleet).environment(Preferences.shared).environment(\.theme, .dark))
+                    .environment(fleet).environment(Preferences.shared).environment(\.theme, theme))
         }
         window?.makeKeyAndVisible()
         try await until { (self.field != nil || !field) && self.feed.ready }
@@ -605,7 +608,7 @@ import Testing
         window?.rootViewController?.dismiss(animated: false)
         try await until { self.window?.rootViewController?.presentedViewController == nil }
         let page = NavigationStack { page.opensWorkPages() }
-            .environment(fleet).environment(Preferences.shared).environment(\.theme, .dark)
+            .environment(fleet).environment(Preferences.shared).environment(\.theme, theme)
         let shown = UIHostingController(rootView: page)
         window?.rootViewController?.present(shown, animated: false)
         self.page = shown
