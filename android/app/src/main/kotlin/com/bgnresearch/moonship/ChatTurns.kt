@@ -41,6 +41,26 @@ internal class ChatTurns(private val line: ChatLine, private val scope: Coroutin
         complete()
     }
 
+    /** The same of those that are one: all of them open, or fold. What followed a message in them goes with that. */
+    fun press(turns: List<String>, open: Boolean) {
+        for (turn in turns) {
+            if (open && turn !in line.left && lacks(turn)) cut += turn
+            opened[turn] = open
+            for (part in line.item(turn)?.json?.optJSONArray("parts").objects() + line.item(turn)?.json?.optJSONObject("whole")?.optJSONArray("parts").objects()) opened.remove(wentKey(part.optString("from")))
+        }
+        complete()
+    }
+
+    /** What followed a [message] in them opens, once all of it is here, or folds. */
+    fun part(message: String, turns: List<String>, open: Boolean) {
+        val away = turns.filter { it in line.left || lacks(it) }
+        if (away.isEmpty() || !open) { opened[wentKey(message)] = open; return }
+        scope.launch {
+            for (turn in away) bring(turn)
+            opened[wentKey(message)] = true
+        }
+    }
+
     /** All of one, though nobody opened it. */
     suspend fun bring(turn: String) = try {
         line.wholeTurn(turn)

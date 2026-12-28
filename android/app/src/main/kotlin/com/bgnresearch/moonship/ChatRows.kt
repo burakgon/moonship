@@ -76,6 +76,14 @@ internal class ChatRows {
     private inline fun names(item: ChatItem, each: (String) -> Unit) {
         if (item.kind != "user") item.turn?.let(each)
         item.within?.let(each)
+        // Turns that are one, and edits that have one row, are laid out together.
+        if (item.kind == "turn") {
+            item.json.optString("joins").ifEmpty { null }?.let(each)
+            // What stays of one in sight, and the messages that were sent into it.
+            for (kept in item.json.optJSONArray("keeps").strings()) each(kept)
+            for (part in (item.json.optJSONObject("whole") ?: item.json).optJSONArray("parts").objects()) part.optString("from").ifEmpty { null }?.let(each)
+        }
+        if (item.kind == "step") item.json.optJSONObject("again")?.optString("of")?.ifEmpty { null }?.let(each)
         if (item.kind == "ask" && item.state == "open") item.json.optString("step").ifEmpty { null }?.let(each)
     }
 

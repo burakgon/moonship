@@ -252,19 +252,29 @@ internal fun FoldLine(words: String, open: Boolean, modifier: Modifier, among: B
 /** "Worked for 1 m 12 s · 5 steps ›": how a finished turn ended and how much of it is folded there, or stands open under it. */
 @Composable
 internal fun TurnRow(room: ChatRoom, row: ChatRow.Fold) {
-    val ended = Ended.of(row.turn)
-    val ms = row.turn.json.optLong("ms", -1)
-    val how = if (ms < 1_000) t(ended.plainly) else t(ended.after, duration(ms))
+    val ended = Ended.of(row.last)
+    val ms = row.ms
+    val how = if (row.goes) t(R.string.chat_working_for, duration((clockOf(room) - row.turn.json.optLong("began")).coerceAtLeast(1_000))) else if (ms < 1_000) t(ended.plainly) else t(ended.after, duration(ms))
     Column {
         FoldLine(if (row.steps > 0) how + " · " + pluralStringResource(R.plurals.chat_steps, row.steps, row.steps) else how, row.open,
-            Modifier.testTag("fold-${row.turn.id}"), waits = ended == Ended.Plan, failed = row.failed, press = {
+            Modifier.testTag("fold-${row.turn.id}"), waits = !row.goes && ended == Ended.Plan, failed = row.failed, press = {
                 room.stand.presses(row.key, !row.open)
-                room.turns.press(row.turn.id)
+                room.turns.press(row.all, !row.open)
             }.takeIf { row.opens })
         if (row.pictures.isNotEmpty()) ChatStrip(room, row.pictures, Modifier.padding(top = 4.dp, bottom = 6.dp)) {
             room.stand.presses(row.key, true)
             room.turns.open(row.turn.id) { room.opened[row.turn.id] = true }
         }
+    }
+}
+
+/** "Continued for 2 m · 14 steps": what the agent did after a message that was sent into its work, folded there by itself. */
+@Composable
+internal fun FollowedRow(room: ChatRoom, row: ChatRow.Followed) {
+    val how = if (row.went.ms < 1_000) t(R.string.chat_continued_plain) else t(R.string.chat_continued, duration(row.went.ms))
+    FoldLine(if (row.went.steps > 0) how + " · " + pluralStringResource(R.plurals.chat_steps, row.went.steps, row.went.steps) else how, row.open, Modifier.testTag("went-${row.message.id}"), failed = row.went.failed) {
+        room.stand.presses(row.key, !row.open)
+        room.turns.part(row.message.id, row.turns, !row.open)
     }
 }
 
@@ -351,7 +361,7 @@ private fun stepIcon(verb: String) = when (verb) {
 
 @Composable
 private fun StepSign(room: ChatRoom, item: ChatItem) {
-    val tint = if (item.state == "failed") ink.danger else ink.muted
+    val tint = if (item.state == "failed" && !item.json.has("mended")) ink.danger else ink.muted
     val icon = stepIcon(item.json.optString("verb"))
     val size = Work.mark.grown()
     when {
@@ -364,9 +374,12 @@ private fun StepSign(room: ChatRoom, item: ChatItem) {
 /** What came of a step: the lines it changed, how much it found, its time, or how it failed. While it runs, for how long. */
 @Composable
 private fun StepEnd(room: ChatRoom, item: ChatItem) {
-    val add = item.json.optInt("add", 0)
-    val del = item.json.optInt("del", 0)
+    // Several edits of one file stand as one: what all of them come to.
+    val again = item.json.optJSONObject("again")?.takeIf { room.opened[item.id] != true && it.optInt("times") > 1 }
+    val add = (again ?: item.json).optInt("add", 0)
+    val del = (again ?: item.json).optInt("del", 0)
     if (add > 0 || del > 0) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (again != null) Count(t(R.string.step_times, again.optInt("times")), ink.muted)
         if (add > 0) Count("+$add", ink.good)
         if (del > 0) Count("−$del", ink.danger)
     } else stepEnd(room, item)?.let { (words, tint) -> Count(words, tint) }
@@ -380,10 +393,10 @@ internal fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
     val json = item.json
     if (item.state == "doing") return since(room, item)?.takeIf { it >= 1_000 }?.let { duration(it) to ink.muted }
     val exit = json.optInt("exit", 0)
-    if (json.has("exit") && exit != 0) return t(R.string.chat_exit, exit) to ink.danger
-    if (item.state == "failed") return t(R.string.chat_failed) to ink.danger
+    if (json.has("exit") && exit != 0 && !json.has("mended")) return t(R.string.chat_exit, exit) to ink.danger
+    if (item.state == "failed" && !json.has("mended")) return t(R.string.chat_failed) to ink.danger
     if (item.state == "stopped") return t(R.string.chat_stopped) to ink.muted
-    if (item.state == "refused") return t(R.string.chat_refused) to ink.muted
+    if (item.state == "refused") return t(when (json.optString("by")) { "auto" -> R.string.refused_auto; "settings" -> R.string.refused_unchecked; else -> R.string.chat_refused }) to ink.muted
     val told = remember(item) { SearchFound.of(json) }
     if (told != null) return told.said() to ink.muted
     val list = remember(item) { ListStep.of(json) }

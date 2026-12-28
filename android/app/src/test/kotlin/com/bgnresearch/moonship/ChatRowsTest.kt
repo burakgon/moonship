@@ -53,16 +53,27 @@ class ChatRowsTest {
             val late = told[turn]?.takeIf { chance.nextInt(8) == 0 }?.let { it.getDouble("at") + .5 }
             when (chance.nextInt(16)) {
                 0 -> tell(new("user", null).put("text", "Go on").put("state", listOf("sent", "waiting").random(chance)))
-                1 -> if (chance.nextInt(4) == 0) tell(new("turn", null).put("began", 1_000).also { turns += it.getString("id") })
-                2 -> turn?.let { tell(JSONObject(told.getValue(it).toString()).put("ms", 5_000).put("end", listOf("done", "failed", "stopped", "unknown").random(chance))) }
+                1 -> if (chance.nextInt(4) == 0) tell(new("turn", null).put("began", 1_000).also { turn ->
+                    // Work that goes on after a message, or by itself, is one with what it goes on with.
+                    if (chance.nextInt(3) == 0) turns.randomOrNull(chance)?.let { of -> turn.put("joins", told.getValue(of).optString("joins").ifEmpty { of }) }
+                    turns += turn.getString("id")
+                })
+                2 -> turn?.let { tell(JSONObject(told.getValue(it).toString()).put("ms", 5_000).put("end", listOf("done", "failed", "stopped", "unknown").random(chance)).apply {
+                    if (chance.nextBoolean()) put("keeps", JSONArray(listOfNotNull(any("text")?.getString("id"))))
+                    any("user")?.takeIf { chance.nextBoolean() }?.let { put("parts", JSONArray(listOf(JSONObject().put("ms", 100), JSONObject().put("from", it.getString("id")).put("ms", 900).put("steps", 2)))) }
+                    if (chance.nextInt(4) == 0) put("waits", 1)
+                }) }
                 3, 4, 5 -> tell(new("step", turn, late ?: (++at).toDouble()).put("verb", listOf("run", "agent").random(chance)).put("title", "Ran").put("state", listOf("doing", "done", "failed").random(chance)))
                 6 -> any("step")?.let { of -> tell(new("step", of.optString("turn").ifEmpty { null }).put("verb", "read").put("title", "Read").put("state", "done").put("in", of.getString("id"))) }
-                7 -> any("step")?.let { tell(JSONObject(it.toString()).put("state", listOf("done", "failed").random(chance))) }
+                7 -> any("step")?.let { tell(JSONObject(it.toString()).put("state", listOf("done", "failed").random(chance)).apply {
+                    any("step")?.takeIf { of -> of !== it && chance.nextInt(6) == 0 && !it.has("in") && of.getDouble("at") < it.getDouble("at") }?.let { of -> put("again", JSONObject().put("of", of.getString("id")).put("times", 2)) }
+                    if (chance.nextInt(6) == 0) put("mended", "g")
+                }) }
                 8, 9 -> tell(new("text", turn).put("text", "Words $line").put("open", chance.nextBoolean()))
                 10 -> tell(new("thought", turn).put("text", "Thought").put("open", chance.nextBoolean()).put("ms", chance.nextInt(9_000)))
                 11 -> tell(new("note", turn).put("text", "Note").put("tone", "warn"))
                 12 -> tell(new("ask", turn).put("title", "Ask").put("state", listOf("open", "answered").random(chance)).putOpt("step", any("step")?.getString("id")))
-                13 -> told.keys.randomOrNull(chance)?.let { opened[listOf(it, "run$it", crewKey(it)).random(chance)] = chance.nextBoolean() }
+                13 -> told.keys.randomOrNull(chance)?.let { opened[listOf(it, "run$it", crewKey(it), wentKey(it)).random(chance)] = chance.nextBoolean() }
                 14 -> told.keys.randomOrNull(chance)?.takeIf { it !in turns }?.let { gone -> told.remove(gone); said("""{"n":${++line},"gone":["$gone"]}""".plus("\n").toByteArray()) }
                 else -> tell(new("plan", turn).put("steps", JSONArray(listOf(JSONObject().put("text", "One")))))
             }
@@ -83,6 +94,47 @@ class ChatRowsTest {
         val more = laid.of(this.line.items.toList(), opened.toMap(), true)
         assertTrue(before.size > 100 && more.size > after.size)
         after.forEachIndexed { row, was -> assertSame(was, more[row]) }
+    }
+
+    /** A turn that goes on after a message is one with that: one line, one foot, and how long from where the first began to where the last ended. */
+    @Test fun turnsThatGoOnAreOne() {
+        val set = arrayOf(
+            """{"id":"t","kind":"turn","at":1,"began":1000,"ms":4000,"end":"done","steps":1}""", step("a", 2, """"state":"done","turn":"t""""),
+            """{"id":"x","kind":"text","at":3,"turn":"t","text":"It runs."}""",
+            """{"id":"u","kind":"turn","at":5,"began":21000,"ms":9000,"end":"done","steps":1,"joins":"t"}""", step("b", 6, """"state":"done","turn":"u""""),
+            """{"id":"y","kind":"text","at":7,"turn":"u","text":"Done."}""",
+        )
+        val folded = chatRows(items(set.joinToString(",")), emptyMap(), false)
+        assertEquals(1, folded.count { it is ChatRow.Fold })
+        assertEquals(1, folded.count { it is ChatRow.Foot })
+        val fold = folded.filterIsInstance<ChatRow.Fold>().single()
+        assertEquals(29_000L, fold.ms)
+        assertEquals(listOf("t", "u"), fold.all)
+        assertEquals(listOf("line of t", "words y", "foot of u"), told(*set).filterNot { it.startsWith("words x") })
+        // Open, the steps of both lie under that line.
+        assertEquals(listOf("line of t", "step a", "words x", "step b", "words y", "foot of u"), told(*set, opened = mapOf("t" to true)))
+    }
+
+    /** The last turn that was stopped stands open until somebody folds it. */
+    @Test fun theLastTurnThatWasStoppedStandsOpen() {
+        val set = arrayOf("""{"id":"t","kind":"turn","at":1,"began":1000,"ms":4000,"end":"stopped","steps":1}""", step("a", 2, """"state":"done","turn":"t""""))
+        assertTrue("step a" in told(*set))
+        assertFalse("step a" in told(*set, opened = mapOf("t" to false)))
+        val next = """{"id":"m","kind":"user","at":3,"text":"Go on"}"""
+        val after = """{"id":"v","kind":"turn","at":4,"began":9000,"ms":10,"end":"done"}"""
+        assertFalse("step a" in told(*set, next, after))
+    }
+
+    /** Edits of one file one after the other have one row, that of the last; what went well later leaves no mark of a failure. */
+    @Test fun editsOfOneFileAreOneRowAndWhatWasMendedIsQuiet() {
+        fun edit(id: String, at: Int, more: String = "") = """{"id":"$id","kind":"step","at":$at,"turn":"t","verb":"edit","title":"Edited","what":"a.kt","state":"done"$more}"""
+        val turn = """{"id":"t","kind":"turn","at":1,"began":1000,"ms":4000,"end":"done","steps":4}"""
+        val set = arrayOf(turn, edit("a", 2), edit("b", 3, ""","again":{"of":"a","times":2,"add":3,"del":1}"""), edit("c", 4, ""","again":{"of":"a","times":3,"add":9,"del":5}"""))
+        assertEquals(listOf("step c"), told(*set, opened = mapOf("t" to true, "runa" to true, "runc" to true)).filter { it.startsWith("step") })
+        val bad = step("f", 5, """"state":"failed","turn":"t","exit":1""")
+        val mended = step("f", 5, """"state":"failed","turn":"t","exit":1,"mended":"g"""")
+        assertEquals(1, items(bad).count(::failed))
+        assertEquals(0, items(mended).count(::failed))
     }
 
     private fun rows(set: String, opened: Map<String, Boolean> = emptyMap(), working: Boolean = false): List<String> =
@@ -571,7 +623,8 @@ class ChatRowsTest {
         ).joinToString(","))
         assertEquals(listOf("words Both are back.", "foot Both are back."), turn(1200, "done"))
         assertEquals(listOf("fold", "words Both are back.", "foot Both are back."), turn(9000, "done"))
-        assertEquals(listOf("fold", "words Both are back.", "foot Both are back."), turn(1200, "stopped"))
+        // The last that was stopped stands open.
+        assertEquals(listOf("fold", "Thought", "words Both are back.", "foot Both are back."), turn(1200, "stopped"))
     }
 
     /** What a Codex chat tells with no turn (0.29): a plain note of a plan used up stands in sight after its turn, and a line

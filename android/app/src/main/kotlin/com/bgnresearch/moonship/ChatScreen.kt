@@ -607,6 +607,7 @@ internal fun ChatRowView(
             ?: Said(room, row.item, spot?.plus(0), link) { state.fleet.repeatAsTask(room, row.item.text) }
         is ChatRow.Words -> Words(room, state.fleet, row, spot, link)
         is ChatRow.Fold -> TurnRow(room, row)
+        is ChatRow.Followed -> FollowedRow(room, row)
         is ChatRow.Working -> WorkingRow(room, row)
         is ChatRow.Listed -> TodosRow(room, row.item)
         is ChatRow.Rest -> RestRow(room, row)
@@ -744,7 +745,7 @@ internal fun readCached(text: String, open: Boolean): List<MdBlock> =
 private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow.Foot) = OneRow {
     val change = row.turn.changed
     val made = room.made(row.turn, row.newest)
-    val ran = ranOf(row.turn)
+    val ran = row.ran?.let { ranOf(it) }
     val alone = ran?.line?.alone == true
     val tint = if (row.newest) ink.muted else ink.quiet
     val sign = ANSWER_SIGN.grown()
@@ -759,7 +760,7 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
             }
         } else if (made != null) MadeButton(state.fleet, room, made)
     }, {
-        if (ran != null) RanButton(room, row.turn, ran)
+        if (ran != null) RanButton(room, row.ran ?: row.turn, ran)
     }, {
         row.words?.let {
             // One that shows a page and says nothing has nothing to copy.

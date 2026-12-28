@@ -28,7 +28,7 @@ internal fun sums(steps: List<ChatItem>): List<Tally> {
 }
 
 /** Whether a step failed, or its command ended with another code than 0. */
-internal fun failed(step: ChatItem): Boolean = step.kind == "step" && (step.state == "failed" || (step.json.opt("exit") as? Number)?.toDouble()?.let { it != 0.0 } == true)
+internal fun failed(step: ChatItem): Boolean = step.kind == "step" && !step.json.has("mended") && (step.state == "failed" || (step.json.opt("exit") as? Number)?.toDouble()?.let { it != 0.0 } == true)
 
 /** How many of [steps] failed at last: of each kind those after the last that went well. What was mended since is no failure any more. */
 internal fun failedAtLast(steps: List<ChatItem>): Int {

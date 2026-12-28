@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_continued">%1$s daha çalıştı</string>
+    <string name="chat_continued_plain">Çalışmayı sürdürdü</string>
+    <string name="step_times">%1$d kez</string>
+    <string name="refused_auto">otomatik kip reddetti</string>
+    <string name="refused_unchecked">reddedildi · denetlenemedi</string>
+</resources>

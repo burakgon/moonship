@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What followed a message that was sent into a turn, several edits of one file as one line, and who refused a step. -->
+    <string name="chat_continued">Continued for %1$s</string>
+    <string name="chat_continued_plain">Continued</string>
+    <string name="step_times">%1$d times</string>
+    <string name="refused_auto">refused by auto mode</string>
+    <string name="refused_unchecked">refused · could not be checked</string>
+</resources>
