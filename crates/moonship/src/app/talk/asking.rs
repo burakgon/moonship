@@ -8,7 +8,7 @@ use super::answers::{AGAIN, LINGERS};
 use super::in_turn::InTurn;
 use super::question::{FOLDED, Laid, Own, aside_of, said_lines};
 use super::text::Ink;
-use super::{in_front, sending, standing, text};
+use super::{in_front, sending, server_asks, standing, text};
 use super::model::{Conversation, Host, Item};
 use super::view::{COPY_AGAIN, TERMINAL, Talk, Want};
 use crate::app::{
@@ -161,6 +161,8 @@ pub struct Asking {
     /// first; and whether several of them stand in a list.
     pub ticked: Behind,
     pub listed: bool,
+    /// The page an MCP server asked for was opened from here.
+    pub opened: bool,
 }
 
 /// Files of a project on another computer, each as a person read it before
@@ -245,7 +247,7 @@ pub struct Approval {
     others: f64,
     /// Whose it is, where a sub-agent asks, and whether that leads to its
     /// step; and its reason, where that is short.
-    whose: Option<(String, bool)>,
+    whose: Option<super::whose::Whose>,
     says: Vec<String>,
     /// How many notes on its plan go with any answer, in words.
     goes: Vec<String>,
@@ -632,6 +634,9 @@ impl Talk {
             self.told_of_trust(&mut shown.to_mut().j);
         }
         self.tell_whose(&mut shown);
+        if server_asks::is(&ask.j) {
+            server_asks::stands(&mut shown.to_mut().j, self.asking.as_ref());
+        }
         // Where a command runs, as its program tells it.
         if let Some(folder) = ask.j.str("where").filter(|folder| !folder.is_empty() && ask.str("what").is_empty()) {
             shown.to_mut().j.set("stands", self.conv.host.short(folder));
@@ -784,6 +789,9 @@ impl Talk {
         }
         if !self.is_live(&ask) {
             return;
+        }
+        if choice == server_asks::OPEN {
+            return self.open_page();
         }
         // What is written for the agent itself is no part of such an answer.
         let no = !trust && !self.a_message() && self.choices().iter().any(|c| c.0 == choice && c.3);
@@ -1314,7 +1322,7 @@ impl Talk {
             if let Some((card, cards)) = self.nth(&ask.id) {
                 let _ = writeln!(out, "talk-waiting {} 0 0 0 0 {card} of {cards}", ask.id);
             }
-            if let Some((whose, leads)) = self.ask_shown().as_deref().and_then(super::whose::of) {
+            if let Some((whose, leads, _)) = self.ask_shown().as_deref().and_then(super::whose::of) {
                 let _ = writeln!(out, "talk-whose {} 0 0 0 0 {whose}{}", ask.id, if leads { " (leads there)" } else { "" });
             }
             if ask.str("of") == "choose" {
@@ -1634,7 +1642,7 @@ pub(super) mod tests {
         let bare = card(r#","why":"It may then write in /srv.\nIt may then read /etc.""#, 700.);
         assert_eq!((bare.says.len(), bare.why.len()), (2, 0));
         let whose = card(r#","code":"ls","whose":"For a sub-agent: Survey","leads":true,"stands":"~/Developer/orbit""#, 700.);
-        assert_eq!((whose.whose, whose.beside.as_str(), whose.says.len()), (Some(("For a sub-agent: Survey".to_owned(), true)), "~/Developer/orbit", 0));
+        assert_eq!((whose.whose, whose.beside.as_str(), whose.says.len()), (Some(("For a sub-agent: Survey".to_owned(), true, Icon::Agent)), "~/Developer/orbit", 0));
         // Each line of it has its height.
         let (none, some) = (card(r#","code":"ls""#, 700.), card(r#","code":"ls","whose":"For a sub-agent","why":"To see\nMore""#, 700.));
         assert_eq!(some.height(1) - none.height(1), super::super::whose::HIGH + SAYS.0 + 8. + 18.);

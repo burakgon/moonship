@@ -17,8 +17,13 @@ const IN: f64 = 19.;
 /// The arrow after them, where there is a step to go to.
 const ARROW: f64 = 14.;
 
-/// How a program says it, and what stands on the card.
+/// How a program says it, and what stands on the card; and before the name of
+/// an MCP server that asks something itself.
 const WORDS: &str = "For a sub-agent";
+const SERVER: &str = "MCP server";
+
+/// What the line says, whether it leads to a step, and its sign.
+pub(super) type Whose = (String, bool, Icon);
 
 /// Whose it is by the first line of a reason, and the reason without that.
 fn split(why: &str) -> Option<(String, &str)> {
@@ -35,7 +40,13 @@ impl Talk {
         let step = ask.j.str("in").and_then(|id| self.conv.get(id));
         let said = split(ask.str("why")).map(|(whose, rest)| (whose, Some(rest.to_owned())));
         let named = || step.filter(|step| step.str("verb") == "agent").map(|step| (if step.str("what").is_empty() { WORDS.to_owned() } else { format!("{WORDS}: {}", step.str("what")) }, None));
-        let Some((whose, why)) = said.or_else(named) else { return };
+        let server = ask.j.str("server").filter(|_| super::server_asks::is(&ask.j)).map(|server| format!("{SERVER} {server}"));
+        let (whose, why) = match (said.or_else(named), server) {
+            (Some((whose, why)), None) => (whose, why),
+            (Some((whose, why)), Some(server)) => (format!("{whose} · {server}"), why),
+            (None, Some(server)) => (server, None),
+            (None, None) => return,
+        };
         let leads = step.is_some();
         let ask = &mut ask.to_mut().j;
         if let Some(why) = why {
@@ -54,18 +65,19 @@ impl Talk {
     }
 }
 
-/// What the line says on the card `ask`, and whether it leads to a step.
-pub(super) fn of(ask: &Item) -> Option<(String, bool)> {
+/// The line on the card `ask`.
+pub(super) fn of(ask: &Item) -> Option<Whose> {
     let words = text::as_is(ask.j.str("whose")?).replace("␊\n", " ");
-    Some((words, ask.j.flag("leads")))
+    let sign = if words.starts_with(SERVER) { Icon::Server } else { Icon::Agent };
+    Some((words, ask.j.flag("leads"), sign))
 }
 
 /// Draws the line in `row`, its room over it, and says what of it can be
 /// pressed.
-pub(super) fn paint(p: &mut Paint<'_, '_>, t: &Theme, row: Rect, (words, leads): &(String, bool), lit: bool) -> Rect {
+pub(super) fn paint(p: &mut Paint<'_, '_>, t: &Theme, row: Rect, (words, leads, sign): &Whose, lit: bool) -> Rect {
     let c = &t.chrome;
     let line = Rect { y: row.y + p.px(HIGH - LINE), height: p.px(LINE), ..row };
-    p.sized(Rect { width: p.px(13.), ..line }, Icon::Agent, 13., c.secondary);
+    p.sized(Rect { width: p.px(13.), ..line }, *sign, 13., c.secondary);
     let room = line.width - p.px(IN) - if *leads { p.px(ARROW) } else { 0 };
     let wide = p.px(text::wide(Style::Message, words) + 1.).min(room.max(0));
     p.text(Rect { x: line.x + p.px(IN), width: wide, ..line }, words, Style::Message, Align::Start, if lit && *leads { c.label } else { c.secondary });

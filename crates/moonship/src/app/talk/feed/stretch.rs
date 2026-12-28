@@ -217,7 +217,7 @@ impl<'a> Builder<'a> {
         match item.kind.as_str() {
             "thought" => true,
             "step" => !is_agent(item) && (self.opened.shows != Steps::HideWorked || !went_wrong(item) || self.put_right(item)),
-            "ask" => item.str("of") == "allow" && item.str("state") == "answered" && !said_no(item),
+            "ask" => item.str("of") == "allow" && item.str("state") == "answered" && !said_no(item) && !decided(item),
             _ => false,
         }
     }

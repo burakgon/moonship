@@ -538,6 +538,9 @@ const START_AGAIN: &str = "start-again";
 pub enum Want {
     /// A link pressed in the chat of a Terminal.
     Open(u32, String),
+    /// A page an MCP server asked for: it opens in the person's own browser,
+    /// where they are signed in, wherever it is.
+    OpenOutside(u32, String),
     /// The page where a person signs its agent in to an MCP server.
     SignIn(u32, String),
     /// The list of MCP servers of the chat's computer: at a server of it, or

@@ -33,9 +33,12 @@ pub struct Item {
 }
 
 impl Item {
-    pub(super) fn of(j: J, rev: u64) -> Option<Item> {
+    pub(super) fn of(mut j: J, rev: u64) -> Option<Item> {
         let id = j.str("id")?.to_owned();
         let kind = j.str("kind")?.to_owned();
+        if kind == "ask" {
+            super::server_asks::heard(&mut j);
+        }
         let at = j.num("at").unwrap_or(0.0);
         let turn = j.str("turn").map(str::to_owned);
         let inside = j.str("in").map(str::to_owned);

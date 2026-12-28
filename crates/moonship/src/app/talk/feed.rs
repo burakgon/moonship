@@ -1175,6 +1175,8 @@ impl<'a> Builder<'a> {
             format!("{} (withdrawn)", item.str("title"))
         } else if item.str("of") == "allow" && of_trust(item) {
             if yes { "Trusted" } else { "Not trusted:" }.into()
+        } else if let Some(said) = super::server_asks::said(item, yes) {
+            said
         } else {
             match named.as_ref().and_then(|c| c.str("name")) {
                 Some(name) if yes && name.starts_with("Allow") && !name.contains(' ') => "Allowed".into(),
@@ -1787,7 +1789,9 @@ fn asked_steps<'a>(c: &'a Conversation, front: Option<&str>) -> (Option<String>,
     let step = |ask: &&'a Item| ask.j.str("step").filter(|s| !s.is_empty());
     let shown = open[at];
     let asked = || {
-        if shown.str("of") != "allow" {
+        // The step of a server that asks stays in sight: what it asks is not
+        // whether it may.
+        if shown.str("of") != "allow" || super::server_asks::is(&shown.j) {
             return None;
         }
         if let Some(step) = step(&shown) {
@@ -1909,9 +1913,11 @@ fn answers(inside: &[&Item]) -> Vec<usize> {
     found
 }
 
-/// Questions the person answered: what they decided stays in sight.
+/// Questions the person answered, the agent's or an MCP server's: what they
+/// decided stays in sight.
 fn decided(item: &Item) -> bool {
-    item.kind == "ask" && item.str("of") == "choose" && item.str("state") == "answered" && item.j.get("answer").is_some_and(|a| a.get("answers").is_some())
+    let answered = item.kind == "ask" && item.str("state") == "answered";
+    answered && (super::server_asks::is(&item.j) || item.str("of") == "choose" && item.j.get("answer").is_some_and(|a| a.get("answers").is_some()))
 }
 
 /// What the person did not allow: it stays in sight as well, also what a
@@ -2451,6 +2457,24 @@ mod tests {
         // a part of it: steps between them are out of sight.
         let row = |id: &str| built.rows.iter().find(|row| row.id == id && row.part == 0).unwrap();
         assert_eq!(row("e").y - row("d").y - row("d").height, 10. + APART);
+    }
+
+    /// What the person answered to an MCP server is no yes to a step: it stays
+    /// in sight once the turn is over, as what they chose of a question does.
+    #[test]
+    fn what_was_answered_to_a_server_stays_in_sight() {
+        let rows = |ask: &str| {
+            let asks = format!(r#"{{"id":"q","kind":"ask","turn":"t","at":3,"server":"notes",{ask},"state":"answered"}}"#);
+            let turn = format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":1000,"ms":72000,"end":"done","steps":1}},{{"id":"s","kind":"step","turn":"t","at":2,"verb":"mcp","title":"Used notes","what":"publish","state":"done"}},{asks},{{"id":"x","kind":"text","turn":"t","at":4,"text":"So it is."}}]}}"#);
+            build(&conversation(&[&turn]), &mut Cache::default(), &Opened::default(), 600., 0.).rows.iter().map(words).collect::<Vec<_>>()[..3].to_vec()
+        };
+        let form = |choice: &str| format!(r#""of":"form","title":"Publish it now?","fields":[],"choices":[{{"id":"accept","name":"Accept","main":true}},{{"id":"decline","name":"Decline","no":true}}],"answer":{{"by":"Ada","choice":"{choice}"}}"#);
+        let page = r#""of":"link","title":"Sign in to go on.","url":"https://notes.example/in","choices":[{"id":"done","name":"Done","main":true},{"id":"decline","name":"Decline","no":true}],"answer":{"by":"Ada","choice":"done"}"#;
+        for (ask, said) in [(form("accept"), "Accepted: Publish it now?"), (form("decline"), "Declined: Publish it now?"), (page.to_owned(), "Opened: https://notes.example/in")] {
+            let rows = rows(&ask);
+            assert_eq!((rows[0].as_str(), rows[2].as_str()), ("Worked for 1 m 12 s · 1 step", "So it is."), "{rows:?}");
+            assert!(rows[1].starts_with(said) && rows[1].ends_with("you, on Ada"), "{rows:?}");
+        }
     }
 
     #[test]
