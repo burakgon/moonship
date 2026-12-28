@@ -49,6 +49,19 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
+            // What the card about a conversation shows, each ticked, and whether
+            // it stays beside the chat.
+            Read::Card(under) => {
+                use crate::settings::card::Part;
+                let (mut menu, card) = (Menu::new(), self.settings.about_card);
+                for part in Part::ALL {
+                    if part == Part::Beside {
+                        menu.rule();
+                    }
+                    menu.choose(part.label(), card.has(part), Offer::Setting("about-card", card.turned(part).value()));
+                }
+                self.offer_at(view, menu, Some(under));
+            }
             Read::Asides(id, under, asides) => {
                 let mut menu = Menu::new();
                 for other in &asides {

@@ -181,7 +181,7 @@ impl Talk {
         }
         let seeks = self.find.as_ref().is_some_and(super::find::Find::reads_all);
         // The card of the conversation says which files the last turn changed.
-        let tells = self.reading.about.is_some();
+        let tells = self.reading.about.is_some() || super::reading::card().has(crate::settings::card::Part::Beside);
         if self.line.is_none() || self.lost.is_some() || !seeks && !tells && self.opened.turns.is_empty() && self.missing.wanted.is_empty() {
             return;
         }

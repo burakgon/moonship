@@ -537,6 +537,7 @@ fn open(
     });
     let (settings, problems) = if begins { read_settings(&Settings::default()).unwrap_or_default() } else { (windows::settings(), Vec::new()) };
     super::talk::set_widest(settings.chat_width);
+    super::talk::set_card(settings.about_card);
     super::talk::set_reading(&settings);
     super::talk::set_send_with(settings.send_with);
     let bar = bar.map(|mut bar| {
@@ -3308,6 +3309,7 @@ impl Viewer {
             bar.named.shown = settings.sidebar_rows;
         }
         super::talk::set_widest(settings.chat_width);
+        super::talk::set_card(settings.about_card);
         super::talk::set_reading(&settings);
         super::talk::set_send_with(settings.send_with);
         let updates = (settings.agent_updates == updater::Mode::Off) != (self.settings.agent_updates == updater::Mode::Off);

@@ -237,7 +237,7 @@ fn frame_in(r: Rect, window: f64) -> Frame {
     let width = (((f64::from(r.width) / scale - 2. * AIR).clamp(120., COLUMN)) * scale).round() as i32;
     let column = Rect { x: r.x + (r.width - width) / 2, width, ..feed };
     let end = Rect { y: feed.y + feed.height, height: 0, ..column };
-    Frame { area: r, room: r, feed, column, dock: end, scale, window, head: Rect::default(), strip: end, line: false }
+    Frame { area: r, room: r, feed, column, dock: end, scale, window, head: Rect::default(), strip: end, line: false, kept: None }
 }
 
 impl Side {

@@ -80,6 +80,8 @@ pub struct Frame {
     /// before the name and its cross after the "…", and stands where the
     /// line over a Pane does.
     pub line: bool,
+    /// Where the card about the conversation stands beside the chat.
+    pub kept: Option<Rect>,
 }
 
 impl Frame {
@@ -126,7 +128,7 @@ impl Frame {
         let strip_height = px(strip_high).min((dock.y - head.y - head.height).max(0));
         let strip = Rect { x: column.x, y: dock.y - strip_height, width: column.width, height: strip_height };
         let feed = Rect { x: area.x, y: area.y + head.height, width: area.width, height: (strip.y - area.y - head.height).max(0) };
-        Frame { area, room: shown.room, feed, column, dock, scale, window, head, strip, line }
+        Frame { area, room: shown.room, feed, column, dock, scale, window, head, strip, line, kept: None }
     }
 
     /// The same for what does not grow with the chat's text: the line at its
@@ -1212,9 +1214,9 @@ impl Talk {
         self.heard_there(changing);
         if changed.any() {
             self.reading.heard(&self.conv, self.follow, changed.epoch);
+            self.stopped_stands();
         }
         self.came_back() || redraw || changed.any()
-            self.stopped_stands();
     }
 
     /// The rows, built anew when the items, what is opened, the column, the
@@ -1652,7 +1654,7 @@ impl Talk {
 
     /// What is at a point, in pixels.
     pub fn hit(&mut self, frame: &Frame, x: f64, y: f64) -> Option<Hit> {
-        if !rect_has(frame.area, x, y) {
+        if !rect_has(frame.area, x, y) && !frame.kept.is_some_and(|kept| kept.contains(x, y)) {
             return None;
         }
         let (height, end) = self.settle(frame);
@@ -1684,15 +1686,15 @@ impl Talk {
             // In a head that stays in sight, as where it was laid out.
             let edge = f64::from(frame.feed.y) / frame.scale - origin - row.y;
             let ry = laid_of(row).map_or(ry, |laid| super::code::under(laid, ry - text_top(row), edge - text_top(row)) + text_top(row));
-            if let Some(found) = inside(row, k, rx, ry, self.pans_of(row)) {
-                return Some(found).filter(|found| !self.off(found));
-            }
             // The number of a line that was read opens its file there.
             if let Body::Change { laid, .. } = &row.body
                 && let Some(line) = super::change::number_at(laid, rx, ry)
                 && let Some(item) = self.conv.get(&row.id).filter(|item| super::given::read(item))
             {
                 return Some(Hit::File(item.str("what").lines().next().unwrap_or_default().to_owned(), line));
+            }
+            if let Some(found) = inside(row, k, rx, ry, self.pans_of(row)) {
+                return Some(found).filter(|found| !self.off(found));
             }
         }
         None
@@ -4029,7 +4031,7 @@ mod tests {
             assert!(copy.is_none_or(|(left, _)| left + feed::FOOT <= end + 1.), "{width}: {copy:?} before {end}");
             copies[usize::from(copy.is_some())] += 1;
             let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
-            let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale: 1., window: 1., line: false };
+            let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale: 1., window: 1., line: false, kept: None };
             let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false, now: 0., said: None, pages: &super::super::visual::Pages::default(), stopped: None };
             // One with nothing to open has no arrow.
             for act in [Some(Act::Turn("t".into())), None] {

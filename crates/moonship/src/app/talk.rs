@@ -144,6 +144,7 @@ pub(super) use size::TextOf;
 pub(super) use size::{grown, set_reading, zoom};
 pub(super) use looks::set_contrast;
 pub use looks::{Looks, NAMES as LOOKS, Reads};
+pub(super) use reading::set_card;
 pub(super) use view::{composer_face, set_widest};
 
 use crate::app::{
@@ -412,9 +413,9 @@ impl Talks {
     /// Where a chat's parts are in its Pane, its foot as high as it needs,
     /// in a window of `scale`.
     fn frame(talk: &Talk, shown: &Shown, scale: f64) -> Frame {
-        let shown = &talk.left_by_side(shown, scale);
+        let (shown, kept) = &talk.left_by_card(&talk.left_by_side(shown, scale), scale);
         let (grown, _size) = grown(scale);
-        Frame::of(shown, (scale, grown), |width, room| talk.dock_height(width, grown, room), |_| talk.line_height())
+        Frame { kept: *kept, ..Frame::of(shown, (scale, grown), |width, room| talk.dock_height(width, grown, room), |_| talk.line_height()) }
     }
 
     /// The bottom of the head of the chat Pane `id` shows, in pixels,
@@ -1037,8 +1038,8 @@ impl Talks {
                         view.tool_tip(match (&dock, &lit) {
                             _ if panel_tip.is_some() => panel_tip.clone(),
                             (Some(composer::Press::Room), _) => talk.fullness(),
-                            // Why the model cannot change here (write); else the
                             (Some(composer::Press::Shorten), _) => talk.cold_said(),
+                            // Why the model cannot change here (write); else the
                             // chip's dot in words, where the plan runs low (profiles).
                             (Some(composer::Press::Model), _) => talk.model_tip().or_else(|| talk.held_by.as_ref().filter(|held| composer::low(held.left) && !held.said.is_empty()).map(|held| crate::app::new_tab::capital_first(&held.said))),
                             (Some(composer::Press::Access | composer::Press::Mode), _) => talk.not_now("mode").or_else(|| talk.sleeps().map(str::to_owned)),

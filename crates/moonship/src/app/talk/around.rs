@@ -110,7 +110,7 @@ impl Talk {
             let part = in_order(part, |(r, _)| [r.x, r.y, r.width, r.height].map(f64::from));
             all.extend(part.into_iter().map(|(r, beside)| (side, r, beside)));
         }
-        let about = self.reading.about.map(opens_about).zip(about.map(|(_, parts)| parts));
+        let about = self.about_anchor(frame).map(opens_about).zip(about.map(|(_, parts)| parts));
         for (opener, parts) in about.into_iter().chain([(opens_list(), self.listed_parts(frame))]) {
             let Some(at) = all.iter().position(|(_, _, beside)| *beside == opener) else { continue };
             let side = all[at].0;
@@ -139,7 +139,7 @@ impl Talk {
     pub(super) fn out_of_card(&mut self) {
         let Some(Beside::Hit(Hit::Read(spot))) = &self.walk.beside else { return };
         let opener = match (spot, self.reading.about) {
-            (Spot::Rename | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Halt(_), Some(anchor)) => opens_about(anchor),
+            (Spot::Rename | Spot::Parts | Spot::EndServer(_) | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Halt(_), Some(anchor)) => opens_about(anchor),
             (Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll, _) => opens_list(),
             _ => return,
         };

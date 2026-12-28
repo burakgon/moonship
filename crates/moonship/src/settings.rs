@@ -3,6 +3,7 @@
 //! name, `=` and a value; `#` begins a comment; a later line wins, but where
 //! each says one of several: keys, and the lines of a list ([`LISTED`]).
 
+pub mod card;
 mod chosen;
 
 pub use chosen::{Choice, Chosen, Opens, Speaks};
@@ -55,12 +56,12 @@ impl Awake {
 }
 
 /// Every setting, by name.
-pub const NAMES: [&str; 82] = [
+pub const NAMES: [&str; 83] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "unchecked-deletions", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
     "voice", "voice-language", "voice-english", "voice-key", "voice-sends", "voice-silence", "voice-words",
-    "ring-limit", "chat-width", "chat-text-size", "send-with", "sidebar-rows", "new-work-agent", "new-work-place",
+    "ring-limit", "chat-width", "chat-text-size", "send-with", "sidebar-rows", "about-card", "new-work-agent", "new-work-place",
     "ring-renewed", "ring-resets", "renewed-when", "resets-when",
     // What the usage card and the bar say of a limit: what is left, or used (0.31).
     "usage-shows",
@@ -315,6 +316,8 @@ pub struct Settings {
     /// Which named rows stand under the list: Pull Requests and Scheduled
     /// Tasks, in that order (0.30).
     pub sidebar_rows: [bool; 2],
+    /// What the card about a conversation shows.
+    pub about_card: card::Card,
     /// Whether the next conversation opens once the one in front was marked
     /// Done or snoozed (0.51).
     pub next_after_done: bool,
@@ -372,6 +375,7 @@ impl Default for Settings {
             rings: crate::notifications::Rings::default(),
             voice: Default::default(),
             sidebar_rows: [true; 2],
+            about_card: card::Card::default(),
             next_after_done: true,
             chat_pages: true,
             window_picture: false,
@@ -594,6 +598,7 @@ impl Settings {
             }
             name if let Some(choice) = Choice::named(name) => self.chosen.set(choice, value)?,
             "sidebar-rows" => self.sidebar_rows = sidebar_rows(value)?,
+            "about-card" => self.about_card = card::Card::parse(value)?,
             "next-after-done" => {
                 self.next_after_done = match value {
                     "on" => true,
@@ -670,6 +675,7 @@ impl Settings {
             "go-on-at-reset" => self.go_on = now.go_on,
             "unchecked-deletions" => self.refuses_unchecked = now.refuses_unchecked,
             "sidebar-rows" => self.sidebar_rows = now.sidebar_rows,
+            "about-card" => self.about_card = now.about_card,
             "next-after-done" => self.next_after_done = now.next_after_done,
             "chat-pages" => self.chat_pages = now.chat_pages,
             "window-picture" => self.window_picture = now.window_picture,
@@ -726,6 +732,9 @@ impl fmt::Display for Settings {
         // The rows under the list are told only where some are hidden.
         if self.sidebar_rows != [true; 2] {
             writeln!(f, "sidebar-rows = {}", sidebar_rows_value(self.sidebar_rows))?;
+        }
+        if self.about_card != card::Card::default() {
+            writeln!(f, "about-card = {}", self.about_card.value())?;
         }
         // As the rows: a file of before reads the same.
         if !self.next_after_done {

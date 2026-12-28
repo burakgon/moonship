@@ -250,7 +250,7 @@ fn a_break_stands_only_between_what_was_said_in_two_conversations() {
 /// A window with a feed `height` high.
 fn frame(height: i32) -> Frame {
     let all = Rect { x: 0, y: 0, width: 700, height };
-    Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: Rect { y: height, height: 100, ..all }, strip: Rect::default(), scale: 1., window: 1., line: false }
+    Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: Rect { y: height, height: 100, ..all }, strip: Rect::default(), scale: 1., window: 1., line: false, kept: None }
 }
 
 /// Where the row of `id` stands in the view.

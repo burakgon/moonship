@@ -15,11 +15,12 @@ use crate::app::card::{self, Paint, tint};
 use crate::app::glyphs::Style;
 use crate::app::icons::Icon;
 use crate::app::renderer::{Align, Mark};
-use crate::app::sidebar::Rect;
+use crate::app::sidebar::{Rect, Shown};
 use crate::app::text_field::TextField;
 use crate::app::theme::Theme;
 use crate::chat::diff;
 use crate::chat::js::J;
+use crate::settings::card::{Card, Part as Shows};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -33,11 +34,25 @@ const LINE_CROSS: f64 = 20.;
 const LINE_PAST: f64 = 2.;
 /// The card about the conversation.
 const ABOUT_WIDE: f64 = 360.;
+/// What it keeps from the chat it stands beside, and what that has at least.
+const KEPT: f64 = 16.;
+const CHAT: f64 = 560.;
 const PAD: f64 = 14.;
 /// What the card says of the files at most before "Review All Changes".
 const FILES_MOST: usize = 6;
 /// And of the conversations that began in this one.
 const KIN_MOST: usize = 8;
+
+/// What the card shows, as the settings say; a test sets its own.
+static CARD: std::sync::Mutex<Option<Card>> = std::sync::Mutex::new(None);
+
+pub fn set_card(card: Card) {
+    *CARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(card);
+}
+
+pub(super) fn card() -> Card {
+    CARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).unwrap_or_default()
+}
 
 /// Whether its program can tell what it has to do with others.
 fn can_kin(conv: &Conversation) -> bool {
@@ -58,6 +73,8 @@ pub enum Read {
     /// chat of Terminal `id`, each by its name, the open one ticked, under
     /// a place.
     Panels(u32, Rect, Vec<(&'static str, String, bool)>),
+    /// What the card about a conversation shows, under a place.
+    Card(Rect),
     /// The side questions of a chat that are open, under a place (0.52).
     Asides(u32, Rect, Vec<Other>),
 }
@@ -88,6 +105,10 @@ pub enum Spot {
     /// In the card: a new name, an address, a pull request, a file, all
     /// changes; and the rest of it, which does nothing.
     Rename,
+    /// And what it shows; and the Stop of a server the conversation started,
+    /// by its port.
+    Parts,
+    EndServer(u16),
     Open(String),
     Pull(String),
     File(String),
@@ -100,7 +121,7 @@ pub enum Spot {
 impl Spot {
     /// Whether it belongs to a card that is open.
     fn in_card(&self) -> bool {
-        matches!(self, Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll | Spot::Rename | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Kin(_) | Spot::Card)
+        matches!(self, Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll | Spot::Rename | Spot::Parts | Spot::EndServer(_) | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Kin(_) | Spot::Card)
     }
 }
 
@@ -144,6 +165,10 @@ pub struct Reading {
     /// Where the head's "…" was drawn; where the caret of the name written
     /// anew was.
     pub more_at: Option<Rect>,
+    /// The servers asked to end, by their ports, each with its request.
+    pub ending: Vec<(u16, String)>,
+    /// Where the card's own "…" is, for its menu.
+    pub parts_at: Cell<Option<Rect>>,
     pub caret: Option<Rect>,
     /// The Pane's mark, as its tab has it, where the head is the Pane's
     /// line in a split.
@@ -160,6 +185,7 @@ impl Reading {
             self.listed = false;
         }
         self.todos.heard(conv);
+        self.ending.retain(|(port, _)| conv.state.arr("servers").iter().any(|server| server.num("port") == Some(f64::from(*port))));
         let words = newest_words(conv);
         // Taken back, what comes next is new again.
         if follow || renewed || words.0 < self.seen.0 {
@@ -228,6 +254,9 @@ enum Line {
     Fill(f64),
     Section(String),
     Running { id: String, what: String, letters: Style, address: Option<String>, stop: bool },
+    /// One that listens: its name, whether its command is over, its port and
+    /// address, and whether it was asked to end.
+    Server { name: String, left: bool, port: u16, url: String, ends: bool },
     Pull(String, String),
     File(String, f64, f64),
     More(String),
@@ -243,7 +272,7 @@ impl Line {
             Line::Pair(..) => 24.,
             Line::Fill(_) => 12.,
             Line::Section(_) => 28.,
-            Line::Running { .. } => 32.,
+            Line::Running { .. } | Line::Server { .. } => 32.,
             Line::Pull(..) | Line::File(..) | Line::Kin(_) => 26.,
             Line::More(_) => 30.,
             Line::Rule => 13.,
@@ -386,6 +415,7 @@ impl Talk {
     /// The card's lines, as the conversation stands.
     fn about_lines(&self) -> Vec<Line> {
         let state = &self.conv.state;
+        let card = card();
         let mut lines = vec![Line::Title];
         let agent = self.conv.hello.str("agent").unwrap_or_default();
         let account = self.held_by.as_ref().map(|h| h.account.clone()).unwrap_or_default();
@@ -405,7 +435,8 @@ impl Talk {
         if let Some(plan) = plan(&self.conv) {
             lines.push(Line::Pair("Plan", plan));
         }
-        if let Some(context) = state.get("context")
+        if card.has(Shows::Usage)
+            && let Some(context) = state.get("context")
             && let (Some(used), Some(of)) = (context.num("used"), context.num("of"))
             && used > 0.
             && of > 0.
@@ -413,8 +444,20 @@ impl Talk {
             lines.push(Line::Pair("Context", super::composer::fullness(used, of)));
             lines.push(Line::Fill((used / of).clamp(0., 1.)));
         }
-        lines.extend(state.get("usage").map(|usage| spent(usage, short)).unwrap_or_default().into_iter().map(|(what, value)| Line::Pair(what, value)));
-        let running: Vec<&Item> = self.conv.items.iter().filter(|i| i.kind == "step" && i.inside.is_none() && i.str("verb") == "run" && i.str("state") == "doing" && i.j.flag("background")).collect();
+        lines.extend(state.get("usage").filter(|_| card.has(Shows::Usage)).map(|usage| spent(usage, short)).unwrap_or_default().into_iter().map(|(what, value)| Line::Pair(what, value)));
+        let servers = if card.has(Shows::Servers) { state.arr("servers") } else { &[] };
+        if !servers.is_empty() {
+            lines.push(Line::Rule);
+            lines.push(Line::Section("Servers".into()));
+            for server in servers {
+                let port = server.num("port").unwrap_or_default() as u16;
+                let url = server.str("url").unwrap_or_default().to_owned();
+                lines.push(Line::Server { name: server.str("name").unwrap_or("Server").to_owned(), left: server.str("by") == Some("left"), port, url, ends: self.reading.ending.iter().any(|(ends, _)| *ends == port) });
+            }
+        }
+        // One whose server stands above is told there.
+        let told = |item: &&Item| !servers.iter().any(|server| server.str("step") == Some(item.id.as_str()));
+        let running: Vec<&Item> = self.conv.items.iter().filter(|i| i.kind == "step" && i.inside.is_none() && i.str("verb") == "run" && i.str("state") == "doing" && i.j.flag("background")).filter(|_| card.has(Shows::Commands)).filter(told).collect();
         if !running.is_empty() {
             lines.push(Line::Rule);
             lines.push(Line::Section("Running".into()));
@@ -424,11 +467,11 @@ impl Talk {
                 lines.push(Line::Running { id: item.id.clone(), what, letters, address: address(item.str("out")), stop: item.j.flag("stop") });
             }
         }
-        if let Some((number, url)) = pull(&self.conv) {
+        if let Some((number, url)) = pull(&self.conv).filter(|_| card.has(Shows::Pull)) {
             lines.push(Line::Rule);
             lines.push(Line::Pull(number, url));
         }
-        let files = files(&self.conv);
+        let files = if card.has(Shows::Files) { files(&self.conv) } else { Vec::new() };
         if !files.is_empty() {
             lines.push(Line::Rule);
             lines.push(Line::Section(format!("Files changed · {}", files.len())));
@@ -438,7 +481,7 @@ impl Talk {
             }
             lines.push(Line::More(if more { "Review All Changes".into() } else { "Review Changes".into() }));
         }
-        if can_kin(&self.conv) {
+        if can_kin(&self.conv) && card.has(Shows::Kin) {
             if let Some(first) = self.first() {
                 lines.push(Line::Rule);
                 lines.push(Line::Section("Came from".into()));
@@ -454,11 +497,32 @@ impl Talk {
         lines
     }
 
+    /// From where the card about the conversation is open: it stands beside
+    /// the chat as if its name had opened it.
+    pub(super) fn about_anchor(&self, frame: &Frame) -> Option<Anchor> {
+        if frame.kept.is_some() { Some(Anchor::Head) } else { self.reading.about }
+    }
+
+    /// The Pane as the chat has it while the card about the conversation
+    /// stands beside it, and where that is. It stands there while both have
+    /// room, and nothing else does.
+    pub(super) fn left_by_card(&self, shown: &Shown, scale: f64) -> (Shown, Option<Rect>) {
+        let (mut left, at) = (*shown, |v: f64| (v * scale).round() as i32);
+        let wide = ABOUT_WIDE + KEPT * 2.;
+        if !card().has(Shows::Beside) || self.inner || self.side.is_some() || self.covered() || f64::from(shown.part.width) / scale < wide + CHAT {
+            return (left, None);
+        }
+        left.part.width -= at(wide);
+        let y = shown.header.y + shown.header.height + at(KEPT);
+        let kept = Rect { x: left.part.x + left.part.width + at(KEPT), y, width: at(ABOUT_WIDE), height: shown.part.y + shown.part.height - y - at(KEPT) };
+        (left, Some(kept))
+    }
+
     /// The card about the conversation: where it is, and each line's place,
     /// in pixels.
     fn about_place(&self, frame: &Frame, lines: &[Line]) -> Option<(Rect, Vec<Rect>)> {
-        let anchor = self.reading.about?;
-        let width = frame.px(ABOUT_WIDE).min(frame.column.width);
+        let anchor = self.about_anchor(frame)?;
+        let width = frame.px(ABOUT_WIDE).min(frame.column.width).min(frame.kept.map_or(i32::MAX, |kept| kept.width));
         let pad = frame.px(PAD);
         let most = frame.dock.y + frame.dock.height - frame.head.y - frame.px(24.);
         let mut y = pad - frame.px(4.);
@@ -476,6 +540,7 @@ impl Talk {
             Anchor::Head => (frame.column.x, frame.head.y + frame.head.height.max(frame.px(8.))),
             Anchor::Ring => (frame.column.x + frame.column.width - width, frame.dock.y + frame.px(6.) - height),
         };
+        let (x, top) = frame.kept.map_or((x, top), |kept| (kept.x, kept.y));
         let card = Rect { x, y: top.max(frame.area.y + frame.px(8.)), width, height };
         Some((card, places.into_iter().map(|r| Rect { x: card.x + r.x, y: card.y + r.y, ..r }).collect()))
     }
@@ -483,7 +548,7 @@ impl Talk {
     /// What can be pressed in that card while it is open, from the top, each
     /// where it is; and where the card is.
     pub(super) fn about_parts(&self, frame: &Frame) -> Option<(Rect, Vec<(Rect, Spot)>)> {
-        self.reading.about?;
+        self.about_anchor(frame)?;
         let lines = self.about_lines();
         let (card, places) = self.about_place(frame, &lines)?;
         let mut parts = vec![];
@@ -491,7 +556,14 @@ impl Talk {
             // Of a line what lies between two distances from its end.
             let end = |from: f64, to: f64| Rect { x: r.x + r.width - frame.px(from), width: frame.px(from) - frame.px(to), ..r };
             match line {
-                Line::Title => parts.push((end(30., 0.), Spot::Rename)),
+                Line::Title => {
+                    self.reading.parts_at.set(Some(end(28., 2.)));
+                    parts.extend([(end(58., 30.), Spot::Rename), (end(30., 0.), Spot::Parts)]);
+                }
+                Line::Server { port, url, ends, .. } => {
+                    parts.push((end(112., 54.), Spot::Open(url)));
+                    parts.extend((!ends).then(|| (end(54., 0.), Spot::EndServer(port))));
+                }
                 Line::Running { id, address, stop, .. } => {
                     parts.extend(address.map(|url| (if stop { end(112., 54.) } else { end(54., 0.) }, Spot::Open(url))));
                     parts.extend(stop.then(|| (end(54., 0.), Spot::Halt(id))));
@@ -621,6 +693,15 @@ impl Talk {
     pub(super) fn read_press(&mut self, spot: &Spot) {
         match spot {
             Spot::Title => self.toggle_about(Anchor::Head),
+            Spot::Parts => {
+                if let Some(r) = self.reading.parts_at.get() {
+                    self.wants.push(Want::Reading(Read::Card(r)));
+                }
+            }
+            Spot::EndServer(port) => {
+                let key = self.ask(J::obj().with("do", "end-server").with("port", f64::from(*port)));
+                self.reading.ending.push((*port, key));
+            }
             Spot::More => {
                 self.reading.put_away();
                 if let Some(r) = self.reading.more_at {
@@ -842,7 +923,7 @@ impl Talk {
         }
         let sought = self.paint_messages(frame, p, t);
         self.paint_list(frame, p, t, spin);
-        let lines = if self.reading.about.is_some() { self.about_lines() } else { Vec::new() };
+        let lines = if self.about_anchor(frame).is_some() { self.about_lines() } else { Vec::new() };
         if let Some((card, places)) = self.about_place(frame, &lines) {
             card::small(card, 14., frame.scale, t, p.marks);
             p.marks.push(Mark::Clip(Some(card)));
@@ -864,12 +945,14 @@ impl Talk {
         match line {
             Line::Title => {
                 let name = if self.reading.title.is_empty() { self.conv.agent_name() } else { self.reading.title.as_str() };
-                p.text(Rect { width: r.width - p.px(36.), ..r }, name, Style::Strong, Align::Start, c.label);
-                let pencil = Rect { x: r.x + r.width - p.px(28.), y: r.y + (r.height - p.px(26.)) / 2, width: p.px(26.), height: p.px(26.) };
-                if hover == Some(&Spot::Rename) {
-                    p.fill(pencil, 7., c.hover);
+                p.text(Rect { width: r.width - p.px(64.), ..r }, name, Style::Strong, Align::Start, c.label);
+                for (from, icon, spot) in [(56., Icon::Pencil, Spot::Rename), (28., Icon::More, Spot::Parts)] {
+                    let button = Rect { x: r.x + r.width - p.px(from), y: r.y + (r.height - p.px(26.)) / 2, width: p.px(26.), height: p.px(26.) };
+                    if hover == Some(&spot) {
+                        p.fill(button, 7., c.hover);
+                    }
+                    p.sized(button, icon, 13., c.secondary);
                 }
-                p.sized(pencil, Icon::Pencil, 13., c.secondary);
             }
             Line::Who(icon, agent, account) => {
                 let mark = Rect { x: r.x, y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
@@ -919,6 +1002,24 @@ impl Talk {
                 let said = address.as_deref().map_or_else(|| what.clone(), |url| url.trim_start_matches("http://").trim_start_matches("https://").to_owned());
                 let style = if address.is_some() { Style::Note } else { *letters };
                 p.text(Rect { x, width: end - x - p.px(4.), ..r }, &said, style, Align::Start, if address.is_some() { t.accent() } else { c.label });
+            }
+            Line::Server { name, left, port, url, ends } => {
+                let mark = Rect { x: r.x, y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
+                p.sized(mark, Icon::Browser, 14., c.secondary);
+                let mut end = r.x + r.width;
+                for (words, lit) in [(if *ends { "Ending" } else { "Stop" }, hover == Some(&Spot::EndServer(*port))), ("Open", hover == Some(&Spot::Open(url.clone())))] {
+                    let b = Rect { x: end - p.px(50.), y: r.y + (r.height - p.px(24.)) / 2, width: p.px(50.), height: p.px(24.) };
+                    let ending = words == "Ending";
+                    p.fill(b, 12., tint(c.label, if ending { 0x0a } else if lit { 0x26 } else { 0x14 }));
+                    p.text(b, words, Style::Note, Align::Center, if ending { c.tertiary } else { c.label });
+                    end = b.x - p.px(6.);
+                }
+                let x = mark.x + p.px(24.);
+                let words = Rect { x, width: end - x - p.px(4.), ..r };
+                p.text(words, name, Style::Entry, Align::Start, c.label);
+                let past = p.px(Style::Entry.wide(name) + 6.);
+                let after = if *left { format!(":{port} · left running") } else { format!(":{port}") };
+                p.text(Rect { x: x + past, width: (words.width - past).max(0), ..words }, &after, Style::Note, Align::Start, c.secondary);
             }
             Line::Pull(number, _) => {
                 let lit = matches!(hover, Some(Spot::Pull(_)));
@@ -985,7 +1086,7 @@ impl Talk {
         self.describe_line(frame, out);
         self.describe_todos(frame, out);
         self.describe_list(frame, out);
-        let lines = if self.reading.about.is_some() { self.about_lines() } else { Vec::new() };
+        let lines = if self.about_anchor(frame).is_some() { self.about_lines() } else { Vec::new() };
         if let Some((card, places)) = self.about_place(frame, &lines) {
             let _ = writeln!(out, "talk-about {id} {} {} {} {}", card.x, card.y, card.width, card.height);
             for (line, r) in lines.iter().zip(&places) {
@@ -996,6 +1097,7 @@ impl Talk {
                     Line::Fill(part) => format!("fill {:.0}%", part * 100.),
                     Line::Section(words) => format!("section {words}"),
                     Line::Running { what, address, stop, .. } => format!("running {what}{}{}", address.as_ref().map_or(String::new(), |a| format!(" at {a}")), if *stop { " stop" } else { "" }),
+                    Line::Server { name, left, port, ends, .. } => format!("server {name} {port}{}{}", if *left { " left" } else { "" }, if *ends { " ends" } else { "" }),
                     Line::Pull(number, url) => format!("pull #{number} {url}"),
                     Line::File(path, add, del) => format!("file {path} +{add} -{del}"),
                     Line::More(words) => format!("more {words}"),

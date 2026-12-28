@@ -12,7 +12,7 @@ const PAGE: &str = "a.html";
 
 fn view() -> Frame {
     let all = Rect { x: 0, y: 0, width: 700, height: 400 };
-    Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: Rect { y: 400, height: 100, ..all }, strip: Rect::default(), scale: 1., window: 1., line: false }
+    Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: Rect { y: 400, height: 100, ..all }, strip: Rect::default(), scale: 1., window: 1., line: false, kept: None }
 }
 
 fn draw(talk: &mut Talk) {
