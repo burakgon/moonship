@@ -1,5 +1,19 @@
 # Moonship release notes
 
+## 0.50.1 · 2026-12-28
+
+- Every conversation in the Sidebar has its agent’s mark before its name again. A branch has the sign of a branch: small behind the name of the one conversation on it, or on a row of its own with several under it. Terminals without an agent have a prompt. In 0.50.0 nothing stood before most rows, and one could not tell a branch from a conversation.
+- Conversations in a project’s own folder stand beside each other, each by when you last wrote to it, and each is marked done, snoozed and muted by itself. The second one stood a step in, as if it were a part of the first.
+- With several computers every project says which one it is on, this one too.
+- A project stands where you last wrote in it, at every moment. In 0.50.0 the order waited until nobody had touched the window for an hour, so a project you had not written in for days could stay on top of the ones you were working in. Drawers still shut by themselves only after that hour.
+- Going to a project counts for nothing any more: it keeps its place and its age. A command you give a shell counts, as words to an agent do.
+- An agent whose turn is over no longer turns as if it worked while a command goes on that it left running. Claude Code reports it as at work until that command ends; the row is done now, says “1 shell still running”, and rings once, until you write there or less is left running. The computer stays awake for that command as before.
+- On a branch with several conversations the branch and each of them have a name of their own. A new name for one of them had gone to the branch.
+
+### On your phone (iPhone 161, Android 59)
+
+- The same list, with the same marks, computers and order. It is the first version of 0.50 for the phones, so all that stands under 0.50.0 for them is new in it as well.
+
 ## 0.50.0 · 2026-12-28
 
 - A chat never turns into another one. In Claude Code, ← on an empty line leaves the conversation for a list of all of them, and what was opened there took the place of yours: two rows then showed one conversation, and what you wrote in the one went to the other’s agent. In conversations that Moonship starts, ← stays where you are now. Where another conversation stands in a terminal all the same, its row and its chat keep their own.
