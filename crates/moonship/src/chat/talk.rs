@@ -34,6 +34,7 @@ mod gives;
 mod going_on;
 mod handed;
 mod helpers;
+mod keys;
 mod kin;
 mod joins;
 mod listed;
@@ -1043,6 +1044,7 @@ impl Talk {
         self.flush_growth();
         let item = if std::mem::take(&mut self.sight.made) { item } else { self.carry(item) };
         let item = self.accessed(item);
+        let item = self.without_keys(item);
         let item = self.printed_still(item);
         let item = self.name_pictures(item);
         let listed = listed::Beside::of(&item);
@@ -1799,6 +1801,13 @@ impl Talk {
         let id = item.str("id").unwrap_or_default().to_owned();
         let key = item.str("key").unwrap_or_default().to_owned();
         let text = item.str("text").unwrap_or_default().to_owned();
+        let text = match self.says_where(&item, text) {
+            Ok(text) => text,
+            Err(why) => {
+                self.put(item.with("state", "failed").with("why", why));
+                return;
+            }
+        };
         let text = self.carried(&key, &text);
         let files = item.arr("files").to_vec();
         // A file gone or closed to it since it waited: the message does not
@@ -2273,6 +2282,9 @@ impl Talk {
             can.push(J::from("options"));
         }
         can.push(J::from("draft"));
+        if self.keeps_keys() {
+            can.push(J::from(keys::SECRETS));
+        }
         // Edit, Dismiss and one that goes again in its own place (0.48).
         can.push(J::from("instead"));
         // It tells whether a copy can begin before its tab opens (0.29).
@@ -2528,6 +2540,10 @@ impl Talk {
         }
         if !files.is_empty() {
             draft.set("files", J::Arr(files.to_vec()));
+        }
+        let keys = keys::of_draft(request);
+        if !keys.is_empty() {
+            draft.set(keys::SECRETS, J::Arr(keys));
         }
         // It is to begin a new conversation once it goes (0.51).
         if request.flag("anew") {
@@ -2812,6 +2828,7 @@ impl Talk {
         if unseen > 0 {
             item.set("unseen", unseen);
         }
+        self.takes_keys(who.inside, &mut item, request)?;
         if !options.is_empty() {
             item.set("options", J::Arr(options));
         }
@@ -3290,10 +3307,12 @@ impl Talk {
         if bare || text.len() > TEXT_MAX {
             return Err("Write something, at most 1 MB.".into());
         }
+        item.set("text", text);
+        self.takes_keys(who.inside, &mut item, request)?;
         self.chosen_anew(&id);
         self.put_back(&id);
         item.remove("changing");
-        self.put(item.with("text", text));
+        self.put(item);
         Ok(J::obj())
     }
 

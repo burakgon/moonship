@@ -199,6 +199,7 @@ impl Talk {
                 continue;
             }
             let text = [&first, &item].map(|item| item.str("text").unwrap_or_default().trim()).into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n");
+            let own = item.str("text").unwrap_or_default().trim().to_owned();
             let files: Vec<J> = first.arr("files").iter().chain(item.arr("files")).cloned().collect();
             let others = item.get("options").is_some_and(|options| first.get("options") != Some(options));
             if alone(&item) || others || item.str("by") != first.str("by") || files.len() > crate::uploads::MOST || text.len() > super::TEXT_MAX {
@@ -207,6 +208,7 @@ impl Talk {
             let with = first.arr("with").iter().cloned().chain(item.arr("with").iter().cloned()).chain((!key.is_empty()).then(|| J::from(key))).collect();
             let unseen = [&first, &item].iter().filter_map(|item| item.num("unseen")).sum::<f64>();
             let awaits: Vec<J> = first.arr("awaits").iter().chain(item.arr("awaits")).cloned().collect();
+            let text = if item.arr(super::keys::SECRETS).is_empty() { text } else { text[..text.len() - own.len()].to_owned() + &self.joins_keys(&mut first, &item, own) };
             first = first.with("text", text).with("files", J::Arr(files)).with("with", J::Arr(with));
             if unseen > 0. {
                 first.set("unseen", unseen);

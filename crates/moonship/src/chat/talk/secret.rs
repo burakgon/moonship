@@ -32,7 +32,7 @@ pub(super) struct Secrets {
     /// The Terminal whose agent asks, as its commands are named, and where
     /// its keys lie.
     terminal: String,
-    store: Store,
+    pub(super) store: Store,
     open: Vec<Card>,
     /// The cards that were answered while no command waited, until one asks
     /// for the same again.
@@ -190,7 +190,7 @@ impl Talk {
 
     /// What gave a key, for its place among the files: an item of this very
     /// conversation, as its Terminal may hold others after it.
-    fn giver(&self, id: &str) -> String {
+    pub(super) fn giver(&self, id: &str) -> String {
         format!("{} {id}", self.chat)
     }
 
