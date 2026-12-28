@@ -154,7 +154,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_double_press_on_open_page_is_no_answer() {
-        use super::super::asking::tests::heard::{chat, hears, tells};
+        use super::super::asking::{Pick, tests::heard::{chat, hears, tells}};
         let mut talk = chat();
         hears(&mut talk, &tells("a1", r#""of":"link","title":"Sign in to go on.","url":"https://notes.example/in","choices":[{"id":"done","name":"Done","main":true},{"id":"decline","name":"Decline","no":true}]"#, "open"));
         talk.follow_ask();
