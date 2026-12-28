@@ -728,14 +728,27 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
         }
         Lay::Quotes(room) => {
             let quotes = quoted(item.str("text")).unwrap_or_default().0;
-            let mut lines = vec![];
-            let mut height = 0.;
+            let mut laid = Laid::default();
             for (n, quote) in quotes.iter().enumerate() {
-                height += if n > 0 { 10. } else { 0. };
-                height += text::paragraph(&text::plain(&quote.text), text::THOUGHT, room, 0., height, &mut lines);
+                laid.height += if n > 0 { 10. } else { 0. };
+                let Some(kind) = &quote.code else {
+                    laid.height += text::paragraph(&text::plain(&quote.text), text::THOUGHT, room, 0., laid.height, &mut laid.lines);
+                    continue;
+                };
+                // Lines of a file, of a change or of a Terminal read as they
+                // do in an answer, and say which they are (0.53).
+                let lines = vec![0; quote.text.split('\n').count()];
+                let code = markdown::Block::Code { lang: kind.clone(), text: quote.text.clone(), lines, name: String::new(), open: false, closed: false };
+                laid.height += text::paragraph(&text::plain(&quote.from), text::Look { ink: Ink::Secondary, ..text::THOUGHT }, room, 0., laid.height, &mut laid.lines) + 4.;
+                let mut y = laid.height;
+                text::put(&[code], room, 0., &mut y, Ink::Label, &mut laid);
+                laid.height = y;
             }
-            let widest = lines.iter().filter_map(|line| line.runs.last()).map(|run| run.x + run.width).fold(0., f64::max);
-            Laid { lines, height, widest, ..Laid::default() }
+            laid.widest = laid.lines.iter().filter_map(|line| Some(line.x + line.runs.last().map(|run| run.x + run.width)?)).fold(0., f64::max);
+            if quotes.iter().any(|quote| quote.code.is_some()) {
+                laid.widest = room;
+            }
+            laid
         }
         Lay::Given(room) => drawing::laid(&markdown::parse(&super::given::input(item), false), room, Ink::Label, parts),
         Lay::Links(room) => drawing::laid(&markdown::parse(&super::given::links(item), false), room, Ink::Label, parts),
