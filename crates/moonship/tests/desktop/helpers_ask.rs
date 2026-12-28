@@ -30,11 +30,26 @@ fn written(app: &mut App, ask: &str, words: &str) -> bool {
     app.scene().lines().any(|line| line.starts_with(&format!("talk-own {ask} ")) && line.ends_with(&format!(" written {words}")))
 }
 
+/// A chat with the stand-in Claude Code, and its Terminal.
+fn chat(host: &Client) -> String {
+    install_in(host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    super::starting::signed_in(host);
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let trusted = folder.canonicalize().unwrap();
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, trusted.display())).unwrap();
+    let out = host.command(&["open", "--", "chat:claude"]).current_dir(&folder).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
 #[test]
 fn a_helper_is_answered_in_the_chat_that_began_it_and_the_message_stays() {
     let host = Client::new();
     install_in(&host, ".local/bin/codex", ASKS);
-    let id = play(&host, DONE);
+    // A chat with an agent of its own: one that is only played is not the
+    // person's word to the Core.
+    let id = chat(&host);
     let mut app = open(&host);
     app.ask("focus in");
     see(&mut app, "\ntalk-composer ");
@@ -61,8 +76,9 @@ fn a_helper_is_answered_in_the_chat_that_began_it_and_the_message_stays() {
     until(|| written(&mut app, &receipt, "Blue"));
     press(&mut app, RETURN, 0, ["\r"; 3]);
     // Its card is there until the answer was taken.
-    until(|| host.run(&["answer", &receipt]).status.success());
-    assert_eq!(host.ok(&["answer", &receipt]), "Painted it.\n");
+    // What came of it is that one's next turn, in the inbox of the agent here.
+    let inbox = || host.ok(&["inbox", "--parent", &id, "--json"]);
+    assert!(comes(|| inbox().contains("Painted it.")), "{}", inbox());
     until(|| {
         let scene = app.scene();
         !scene.contains("\ntalk-ask ") && !scene.contains(line)
