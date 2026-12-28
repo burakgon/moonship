@@ -4,9 +4,20 @@
 
 - All that is in a project stands one step in under its name, so that a project and a conversation can be told apart at a glance. Since the agents’ marks are back before the names, they had stood in one column with the projects’ tiles. A press in the room left of a row opens it.
 - A project stands in the Sidebar by what is in it now. A conversation that you begin and close again, mark as done or put away no longer holds its project on top over rows of days ago. A project with nothing left in it stands by when you last wrote there.
+- What an agent or a scheduled task begins no longer brings its project to the top or opens its drawer, and a press on a project’s name leads to where you last wrote, not to that.
+- What you close leaves the list at once. A conversation begun with New Work in a project’s own folder had kept its row, without a mark, and held its project on top.
+- Every conversation has Close in the menu of its row. Close and Rename… are there for what is on another computer too, and you stay where you are.
+- Closing something at its row keeps a helper that you said should stay, and Cancel keeps its browser page too. The name of what you closed can be given to something else again.
+- Mark as Done, Snooze, Mute and Archive for a branch with several conversations are in the menu of the branch’s own row, since they take all of them.
+- A failure that you marked as done is no longer a sign on its shut project, and the line of what was put away is lit while you are in it.
 - After a command in a shell an open project says how long ago that was. It stood on top for it, and nothing said why.
+- After the computer slept, the list no longer says “now” at everything.
+- Mine Today has what you wrote in today, not what you only looked at.
 - Long names that begin alike are cut at the beginning of a word.
-- “moonship sidebar” no longer prints the same list again when only its times changed.
+- The list stays where it is when you go to something on another computer. It had jumped each time, though the row was in sight.
+- A small pin after its name says why a pinned project, or pinned work, stands above others you wrote in later. A conversation that you pinned from a phone has Unpin in the menu of its row.
+- New work has its agent’s mark while it still says “Starting…”.
+- The branch of a project is shown only where it can be read, and also for a folder with several repositories that are all on it.
 
 ## 0.50.1 · 2026-12-28
 
