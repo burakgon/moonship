@@ -68,7 +68,8 @@ impl Talk {
     /// with its no or to wait its turn, and leads on to the next waiting agent
     /// once it went, or is on its way with its files.
     pub(super) fn send_onward(&mut self) {
-        if self.composer.empty() {
+        // What is being said is part of it.
+        if self.words_first(super::said::Asked::Onward) || self.composer.empty() {
             return;
         }
         let went = if self.behind_the_card() || self.instead() {

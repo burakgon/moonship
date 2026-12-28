@@ -1552,16 +1552,16 @@ impl Talk {
                 RETURN | ENTER if !shift && (sending::sends(key, by_command) || self.composer.row_lit()) => {
                     if !primary && self.composer.row_lit() {
                         self.take_row(false, key.repeat);
-                    } else if primary && !by_command && !key.repeat && self.words_first(super::said::Asked::Other) {
-                    } else if primary && !option && !key.repeat && self.composer.empty() && self.working() && self.composer.editing.is_none() && !self.folded() {
-                        // ⌘Return with nothing written: the first waiting
-                        // message goes now. Not past a question that is
-                        // folded: the agent would drop that unanswered.
-                        self.send_first_now();
                     } else if primary && option {
                         if !key.repeat {
                             self.send_onward();
                         }
+                    } else if primary && !by_command && !key.repeat && self.words_first(super::said::Asked::Other) {
+                    } else if primary && !key.repeat && self.composer.empty() && self.working() && self.composer.editing.is_none() && !self.folded() {
+                        // ⌘Return with nothing written: the first waiting
+                        // message goes now. Not past a question that is
+                        // folded: the agent would drop that unanswered.
+                        self.send_first_now();
                     } else if !key.repeat && !self.return_goes_on() {
                         // Return as the settings say while it works; ⌘Return
                         // the other way, but where it is what sends.

@@ -1001,9 +1001,9 @@ impl Talk {
         let sends = sending::sends(key, sending::held_in(&self.composer.editor));
         if ask.str("of") == "allow" {
             // ⌥⌘Return sends what is written and leads on, here too: the
-            // words are no yes. With nothing written it gives the standing
-            // answer: "Always allow …".
-            if enter && sending::primary(key) && held & modifiers::OPTION != 0 && !self.composer.empty() {
+            // words are no yes, nor is what is being said. With neither it
+            // gives the standing answer: "Always allow …".
+            if enter && sending::primary(key) && held & modifiers::OPTION != 0 && (!self.composer.empty() || self.saying && !self.note_is_heard()) {
                 if !self.held_back() && !key.repeat {
                     self.send_onward();
                 }

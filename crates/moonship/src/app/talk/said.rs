@@ -20,6 +20,8 @@ pub(super) enum Asked {
     Send,
     /// Sent the other way, where there are two.
     Other,
+    /// Sent, and on to the next agent that waits.
+    Onward,
 }
 
 /// What is known of what is being said.
@@ -89,7 +91,7 @@ impl Talk {
     pub(super) fn words_first(&mut self, asked: Asked) -> bool {
         let (card, note) = (self.says_to_card(), self.note_is_heard());
         let waits = match &asked {
-            Asked::Send | Asked::Other => self.saying && !note,
+            Asked::Send | Asked::Other | Asked::Onward => self.saying && !note,
             Asked::Card(Pick::Choice(id)) => card && id != TERMINAL && (note || self.says_no(id)),
             Asked::Card(Pick::Answer | Pick::Back | Pick::Fold) | Asked::Turn(_) => card,
             Asked::Card(_) => false,
@@ -127,6 +129,7 @@ impl Talk {
             Asked::Turn(later) => self.turn_question(later),
             Asked::Send => self.dock_press(Press::Send),
             Asked::Other => self.dock_press(Press::Other),
+            Asked::Onward => self.send_onward(),
         }
         true
     }
@@ -135,8 +138,10 @@ impl Talk {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::super::asking::tests::heard::{chat, hears, question, tells};
+    use super::super::sending::pressed;
     use super::*;
     use crate::chat::js::J;
+    use desktop::window::modifiers;
 
     const RUN: &str = r#""of":"allow","title":"Run rm -r build?","choices":[{"id":"yes","name":"Allow","main":true},{"id":"no","name":"Don’t Allow","no":true}]"#;
 
@@ -189,6 +194,37 @@ mod tests {
         talk.card_press(&no());
         assert!(waits(&mut talk) && talk.lands("", false));
         assert_eq!(asked(&talk), ["a1 no "]);
+    }
+
+    /// The key that sends and leads on gives no yes for good while one says
+    /// why not, and waits for the last words, over a card as without one.
+    #[test]
+    fn the_key_that_sends_and_leads_on_waits_for_what_one_says_and_allows_nothing() {
+        let command = if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND };
+        let key = pressed(0x24, command | modifiers::OPTION);
+        let onward = |talk: &mut Talk| std::mem::take(&mut talk.wants).iter().any(|want| matches!(want, Want::Onward));
+        let always = RUN.replace(r#"{"id":"no""#, r#"{"id":"always","name":"Always Allow"},{"id":"no""#);
+        for typed in ["", "Not now, "] {
+            let mut talk = chat();
+            comes(&mut talk, "a1", &always);
+            talk.composer.set(typed);
+            talk.begins_saying(false);
+            assert!(talk.card_key(&key, 1.));
+            assert_eq!((asked(&talk), waits(&mut talk)), (vec![], true), "{typed:?}");
+            assert!(talk.lands("use the other folder", false));
+            assert_eq!((asked(&talk), onward(&mut talk)), (vec![format!("a1 no {typed}use the other folder")], true));
+        }
+        let mut talk = chat();
+        talk.begins_saying(false);
+        talk.send_onward();
+        assert_eq!((asked(&talk), waits(&mut talk)), (vec![], true));
+        assert!(talk.lands("also add tests for it", false));
+        assert_eq!((asked(&talk), onward(&mut talk)), (vec!["send after also add tests for it".to_owned()], true));
+        // With nothing said and nothing written it is the standing answer.
+        let mut talk = chat();
+        comes(&mut talk, "a1", &always);
+        assert!(talk.card_key(&key, 1.));
+        assert_eq!(asked(&talk), ["a1 always "]);
     }
 
     #[test]
