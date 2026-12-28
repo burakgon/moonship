@@ -105,6 +105,17 @@ struct ChatSentFile: Hashable, Identifiable, Sendable {
         }
     }
 
+    /// The same, to be sent on from here. Why it did not come is told to `failed`.
+    func share(_ path: String, failed: @escaping (String) -> Void) {
+        coming[path]?.cancel()
+        Task {
+            do {
+                show(try await bring(path, as: (path as NSString).lastPathComponent, linked: true), .share)
+            } catch is CancellationError {
+            } catch { failed(Self.why(error, linked: true)) }
+        }
+    }
+
     private func bring(_ path: String, as name: String, bytes: Int? = nil, linked: Bool = false) async throws -> URL {
         let size = bytes ?? 0
         guard size <= Self.most else { throw BridgeFailure.overflow }

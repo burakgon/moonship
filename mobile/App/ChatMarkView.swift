@@ -16,7 +16,9 @@ final class ChatMarkView: UIView, UITextInput, UIGestureRecognizerDelegate, UITe
     /// Puts words into the field as a quote, by the row they begin in; none
     /// where nothing can be written.
     var quotes: () -> ((_ words: String, _ row: String) -> Void)? = { nil }
-    private let marks: ChatMarks
+    /// What can be done with a link of a row, and does it; none where nothing can.
+    var links: (_ url: URL, _ row: String) -> (menu: ChatLinkMenu, act: (ChatLinkMenu.Act) -> Void)? = { _, _ in nil }
+    let marks: ChatMarks
     private unowned let list: ChatCollectionView
     private var reading: Task<Void, Never>?
     private lazy var shown = UITextSelectionDisplayInteraction(textInput: self, delegate: self)
@@ -139,6 +141,10 @@ final class ChatMarkView: UIView, UITextInput, UIGestureRecognizerDelegate, UITe
 
     @objc private func held(_ hold: UILongPressGestureRecognizer) {
         guard hold.state == .began else { return follow(hold) }
+        if !marks.stands, let link = link(at: hold.location(in: self)), let (menu, act) = links(link.url, link.row) {
+            if Preferences.shared.haptics { UISelectionFeedbackGenerator(view: self).selectionChanged() }
+            return show(menu, at: link.place, act: act)
+        }
         guard let word = nearest(to: hold.location(in: self)).flatMap(marks.word) else { return }
         if Preferences.shared.haptics { UISelectionFeedbackGenerator(view: self).selectionChanged() }
         begin(Finger(first: word.first, last: word.last, point: hold.location(in: list.superview)), with: nil)
@@ -297,12 +303,8 @@ final class ChatMarkView: UIView, UITextInput, UIGestureRecognizerDelegate, UITe
     ) { (isMenuThere, menuWent) = (false, CACurrentMediaTime()) }
 
     private func share() {
-        guard marks.stands, var page = window?.rootViewController else { return }
-        while let over = page.presentedViewController { page = over }
-        let sheet = UIActivityViewController(activityItems: [marks.copied], applicationActivities: nil)
-        sheet.popoverPresentationController?.sourceView = self
-        sheet.popoverPresentationController?.sourceRect = inSight ?? .zero
-        page.present(sheet, animated: true)
+        guard marks.stands else { return }
+        share([marks.copied], at: inSight ?? .zero)
     }
 
     // MARK: Where the words are

@@ -197,6 +197,8 @@ final class ChatFeed {
     let keys = ChatKeys()
     /// What was done here of what waits elsewhere, and of what Helpers ask.
     let around = ChatAroundHere()
+    /// A link that was chosen in the menu of one that a finger was held on.
+    var linkChosen: ChatLinkChosen?
     let onward = ChatMoving()
     /// The agent's own commands and the files of its folder, once they were
     /// asked for: those of the conversation that is here.

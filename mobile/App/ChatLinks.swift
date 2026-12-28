@@ -154,12 +154,16 @@ extension Computer {
         let files = ChatChange.lines(step["diff"]?.string ?? "").count { $0.kind == .file || $0.kind == .gone }
         guard files < 2, let path = step["what"]?.string?.split(whereSeparator: \.isNewline).first.map(String.init)
         else { return WorkRoute(.changes, terminal, on: self) }
-        let file = ChatLink(path: path)
+        return changes(of: ChatLink(path: path), from: folder, in: terminal)
+    }
+
+    /// Those of one file that a conversation names.
+    func changes(of file: ChatLink, from folder: String, in terminal: Terminal) -> WorkRoute {
         if let (one, path) = repository(holding: file, from: folder, of: terminal) {
             return WorkRoute(.diff(path, of: nil), terminal, on: self, in: one.id.key)
         }
         let own = file.inside(terminal.workspaceFolder, from: folder)
-        return WorkRoute(.diff(own ?? path, of: nil), terminal, on: self)
+        return WorkRoute(.diff(own ?? file.path, of: nil), terminal, on: self)
     }
 
     /// The files among which a conversation names one: those of the inner
@@ -259,30 +263,9 @@ struct ChatLinks: ViewModifier {
             .modifier(ChatFetchedShown(files: feed.fetched, host: host))
             .environment(
                 \.openURL,
-                OpenURLAction { url in
-                    guard let link = ChatLink(url: url) else {
-                        return fleet.press(url, on: host, in: terminal) ? .handled : .discarded
-                    }
-                    opening?.cancel()
-                    opening = Task {
-                        do {
-                            let folder = terminal.folder(of: feed)
-                            do {
-                                try await host.open(link, from: folder, in: terminal)
-                            } catch let to as ChatLinkToSee {
-                                try await feed.fetched.open(to.path)
-                            } catch is ChatLinkElsewhere {
-                                try await feed.fetched.open(link.whole(from: folder))
-                            }
-                        } catch ChatFailure.refused(let why) {
-                            if !Task.isCancelled { refused = why }
-                        } catch {
-                            if !Task.isCancelled { refused = ProjectCopy.message(error) }
-                        }
-                    }
-                    return .handled
-                }
+                OpenURLAction { url in open(url) }
             )
+            .onChange(of: feed.linkChosen) { if let chosen = $1 { _ = open(chosen.url) } }
             .alert(
                 "The file was not opened",
                 isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused = nil } })
@@ -292,5 +275,29 @@ struct ChatLinks: ViewModifier {
                 Text(verbatim: refused ?? "")
             }
             .onDisappear { opening?.cancel() }
+    }
+
+    private func open(_ url: URL) -> OpenURLAction.Result {
+        guard let link = ChatLink(url: url) else {
+            return fleet.press(url, on: host, in: terminal) ? .handled : .discarded
+        }
+        opening?.cancel()
+        opening = Task {
+            do {
+                let folder = terminal.folder(of: feed)
+                do {
+                    try await host.open(link, from: folder, in: terminal)
+                } catch let to as ChatLinkToSee {
+                    try await feed.fetched.open(to.path)
+                } catch is ChatLinkElsewhere {
+                    try await feed.fetched.open(link.whole(from: folder))
+                }
+            } catch ChatFailure.refused(let why) {
+                if !Task.isCancelled { refused = why }
+            } catch {
+                if !Task.isCancelled { refused = ProjectCopy.message(error) }
+            }
+        }
+        return .handled
     }
 }

@@ -748,6 +748,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             guard let self, terminal.chatTakesWords, self.feed.within == nil else { return nil }
             return { words, row in self.feed.quote(words, own: self.marks.row(row)?.isOwn == true) }
         }
+        marking.links = { [weak self] url, _ in self.flatMap { $0.link(url) } }
         aloud = ChatAloudLight(marks, feed, under: collection)
         aloud.place = { [weak self] in self?.lies($0) }
         aloud.goes = { [weak self] in self?.goesAlong(to: $0) }
@@ -1473,6 +1474,27 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         guard feed.stand.top?.answer == .past, layout.under >= 0 else { return }
         feed.stand.fills()
         layout.invalidateLayout()
+    }
+
+    /// What a finger held on a link offers, and does.
+    private func link(_ url: URL) -> (menu: ChatLinkMenu, act: (ChatLinkMenu.Act) -> Void)? {
+        let folder = terminal.folder(of: feed)
+        let menu = ChatLinkMenu(url, folder: folder) { feed.change(of: $0, folder: folder) != nil }
+        return (menu, { [weak self] act in
+            guard let self else { return }
+            let file = ChatLink(url: url)
+            switch act {
+            case .open: feed.linkChosen = ChatLinkChosen(url: url)
+            case .changes:
+                if let file {
+                    let route = host.changes(of: file, from: folder, in: terminal)
+                    fleet.open(route.page, of: terminal.id, on: host, in: route.repository)
+                }
+            case .copyPath: UIPasteboard.general.string = file?.whole(from: folder)
+            case .copyLink: UIPasteboard.general.string = menu.copied
+            case .share: if let file { feed.fetched.share(file.whole(from: folder)) { [feed] in feed.problemWithSend = $0 } }
+            }
+        })
     }
 
     // MARK: Scrolling
