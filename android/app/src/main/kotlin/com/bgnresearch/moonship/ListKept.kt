@@ -12,8 +12,8 @@ import com.bgnresearch.moonship.bridge.WroteTimes
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** What a computer told last for the list, as it is kept on this phone: what its projects, the work in them and the conversations there are called, and when the person last wrote in
- * each. How any of it goes is not among it, nor what they put away. */
+/** What a computer told last for the list, as it is kept on this phone: what its projects, the work in them and the conversations there are called, which conversation each Terminal has, and
+ * when the person last wrote in each. How any of it goes is not among it, nor what they put away. */
 internal object StockKeeping {
     private const val VERSION = 1
     private const val MOST = 1024
@@ -26,6 +26,7 @@ internal object StockKeeping {
             .put("tabs", JSONArray(stock.sidebar.ordered.mapNotNull(stock.tabs::get).map { tab ->
                 JSONObject().put("id", tab.id).put("name", tab.name).put("program", tab.facts.program).put("app", tab.facts.app).put("chat", tab.facts.conversation).put("agent", tab.isAgent)
                     .put("folder", tab.facts.folder).put("title", stock.titles[tab.id]).put("account", stock.accounts[tab.id]).put("parent", stock.sidebar.parents[tab.id])
+                    .put("own", stock.sidebar.chats[tab.id]).put("talk", stock.sidebar.talks[tab.id])
             })).put("pins", JSONArray(stock.sidebar.pins.toList())).put("last", JSONObject(stock.last))
             .put("wrote", marks?.wrote?.let { told -> JSONObject().put("workspaces", times(told.workspaces)).put("terminals", times(told.terminals)).put("projects", times(told.projects)) })
             .put("touched", JSONObject(marks?.touched.orEmpty().mapKeys { it.key.word })).toString()
@@ -50,7 +51,9 @@ internal object StockKeeping {
         } }
         val pins = json.optJSONArray("pins").let { all -> (0 until (all?.length() ?: 0)).mapTo(HashSet()) { all!!.getInt(it) } }
         val last = json.optJSONObject("last").let { all -> all?.keys()?.asSequence().orEmpty().associateWith { all!!.getInt(it) } }
-        return Stock(workspaces("workspaces"), Sidebar(ids.filter { it !in parents }.map { Pane.Terminal(it) }, pins, parents = parents, list = ListMarks(touched = touched, wrote = wrote)),
+        fun named(name: String) = tabs.mapNotNull { (tab, it) -> it.string(name)?.let { chat -> tab.id to chat } }.toMap()
+        return Stock(workspaces("workspaces"), Sidebar(ids.filter { it !in parents }.map { Pane.Terminal(it) }, pins, parents = parents, chats = named("own"), talks = named("talk"),
+            list = ListMarks(touched = touched, wrote = wrote)),
             tabs.associate { it.first.id to it.first }, id, temps = workspaces("temps"), last = last, titles = tabs.mapNotNull { (tab, it) -> it.string("title")?.let { tab.id to it } }.toMap(),
             accounts = tabs.mapNotNull { (tab, it) -> (it.opt("account") as? Int)?.takeIf(AgentProfile.COLOURS.indices::contains)?.let { hue -> tab.id to hue } }.toMap(), keeper = json.string("keeper"))
     }

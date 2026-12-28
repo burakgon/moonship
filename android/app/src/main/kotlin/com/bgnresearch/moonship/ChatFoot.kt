@@ -142,15 +142,16 @@ internal sealed interface FootCard {
     data class Stopped(val by: Hindrance) : FootCard { override val key get() = by.name }
 }
 
-/** Of all that waits what the person is asked comes first. */
+/** Of all that waits what the person is asked comes first. What this phone kept of the conversation says nothing of what it waits on now. */
 private val ChatRoom.card: FootCard?
-    get() = asks.card?.let { FootCard.Asks(it, asks.turn) } ?: hindrance?.let(FootCard::Stopped)
+    get() = if (kept.shows) null else asks.card?.let { FootCard.Asks(it, asks.turn) } ?: hindrance?.let(FootCard::Stopped)
 
 /** What becomes of what is written in [room] now. */
 private fun saying(room: ChatRoom): Saying {
     val writing = room.writing
-    val chat = room.state
-    val asks = room.asking != null
+    // Nor of what becomes of words by that.
+    val chat = room.state.takeUnless { room.kept.shows }
+    val asks = chat != null && room.asking != null
     val can = chat?.can.orEmpty()
     // Nor does anything while its repository is still being cloned: what is said waits for that, and Stop stands on the line that tells of it.
     val clones = chat?.clone != null
@@ -183,9 +184,9 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val found = if (focused && !saying.line && finding == null) suggestions(room, session) else null
     val ended = stood(room.ended)
     val tight = crowded()
-    val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways && !tight && finding == null)
+    val over = Over.of(!there || room.refused != null || ended || room.kept.late, found?.shows == true, card != null, saying.ways && !tight && finding == null)
     // The ways of what is written have the room over the keyboard; without that there is room for both.
-    val live = finding == null && (room.todos != null || room.going.isNotEmpty()) && (over == Over.Nothing || over == Over.Ways && !up)
+    val live = finding == null && !room.kept.shows && (room.todos != null || room.going.isNotEmpty()) && (over == Over.Nothing || over == Over.Ways && !up)
     // What was put into the field is gone on with there.
     val calls = remember(finding) { writing.calls }
     LaunchedEffect(finding, writing.calls) { if (finding != null && writing.calls != calls) room.endFind() }
@@ -365,17 +366,20 @@ internal fun Modifier.orAway(scrolls: Boolean = false) = layout { measurable, co
     layout(placed.width, if (fits) placed.height else 0) { if (fits) placed.place(0, 0) }
 }
 
-/** The way to the computer, to the chat on it, and to a conversation that ended in its Terminal while something was still written for it. */
+/** The way to the computer, to the chat on it, and to a conversation that ended in its Terminal while something was still written for it; and that what is new is on its way. As of when that is
+ * which one reads meanwhile is said with it. */
 @Composable
 private fun FootNet(state: WorkspaceState, session: Session, room: ChatRoom, ended: Boolean, modifier: Modifier) {
     val refused = room.refused
+    val note = asOfWords(room)
     when {
-        !room.host.online -> ConnectionLine(state.fleet, room.host, modifier, tag = "net")
+        !room.host.online -> ConnectionLine(state.fleet, room.host, modifier, tag = "net", note = note)
         ended -> NetLine(Net.Failed, if (room.outbox.isEmpty()) t(R.string.foot_ended) else pluralStringResource(R.plurals.foot_ended_unsent, room.outbox.size, room.outbox.size), modifier, "chat-ended",
             t(R.string.chat_show_terminal)) { room.host.endTalk(session) }
         // Over an empty page its reason is said there, at length.
         refused != null -> NetLine(Net.Failed, if (room.items.isEmpty()) t(R.string.form_no_chat) else said(refused), modifier, "chat-refused",
             t(R.string.chat_try_again)) { room.attach() }
+        else -> NetLine(Net.Dialing, t(R.string.chat_catching_up), modifier, "chat-late", note = note)
     }
 }
 

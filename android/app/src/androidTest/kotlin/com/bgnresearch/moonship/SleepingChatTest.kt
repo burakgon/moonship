@@ -203,10 +203,10 @@ internal class SleepingChatTest {
         ui.waitUntil(5_000) { chat.heard("go-on").isNotEmpty() }
         assertEquals("off", chat.heard("go-on").single().getString("at"))
         assertTrue("nothing woke it", chat.heard("act").isEmpty())
-        // That its plan is used up its Terminal says itself.
+        // Used up, it says so as in any other chat, and nothing is left there to be taken back.
         main { chat.tells(more = options(ASLEEP).put("planStop", JSONObject(stop.toString()).put("case", "used-up"))) }
         gone(GoingWay.Off.tag)
-        gone("going-on")
+        seen("going-on")
     }
 
     private fun picture(name: String) {

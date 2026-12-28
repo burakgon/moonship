@@ -483,6 +483,16 @@ class ListBlocksTest {
             assertEquals(before, places(stock.now(keeper, "Studio", "No Project", here = false, lost = true, emptyList(), emptyMap(), front = null)))
     }
 
+    /** Which conversation each Terminal has is kept with them: so a tab stands here with what this phone has of that, before its computer answers. */
+    @Test fun whatIsKeptNamesTheConversationOfEachTerminal() {
+        val told = stock(four, id = "a", keeper = "k1").let { of -> Stock(of.workspaces, of.sidebar.copy(chats = mapOf(1 to "c-own"), talks = mapOf(3 to "9f-one", 4 to "9f-two")), of.tabs, "a", keeper = "k1") }
+        val kept = StockKeeping.read(StockKeeping.write(told, now), "a")!!.sidebar
+        assertEquals(listOf("c-own", null, "9f-one", "9f-two", null), listOf(1, 2, 3, 4, 5).map(kept::named))
+        assertEquals("its own chats and those that go on in a Terminal", setOf(1) to setOf(3, 4), kept.chats.keys to kept.talks.keys)
+        val before = JSONObject(StockKeeping.write(told, now)).also { all -> all.getJSONArray("tabs").let { tabs -> for (n in 0 until tabs.length()) tabs.getJSONObject(n).run { remove("own"); remove("talk") } } }
+        assertEquals("of a list that was kept before it named them", emptyMap<Int, String>(), StockKeeping.read(before.toString(), "a")!!.sidebar.run { chats + talks })
+    }
+
     @Test fun whatAHandDidToTheDrawersIsKeptForEachComputer() {
         val hands = mapOf("a//code/orbit" to Order.Hand(true, now), "a/" to Order.Hand(false, 12), "a//code/two words" to Order.Hand(false, 0), "b//code/orbit" to Order.Hand(false, now))
         val kept = listOf("a", "b", "c").associate { DrawerHands.name(it) to DrawerHands.lines(it, hands) }

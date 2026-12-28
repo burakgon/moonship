@@ -29,6 +29,8 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
         private set
     /** The one of these for which it is known where it opens. */
     var placed = 0
+    /** That was by what this phone kept of the conversation, and not by what its program tells. */
+    var byCopy = false
     /** The last words of the conversation, by their place and how long they are, and those there were as the end was left. */
     private var newest = 0.0 to 0
     private var known = newest
@@ -60,12 +62,12 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
     private var up = 0
     private var left: Long? = null
 
-    /** The conversation has these [items]; [renewed]: another count of them began. */
+    /** The conversation has these [items]; [renewed]: another count of them began, as after its program was started anew. */
     fun heard(items: List<ChatItem>, renewed: Boolean = false) {
         val last = items.lastOrNull { it.says }
         newest = (last?.at ?: 0.0) to (last?.text?.length ?: 0)
-        // The rows are named anew.
-        if (renewed && top.row != null) {
+        // What stood there may be no more.
+        if (renewed && top.row?.let { row -> items.none { it.id == row.drop(1) } } == true) {
             top.clear()
             follows = true
         }

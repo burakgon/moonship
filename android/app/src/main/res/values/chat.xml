@@ -108,6 +108,10 @@
     <string name="chat_quote">Quote</string>
     <string name="chat_reply">Reply</string>
     <string name="chat_yesterday">Yesterday %1$s</string>
+    <!-- Over the field of a chat, while its computer is away or has yet to tell what is new: as of when that is which one reads. "As of 10:32", "As of Fri 10:32", "As of 22 Dec" -->
+    <string name="chat_as_of">As of %1$s</string>
+    <!-- Its computer is reached, and what is new in the chat is on its way. -->
+    <string name="chat_catching_up">Catching up…</string>
     <string name="chat_picture_place">%1$d of %2$d</string>
     <string name="chat_picture_broken">This picture can’t be shown.</string>
     <string name="chat_file_elsewhere">This file is not in the project.</string>

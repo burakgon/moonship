@@ -152,6 +152,34 @@ class ChatPicturesTest {
         job.cancel()
     }
 
+    /** Where the conversation's own copy has a picture nobody is asked for it, and one that comes stays with that: also once the chat goes. */
+    @Test fun theOnesOfTheCopyAreThereAndNewOnesStayWithIt() = runBlocking {
+        val job = Job()
+        val asked = ArrayList<String>()
+        val place = folder.newFolder("copy")
+        val kept = object : ChatShelf.Kept {
+            override suspend fun find(id: String) = place.resolve(id).resolve("shot.png").takeIf { it.isFile }
+            override suspend fun keep(id: String, called: String, picture: java.io.ByteArrayOutputStream) =
+                if (id == picture(2).id) null else place.resolve(id).apply { mkdirs() }.resolve(called).apply { writeBytes(picture.toByteArray()) }
+        }
+        place.resolve(picture(0).id).apply { mkdirs() }.resolve("shot.png").writeBytes(byteArrayOf(9))
+        val shelf = ChatShelf(CoroutineScope(coroutineContext + job), folder.newFolder("cache"), { _, _ -> Drawn() }, kept) { picture, _ ->
+            asked += picture.id
+            ChatShelf.Part(byteArrayOf(1, 2), 2, "image/png")
+        }
+        for (n in 0..2) shelf.want(picture(n))
+        until { shelf.tiles.size == 3 }
+        assertEquals(setOf(picture(1).id, picture(2).id), asked.toSet())
+        assertEquals(listOf<Byte>(9), shelf.files[picture(0).id]?.readBytes()?.toList())
+        val (own, other) = shelf.files[picture(1).id]!! to shelf.files[picture(2).id]!!
+        assertTrue("it stays with the copy: $own", own.startsWith(place))
+        assertFalse("one that is too large for that is there while the chat is: $other", other.startsWith(place))
+        shelf.clear()
+        until { !other.exists() }
+        assertEquals(listOf<Byte>(1, 2), own.readBytes().toList())
+        job.cancel()
+    }
+
     @Test fun aHeavyOneComesOnceItIsPressed() = runBlocking {
         val job = Job()
         var asked = 0

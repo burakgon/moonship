@@ -230,8 +230,6 @@ internal class Computer(
     }
 
     private fun kept(chat: String) = ChatKeep.of(app, profile.id, chat, profile.keeper)
-    /** The conversation Terminal [id] holds. */
-    private fun Sidebar.named(id: Int) = chats[id] ?: talks[id]
 
     /** What was written in a chat and never sent, where its tab was closed meanwhile: the person can still take the words. */
     var unsent by mutableStateOf<String?>(null)
@@ -254,6 +252,7 @@ internal class Computer(
     /** Its Terminal is gone, or holds another conversation. What was written for this one and never sent is in its field again where another
      * Terminal holds it; where none does, the person can still take the words. */
     private fun leave(room: ChatRoom) {
+        room.kept.leaves()
         room.close()
         room.shelf.clear()
         // The computer was started anew, and its chats come back as their programs do, maybe much later: what was said waits for that.
@@ -880,6 +879,7 @@ internal class Computer(
     }
 
     private fun accept(layout: Sidebar) {
+        standing = false
         val first = phase == Phase.Verifying && liveSince == null
         if (first) established()
         // Its ages are counted by this phone's clock from here on: the computer's may be hours off. What a plan read says
@@ -991,7 +991,26 @@ internal class Computer(
 
     /** A tab of the list this phone kept of the computer: it comes to the front as soon as that tells its tabs. */
     private fun comesTo(id: Int) {
-        if (sessions.isEmpty() && !online) selected = id
+        if ((sessions.isEmpty() || standing) && !online) selected = id
+    }
+
+    /** The tabs that are here are those this phone kept: since the app began the computer has told none. */
+    private var standing = false
+
+    /** Those tabs of the [stock] this phone kept of which it has the conversation too ([there]) stand here as after a connection that was lost, until the computer tells its own: what was said in
+     * them is read before that is reached, and also where it is not. */
+    fun stands(stock: Stock, there: List<Int>) {
+        if (!profile.isBridge || sessions.isNotEmpty() || online || liveSince != null || stock.keeper == null || stock.keeper != profile.keeper) return
+        val shown = there.filter { it in stock.sidebar.chats || talksAsChats }
+        if (shown.isEmpty()) return
+        sidebar = Sidebar(shown.map { Pane.Terminal(it) }, chats = stock.sidebar.chats.filterKeys(shown::contains), talks = stock.sidebar.talks.filterKeys(shown::contains))
+        for (id in shown) {
+            val tab = stock.tabs[id] ?: continue
+            facts[id] = tab.facts.copy(name = tab.name)
+            sessions[id] = Session(this, id).also { it.rememberFolder(tab.facts.folder) }
+        }
+        standing = true
+        selectedSession?.let(::enterTalk)
     }
 
     /** A person looks at tab [id]: what came there while it was open waits nowhere as new any more. Said once for each time something came. A computer of before
@@ -1087,6 +1106,8 @@ internal class Computer(
         if (background == !value || retired) return
         // While its computer is there to be told.
         if (!value) finishClose()
+        // The app may never come back to this.
+        if (!value) for (room in rooms.values) room.kept.leaves()
         opening = null
         background = !value
         probe?.cancel()
@@ -1266,7 +1287,7 @@ internal class Computer(
 
     /** A tab on its way to be closed, or all of a row, and the helpers that close with it. What runs there lives until the time for Undo is over, or the person
      * goes on to something else: only Undo and a lost connection call it off. It is asked for once, and never again on a new connection. */
-    inner class PendingClose(val session: Session, others: List<Session>, private val helpers: List<Session>, val name: String, val duration: Long) {
+    internal inner class PendingClose(val session: Session, others: List<Session>, private val helpers: List<Session>, val name: String, val duration: Long) {
         private val tabs = listOf(session) + others
         private val targets = tabs + helpers
         private val token = connectionId
@@ -1532,6 +1553,7 @@ internal class Computer(
     fun part() { parting = neighbours.goodbye() }
 
     private fun clearSessions() {
+        standing = false
         sessions.values.toList().forEach(Session::close)
         sessions.clear()
         facts.clear()
@@ -1606,3 +1628,6 @@ private const val NAMED = 3_000L
 
 /** How long after a computer in between said that it does not reach this one it is asked again. */
 private const val REFUSED = 20_000L
+
+/** The conversation Terminal [id] holds. */
+internal fun Sidebar.named(id: Int): String? = chats[id] ?: talks[id]

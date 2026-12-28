@@ -70,8 +70,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** What says some words in a chat, or the [messages] of the person's own: its program looks through all of the conversation, of which this phone holds a part alone (0.49). As it comes to one of them
- * the chat [goes] there, and nowhere where there is none. */
+/** What says some words in a chat, or the [messages] of the person's own: its program looks through all of the conversation, of which this phone holds a part alone (0.49); where that does not
+ * answer, that part is looked through here. As it comes to one of them the chat [goes] there, and nowhere where there is none. */
 @Stable
 internal class ChatFinding(private val line: ChatLine, private val scope: CoroutineScope, private val messages: Boolean = false, private val goes: (One?, String) -> Unit = { _, _ -> }) {
     /** An item that has them: the [line] they are in, how many [times] it has them, the [turn] it is in, and when a message was [said]. */
@@ -91,6 +91,9 @@ internal class ChatFinding(private val line: ChatLine, private val scope: Corout
         private set
     var failed by mutableStateOf(false)
         private set
+    /** What was found is only of what this phone has: the computer is asked once it is there again. */
+    var partly by mutableStateOf(false)
+        private set
     /** What was looked for last. */
     private var looked by mutableStateOf<String?>(null)
     private var asking: Job? = null
@@ -100,7 +103,7 @@ internal class ChatFinding(private val line: ChatLine, private val scope: Corout
         get() {
             if (failed || sought != looked || asks && at == null) return null
             val at = at?.takeIf { it in found.indices } ?: return Found(0, 0)
-            return Found(found.subList(0, at).sumOf { it.times } + 1, found.sumOf { it.times }, more = before != null, line = found[at].line)
+            return Found(found.subList(0, at).sumOf { it.times } + 1, found.sumOf { it.times }, more = before != null || partly && line.more, line = found[at].line)
         }
 
     /** Other words stand there: they are looked for a moment after the last letter. */
@@ -110,6 +113,7 @@ internal class ChatFinding(private val line: ChatLine, private val scope: Corout
         asking?.cancel()
         looked = sought
         failed = false
+        partly = false
         at = null
         asks = messages || sought.isNotEmpty()
         if (!asks) {
@@ -153,6 +157,10 @@ internal class ChatFinding(private val line: ChatLine, private val scope: Corout
         var next = before.takeUnless { anew }
         var lost = false
         for (part in 0 until PARTS) {
+            if (!line.connected) {
+                lost = true
+                break
+            }
             val request = JSONObject().put("do", "find").putOpt("words", sought.ifEmpty { null }).putOpt("of", if (messages) "user" else null).putOpt("before", next)
             val told = try { line.ask(request, again = false) }
                 catch (cancelled: CancellationException) { throw cancelled }
@@ -167,10 +175,30 @@ internal class ChatFinding(private val line: ChatLine, private val scope: Corout
             next = told.text("before").ifEmpty { null }
             if (all.size > had.size || next == null) break
         }
+        if (lost && anew) all = here()
         found = all
-        before = next
-        failed = lost
+        before = next.takeUnless { lost && anew }
+        partly = lost && anew && all.isNotEmpty()
+        failed = lost && !partly
         asks = false
+    }
+
+    /** What this phone has of it that says the words, the newest first. */
+    private fun here(): List<One> {
+        val all = line.items
+        // A message was said as the turn after it began.
+        var began: Long? = null
+        return (all.lastIndex downTo 0).mapNotNull { at ->
+            val item = all[at]
+            if (item.kind == "turn") began = item.json.optLong("began").takeIf { it > 0 }
+            if (messages && !item.own) return@mapNotNull null
+            val text = if (item.kind == "step") listOfNotNull(item.about, item.acted.ifEmpty { null }).joinToString("\n") else item.text
+            val places = text.places(sought)
+            if (text.isBlank() || places.isEmpty() && sought.isNotEmpty()) return@mapNotNull null
+            val from = places.firstOrNull()?.min ?: text.indexOfFirst { !it.isWhitespace() }
+            val end = text.indexOf('\n', from).let { if (it < 0) text.length else it }
+            One(item.id, text.substring(text.lastIndexOf('\n', from) + 1, end).trim().take(LINE), item.turn, maxOf(places.size, 1), began.takeIf { item.own && item.turn == null })
+        }
     }
 
     private fun of(told: JSONObject): One? = One(told.text("id").ifEmpty { return null }, told.text("line"), told.text("turn").ifEmpty { null }, told.optInt("times", 1).coerceAtLeast(1),
@@ -186,6 +214,8 @@ internal class ChatFinding(private val line: ChatLine, private val scope: Corout
 
     companion object {
         const val REST = 250L
+        /** So much of a line is shown of what says them. */
+        private const val LINE = 200
         /** The program looks through a part at a time, and as often as this it is asked for the next. */
         private const val PARTS = 30
     }
@@ -299,8 +329,8 @@ internal fun Computer.find(session: Session) {
 @Composable
 private fun Follows(finding: ChatFinding, room: ChatRoom) {
     LaunchedEffect(finding) { snapshotFlow { finding.sought }.collect { finding.typed() } }
-    LaunchedEffect(finding, room.ready, finding.failed) {
-        if (!room.ready || !finding.failed) return@LaunchedEffect
+    LaunchedEffect(finding, room.ready, finding.failed || finding.partly) {
+        if (!room.ready || !finding.failed && !finding.partly) return@LaunchedEffect
         delay(ChatFinding.REST)
         finding.look()
     }

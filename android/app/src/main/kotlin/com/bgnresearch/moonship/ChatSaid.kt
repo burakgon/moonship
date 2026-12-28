@@ -135,17 +135,24 @@ private val ChatItem.began: Long? get() = json.optLong("began").takeIf { it > 1_
 
 /** A moment, as short as it can be said: "14:05", [yesterday]'s "Yesterday 14:05", "20 Dec 14:05", and of another year its date alone. */
 internal fun momentSaid(at: Long, now: Long, zone: TimeZone, locale: Locale, yesterday: String): String {
-    fun of(millis: Long) = Calendar.getInstance(zone, Locale.ROOT).apply { timeInMillis = millis }
-    fun day(of: Calendar) = Math.floorDiv(of.timeInMillis + of.get(Calendar.ZONE_OFFSET) + of.get(Calendar.DST_OFFSET), 86_400_000L)
     fun date(pattern: String) = SimpleDateFormat(pattern, locale).apply { timeZone = zone }.format(Date(at))
-    val (then, today) = of(at) to of(now)
+    fun year(millis: Long) = calendar(millis, zone).get(Calendar.YEAR)
     val time = timeOfDay(at, zone)
+    val days = daysSince(at, now, zone)
     return when {
-        day(today) - day(then) <= 0 -> time
-        day(today) - day(then) == 1L -> yesterday.format(time)
-        then.get(Calendar.YEAR) == today.get(Calendar.YEAR) -> date("d MMM") + " " + time
+        days <= 0 -> time
+        days == 1L -> yesterday.format(time)
+        year(at) == year(now) -> date("d MMM") + " " + time
         else -> date("d MMM yyyy")
     }
+}
+
+private fun calendar(millis: Long, zone: TimeZone) = Calendar.getInstance(zone, Locale.ROOT).apply { timeInMillis = millis }
+
+/** How many days, by the calendar, lie between [at] and [now]: none on the same one. */
+internal fun daysSince(at: Long, now: Long, zone: TimeZone): Long {
+    fun day(of: Calendar) = Math.floorDiv(of.timeInMillis + of.get(Calendar.ZONE_OFFSET) + of.get(Calendar.DST_OFFSET), 86_400_000L)
+    return day(calendar(now, zone)) - day(calendar(at, zone))
 }
 
 /** [at] by the clock of [room]'s computer, in words. A day that ends while it stands there makes yesterday of it. */

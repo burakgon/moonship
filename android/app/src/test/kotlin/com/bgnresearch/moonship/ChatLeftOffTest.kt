@@ -146,6 +146,38 @@ class ChatLeftOffTest {
         assertNull(line.after)
     }
 
+    /** What this phone kept of the chat as the app ended stands there first: what was said since is new to them, however long its computer takes to tell it, and also where the chat was opened before
+     * the copy was read. */
+    @Test fun whatWasSaidSinceTheCopyIsNew() {
+        for (opened in listOf(false, true)) {
+            var time = 0L
+            val line = ChatLeftOff { time }
+            if (opened) line.comes(emptyList(), false)
+            line.kept(items(*first))
+            line.comes(items(*first), false)
+            line.told(items(*first), false)
+            assertNull(line.after)
+            time = 60_000
+            val now = items(*first, said("b", 6, "Found it."))
+            line.told(now, true)
+            assertEquals("a", line.after?.id)
+            assertEquals(listOf("I look.", "New", "ss", "Found it."), rows(now, line.after).takeLast(4))
+        }
+        // Nothing was: what comes while they look is no news.
+        val line = ChatLeftOff { 0 }
+        line.comes(emptyList(), false)
+        line.kept(items(*first))
+        line.told(items(*first), true)
+        line.told(items(*first, said("b", 6, "Found it.")), true)
+        assertNull(line.after)
+        // One who looked already when it was read has nothing behind them.
+        val seen = ChatLeftOff { 0 }
+        seen.comes(items(*first), true)
+        seen.kept(items(first[0]))
+        seen.told(items(*first), true)
+        assertNull(seen.after)
+    }
+
     @Test fun theWayToTheEndSaysThatSomethingNewWasSaidThere() {
         val stand = ChatStand { 0 }
         stand.heard(items(*first))

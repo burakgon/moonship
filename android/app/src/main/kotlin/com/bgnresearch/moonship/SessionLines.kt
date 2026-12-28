@@ -117,15 +117,16 @@ internal fun SleepLine(session: Session, modifier: Modifier, tag: String) {
         Sleep.Waking -> NetLine(Net.Waking, t(R.string.sleep_waking), modifier, tag, stirred = session.stirred)
         Sleep.NotWoken -> NetLine(Net.Failed, t(R.string.sleep_not_woken, said(session.facts.sleepSays)), modifier, tag, t(R.string.kit_try_again),
             stirred = session.stirred, onAction = wake)
-        else -> NetLine(Net.Asleep, t(R.string.sleep_asleep), modifier, tag, t(R.string.sleep_wake), t(R.string.sleep_press_return), session.stirred, wake)
+        else -> NetLine(Net.Asleep, t(R.string.sleep_asleep), modifier, tag, t(R.string.sleep_wake), t(R.string.sleep_press_return), session.stirred, onAction = wake)
     }
 }
 
 /** What stands between the person and [host], over the foot of its work, with the way on: it is being reached, it cannot be, it asks for
- * something first. [instead] are words that press more now, as those of an input that did not get through; the way on stays the same. */
+ * something first. [instead] are words that press more now, as those of an input that did not get through; the way on stays the same. A [note]
+ * under them says of when that is which one sees. */
 @Composable
 internal fun ConnectionLine(fleet: Fleet, host: Computer, modifier: Modifier = Modifier, tag: String = "connection", instead: String? = null,
-    spoken: String? = null) {
+    spoken: String? = null, note: String? = null) {
     val connect = connecting(fleet)
     val name = visibleText(host.profile.name)
     // Where only another computer leads to it and that one is away, that one is what is the matter.
@@ -133,7 +134,7 @@ internal fun ConnectionLine(fleet: Fleet, host: Computer, modifier: Modifier = M
     val between = visibleText(first.profile.name)
     var restarted by remember(host) { mutableStateOf(false) }
     @Composable fun line(state: Net, words: String, action: String?, run: () -> Unit = {}) =
-        NetLine(if (instead == null) state else Net.Failed, instead ?: words, modifier, tag, action, spoken, onAction = run)
+        NetLine(if (instead == null) state else Net.Failed, instead ?: words, modifier, tag, action, spoken, note = note, onAction = run)
     val reason = first.failure
     // Beside words of the input it would seem to stop those.
     val stop = if (instead == null) t(R.string.stop) else null

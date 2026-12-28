@@ -81,10 +81,15 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     /** Its agent, by the name Moonship has for it and by its own. */
     agent: Pair<String, String> = "claude" to "Claude Code",
     /** Of which its program is. */
-    version: String = "0.29.0") {
-    val host = Computer(activity.application as MoonshipApp, Profile("told", Endpoint("192.0.2.1", "guest"), automatic = false)) { null }
+    version: String = "0.29.0",
+    /** Its computer: a copy of the conversation stays on the phone where that has it. */
+    profile: Profile = Profile("told", Endpoint("192.0.2.1", "guest"), automatic = false),
     /** Each has a name of its own: what a chat was told and what was chosen in it stay on the phone, and are nothing of the next test's. */
-    val room = ChatRoom(host, TERMINAL, "told-" + UUID.randomUUID(), follows)
+    called: String = "told-" + UUID.randomUUID(),
+    /** Its computer is not reached until it [isThere] or [returns]. */
+    away: Boolean = false) {
+    val host = Computer(activity.application as MoonshipApp, profile) { null }
+    val room = ChatRoom(host, TERMINAL, called, follows)
     val session = Session(host, TERMINAL)
     val fleet = ViewModelProvider(activity)[Fleet::class.java]
     private val state = WorkspaceState(fleet, host)
@@ -115,18 +120,24 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
 
     init {
         // The foot of a chat whose computer is away shows the way to that. Only a connection makes a computer be there, and only the app in front of a person.
-        now("phase", Phase.Online)
+        now("phase", if (away) Phase.Stopped else Phase.Online)
         now("background", false)
-        if (follows) now("sidebar", host.sidebar.copy(talks = mapOf(TERMINAL to room.chat)))
-        begins("k")
-        tells()
-        isReady()
+        if (follows) now("sidebar", host.sidebar.copy(talks = mapOf(TERMINAL to room.chat))) else if (host.app.has(host.id)) now("sidebar", host.sidebar.copy(chats = mapOf(TERMINAL to room.chat)))
+        if (!away) {
+            begins("k")
+            tells()
+            isReady()
+        }
     }
 
-    private fun begins(epoch: String) {
+    /** Whether the phone asks for what changed since alone. */
+    private fun begins(epoch: String): Boolean {
+        var since = false
+        room.kept.connects()
         room.line.connect { owed, receive, over ->
             tell = receive
             end = over
+            since = JSONObject(owed.decodeToString().substringBefore('\n')).optJSONObject("since")?.optString("epoch") == epoch
             hear(owed)
             object : ChatPipe {
                 override fun write(bytes: ByteArray): Boolean {
@@ -137,6 +148,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
             }
         }
         say(hello.put("epoch", epoch))
+        return since
     }
 
     /** That this is all there is of it so far. */
@@ -147,9 +159,21 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         tell = null
         end(LinkException(Failure.Offline))
     }
-    fun returns() {
-        begins("k")
+    /** It is there again, with what was said [since]; all of it is told where the phone knows nothing of it any more. */
+    fun returns(vararg since: JSONObject) {
+        val knows = begins("k")
+        since.forEach { items[it.getString("id")] = it }
+        val told = if (knows) since.toList() else items.values.sortedBy { it.getDouble("at") }
+        if (told.isNotEmpty()) tells(*told.toTypedArray())
         isReady()
+    }
+
+    /** The conversation is that of the chat [before] the app was started anew. */
+    fun goesOnFrom(before: ToldChat) { items.putAll(before.items) }
+    /** The chat asks how it goes on: nothing is said to that yet. */
+    fun isAsked() {
+        room.kept.connects()
+        room.line.connect { _, _, _ -> object : ChatPipe { override fun write(bytes: ByteArray) = true; override fun close() = Unit } }
     }
 
     /** Its program began anew: nothing of the conversation is there until it is told again. */

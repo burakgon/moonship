@@ -10,6 +10,7 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -148,17 +149,17 @@ internal enum class Net {
  * to Studio", "Sign-in needed" with Sign In, "Input was not sent" with Keep Typing. The way on is words at the line's end; it goes
  * under what is said where both have no room. TalkBack hears a new state, but of the tries at reaching the computer only the first
  * and the one that was asked for here; it says [spoken] where the words are too short to be understood without the page. [stirred]
- * counts what was typed and not taken: each time the line lights up once, and TalkBack says it again. */
+ * counts what was typed and not taken: each time the line lights up once, and TalkBack says it again. A [note] is said small under the words. */
 @Composable
 internal fun NetLine(state: Net, words: String, modifier: Modifier = Modifier, tag: String = "", action: String? = null, spoken: String? = null,
-    stirred: Int = 0, onAction: () -> Unit = {}) {
+    stirred: Int = 0, note: String? = null, onAction: () -> Unit = {}) {
     val voice = remember { Voice() }
     val light = lit(stirred, voice, words)
     val over = ink.text
     Row(modifier.fillMaxWidth().heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).background(Plane.raised)
         .drawBehind { if (light.value > 0) drawRect(over, alpha = light.value * .16f) }.tagged(tag)
         .padding(start = Measure.inset, end = if (action == null) Measure.inset else Measure.inset - ACTION), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
-        AtFirstLine(Type.row, Modifier.padding(top = LINE)) {
+        AtFirstLine(Type.row, Modifier.padding(top = if (note == null) LINE else NOTED)) {
             when (state) {
                 Net.Offline -> Glyph(G.WifiOff, tint = ink.muted, size = 18.dp.grown())
                 Net.Dialing -> TurningRing(size = 18.dp.grown(), tint = ink.muted)
@@ -175,7 +176,7 @@ internal fun NetLine(state: Net, words: String, modifier: Modifier = Modifier, t
             voice.asked()
             onAction()
         }, Modifier.weight(1f), Modifier.tells(words, another = state == Net.Dialing, voice = voice)
-            .then(if (spoken == null) Modifier else Modifier.semantics { contentDescription = spoken }))
+            .then(if (spoken == null) Modifier else Modifier.semantics { contentDescription = spoken }), note)
     }
 }
 
@@ -204,19 +205,28 @@ internal fun lit(stirred: Int, voice: Voice, words: String): Animatable<Float, A
 /** For how long that is, in ms. */
 private const val LIT = 900L
 
-/** What a line says, with what can be done about it in words at its end, or under it. [told] is how TalkBack hears the words. */
+/** What a line says, with what can be done about it in words at its end, or under it. [told] is how TalkBack hears the words. A [note] stands small under them. */
 @Composable
-internal fun LineWords(words: String, action: String?, tag: String, onAction: () -> Unit, modifier: Modifier, told: Modifier) =
-    WordsAndEnd(Type.row, modifier, around = LINE, below = -LINE, hang = ACTION, end = action?.let { word -> {
+internal fun LineWords(words: String, action: String?, tag: String, onAction: () -> Unit, modifier: Modifier, told: Modifier, note: String? = null) {
+    val over = if (note == null) LINE else NOTED
+    WordsAndEnd(Type.row, modifier, around = over, below = -over, hang = ACTION, end = action?.let { word -> {
         Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).clickable(role = Role.Button, onClick = onAction).tagged(tag)
             .padding(horizontal = ACTION), contentAlignment = Alignment.CenterStart) {
             Text(word, color = Brand.word, style = Type.heading)
         }
     } }) {
-        NameText(words, Modifier.padding(vertical = LINE).then(told), style = Type.row.copy(fontWeight = FontWeight.Medium))
+        val style = Type.row.copy(fontWeight = FontWeight.Medium)
+        if (note == null) NameText(words, Modifier.padding(vertical = over).then(told), style = style)
+        else Column(Modifier.padding(vertical = over)) {
+            NameText(words, told, style = style)
+            Text(note, color = ink.muted, style = Type.small)
+        }
     }
+}
 
 /** Over and under the words of a line: one line of them and these two are a touch target. */
 internal val LINE = 14.dp
+/** The same where a note stands under them: the line is hardly higher with it. */
+private val NOTED = 7.dp
 /** On both sides of what is pressed in a line. */
 private val ACTION = 10.dp

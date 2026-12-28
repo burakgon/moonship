@@ -207,15 +207,24 @@ internal class ChatTiles(pictures: List<ChatPicture>, room: Float, folded: Boole
 
 /** A chat's pictures on this phone. Each comes whole from its computer, part
  * after part, a few at once and only while it is in sight; it is kept as a
- * file until the chat goes, and read small for its tile. */
+ * file until the chat goes, or with the conversation's own copy where there is
+ * one ([Kept]), and read small for its tile. */
 internal class ChatShelf(
     private val scope: CoroutineScope,
     root: File,
     /** A tile as it is drawn, of a file: none when it can't be. */
     private val small: suspend (File, ChatPicture) -> ImageBitmap?,
+    private val kept: Kept? = null,
     private val ask: suspend (ChatPicture, Int) -> Part,
 ) {
     class Part(val data: ByteArray, val bytes: Int, val type: String)
+
+    /** Where the pictures of a conversation stay on this phone ([ChatCopies]), by what the conversation calls each. */
+    interface Kept {
+        suspend fun find(id: String): File?
+        /** The one that came as [picture] stays as a file called [called]; none where it can't. */
+        suspend fun keep(id: String, called: String, picture: ByteArrayOutputStream): File?
+    }
 
     /** The tiles that were read, by picture. */
     val tiles = mutableStateMapOf<String, ImageBitmap>()
@@ -295,7 +304,7 @@ internal class ChatShelf(
         var found: File? = null
         var tile: ImageBitmap? = null
         try {
-            found = files[id] ?: run {
+            found = files[id] ?: kept?.find(id) ?: run {
                 val data = parts.remove(id) ?: ByteArrayOutputStream()
                 val type: String
                 while (true) {
@@ -312,10 +321,11 @@ internal class ChatShelf(
                         return go()
                     }
                 }
-                val own = File(place, UUID.randomUUID().toString())
-                withContext(Dispatchers.IO) {
+                val called = file(picture.name, type)
+                kept?.keep(id, called, data)?.also { missed() } ?: withContext(Dispatchers.IO) {
+                    val own = File(place, UUID.randomUUID().toString())
                     own.mkdirs()
-                    File(own, file(picture.name, type)).apply { outputStream().use { data.writeTo(it) } }
+                    File(own, called).apply { outputStream().use { data.writeTo(it) } }
                 }
             }
             tile = small(found, picture)
@@ -342,14 +352,22 @@ internal class ChatShelf(
         go()
     }
 
-    /** The oldest go once there are too many: they come again when seen. */
+    /** Those that went as another one stayed come again when they are looked at. */
+    private suspend fun missed() {
+        val all = files.toMap()
+        val gone = withContext(Dispatchers.IO) { all.filterValues { !it.isFile }.keys }
+        for (id in gone) files.remove(id)
+        if (gone.isNotEmpty()) fileOrder.removeAll { it.first in gone }
+    }
+
+    /** The oldest go once there are too many: they come again when seen. What stays with the conversation's copy goes with that alone. */
     private fun letGo() {
         while (tileOrder.size > KEPT_TILES) tiles.remove(tileOrder.removeAt(0))
         var bytes = fileOrder.sumOf { it.second }
         while (bytes > KEPT_BYTES && fileOrder.size > 1 && fileOrder[0].first != large) {
             val (id, size) = fileOrder.removeAt(0)
             bytes -= size
-            files.remove(id)?.let { file -> scope.launch(Dispatchers.IO) { file.parentFile?.deleteRecursively() } }
+            files.remove(id)?.takeIf { it.startsWith(folder) }?.let { file -> scope.launch(Dispatchers.IO) { file.parentFile?.deleteRecursively() } }
         }
     }
 

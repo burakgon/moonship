@@ -65,6 +65,46 @@ class ChatFindingTest {
         assertNull("nothing lights up any more", went.last())
     }
 
+    /** Its computer does not answer: what this phone has of it is looked through, and all of it once that is there again. */
+    @Test fun withItsComputerAwayWhatIsHereIsLookedThrough() = played(folder.root) {
+        val phone = phone()
+        for (json in listOf("""{"id":"u","kind":"user","at":1,"text":"How far is Orbit?"}""", """{"id":"t","kind":"turn","at":2,"began":1000,"ms":9000,"end":"done"}""",
+            """{"id":"s","kind":"step","at":3,"verb":"run","title":"Run","what":"make orbit","state":"done","turn":"t"}""",
+            """{"id":"w","kind":"text","at":4,"text":"Look:\n  An orbit, and\nthe orbit of Kite.","turn":"t"}""")) program.set(JSONObject(json))
+        settled()
+        program.lose()
+        val went = ArrayList<String?>()
+        val finding = ChatFinding(phone.line, scope) { one, _ -> went += one?.id }
+        suspend fun types(words: String) {
+            finding.words.edit { replace(0, length, words) }
+            finding.typed()
+            delay(ChatFinding.REST)
+            settled()
+        }
+        types("orbit")
+        assertEquals("none is asked for as nobody hears it", 0, phone.line.pending.size)
+        assertEquals(Found(1, 4, line = "An orbit, and"), finding.count)
+        assertTrue(finding.partly && !finding.failed)
+        finding.older()
+        assertEquals(Found(3, 4, line = "make orbit"), finding.count)
+        finding.older()
+        finding.older()
+        assertEquals("and round again", listOf("w", "s", "u", "w"), went)
+        types("harbour")
+        assertTrue("nobody knows of what is not here", finding.failed && finding.count == null)
+        // The messages of the person's own, each with when it was said.
+        val own = ChatFinding(phone.line, scope, messages = true)
+        own.look()
+        settled()
+        assertEquals(listOf(listOf("u", "How far is Orbit?", 1000L)), own.found.map { listOf(it.id, it.line, it.said) })
+        // It is there again.
+        program.finds = { part(null, one("w", times = 2), one("u")) }
+        program.connect(phone.line)
+        types("orbit")
+        assertEquals(Found(1, 3, line = "in w"), finding.count)
+        assertTrue(!finding.partly && !finding.failed)
+    }
+
     /** As the program takes one letter for another (`letters.rs`). */
     @Test fun wordsAreFoundWithTheirMarksAndWithout() {
         fun places(words: String, text: String) = text.places(words).map { text.substring(it.min, it.max) }

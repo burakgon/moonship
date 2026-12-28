@@ -353,12 +353,12 @@ private fun stepIcon(verb: String) = when (verb) {
 }
 
 @Composable
-private fun StepSign(item: ChatItem) {
+private fun StepSign(room: ChatRoom, item: ChatItem) {
     val tint = if (item.state == "failed") ink.danger else ink.muted
     val icon = stepIcon(item.json.optString("verb"))
     val size = Work.mark.grown()
     when {
-        item.state == "doing" -> TurningRing(size = size)
+        item.state == "doing" -> TurningRing(size = size, still = prefs.reduceMotion || !room.knows)
         icon == null -> Sign(S.Prompt, tint = tint, size = size)
         else -> Glyph(icon, tint = tint, size = size)
     }
@@ -406,7 +406,7 @@ internal fun CrewRow(room: ChatRoom, row: ChatRow.Crew) {
     )
     val size = Work.mark.grown()
     WorkRow(Modifier.fillMaxWidth().testTag("crew-${row.id}"), {
-        if (sum.works > 0) TurningRing(size = size) else Glyph(G.Bot, tint = if (sum.failed > 0) ink.danger else ink.muted, size = size)
+        if (sum.works > 0) TurningRing(size = size, still = prefs.reduceMotion || !room.knows) else Glyph(G.Bot, tint = if (sum.failed > 0) ink.danger else ink.muted, size = size)
     }, { room.opens(crewKey(row.id), !row.open, row.key) }, folded(row.open)) {
         WorkWords(pluralStringResource(R.plurals.now_agents, row.items.size, row.items.size), parts.joinToString(", "), Modifier.weight(1f), told = true, runs = sum.works > 0) {
             if (sum.works > 0) Since(room, sum.began) else if (sum.ms != null) Count(duration(sum.ms), ink.muted)
@@ -441,7 +441,7 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
     }
     Column(Modifier.fillMaxWidth().within(depth)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            WorkRow(Modifier.weight(1f).testTag("step-${item.id}"), { StepSign(item) }, press.takeIf { opens }, if (opens) folded(open) else null, over) {
+            WorkRow(Modifier.weight(1f).testTag("step-${item.id}"), { StepSign(room, item) }, press.takeIf { opens }, if (opens) folded(open) else null, over) {
                 Column(Modifier.weight(1f)) {
                     WorkWords(title, what, path = verb == "read" || verb == "edit", told = item.worded, runs = doing, tag = "step-what-${item.id}",
                         whole = open && about != null) { StepEnd(room, item) }

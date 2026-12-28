@@ -294,7 +294,7 @@ internal class WhatRanTest {
         open(*set)
         val rows = rows()
         main { beginsAnew() }
-        assertEquals(emptyList<String>(), main { room.items.map { it.id } })
+        assertEquals("what was here stands until all of it is told", listOf("t", "s1", "x"), main { room.items.map { it.id } })
         assertEquals(rows, rows())
         main { tells(*set) }
         main { isReady() }
@@ -451,7 +451,7 @@ internal class WhatRanTest {
         assertEquals("nothing of it is missing", 0, main { heard("item") }.size)
     }
 
-    /** The conversation came anew while one that goes on was open, so that it was asked for: what it prints after that is seen, and how it ends. */
+    /** The conversation came anew without one that goes on and is open, so that it was asked for: what it prints after that is seen, and how it ends. */
     @Test fun oneThatGoesOnIsNotLeftAsItWasOnceAskedFor() {
         fun goes(until: Int) = run("s1", "make check", lines(1..until)).put("state", "doing")
         fun told(until: Int) = arrayOf(turn("t", 1, GOING), goes(until), answer("x", "t", 20))
@@ -460,9 +460,11 @@ internal class WhatRanTest {
         assertTrue(sees(10))
         main { wholes["s1"] = goes(20) }
         main { beginsAnew() }
-        ui.waitUntil("it was asked for", 5_000) { main { heard("item") }.isNotEmpty() }
-        main { tells(*told(30)) }
+        main { tells(turn("t", 1, GOING), answer("x", "t", 20)) }
         main { isReady() }
+        ui.waitUntil("it was asked for", 5_000) { main { heard("item") }.isNotEmpty() }
+        ui.waitUntil("what it is asked for stands there", 5_000) { sees(20) }
+        main { tells(*told(30)) }
         assertTrue("${at(30)} in ${page()}", sees(30))
         main { tells(turn("t", 1, CHECKED), run("s1", "make check", lines(1..40))) }
         assertTrue("${at(40)} in ${page()}", sees(40))

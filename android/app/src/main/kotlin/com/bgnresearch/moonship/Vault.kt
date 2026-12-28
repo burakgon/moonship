@@ -5,14 +5,18 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import android.util.Base64
 import com.bgnresearch.moonship.bridge.NetworkAnswer
 import com.bgnresearch.moonship.bridge.PhoneWish
 import java.io.File
 import java.security.KeyStore
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -123,6 +127,17 @@ class MoonshipApp : Application() {
     private val shelves = HashMap<String, FileShelf>()
     /** Who this phone is, as every computer is told. */
     internal val phone by lazy { ThisPhone(vault, DeviceWords.of(this)) }
+    /** The conversations that stand on this phone itself. */
+    internal val copies by lazy { ChatCopies(File(noBackupFilesDir, "chats"), ::copiesKey) }
+
+    /** What the copies are sealed with. The phone's keystore seals this, and not them: it takes its time with much, and they are to be there at once. */
+    private suspend fun copiesKey(): SecretKey {
+        val kept = try { vault.read(COPIES)?.let { Base64.decode(it, Base64.NO_WRAP) }?.takeIf { it.size == 32 } } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+        return SecretKeySpec(kept ?: ByteArray(32).also(SecureRandom()::nextBytes).also { vault.write(COPIES, Base64.encodeToString(it, Base64.NO_WRAP)) }, "AES")
+    }
+
+    /** Whether something of the computer [id] may be kept: it is on this phone. */
+    internal fun has(id: String) = records.orEmpty().any { it.id == id }
     /** All that is kept, with the computers that are not on this phone any more and may come back. */
     private var records: List<Profile>? = null
     private val shown = MutableStateFlow<List<Profile>?>(null)
@@ -172,7 +187,7 @@ class MoonshipApp : Application() {
         scope.launch {
             try {
                 val made = withContext(Dispatchers.Default) { text() }
-                if (records.orEmpty().any { it.id == computer }) vault.write(ListStore.name(computer), made)
+                if (has(computer)) vault.write(ListStore.name(computer), made)
             } catch (_: Exception) {
                 // What was kept before stays.
             }
@@ -244,6 +259,7 @@ class MoonshipApp : Application() {
             try { vault.write(ListStore.name(id), null) } catch (_: Exception) {
                 // Nobody opens it any more: what it is read by went with the computer.
             }
+            copies.forget(id)
         }
     }
 
@@ -272,5 +288,10 @@ class MoonshipApp : Application() {
                 storageError.value = true
             }
         }
+    }
+
+    private companion object {
+        /** By what the vault knows the key of the copies. */
+        const val COPIES = "chats"
     }
 }

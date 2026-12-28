@@ -1,5 +1,8 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +32,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -92,7 +97,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val turns = room.turns
     val laid = remember(room) { ChatRows() }
     val now = room.state?.now?.let { it.item.orEmpty() }
-    val asks = room.state?.phase == "asking"
+    // What a copy asked may be answered long since.
+    val asks = room.state?.phase == "asking" && !room.kept.shows
     val leftOff = room.leftOff.after
     val rows = remember(room.items, room.more, room.floor, room.opened.toMap(), working, shows, turns.left, turns.rests, now, asks, leftOff) {
         fun rows(): List<ChatRow> {
@@ -110,7 +116,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     // One that stays open so may lack what came before the conversation did.
     LaunchedEffect(room, room.opened.toMap()) { turns.complete() }
-    val last = lastLine(room.state, goingWords(room.inTerminal.going), rows.firstOrNull(), beside = room.going.helpers().isNotEmpty(), tells = room.hello?.tellsNow == true)
+    // Of what this phone kept of it nobody knows what the agent does now.
+    val last = if (room.kept.shows) null else lastLine(room.state, goingWords(room.inTerminal.going), rows.firstOrNull(), beside = room.going.helpers().isNotEmpty(), tells = room.hello?.tellsNow == true)
     // What waits stands at the end: the next few of it, and the next alone where there is little room.
     val up = keyboardUp()
     val waiting = room.waitRows(if (up || shortWindow()) 1 else 3)
@@ -134,6 +141,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val atEnd by remember(top) { derivedStateOf { top.near(slack) } }
     // What waits for the end is in sight there: the way to it would lie over that, and lead nowhere else.
     val nearEnd by remember(top, waits.size) { derivedStateOf { list.firstVisibleItemIndex < waits.size + top.spaces } }
+    // What this phone keeps of the conversation is not written while somebody moves it.
+    LaunchedEffect(list) { try { snapshotFlow { list.isScrollInProgress }.collect { room.kept.moves = it } } finally { room.kept.moves = false } }
     // The end is followed until someone scrolls up, and again once they are back at it. Rows that come end nothing.
     LifecycleStartEffect(stand) {
         stand.comes()
@@ -208,8 +217,10 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val sayings = room.writing.sayings + room.taken.sends
     val said = remember(room) { intArrayOf(if (rows.lastSaid() == null) 0 else sayings) }
     val opensAtSaid = prefs.chatOpens == "said"
+    // What is in it is known: from its program, or by what this phone kept of it.
+    val known = room.ready || room.kept.shows
     // Before the rows that came are laid out, so that this is done once; what only grows stays at the end by itself, where the list stands there.
-    DisposableEffect(rows, waits.size, moved != null, last != null, sayings, stand.visits, room.ready) {
+    DisposableEffect(rows, waits.size, moved != null, last != null, sayings, stand.visits, room.ready, known) {
         val stands = stand.top
         top.has(rows, ahead)
         // What one says is seen to go, wherever in the conversation one was reading.
@@ -223,10 +234,14 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         }
         // Who went on to something else meanwhile is left there.
         val came = stands.came(rows, room.ready)?.takeIf { stand.follows && hand.rests }
-        // It is opened, and what is in it is known: at its end, or at what one said last, with the answer under that.
-        val opens = stand.visits != stand.placed && room.ready
-        val at = if (opens && opensAtSaid && !asks && stand.follows) rows.lastSaid() else null
+        // It is opened, and what is in it is known: at its end, or at what one said last, with the answer under that; and there once more as its program told how it goes on, unless one reads
+        // elsewhere by then.
+        val again = stand.byCopy && room.ready && (stand.follows || stands.holds)
+        if (again) stand.placed = 0
+        val opens = stand.visits != stand.placed && known
+        val at = if (opens && opensAtSaid && !asks && (stand.follows || again)) rows.lastSaid() else null
         if (opens && (at != null || !opensAtSaid || !room.more || asks || !stand.follows)) stand.placed = stand.visits
+        if (opens || room.ready) stand.byCopy = !room.ready
         when {
             came != null -> {
                 // It is drawn where it was said, and goes to the top from there.
@@ -349,6 +364,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var pressed by remember(room) { mutableStateOf<PressedLink?>(null) }
+    // What was kept of it, and is not known to be so still, is a little paler, but not while one marks words in it.
+    val strength by animateFloatAsState(if (room.kept.pale && !marks.stands) .76f else 1f, if (still) snap() else tween(200), label = "kept")
     val link = { target: String ->
         val file = if (webLink(target)) null else ChatLink.of(target)
         when {
@@ -375,7 +392,9 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             at = { key -> rows.indexOfFirst { it.key == key }.let { if (it < 0) it else it + before() } }, stays = top::turns, takes = top::takes) {
             Box(Modifier.fillMaxSize().then(hand.touch).lowersKeyboard(up)) {
                 LazyColumn(
-                    Modifier.fillMaxSize().then(marking.touch).onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS).testTag("chat-list"), state = list, reverseLayout = true,
+                    Modifier.fillMaxSize().then(marking.touch).onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS)
+                        .then(if (strength < 1f) Modifier.graphicsLayer { alpha = strength; compositingStrategy = CompositingStrategy.ModulateAlpha } else Modifier).testTag("chat-list"),
+                    state = list, reverseLayout = true,
                     verticalArrangement = if (cloning != null || (rows.lastOrNull() as? ChatRow.Note)?.item?.cloned != null) UnderClone else Arrangement.Bottom,
                     contentPadding = PaddingValues(horizontal = SIDES, vertical = ENDS),
                 ) {

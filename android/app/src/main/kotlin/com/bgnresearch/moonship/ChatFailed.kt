@@ -88,8 +88,8 @@ internal fun NoteActs(room: ChatRoom, item: ChatItem) {
     if (acts.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(Measure.margin), verticalArrangement = Arrangement.spacedBy(Measure.gap), itemVerticalAlignment = Alignment.CenterVertically) {
         acts.forEachIndexed { index, action ->
             val id = action.optString("id")
-            // Nobody can wake an agent while its computer is away.
-            val enabled = id != "wake" || room.host.interactive
+            // Nobody can wake an agent while its computer is away, nor do anything about what stands here from before.
+            val enabled = if (id == "wake") room.host.interactive else room.knows || room.ownAct(id)
             val press = { room.act(item, id) }
             // The computer names the time by its own clock, which can be that of another country.
             val name = if (until != null && (id == Helps.GO_ON || id == "continue-at-reset")) t(R.string.card_go_on_at, timesOf(room.host)(until / 1_000, true)) else said(action.optString("name"))

@@ -283,7 +283,7 @@ class Unable internal constructor(json: JSONObject) {
 }
 
 /** Who the chat is: the program's hello. */
-class ChatHello internal constructor(json: JSONObject) {
+class ChatHello internal constructor(internal val json: JSONObject) {
     val version: String = json.optString("version")
     val chat: String = json.optString("chat")
     val epoch: String = json.optString("epoch")
@@ -343,7 +343,8 @@ class ChatLine(
     val terminal: Int,
     private val app: String,
     private val by: String,
-    private val last: Int = 40,
+    /** How many items the first part of a connection brings where it is not the rest of what is held: at most 500. */
+    var last: Int = 40,
     /** The session of a conversation that goes on in its Terminal. What is asked is meant for it: should the Terminal
      * show another by the time it comes there, it is refused (0.19.1). Another one from the moment a chat had the
      * Terminal show that. */
@@ -416,6 +417,38 @@ class ChatLine(
     private var beginning = true
     /** Items made whole by an answer within a batch, told with it. */
     private val later = HashSet<String>()
+    /** What the first part of another epoch brought so far, where something was held before it: that is told once it is whole, and until then whoever draws has what was there. */
+    private var anew: Batch? = null
+
+    /** All it holds, to be kept; none while the first part of an epoch is still coming, for more of it is missing then than it says. */
+    fun held(): ChatHeld? {
+        val told = hello?.json ?: return null
+        if (beginning || order.isEmpty()) return null
+        // The clock of its computer, and which part was told, are of that connection alone.
+        val hello = JSONObject().apply { for (name in told.keys()) if (name != "clock" && name != "part") put(name, told.get(name)) }
+        return ChatHeld(hello, epoch ?: return null, n, state?.json, floor, more, folds, HashMap(leftOut), order.toList())
+    }
+
+    /** Goes on with what was [held] before the app was started, unless its program told something already; whether it does, and then whoever draws has it at once. The next connection brings what
+     * changed since; or, where that may be long ([changes]: whether it is asked for at all), the last part anew in its place. */
+    fun goOn(held: ChatHeld, changes: Boolean = true): Boolean {
+        if (hello != null || pipe != null) return false
+        hello = ChatHello(held.hello)
+        epoch = held.epoch.takeIf { changes }
+        n = held.n
+        state = held.state?.let(::ChatState)
+        floor = held.floor
+        more = held.more
+        folds = held.folds
+        leftOut.putAll(held.left)
+        for (item in held.items) {
+            byId[item.id] = item
+            order.add(item)
+        }
+        beginning = false
+        onChange(ChatChange(reset = false, items = HashSet(byId.keys), gone = emptySet(), state = true, ready = false))
+        return true
+    }
 
     /** [again]: it goes again on the next connection. */
     private class Pending(val json: JSONObject, val answer: CompletableDeferred<JSONObject>, val again: Boolean = true, val then: ((JSONObject) -> Unit)? = null) {
@@ -655,7 +688,7 @@ class ChatLine(
             return
         }
         if (lines.isEmpty()) return
-        val change = Batch()
+        val change = anew ?: Batch()
         for (text in lines) {
             if (text.isBlank()) continue
             val json = try { JSONObject(text) } catch (_: Exception) { continue }
@@ -665,12 +698,16 @@ class ChatLine(
         if (later.isNotEmpty()) change.told = true
         change.items.addAll(later)
         later.clear()
+        anew = change.takeIf { it.over && !ready }
+        if (anew != null) return
         if (change.any) onChange(ChatChange(change.reset, change.items, change.gone, change.state, change.ready, change.draft,
             grew = !change.told && !change.reset && !change.state && !change.ready && !change.draft && change.gone.isEmpty()))
     }
 
     private class Batch {
         var reset = false
+        /** Something was held as that was dropped. */
+        var over = false
         val items = HashSet<String>()
         val gone = HashSet<String>()
         var state = false
@@ -686,6 +723,7 @@ class ChatLine(
             val hello = ChatHello(json)
             if (hello.epoch != epoch) {
                 // Another run of numbering: what was held means nothing now.
+                change.over = change.over || order.isNotEmpty()
                 byId.clear()
                 order.clear()
                 state = null

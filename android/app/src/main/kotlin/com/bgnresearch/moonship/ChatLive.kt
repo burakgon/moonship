@@ -126,7 +126,7 @@ internal fun LastLineRow(room: ChatRoom, line: LastLine) = NowLine(room,
 internal fun NowLine(room: ChatRoom, words: String, since: Long?, modifier: Modifier = Modifier, until: Long? = null, open: Boolean? = null, whole: Boolean = false,
     press: (() -> Unit)? = null) {
     // Of a computer that is not reached nobody knows whether it still does.
-    val there = room.host.online
+    val there = room.knows
     WorkRow(modifier.fillMaxWidth(), { TurningRing(size = Work.mark.grown(), still = prefs.reduceMotion || !there) }, press, open?.let { folded(it) }, over = NOW_OVER) {
         Row(Modifier.weight(1f), Arrangement.spacedBy(Measure.gap)) {
             Text(words, Modifier.weight(1f, fill = false).alignByBaseline(), color = ink.muted, style = Type.row, maxLines = if (whole) Int.MAX_VALUE else if (largeText) 2 else 1,
@@ -198,7 +198,7 @@ private fun TodosCard(room: ChatRoom, todos: Todos, alone: Boolean, up: Boolean,
     val press = remember { MutableInteractionSource() }
     val open = settings.todosOpen && !up
     // At rest nothing is under way, whatever the list says.
-    val works = room.state?.working == true && room.host.online
+    val works = room.state?.working == true && room.knows
     val at = todos.at?.let(todos.steps::get)
     val words = at?.words ?: t(R.string.now_all_done)
     val spoken = t(R.string.now_todos_spoken, todos.done, todos.steps.size, words)
@@ -310,10 +310,10 @@ private fun GoingCard(room: ChatRoom, going: List<ChatItem>, beside: Boolean) {
         OneRow {
             Row(Modifier.heightIn(min = Measure.line).clip(RoundedCornerShape(Measure.corner)).background(Plane.raised).indication(press, LocalIndication.current).clearAndSetSemantics {}
                 .padding(horizontal = Measure.inset, vertical = 6.dp), Arrangement.spacedBy(Measure.gap), Alignment.CenterVertically) {
-                if (agents > 0) TurningRing(size = 18.dp.grown(), still = prefs.reduceMotion || !room.host.online) else Sign(S.Prompt, tint = ink.muted, size = 18.dp.grown())
+                if (agents > 0) TurningRing(size = 18.dp.grown(), still = prefs.reduceMotion || !room.knows) else Sign(S.Prompt, tint = ink.muted, size = 18.dp.grown())
                 if (beside) Text(going.size.toString(), color = ink.text, style = Work.name.merge(FIGURES), maxLines = 1) else {
                     Text(words, Modifier.weight(1f, fill = false), color = ink.text, style = if (code) Type.code else Work.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (room.host.online) Since(room, waits?.since ?: one?.let(room::since))
+                    if (room.knows) Since(room, waits?.since ?: one?.let(room::since))
                 }
             }
         }

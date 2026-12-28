@@ -50,6 +50,25 @@ class ChatStandTest {
         assertNull("it stands at its end", stand.place)
     }
 
+    /** The program was started anew, and counts its items anew: what stood at the top is there still, or it is not. */
+    @Test fun aMessageAtTheTopStaysThereWhileTheConversationHasIt() {
+        fun items(vararg ids: String): List<ChatItem> {
+            lateinit var says: (ByteArray) -> Unit
+            val line = ChatLine(1, "test", "Ada")
+            line.connect { _, got, _ -> object : ChatPipe { override fun write(bytes: ByteArray) = true; override fun close() = Unit }.also { says = got } }
+            says(("""{"hello":1,"chat":"9f","epoch":"k"}""" + "\n" + """{"n":1,"set":[${ids.withIndex().joinToString(",") { (n, id) -> """{"id":"$id","kind":"user","at":$n,"text":"$id"}""" }}]}""" + "\n").toByteArray())
+            return line.items.toList()
+        }
+        stand.follows = false
+        stand.top.stands("mu2", seen = true)
+        stand.heard(items("u1", "u2", "u3"), renewed = true)
+        assertEquals("mu2" to false, stand.top.row to stand.follows)
+        stand.heard(items("u1", "u3"))
+        assertEquals("one that is taken back is no matter of this", "mu2", stand.top.row)
+        stand.heard(items("u1", "u3"), renewed = true)
+        assertEquals(null to true, stand.top.row to stand.follows)
+    }
+
     @Test fun whoGoesUpEndsItAndWhoIsBackAtTheEndHasItAgain() {
         sees()
         repeat(3) { moves(20); come(1) }

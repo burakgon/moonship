@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.bgnresearch.moonship.bridge.Bridge
 import com.bgnresearch.moonship.bridge.ChatChange
+import com.bgnresearch.moonship.bridge.ChatHeld
 import com.bgnresearch.moonship.bridge.ChatHello
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
@@ -36,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
 /** One chat of a computer, as the phone holds it: its [ChatLine] over the
  * computer's current Bridge, and what is drawn. It outlives a Bridge: on the
@@ -118,9 +120,20 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     }
     /** The turns that were told folded: one that is opened shows its steps once all of them are here. */
     val turns = ChatTurns(line, host.scope, opened) { stand.presses("f$it", true) }
+    /** The copy of the conversation on this phone, with its pictures. Nothing is kept of a computer that is not on it, nor of what goes on in the Terminal once its list names another
+     * conversation for that. */
+    private inner class Stays(private val copies: ChatCopies) : ChatKept.Store, ChatShelf.Kept {
+        private val may get() = host.app.has(host.id) && host.sidebar.named(terminal) == chat
+        override suspend fun read() = copies.read(host.id, chat)
+        override suspend fun write(held: ChatHeld, at: Long) { if (may) copies.write(host.id, chat, held, at) }
+        override suspend fun same(at: Long) { if (may) copies.same(host.id, chat, at) }
+        override suspend fun find(id: String) = copies.picture(host.id, chat, id)
+        override suspend fun keep(id: String, called: String, picture: ByteArrayOutputStream) = if (may) copies.keep(host.id, chat, id, called, picture) else null
+    }
+    private val stays = if (host.app.has(host.id)) Stays(host.app.copies) else null
     /** The pictures of the conversation, as far as they are on this phone. */
     val shelf = ChatShelf(host.scope, ChatShelf.root(host.app),
-        { file, picture -> Darkroom.tile(file, picture, host.app.resources.displayMetrics.density) }) { picture, from ->
+        { file, picture -> Darkroom.tile(file, picture, host.app.resources.displayMetrics.density) }, stays) { picture, from ->
         val part = line.ask(JSONObject().put("do", "picture").put("id", picture.item).put("n", picture.n).put("from", from))
         // Up to 192 KB at a time, while somebody may be scrolling.
         val data = withContext(Dispatchers.Default) { android.util.Base64.decode(part.getString("data"), android.util.Base64.DEFAULT) }
@@ -136,6 +149,12 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
      * this phone saw it begin. */
     private val seen = HashMap<String, Long>()
     private var bridge: Bridge? = null
+    /** What this phone has of the conversation by itself, and as of when that is which stands here. */
+    val kept: ChatKept = ChatKept(line, host.scope, stays)
+    /** It was to be connected while its copy was still read. */
+    private var attaches = false
+    /** Whether how it stands is known now: its computer is reached, and its program tells it. What goes on turns and counts only then. */
+    val knows: Boolean get() = host.online && kept.asOf == null
     /** The conversation that went on in the Terminal ended. */
     val over get() = follows && (refused != null || state?.phase == "ended")
     /** It ended, or its Terminal goes on with another one. */
@@ -184,6 +203,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         if (!follows || chat == this.chat || !inTerminal.goesOn(chat, back.waits)) return
         this.chat = chat
         line.meant = chat
+        kept.renamed()
     }
 
     /** Says the draft and the chosen files: now (read at the agent's next step) or after, in the queue. */
@@ -207,6 +227,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     /** Whether a step that runs is a line of the person's that has no turn to stop with: Claude Code's. */
     fun stopsLine(item: ChatItem) = item.json.opt("by") == "you" && item.json.opt("verb") == "run" && hello?.agent == "claude"
+
+    /** Whether this phone does what a note's [action] says by itself: it shows the Terminal, or what there is to choose, also while the computer is away. */
+    fun ownAct(action: String) = action == "signin" || action == TERMINAL || action == Helps.SIGN_IN || action == Helps.ACCOUNT || action == Helps.MODEL
 
     fun act(item: ChatItem, action: String) {
         // Signing in is done in the agent's own program, in the Terminal.
@@ -350,6 +373,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         }
         asks.onAnswer = leftOff::reads
         line.onChange = ::changed
+        kept.read {
+            if (kept.shows) leftOff.kept(items)
+            if (attaches) attach()
+        }
         line.onEnd = { error ->
             parted()
             ready = false
@@ -370,25 +397,31 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     }
 
     private fun changed(change: ChatChange) {
+        kept.told()
         if (change.grew && grew(change.items)) return
         val before = items
         val met = ready
         items = line.items.toList()
         if (grown.isNotEmpty()) grown.clear()
         state = line.state
-        // The ids of another conversation may be those of this one, and its agent and its folder others.
-        if (hello != null && line.hello?.chat != hello?.chat) {
+        // The ids of another conversation may be those of this one, and its agent and its folder others. One that goes on in its Terminal is the same in another process of its agent,
+        // as after that was woken: what is known of its messages stays right.
+        val anew = hello != null && line.hello?.chat != hello?.chat
+        val another = anew && !(follows && line.hello?.agent == hello?.agent)
+        if (another) {
             shelf.clear()
             ran.close()
+            leftOff.forget()
+            endFind()
+        }
+        if (anew) {
             asks.anew()
             taken.forget()
             offered.forget()
             named.forget()
             tells.forget()
             back.forget()
-            leftOff.forget()
             linked.forget()
-            endFind()
         }
         hello = line.hello
         val works = line.folder?.ifEmpty { null }
@@ -398,8 +431,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         ready = line.ready
         more = line.more
         floor = line.floor
+        if (another) opened.clear()
         if (change.reset) {
-            opened.clear()
             back.forget()
             linked.forget()
         }
@@ -437,7 +470,11 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     }
 
     /** The time by the clock of its computer, which what it tells is counted by: as its program said hello with it (0.48), else as the computer tells it. */
-    fun clock(): Long = System.currentTimeMillis() + (hello?.ahead ?: ((host.clockOffset ?: 0) * 1_000))
+    fun clock(): Long = byIts(System.currentTimeMillis())
+    /** What this phone's clock says at [time], by that one. */
+    private fun byIts(time: Long) = time + (hello?.ahead ?: ((host.clockOffset ?: 0) * 1_000))
+    /** The time as of which it stands so, by that clock: now, while its program tells it. */
+    fun clockThen(): Long = byIts(kept.asOf ?: System.currentTimeMillis())
 
     /** Since when a step goes on, by that clock; none where nobody knows. */
     fun since(item: ChatItem): Long? =
@@ -451,8 +488,13 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
             return
         }
         if (current === bridge && line.connected) return
+        // What stands here by itself comes first: then it is told only what changed since.
+        attaches = kept.reads
+        if (attaches) return
         bridge = current
         refused = null
+        kept.connects()
+        line.last = wanted()
         // What came meanwhile is known once the chat is told anew.
         leftOff.told(items, ready = false)
         try {
@@ -461,6 +503,12 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         } catch (_: LinkException) {
             connected = false
         }
+    }
+
+    /** How many of the last items it is told where that is not what changed since: with those from where somebody reads on. */
+    private fun wanted(): Int {
+        val at = stand.place?.let { key -> items.indexOfLast { it.id == key.drop(1) } } ?: -1
+        return if (at < 0) LAST else (items.size - at + LAST / 2).coerceIn(LAST, ChatCopies.ITEMS)
     }
 
     /** Whether a chat that is said not to be there is only late: its computer's list names it. One that has much to do needs longer to begin to follow a
@@ -490,6 +538,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     var drawn = 0
 
     fun close() {
+        attaches = false
         line.close()
         parted()
         bridge = null
@@ -497,6 +546,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     /** The connection is no more. What was asked of the conversation as it stood is not asked of what goes on in it by the next. */
     private fun parted() {
+        kept.parted()
         connected = false
         leftOff.told(items, ready = false)
         asks.rest()
@@ -693,6 +743,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         const val TERMINAL = "terminal"
         /** So many times in a row a chat that the list names is asked for again. */
         private const val LATE = 4
+        /** So many of the last items are told at first. */
+        private const val LAST = 40
 
         fun deviceName(app: android.content.Context): String =
             Settings.Global.getString(app.contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL

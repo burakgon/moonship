@@ -80,9 +80,13 @@ internal fun planSteps(plan: ChatItem) = plan.json.optJSONArray("steps")?.let { 
 @Composable
 internal fun clockOf(host: Computer, every: Long = 1_000): Long = ticking(host, every) { System.currentTimeMillis() + (host.clockOffset ?: 0) * 1_000 }
 
-/** The clock that what [room]'s chat tells is counted by, each second. */
+/** The clock that what [room]'s chat tells is counted by, each second. While nobody tells how it goes on, it stands at when that was known last. */
 @Composable
-internal fun clockOf(room: ChatRoom): Long = ticking(room, 1_000, room::clock)
+internal fun clockOf(room: ChatRoom): Long = room.kept.asOf?.let { room.clockThen() } ?: ticking(room, 1_000, room::clock)
+
+/** This phone's own clock, read as seldom as [every] says. */
+@Composable
+internal fun phoneClock(every: Long): Long = ticking(Unit, every, System::currentTimeMillis)
 
 @Composable
 private fun ticking(whose: Any, every: Long, read: () -> Long): Long {

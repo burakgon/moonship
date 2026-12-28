@@ -137,6 +137,14 @@ internal class ChatLeftOff(private val now: () -> Long = SystemClock::elapsedRea
         told(items, ready)
     }
 
+    /** These [items] are what this phone kept of the chat as the app ended: what came since then is new to them. */
+    fun kept(items: List<ChatItem>) {
+        if (looks && !back || left != null) return
+        left = LeftPlace.last(items)
+        // That its computer tells all that came is known at once: no connection stood that could have ended meanwhile.
+        slept = false
+    }
+
     /** The chat has these [items], and all that came is among them once it is [ready]. */
     fun told(items: List<ChatItem>, ready: Boolean) {
         if (!looks) return

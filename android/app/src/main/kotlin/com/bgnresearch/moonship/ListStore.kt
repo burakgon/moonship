@@ -100,7 +100,11 @@ internal class ListStore(private val fleet: Fleet) {
         host.scope.launch {
             try {
                 val stock = fleet.app.vault.read(name(host.id))?.let { withContext(Dispatchers.Default) { StockKeeping.read(it, host.id) } }
-                if (stock != null && host in fleet.saved) kept[host.id] = stock
+                if (stock == null || host !in fleet.saved) return@launch
+                kept[host.id] = stock
+                val copies = fleet.app.copies
+                val there = withContext(Dispatchers.IO) { stock.sidebar.ordered.filter { id -> stock.sidebar.named(id)?.let { copies.has(host.id, it) } == true } }
+                if (host in fleet.saved) host.stands(stock, there)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
