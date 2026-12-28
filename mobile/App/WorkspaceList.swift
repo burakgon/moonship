@@ -851,6 +851,7 @@ struct WorkspaceList: View {
         let mark = host.marked(row, entry)
         var look = page.look(row)
         look.lit = lit
+        look.draft = row.agent(of: entry).map { host.hasDraft($0) } ?? false
         look.pull = page.pulls(row).flatMap { marking.pull(of: $0, on: host.id) }
         if row.away == .snoozed, let until = until(host, mark) {
             // It says until when, and no sign.

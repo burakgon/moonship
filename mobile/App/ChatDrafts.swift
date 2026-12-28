@@ -56,7 +56,8 @@ struct ChatDraftExtras: Codable, Equatable {
             } else {
                 lines += text.components(separatedBy: "\n")
             }
-            return lines.map { "> " + $0 }.joined(separator: "\n")
+            let remark = quote["remark"]?.string.map { "\n\n" + $0 } ?? ""
+            return lines.map { "> " + $0 }.joined(separator: "\n") + remark
         }
         return (quoted + [words]).filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
@@ -92,7 +93,7 @@ extension ChatFeed {
         let draft = writing.say(by: self)
         Task {
             do {
-                try await session.request(["do": "draft"].merging(draft.line) { $1 }, again: false)
+                try await session.request(["do": "draft"].merging(draft.line) { $1 }.merging(draftKeys) { $1 }, again: false)
                 writing.answered(draft, refused: false)
             } catch ChatFailure.refused {
                 writing.answered(draft, refused: true)
@@ -383,7 +384,9 @@ struct ChatQueue: View {
                         Self.words(entry.extras?.quoted(entry.typed) ?? entry.typed, files: entry.count), id: entry.key)
                     line {
                         Label {
-                            if feed.ready {
+                            if feed.ready, let part = feed.sentParts[entry.key] {
+                                Text("Sending… \(ChatPinch.percent(Int(part * 100)))").monospacedDigit()
+                            } else if feed.ready {
                                 Text("Sending…")
                             } else if host.online {
                                 Text("Waits for the connection")

@@ -92,6 +92,24 @@ struct ChatSentFile: Hashable, Identifiable, Sendable {
         }
     }
 
+    /// Brings one for what plays it in its place, unless it is on its way or here already.
+    func bring(_ file: ChatSentFile, then: @escaping (URL) -> Void) {
+        guard let path = file.path, coming[path] == nil else { return }
+        if let one = here.first(where: { $0.path == path }), FileManager.default.fileExists(atPath: one.file.path) {
+            return then(one.file)
+        }
+        lost[path] = nil
+        Task {
+            do {
+                then(try await bring(path, as: file.name, bytes: file.bytes))
+            } catch is CancellationError {
+            } catch {
+                lost[path] = Self.why(error)
+                if case ProjectFileIssue.offline = error { unreached.insert(path) }
+            }
+        }
+    }
+
     /// A press on a link that leads to one: it is brought as it is now, also where it was here before.
     func open(_ path: String) async throws {
         // The same on its way already gives way to the later press.

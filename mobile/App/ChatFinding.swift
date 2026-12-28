@@ -12,6 +12,8 @@ import SwiftUI
         /// When a message was said, by the clock of its computer.
         let said: Double?
 
+        init(id: String, turn: String?) { (self.id, line, self.turn, times, said) = (id, "", turn, 1, nil) }
+
         init?(_ told: ChatValue) {
             guard let id = told["id"]?.string else { return nil }
             (self.id, line, turn) = (id, told["line"]?.string ?? "", told["turn"]?.string)

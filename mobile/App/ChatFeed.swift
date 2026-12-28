@@ -87,6 +87,10 @@ final class ChatFeed {
     }
     /// How many more are being read: the words wait for them.
     private(set) var reading = 0
+    /// The message that goes once they are read (`ChatHeldSend`).
+    var heldSend: ChatHeldSend?
+    /// How much of a message's files is at the computer, by its key.
+    var sentParts: [String: Double] = [:]
     private var reads = UUID()
     /// The cards an answer from here is on its way to.
     var answering: Set<String> = []
@@ -570,7 +574,9 @@ final class ChatFeed {
     func target() -> FileTarget {
         let id = reads, writing = writing, asked = fileAsked
         return FileTarget { [weak self] more in
-            if self?.reads == id { self?.reading += more }
+            guard self?.reads == id else { return }
+            self?.reading += more
+            if more < 0 { self?.heldGoes() }
         } add: { [weak self] file in
             // What followed the conversation may have ended meanwhile, and
             // the chat with it: the words it was picked for are there still.
@@ -587,6 +593,7 @@ final class ChatFeed {
     func stopReading() {
         reads = UUID()
         reading = 0
+        heldSend = nil
     }
 
     /// Answers a card that asks to allow something. Words given with its no

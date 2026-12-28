@@ -7,7 +7,10 @@ extension ChatItem {
     var quoted: (quotes: [ChatQuote], words: String)? { kind == "user" ? ChatQuote.parts(of: text) : nil }
 
     /// What a person wrote in it, without what they quoted.
-    var ownWords: String { quoted?.words ?? text }
+    var ownWords: String { keyed(quoted?.words ?? text) }
+
+    /// The place of a key that went with it says its name alone.
+    func keyed(_ words: String) -> String { ChatPastedKeys.shown(words, self["secrets"]?.strings ?? []) }
 }
 
 extension ChatFeed.Row {
@@ -101,6 +104,8 @@ struct ChatQuoted: View {
     let quotes: [ChatQuote]
     let open: Bool
     let widest: CGFloat?
+    /// To where one was said.
+    let back: (ChatQuote) -> Void
     let turn: () -> Void
 
     var body: some View {
@@ -135,6 +140,13 @@ struct ChatQuoted: View {
                                     }
                                 }
                                 .environment(\.chatInset, 60).environment(\.chatInk, Ink.secondary)
+                            }
+                            .contentShape(.rect)
+                            .onTapGesture { if quote.code == nil { back(quote) } }
+                            .accessibilityAction(named: Text("Show Where It Was Said")) { back(quote) }
+                            if let remark = quote.remark {
+                                Text(verbatim: ChatVisible.text(remark)).chatFont(size: ChatType.line)
+                                    .foregroundStyle(Color.primary)
                             }
                         }
                     }

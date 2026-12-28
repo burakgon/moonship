@@ -66,11 +66,11 @@ struct FilePickers: View {
 
     var body: some View {
         Color.clear.frame(width: 0, height: 0)
-            .photosPicker(isPresented: shows(.photos), selection: $photos, maxSelectionCount: 4, matching: .images)
+            .photosPicker(isPresented: shows(.photos), selection: $photos, maxSelectionCount: 4, matching: .any(of: [.images, .videos]))
             .onChange(of: photos) { _, items in
                 guard !items.isEmpty else { return }
                 photos = []
-                picker.words?.take(items.map { item in { try await Attachment.photo(item) } })
+                picker.words?.take(items.map { item in { try await Attachment.picked(item) } })
             }
             .fileImporter(
                 isPresented: shows(.files), allowedContentTypes: [.item], allowsMultipleSelection: true
@@ -99,7 +99,7 @@ struct AddFiles<More: View>: View {
         Menu {
             Section {
                 Button("File…", systemImage: "doc") { fleet.picker.open(.files, for: target()) }
-                Button("Photo…", systemImage: "photo") { fleet.picker.open(.photos, for: target()) }
+                Button("Photo or Video…", systemImage: "photo") { fleet.picker.open(.photos, for: target()) }
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
                     Button("Camera", systemImage: "camera") { fleet.picker.open(.camera, for: target()) }
                 }
@@ -128,11 +128,15 @@ struct AttachedChip: View {
     var hint: LocalizedStringKey = "Opens it to be read"
     /// Shows what it is, where that can be read here.
     var open: (() -> Void)?
+    /// What a press on it has, where that is several things.
+    var menu: AnyView?
     let remove: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
-            if let open {
+            if let menu {
+                Menu { menu } label: { what.contentShape(.rect.inset(by: -8)) }.buttonStyle(.plain).accessibilityIdentifier("attached-menu")
+            } else if let open {
                 Button(action: open) { what.contentShape(.rect.inset(by: -8)) }
                     .buttonStyle(.plain).accessibilityHint(hint)
                     .accessibilityIdentifier("attached-open")
@@ -209,6 +213,6 @@ struct FieldFiles: View {
 
     static func symbol(_ name: String) -> String {
         let type = UTType(filenameExtension: (name as NSString).pathExtension)
-        return type?.conforms(to: .image) == true ? "photo" : "doc"
+        return type?.conforms(to: .image) == true ? "photo" : Attachment.isFilm(name) ? "film" : "doc"
     }
 }

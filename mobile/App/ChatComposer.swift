@@ -232,7 +232,7 @@ struct ChatComposer<Over: View>: View {
             case .suggestions:
                 FieldSuggestions(
                     rows: suggestions, note: filesNote, close: { asking.close(in: text) }, choose: choose)
-            case .ways: ways.disabled(waits)
+            case .ways: ways.disabled(feed.heldNow != nil)
             case nil: EmptyView()
             }
             notes
@@ -329,6 +329,12 @@ struct ChatComposer<Over: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("chat-files-aside")
         }
+        if feed.heldNow != nil { ChatHeldLine(feed: feed) }
+        if attached.contains(where: { Attachment.isFilm($0.name) }) {
+            Text("A video goes as a file. The agent looks at single pictures of it.")
+                .font(.footnote).foregroundStyle(Ink.secondary).padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("chat-film-note")
+        }
         if let cold = feed.state?.cold, feed.state?.can.contains("shorten") == true, !empty, !working, feed.editing == nil {
             ChatColdLine(feed: feed, cold: cold)
         }
@@ -359,6 +365,7 @@ struct ChatComposer<Over: View>: View {
     private var fieldRow: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !feed.extras.empty { ChatBeside(feed: feed) }
+            if !feed.pastedKeys.isEmpty { ChatPastedKeysRow(feed: feed) }
             if !attached.isEmpty || feed.reading > 0 {
                 FieldFiles(files: files, stop: feed.reading > 0 ? { feed.stopReading() } : nil) {
                     feed.sheet = .pasted($0.id)
@@ -522,8 +529,8 @@ struct ChatComposer<Over: View>: View {
             else { return .ignored }
             feed.write(said.text)
             goesOnWith()
-        case .tab, .rightArrow:
-            // As in the agent's own prompt.
+        case .tab, .rightArrow, .space:
+            // As in the agent's own prompt; no message begins with a space.
             guard feed.proposed != nil else { return .ignored }
             takeProposed()
         case .escape:
@@ -700,7 +707,7 @@ struct ChatComposer<Over: View>: View {
                     Button("") { send(after: false) }.keyboardShortcut(key).opacity(0).accessibilityHidden(true)
                 }
             }
-            .disabled(!sends || waits)
+            .disabled(!sends && !waits || feed.heldNow != nil)
         }
     }
 
@@ -806,7 +813,11 @@ struct ChatComposer<Over: View>: View {
     private func send(after asked: Bool) {
         // What is being said comes first, to its last word.
         guard !feed.talk.isBusy else { return feed.sendSaid { send(after: asked) } }
-        guard !waits else { return }
+        // Its files are still read: it goes by itself once they are here. A line and a change of one do not wait so.
+        if waits {
+            guard feed.editing == nil, !feed.isLine, let chat = terminal.conversation else { return }
+            return feed.hold(after: asked || feed.asked != nil, chat: chat)
+        }
         // Queued, more is written mostly, and the keyboard stays.
         feed.sentOff = asked ? nil : .now
         if feed.isLine { return feed.runLine() }

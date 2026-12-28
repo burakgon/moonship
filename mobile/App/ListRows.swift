@@ -371,6 +371,8 @@ struct RowLook {
     /// whom the marks say nothing.
     var maker: String?, branch: String?
     var pull: PullNote?
+    /// Words stand in its field that were not sent.
+    var draft = false
     /// How far in it stands under its project, which is 0.
     var deep = 1
     /// A Helper's, smaller than the agent's it stands under.
@@ -382,7 +384,7 @@ struct RowLook {
     var spoken: String {
         let on = branch.map { $0 == name ? String(localized: "Branch") : String(localized: "on \($0)") }
         let kept = pinned ? String(localized: "Pinned") : nil
-        return [name, kept, maker == name ? nil : maker, on, pull.map(PullMark.spoken)].compactMap { $0 }
+        return [name, kept, maker == name ? nil : maker, on, pull.map(PullMark.spoken), draft ? String(localized: "Unsent draft") : nil].compactMap { $0 }
             .joined(separator: ", ")
     }
 
@@ -459,13 +461,14 @@ struct WorkRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     name.lineLimit(2)
                     if !look.line.isEmpty { line.lineLimit(3) }
-                    if !look.state.rests || look.age != nil || look.apart || look.pinned || look.pull != nil {
+                    if !look.state.rests || look.age != nil || look.apart || look.pinned || look.pull != nil || look.draft {
                         HStack(spacing: size.apart) {
                             sign
                             age
                             fork
                             pin
                             pull
+                            draft
                         }
                     }
                 }
@@ -474,6 +477,7 @@ struct WorkRow: View {
             } else if look.line.isEmpty {
                 HStack(spacing: size.apart) {
                     called
+                    draft
                     pull
                     if tells { age }
                     sign
@@ -483,6 +487,7 @@ struct WorkRow: View {
                 VStack(spacing: 2) {
                     HStack(spacing: size.apart) {
                         called
+                        draft
                         pull
                         sign
                     }
@@ -522,12 +527,15 @@ struct WorkRow: View {
         if look.apart { ListMark(program: nil, branch: true, size: size.fork).foregroundStyle(Ink.tertiary) }
     }
     @ViewBuilder private var pin: some View { if look.pinned { PinSign(size: size.fork) } }
+    @ViewBuilder private var draft: some View {
+        if look.draft { Image(systemName: "pencil").font(.system(size: size.line)).foregroundStyle(Ink.secondary) }
+    }
     @ViewBuilder private var pull: some View { if let pull = look.pull { PullNumber(note: pull, size: size) } }
 
     /// The room the name has before all that is after it, but for the age.
     private var room: CGFloat {
         let small = CGFloat([look.apart, look.pinned].count { $0 }) * (size.fork + size.near)
-        let ends = (look.state.rests ? 0 : signed + size.apart) + small
+        let ends = (look.state.rests ? 0 : signed + size.apart) + small + (look.draft ? size.line + size.apart : 0)
         let pull = look.pull.map { wide("#\($0.number)", size.line, .regular) + size.apart } ?? 0
         return size.width - size.words(look.deep) - size.outside - size.inside - ends - pull
     }

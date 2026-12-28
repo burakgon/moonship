@@ -87,6 +87,10 @@ final class ChatWriting {
     /// here for it then, and are kept once it does.
     let chat: String?
     var text: String { didSet { if text != oldValue { keep(words: true) } } }
+    /// The keys whose places stand among its words (`ChatPastedKeys`): never kept on this device.
+    var keys = [String: String]()
+    /// Those that the person put there as they are.
+    @ObservationIgnored var plainKeys = Set<String>()
     /// Quotes and files a window put in the field.
     var extras: ChatDraftExtras { didSet { if extras != oldValue { keep() } } }
     /// Files chosen here, to go with the words: kept as those are.
@@ -281,7 +285,10 @@ final class ChatWriting {
 
     private func keep(words changed: Bool = false) {
         guard !Self.pictured, !isGone else { return }
-        if changed { keep(text.isEmpty ? nil : text, as: Self.words) }
+        if changed {
+            keep(text.isEmpty ? nil : text, as: Self.words)
+            if let chat { ChatDraftsKept.shared.set(chat, ChatDraftsKept.says(text)) }
+        }
         // The mark says nothing of the words: as they are typed it stays.
         guard !changed || untold != (mark != nil) else { return }
         let next = untold ? try? Self.json.encode(Untold(agreed: agreed, said: said, beside: extras)) : nil
@@ -375,6 +382,7 @@ final class ChatWriting {
         (text, extras, card, editing, plans, forms, pages) = ("", ChatDraftExtras(), nil, nil, PlanBook(), [:], [])
         for name in Self.all + [Self.homes] { UserDefaults.standard.removeObject(forKey: name + chat) }
         Self.read[chat] = nil
+        ChatDraftsKept.shared.set(chat, false)
     }
 
     /// As the app opens: of a chat that nothing is kept of any more its computer is not either.
@@ -505,10 +513,7 @@ struct ChatBeside: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(Array(feed.extras.quotes.enumerated()), id: \.offset) { _, quote in
-                    AttachedChip(symbol: "text.quote", name: Self.name(quote)) {
-                        feed.extras.quotes.removeAll { $0 == quote }
-                        feed.typed()
-                    }
+                    ChatQuoteChip(feed: feed, quote: quote)
                 }
                 ForEach(Array(feed.extras.files.enumerated()), id: \.offset) { _, file in
                     let name = file["name"]?.string ?? ((file["path"]?.string ?? "") as NSString).lastPathComponent

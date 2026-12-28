@@ -112,5 +112,12 @@ struct ChatProposed: View {
             .accessibilityLabel(Text("Use This")).accessibilityValue(Text(verbatim: words))
             .accessibilityIdentifier("chat-proposed")
         }
+        .contentShape(.rect)
+        // A finger that goes over the words takes them, too.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24).onEnded { drag in
+                let way = drag.translation
+                if way.width > 48, abs(way.height) < 24 { take() }
+            })
     }
 }

@@ -1127,14 +1127,24 @@ struct ChatBubble: View {
             let files = ChatSentFile.of(item)
             if !pictures.isEmpty { ChatStrip(pictures: pictures, feed: feed, share: 0.84).padding(.bottom, 4) }
             ForEach(Array(files.enumerated()), id: \.offset) { _, file in
-                ChatFileCard(file: file, feed: feed, widest: widest)
-                    .frame(maxWidth: widest, alignment: .trailing)
+                Group {
+                    if Attachment.isFilm(file.name), file.path != nil {
+                        ChatFilm(file: file, feed: feed, widest: widest)
+                    } else {
+                        ChatFileCard(file: file, feed: feed, widest: widest)
+                    }
+                }
+                .frame(maxWidth: widest, alignment: .trailing)
             }
             let quoted = item.quoted
             if let quoted {
-                ChatQuoted(quotes: quoted.quotes, open: quotes, widest: widest) { toggle("quotes-") }
+                // What was said to one of several stands under it, and is there from the first.
+                ChatQuoted(
+                    quotes: quoted.quotes, open: quotes != quoted.quotes.contains { $0.remark != nil }, widest: widest,
+                    back: { feed.goBack(to: $0.text, before: item.id) }
+                ) { toggle("quotes-") }
             }
-            if !item.text.isEmpty { said(quoted?.words ?? item.text) } else if backed { back }
+            if !item.text.isEmpty { said(item.ownWords) } else if backed { back }
             if let waits {
                 // It waits to be written (0.29): why, not a spinner for ever;
                 // it goes by itself once its agent is in front again.

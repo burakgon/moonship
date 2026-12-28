@@ -233,7 +233,12 @@ extension ChatFeed {
     /// The request that sends a message, once its files are there; nil where
     /// there is nothing to send.
     private func line(of entry: ChatOutbox.Entry) async throws -> [String: Any]? {
-        if let id = entry.edits { return ["do": "edit", "id": id, "text": entry.text] }
+        if let id = entry.edits {
+            var line: [String: Any] = ["do": "edit", "id": id, "text": entry.text]
+            let keys = keys(for: entry.text)
+            if !keys.isEmpty { line["secrets"] = keys }
+            return line
+        }
         if entry.compacts == true { return ["do": "compact", "words": entry.text] }
         if let plan = entry.plan {
             try await session.request(["do": "option", "id": "mode", "value": plan], key: entry.key + "-m")
@@ -251,11 +256,20 @@ extension ChatFeed {
         }
         let extras = entry.extras ?? ChatDraftExtras()
         var files: [Any] = extras.sent + entry.files
-        for (at, file) in await ChatOutbox.files(of: entry).enumerated() {
+        let chosen = await ChatOutbox.files(of: entry)
+        let bytes = chosen.reduce(0) { $0 + ($1?.bytes.count ?? 0) }
+        var gone = 0
+        defer { sentParts[entry.key] = nil }
+        for (at, file) in chosen.enumerated() {
             let failed = String(localized: "\(entry.chosen?[at] ?? "") could not be sent.")
             guard let file else { throw ChatFailure.refused(failed) }
             do {
-                files.append(try await session.upload(file, key: entry.key + "-f\(at)"))
+                files.append(
+                    try await session.upload(file, key: entry.key + "-f\(at)") { [weak self] part in
+                        gone += part
+                        // Of a small one nobody sees how far it is.
+                        if bytes >= 256 << 10 { self?.sentParts[entry.key] = min(1, Double(gone) / Double(bytes)) }
+                    })
             } catch ChatFailure.refused(let why) {
                 throw ChatFailure.refused(failed + " " + ChatWords.local(why))
             } catch ChatFailure.malformed {
@@ -263,6 +277,8 @@ extension ChatFeed {
             }
         }
         var line: [String: Any] = ["do": "send", "text": extras.quoted(entry.text), "files": files, "when": entry.when]
+        let keys = keys(for: entry.text)
+        if !keys.isEmpty { line["secrets"] = keys }
         line["place"] = entry.place
         line["hold"] = entry.hold
         line["instead"] = entry.replaces
@@ -382,7 +398,9 @@ extension ChatSession {
 
     /// A file for a message: its bytes in parts under 3 MB, then its id.
     /// Asked again with the same key, no part is taken twice.
-    func upload(_ attachment: Attachment, key: String = UUID().uuidString) async throws -> String {
+    func upload(
+        _ attachment: Attachment, key: String = UUID().uuidString, went: @MainActor (Int) -> Void = { _ in }
+    ) async throws -> String {
         let answer = try await request(
             [
                 "do": "file", "name": attachment.name, "type": attachment.type, "bytes": attachment.bytes.count,
@@ -394,6 +412,7 @@ extension ChatSession {
             try await request(
                 ["do": "part", "file": id, "data": attachment.bytes[offset..<end].base64EncodedString()],
                 key: "\(key)-\(id)-\(offset)")
+            went(end - offset)
             offset = end
         }
         return id
