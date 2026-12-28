@@ -244,3 +244,32 @@ fn the_list_over_the_field_says_what_each_sub_agent_does_now_and_how_others_ende
     see(&mut app, "\ntalk-line-work ");
     assert_eq!(rect_of(&app.scene(), "talk-line-work "), stood);
 }
+
+/// The conversation of a sub-agent beside the chat: its button in the step
+/// opens it, wide enough beside and else over the chat, and Esc leads back.
+#[test]
+fn what_a_sub_agent_says_is_read_beside_the_chat() {
+    let host = Client::new();
+    let set = [
+        r#"{"id":"u1","kind":"user","text":"Look at the cache","state":"sent"}"#,
+        r#"{"id":"t1","kind":"turn","began":-9000}"#,
+        r#"{"id":"s1","kind":"step","turn":"t1","verb":"agent","title":"Asking a sub-agent","what":"Read the cache","state":"doing","agent":{"task":"Read all of the cache.","opens":true}}"#,
+        r#"{"id":"w1","kind":"text","turn":"t1","in":"s1","text":"It keeps every page twice."}"#,
+    ];
+    let id = play(&host, &format!("{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"set\":[{}]}}\n", set.join(",")));
+    let mut app = open(&host);
+    app.ask("resize 1800 900");
+    app.ask("reader on");
+    until(|| app.ask("reader tells").contains(" Open Conversation"));
+    app.ask("reader press Open Conversation");
+    see(&mut app, &format!("\nside {id} "));
+    see(&mut app, "\nside-text w1 ");
+    let scene = app.scene();
+    let ([left, ..], [from, _, wide, _]) = (rect_of(&scene, &format!("talk-feed {id} ")), rect_of(&scene, &format!("side {id} ")));
+    assert!(left < from && wide >= 420 && !scene.lines().any(|line| line.starts_with("side ") && line.contains(" over ")), "{scene}");
+    // Too narrow for both it lies over the chat; Esc leads back.
+    app.ask("resize 900 800");
+    until(|| app.scene().lines().any(|line| line.starts_with("side ") && line.contains(" over ")));
+    super::talking::press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| !app.scene().contains("\nside "));
+}
