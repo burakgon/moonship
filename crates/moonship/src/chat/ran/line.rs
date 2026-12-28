@@ -132,6 +132,8 @@ pub struct Part {
     pub abroad: bool,
     /// It may have run tests nobody sees.
     pub unknown: bool,
+    /// It looks anew at every change of the files, until somebody stops it.
+    pub watches: bool,
     /// Its name says that it checks something and not what: `make check`. Its
     /// own words may tell of tests.
     pub open: bool,
@@ -671,6 +673,23 @@ pub fn holds_tests(words: &[String]) -> bool {
     words.first().is_some_and(|w| python(name_of(w))) && file.is_some_and(|name| name.starts_with("test_") || name.ends_with("_test"))
 }
 
+/// Whether these words have a test or a check look anew at every change of the
+/// files. What `-w` means only the program says: of jest it is how many work at
+/// once.
+fn watches(words: &[String]) -> bool {
+    let after = |programs: &[&str], flags: &[&str]| words.iter().skip_while(|word| !programs.contains(&name_of(word))).skip(1).any(|word| flags.contains(&word.as_str()));
+    words.iter().any(|word| matches!(word.as_str(), "--watch" | "--watch=true" | "--watchAll" | "--watchAll=true" | "--ui"))
+        || after(&["tsc", "vue-tsc", "mocha", "ava", "vite"], &["-w"])
+        || after(&["vitest"], &["watch", "dev"])
+        || after(&["gradle", "gradlew"], &["-t", "--continuous"])
+}
+
+/// Whether a program known to run no tests serves pages, until somebody stops
+/// it.
+pub fn serves(words: &[String]) -> bool {
+    words.iter().any(|word| matches!(name_of(word), "vite" | "next"))
+}
+
 fn python(name: &str) -> bool {
     name.strip_prefix("python").or_else(|| name.strip_prefix("pypy")).is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
 }
@@ -689,6 +708,7 @@ struct Is {
     writes: Option<String>,
     away: bool,
     unknown: bool,
+    watches: bool,
     open: bool,
     idle: bool,
     tame: bool,
@@ -740,7 +760,7 @@ fn by_name(name: &str, called: &str) -> Is {
         },
         _ => return unknown(),
     };
-    Is { writes: fixes.then(|| called.to_owned()), unknown: kind != Kind::Tests, ..check(kind, Tool::Any) }
+    Is { writes: fixes.then(|| called.to_owned()), unknown: kind != Kind::Tests, watches: parts.contains(&"watch"), ..check(kind, Tool::Any) }
 }
 
 /// What one of the project's own commands looks at whose sign is that of a
@@ -1088,6 +1108,7 @@ fn targets(program: &str, rest: &[&str]) -> Is {
     for name in &names {
         let is = by_name(name, &format!("{program} {name}"));
         all.unknown |= is.unknown || is.checks.is_empty();
+        all.watches |= is.watches;
         all.open |= is.open;
         all.writes = all.writes.or(is.writes);
         all.checks.extend(is.checks.into_iter().map(|(kind, tool, _)| (kind, tool, several.then(|| format!("{program} {name}")))));
@@ -1850,6 +1871,7 @@ impl Walk<'_> {
             away: is.away,
             abroad: abroad(&here, &words, self.folder),
             unknown: is.unknown,
+            watches: is.watches || watches(&words),
             open: is.open,
             idle: is.idle,
             follows: false,
@@ -1956,6 +1978,7 @@ pub fn own(command: &str, kind: Kind, end: End, here: &str, folder: &str) -> Par
         away: false,
         abroad: !inside(here, folder),
         unknown: kind != Kind::Tests,
+        watches: false,
         open: false,
         idle: false,
         follows: false,

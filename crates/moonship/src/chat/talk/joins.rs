@@ -284,8 +284,9 @@ impl Talk {
             let its = step.flag("background") && step.get("in").is_none() && step.str("state") == Some("doing") && (any || self.of_group(step.str("turn"), &first));
             match step.str("verb") {
                 Some("agent") if its => agents += 1,
-                // A server left running is no word to come.
-                Some("run") if its && ran::checks(step, folder) => commands += 1,
+                // A server left running is no word to come, nor is what looks
+                // anew at every change.
+                Some("run") if its && ran::ends_by_itself(step, folder) => commands += 1,
                 _ => {}
             }
         }
@@ -449,6 +450,46 @@ mod tests {
         t.take_out();
         assert_eq!(told(&t, "t1"), r#"whole {"turns":3,"ms":67000,"steps":5,"failed":2} · keeps []"#);
         assert_eq!(told(&t, "t3"), r#"joins "t1" · keeps ["wt3"]"#);
+    }
+
+    /// Such are left running all day: the turn is over.
+    #[test]
+    fn a_turn_waits_for_no_watcher_and_no_server_that_was_built_first() {
+        let table = [
+            ("npx tsc --watch", false),
+            ("tsc -w", false),
+            ("pnpm exec vue-tsc --noEmit -w", false),
+            ("npm run test:watch", false),
+            ("npm run build:watch", false),
+            ("make watch-tests", false),
+            ("npm test -- --watch", false),
+            ("npx jest --watchAll", false),
+            ("npx vitest watch", false),
+            ("npx playwright test --ui", false),
+            ("vite build --watch", false),
+            ("./gradlew test --continuous", false),
+            ("npm run build && npm start", false),
+            ("cargo build && ./target/debug/server", false),
+            ("cargo build --release && cargo run --release > server.log 2>&1", false),
+            ("npm run build && npx vite preview", false),
+            ("(cd web && npm run build && node dist/server.js) 2>&1 | tee log", false),
+            ("npm run dev", false),
+            ("npm test", true),
+            ("npm test -- --watch=false", true),
+            ("npx jest --watchAll=false -w 4", true),
+            ("npx jest src/watch.test.ts", true),
+            ("cargo test > log 2>&1; echo $?", true),
+            ("(cd web && npm run build && npm test) 2>&1 | tail -5", true),
+            ("npm start & sleep 2 && npm test", true),
+            ("cargo build --release", true),
+            ("npm test 2>&1 | ./tools/colours", true),
+        ];
+        for (n, (line, waits)) in table.into_iter().enumerate() {
+            let mut t = runs(&format!("watch-{n}"));
+            work(&mut t, "t1", "s1", "run", line, "doing", 0);
+            ends(&mut t, "t1", "It runs.", 14_000);
+            assert_eq!(told(&t, "t1").contains(WAITS), waits, "{line}");
+        }
     }
 
     #[test]

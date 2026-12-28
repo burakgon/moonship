@@ -1348,6 +1348,17 @@ pub fn checks(item: &J, folder: &str) -> bool {
     run && parts().is_some_and(|parts| parts.iter().any(|part| part.check.is_some()))
 }
 
+/// Whether a step left going in the background is a test or a check that comes
+/// to an end by itself: none that looks anew at every change of the files, and
+/// none with a program after it that may go on for good, as the server that was
+/// built first.
+pub fn ends_by_itself(item: &J, folder: &str) -> bool {
+    let run = item.str("verb") == Some("run") && item.str("by") != Some("you");
+    let parts = || line::apart(item.str("what").unwrap_or_default(), &End::Hidden(Why::Untold), &mut String::new(), folder, &[]);
+    let stays = |part: &Part| part.watches || part.check.is_none() && !part.follows && (part.unknown || line::serves(&part.words));
+    run && parts().is_some_and(|parts| parts.iter().position(|part| part.check.is_some()).is_some_and(|first| !parts[first..].iter().any(stays)))
+}
+
 /// Whether the steps of a turn hold a run of tests, whatever became of it:
 /// then this project has some.
 pub fn tested(item: &J, folder: &str, own: &[(String, String, Kind)]) -> bool {

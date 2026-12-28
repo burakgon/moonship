@@ -1103,7 +1103,8 @@ program's clock. One read back from a record that does not say has none.
             for them, by `whole`, with what set each going inside.
             `"waits":{"agents":4,"commands"?:1,"since":MS}` (0.51) on the first of them, while the last is done, nobody wrote
             since, and work goes on that will have the agent go on: its sub-agents, and tests or checks it runs in the
-            background, never a server. The turn is not over for the person then: its head goes on counting from its
+            background, never a server, also behind a build in one line, nor a test or a check that looks anew at every
+            change of the files. The turn is not over for the person then: its head goes on counting from its
             `began`, and one line at its end says "Waiting for 4 sub-agents". It goes as the next turn begins, or five
             seconds after the last of the work ended where the agent did not go on; `whole` says how long all took then.
             What the state tells of the same ("Waiting for 4 agents", in `now`) is not said twice.
