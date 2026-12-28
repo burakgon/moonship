@@ -25,6 +25,7 @@ use desktop::window::View;
 use diff::{Kind, visible};
 /// A file's diff, as the pulls part's Files tab lays its gaps under lines.
 pub use diff::Diff;
+pub(in crate::app) use rows::difference;
 pub use gaps::{Chosen, Filler, Gap, Given, Who};
 #[allow(unused_imports, reason = "the pulls part's Files tab gives these")]
 pub use gaps::Viewed;

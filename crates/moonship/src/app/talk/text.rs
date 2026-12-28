@@ -169,6 +169,8 @@ pub struct Laid {
     pub plan: Option<Box<super::plan_lines::Lines>>,
     /// The files it names are links: no other code in it is one.
     pub told: bool,
+    /// Of a change, what stands beside its lines.
+    pub change: Option<Box<super::change::Beside>>,
 }
 
 impl Laid {
@@ -1218,7 +1220,7 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
 
 /// The part of a box that is in sight, and its corners where they are
 /// beyond that: that of a long text is higher than any mark can be.
-fn in_sight(r: Rect, clip: Rect, corner: i32) -> Rect {
+pub(super) fn in_sight(r: Rect, clip: Rect, corner: i32) -> Rect {
     let top = r.y.max(clip.y - corner - 1);
     let bottom = (r.y + r.height).min(clip.y + clip.height + corner + 1);
     Rect { y: top, height: (bottom - top).max(1), ..r }

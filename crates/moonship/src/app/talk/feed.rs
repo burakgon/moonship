@@ -5,10 +5,10 @@
 
 use super::asking::{folders_of, of_trust};
 use super::below::Below;
+use super::change;
 use super::chips::quoted;
 use super::drawing;
 use super::under::{self, Action, Under};
-use crate::chat::diff;
 use crate::settings::Steps;
 use super::markdown::{self, ASIDE, Span};
 use super::model::{Conversation, Item};
@@ -41,11 +41,12 @@ pub enum Body {
     /// agent says what it is for, that is its words (`told`), and what it did
     /// is for the one who opens or copies it. `letters` are those of `what`.
     Step { icon: Icon, ink: Ink, verb: String, told: bool, what: String, letters: Style, right: Vec<(String, Ink)>, depth: usize, opens: bool, open: bool, spins: bool, stop: bool },
-    /// What an opened step shows: lines in a box; a diff's in the colours
-    /// of the file at `path`.
+    /// What an opened step shows: lines in a box.
     /// `out` is what a step printed, by the side of it that shows, which can
     /// be copied whole; `more` says what is left out of it there.
-    Box { lines: Vec<BoxLine>, more: Option<String>, framed: bool, path: String, out: Option<Side> },
+    Box { lines: Vec<BoxLine>, more: Option<String>, out: Option<Side> },
+    /// What an edit changed; `more` brings what is not there of it.
+    Change { laid: Rc<Laid>, more: Option<String> },
     /// A thought opened, or streaming.
     Thought { laid: Rc<Laid> },
     /// A step of a plan, in a turn opened.
@@ -327,15 +328,14 @@ pub(super) fn reach(chips: &[Chip]) -> (f64, f64) {
     (chips.iter().map(|c| c.x + c.width).fold(0., f64::max), chips.iter().map(|c| c.y + c.height).fold(0., f64::max))
 }
 
-/// A line of a box: a diff's, a command's output, what was found.
+/// A line of a box: a command's output, what was found.
 #[derive(Debug, Clone, Default)]
 pub struct BoxLine {
-    pub number: String,
     pub text: String,
     /// Of what a command printed, the same in its colours.
     pub look: printed::Row,
-    /// +1 added, -1 removed, 0 neither; `RAN` what a step ran, over what
-    /// came of it, and `CUT` how much of that is left out.
+    /// 0 of what came of a step; `RAN` what it ran, over that, and `CUT` how
+    /// much of what it ran is left out.
     pub sign: i8,
 }
 
@@ -502,6 +502,8 @@ pub enum Lay {
     Why(f64),
     /// What a message quotes, whole.
     Quotes(f64),
+    /// What an edit changed: as much as is read at once, or all of it.
+    Change(f64, bool),
 }
 
 /// An item's words laid out as a row shows them, but the diagrams written
@@ -552,6 +554,7 @@ pub fn lay(item: &Item, how: Lay, texts: &HashSet<usize>) -> Laid {
             let widest = lines.iter().filter_map(|line| line.runs.last()).map(|run| run.x + run.width).fold(0., f64::max);
             Laid { lines, height, widest, ..Laid::default() }
         }
+        Lay::Change(room, whole) => change::laid(item.str("diff"), item.str("what").lines().next().unwrap_or_default(), room, whole),
         Lay::By(most) => against_right(item.str("text"), text::Look { style: Style::Entry, line: 20., ink: Ink::Label }, most),
     }
 }
@@ -685,9 +688,9 @@ impl Opened {
     }
 }
 
-/// An item laid out, with its change, and the width and the text's size it
-/// was laid out for.
-type Kept = (u64, (i64, Size), Rc<Laid>);
+/// An item laid out, with its change, and the width, the text's size and how
+/// much of it that was laid out for.
+type Kept = (u64, (i64, Size, bool), Rc<Laid>);
 
 /// Items laid out, kept by id until they change or the column does.
 #[derive(Debug, Default)]
@@ -785,7 +788,8 @@ impl Cache {
         if laid.stub {
             return None;
         }
-        *laid = Rc::new(Laid { height: laid.height, widest: laid.widest, stub: true, drawings: laid.drawings.far(), ..Laid::default() });
+        let change = laid.change.as_ref().map(|change| Box::new(change.far()));
+        *laid = Rc::new(Laid { height: laid.height, widest: laid.widest, stub: true, drawings: laid.drawings.far(), change, ..Laid::default() });
         Some(laid.clone())
     }
 
@@ -798,15 +802,15 @@ impl Cache {
     }
 }
 
-fn laid_for(how: Lay) -> (i64, Size) {
-    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::By(w) | Lay::Why(w) | Lay::Quotes(w)) = how;
-    ((w * 4.).round() as i64, Size::now())
+fn laid_for(how: Lay) -> (i64, Size, bool) {
+    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::By(w) | Lay::Why(w) | Lay::Quotes(w) | Lay::Change(w, _)) = how;
+    ((w * 4.).round() as i64, Size::now(), matches!(how, Lay::Change(_, true)))
 }
 
 /// The words a row holds, laid out, to be put in place of others.
 pub fn laid_slot(body: &mut Body) -> Option<&mut Rc<Laid>> {
     match body {
-        Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } | Body::Given { laid, .. } => Some(laid),
+        Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } | Body::Given { laid, .. } | Body::Change { laid, .. } => Some(laid),
         Body::Told(told) => Some(&mut told.laid),
         _ => None,
     }
@@ -1658,27 +1662,18 @@ impl<'a> Builder<'a> {
                 }
                 // The line may cut what was allowed; a press shows it whole.
                 let whole = allowed(item);
-                let change = change_allowed(item);
                 let ran::Answer { said, code, by, yes } = self.answered(item);
                 let open = !whole.is_empty() && self.opened.steps.contains(&item.id);
                 let act = (!whole.is_empty()).then(|| Act::Step(item.id.clone()));
                 self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Answered { said, code, by, yes }, act);
-                if open {
+                if open && change_allowed(item).is_some() {
+                    self.change(item, indent);
+                } else if open {
                     let room = width - indent - 25.;
-                    let (lines, height, path) = match change {
-                        Some(diff) => {
-                            let (lines, _) = diff_lines(diff, usize::MAX);
-                            let height = lines.len() as f64 * 19. + 2.;
-                            (lines, height, item.str("what").lines().next().unwrap_or_default().to_owned())
-                        }
-                        None => {
-                            let lines: Vec<BoxLine> = text::wrap_code(&text::as_is(whole), Style::Mono, room - 26.).into_iter().map(|text| BoxLine { text, ..BoxLine::default() }).collect();
-                            let height = 20. + lines.len() as f64 * 18.;
-                            (lines, height, String::new())
-                        }
-                    };
+                    let lines: Vec<BoxLine> = text::wrap_code(&text::as_is(whole), Style::Mono, room - 26.).into_iter().map(|text| BoxLine { text, ..BoxLine::default() }).collect();
+                    let height = 20. + lines.len() as f64 * 18.;
                     self.y += 5.;
-                    self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more: None, framed: change.is_some(), path, out: None }, None);
+                    self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more: None, out: None }, None);
                     self.y += 7.;
                 }
             }
@@ -1759,6 +1754,21 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+    }
+
+    /// What an edit changed, under its line: all of it, as long as that is
+    /// read at once.
+    fn change(&mut self, item: &Item, indent: f64) {
+        let room = self.width - indent - 25.;
+        let whole = self.opened.whole.contains(&item.id);
+        let how = Lay::Change(room, whole);
+        let laid = self.laid(item, 1, how);
+        let (more, act) = change::rest(item, &laid, whole).unzip();
+        let height = laid.height + if more.is_some() { change::REST } else { 0. };
+        self.y += 5.;
+        self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Change { laid, more }, act);
+        self.laid_by(how);
+        self.y += 7.;
     }
 
     fn step(&mut self, item: &'a Item, depth: usize, indent: f64) {
@@ -1865,7 +1875,7 @@ impl<'a> Builder<'a> {
             lines.drain(..lines.len().saturating_sub(LIVE));
             let height = 20. + lines.len() as f64 * 18.;
             self.y += 4.;
-            self.push(item, 8, Kind::Box, height, indent + 25., width - indent - 25., Body::Box { lines, more: None, framed: false, path: String::new(), out: None }, Some(Act::Step(item.id.clone())));
+            self.push(item, 8, Kind::Box, height, indent + 25., width - indent - 25., Body::Box { lines, more: None, out: None }, Some(Act::Step(item.id.clone())));
             self.y += 6.;
         }
         // What it looked at is in sight, opened or not.
@@ -1878,11 +1888,7 @@ impl<'a> Builder<'a> {
         if open {
             let room = width - indent - 25.;
             if has("diff") {
-                let (lines, more) = diff_lines(item.str("diff"), 12);
-                let height = lines.len() as f64 * 19. + if more.is_some() { 26. } else { 0. } + 2.;
-                self.y += 5.;
-                self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: true, path: item.str("what").lines().next().unwrap_or_default().to_owned(), out: None }, Some(Act::More(item.id.clone())));
-                self.y += 7.;
+                self.change(item, indent);
             } else if cut || (has("out") && !kids.iter().any(|k| k.kind == "text")) {
                 let mut lines = vec![];
                 if cut {
@@ -1926,7 +1932,7 @@ impl<'a> Builder<'a> {
                 }
                 let height = 20. + gap + lines.len() as f64 * 18. + if more.is_some() { 18. } else { 0. };
                 self.y += 5.;
-                self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: false, path: String::new(), out: side }, act);
+                self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, out: side }, act);
                 self.y += 7.;
             }
             // What let it run without asking, in the quiet ink of a thought.
@@ -2167,27 +2173,6 @@ fn answered(question: &crate::chat::js::J, answer: &crate::chat::js::J) -> Vec<S
     if said.is_empty() { vec![plain("Skipped")] } else { said }
 }
 
-/// The first `most` lines of a unified diff, numbered, and how many more.
-pub fn diff_lines(diff: &str, most: usize) -> (Vec<BoxLine>, Option<String>) {
-    let mut out = vec![];
-    let mut total = 0usize;
-    for line in diff::read(diff) {
-        let diff::Line::Of(sign, number, text) = line else { continue };
-        total += 1;
-        if out.len() >= most {
-            continue;
-        }
-        let (sign, sign_char) = match sign {
-            '+' => (1, "+"),
-            '-' => (-1, "−"),
-            _ => (0, " "),
-        };
-        out.push(BoxLine { number: number.to_string(), text: format!("{sign_char}   {text}"), sign, ..BoxLine::default() });
-    }
-    let more = total.saturating_sub(most);
-    (out, (more > 0).then(|| format!("{more} more line{}", if more == 1 { "" } else { "s" })))
-}
-
 /// The words of a row, as they would be copied: for a row of text, its
 /// lines; for another, what it says.
 pub fn words(row: &Row) -> String {
@@ -2205,11 +2190,12 @@ pub fn words(row: &Row) -> String {
             }
             s.trim().to_owned()
         }
-        Body::Box { lines, more, out, .. } => {
-            let lines = lines.iter().map(|l| if l.number.is_empty() { l.text.clone() } else { format!("{} {}", l.number, l.text) });
+        Body::Box { lines, more, out } => {
+            let lines = lines.iter().map(|l| l.text.clone());
             let (over, under) = if *out == Some(Side::End) { (more.clone(), None) } else { (None, more.clone().filter(|_| out.is_some())) };
             over.into_iter().chain(lines).chain(under).collect::<Vec<_>>().join("\n")
         }
+        Body::Change { laid, more } => std::iter::once(change::words(laid)).chain(more.clone()).collect::<Vec<_>>().join("\n"),
         Body::Plan { text, .. } | Body::Other { title: text } => text.clone(),
         Body::Divider { label, sizes, .. } if !sizes.is_empty() => format!("{label} · {sizes}"),
         Body::Divider { label, .. } => label.clone(),
@@ -2747,8 +2733,8 @@ mod tests {
         assert_eq!(said(&build(&c, &mut Cache::default(), &opened, 600., 0.)), ["Allowed notes.md · you, on Ada", "Allowed cargo test · you, on Ada"]);
         opened.toggle(&Act::Step("a1".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
-        let Body::Box { lines, framed: true, path, .. } = &built.rows[1].body else { panic!("{:?}", built.rows[1].body) };
-        assert_eq!((path.as_str(), lines.iter().map(|line| line.sign).collect::<Vec<_>>()), ("notes.md", vec![1, 1]));
+        assert!(matches!(built.rows[1].body, Body::Change { more: None, .. }), "{:?}", built.rows[1].body);
+        assert_eq!(words(&built.rows[1]), "1 + One\n2 + Two");
     }
 
     #[test]
@@ -3143,31 +3129,6 @@ mod tests {
         assert_eq!([line(8, 10_000.), line(9, 10_100.), line(12, 11_400.)], ["fold Read 5 files"; 3]);
         // Then it says the newest, and stands as long again.
         assert_eq!([line(12, 11_500.), line(13, 12_900.), line(13, 13_000.)], ["fold Read 9 files", "fold Read 9 files", "fold Read 10 files"]);
-    }
-
-    /// Codex names the place of a change by the line over it, where it was
-    /// refused one: "@@ ## Özet".
-    #[test]
-    fn a_change_whose_place_is_named_in_words_is_read_too() {
-        let (lines, more) = diff_lines("--- a/x\n+++ b/x\n@@ ## 🚀 Kurulum\n-eski\n+yeni\n@@ çiz() Özet\n satır", 12);
-        assert_eq!(lines.iter().map(|line| (line.sign, line.text.as_str())).collect::<Vec<_>>(), [(-1, "−   eski"), (1, "+   yeni"), (0, "    satır")]);
-        assert!(more.is_none());
-    }
-
-    #[test]
-    fn no_line_of_a_change_is_left_out_whatever_it_begins_with() {
-        let (lines, _) = diff_lines("--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- DROP TABLE x;\n+++i;\n b\n--- a/a.yml\n+++ b/a.yml\n@@ -1 +0,0 @@\n----\n", 12);
-        let read: Vec<_> = lines.iter().map(|line| (line.sign, line.number.as_str(), line.text.as_str())).collect();
-        assert_eq!(read, [(-1, "1", "−   -- DROP TABLE x;"), (1, "1", "+   ++i;"), (0, "2", "    b"), (-1, "1", "−   ---")]);
-    }
-
-    #[test]
-    fn a_diff_opens_to_twelve_lines_and_says_how_many_more() {
-        let diff: String = (0..20).map(|k| format!("+line {k}\n")).collect();
-        let (lines, more) = diff_lines(&format!("--- a/x\n+++ b/x\n@@ -1,0 +1,20 @@\n{diff}"), 12);
-        assert_eq!(lines.len(), 12);
-        assert_eq!(lines[0].number, "1");
-        assert_eq!(more.as_deref(), Some("8 more lines"));
     }
 
     #[test]

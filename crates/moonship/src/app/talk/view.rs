@@ -1340,13 +1340,28 @@ impl Talk {
     /// What a step printed into the clipboard: all of it, once it is here.
     pub(super) fn copy_out(&mut self, id: &str) {
         let Some(item) = self.conv.get(id) else { return };
-        if lacks(item) && self.copies.is_none() {
+        if (lacks(item) || super::change::cut(item)) && self.copies.is_none() {
             self.copies = Some(id.to_owned());
             self.ask(J::obj().with("do", "item").with("id", id));
             return;
         }
-        let out = crate::chat::printed::words(item.str("out"));
+        // What an edit changed, as a patch.
+        let out = match item.str("diff") {
+            "" => crate::chat::printed::words(item.str("out")),
+            diff => diff.to_owned(),
+        };
         self.copy(format!("{id}/out"), out);
+    }
+
+    /// The rest of a change comes under what stands there of it, once it is
+    /// here.
+    fn whole_change(&mut self, id: &str) {
+        self.opened.whole.insert(id.to_owned());
+        self.opened.rev += 1;
+        self.hold_pressed(&Act::Whole(id.to_owned()));
+        if self.conv.get(id).is_some_and(super::change::cut) {
+            self.ask(J::obj().with("do", "item").with("id", id));
+        }
     }
 
     /// More of what a step printed, in place: over the lines there are, which
@@ -1370,7 +1385,7 @@ impl Talk {
     pub fn tip_of(&self, act: &Act) -> Option<String> {
         match act {
             Act::Copy(_) => Some("Copy".to_owned()),
-            Act::CopyOut(_) => Some("Copy Output".to_owned()),
+            Act::CopyOut(id) => Some(if self.conv.get(id).is_some_and(|item| !item.str("diff").is_empty()) { "Copy Patch" } else { "Copy Output" }.to_owned()),
             Act::Ran(_) => Some(super::ran::TITLE.to_owned()),
             Act::Becomes(turn) => self.made_in(turn),
             Act::Under(item, id) => {
@@ -1414,7 +1429,7 @@ impl Talk {
         let row = rows.get(first).filter(|r| r.y <= at)?;
         match &row.body {
             Body::Step { what, .. } if !what.is_empty() => Some(row.id.clone()),
-            Body::Bubble { .. } | Body::Text { .. } | Body::Foot { .. } => Some(row.id.clone()),
+            Body::Bubble { .. } | Body::Text { .. } | Body::Foot { .. } | Body::Box { out: Some(_), .. } | Body::Change { .. } => Some(row.id.clone()),
             // The foot beside what it changed and what ran in it.
             Body::Summary { .. } | Body::Becomes { .. } | Body::Ran { .. } => {
                 let foot = rows[first..].iter().find(|r| !matches!(r.body, Body::Summary { .. } | Body::Becomes { .. } | Body::Ran { .. }))?;
@@ -1449,6 +1464,7 @@ impl Talk {
     /// Does what a press on `hit` does.
     pub fn press(&mut self, hit: &Hit) {
         match hit {
+            Hit::Act(Act::Whole(id)) if self.conv.get(id).is_some_and(|item| !item.str("diff").is_empty()) => self.whole_change(&id.clone()),
             Hit::Act(act) => {
                 if self.opened.toggle(act) {
                     if let Act::Step(id) = act {
@@ -1708,6 +1724,13 @@ impl Talk {
             let written = |i: &&super::model::Item| matches!(row.body, Body::Text { .. } | Body::Bubble { .. }) || matches!(row.body, Body::Thought { .. }) && i.kind == "thought";
             let source = item.filter(written).map(|i| i.str("text"));
             match (laid_of(row), source) {
+                (Some(laid), _) if matches!(row.body, Body::Change { .. }) => {
+                    let diff = item.map_or("", |item| item.str("diff"));
+                    let last = laid.lines.len().saturating_sub(1);
+                    // All of it goes with its signs, a part of it as the
+                    // file has it.
+                    out.push(if from.or(to).is_none() { super::change::signed(diff) } else { super::change::chosen(laid, from.unwrap_or((0, 0)), to.unwrap_or((last, usize::MAX)), diff) });
+                }
                 (Some(laid), Some(source)) => {
                     let start = from.map_or(0, |from| src_from(laid, from, to, source));
                     let end = to.map_or(source.len(), |(l, c)| src_at(laid, l, c, source));
@@ -2000,7 +2023,7 @@ impl Talk {
                 Body::Fold { .. } => "fold",
                 Body::Quoted { .. } => "quoted",
                 Body::Step { .. } => "step",
-                Body::Box { .. } => "box",
+                Body::Box { .. } | Body::Change { .. } => "box",
                 Body::Thought { .. } => "thought",
                 Body::Plan { .. } => "plan",
                 Body::Note { .. } => "note",
@@ -2023,6 +2046,10 @@ impl Talk {
             let _ = writeln!(out, "talk-{kind} {} {x} {y} {w} {h} {words}", row.id);
             if let Body::Told(told) = &row.body {
                 told.describe(&row.id, (x, y), scale, out);
+            }
+            if let Body::Change { more: Some(more), laid } = &row.body {
+                let top = (laid.height * scale).round() as i32;
+                let _ = writeln!(out, "talk-box-more {} {x} {} {w} {} {more}", row.id, y + top, h - top);
             }
             // The buttons under a message, by their names.
             if let Body::Below(below) = &row.body {
@@ -2164,7 +2191,7 @@ pub fn composer_face(t: &Theme) -> [u8; 3] {
 
 pub(super) fn laid_of(row: &Row) -> Option<&text::Laid> {
     match &row.body {
-        Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } | Body::Given { laid, .. } => Some(laid),
+        Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } | Body::Given { laid, .. } | Body::Change { laid, .. } => Some(laid),
         Body::Told(told) => Some(&told.laid),
         _ => None,
     }
@@ -2375,7 +2402,7 @@ fn copy_place(row: &Row) -> Option<(f64, f64)> {
     match &row.body {
         // A line that stands for several has no command.
         Body::Step { .. } if matches!(row.act, Some(Act::Run(_))) => None,
-        Body::Box { out: Some(_), .. } => Some((row.width - feed::FOOT - 5., 5.)),
+        Body::Box { out: Some(_), .. } | Body::Change { .. } => Some((row.width - feed::FOOT - 5., ((row.height - feed::FOOT) / 2.).min(5.))),
         Body::Step { verb, told, what, letters, right, stop, .. } if !what.is_empty() => {
             let (at, end) = feed::step_room(row.width, verb, right, *stop);
             let (at, wide) = if *told { (feed::TOLD, text::wide(Style::Entry, verb)) } else { (at, text::wide(*letters, what)) };
@@ -2384,6 +2411,11 @@ fn copy_place(row: &Row) -> Option<(f64, f64)> {
         }
         _ => None,
     }
+}
+
+/// Whether a row is the box under a step, whose button copies what is in it.
+fn is_box(row: &Row) -> bool {
+    matches!(row.body, Body::Box { .. } | Body::Change { .. })
 }
 
 /// Whether the chat's program left out some of what a step printed, and has
@@ -2438,8 +2470,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         && (left..=left + feed::FOOT).contains(&x)
         && (top..=top + feed::FOOT).contains(&y)
     {
-        let out = matches!(row.body, Body::Box { .. });
-        return Some(Hit::Act(if out { Act::CopyOut(row.id.clone()) } else { Act::Copy(row.id.clone()) }));
+        return Some(Hit::Act(if is_box(row) { Act::CopyOut(row.id.clone()) } else { Act::Copy(row.id.clone()) }));
     }
     if let Body::Step { stop: true, .. } = &row.body
         && x >= row.width - feed::STOP
@@ -2474,6 +2505,11 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         }
         let line = &lines[super::ran::line_at(lines, y)?];
         return line.act.clone().map(Hit::Act).or_else(|| chip_at(&line.tiles, x, y - line.y));
+    }
+    if let Body::Change { more: Some(_), laid } = &row.body
+        && y > laid.height
+    {
+        return row.act.clone().map(Hit::Act);
     }
     if let Some(laid) = laid_of(row) {
         let (tx, ty) = (x - text_left(row), y - text_top(row));
@@ -2538,10 +2574,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         }
         return Some(Hit::Text(place(laid, k, tx, ty, pans)));
     }
-    if let (Body::Box { more: Some(_), framed: true, lines, .. }, Some(act)) = (&row.body, &row.act) {
-        return (y > lines.len() as f64 * 19.).then(|| Hit::Act(act.clone()));
-    }
-    if let Body::Box { framed: false, out: Some(_), .. } = &row.body {
+    if let Body::Box { out: Some(_), .. } = &row.body {
         return box_act(row, y).map(Hit::Act);
     }
     // Others stand on the same line.
@@ -2586,7 +2619,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
     let copies = |p: &mut Paint<'_, '_>| {
         let Some((left, top)) = copy_place(row).filter(|_| near.over) else { return };
         let r = Rect { x: x + px(left), y: y + px(top), width: px(feed::FOOT), height: px(feed::FOOT) };
-        let out = matches!(row.body, Body::Box { .. });
+        let out = is_box(row);
         let pressed = matches!(hovered, Some(Act::Copy(id) | Act::CopyOut(id)) if *id == row.id);
         if out {
             // Over the lines, on the ground of their box.
@@ -2603,7 +2636,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             p.sized(r, Icon::Copy, 14., if pressed { c.label } else { c.tertiary });
         }
     };
-    if !matches!(row.body, Body::Box { .. }) {
+    if !is_box(row) {
         copies(p);
     }
     if near.over {
@@ -2777,78 +2810,62 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.text(b, "Stop", Style::Note, Align::Center, c.label);
             }
         }
-        Body::Box { lines, more, framed, path, out } => {
+        Body::Change { laid, more } => {
             let r = Rect { x, y, width: w, height: h };
-            if *framed {
-                p.fill(r, 11., c.edge);
-                p.fill(Rect { x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 }, 10., tint(t.background, 0xff));
-                p.marks.push(Mark::Clip(Some(intersect(r, clip))));
-                for (n, line) in lines.iter().enumerate() {
-                    // Down to where the next begins, whatever the size: the
-                    // grounds of two show no seam.
-                    let from = px(n as f64 * 19.);
-                    let band = Rect { x: r.x + 1, y: r.y + 1 + from, width: r.width - 2, height: px((n + 1) as f64 * 19.) - from };
-                    if line.sign != 0 {
-                        let ink = if line.sign > 0 { c.status[3] } else { c.status[4] };
-                        p.fill(band, 0., tint(ink, 0x24));
-                    }
-                    p.text(Rect { width: px(32.), ..band }, &line.number, Style::Mono, Align::End, c.tertiary);
-                    // The sign, then the line in the colours of its file.
-                    let sign: String = line.text.chars().take(4).collect();
-                    let words: String = line.text.chars().skip(4).collect();
-                    p.text(Rect { x: band.x + px(44.), width: px(24.), ..band }, sign.trim_end(), Style::Mono, Align::Start, c.secondary);
-                    let pieces = text::file_rows(&words, path, Style::Mono, f64::INFINITY).into_iter().next().unwrap_or_default();
-                    let at = band.x + px(44.) + (text::wide(Style::Mono, &sign) * scale).round() as i32;
-                    text::paint_pieces(p, t, &pieces, Style::Mono, Rect { x: at, width: band.x + band.width - px(4.) - at, ..band });
-                }
-                if let Some(more) = more {
-                    let band = Rect { x: r.x + 1, y: r.y + 1 + px(lines.len() as f64 * 19.), width: r.width - 2, height: px(26.) };
-                    p.fill(Rect { height: 1, ..band }, 0., c.rule);
-                    p.text(Rect { x: band.x + px(14.), width: band.width - px(20.), ..band }, more, Style::Note, Align::Start, if lit { c.label } else { c.secondary });
-                }
-                p.marks.push(Mark::Clip(Some(clip)));
-            } else {
-                p.fill(r, 11., tint(c.label, printed::BOX));
-                let whole = matches!(hovered, Some(Act::Whole(id)) if *id == row.id);
-                let row = |y: i32| Rect { x: r.x + px(13.), y, width: r.width - px(26.), height: px(18.) };
-                let mut ly = r.y + px(10.);
-                // What ran, whole, then what it printed.
-                let ran = lines.iter().take_while(|line| matches!(line.sign, feed::RAN | feed::CUT)).count();
-                let quiet = |lit: bool| if lit { c.label } else { c.tertiary };
-                for line in &lines[..ran] {
-                    if line.sign == feed::CUT {
-                        p.text(row(ly), &line.text, Style::Note, Align::Start, quiet(whole));
-                    } else {
-                        p.text(row(ly), &line.text, Style::Mono, Align::Start, c.label);
-                    }
-                    ly += px(18.);
-                }
-                if ran > 0 && (more.is_some() || lines.len() > ran) {
-                    p.fill(Rect { y: ly + px(feed::RAN_GAP / 2.), height: 1.max(px(0.5)), ..row(ly) }, 0., c.rule);
-                    ly += px(feed::RAN_GAP);
-                }
-                let says = |p: &mut Paint<'_, '_>, y: i32| {
-                    let Some(more) = more else { return y };
-                    p.text(row(y), more, Style::Note, Align::Start, quiet(lit));
-                    y + px(18.)
-                };
-                if *out != Some(feed::Side::Beginning) {
-                    ly = says(p, ly);
-                }
-                for line in &lines[ran..] {
-                    if ly + px(18.) > clip.y && ly < clip.y + clip.height {
-                        match line.look.is_empty() {
-                            true => p.text(row(ly), &line.text, Style::Mono, Align::Start, c.secondary),
-                            false => printed::paint(p, t, &line.look, c.secondary, row(ly)),
-                        }
-                    }
-                    ly += px(18.);
-                }
-                if *out == Some(feed::Side::Beginning) {
-                    says(p, ly);
-                }
-                copies(p);
+            super::change::paint(laid, p, t, r, clip);
+            p.marks.push(Mark::Clip(Some(intersect(r, clip))));
+            selected(laid, k, selection, p, t, x, y, scale);
+            text::paint(laid, p, t, x, y, clip, hover, pans);
+            if let Some(more) = more {
+                let band = Rect { x: r.x + 1, y: y + px(laid.height), width: r.width - 2, height: px(super::change::REST) };
+                p.fill(Rect { height: 1, ..band }, 0., c.rule);
+                p.text(Rect { x: band.x + px(14.), width: band.width - px(20.), ..band }, more, Style::Note, Align::Start, if lit { c.label } else { c.secondary });
             }
+            p.marks.push(Mark::Clip(Some(clip)));
+            copies(p);
+        }
+        Body::Box { lines, more, out } => {
+            let r = Rect { x, y, width: w, height: h };
+            p.fill(r, 11., tint(c.label, printed::BOX));
+            let whole = matches!(hovered, Some(Act::Whole(id)) if *id == row.id);
+            let row = |y: i32| Rect { x: r.x + px(13.), y, width: r.width - px(26.), height: px(18.) };
+            let mut ly = r.y + px(10.);
+            // What ran, whole, then what it printed.
+            let ran = lines.iter().take_while(|line| matches!(line.sign, feed::RAN | feed::CUT)).count();
+            let quiet = |lit: bool| if lit { c.label } else { c.tertiary };
+            for line in &lines[..ran] {
+                if line.sign == feed::CUT {
+                    p.text(row(ly), &line.text, Style::Note, Align::Start, quiet(whole));
+                } else {
+                    p.text(row(ly), &line.text, Style::Mono, Align::Start, c.label);
+                }
+                ly += px(18.);
+            }
+            if ran > 0 && (more.is_some() || lines.len() > ran) {
+                p.fill(Rect { y: ly + px(feed::RAN_GAP / 2.), height: 1.max(px(0.5)), ..row(ly) }, 0., c.rule);
+                ly += px(feed::RAN_GAP);
+            }
+            let says = |p: &mut Paint<'_, '_>, y: i32| {
+                let Some(more) = more else { return y };
+                p.text(row(y), more, Style::Note, Align::Start, quiet(lit));
+                y + px(18.)
+            };
+            if *out != Some(feed::Side::Beginning) {
+                ly = says(p, ly);
+            }
+            for line in &lines[ran..] {
+                if ly + px(18.) > clip.y && ly < clip.y + clip.height {
+                    match line.look.is_empty() {
+                        true => p.text(row(ly), &line.text, Style::Mono, Align::Start, c.secondary),
+                        false => printed::paint(p, t, &line.look, c.secondary, row(ly)),
+                    }
+                }
+                ly += px(18.);
+            }
+            if *out == Some(feed::Side::Beginning) {
+                says(p, ly);
+            }
+            copies(p);
         }
         Body::Plan { text, state } => super::todos::paint_step(p, t, Rect { x, y, width: w, height: h }, (text, *state), false, spin),
         Body::Note { laid, tone, actions } => {
@@ -3320,30 +3337,6 @@ mod tests {
         talk.set_shows(crate::settings::Steps::Messages);
         begins(&mut talk, "e2", env!("CARGO_PKG_VERSION"), "quiet");
         assert_eq!(talk.opened.shows, crate::settings::Steps::Messages);
-    }
-
-    /// Lines of a diff stand right under one another at every size of the
-    /// text, their grounds with no seam between, and the sign of each is
-    /// drawn, not cut.
-    #[test]
-    fn the_lines_of_a_diff_meet_and_show_their_signs_at_every_size_of_the_text() {
-        let (lines, more) = feed::diff_lines("@@ -1,9 +1,9 @@\n-a\n-b\n-c\n-d\n+e\n+f\n+g\n+h\n+i\n", 12);
-        let row = Row { id: "s".into(), part: 1, y: 0., height: 12. * 19. + 2., x: 0., width: 400., body: Body::Box { lines, more, framed: true, path: "a.rs".into(), out: None }, act: None, lay: None };
-        for points in 11..=20 {
-            let _size = Size::of(points).hold();
-            for window in [1., 1.25, 2.] {
-                let scale = window * Size::now().by();
-                let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
-                let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale, window, line: false };
-                let mut marks = Vec::new();
-                let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false, now: 0., said: None };
-                paint_row(&row, 0, &mut Paint { marks: &mut marks, scale }, &crate::app::theme::DARK, 0, 0, &frame, 0, &near, (None, None), &[], &mut |_, _, _| Err(false));
-                let ends: Vec<(i32, i32)> = marks.iter().filter_map(|m| if let Mark::Rect { y, height, color: [_, _, _, 0x24], .. } = m { Some((*y, y + i32::from(*height))) } else { None }).collect();
-                assert!(ends.len() == 9 && ends.windows(2).all(|two| two[0].1 == two[1].0), "{points} at {window}: {ends:?}");
-                let signs = marks.iter().filter(|m| matches!(m, Mark::Label { text, width, .. } if (text == "+" || text == "−") && f64::from(*width) >= Style::Mono.wide(text) * scale)).count();
-                assert_eq!(signs, 9, "{points} at {window}");
-            }
-        }
     }
 
     /// In a column with little room a turn's line keeps its arrow, and the

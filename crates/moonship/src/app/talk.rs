@@ -10,6 +10,7 @@ mod arriving;
 mod asking;
 mod asleep;
 mod below;
+mod change;
 pub(crate) mod chips;
 mod closing;
 pub(crate) mod composer;

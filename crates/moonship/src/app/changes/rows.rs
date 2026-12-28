@@ -167,7 +167,7 @@ impl Display {
 
 /// Find the smallest changed span without splitting a grapheme. Lines with
 /// little in common are different lines: the tint of the row says that.
-fn difference(old: &str, new: &str) -> (Option<Range<usize>>, Option<Range<usize>>) {
+pub(in crate::app) fn difference(old: &str, new: &str) -> (Option<Range<usize>>, Option<Range<usize>>) {
     if old.len() + new.len() > 8192 || old == new {
         return (None, None);
     }
