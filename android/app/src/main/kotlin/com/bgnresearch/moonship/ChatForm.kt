@@ -7,6 +7,14 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.net.URI
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -123,6 +131,14 @@ internal class FormFill(val ask: ChatAsk.Form, kept: JSONObject? = null) {
     })
 
     companion object {
+        /** A day as it is told. */
+        fun day(told: String): LocalDate? = try { LocalDate.parse(told) } catch (_: DateTimeParseException) { null }
+        /** A day with a time of it as it is told, by this phone's clock; one without a zone is meant as it reads. */
+        fun moment(told: String, zone: ZoneId = ZoneId.systemDefault()): ZonedDateTime? =
+            try { OffsetDateTime.parse(told).atZoneSameInstant(zone) } catch (_: DateTimeParseException) { try { LocalDateTime.parse(told).atZone(zone) } catch (_: DateTimeParseException) { null } }
+        /** As a time is told: with its day, and with the zone of this phone, for whoever asks may be in another. */
+        fun told(day: LocalDate, hour: Int, minute: Int, zone: ZoneId = ZoneId.systemDefault()): String = ZonedDateTime.of(day, LocalTime.of(hour, minute), zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+
         private val MAIL = Regex("[^\\s@]+@[^\\s@]+")
         private fun scheme(text: String): String? = try { URI(text).scheme } catch (_: java.net.URISyntaxException) { null }
         /** As it is written anywhere: "2,5" is one too. */

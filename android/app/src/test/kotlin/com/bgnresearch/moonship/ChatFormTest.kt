@@ -4,6 +4,8 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatPipe
+import java.time.LocalDate
+import java.time.ZoneId
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -17,6 +19,7 @@ import org.junit.rules.TemporaryFolder
 /** What a server of the agent's asks: a form with fields of every kind, a yes or no, and a page to open. */
 class ChatFormTest {
     @get:Rule val folder = TemporaryFolder()
+    private val ISTANBUL = ZoneId.of("Europe/Istanbul")
 
     private fun test(block: suspend ChatCase.() -> Unit) = played(folder.root, block = block)
 
@@ -56,7 +59,7 @@ class ChatFormTest {
         form.tick(form.field("m"), "z", true)
         form.tick(form.field("m"), "x", true)
         form.pick("d", "2027-01-04")
-        form.pick("c", "09:30")
+        form.pick("c", FormFill.told(LocalDate.of(2027, 1, 4), 9, 30, ISTANBUL))
         form.write("e", "ada@example.com")
         form.write("u", "https://example.com/reports")
         form.write("q", "blue")
@@ -68,7 +71,7 @@ class ChatFormTest {
         assertEquals(true, sent.get("y"))
         assertEquals("b", sent.get("o"))
         assertEquals("""["x","z"]""", sent.get("m").toString())
-        assertEquals("2027-01-04" to "09:30", sent.get("d") to sent.get("c"))
+        assertEquals("2027-01-04" to "2027-01-04T09:30:00+03:00", sent.get("d") to sent.get("c"))
         assertEquals("ada@example.com" to "https://example.com/reports", sent.get("e") to sent.get("u"))
         assertEquals("a kind this app does not know is words", "blue", sent.get("q"))
     }
@@ -155,6 +158,16 @@ class ChatFormTest {
         program.over("q2")
         assertNull(phone.asks.form)
         assertNull(phone.asks.fills)
+    }
+
+    @Test fun aTimeHasItsDayAndItsZone() {
+        // Another's morning is this phone's noon; what the server put in without a zone reads as it was written.
+        assertEquals("2027-01-04T12:30+03:00", FormFill.moment("2027-01-04T09:30:00Z", ISTANBUL)?.toOffsetDateTime().toString())
+        assertEquals("2027-01-04T09:30+03:00", FormFill.moment("2027-01-04T09:30:00", ISTANBUL)?.toOffsetDateTime().toString())
+        assertNull(FormFill.moment("09:30", ISTANBUL))
+        assertEquals("2027-01-04T00:05:00Z", FormFill.told(LocalDate.of(2027, 1, 4), 0, 5, ZoneId.of("UTC")))
+        // An hour that the clock leaves out in spring is the one after it.
+        assertEquals("2027-03-28T03:30:00+02:00", FormFill.told(LocalDate.of(2027, 3, 28), 2, 30, ZoneId.of("Europe/Berlin")))
     }
 
     @Test fun aYesOrNoAndAPageAreAnsweredWithAWord() = test {

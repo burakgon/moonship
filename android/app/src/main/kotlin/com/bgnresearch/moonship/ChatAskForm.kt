@@ -42,9 +42,7 @@ import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.inPage
 import com.bgnresearch.moonship.kit.tells
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
 import java.time.format.FormatStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -149,24 +147,32 @@ private fun Field(fill: FormFill, field: FormField, enabled: Boolean) {
     }
 }
 
-/** A day, or a time of day, by the system's own pickers. */
+/** A day, or a day and a time of it, by the system's own pickers. */
 @Composable
 private fun When(fill: FormFill, field: FormField, value: String?, none: String, tag: String, enabled: Boolean) {
-    var asks by remember { mutableStateOf(false) }
-    val locale = LocalConfiguration.current.locales[0]
-    val day = if (field.of == FormField.Of.Date) value?.let { read { LocalDate.parse(it) } } else null
-    val time = if (field.of == FormField.Of.Time) value?.let { read { LocalTime.parse(it.take(5)) } } else null
-    val shown = day?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)) ?: time?.let { "%02d:%02d".format(it.hour, it.minute) } ?: value ?: none
+    var asks by remember { mutableStateOf<Picks?>(null) }
+    val timed = field.of == FormField.Of.Time
+    val moment = if (timed) value?.let { FormFill.moment(it) } else null
+    val day = if (timed) moment?.toLocalDate() else value?.let { FormFill.day(it) }
+    val shown = day?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(LocalConfiguration.current.locales[0]))
+        ?.let { if (moment == null) it else "$it, %02d:%02d".format(moment.hour, moment.minute) } ?: value ?: none
     val (another, clears) = t(R.string.form_another) to t(R.string.form_none)
+    val ask = { asks = Picks.Day }
     // One that need not be set can be left out again.
-    if (field.needed || value == null) AskRow(field.name, shown, tag, enabled) { asks = true }
+    if (field.needed || value == null) AskRow(field.name, shown, tag, enabled, ask)
     else ChoiceRow(field.name, shown, tag, enabled) {
-        item(another, tag = "$tag-another") { asks = true }
+        item(another, tag = "$tag-another", onClick = ask)
         item(clears, tag = "$tag-none") { fill.pick(field, emptyList()) }
     }
-    if (!asks) return
-    if (field.of == FormField.Of.Date) AskDay(day, { asks = false }, tag) { fill.pick(field, listOf(it.toString())) }
-    else (time ?: LocalTime.of(9, 0)).let { at -> AskTime(field.name, at.hour, at.minute, { asks = false }, tag) { hour, minute -> fill.pick(field, listOf("%02d:%02d".format(hour, minute))) } }
+    when (val now = asks) {
+        null -> {}
+        Picks.Day -> AskDay(day, { asks = null }, tag) { if (timed) asks = Picks.Time(it) else fill.pick(field, listOf(it.toString())) }
+        is Picks.Time -> AskTime(field.name, moment?.hour ?: 9, moment?.minute ?: 0, { asks = null }, "$tag-time") { hour, minute -> fill.pick(field, listOf(FormFill.told(now.day, hour, minute))) }
+    }
 }
 
-private fun <T> read(value: () -> T): T? = try { value() } catch (_: DateTimeParseException) { null }
+/** What is asked for now: the day, and where the field wants a time as well, that of the day that was chosen. */
+private sealed interface Picks {
+    data object Day : Picks
+    data class Time(val day: LocalDate) : Picks
+}
