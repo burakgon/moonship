@@ -165,13 +165,18 @@ fn a_chat_says_how_it_stands_and_a_program_speaks_for_no_other() {
     assert_eq!(host.ok(&["list", "chat", &chat, "agents=1"]), r#"{"done":true}"#);
     assert!(told(&[row(&chat, false, 1)]));
     assert!(host.fails(&["list", "chat", "99", "draft"]).contains("no terminal 99"));
-    // The chat of a Terminal says it of that alone.
+    // The chat of a Terminal says it of that alone. And whether a row is
+    // unread, or marked as Done by a rule, is its person's to say.
     let answered = host.0.join("answered");
-    let line = format!("{inside} list chat {chat} draft > '{at}' 2>&1; {inside} list chat $MOONSHIP_TERMINAL draft >> '{at}' 2>&1; exec cat", inside = inside(&host), at = answered.display());
+    let asks = [format!("chat {chat} draft"), "unseen $MOONSHIP_TERMINAL".into(), "keep $MOONSHIP_TERMINAL on".into(), "chat $MOONSHIP_TERMINAL draft".into()];
+    let asks = asks.map(|words| format!("{} list {words} >> '{}' 2>&1; ", inside(&host), answered.display())).concat();
+    let line = format!("{asks}exec cat");
     let own = host.ok(&["open", "--", "sh", "-c", &line]);
     until(|| told(&[row(&chat, false, 1), row(&own, true, 0)]));
     let answered = std::fs::read_to_string(&answered).unwrap();
-    assert!(answered.contains("speak for the chat of another Terminal"), "{answered}");
+    for refused in ["speak for the chat of another Terminal", "nothing there can mark an answer unread", "nothing there can keep a row from being marked as Done"] {
+        assert!(answered.contains(refused), "{answered}");
+    }
     // With its Terminal it is gone.
     host.ok(&["close", &chat]);
     until(|| told(&[row(&own, true, 0)]));

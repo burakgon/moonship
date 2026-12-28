@@ -292,12 +292,16 @@ pub const TABLE: &[Line] = &[
     line(Request::LIST_TAG, &["read"], 2, Need::Person("mark notifications read")),
     line(Request::LIST_TAG, &["unread"], 2, Need::Person("mark a notification unread")),
     line(Request::LIST_TAG, &["seen"], 2, Need::Person("mark an answer seen")),
+    line(Request::LIST_TAG, &["unseen"], 2, Need::Person("mark an answer unread")),
+    line(Request::LIST_TAG, &["keep"], 3, Need::Person("keep a row from being marked as Done")),
     line(Request::LIST_TAG, &["done"], 2, Need::Own("put away another Terminal's row")),
     line(Request::LIST_TAG, &["snooze"], 3, Need::Own("snooze another Terminal's row")),
     line(Request::LIST_TAG, &["restore"], 2, Need::Own("bring back another Terminal's row")),
     line(Request::LIST_TAG, &["notify"], 2, Need::Own("post a notification in another Terminal's name")),
     // That the person wrote in a chat: its own program says it.
     line(Request::LIST_TAG, &["wrote"], 2, Need::Own("say that you wrote in another Terminal")),
+    // And how a chat stands, for its row.
+    line(Request::LIST_TAG, &["chat"], 2, Need::Own("speak for the chat of another Terminal")),
     // updates. One that asks something is answered in its Terminal, which
     // comes in front of the person: theirs to ask for.
     line(Request::UPDATES_TAG, &["show"], 2, Need::Person("bring an update's Terminal to the front")),
@@ -1009,6 +1013,11 @@ mod tests {
         assert_eq!(need(&Request::List(words(&["archive", "ws"]))), Need::Person("archive a workspace"));
         assert_eq!(need(&Request::List(words(&["rows"]))), Need::Anyone);
         assert_eq!(need(&Request::List(words(&["done", "3"]))), Need::Own("put away another Terminal's row"));
+        assert_eq!(need(&Request::List(words(&["unseen", "3"]))), Need::Person("mark an answer unread"));
+        for how in ["on", "off"] {
+            assert_eq!(need(&Request::List(words(&["keep", "3", how]))), Need::Person("keep a row from being marked as Done"));
+        }
+        assert_eq!(need(&Request::List(words(&["chat", "3", "draft", "agents=2"]))), Need::Own("speak for the chat of another Terminal"));
         assert_eq!(need(&Request::Profiles { words: Vec::new() }), Need::Anyone);
         assert_eq!(need(&Request::Profiles { words: words(&["set", "claude", "name", "Work"]) }), Need::Person("change a profile"));
         assert_eq!(need(&Request::Profiles { words: words(&["always", "/p"]) }), Need::Anyone);
