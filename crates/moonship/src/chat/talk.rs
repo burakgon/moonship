@@ -67,8 +67,10 @@ pub const KEEPING: &str = "A moment: the files are being kept for the message be
 
 /// How long growth is gathered before it goes out.
 pub const GATHER: Duration = Duration::from_millis(50);
-/// After a stop is asked, how long before `can` offers a hard one.
+/// After a stop is asked, how long before `can` offers a hard one; and its
+/// word there, which a follower's own says all the time where it can.
 pub const STOP_GRACE: Duration = Duration::from_secs(10);
+pub const HARD: &str = "hard";
 /// The most of a command's output a client is sent with its item, and the
 /// most of it kept.
 pub const OUT_SHOWN: usize = 4 << 10;
@@ -2172,10 +2174,13 @@ impl Talk {
         if self.head.str("session").is_none_or(str::is_empty) && super::drive::back::Fork::of(self.head.get("fork")).is_none() {
             can.retain(|c| !matches!(c.as_str(), Some("fork" | "side")));
         }
-        // A conversation followed in a Terminal is stopped with Esc alone:
-        // there another Stop presses it once more.
-        if stuck && self.running.is_some() && !self.told.flag("follows") {
-            can.push(J::from("hard"));
+        // A conversation followed in a Terminal is stopped with Esc, and there
+        // another Stop presses it once more, but for the agents whose program
+        // can be ended and brought back: those say so.
+        let ends = !self.told.flag("follows") || can.iter().any(|c| c.as_str() == Some(HARD));
+        can.retain(|c| c.as_str() != Some(HARD));
+        if stuck && self.running.is_some() && ends {
+            can.push(J::from(HARD));
         }
         // A new workspace's setup under way, or the clone of its repository,
         // is stopped as a turn is, before the agent has said what it can.
@@ -4772,6 +4777,28 @@ mod tests {
         t.apply(gone(), &mut d);
         assert_eq!((t.state().get("held"), d.sent.as_slice()), (None, &["second".to_owned()][..]));
         assert!(t.stopping.is_none() && !t.stuck);
+    }
+
+    /// Whether an agent in a Terminal can be ended and comes back is told by
+    /// the one that follows it there, all the time; a client hears of it once a
+    /// stop was not heard, and of no other than those.
+    #[test]
+    fn an_agent_in_its_terminal_is_offered_to_be_ended_only_once_it_heard_no_stop() {
+        for ends in [true, false] {
+            let (mut t, mut d) = (talk(&format!("ends-{ends}")), Taker { turns: true, ..Taker::default() });
+            let can = if ends { vec![J::from("stop"), J::from(HARD)] } else { vec![J::from("stop")] };
+            t.apply(Event::State(J::obj().with("follows", true).with("can", J::Arr(can))), &mut d);
+            t.apply(Event::Set(request(r#"{"id":"t-1","kind":"turn","began":1}"#)), &mut d);
+            let offered = |t: &Talk| t.state().arr("can").iter().any(|can| can.as_str() == Some(HARD));
+            assert!(!offered(&t));
+            t.request(&person(), &request(r#"{"key":"a","do":"stop"}"#), &mut d);
+            assert!(!offered(&t) && t.stopping.is_some());
+            t.tick(Instant::now() + STOP_GRACE);
+            assert_eq!((t.stuck, offered(&t)), (true, ends));
+            // It is on its way: no other goes meanwhile.
+            t.request(&person(), &request(r#"{"key":"b","do":"stop","hard":true}"#), &mut d);
+            assert!(!t.stuck && !offered(&t));
+        }
     }
 
     /// One that the agent has and has not read says so, wherever it is on

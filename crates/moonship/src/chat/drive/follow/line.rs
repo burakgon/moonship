@@ -316,7 +316,7 @@ mod tests {
     use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
     /// What it can do, as it says that.
-    const CAN: &str = r#"["show","compact","context","prompt","type","answer","asks","plan"]"#;
+    const CAN: &str = r#"["show","compact","context","prompt","type","answer","asks","plan","stop","abort"]"#;
 
     struct Code {
         child: Child,
@@ -587,6 +587,35 @@ mod tests {
         code.asks(&writes("Go on", "half a thought"), 9000.);
         assert_eq!(code.answer().unwrap().text(), r#"{"typed":true}"#);
         stands(&mut code, "Go on");
+    }
+
+    /// What goes on in the background ends one by one, by Claude's name for
+    /// it, and the turn of the conversation itself where no key is heard.
+    #[test]
+    fn the_mod_ends_one_thing_in_the_background_or_the_turn_that_runs() {
+        let Some(mut code) = Code::with_line() else { return };
+        code.is(r#""behind":["a1b2","b3c4"]"#);
+        code.asks(r#"{"do":"stop","task":"a1b2"}"#, 9000.);
+        assert_eq!(code.next().text(), r#"{"stops":"a1b2"}"#);
+        assert!(code.answer().is_ok());
+        // It ended by itself meanwhile, or somebody forbids it.
+        code.asks(r#"{"do":"stop","task":"a1b2"}"#, 9000.);
+        assert_eq!(code.answer().unwrap_err(), "No task found with ID: a1b2");
+        code.is(r#""forbids":"not here""#);
+        code.asks(r#"{"do":"stop","task":"b3c4"}"#, 9000.);
+        assert_eq!(code.answer().unwrap_err(), "not here");
+        for turn in [r#""turnId":"t1""#, r#""turnId":"t2","agentId":"a1b2""#] {
+            code.does(&format!(r#"{{"does":"step",{turn},"index":0,"model":"claude-opus-5-6","chunks":[]}}"#));
+            while code.next().get("stepped").is_none() {}
+        }
+        code.asks(r#"{"do":"abort"}"#, 9000.);
+        let aborts = loop {
+            if let Some(aborts) = code.next().get("aborts") {
+                break aborts.text();
+            }
+        };
+        assert_eq!(aborts, r#"{"turnId":"t1"}"#);
+        assert!(code.answer().is_ok());
     }
 
     #[test]

@@ -184,7 +184,9 @@ impl Asleep {
         self.learns(&last);
         self.events.extend(last);
         self.events.push(Event::State(resting(&self.state)));
-        (self.watch, self.phase) = (watch, Phase::Asleep);
+        // One that is ended to begin again is on its way at once.
+        let comes = self.inner.as_deref().is_some_and(Driver::comes_back);
+        (self.watch, self.phase) = (watch, if comes { Phase::Waking(now) } else { Phase::Asleep });
         self.sleeps(&told, now);
     }
 
@@ -795,6 +797,8 @@ mod tests {
         sleeps: Option<(Watch, Told)>,
         /// The agent's new process cannot be joined yet.
         apart: bool,
+        /// It was ended to be woken at once.
+        comes: bool,
         woke: usize,
     }
 
@@ -818,6 +822,9 @@ mod tests {
             let mut room = self.0.borrow_mut();
             room.woke += usize::from(!room.apart);
             if room.apart { Err("Its server is not there.".into()) } else { Ok(()) }
+        }
+        fn comes_back(&self) -> bool {
+            self.0.borrow().comes
         }
         fn answer(&mut self, _ask: &J, _answer: &J) -> Result<bool, String> {
             Ok(false)
@@ -1064,6 +1071,28 @@ mod tests {
         let awake = chat.talk.state();
         assert!(can(&awake, "compact") && can(&awake, "back") && !awake.arr("options")[0].flag("locked"), "{}", awake.text());
         assert_eq!((chat.not_now(), chat.choose("haiku")), (None, None));
+    }
+
+    /// One that heard no Stop is ended and woken by whoever asked for that: the
+    /// chat says that it wakes, and has nobody wake it once more.
+    #[test]
+    fn one_that_was_ended_to_come_back_is_on_its_way_at_once() {
+        let mut chat = Chat::awake(vec![Event::State(state())]);
+        chat.room.borrow_mut().comes = true;
+        chat.sleeps();
+        assert_eq!(chat.note(), note("waking", "Waking Claude Code…", &[]));
+        chat.tell(told(0, TALK_WAKING, ""));
+        chat.turns(Duration::from_secs(1));
+        let id = chat.say("Go on");
+        chat.wakes();
+        assert_eq!((chat.room.borrow().woken, chat.room.borrow().woke, chat.note()), (0, 1, None));
+        assert_eq!((chat.room.borrow().given.as_slice(), chat.part(&id, "state").as_deref()), (["Go on".to_owned()].as_slice(), Some("sent")));
+        // Where nobody woke it after all, it sleeps as any other.
+        let mut chat = Chat::awake(vec![Event::State(state())]);
+        chat.room.borrow_mut().comes = true;
+        chat.sleeps();
+        chat.turns(AGAIN + Duration::from_secs(5));
+        assert_eq!((chat.note(), chat.room.borrow().woken), (note("asleep", "Asleep. Your next message wakes it.", &["Wake"]), 0));
     }
 
     #[test]

@@ -346,6 +346,9 @@ pub const TABLE: &[Line] = &[
     // What an agent asleep would lose is a person's to give up.
     line(Request::PROJECTS_TAG, &["sleep", "*", "knowing"], 3, Need::Person("put an agent to sleep that would lose something")),
     line(Request::PROJECTS_TAG, &["sleep-look", "*", "knowing"], 3, Need::Person("put an agent to sleep that would lose something")),
+    // And one at work, ended because it heard no Stop.
+    line(Request::PROJECTS_TAG, &["sleep-look", "*", "hard"], 3, Need::Person("end an agent at work")),
+    line(Request::PROJECTS_TAG, &["sleep-hard"], 1, Need::Person("end an agent at work")),
     line(Request::PROJECTS_TAG, &["upload"], 1, Need::Person("send files to another computer")),
     line(Request::PROJECTS_TAG, &["upload-part"], 1, Need::Person("send files to another computer")),
     line(Request::PROJECTS_TAG, &["left-file"], 1, Need::Person("send files to another computer")),
@@ -1049,6 +1052,9 @@ mod tests {
         }
         for word in ["sleep", "sleep-look"] {
             assert_eq!(need(&projects(&[word, "7", "knowing", "typed,runs"])), Need::Person("put an agent to sleep that would lose something"));
+        }
+        for hard in [&["sleep-look", "7", "hard"][..], &["sleep-hard", "7", "{}"]] {
+            assert_eq!(need(&projects(hard)), Need::Person("end an agent at work"), "{hard:?}");
         }
         assert_eq!(need(&projects(&["settings", "/p", "set", "a", "b"])), Need::Person("change a project's settings or read its variables"));
         // The word a list is asked with stands before the request and is

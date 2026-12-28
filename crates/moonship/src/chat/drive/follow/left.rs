@@ -51,6 +51,12 @@ impl Left {
     pub(super) fn wake(&self) -> Option<Instant> {
         self.at
     }
+
+    /// The words that stand there, as the mod told them whole: nothing of a
+    /// line for the shell, or where something is kept apart of them.
+    pub(super) fn whole(&self) -> &str {
+        if self.told && !self.shell && !marked(&self.words) { &self.words } else { "" }
+    }
 }
 
 impl Follow {

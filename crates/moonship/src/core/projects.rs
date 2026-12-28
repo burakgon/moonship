@@ -120,8 +120,10 @@ impl Core {
             },
             // Whether this Core runs the scheduled tasks, and why not.
             ["tasks-clock"] => Ok(Reply::Text { text: crate::tasks::clock::told() }),
-            ["sleep-look", id] | ["sleep-look", id, "knowing", _] => self.sleep_look(id).map(|text| Reply::Text { text }),
-            ["sleep-now", id, looked] => self.sleep_now(id, looked).map(|text| Reply::Text { text }),
+            ["sleep-look", id] | ["sleep-look", id, "knowing", _] => self.sleep_look(id, false).map(|text| Reply::Text { text }),
+            ["sleep-look", id, "hard"] => self.sleep_look(id, true).map(|text| Reply::Text { text }),
+            ["sleep-now", id, looked] => self.sleep_now(id, looked, false).map(|text| Reply::Text { text }),
+            ["sleep-hard", id, looked] => self.sleep_now(id, looked, true).map(|text| Reply::Text { text }),
             ["wake-now", id] => self.wake_now(id).map(|text| Reply::Text { text }),
             ["woke", id] => self.woke(id).map(|text| Reply::Text { text }),
             ["folder", id] => self.projects.work_folder(id).map(|text| Reply::Text { text }),

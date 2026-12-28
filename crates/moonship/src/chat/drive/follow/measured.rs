@@ -36,6 +36,7 @@ impl Follow {
                         self.reader.takes(&model);
                     }
                     self.measured_anew();
+                    self.may_stop_now();
                 }
                 Said::Context(context) => self.filled(&context),
                 Said::Begins { at, began, model, effort } => {
@@ -94,6 +95,7 @@ impl Follow {
                     self.none_measured();
                     self.mod_changed(None, now);
                     self.mod_showed(None, now);
+                    self.may_stop_now();
                 }
             }
         }

@@ -1,9 +1,10 @@
 //! A conversation that goes on in a Terminal, shown as a chat without
 //! stopping it: Claude Code's own program runs there as it did; this reads
 //! the conversation from Claude's transcript as it grows, and the
-//! Terminal's Status from the Core. Stop is one Esc into the Terminal; a
-//! message is pasted into its prompt, as a person would, once what is typed
-//! there is put aside, or written there by Moonship's mod (`fills`); an
+//! Terminal's Status from the Core. Stop is one Esc into the Terminal, and
+//! where that is not heard its program ends and comes back (`hard`); a message
+//! is pasted into its prompt, as a person would, once what is typed there is
+//! put aside, or written there by Moonship's mod (`fills`); an
 //! approval is answered with the number of its answer on the screen. A
 //! model, how hard it thinks, a mode and Compact are chosen there with the
 //! keys a person has for them (`chosen`), and another conversation is opened
@@ -31,6 +32,7 @@ mod asked;
 mod chosen;
 mod fills;
 pub mod goes;
+mod hard;
 mod inside;
 mod kept;
 mod left;
@@ -136,8 +138,12 @@ pub struct Follow {
     /// The turn one Esc was pressed in: never a second; and the last sign of
     /// work in the one that runs.
     stopped: Option<String>,
-    /// When Esc was pressed for that.
+    /// When Esc was pressed for that; how far a Stop is that takes more than
+    /// that; and whether its program was ended by one, and has the
+    /// conversation again since.
     pressed: Option<Instant>,
+    hard: hard::Hard,
+    came_back: bool,
     /// When the mod said last that a turn runs, and how many reports of the
     /// Status there had been by then.
     runs: Option<(u64, f64)>,
@@ -240,6 +246,8 @@ impl Follow {
             over: false,
             stopped: None,
             pressed: None,
+            hard: hard::Hard::default(),
+            came_back: false,
             runs: None,
             worked: None,
             card: None,
@@ -482,7 +490,7 @@ impl Follow {
             } else if item.str("kind") == Some("user") {
                 self.leaves(item.str("text").unwrap_or_default(), item.num(WROTE).unwrap_or_default(), false);
             }
-            self.events.push(Event::Set(item));
+            self.events.push(Event::Set(self.can_stop(item)));
         }
     }
 
@@ -994,6 +1002,10 @@ impl Follow {
         if self.works() {
             can.push(J::from("stop"));
         }
+        // For one that did not hear that: until then nobody is told.
+        if self.may_end() {
+            can.push(J::from(crate::chat::talk::HARD));
+        }
         // The Status tells whether it works, with or without a turn in the
         // transcript: a compaction, a long hook. In the moment after Return
         // the mod does.
@@ -1247,8 +1259,10 @@ impl Driver for Follow {
         self.landed(Instant::now());
         // What it left open has ended, too: it does not sleep in a turn, and
         // what went on in the background went with it.
-        self.reader.finish("done");
-        self.reader.outlived(f64::INFINITY);
+        if !self.ended_hard() {
+            self.reader.finish("done");
+            self.reader.outlived(f64::INFINITY);
+        }
         self.tell();
         self.none_changed(FELL_ASLEEP);
         self.none_shown(FELL_ASLEEP);
@@ -1267,7 +1281,12 @@ impl Driver for Follow {
         std::mem::swap(&mut self.watch, watch);
         self.runs_as(told.pid);
         self.heard(told.clone());
+        self.says_it_came_back();
         Ok(())
+    }
+
+    fn comes_back(&self) -> bool {
+        self.came_back
     }
 
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
@@ -1286,7 +1305,7 @@ impl Driver for Follow {
         let typing = self.out.front().map(|o| o.at).or(self.drawn);
         let left = self.left.wake().filter(|_| self.chosen.seen());
         let line = self.line.wake().filter(|_| self.chosen.seen());
-        [Some(self.watch.wake()), typing, self.chosen.wake(), self.going.as_ref().map(shows::Going::wake), left, line, self.back_at()].into_iter().flatten().min()
+        [Some(self.watch.wake()), typing, self.chosen.wake(), self.going.as_ref().map(shows::Going::wake), left, line, self.back_at(), self.hard.wake()].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1299,6 +1318,7 @@ impl Driver for Follow {
         self.changing(now);
         self.typing(now);
         self.back_again(now);
+        self.stopping_hard(now);
         self.drawn(now);
         if self.watch.due(now, !self.out.is_empty()) {
             self.hear(now);
@@ -1396,7 +1416,7 @@ impl Driver for Follow {
     /// them close together open its way back.
     fn stop(&mut self, hard: bool) -> Result<(), String> {
         if hard {
-            return Err("Claude Code in a Terminal is stopped with Esc only.".into());
+            return self.stops_hard(Instant::now());
         }
         // It stopped already: nothing to press.
         if !self.works() {
@@ -1453,7 +1473,12 @@ impl Driver for Follow {
         Err("Choose it in the Terminal.".into())
     }
 
-    fn act(&mut self, _item: &J, _action: &str) -> Result<(), String> {
+    /// One step that goes on in the background is stopped alone; all else is
+    /// the Terminal's.
+    fn act(&mut self, item: &J, action: &str) -> Result<(), String> {
+        if action == "stop" {
+            return self.stops_one(item.str("id").unwrap_or_default());
+        }
         Err("Do it in the Terminal.".into())
     }
 

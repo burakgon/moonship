@@ -30,6 +30,8 @@ const asked = new Map();
 // the last calls is, by the call's id.
 let drawn;
 const callers = new Map();
+// The turn the conversation itself has had last.
+let turn;
 
 export function register(on) {
     // Once for each Claude Code, however many conversations it shows. One
@@ -89,6 +91,7 @@ export function register(on) {
     // Each request to the model, its answer in pieces. What a sub-agent
     // writes is told as it is in that one's own record.
     on("turn.step", async function* ($, e, next) {
+        if (e.agentId === undefined) turn = e.turnId;
         if (!line && !before || e.agentId !== undefined) return yield* next(e);
         const tell = tells($, e);
         try {
@@ -215,7 +218,7 @@ async function talk($) {
     if (!moonship) return;
     const { token } = await $.process.open({ argv: [moonship, "hook", "claude-line"] });
     const model = await (async () => $.session.model())().catch(() => undefined);
-    await tell($, token, { can: ["show", "compact", "context", "prompt", "type", "answer", "asks", "plan"], model });
+    await tell($, token, { can: ["show", "compact", "context", "prompt", "type", "answer", "asks", "plan", "stop", "abort"], model });
     // In its order, and what is said meanwhile behind it.
     for (let what; (what = before?.shift()); ) await tell($, token, what);
     line = token;
@@ -262,6 +265,10 @@ async function act($, ask) {
         case "answer": return answered($, ask);
         // Which dialog for leave came last.
         case "asks": return drawn;
+        case "stop": return stop($, ask.task);
+        // The turn that runs, where Escape was not heard. A command of it goes
+        // on in the background then.
+        case "abort": return void (await $.turn.abort({ turnId: turn }));
         default: throw new Error("unknown");
     }
 }
@@ -275,6 +282,13 @@ async function answered($, { id, result, words, until }) {
     if (late || !answer) return false;
     answer(result ? { result } : { deny: words });
     return true;
+}
+
+// Ends one sub-agent or one command that runs in the background, and nothing
+// else, by Claude's name for it.
+async function stop($, task) {
+    const { deny, isError, text } = await $.tool.call({ tool: "TaskStop", task_id: task });
+    if (deny !== undefined || isError) throw new Error(deny ?? text ?? "it goes on");
 }
 
 // What stands in the prompt; without the words a chat took over, where they

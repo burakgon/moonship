@@ -195,6 +195,16 @@ impl Follow {
         self.back.at = Some(now + AGAIN);
     }
 
+    /// The program ends, and the same conversation opens again: what stood in
+    /// its prompt, as far as the mod told that whole, goes back into the new
+    /// one.
+    pub(super) fn keeps_draft(&mut self) {
+        let under = self.out.front_mut().map(|out| std::mem::take(&mut out.fill.draft)).unwrap_or_default();
+        let stood = [std::mem::take(&mut self.back.words), under, self.left.whole().to_owned()];
+        let words = stood.into_iter().filter(|words| !words.is_empty()).collect::<Vec<_>>().join("\n");
+        self.back = if words.is_empty() { Back::default() } else { Back { words, asked: None, at: Some(Instant::now() + AGAIN) } };
+    }
+
     /// Once more, where it could not go back yet: not while a message or a
     /// choice goes through the prompt.
     pub(super) fn back_again(&mut self, now: Instant) {

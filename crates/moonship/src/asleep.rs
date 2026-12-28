@@ -275,6 +275,15 @@ pub fn put(core: &mut UnixStream, ids: &[u32], knowing: &[&str]) -> Told {
     put::put(core, ids, knowing)
 }
 
+/// Ends the agent in Terminal `id` as it is, at work or not, for its person
+/// whose Stop it did not hear, and wakes it at once in the same conversation.
+/// An error is why it goes on as it is.
+pub fn again(core: &mut UnixStream, id: u32) -> Result<(), String> {
+    put::hard(core, id)?;
+    wake(core, &[id]);
+    Ok(())
+}
+
 /// What ends with the program of the agent in Terminal `id`, which started it
 /// and left it running: by name, or how much of it where nobody can tell more.
 pub fn ends(core: &mut UnixStream, id: u32) -> Vec<String> {

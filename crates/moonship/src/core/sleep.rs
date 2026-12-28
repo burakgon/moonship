@@ -232,14 +232,17 @@ impl Core {
     /// How the agent in Terminal `id` stands with sleep, if it is awake. One
     /// at work is told at once: it reports many times a second.
     pub(super) fn stands(&mut self, id: u32) -> Stands {
+        self.stands_as(id, false)
+    }
+
+    /// The same; `hard` of one that is to be ended whatever it is at.
+    fn stands_as(&mut self, id: u32, hard: bool) -> Stands {
         let Some(t) = self.terminals.get(&id).filter(|t| t.rest.sleeper.is_none() && !t.ended && t.exit_status.is_none()) else { return Stands::Never };
         let layout = &self.layout;
         if !self.keeper_current || layout.opener(id).is_some() || layout.consultations.latest(id).is_some() {
             return Stands::Never;
         }
-        let gone = layout.gone(id);
-        let record = speaking(t.screen.records()).filter(|_| !gone);
-        let app = agent(id, t, layout).filter(|_| !gone).map(|told| told.app).unwrap_or_default();
+        let app = agent(id, t, layout).filter(|_| !layout.gone(id)).map(|told| told.app).unwrap_or_default();
         let Some(agent) = Agent::offered(&app).or(t.typed.agent).or_else(|| Agent::offered(layout.program(id))).filter(|agent| SLEEP.contains(agent)) else { return Stands::Never };
         // Also one that was typed to a shell, or came back in front of one.
         if layout.program(id) == "moonship" || layout.resumes_by(id).any(|(_, told)| crate::chat::opened_by(&told.argv).is_some()) {
@@ -248,19 +251,8 @@ impl Core {
         if t.typed.stopped {
             return Stands::Not(asleep::STOPPED);
         }
-        if record.is_some_and(|record| does(record) == vt::Status::Working) {
-            return Stands::Not(asleep::WORKING);
-        }
-        let blocked = record.map(|record| record.status).or_else(|| layout.inferred(id).map(|(status, _)| status)) == Some(vt::Status::Blocked);
-        if blocked || layout.questions.count(id) > 0 {
-            return Stands::Not(asleep::ASKS);
-        }
-        if list::plan_stop(t).is_some_and(|stop| stop.case == crate::plan_stop::Case::GoesOn) {
-            return Stands::Not(asleep::LATER);
-        }
-        let works = |helper: &u32| matches!(layout.since_of(*helper), Some((Phase::Works | Phase::Asks, _)));
-        if layout.consultations.all().iter().any(|turn| turn.question.parent == id && (turn.open() || turn.unread)) || layout.helpers_of(id).iter().any(works) {
-            return Stands::Not(asleep::HELPER);
+        if !hard && let Some(why) = self.at_work(id) {
+            return Stands::Not(why);
         }
         let way = match self.way_back(id, agent) {
             Ok(way) => way,
@@ -277,6 +269,27 @@ impl Core {
             }
         }
         Stands::Can(Box::new(way))
+    }
+
+    /// Why the agent in Terminal `id` is at something it is not to be put to
+    /// sleep in, where it is.
+    fn at_work(&self, id: u32) -> Option<&'static str> {
+        let t = self.terminals.get(&id)?;
+        let layout = &self.layout;
+        let record = speaking(t.screen.records()).filter(|_| !layout.gone(id));
+        if record.is_some_and(|record| does(record) == vt::Status::Working) {
+            return Some(asleep::WORKING);
+        }
+        let blocked = record.map(|record| record.status).or_else(|| layout.inferred(id).map(|(status, _)| status)) == Some(vt::Status::Blocked);
+        if blocked || layout.questions.count(id) > 0 {
+            return Some(asleep::ASKS);
+        }
+        if list::plan_stop(t).is_some_and(|stop| stop.case == crate::plan_stop::Case::GoesOn) {
+            return Some(asleep::LATER);
+        }
+        let works = |helper: &u32| matches!(layout.since_of(*helper), Some((Phase::Works | Phase::Asks, _)));
+        let helped = layout.consultations.all().iter().any(|turn| turn.question.parent == id && (turn.open() || turn.unread)) || layout.helpers_of(id).iter().any(works);
+        helped.then_some(asleep::HELPER)
     }
 
     /// Whether the chat in Terminal `id` has its agent's own program in front.
@@ -317,9 +330,10 @@ impl Core {
         Ok(Way { agent, pid, started, session, command, folder })
     }
 
-    /// `sleep-look ID [knowing KINDS]`: why the agent in a Terminal is not
-    /// to be put to sleep now, or all that who asks has to look at first.
-    pub(super) fn sleep_look(&mut self, id: &str) -> Result<String, String> {
+    /// `sleep-look ID [knowing KINDS|hard]`: why the agent in a Terminal is not
+    /// to be put to sleep now, or all that who asks has to look at first. One
+    /// that heard no Stop is ended as it is, `hard`, to be started again.
+    pub(super) fn sleep_look(&mut self, id: &str, hard: bool) -> Result<String, String> {
         let Ok(id) = self.named(id) else { return Ok(J::obj().with("why", asleep::NOT_ONE).text()) };
         if self.terminals.get(&id).is_some_and(|t| t.asleep().is_none()) {
             self.check_left(id);
@@ -329,7 +343,7 @@ impl Core {
             let told = J::obj();
             return Ok(if sleeper.on_its_way() { told.with("why", asleep::ON_ITS_WAY) } else { told.with("asleep", true) }.text());
         }
-        let way = match self.stands(id) {
+        let way = match self.stands_as(id, hard) {
             Stands::Never => return Ok(J::obj().with("why", asleep::NOT_ONE).text()),
             Stands::Not(why) => return Ok(J::obj().with("why", why).text()),
             Stands::Can(way) => way,
@@ -377,15 +391,16 @@ impl Core {
     }
 
     /// `sleep-now ID LOOKED`: puts it to sleep as it was looked at, unless it
-    /// told something or something was typed there since.
+    /// told something or something was typed there since. `sleep-hard` of one
+    /// that is ended whatever it is at: it is the same one still.
     ///
     /// Its record and its last screen are kept before its program ends, so
     /// that a full disk leaves it awake; and all is as of a sleeper in the
     /// turn that has it hung up, so that nobody finds neither.
-    pub(super) fn sleep_now(&mut self, id: &str, looked: &str) -> Result<String, String> {
+    pub(super) fn sleep_now(&mut self, id: &str, looked: &str, hard: bool) -> Result<String, String> {
         let id = self.named(id)?;
         let looked = J::parse(looked).ok_or(asleep::BEGAN)?;
-        let way = match self.stands(id) {
+        let way = match self.stands_as(id, hard) {
             Stands::Never => return Err(asleep::NOT_ONE.into()),
             Stands::Not(why) => return Err(why.into()),
             Stands::Can(way) => way,
@@ -397,7 +412,7 @@ impl Core {
         // A message on its way into its field, paste first and Return after,
         // is neither sent nor lost.
         let quiet = !self.gates.contains_key(&id) && same("reports", t.screen.records_version()) && same("keys", t.rest.typed) && (self.tells(id) || same("drawn", t.received));
-        if !quiet || !same("pid", way.pid as u64) || !same("started", way.started) || looked.str("session") != Some(&way.session) {
+        if !(quiet || hard) || !same("pid", way.pid as u64) || !same("started", way.started) || looked.str("session") != Some(&way.session) {
             return Err(asleep::BEGAN.into());
         }
         let words = |name: &str| looked.arr(name).iter().filter_map(|word| word.as_str().map(str::to_owned)).collect::<Vec<_>>();

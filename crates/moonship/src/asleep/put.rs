@@ -44,6 +44,14 @@ struct Served {
     commands: Vec<codex::login::Left>,
 }
 
+/// How one is put to sleep: once it is quiet, its person `Knowing` what it
+/// loses; or as it is, for it heard no Stop.
+#[derive(Clone, Copy)]
+enum How<'a> {
+    Knowing(&'a [&'a str]),
+    Hard,
+}
+
 /// What came of one.
 enum Came {
     /// It sleeps, and so many bytes are free again.
@@ -89,7 +97,7 @@ pub(super) fn put(core: &mut UnixStream, ids: &[u32], knowing: &[&str]) -> Told 
 /// What the agent in Terminal `id` started and left running: nothing of one
 /// that is not to be put to sleep.
 pub(super) fn runs(core: &mut UnixStream, id: u32) -> Option<Lost> {
-    let agent = look(core, id, &Lost::KINDS).ok()??;
+    let agent = look(core, id, How::Knowing(&Lost::KINDS)).ok()??;
     let all = Processes::now();
     let left = agent.left(&all);
     agent.runs(&all, &all.of_terminal(agent.top, agent.pid, &left), &left, agent.served(&all).as_ref())
@@ -111,23 +119,36 @@ pub(super) fn quiet(core: &mut UnixStream) -> Result<Told, String> {
     Ok(told)
 }
 
+/// Why one is not ended that nobody could start again in its place.
+const NO_WAY: &str = "Its conversation could not be opened again there.";
+
+/// Puts the agent in Terminal `id` to sleep as it is, at work or not. An error
+/// is why it stays awake.
+pub(super) fn hard(core: &mut UnixStream, id: u32) -> Result<(), String> {
+    match look(core, id, How::Hard).map_err(|why| if why == super::NOT_ONE { NO_WAY.to_owned() } else { why })? {
+        Some(agent) => agent.sleep(core, How::Hard).map(drop),
+        None => Ok(()),
+    }
+}
+
 fn one(core: &mut UnixStream, id: u32, knowing: &[&str]) -> Came {
+    let how = How::Knowing(knowing);
     let mut moves = BEGAN;
     for turn in 0..TRIES {
         if turn > 0 {
             std::thread::sleep(AGAIN);
         }
-        let came = look(core, id, knowing).and_then(|agent| match agent {
+        let came = look(core, id, how).and_then(|agent| match agent {
             Some(agent) => {
                 // Of one that tells no Status, nobody saw it at rest before.
                 moves = if agent.told.flag("tells") { BEGAN } else { WORKING };
-                agent.sleep(core, knowing)
+                agent.sleep(core, how)
             }
             None => Ok(Came::Sleeps(0)),
         });
         match came {
             // Somebody else pressed at the same moment, and was first.
-            Ok(Came::Asks(_)) | Err(_) if matches!(look(core, id, knowing), Ok(None)) => return Came::Sleeps(0),
+            Ok(Came::Asks(_)) | Err(_) if matches!(look(core, id, how), Ok(None)) => return Came::Sleeps(0),
             Ok(came) => return came,
             // It was quiet when it was looked at first.
             Err(why) if why == BEGAN || turn > 0 && passes(&why) => {}
@@ -150,15 +171,22 @@ struct Looked {
 
 /// Looks at the agent in Terminal `terminal`. An error is why it stays awake;
 /// none is one that sleeps already.
-fn look(core: &mut UnixStream, terminal: u32, knowing: &[&str]) -> Result<Option<Looked>, String> {
-    let (id, kinds) = (terminal.to_string(), knowing.join(","));
-    let words: &[&str] = if kinds.is_empty() { &["sleep-look", &id] } else { &["sleep-look", &id, "knowing", &kinds] };
-    let mut ask = || Ok::<_, String>(J::parse(&projects::access_with(core, words)?).unwrap_or_default());
+fn look(core: &mut UnixStream, terminal: u32, how: How) -> Result<Option<Looked>, String> {
+    let id = terminal.to_string();
+    let hard = matches!(how, How::Hard);
+    let kinds = if let How::Knowing(kinds) = how { kinds.join(",") } else { String::new() };
+    let words: &[&str] = match how {
+        How::Hard => &["sleep-look", &id, "hard"],
+        How::Knowing([]) => &["sleep-look", &id],
+        How::Knowing(_) => &["sleep-look", &id, "knowing", &kinds],
+    };
+    let older = |why: String| if hard && why == projects::UNKNOWN { crate::who::OLDER.to_owned() } else { why };
+    let mut ask = || Ok::<_, String>(J::parse(&projects::access_with(core, words).map_err(older)?).unwrap_or_default());
     let mut told = ask()?;
     // Neither its screen nor its Status may know yet of what was typed there
     // right before.
     for _ in 1..TRIES {
-        if !told.flag("just") {
+        if hard || !told.flag("just") {
             break;
         }
         std::thread::sleep(AGAIN);
@@ -170,7 +198,7 @@ fn look(core: &mut UnixStream, terminal: u32, knowing: &[&str]) -> Result<Option
     if let Some(why) = told.str("why") {
         return Err(why.to_owned());
     }
-    if told.flag("just") {
+    if told.flag("just") && !hard {
         return Err(BEGAN.to_owned());
     }
     let pid = |name: &str| told.num(name).map(|pid| pid as Pid).filter(|pid| *pid > 1);
@@ -189,9 +217,10 @@ impl Looked {
         self.told.str(name).unwrap_or_default()
     }
 
-    /// Puts it to sleep, unless it would lose something but `knowing`. An
-    /// error is why it stays awake.
-    fn sleep(self, core: &mut UnixStream, knowing: &[&str]) -> Result<Came, String> {
+    /// Puts it to sleep, unless it would lose something its person does not
+    /// know of. An error is why it stays awake.
+    fn sleep(self, core: &mut UnixStream, how: How) -> Result<Came, String> {
+        let hard = matches!(how, How::Hard);
         let began = Instant::now();
         let all = Processes::now();
         let left = self.left(&all);
@@ -199,12 +228,12 @@ impl Looked {
         // A Pi that began before the last update tells nothing of a message it
         // holds until the files are kept (`pi-v2.js`): that program runs.
         let keeps = |pid: &Pid| sys::arguments(*pid).windows(3).any(|words| words == ["chat", "keep", "pi"]);
-        if self.agent == Agent::Pi && its.iter().any(keeps) {
+        if !hard && self.agent == Agent::Pi && its.iter().any(keeps) {
             return Err(WORKING.into());
         }
         let There { typed, busy, mut works } = crate::screen_of(&self.terminal.to_string()).map(|screen| chat::field_there(&screen, self.agent)).unwrap_or_default();
         let (tells, seen) = (self.told.flag("tells"), works.rights);
-        if busy && !tells {
+        if busy && !tells && !hard {
             return Err(WORKING.into());
         }
         let record = (self.agent == Agent::Claude).then(|| chat::record_there(self.pid, self.text("session"))).flatten();
@@ -224,7 +253,7 @@ impl Looked {
         let folder = sys::folder(self.pid).unwrap_or_else(|| self.text("folder").to_owned());
         let words = given(self.agent, &sys::arguments(self.pid), &self.profile_gives(), &folder, works, taken_back);
         let served = self.served(&all);
-        if self.helper_works(served.as_ref()) {
+        if !hard && self.helper_works(served.as_ref()) {
             return Err(WORKING.into());
         }
 
@@ -234,18 +263,23 @@ impl Looked {
             Some(true) => lost.push(Lost::Typed),
             None => lost.push(Lost::Unseen),
         }
-        lost.extend(self.runs(&all, &its, &left, served.as_ref()));
-        lost.extend(goes_on.then_some(Lost::Loop));
-        lost.extend(record.as_ref().is_some_and(|record| chat::has_tasks(record)).then_some(Lost::Later));
-        lost.extend((!words.lost.is_empty()).then_some(Lost::Words(words.lost)));
-        lost.extend((!seen && matches!(self.agent, Agent::Claude | Agent::Antigravity)).then_some(Lost::Mode));
-        lost.retain(|lost| !knowing.contains(&lost.kind()));
+        // Whoever ends it as it is was told before they had it done.
+        if let How::Knowing(knowing) = how {
+            lost.extend(self.runs(&all, &its, &left, served.as_ref()));
+            lost.extend(goes_on.then_some(Lost::Loop));
+            lost.extend(record.as_ref().is_some_and(|record| chat::has_tasks(record)).then_some(Lost::Later));
+            lost.extend((!words.lost.is_empty()).then_some(Lost::Words(words.lost)));
+            lost.extend((!seen && matches!(self.agent, Agent::Claude | Agent::Antigravity)).then_some(Lost::Mode));
+            lost.retain(|lost| !knowing.contains(&lost.kind()));
+        } else {
+            lost.clear();
+        }
         if !lost.is_empty() {
             return Ok(Came::Asks(lost));
         }
 
         // The Core takes it only if nothing was drawn since.
-        if !tells {
+        if !tells && !hard {
             std::thread::sleep(STILL.saturating_sub(began.elapsed()));
         }
         let path = PathBuf::from(self.text("path"));
@@ -270,7 +304,7 @@ impl Looked {
             .with("home", home.iter().map(|(name, value)| pair(J::from(*name), value.as_ref().map_or(J::Null, J::from))).collect::<Vec<_>>())
             .with("programs", programs.iter().filter_map(|pid| Some(pair(J::from(f64::from(*pid)), J::from(all.0.get(pid)?.0.started)))).collect::<Vec<_>>())
             .with("there", there);
-        if let Err(why) = projects::access_with(core, &["sleep-now", &self.terminal.to_string(), &looked.text()]) {
+        if let Err(why) = projects::access_with(core, &[if hard { "sleep-hard" } else { "sleep-now" }, &self.terminal.to_string(), &looked.text()]) {
             let _ = std::fs::remove_file(&path);
             return Err(if passes(&why) { BEGAN.into() } else { why });
         }

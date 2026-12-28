@@ -190,7 +190,11 @@ impl Talk {
         match self.phase() {
             "stopping" if self.stuck => {
                 let name = self.head.str("name").unwrap_or("The agent");
-                let then = if self.told.flag("follows") { "Stop again presses Esc once more." } else { "Stop again ends it, and what it runs in the background." };
+                let then = match self.told.flag("follows") {
+                    true if self.told.arr("can").iter().any(|can| can.as_str() == Some(super::HARD)) => "Stop again ends it, and what it runs in the background. Then this conversation opens again.",
+                    true => "Stop again presses Esc once more.",
+                    false => "Stop again ends it, and what it runs in the background.",
+                };
                 Does::new("stuck", format!("{name} has not stopped yet. {then}"), js::now_ms())
             }
             "stopping" => Does::new("stopping", "Stopping…", js::now_ms()),
@@ -317,6 +321,24 @@ mod tests {
         t.stopping = None;
         t.put(request(&format!(r#"{{"id":"s4","kind":"step","verb":"run","title":"Running","what":"make","about":"{}","state":"doing"}}"#, "ş".repeat(300))));
         assert_eq!(now(&mut t).0.chars().count(), LONG);
+    }
+
+    /// A press more is said for what it does: one of a chat's own is ended, one
+    /// in a Terminal gets its key again, or is ended and comes back.
+    #[test]
+    fn a_stop_that_was_not_heard_says_what_the_next_one_does() {
+        let mut t = talk("now-stuck");
+        t.head = J::obj().with("agent", "claude").with("name", "Claude Code");
+        t.put(request(r#"{"id":"t1","kind":"turn","began":1000}"#));
+        (t.stopping, t.stuck) = (Some(super::super::Instant::now()), true);
+        for (told, then) in [
+            (r#"{"can":["stop"]}"#, "Stop again ends it, and what it runs in the background."),
+            (r#"{"follows":true,"can":["stop"]}"#, "Stop again presses Esc once more."),
+            (r#"{"follows":true,"can":["stop","hard"]}"#, "Stop again ends it, and what it runs in the background. Then this conversation opens again."),
+        ] {
+            t.told = request(told);
+            assert_eq!(now(&mut t).0, format!("Claude Code has not stopped yet. {then}"));
+        }
     }
 
     #[test]

@@ -640,7 +640,8 @@ STATE:
                                           field, with a way there, and asks once before it sends anything here. `of`
                                           is "computer" where it goes on on the one called `to`
      "can":["images","steer","queue","terminal","compact","clear","stop","move","change","draft","instead"],   "hard" too, ten
-                                          seconds into a stop; "move" and "draft": it takes the requests of 0.29 below;
+                                          seconds into a stop, in a Terminal with Claude Code alone (0.52: `follows`
+                                          below); "move" and "draft": it takes the requests of 0.29 below;
                                           "instead" (0.48): `drop` takes a message that was not sent, and `send` puts
                                           another in its place or holds one again (`instead`, `hold`), so a client shows
                                           Edit and Dismiss beside Send Again; "change" (0.50): it takes `change`, so
@@ -684,8 +685,17 @@ STATE:
      "follows":true?,                     the conversation goes on in its Terminal's own program (0.19): what is said
                                           and chosen there comes here; `phase` is its Status's (working, asking,
                                           quiet) with or without a turn; "stop" is one Esc there, only while it
-                                          works, never "hard"; ten seconds later, where it was not heard, a "stop"
-                                          is another Esc (0.49); an option that is `locked` is chosen there.
+                                          works; ten seconds later, where it was not heard, a "stop" is another Esc
+                                          (0.49), and with Claude Code `can` has "hard" then (0.52), which it never had
+                                          before. That one presses Esc once more and has Moonship's mod end the turn,
+                                          where it is there; if it works on two seconds later its program is ended,
+                                          with all it runs, and the same conversation opens again in the same
+                                          Terminal, as one that slept does (the note "asleep" says "Waking Claude
+                                          Code…" meanwhile). The turn is `stopped`, what went on in the background is
+                                          named by the note `"of":"lost"`, what waits stays held, what stood unsent in
+                                          its prompt is back there, and a note says that it was ended. Where it could
+                                          not be, a note says why and it goes on as it is. An option that is `locked`
+                                          is chosen there.
                                           "back" in `can` (0.38), in place of "rewind": the agent's program there
                                           can go back to before a message, also where it says why not just now
      "back":{"why":WORDS,"offer":"terminal|set-up"?,"file"?}?,   why it goes back to no message of this conversation:
@@ -984,7 +994,8 @@ program's clock. One read back from a record that does not say has none.
             An agent over ACP that lost sight of one ends it `stopped`: "Kimi no longer knows whether it works."
             `"stop":true` (0.29) while such a step can be stopped by itself, the conversation going on:
             {"do":"act","id":STEP,"action":"stop"} stops it (Claude Code, which knows it as a task by then; since 0.38 a
-            sub-agent of Codex's, and one over ACP that its agent lets be cancelled). One of Codex's that had ended
+            sub-agent of Codex's, and one over ACP that its agent lets be cancelled; since 0.52 a sub-agent or a command
+            in the background of a Claude Code in its Terminal, where Moonship's mod is in it). One of Codex's that had ended
             unheard is told then as it ended, and `stopped` where its server does not know it. Claude Code's command in
             the background tells its `out` as it grows, once a second, from the file it writes to.
             What another agent wrote to it is a `tool` step, "Message from a sub-agent" with what that one was begun for,
@@ -1874,7 +1885,8 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      tried again, an `edit` or `drop` of that message
                                                                      ends it
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
-                                                                     "hard", and "stop" with "hard":true ends the process;
+                                                                     "hard", and "stop" with "hard":true ends the process,
+                                                                     which in a Terminal comes back (0.52);
                                                                      `now` says so in words from then on (0.49)
     {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did
          `words` go with the answer where the agent takes them there, as with Claude Code's "no"; else they are the

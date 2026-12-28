@@ -2664,3 +2664,7 @@
 "Claude Code did not take the answer." = "Claude Code yanıtı almadı.";
 "Read this file?" = "Bu dosya okunsun mu?";
 "From the plugin %@" = "%@ eklentisinden";
+"Then this conversation opens again." = "Ardından bu konuşma yeniden açılır.";
+"Claude Code could not be ended." = "Claude Code sonlandırılamadı.";
+"Claude Code did not hear Stop, so it was ended and this conversation opened again." = "Claude Code Durdur’u duymadı; bu yüzden sonlandırıldı ve bu konuşma yeniden açıldı.";
+"Its conversation could not be opened again there." = "Konuşması orada yeniden açılamaz.";

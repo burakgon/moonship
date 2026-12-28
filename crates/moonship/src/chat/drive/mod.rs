@@ -840,6 +840,11 @@ pub trait Driver {
     fn woke(&mut self, _watch: &mut watch::Watch, _told: &watch::Told) -> Result<(), String> {
         Err(ELSEWHERE.into())
     }
+    /// Whether the agent it followed was ended to be woken at once, as it heard
+    /// no Stop: nobody has to.
+    fn comes_back(&self) -> bool {
+        false
+    }
     /// Whether the agent sleeps: a message waits then for as long as nobody
     /// wakes it, and `wake` alone says when that is looked at again.
     fn asleep(&self) -> bool {

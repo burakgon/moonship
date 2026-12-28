@@ -739,6 +739,88 @@ fn a_plan_is_sent_back_without_a_key_and_started_on_with_one_and_never_over_what
     assert_eq!(log(&ms).matches("mod sends back").count(), 1, "{}", log(&ms));
 }
 
+/// What a call of Claude's came to, as its record has that.
+fn came(uuid: &str, of: &str, result: &str) -> String {
+    format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"{of}","type":"tool_result","content":"It runs."}}]}},"toolUseResult":{result},"uuid":"{uuid}","timestamp":"2026-12-16T15:01:09.000Z"}}"#)
+}
+
+/// Claude Code has no key for one of several that go on in the background: the
+/// mod ends it, by Claude's name for it, and all else goes on. Nothing is
+/// written down of that, and the step says it. A mod of before cannot, and no
+/// step says that it could.
+#[test]
+fn one_sub_agent_or_command_in_the_background_is_stopped_alone_from_its_step() {
+    for older in [false, true] {
+        let ms = modded();
+        if older {
+            std::fs::write(ms.dir.join("home/older-mod"), "").unwrap();
+        }
+        let (id, mut client, _) = said(&ms, &[]);
+        there(&mut client);
+        let serves = |id: &str, command: &str, at: &str| tool(&format!("a-{id}"), id, "Bash", &format!(r#"{{"command":"{command}","run_in_background":true}}"#), at);
+        records(&ms, "three", &[
+            user("u-three", "Do all three", "01:00"),
+            tool("a-look", "toolu_look", "Agent", r#"{"description":"Look around"}"#, "01:01"),
+            came("r-look", "toolu_look", r#"{"isAsync":true,"agentId":"a1b2"}"#),
+            serves("toolu_serve", "npm run dev", "01:03"),
+            came("r-serve", "toolu_serve", r#"{"stdout":"","backgroundTaskId":"b3c4"}"#),
+            serves("toolu_gone", "make", "01:04"),
+            came("r-gone", "toolu_gone", r#"{"stdout":"","backgroundTaskId":"gone"}"#),
+        ]);
+        say(&ms, &id, "status working", "told", 1);
+        say(&ms, &id, "append three", "appended", 1);
+        let all = ["toolu_look", "toolu_serve", "toolu_gone"];
+        let behind = |lines: &str, step: &str| item(lines, step).is_some_and(|step| step.contains(r#""background":true"#));
+        let mut told: Vec<String> = Vec::new();
+        while !all.iter().all(|step| behind(&told.join("\n"), step)) {
+            told.extend(client.until(|l| l.contains(r#""background":true"#)));
+        }
+        let told = told.join("\n");
+        assert!(all.iter().all(|step| item(&told, step).unwrap().contains(r#""stop":true"#) != older), "{told}");
+        let mut stops = |step: &str| client.ask_lines(&format!(r#"{{"do":"act","id":"{step}","action":"stop"}}"#)).join("\n");
+        const NONE: &str = "It has ended already, or cannot be stopped alone.";
+        if older {
+            assert!(stops("toolu_look").contains(NONE) && !log(&ms).contains("mod stops"), "{}", log(&ms));
+            continue;
+        }
+        let mut lines = stops("toolu_look");
+        assert!(lines.contains(r#""ok":true"#), "{lines}\n{}", log(&ms));
+        // One that ended in this moment says so.
+        lines += &stops("toolu_gone");
+        assert!(lines.contains(NONE), "{lines}");
+        lines += &stops("toolu_look");
+        assert_eq!(lines.matches(NONE).count(), 2, "{lines}");
+        let look = item(&lines, "toolu_look").unwrap();
+        assert!(look.contains(r#""state":"stopped""#) && !look.contains(r#""stop":true"#), "{look}");
+        assert!(["toolu_serve", "toolu_gone"].iter().all(|step| item(&lines, step).is_none_or(|step| step.contains(r#""state":"doing""#))), "{lines}");
+        let log = log(&ms);
+        assert!(log.matches("mod stops a1b2").count() == 1 && !log.lines().any(|line| line == "esc"), "{log}");
+    }
+}
+
+/// Where Escape is not heard the mod ends the turn, and its program stays.
+#[test]
+fn a_stop_that_escape_does_not_do_is_done_by_the_mod() {
+    let ms = modded();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    say(&ms, &id, "numb", "minded", 1);
+    records(&ms, "step", &[user("u-run", "Run it", "01:00"), tool("a-run", "toolu_run", "Bash", r#"{"command":"sleep 30"}"#, "01:01")]);
+    say(&ms, &id, "status working", "told", 1);
+    say(&ms, &id, "append step", "appended", 1);
+    client.until(|l| l.contains(r#""phase":"working""#) && l.contains("Running sleep 30"));
+    assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
+    logged_once(&ms, "esc");
+    assert!(client.ask(r#"{"do":"stop","hard":true}"#).contains(r#""ok":true"#));
+    client.until(|l| item(l, "t-u-run").is_some_and(|turn| turn.contains(r#""end":"stopped""#)));
+    logged_once(&ms, "mod aborts");
+    // For longer than its program would have been left alone.
+    std::thread::sleep(Duration::from_millis(2500));
+    let log = log(&ms);
+    assert!(log.matches("interactive ").count() == 1 && !log.contains("left "), "{log}");
+    shows(&ms, &id, super::gone_back::PROMPT);
+}
+
 /// Claude Code asks leave for a command of `rows` lines, by the call `call`:
 /// its dialog, and what the mod tells of it.
 fn asks_leave(ms: &Moonship, id: &str, call: &str, rows: usize) {

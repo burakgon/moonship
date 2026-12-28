@@ -33,8 +33,9 @@ for (const module of modules) {
 
 // `turn`: how long one runs still, in milliseconds. `dialog`: a list or a
 // question is open. `heavy`: how long a compaction takes.
-// `opens`: how long the program takes to begin.
-const now = { session: "one", folder: "/w/orbit", turn: 0, dialog: false, skip: undefined, heavy: 0, tokens: undefined, keeps: 0, prompt: "", opens: 0, mode: "default", prints: "" };
+// `opens`: how long the program takes to begin. `behind`: what goes on in
+// the background, by Claude's names, and `forbids` why none of it is ended.
+const now = { session: "one", folder: "/w/orbit", turn: 0, dialog: false, skip: undefined, heavy: 0, tokens: undefined, keeps: 0, prompt: "", opens: 0, behind: [], forbids: undefined, mode: "default", prints: "" };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const free = () => {
     if (now.turn > Date.now()) throw new Error("session.load: a turn is running; abort it first");
@@ -94,6 +95,17 @@ const $ = {
             if (mode !== "replace") throw new Error("not asked for here");
             now.prompt = text.slice(0, now.room);
             return { isFilled: true, text: now.prompt };
+        },
+    },
+    turn: { abort: async (what) => print({ aborts: what }) },
+    tool: {
+        call: async ({ tool, task_id: task }) => {
+            if (tool !== "TaskStop") throw new Error("not asked for here");
+            if (now.forbids) return { deny: now.forbids };
+            if (!now.behind.includes(task)) return { isError: true, text: `No task found with ID: ${task}` };
+            print({ stops: task });
+            now.behind = now.behind.filter((other) => other !== task);
+            return { result: { task_id: task }, text: `Successfully stopped task: ${task}` };
         },
     },
     process: {

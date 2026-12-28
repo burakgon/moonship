@@ -1206,6 +1206,23 @@ impl Transcript {
         self.steps.iter().find(|(_, open)| open.behind && !task.is_empty() && open.task == task).map(|(id, _)| id.clone())
     }
 
+    /// Claude's name for the work of step `step`, while that goes on in the
+    /// background.
+    pub fn task_of(&self, step: &str) -> Option<&str> {
+        self.steps.get(step).filter(|open| open.behind && !open.task.is_empty()).map(|open| open.task.as_str())
+    }
+
+    /// The steps whose work goes on in the background, each as it was told.
+    pub fn behind(&self) -> Vec<J> {
+        self.steps.values().filter(|open| open.behind).map(|open| open.item.clone()).collect()
+    }
+
+    /// The work of step `step` in the background was stopped at `when`, which
+    /// is written down nowhere.
+    pub fn stopped_one(&mut self, step: &str, when: f64) {
+        self.over(step, "stopped", "", when);
+    }
+
     /// The step a notice of Claude's names, where that is known.
     fn step_of<'a>(&self, words: &'a str) -> Option<&'a str> {
         tag(words, "tool-use-id").filter(|id| self.made.contains_key(*id))
@@ -2515,6 +2532,16 @@ mod tests {
         let mut ended = Ended::default();
         ended.take(reader.take());
         assert_eq!(steps(&ended.items()), ["t1|Ran|Build the whole thing|stopped|2"]);
+        // One is stopped alone from the chat, which is written down nowhere.
+        let mut reader = Transcript::new("/tmp/orbit");
+        begun.iter().for_each(|line| reader.line(line.as_bytes()));
+        reader.take();
+        assert_eq!((["t1", "t2", "t9"].map(|step| reader.task_of(step).map(str::to_owned)), reader.behind().len()), ([Some("b1".to_owned()), Some("b2".to_owned()), None], 2));
+        reader.stopped_one("t1", iso_ms(&at(9)).unwrap());
+        assert_eq!((reader.task_of("t1"), reader.behind().len()), (None, 1));
+        let mut ended = Ended::default();
+        ended.take(reader.take());
+        assert_eq!(steps(&ended.items()), ["t1|Ran|Build the whole thing|stopped|8"]);
         assert_eq!(steps(&read(&begun.iter().map(String::as_str).collect::<Vec<_>>())), ["t1|Ran|Build the whole thing|stopped|3", "t2|Ran|make watch|stopped|1"]);
     }
 

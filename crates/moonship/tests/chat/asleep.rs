@@ -584,6 +584,64 @@ fn a_new_message_wakes_one_whose_queue_was_paused_and_all_goes_in_its_order() {
     assert_eq!(heard, ["behind it", "after the night"], "{said}");
 }
 
+/// One that hears neither Stop nor Moonship's mod is ended for its person, who
+/// was told what ends with it, and opens the same conversation again in the
+/// same Terminal. Its turn was stopped then, what it had at work is named,
+/// what waits in the chat goes nowhere by itself, and what stood in its prompt
+/// stands there again.
+#[test]
+fn a_claude_code_that_hears_no_stop_is_ended_and_comes_back_in_its_conversation() {
+    let ms = agents();
+    ms.ok(&["skill", "setup", "--agent", "claude"]);
+    let (id, mut client, first) = Agent::Claude.talks(&ms, "hello");
+    if !list(&first, "can").contains(r#""context""#) {
+        client.until(|l| l.contains(r#""can":["#) && l.contains(r#""context""#));
+    }
+    say(&ms, &id, "stubborn", "minded", 1);
+    let launched = r#"{"parentUuid":"before","isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_look","type":"tool_result","content":"It runs."}]},"toolUseResult":{"isAsync":true,"agentId":"a1b2"},"uuid":"r-look","timestamp":"2026-12-16T15:01:02.000Z"}"#;
+    records(&ms, "both", &[
+        user("u-both", "Do both", "01:00"),
+        tool("a-look", "toolu_look", "Agent", r#"{"description":"Look around"}"#, "01:01"),
+        launched.to_owned(),
+        tool("a-run", "toolu_run", "Bash", r#"{"command":"sleep 30"}"#, "01:03"),
+    ]);
+    say(&ms, &id, "status working", "told", 1);
+    say(&ms, &id, "append both", "appended", 1);
+    client.until(|l| l.contains(r#""phase":"working""#) && l.contains("Running sleep 30"));
+    let waits = field(&client.ask(r#"{"do":"send","text":"then this","when":"after"}"#), "id").unwrap();
+    ms.ok(&["write", &id, "half a thought"]);
+    client.until(|l| l.contains(r#""unsent":{"text":"half a thought""#));
+    let there = ms.ok(&["layout"]);
+    assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
+    let stuck = client.until(|l| l.contains(r#""hard""#)).pop().unwrap();
+    assert!(stuck.contains("Claude Code has not stopped yet. Stop again ends it, and what it runs in the background. Then this conversation opens again."), "{stuck}");
+    assert_eq!(Agent::Claude.starts(&ms).len(), 1);
+    let mut lines = client.ask_lines(r#"{"do":"stop","hard":true}"#);
+    assert!(lines.last().unwrap().contains(r#""ok":true"#), "{lines:?}");
+    lines.extend(client.until(|l| l.contains(r#""text":"Claude Code did not hear Stop, so it was ended and this conversation opened again.""#)));
+    let back = lines.join("\n") + "\n" + &rest(&mut client);
+    let starts = Agent::Claude.starts(&ms);
+    assert!(starts.len() == 2 && starts[1].contains("--resume "), "{starts:?}");
+    assert_eq!(ms.ok(&["layout"]), there);
+    // Nobody is told that it sleeps, nor asked to wake it.
+    assert_eq!(states(&back, "asleep", "of"), ["waking"], "{back}");
+    assert_eq!(states(&back, "t-u-both", "end"), ["stopped"], "{back}");
+    for step in ["toolu_look", "toolu_run"] {
+        assert_eq!(states(&back, step, "state").last().map(String::as_str), Some("stopped"), "{back}");
+    }
+    assert!(back.contains(r#""text":"What Claude Code had at work in the background ended with it: Look around.""#), "{back}");
+    super::follow::shows(&ms, &id, "❯ half a thought");
+    assert_eq!(Agent::Claude.heard(&ms, "then this"), 0);
+    let (mut client, now) = Client::reach(&ms, &id);
+    assert!(now.join("\n").contains(r#""held":"Paused since you stopped it.""#), "{now:?}");
+    // It hears again, and what waited goes once its person says so.
+    client.ask(r#"{"do":"go"}"#);
+    let went = client.until(|l| l.contains(&Agent::Claude.answer("then this"))).join("\n");
+    assert_eq!(states(&went, &waits, "state").last().map(String::as_str), Some("sent"), "{went}");
+    assert_eq!(Agent::Claude.heard(&ms, "then this"), 1);
+    super::follow::shows(&ms, &id, "❯ half a thought");
+}
+
 /// What a person ordered for the reset of its plan wakes it then and goes on,
 /// once: the chat's program stays for that with nobody there, and ends when it
 /// is done.

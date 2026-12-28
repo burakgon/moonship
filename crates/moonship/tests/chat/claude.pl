@@ -148,6 +148,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # `dull` does nothing on the next Return in a dialog; and of its mod,
     # `forbidden` refuses it each thing, `mute` ends its program as it is
     # asked for one, and `busy` has it write into the prompt without a word.
+    # `numb` hears no Esc while it works, `stubborn` nor its mod either.
     my @models = (
         ['Default (recommended)', 'Opus 5.5 · For complex work and everyday tasks', 'claude-opus-5-5'],
         ['Opus 5.5', 'For complex work and everyday tasks', 'claude-opus-5-5'],
@@ -635,9 +636,14 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # asks for.
         IPC::Open2::open2($hears, $tells, 'perl', '-e', 'exit(system(@ARGV) >> 8)', $ENV{MOONSHIP_EXE}, 'hook', 'claude-line');
         $SIG{PIPE} = 'IGNORE';
-        $mod_says->({ can => ['show', 'compact', 'context', 'prompt', $races ? ('type', 'answer', 'asks', 'plan') : ()], model => $models[$model][2] });
+        $mod_says->({ can => ['show', 'compact', 'context', 'prompt', $races ? ('type', 'answer', 'asks', 'plan', 'stop', 'abort') : ()], model => $models[$model][2] });
         logged("mod in $modded");
     }
+    # As Claude Code's own: what ran is cut off, in its transcript.
+    my $stops = sub {
+        $write->($json->encode({ type => 'user', uuid => "ti-$$-$n", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user]' }] } }) . "\n") if $working;
+        print "\e]7501;state=idle:app=claude-code\e\\"; $say->('stopped'); ($typed, $working, $menu, $pasted) = ('', 0, '', undef); $draw->();
+    };
     my $does = sub {
         my ($asked) = @_;
         my $answers = sub { $mod_says->({ n => $asked->{n}, @_ }) };
@@ -664,6 +670,12 @@ unless (grep { $_ eq '-p' } @ARGV) {
             return delete $told_to{busy} ? undef : $answers->(ok => { typed => JSON::PP::true });
         }
         return $answers->(ok => $drawn) if $asked->{do} eq 'asks';
+        # What it runs in the background ends, by its name: none that is gone.
+        if ($asked->{do} eq 'stop') {
+            logged('mod stops', $asked->{task});
+            return $answers->($asked->{task} =~ /^gone/ ? (error => "No task found with ID: $asked->{task}") : (ok => undef));
+        }
+        if ($asked->{do} eq 'abort') { logged('mod aborts'); $stops->() unless $told_to{stubborn}; return $answers->(ok => undef) }
         if (delete $told_to{mute}) { close $_ for $tells, $hears; ($tells, $hears) = (); return }
         # The chat's answer to what stands there: the dialog goes.
         if ($asked->{do} eq 'answer') {
@@ -788,9 +800,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 print "\e]7501;state=idle:app=claude-code\e\\"; ($typed, $working, $thought) = ($thought, 0, undef);
                 utf8::encode($typed); $draw->(); next;
             }
-            # As Claude Code's own: what ran is cut off, in its transcript.
-            $write->($json->encode({ type => 'user', uuid => "ti-$$-$n", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user]' }] } }) . "\n") if $working;
-            print "\e]7501;state=idle:app=claude-code\e\\"; $say->('stopped'); ($typed, $working, $menu, $pasted) = ('', 0, '', undef); $draw->(); next
+            next if $working && ($told_to{numb} || $told_to{stubborn});
+            $stops->(); next
         }
         if ($ask) {
             $key = "\r" if $key eq "\n";
@@ -962,7 +973,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             if ($told_to{few}) { my $words = "❯ /compact\n  ⎿  Not enough messages to compact."; utf8::encode($words); $back->(); $draw->(); $say->($words); next }
             $compacts->(); next;
         }
-        if ($line =~ /^(warm|odd|stuck|heavy|hook|screen|dull|forbidden|mute|early|few|busy)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
+        if ($line =~ /^(warm|odd|stuck|heavy|hook|screen|dull|forbidden|mute|early|few|busy|numb|stubborn)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
         # `claude -p` run by its own Bash tool: below it, with the same
         # secret, it tells of a session of its own while it runs.
         if ($line eq 'nested') {

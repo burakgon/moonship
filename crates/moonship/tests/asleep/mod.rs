@@ -849,6 +849,31 @@ fn what_was_typed_after_the_look_keeps_it_awake() {
     claude.falls_asleep();
 }
 
+/// One that hears no Stop is at work, and stays awake for everybody but the
+/// person who has it ended so: it goes as it is, and wakes in its conversation.
+#[test]
+fn one_at_work_is_ended_as_it_is_only_where_that_is_asked_for() {
+    let ms = person();
+    let mut claude = Claude::begins(&ms, &[]);
+    claude.does("status working", "told");
+    until("its Status", || wanted(state(&ms, &claude.id)[0] == "working", || ms.ok(&["status"])));
+    let asks = |words: &[&str]| Wire::new(&ms).projects(&[&[words[0], claude.id.as_str()], &words[1..]].concat());
+    assert_eq!(asks(&["sleep-look"]).unwrap(), r#"{"why":"Working"}"#);
+    let look = asks(&["sleep-look", "hard"]).unwrap();
+    assert!(!look.contains(r#""why""#), "{look}");
+    // As who asks for it hands over what was looked at, with its program.
+    let started = look.split_once(r#""started":"#).unwrap().1.split(',').next().unwrap();
+    let looked = look.replacen('{', &format!(r#"{{"words":[],"home":[],"programs":[[{},{started}]],"#, claude.pid), 1);
+    assert_eq!(asks(&["sleep-now", &looked]), Err("Working".into()));
+    // Another program than the one that was looked at.
+    assert_eq!(asks(&["sleep-hard", &looked.replacen(&format!(r#""started":{started}"#), r#""started":1"#, 1)]), Err("It has begun to work.".into()));
+    assert!(files(&ms).is_empty() && still_running(&claude.pid), "{:?}", files(&ms));
+    assert_eq!(asks(&["sleep-hard", &looked]), Ok(String::new()));
+    until("its sleep", || wanted(state(&ms, &claude.id)[0] == "asleep", || ms.ok(&["status"])));
+    claude.wakes(2);
+    assert!(starts(&ms)[1].starts_with(&format!("--resume {}", claude.session)), "{:?}", starts(&ms));
+}
+
 /// What a person typed right before is asked about also where its program is
 /// slow to show it: the screen looked at has nothing of it yet.
 #[test]
