@@ -81,6 +81,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     var going by mutableStateOf<List<ChatItem>>(emptyList())
         private set
     private val goes = LinkedHashSet<String>()
+    /** The turn whose small page of the browser the person put away. */
+    var littleGone by mutableStateOf<String?>(null)
     /** They are looked at, in a sheet of their own. */
     var showsGoing by mutableStateOf(false)
     /** The list of what its agent does that stands over the field. */

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="little_page">Ajanın tarayıcısı</string>
+    <string name="little_page_of">Ajanın tarayıcısı: %1$s</string>
+    <string name="little_browser">Tarayıcı</string>
+    <string name="little_close">Küçük sayfayı kapat</string>
+    <string name="little_moves">Başka köşeye taşı</string>
+</resources>

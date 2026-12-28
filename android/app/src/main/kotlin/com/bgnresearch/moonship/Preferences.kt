@@ -58,6 +58,9 @@ class Preferences(context: Context) {
     /** Where a chat opens that nobody read in shortly before: at its end, or at what was said last ("said"), with the answer to that under it. */
     internal var chatOpens by mutableStateOf(file.getString("chatOpens", null).takeIf { it in CHAT_OPENS } ?: "end")
         private set
+    /** The corner in which the page of an agent's browser stands small over a chat. */
+    internal var littleCorner by mutableStateOf(LittleCorner.of(file.getString("littleCorner", null)))
+        private set
     /** Whether the list of what an agent does stands open over the field: in every chat, until somebody folds it in one. */
     internal var todosOpen by mutableStateOf(file.getBoolean("todosOpen", false))
         private set
@@ -94,6 +97,11 @@ class Preferences(context: Context) {
         if (value !in CHAT_OPENS) return
         chatOpens = value
         file.edit { putString("chatOpens", value) }
+    }
+
+    internal fun littleCorner(value: LittleCorner) {
+        littleCorner = value
+        file.edit { putString("littleCorner", value.name) }
     }
 
     internal fun todosOpen(value: Boolean) {

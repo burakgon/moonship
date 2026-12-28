@@ -16,6 +16,8 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -23,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +43,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -54,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -393,13 +398,30 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         }
     }
     val pages = chatPages(room, state.fleet, list, hold, link)
+    // The page its agent works with in the browser stands small in a corner. Over a card, and where the chat has little room, it is not.
+    val works = remember(room.items) { LittlePage.of(room.items) }
+    var feed by remember { mutableStateOf(IntSize.Zero) }
+    var around by remember { mutableStateOf(IntSize.Zero) }
+    val corner = prefs.littleCorner
+    val wanted = works?.takeIf { working && !room.kept.shows && room.finding == null && it.turn != room.littleGone }
+    var stands by remember { mutableStateOf(false) }
+    val little = wanted?.takeIf {
+        val high = with(density) { feed.height.toDp().value } + if (stands && corner.low) Little.ROOM else 0
+        Little.fits(high) && room.card == null
+    }
+    SideEffect { stands = little != null }
+    val empty by remember(list) { derivedStateOf { list.layoutInfo.let { seen -> seen.visibleItemsInfo.firstOrNull { it.key != SPACE }?.let { it.offset + seen.beforeContentPadding } ?: 0 }.coerceAtLeast(0) } }
     val files by remember(room, session) { derivedStateOf { CodeFiles(room.folder(session), session.repositories.map { it.folder } + session.workspaceFolder) } }
-    Box(modifier.fillMaxSize().background(chatGround()).testTag("chat").then(marking.around), contentAlignment = Alignment.TopCenter) {
+    Box(modifier.fillMaxSize().background(chatGround()).testTag("chat").onSizeChanged { around = it }.then(marking.around), contentAlignment = Alignment.TopCenter) {
         OverFoot(list, { stand.along }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = {
-            CompositionLocalProvider(LocalChatLink provides link, LocalCodeFiles provides files) { Column(Modifier.foot()) { ChatFoot(state, session, room) } }
+            CompositionLocalProvider(LocalChatLink provides link, LocalCodeFiles provides files) { Column(Modifier.foot()) {
+                // In a lower corner the conversation ends over it: it covers nothing of that.
+                if (little != null && corner.low) Spacer(Modifier.height(Little.ROOM.dp))
+                ChatFoot(state, session, room)
+            } }
         },
             at = { key -> rows.indexOfFirst { it.key == key }.let { if (it < 0) it else it + before() } }, stays = top::turns, takes = top::takes) {
-            Box(Modifier.fillMaxSize().then(hand.touch).lowersKeyboard(up)) {
+            Box(Modifier.fillMaxSize().onSizeChanged { feed = it }.then(hand.touch).lowersKeyboard(up)) {
                 LazyColumn(
                     Modifier.fillMaxSize().then(marking.touch).onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS)
                         .then(if (strength < 1f) Modifier.graphicsLayer { alpha = strength; compositingStrategy = CompositingStrategy.ModulateAlpha } else Modifier).testTag("chat-list"),
@@ -434,6 +456,9 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                 }
                 InHand(room, hand, SIDES)
             }
+        }
+        if (little != null && feed != IntSize.Zero) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
+            LittlePageOver(room, state.fleet, little, corner, feed, { empty }, around.width, prefs::littleCorner)
         }
         MarksOver(marking)
     }

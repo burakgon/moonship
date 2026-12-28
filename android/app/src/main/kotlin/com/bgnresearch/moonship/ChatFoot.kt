@@ -151,7 +151,7 @@ internal sealed interface FootCard {
 }
 
 /** Of all that waits what the person is asked comes first. What this phone kept of the conversation says nothing of what it waits on now. */
-private val ChatRoom.card: FootCard?
+internal val ChatRoom.card: FootCard?
     get() = if (kept.shows) null else asks.card?.let { FootCard.Asks(it, asks.turn) } ?: around.front?.let(FootCard::Helps) ?: hindrance?.let(FootCard::Stopped)
 
 /** What becomes of what is written in [room] now. */

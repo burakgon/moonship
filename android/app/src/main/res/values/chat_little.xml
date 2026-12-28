@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The page that a chat’s agent works with in its computer’s browser, small over the chat; read out alone. -->
+    <string name="little_page">The agent’s browser</string>
+    <string name="little_page_of">The agent’s browser, %1$s</string>
+    <!-- In its place while there is neither a picture nor an address. -->
+    <string name="little_browser">Browser</string>
+    <string name="little_close">Close the small page</string>
+    <string name="little_moves">Move to another corner</string>
+</resources>
