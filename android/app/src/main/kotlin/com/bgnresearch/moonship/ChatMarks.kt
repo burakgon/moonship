@@ -32,7 +32,7 @@ internal data class ChatPiece(
 
         /** Those of a row of the chat: what was said or thought in it, and what the chat has to say of itself, in the phone's [words]. Its steps and buttons are none. */
         fun of(row: ChatRow, words: EngineWords? = null): List<ChatPiece> = when (row) {
-            is ChatRow.Said -> if (partOf(row.item) != null) of(readCached(row.item.text, open = false)) else row.item.ownWords.let { if (it.isEmpty()) emptyList() else listOf(ChatPiece(listOf(0), it)) }
+            is ChatRow.Said -> if (partOf(row.item) != null) of(readCached(row.item.text, open = false)) else row.item.ownWords.let { own -> if (own.isEmpty()) emptyList() else ChatTyped.looks(own).let { if (it.isEmpty()) listOf(ChatPiece(listOf(0), own)) else of(it) } }
             is ChatRow.Words -> of(row.item.answerBlocks)
             is ChatRow.Thought -> of(readCached(row.item.text, row.item.open))
             is ChatRow.Note -> noteWords(row.item, words).mapIndexed { at, said -> ChatPiece(listOf(at), said) }
@@ -61,7 +61,7 @@ internal data class ChatPiece(
                         if (first > 0) piece else piece.copy(lead = inset + mark + check, gap = if (number > 0 || inset.isNotEmpty()) LINE else piece.gap)
                     }
                 }
-                MdBlock.Rule, is MdBlock.Page -> emptyList()
+                MdBlock.Rule, is MdBlock.Page, is MdBlock.Pictures -> emptyList()
                 is MdBlock.Table -> (listOf(block.head) + block.rows).flatMapIndexed { row, cells ->
                     block.head.indices.map { column ->
                         ChatPiece(here + row + column, cells.getOrNull(column).orEmpty().words, gap = if (column > 0) CELL else if (row > 0) LINE else PARAGRAPH)

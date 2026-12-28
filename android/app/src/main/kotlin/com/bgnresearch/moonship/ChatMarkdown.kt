@@ -56,6 +56,8 @@ internal sealed interface MdBlock {
     data object Rule : MdBlock
     /** A page that the answer shows there. None is read out of Markdown alone: [answerBlocks] sets it where its line is. */
     data class Page(val page: ChatVisual, /** Which of its answer's. */ val at: Int = 0) : MdBlock
+    /** Pictures where the answer has them, side by side. None is read out of Markdown alone: [ShownPicture.placed] sets it. */
+    data class Pictures(val shown: List<ShownPicture>) : MdBlock
     data class Table(val align: List<String>, val head: List<List<MdSpan>>, val rows: List<List<List<MdSpan>>>) : MdBlock
 }
 

@@ -22,7 +22,7 @@ class ChatLinkTest {
                 is MdBlock.Folded -> block.title + spans(block.blocks)
                 is MdBlock.Quote, is MdBlock.Callout, is MdBlock.Listing, is MdBlock.Notes -> spans(block.inside.map { it.second })
                 is MdBlock.Table -> (block.head + block.rows.flatten()).flatten()
-                is MdBlock.Code, is MdBlock.Formula, MdBlock.Rule, is MdBlock.Page -> emptyList()
+                is MdBlock.Code, is MdBlock.Formula, MdBlock.Rule, is MdBlock.Page, is MdBlock.Pictures -> emptyList()
             }
         }
         fun links(text: String, vararg words: String): List<String> {

@@ -331,7 +331,7 @@ internal class RepositoriesFlowTest : Tour() {
         main { session.document = null }
         wait(words)
         press(nowhere)
-        val refused = context.getString(R.string.chat_file_elsewhere)
+        val refused = context.getString(R.string.fetched_none)
         ui.waitUntil(20_000) { ui.onAllNodesWithText(refused).fetchSemanticsNodes().isNotEmpty() }
         settle(14)
         shot("repos-names-nowhere", 500)

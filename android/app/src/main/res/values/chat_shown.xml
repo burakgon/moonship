@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Pictures in an answer where they are written. -->
+    <string name="shown_gone">There is no picture at this path.</string>
+    <string name="shown_kind">This picture cannot be shown here.</string>
+    <string name="shown_large">This picture is too large to show.</string>
+    <string name="shown_late">This picture could not be read in time.</string>
+    <string name="shown_not_loaded">This picture did not load.</string>
+    <string name="shown_show">Show Picture</string>
+</resources>

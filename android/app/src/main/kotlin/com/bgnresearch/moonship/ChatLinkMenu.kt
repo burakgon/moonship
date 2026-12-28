@@ -3,13 +3,8 @@ package com.bgnresearch.moonship
 import android.content.Context
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import com.bgnresearch.moonship.bridge.ChatItem
-import com.bgnresearch.moonship.bridge.LinkException
-import com.bgnresearch.moonship.bridge.Failure
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 /** Whether one of a chat's steps changed the file at a whole [path]; [folder]: where the conversation is. */
 internal fun changedHere(items: List<ChatItem>, path: String, folder: String): Boolean =
@@ -19,7 +14,6 @@ internal fun changedHere(items: List<ChatItem>, path: String, folder: String): B
 @Composable
 internal fun BoxScope.HeldLinkMenu(marking: ChatMarking, room: ChatRoom, session: Session, state: WorkspaceState, link: (String) -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val held = marking.link
     val host = room.host
     MenuAt(held?.at, { marking.link = null }) {
@@ -31,13 +25,13 @@ internal fun BoxScope.HeldLinkMenu(marking: ChatMarking, room: ChatRoom, session
             val whole = file.whole(folder)
             val place = session.repositories.place(file.path, session.workspaceFolder, folder)
             group(visibleText(whole), quiet = true) {
-                if (place != null) item(t(R.string.open), G.File, "link-open") { link(target) }
+                item(t(R.string.open), G.File, "link-open") { link(target) }
                 if (place != null && changedHere(room.items, whole, folder)) item(t(R.string.held_changes), G.GitCompareArrows, "link-changes") {
                     state.fleet.open(ReviewPage(session, focus = place.second, repository = place.first))
                 }
                 item(t(R.string.held_path), G.Copy, "link-copy") { taken(context.copies(whole), R.string.copied) }
                 if (host.canUseFiles) item(t(R.string.held_share), G.Share2, "link-share") {
-                    scope.launch { host.sharesFile(context, whole)?.let { host.notice = it } }
+                    room.fetched.open(whole, share = true) { host.notice = it }
                 }
             }
         } else group(visibleText(webHost(target) ?: target), quiet = true) {
@@ -49,13 +43,3 @@ internal fun BoxScope.HeldLinkMenu(marking: ChatMarking, room: ChatRoom, session
 }
 
 private fun webHost(link: String): String? = if (!webLink(link)) null else try { java.net.URI(link).host } catch (_: java.net.URISyntaxException) { null }
-
-/** Brings a file of the computer and hands it to an app that the person chooses. What went wrong, where it did. */
-internal suspend fun Computer.sharesFile(context: Context, path: String): Int? = try {
-    val way = path.removePrefix("~/")
-    val from = files()
-    val entry = from.list(way.substringBeforeLast('/', ".").ifEmpty { "/" }).files.firstOrNull { it.name == way.substringAfterLast('/') } ?: throw LinkException(Failure.NotFound)
-    if (!entry.regular) throw LinkException(Failure.CannotRead)
-    SharedDocument.download(context, from, entry) {}.use { it.present(context, share = true) }
-    null
-} catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { error.failure().message() }

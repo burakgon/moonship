@@ -5,4 +5,5 @@
     <string name="held_path">Yolu Kopyala</string>
     <string name="held_link">Bağlantıyı Kopyala</string>
     <string name="held_share">Paylaş…</string>
+    <string name="held_browser">Tarayıcıda Aç</string>
 </resources>

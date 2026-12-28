@@ -10,7 +10,7 @@ import com.bgnresearch.moonship.kit.Notices
 private val TOLD = setOf(
     R.string.copied, R.string.hand_copied, R.string.commit_done, R.string.folder_created, R.string.file_saved, R.string.project_opened,
     R.string.doc_saved, R.string.doc_saved_newer, R.string.doc_checked, R.string.review_staged_done,
-    R.string.review_unstaged_done, R.string.web_download, R.string.action_runs_elsewhere, R.string.chat_file_elsewhere,
+    R.string.review_unstaged_done, R.string.web_download, R.string.action_runs_elsewhere, R.string.chat_file_elsewhere, R.string.fetched_large, R.string.fetched_away, R.string.fetched_none, R.string.fetched_gone, R.string.fetched_no_app,
 )
 
 internal fun saysFailure(words: Int) = words !in TOLD

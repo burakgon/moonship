@@ -144,6 +144,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         val data = withContext(Dispatchers.Default) { android.util.Base64.decode(part.getString("data"), android.util.Base64.DEFAULT) }
         ChatShelf.Part(data, part.optInt("bytes"), part.optString("type"))
     }
+    /** The files of its computer that a press here brings. */
+    val fetched = fetchedOf(host)
     /** The pages that its answers show. */
     val visuals = ChatVisualShelf(host.scope, stays) { line.ask(it) }
     /** The one that was pressed, while it is looked at. */
@@ -575,6 +577,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     fun close() {
         aloud?.end()
+        fetched.end()
         attaches = false
         line.close()
         parted()

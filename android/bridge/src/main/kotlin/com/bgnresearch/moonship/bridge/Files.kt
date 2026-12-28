@@ -116,6 +116,9 @@ class RemoteFiles(val account: String, private val open: suspend () -> BytePipe)
 
     suspend fun list(path: String = "."): Directory = execute { list(path) }
 
+    /** What is at [path]: a file or a folder, whatever links lead to it. */
+    suspend fun entry(path: String): RemoteFile = execute { attributes(resolve(path)) }
+
     suspend fun makeFolder(folder: String, name: String): String = execute {
         verify(Shell.validName(name))
         val path = resolve(folder).child(name)

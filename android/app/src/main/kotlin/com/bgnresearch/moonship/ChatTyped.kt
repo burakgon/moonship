@@ -7,6 +7,20 @@ package com.bgnresearch.moonship
 internal object ChatTyped {
     fun read(text: String): List<MdBlock> = Typed(ChatMarkdown.lines(text), 0).read()
 
+    private val read = object : android.util.LruCache<String, List<MdBlock>>(200) {}
+
+    /** What a message looks like where that is more than its words: code, a list, a table, a link or a mark in it. None where it is its words alone, or where they name a conversation. */
+    fun looks(words: String): List<MdBlock> {
+        if (words.none { it in "`*#>|/-+~" || it in '0'..'9' }) return emptyList()
+        return read.get(words) ?: looked(words).also { read.put(words, it) }
+    }
+
+    fun looked(words: String): List<MdBlock> {
+        val blocks = read(words)
+        val plain = blocks.all { block -> block is MdBlock.Paragraph && block.spans.all { it == MdSpan(it.text) } }
+        return if (plain || Reached.all(words).isNotEmpty()) emptyList() else blocks
+    }
+
     /** The words of one line, or of a cell. */
     fun spans(text: String): List<MdSpan> = TypedLine(text).read()
 }

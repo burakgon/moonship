@@ -122,6 +122,8 @@ internal data class ChatPicture(
     val wide: Float,
     val high: Float,
     val bytes: Long,
+    /** It stands large in its answer, and no tile. */
+    val shown: Boolean = false,
 ) {
     val id get() = "$n $item"
 
@@ -134,16 +136,9 @@ internal data class ChatPicture(
                 val wide = one.optDouble("w").toFloat()
                 val high = one.optDouble("h").toFloat()
                 if (!(wide >= 1f && high >= 1f) || wide.isInfinite() || high.isInfinite()) return@mapNotNull null
-                val path = one.optString("name").ifEmpty { item.json.optString("what").lineSequence().first() }
+                val path = one.optString(if (item.kind == "text") "file" else "name").ifEmpty { item.json.optString("what").lineSequence().first() }
                 ChatPicture(item.id, n, path.trimEnd('/').substringAfterLast('/').ifEmpty { item.title }, wide, high, one.optLong("bytes"))
             }
-        }
-
-        /** What was sent with a message and can't be shown: its name. */
-        fun others(item: ChatItem): List<String> {
-            val all = item.json.optJSONArray("files") ?: return emptyList()
-            return (0 until all.length()).mapNotNull { all.optJSONObject(it) }.filter { !it.has("w") || !it.has("h") }
-                .map { it.optString("name") }.filter { it.isNotEmpty() }
         }
     }
 }
@@ -405,8 +400,8 @@ internal object Darkroom {
     /** As a tile has pixels on this screen. */
     suspend fun tile(file: File, picture: ChatPicture, density: Float): ImageBitmap? {
         if (picture.wide * picture.high > PIXELS) return null
-        val tile = ChatTiles.size(picture, folded = false)
-        val by = min(1f, max(tile.wide * density / picture.wide, tile.high * density / picture.high))
+        val (wide, high) = if (picture.shown) ShownPicture.size(picture.wide, picture.high) else ChatTiles.size(picture, folded = false).let { it.wide to it.high }
+        val by = min(1f, max(wide * density / picture.wide, high * density / picture.high))
         return read(file, max(1, (max(picture.wide, picture.high) * by).roundToInt()))
     }
 
@@ -490,7 +485,7 @@ private fun More(tiles: ChatTiles, folded: Boolean, open: () -> Unit) {
 private fun unscaled(size: Float) = (size / androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)).sp
 
 @Composable
-private fun PictureTile(room: ChatRoom, tile: ChatTiles.Tile) {
+internal fun PictureTile(room: ChatRoom, tile: ChatTiles.Tile, words: String = "") {
     val shelf = room.shelf
     val picture = tile.picture
     val seen = shelf.tiles[picture.id]
@@ -498,7 +493,7 @@ private fun PictureTile(room: ChatRoom, tile: ChatTiles.Tile) {
         shelf.want(picture)
         onDispose { shelf.leave(picture) }
     }
-    val label = t(R.string.chat_picture, said(picture.name))
+    val label = t(R.string.chat_picture, words.ifBlank { said(picture.name) })
     val loaded = t(R.string.chat_picture_loaded)
     val shape = RoundedCornerShape(8.dp)
     val file = shelf.files[picture.id]

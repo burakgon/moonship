@@ -261,7 +261,7 @@ internal val MdBlock.places: List<DrawnPlace>
         }
         is MdBlock.Folded -> title.places + blocks.flatMap { it.places }
         is MdBlock.Quote, is MdBlock.Callout, is MdBlock.Listing, is MdBlock.Notes -> inside.flatMap { (_, block) -> block.places }
-        MdBlock.Rule, is MdBlock.Page -> emptyList()
+        MdBlock.Rule, is MdBlock.Page, is MdBlock.Pictures -> emptyList()
     }
 
 private val List<MdSpan>.places get() = mapNotNull { span -> span.formula?.let { DrawnPlace(ChatDrawing.What.Line, it) } }

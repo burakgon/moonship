@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Files of the computer that a press in a chat brings to this phone. -->
+    <string name="fetched_large">This file is too large to open here.</string>
+    <string name="fetched_away">The computer is not connected.</string>
+    <string name="fetched_none">There is no file at this path.</string>
+    <string name="fetched_gone">This file is no longer there.</string>
+    <string name="fetched_no_app">No app here opens this file.</string>
+    <string name="fetched_of">%1$s of %2$s</string>
+</resources>

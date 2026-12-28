@@ -5,4 +5,5 @@
     <string name="held_path">Copy Path</string>
     <string name="held_link">Copy Link</string>
     <string name="held_share">Share…</string>
+    <string name="held_browser">Open in Browser</string>
 </resources>

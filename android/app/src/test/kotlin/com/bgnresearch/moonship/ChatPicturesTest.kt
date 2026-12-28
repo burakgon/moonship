@@ -50,7 +50,7 @@ class ChatPicturesTest {
         val said = item("""{"id":"u1","kind":"user","at":1,"text":"See","files":[
             {"name":"a/photo.jpg","type":"image/jpeg","bytes":9,"w":4032,"h":3024},{"name":"notes.pdf","type":"application/pdf","bytes":5}]}""")
         assertEquals(listOf(ChatPicture("u1", 0, "photo.jpg", 4032f, 3024f, 9)), ChatPicture.of(said))
-        assertEquals(listOf("notes.pdf"), ChatPicture.others(said))
+        assertEquals(listOf(SentFile("notes.pdf", 5, null)), SentFile.of(said))
         val step = item("""{"id":"s1","kind":"step","at":2,"title":"Read","what":"docs/shot.png",
             "pictures":[{"type":"image/png","bytes":7,"w":0,"h":4},{"type":"image/png","bytes":8,"w":40,"h":4}]}""")
         assertEquals(listOf(ChatPicture("s1", 1, "shot.png", 40f, 4f, 8)), ChatPicture.of(step))

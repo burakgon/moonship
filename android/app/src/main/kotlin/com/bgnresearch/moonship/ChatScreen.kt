@@ -28,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -372,6 +373,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         room.goTo = null
     }
     LaunchedEffect(room.sought, rows) { if (room.sought?.let { brings(it) } == true) room.sought = null }
+    FetchedShown(room)
     AloudFollows(room, list, marking, { stand.follows = false }) { brings(it) }
     val draws = remember(room, hold) { ChatDraws(ChatDrawings.shared, hold) { room.drawing = it } }
     val scope = rememberCoroutineScope()
@@ -386,7 +388,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                 // A file opens beside the chat, at its line, in the one of the project's repositories it is of.
                 val place = session.repositories.place(file.path, session.workspaceFolder, room.folder(session))
                 when {
-                    place == null -> host.notice = R.string.chat_file_elsewhere
+                    // What is no text, and what is elsewhere on its computer, another app shows.
+                    place == null || SentFile.noText(file.path) -> room.fetched.open(file.whole(room.folder(session))) { host.notice = it }
                     session.openFileTab(place.second, line = file.line, repository = place.first) -> Unit
                     else -> state.fleet.open(ReviewPage(session, focus = place.second, repository = place.first))
                 }
@@ -435,7 +438,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     if (last != null) item(NOW, NOW) { Box(Modifier.heldBy(hold), propagateMinConstraints = true) { LastLineRow(room, last) } }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
                         val sought = room.lights?.takeIf { it.row == row.key }?.words.orEmpty()
-                        CompositionLocalProvider(LocalDraws provides draws, LocalCodeFiles provides files, LocalPages provides pages, LocalSought provides sought) {
+                        CompositionLocalProvider(LocalDraws provides draws, LocalCodeFiles provides files, LocalPages provides pages, LocalSought provides sought, LocalPictures provides room, LocalChatLink provides link) {
                             // What opens or grows does so under its line; words, and what is drawn among them, hold themselves.
                             Box((if (row is ChatRow.Words) Modifier else Modifier.heldBy(hold)).then(if (bubble(row)) Modifier else Modifier.rings(room, row.key)), propagateMinConstraints = true) {
                                 ChatRowView(room, session, state, row, marks, link)
@@ -632,9 +635,9 @@ internal fun ChatRowView(
 private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, link: (String) -> Unit, repeat: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), horizontalAlignment = Alignment.End) {
         val pictures = remember(item) { ChatPicture.of(item) }
-        val others = remember(item) { ChatPicture.others(item) }
+        val others = remember(item) { SentFile.of(item) }
         if (pictures.isNotEmpty()) ChatStrip(room, pictures, Modifier.padding(bottom = 8.dp), share = .84f, atEnd = true)
-        for (name in others) ChatFileChip(name, Modifier.padding(bottom = 4.dp).widthIn(max = 300.dp))
+        for (file in others) SentFileCard(room, file, Modifier.padding(bottom = 6.dp))
         var menu by remember(item.id) { mutableStateOf(false) }
         if (item.text.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             val sending = item.state == "sending"
@@ -654,9 +657,13 @@ private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, link: (String)
                 }
                 Box {
                     // A press offers Copy and Edit from Here (0.29); a long press marks words, as in all that was said.
-                    Text(if (whole || first == null) called else called.subSequence(0, first.length), Modifier.widthIn(max = most).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { menu = true }.background(Plane.field)
+                    // What was typed as code, a list or a table looks so.
+                    val looks = ChatTyped.looks(words).let { if (it.isEmpty() || whole || first == null) it else ChatTyped.looks(first).ifEmpty { listOf(MdBlock.Paragraph(listOf(MdSpan(first)))) } }
+                    val bubble = Modifier.widthIn(max = most).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { menu = true }.background(Plane.field)
                         .rings(room, "u" + item.id, 20.dp)
-                        .semantics { contentDescription = spoken }.padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}").markable(spot, lines),
+                        .semantics { contentDescription = spoken }.padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}")
+                    if (looks.isNotEmpty()) Box(bubble.alpha(if (sending) .6f else 1f)) { ChatMarkdownView(looks, link, spot = spot) }
+                    else Text(if (whole || first == null) called else called.subSequence(0, first.length), bubble.markable(spot, lines),
                         color = ink.text.copy(alpha = if (sending) .6f else 1f), style = SAID, onTextLayout = lines, overflow = TextOverflow.Ellipsis,
                         maxLines = if (whole || first == null) Int.MAX_VALUE else FOLDED)
                     Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu, { menu = false }, repeat) }
@@ -721,7 +728,7 @@ private fun Sent(room: ChatRoom, item: ChatItem, words: String, tint: Color, why
 private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, spot: ChatSpot?, link: (String) -> Unit) {
     val item = room.live(row.item)
     val named = room.linked.of(item.id, LocalCodeFiles.current)
-    val blocks = remember(item.text, item.open, named) { LinkedFile.linking(item.answerBlocks, named) }
+    val blocks = remember(item.text, item.open, named, item.json.optJSONArray("pictures")?.length()) { LinkedFile.linking(ShownPicture.placed(item.answerBlocks, item), named) }
     // What is still written grows at its end.
     val hold = LocalDraws.current?.hold?.takeIf { item.open }
     // Where work between two texts is out of sight the second stands further down than a paragraph does.
@@ -729,6 +736,8 @@ private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, spot: ChatSp
         val whole = Modifier.fillMaxWidth().heldBy(hold, grows = true).testTag("words-${item.id}")
         if (item.json.opt("plan") == true) PlanWords(room, fleet, item, whole, link, spot)
         else CompositionLocalProvider(LocalPageAnswer provides PageAnswer(item.id, item.open)) { ChatMarkdownView(blocks, link, whole, spot = spot) }
+        // Those that it names in other words stand under it, small.
+        remember(item, blocks) { ShownPicture.others(item, blocks) }.let { if (it.isNotEmpty()) ChatStrip(room, it, Modifier.padding(top = 8.dp)) }
         if (item.json.opt("cut") == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 4.dp), color = ink.muted, style = Type.second)
     }
 }

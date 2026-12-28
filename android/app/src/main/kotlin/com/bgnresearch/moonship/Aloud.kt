@@ -119,7 +119,7 @@ internal class AloudSpeech private constructor(
                 is MdBlock.Quote, is MdBlock.Callout, is MdBlock.Notes -> prose(block.inside.map { it.second }, out)
                 is MdBlock.Folded -> { prose(block.title); prose(block.blocks, out) }
                 is MdBlock.Listing -> block.items.forEach { prose(it.blocks, out) }
-                is MdBlock.Code, is MdBlock.Formula, MdBlock.Rule, is MdBlock.Page -> Unit
+                is MdBlock.Code, is MdBlock.Formula, MdBlock.Rule, is MdBlock.Page, is MdBlock.Pictures -> Unit
             }
         }
     }
@@ -150,7 +150,7 @@ internal class AloudSpeech private constructor(
                 is MdBlock.Table -> (listOf(block.head) + block.rows).forEachIndexed { number, cells -> row(cells.take(block.head.size), here + number) }
                 is MdBlock.Code -> code(block, here)
                 is MdBlock.Formula -> tell(ArrayList<Letter>().also { formula(block.text, here, 0, block.written.length, it) }, listOf(here))
-                MdBlock.Rule, is MdBlock.Page -> Unit
+                MdBlock.Rule, is MdBlock.Page, is MdBlock.Pictures -> Unit
             }
         }
 

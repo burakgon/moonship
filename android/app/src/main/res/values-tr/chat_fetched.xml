@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Files of the computer that a press in a chat brings to this phone. -->
+    <string name="fetched_large">Bu dosya burada açılamayacak kadar büyük.</string>
+    <string name="fetched_away">Bilgisayar bağlı değil.</string>
+    <string name="fetched_none">Bu yolda bir dosya yok.</string>
+    <string name="fetched_gone">Bu dosya artık yok.</string>
+    <string name="fetched_no_app">Burada bu dosyayı açan bir uygulama yok.</string>
+    <string name="fetched_of">%1$s / %2$s</string>
+</resources>

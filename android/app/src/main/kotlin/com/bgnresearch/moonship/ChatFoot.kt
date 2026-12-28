@@ -261,6 +261,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
             }
         }
         if (finding == null && !room.kept.shows) {
+            FetchedLine(room, line)
             WaitsLines(room, line)
             CarryLine(room, line)
             HelpersLine(room, line, shown = card is FootCard.Helps) { focuses.clearFocus() }

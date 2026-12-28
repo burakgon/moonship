@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Pictures in an answer where they are written. -->
+    <string name="shown_gone">Bu yolda bir resim yok.</string>
+    <string name="shown_kind">Bu resim burada gösterilemiyor.</string>
+    <string name="shown_large">Bu resim gösterilemeyecek kadar büyük.</string>
+    <string name="shown_late">Bu resim zamanında okunamadı.</string>
+    <string name="shown_not_loaded">Bu resim yüklenmedi.</string>
+    <string name="shown_show">Resmi Göster</string>
+</resources>

@@ -46,6 +46,7 @@ class ChatMarkdownTest {
             is MdBlock.Notes -> JSONObject().put("kind", "notes").put("notes", JSONArray().apply { b.notes.forEach { put(JSONObject().put("name", it.name).put("blocks", json(it.blocks, drawn))) } })
             MdBlock.Rule -> JSONObject().put("kind", "rule")
             is MdBlock.Page -> JSONObject().put("kind", "page").put("file", b.page.file)
+            is MdBlock.Pictures -> JSONObject().put("kind", "pictures")
             is MdBlock.Table -> JSONObject().put("kind", "table").put("align", JSONArray(b.align))
                 .put("head", JSONArray().apply { b.head.forEach { put(spans(it)) } })
                 .put("rows", JSONArray().apply { b.rows.forEach { row -> put(JSONArray().apply { row.forEach { put(spans(it)) } }) } })

@@ -507,7 +507,7 @@ internal class ShotsTest : ProjectClient() {
         fun press(start: String) = ui.onNodeWithText(answer)
             .performFirstLinkClick { (it.item as? LinkAnnotation.Clickable)?.tag?.startsWith(start) == true }
         press("/private")
-        waitFor("not in the project") { host.notice == R.string.chat_file_elsewhere }
+        waitFor("no file there") { host.notice == R.string.fetched_none }
         Thread.sleep(500)
         capture("links-elsewhere-$theme")
         press(path)
