@@ -120,6 +120,9 @@ impl Talk {
             self.stays(why);
         }
         self.follow &= follow;
+        if !follow {
+            self.place.rising.stays_down();
+        }
         self.composer.keep();
         true
     }

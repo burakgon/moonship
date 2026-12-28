@@ -134,7 +134,7 @@ impl Talk {
 
     /// Whether it goes on by itself: another frame is due.
     pub fn moves_on(&self) -> bool {
-        self.moving.is_some()
+        self.moving.is_some() || self.place.rising.on_its_way()
     }
 
     /// Moves it by as much as is due now. A key that was let go of while
@@ -263,10 +263,11 @@ mod tests {
                 ("a question put away", tells("i1", &question(1), "open"), |talk| talk.skip_question(), false),
                 ("stopped", vec![], |talk| talk.dock_press(Press::Stop), false),
             ];
-            for stays in [false, true] {
+            for after in crate::settings::AfterSending::ALL {
+                let stays = after == crate::settings::AfterSending::Stay;
                 for (what, comes, does, sends) in &ways {
                     let mut talk = chat(&told(100, 4));
-                    talk.sending_stays = stays;
+                    talk.after_sending = after;
                     hears(&mut talk, comes);
                     if comes.is_empty() {
                         talk.insert("Go on with it");
@@ -280,15 +281,15 @@ mod tests {
                     assert!(!talk.follow, "{what}");
                     does(&mut talk);
                     draw(&mut talk);
-                    assert_eq!(talk.follow, *sends && !stays, "{what}, {stays}");
-                    assert!(talk.follow || talk.top == stood, "{what}, {stays}: {} {stood}", talk.top);
+                    assert_eq!(talk.follow, *sends && !stays, "{what}, {after:?}");
+                    assert!(talk.follow || talk.top == stood, "{what}, {after:?}: {} {stood}", talk.top);
                     // Who reads the end goes on with it, whatever is set.
                     talk.follow_end();
                     draw(&mut talk);
                     talk.insert("And one more");
                     talk.dock_press(Press::Send);
                     draw(&mut talk);
-                    assert!(talk.follow, "{what}, {stays}");
+                    assert!(talk.follow, "{what}, {after:?}");
                 }
             }
         }

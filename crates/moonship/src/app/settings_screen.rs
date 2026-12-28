@@ -34,7 +34,7 @@ use super::{
 use crate::agents;
 use crate::letters::folded;
 use crate::network::joining::Access;
-use crate::settings::{self, Problem, SendWith, Settings};
+use crate::settings::{self, AfterSending, Problem, SendWith, Settings};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, OptionKey, Pointer, View, modifiers};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -763,7 +763,7 @@ impl Row {
             Row::Steps => "chat steps tools tool calls work hide show messages only collapse",
             Row::SendWith => "send key return enter command control cmd ctrl newline new line",
             Row::Return => "return enter send queue wait turn steer while working busy",
-            Row::AfterSending => "scroll to latest when sending follow end bottom stay keep place position",
+            Row::AfterSending => "scroll to latest when sending follow end bottom stay keep place position message on top beginning of the answer",
             Row::GoOn => "continue reset plan limit quota go on resume stopped",
             Row::Unchecked => "claude code delete rm remove dangerous refuse ask permission full access auto unattended",
             Row::WindowPicture => "window picture screenshot snapshot screen capture hotkey global keys any app safari figma add to chat screen recording permission",
@@ -846,7 +846,7 @@ impl Row {
             Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
             Row::SendWith => send_with_line(settings.send_with).into(),
             Row::Return => return_line(settings.return_waits, settings.send_with == SendWith::Held),
-            Row::AfterSending => after_sending_line(settings.sending_stays).into(),
+            Row::AfterSending => after_sending_line(settings.after_sending).into(),
             Row::GoOn => "A chat its plan stopped sends “continue” once the plan starts anew, unless you write first.".into(),
             Row::Unchecked => unchecked_line(settings.refuses_unchecked).into(),
             Row::WindowPicture => window_line(&shortcuts::now()),
@@ -1288,7 +1288,7 @@ pub fn choice_line(part: Part, value: &str) -> Option<String> {
         Part::Steps => settings::Steps::ALL.into_iter().find(|steps| steps.word() == value)?.about().into(),
         Part::SendWith => send_with_line(SendWith::named(value)?).into(),
         Part::Return => return_line(value == "waits", talk::send_held()),
-        Part::AfterSending => after_sending_line(value == "stay").into(),
+        Part::AfterSending => after_sending_line(AfterSending::named(value)?).into(),
         Part::Unchecked => unchecked_line(value == "refuse").into(),
         Part::PullTell => pull_tell_covers(value).into(),
         Part::After => after_line(if value == "off" { None } else { Some(value.parse().ok()?) }),
@@ -1468,12 +1468,20 @@ fn return_line(waits: bool, held: bool) -> String {
 
 /// Where a chat stands after one sends from further up in it, as the menu says
 /// it; and in a sentence.
-fn after_sending_label(stays: bool) -> &'static str {
-    if stays { "Stays where you read" } else { "Goes to the end" }
+fn after_sending_label(after: AfterSending) -> &'static str {
+    match after {
+        AfterSending::End => "Goes to the end",
+        AfterSending::Stay => "Stays where you read",
+        AfterSending::Top => "Has your message on top",
+    }
 }
 
-fn after_sending_line(stays: bool) -> &'static str {
-    if stays { "A chat read further up stays there as you send. At its end you still see the answer come." } else { "A chat read further up goes to its end as you send, to show the answer as it comes." }
+fn after_sending_line(after: AfterSending) -> &'static str {
+    match after {
+        AfterSending::End => "A chat read further up goes to its end as you send, to show the answer as it comes.",
+        AfterSending::Stay => "A chat read further up stays there as you send. At its end you still see the answer come.",
+        AfterSending::Top => "What you send goes to the top, and its answer is written under it: you read it from its beginning.",
+    }
 }
 
 fn unchecked_label(refuses: bool) -> &'static str {
@@ -2066,10 +2074,7 @@ impl SettingsScreen {
                 .into_iter()
                 .map(|(waits, value)| (return_label(waits).to_owned(), waits == settings.return_waits, "return-while-working", value.to_owned()))
                 .collect(),
-            Part::AfterSending => [(false, "end"), (true, "stay")]
-                .into_iter()
-                .map(|(stays, value)| (after_sending_label(stays).to_owned(), stays == settings.sending_stays, "after-sending", value.to_owned()))
-                .collect(),
+            Part::AfterSending => AfterSending::ALL.into_iter().map(|after| (after_sending_label(after).to_owned(), after == settings.after_sending, "after-sending", after.word().to_owned())).collect(),
             Part::Unchecked => [(false, "ask"), (true, "refuse")]
                 .into_iter()
                 .map(|(refuses, value)| (unchecked_label(refuses).to_owned(), refuses == settings.refuses_unchecked, "unchecked-deletions", value.to_owned()))
@@ -2197,7 +2202,7 @@ impl SettingsScreen {
             Part::Section(section) => section.title().into(),
             Part::SendWith => send_with_label(settings.send_with).into(),
             Part::Return => return_label(settings.return_waits).into(),
-            Part::AfterSending => after_sending_label(settings.sending_stays).into(),
+            Part::AfterSending => after_sending_label(settings.after_sending).into(),
             Part::Unchecked => unchecked_label(settings.refuses_unchecked).into(),
             Part::Shortcuts => "Show".into(),
             Part::Browser => "Show".into(),

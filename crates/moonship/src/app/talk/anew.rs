@@ -60,11 +60,13 @@ pub(super) fn line(item: &Item) -> (Kind, Body) {
 impl Built {
     /// Gives the conversation under the last line the whole of a feed `room`
     /// high, with what waits, `waits` high: the line is at its top as long as
-    /// what follows does not fill it.
-    pub(super) fn stand_alone(&mut self, room: f64, waits: f64) {
+    /// what follows does not fill it. So has the message `sent` last, by the
+    /// row of its bubble, where that goes to the top.
+    pub(super) fn stand_alone(&mut self, room: f64, waits: f64, sent: Option<usize>) {
         let high = self.height - self.foot;
         let line = self.begun.as_deref().and_then(|id| self.rows.iter().rev().take_while(|row| row.y > high - room).find(|row| row.id == id));
-        self.foot = line.map_or(0., |line| (line.y + room - waits - high).max(0.));
+        let tops = line.map(|line| line.y).into_iter().chain(sent.map(|k| self.risen(k, room)));
+        self.foot = tops.map(|top| top + room - waits - high).fold(0., f64::max);
         self.height = high + self.foot;
     }
 }

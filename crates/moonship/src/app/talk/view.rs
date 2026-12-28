@@ -10,6 +10,7 @@ use super::pictures::Source;
 use super::printed;
 use super::rich::{self, Copied};
 use super::text::{self, Ink};
+use crate::settings::AfterSending;
 use crate::app::{
     card::{Paint, tint},
     connection::Connection,
@@ -334,8 +335,8 @@ pub struct Talk {
     pub(super) kept: usize,
     /// What moves the view by itself.
     pub(super) moving: Option<super::moving::Moving>,
-    /// Who sends from further up goes on reading there.
-    pub(super) sending_stays: bool,
+    /// Where the view stands once something was sent.
+    pub(super) after_sending: AfterSending,
     pub(super) paths: super::paths::Paths,
     pub(super) numbers: super::pulls::numbers::Numbers,
     pub(super) pages: super::visual::Pages,
@@ -755,7 +756,7 @@ impl Talk {
             place: Default::default(),
             kept: 0,
             moving: None,
-            sending_stays: false,
+            after_sending: Default::default(),
             told: 0.,
             paths: Default::default(),
             numbers: Default::default(),
@@ -1315,15 +1316,19 @@ impl Talk {
         // What waits stands after the last row, in the feed's room.
         let waits = self.slot_height(width);
         self.rows(width);
+        let sent = self.risen_row(width);
         if let Some((_, built)) = &mut self.built {
-            built.stand_apart(room, waits);
-            built.stand_alone(room, waits);
+            built.stand_apart(room, waits, sent.is_some());
+            built.stand_alone(room, waits, sent);
         }
         let height = self.rows(width).height + waits;
         let start = -self.room_over(frame);
         let end = (height - room).max(start);
         if self.shows_earlier() {
             (self.top, self.follow, self.moving) = (start, false, None);
+            self.place.rising.lets_go();
+        } else if let Some((top, there)) = sent.and_then(|k| self.risen_top(k, room, start)) {
+            (self.top, self.follow) = (top, end - there <= 1.);
         } else if self.follow {
             self.top = end;
         } else if self.place.goes_to_top() {
@@ -1404,14 +1409,26 @@ impl Talk {
 
     pub fn follow_end(&mut self) {
         (self.follow, self.moving) = (true, None);
+        self.place.rising.lets_go();
         self.read.moves();
         self.reading.at_end(&self.conv);
     }
 
-    /// The person sent something, or answered: they see what comes of it,
-    /// unless they are to stay where they read. One at the end stays there.
+    /// The person sent something: they see what comes of it, at the end or
+    /// under their message at the top, unless they are to stay where they
+    /// read. One at the end stays there.
     pub(super) fn has_sent(&mut self) {
-        if !self.sending_stays {
+        match self.after_sending {
+            AfterSending::End => self.follow_end(),
+            AfterSending::Stay => {}
+            AfterSending::Top => self.sends_to_the_top(),
+        }
+    }
+
+    /// They gave the agent the answer it waits for, which is no message: it
+    /// goes on with what it does, under the one that stands at the top.
+    pub(super) fn has_answered(&mut self) {
+        if self.after_sending != AfterSending::Stay && !self.stands_risen() {
             self.follow_end();
         }
     }
@@ -1481,6 +1498,7 @@ impl Talk {
         self.open_to(width, id);
         let Some(y) = self.row_for(width, id).map(|(_, y)| y) else { return };
         self.follow = false;
+        self.place.rising.lets_go();
         self.read.moves();
         self.top = y - self.brought(frame);
     }

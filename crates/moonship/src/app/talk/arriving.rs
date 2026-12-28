@@ -268,11 +268,12 @@ pub(super) fn say(conv: &Conversation, built: &mut Built, width: f64) {
 impl Built {
     /// Keeps what is said of how the folder came to be at the top of a feed
     /// `room` high, while the conversation, which stands at its foot with
-    /// what waits, `waits` high, does not fill it.
-    pub(super) fn stand_apart(&mut self, room: f64, waits: f64) {
+    /// what waits, `waits` high, does not fill it. Not where a message that
+    /// was `sent` has the top.
+    pub(super) fn stand_apart(&mut self, room: f64, waits: f64, sent: bool) {
         let first = self.rows.iter().take_while(|row| matches!(&row.body, Body::Told(told) if told.first)).count();
         // One that began under another has the feed to itself (`anew`).
-        let gap = if first == 0 || self.begun.is_some() { 0. } else { (room - waits - (self.height - self.gap)).max(0.) };
+        let gap = if first == 0 || self.begun.is_some() || sent { 0. } else { (room - waits - (self.height - self.gap)).max(0.) };
         let more = gap - self.gap;
         if more != 0. {
             self.rows[first..].iter_mut().for_each(|row| row.y += more);

@@ -86,6 +86,7 @@ pub mod pulls;
 mod question;
 mod ran;
 mod return_key;
+mod rising;
 mod reading;
 mod secret;
 mod rich;
@@ -244,9 +245,8 @@ pub(crate) struct Talks {
     /// Return makes a message wait its turn while the agent works, as the
     /// settings say.
     pub return_waits: bool,
-    /// Who sends from further up in a chat goes on reading there, as the
-    /// settings say.
-    pub sending_stays: bool,
+    /// Where a chat stands once something was sent, as the settings say.
+    pub after_sending: crate::settings::AfterSending,
     /// The window is the one in front: what its chats show is seen.
     pub in_front: bool,
     /// And what is written in them may come word by word: the system asks for
@@ -620,7 +620,7 @@ impl Talks {
                 }
             }
             talk.composer.return_waits = self.return_waits;
-            talk.sending_stays = self.sending_stays;
+            talk.after_sending = self.after_sending;
             if talk.route.same(route) {
                 talk.beside = bar.stands_beside(talk.terminal, talk.folder()).map(|at| at.folder).collect();
                 let project = project_of(route, bar, talk.terminal, talk.composer.project.clone());

@@ -424,7 +424,7 @@ impl Talk {
         let request = J::obj().with("do", "answer").with("ask", a.ask.as_str()).with("form", form);
         self.answer_sent = Some(Instant::now());
         self.ask(request);
-        self.has_sent();
+        self.has_answered();
     }
 
     /// Declines the form: over what was filled in only with a second press,

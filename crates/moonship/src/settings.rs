@@ -127,6 +127,35 @@ impl SendWith {
     }
 }
 
+/// Where a chat stands once its person sent something.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AfterSending {
+    /// At its end, which is followed.
+    #[default]
+    End,
+    /// Where they read, also further up.
+    Stay,
+    /// With their message at the top, and its answer under it (0.52).
+    Top,
+}
+
+impl AfterSending {
+    pub const ALL: [AfterSending; 3] = [AfterSending::End, AfterSending::Stay, AfterSending::Top];
+
+    /// Its name in the settings.
+    pub fn word(self) -> &'static str {
+        match self {
+            AfterSending::End => "end",
+            AfterSending::Stay => "stay",
+            AfterSending::Top => "top",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<AfterSending> {
+        AfterSending::ALL.into_iter().find(|after| after.word() == word)
+    }
+}
+
 /// The words of the named rows under the list, in their order, as the
 /// settings file says them (0.30).
 pub const SIDEBAR_ROWS: [&str; 2] = ["pull-requests", "tasks"];
@@ -256,9 +285,8 @@ pub struct Settings {
     /// Whether Return in a chat whose agent works makes the message wait
     /// its turn, rather than adding it to the turn (0.29).
     pub return_waits: bool,
-    /// Whether somebody who reads further up in a chat stays there as they
-    /// send, rather than going to its end (0.51).
-    pub sending_stays: bool,
+    /// Where a chat stands once something was sent there (0.51).
+    pub after_sending: AfterSending,
     /// The keys a person gave commands, a line each, in the order of the
     /// file, each one understood: `super+shift+k=new_tab`, as Ghostty's.
     pub keybinds: Vec<String>,
@@ -327,7 +355,7 @@ impl Default for Settings {
             looks: Default::default(),
             send_with: SendWith::Return,
             return_waits: false,
-            sending_stays: false,
+            after_sending: AfterSending::End,
             keybinds: Vec::new(),
             ghostty_keys: false,
             go_on: false,
@@ -553,11 +581,7 @@ impl Settings {
                 };
             }
             "after-sending" => {
-                self.sending_stays = match value {
-                    "end" => false,
-                    "stay" => true,
-                    _ => return Err(format!("after-sending is end or stay, not {value:?}")),
-                };
+                self.after_sending = AfterSending::named(value).ok_or_else(|| format!("after-sending is end, stay or top, not {value:?}"))?;
             }
             "sidebar-rows" => self.sidebar_rows = sidebar_rows(value)?,
             "next-after-done" => {
@@ -630,7 +654,7 @@ impl Settings {
             _ if crate::app::LOOKS.contains(&name) => self.looks.keep(name, &now.looks),
             "send-with" => self.send_with = now.send_with,
             "return-while-working" => self.return_waits = now.return_waits,
-            "after-sending" => self.sending_stays = now.sending_stays,
+            "after-sending" => self.after_sending = now.after_sending,
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
             "unchecked-deletions" => self.refuses_unchecked = now.refuses_unchecked,
@@ -699,8 +723,8 @@ impl fmt::Display for Settings {
         if !self.chat_pages {
             writeln!(f, "chat-pages = off")?;
         }
-        if self.sending_stays {
-            writeln!(f, "after-sending = stay")?;
+        if self.after_sending != AfterSending::End {
+            writeln!(f, "after-sending = {}", self.after_sending.word())?;
         }
         // Off until somebody turns them on: likewise.
         for (name, on) in [("window-picture", self.window_picture), ("window-picture-words", self.window_words)] {
@@ -1362,13 +1386,16 @@ mod tests {
     }
 
     #[test]
-    fn who_sends_goes_to_the_end_until_it_is_set_to_stay_where_they_read() {
-        assert!(!Settings::default().sending_stays && !Settings::default().to_string().contains("after-sending"));
-        let (settings, problems) = Settings::parse("after-sending = stay\n", &Settings::default());
-        assert!(problems.is_empty() && settings.sending_stays && settings.to_string().contains("\nafter-sending = stay\n"), "{problems:?}");
-        let (settings, problems) = Settings::parse("after-sending = top\n", &settings);
-        assert!(problems.len() == 1 && problems[0].1 == "after-sending is end or stay, not \"top\"" && settings.sending_stays, "{problems:?}");
-        assert!(!Settings::parse("after-sending = end\n", &settings).0.sending_stays);
+    fn who_sends_goes_to_the_end_until_it_is_set_to_something_else() {
+        assert!(Settings::default().after_sending == AfterSending::End && !Settings::default().to_string().contains("after-sending"));
+        for after in [AfterSending::Stay, AfterSending::Top] {
+            let line = format!("after-sending = {}\n", after.word());
+            let (settings, problems) = Settings::parse(&line, &Settings::default());
+            assert!(problems.is_empty() && settings.after_sending == after && settings.to_string().contains(&format!("\n{line}")), "{problems:?}");
+            let (settings, problems) = Settings::parse("after-sending = middle\n", &settings);
+            assert!(problems.len() == 1 && problems[0].1 == "after-sending is end, stay or top, not \"middle\"" && settings.after_sending == after, "{problems:?}");
+            assert_eq!(Settings::parse("after-sending = end\n", &settings).0.after_sending, AfterSending::End);
+        }
     }
 
     #[test]

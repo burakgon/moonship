@@ -848,7 +848,7 @@ impl Talk {
         self.ask(request);
         // Whom none of it was for only put the card away.
         if !none {
-            self.has_sent();
+            self.has_answered();
         }
     }
 

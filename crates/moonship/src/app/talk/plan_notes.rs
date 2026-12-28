@@ -354,6 +354,9 @@ impl Talk {
         let was = self.top;
         self.top = self.top.max((top + height + CLEAR.0 - room).min(end)).min(top - CLEAR.1);
         self.follow &= self.top == was;
+        if self.top != was {
+            self.place.rising.lets_go();
+        }
     }
 
     /// Opens the card of `note`, `kept` or new, with the words `body`.

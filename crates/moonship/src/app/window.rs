@@ -1734,7 +1734,7 @@ impl Handler for Viewer {
             view.request_frame();
         }
         self.talks.return_waits = self.settings.return_waits;
-        self.talks.sending_stays = self.settings.sending_stays;
+        self.talks.after_sending = self.settings.after_sending;
         self.talks.in_front = self.in_front(view);
         self.talks.even = self.talks.in_front && self.turning && !native::less_motion();
         if super::talk::set_contrast(self.settings.looks.contrast, native::more_contrast()) {

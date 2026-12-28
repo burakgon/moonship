@@ -494,6 +494,7 @@ impl Talk {
         let (followed, moves) = (std::mem::replace(&mut self.follow, false), self.place.moves());
         self.moving = None;
         if !seen {
+            self.place.rising.lets_go();
             self.read.moves();
             self.top = at - self.brought(frame);
         }

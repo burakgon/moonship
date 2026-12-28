@@ -5,6 +5,7 @@
 
 use super::code;
 use super::feed::{self, Act, Body, Built, Row};
+use super::rising::Rising;
 use super::text::Laid;
 use super::view::{Talk, chars_before, far, laid_of, place_after, text_top};
 use std::ops::Range;
@@ -45,6 +46,8 @@ pub(super) struct Place {
     to_top: bool,
     /// How often the person moved the view.
     moves: u64,
+    /// The message they sent, which goes to the top of the view.
+    pub(super) rising: Rising,
 }
 
 /// A row that stays where it is as the rows are laid out next.
@@ -74,6 +77,7 @@ impl Place {
     pub fn moved(&mut self) {
         (self.pages, self.back, self.to_top) = (0, None, false);
         self.moves += 1;
+        self.rising.lets_go();
     }
 
     /// How often they did: they are where they were while it stays the same.
@@ -157,12 +161,13 @@ impl Talk {
     /// same conversation again what was opened stays so, and somebody who
     /// reads further up stays there: an id is never another item's.
     pub(super) fn stay(&mut self, other: bool) {
-        self.place = Place::default();
+        let rising = std::mem::take(&mut self.place).rising;
         if other {
             self.opened = feed::Opened { shows: self.opened.shows, ..Default::default() };
             self.follow = true;
             return;
         }
+        self.place.rising = rising;
         self.opened.coming = None;
         self.opened.unloaded.clear();
         self.opened.rev += 1;
@@ -273,7 +278,11 @@ impl Talk {
             (self.top, self.follow, self.place.opened) = (line.unwrap_or(row.y - held.y), false, true);
             if let Some(opens) = held.opens {
                 let more = (built.height - built.foot) - (before.height - before.foot);
-                self.top += into_sight(opens, more, self.place.room);
+                let by = into_sight(opens, more, self.place.room);
+                self.top += by;
+                if by != 0. {
+                    self.place.rising.lets_go();
+                }
             }
             return;
         }
