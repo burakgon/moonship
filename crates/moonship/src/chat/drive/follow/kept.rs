@@ -14,6 +14,8 @@ pub(super) struct Kept {
     /// is, and what to say next.
     can: Vec<u8>,
     mode: Vec<u8>,
+    /// How its MCP servers stand since.
+    servers: Vec<u8>,
     context: Vec<u8>,
     proposes: Vec<u8>,
     /// The message typed last, until the model is asked: the transcript has
@@ -37,9 +39,11 @@ impl Kept {
         let said = std::str::from_utf8(line).ok().and_then(J::parse_agent).unwrap_or_default();
         let is = |words: &[&str]| words.iter().any(|word| said.get(word).is_some());
         if is(&["can"]) {
-            (self.can, self.mode) = (line.to_vec(), Vec::new());
+            (self.can, self.mode, self.servers) = (line.to_vec(), Vec::new(), Vec::new());
         } else if is(&["mode"]) {
             self.mode = line.to_vec();
+        } else if is(&["servers"]) {
+            self.servers = line.to_vec();
         } else if is(&["context"]) {
             self.context = line.to_vec();
         } else if is(&["proposes"]) {
@@ -76,7 +80,7 @@ impl Kept {
     /// All of it, in the order it is to be heard in.
     pub(super) fn all(&self) -> Vec<u8> {
         let asked = self.asked.iter().map(|(_, line)| &line[..]);
-        [&self.can[..], &self.mode[..], &self.context[..], &self.proposes[..], &self.typed[..], &self.flow[..], &self.asks[..]].into_iter().chain(asked).collect::<Vec<_>>().concat()
+        [&self.can[..], &self.mode[..], &self.servers[..], &self.context[..], &self.proposes[..], &self.typed[..], &self.flow[..], &self.asks[..]].into_iter().chain(asked).collect::<Vec<_>>().concat()
     }
 }
 
@@ -122,6 +126,9 @@ mod tests {
         assert_eq!(says(&LEAVE), with(&[TYPED, LEAVE[1]]));
         // And of the modes.
         assert_eq!(says(&[r#"{"mode":"plan"}"#, r#"{"mode":"auto"}"#])[..2], [HERE[0], r#"{"mode":"auto"}"#]);
+        assert_eq!(says(&[HERE[0]])[..2], HERE);
+        // And how the servers stand now.
+        assert_eq!(says(&[r#"{"servers":[]}"#, r#"{"servers":[{"name":"docs","state":"failed"}]}"#])[1], r#"{"servers":[{"name":"docs","state":"failed"}]}"#);
         assert_eq!(says(&[HERE[0]])[..2], HERE);
     }
 }

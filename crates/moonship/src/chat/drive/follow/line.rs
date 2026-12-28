@@ -9,6 +9,7 @@
 //! ([`Line`]) while somebody has the chat open; without one Claude Code is
 //! asked with its keys.
 use super::kept::Kept;
+use super::served;
 use super::*;
 use crate::chat::host;
 use crate::chat::js::now_ms;
@@ -30,23 +31,23 @@ const BEGINS: Duration = Duration::from_secs(10);
 const TAKES: Duration = Duration::from_secs(1);
 
 /// Where the programs of the mods listen, each by the number of its process.
-fn folder() -> PathBuf {
+pub(super) fn folder() -> PathBuf {
     crate::runtime::Runtime::locate().dir.join("claude")
 }
 
-fn sockets(folder: &Path) -> impl Iterator<Item = (sys::Pid, PathBuf)> {
+pub(super) fn sockets(folder: &Path) -> impl Iterator<Item = (sys::Pid, PathBuf)> {
     let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|file| file.path());
     files.filter_map(|path| Some((path.file_stem()?.to_str()?.parse().ok()?, path)))
 }
 
 /// What came of whole lines, and the beginning of the next.
 #[derive(Debug, Default)]
-struct Lines(Vec<u8>);
+pub(super) struct Lines(Vec<u8>);
 
 impl Lines {
     /// What `from` has now, as the lines that are whole, each with its end;
     /// none once nothing more comes.
-    fn read(&mut self, from: &mut impl Read) -> Option<Vec<Vec<u8>>> {
+    pub(super) fn read(&mut self, from: &mut impl Read) -> Option<Vec<Vec<u8>>> {
         let mut piece = [0u8; 64 << 10];
         match from.read(&mut piece) {
             Ok(0) => return None,
@@ -153,6 +154,13 @@ pub(super) enum Said {
     /// A dialog that asks the person for leave comes to stand there, and what
     /// for.
     Asks(J),
+    /// How its MCP servers stand, each with its name and state.
+    Servers(J),
+    /// The compaction it was asked for came to nothing, and why.
+    Uncompacted(String),
+    /// A server asks the person something ([`super::served`]); or nobody waits
+    /// for the answer any more.
+    Form(String, Option<J>),
     /// What was asked with this number is done, or why not.
     Answer(u64, Result<J, String>),
     /// The line is gone, and what was asked over it is not answered.
@@ -313,7 +321,7 @@ impl Line {
 /// Whether process `pid` was begun by the Claude Code of process `top`, or by
 /// one it began: but not by another Claude Code below it, as an agent starts
 /// one, whose mod is that one's own.
-fn below(pid: sys::Pid, top: sys::Pid) -> bool {
+pub(super) fn below(pid: sys::Pid, top: sys::Pid) -> bool {
     let up = std::iter::successors(sys::parent(pid), |pid| sys::parent(*pid).filter(|up| *up > 1)).take(8);
     up.take_while(|up| *up == top || crate::claude::session(*up).is_none()).any(|up| up == top)
 }

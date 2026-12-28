@@ -23,7 +23,7 @@ pub mod switches;
 pub(in crate::chat) mod tools;
 pub(in crate::chat) mod unchecked;
 
-pub(super) use parity::context;
+pub(super) use parity::{context, mcp_servers};
 pub(super) use questions::{answered_card, choice_id};
 
 use super::process::Process;
@@ -431,7 +431,7 @@ impl Claude {
     /// What every chat with Claude can do.
     pub fn can() -> J {
         // From 0.29 also: begin anew, and what its panels ask (`asked`).
-        J::Arr(["images", "steer", "queue", "compact", "stop", "rewind", "fork", "side", "clear", "mcp", "context", "shell", "background", "thinking"].map(J::from).to_vec())
+        J::Arr(["images", "steer", "queue", "compact", "stop", "rewind", "fork", "side", "clear", "goal", "mcp", "context", "shell", "background", "thinking"].map(J::from).to_vec())
     }
 
     /// Whether it runs or may start, for what is asked of it beside a message.

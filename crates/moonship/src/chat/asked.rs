@@ -276,7 +276,7 @@ pub fn ask(later: &mut Later, head: &J, follows: bool, key: &str, request: &J, d
                 Ok(status)
             });
         }
-        ("look", "mcp") if servers::untold(&agent, follows) => {
+        ("look", "mcp") if servers::untold(&agent, follows) && !driver.tells_servers() => {
             let given = driver.given();
             if !given.waits.is_empty() {
                 return Some(Err(given.waits.into()));

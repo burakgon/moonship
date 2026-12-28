@@ -465,7 +465,7 @@ impl Claude {
 
 /// Claude Code's servers as the panel shows them: each with its state,
 /// where it is set up, why it failed, and its tools.
-fn mcp_servers(answer: &J) -> J {
+pub(in crate::chat::drive) fn mcp_servers(answer: &J) -> J {
     let servers: Vec<J> = answer
         .arr("mcpServers")
         .iter()

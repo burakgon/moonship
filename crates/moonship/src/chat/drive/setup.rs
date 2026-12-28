@@ -431,6 +431,9 @@ impl Setup {
 }
 
 impl Driver for Setup {
+    fn tells_servers(&self) -> bool {
+        self.inner.tells_servers()
+    }
     fn profile(&self) -> Option<String> {
         self.inner.profile()
     }

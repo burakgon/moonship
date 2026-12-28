@@ -2524,7 +2524,9 @@ full it is here, not what fills it.": no kind is made up. Without either word th
 and go, so it is read from every state.
 
 The MCP servers of a chat's agent are looked at alike with "mcp" and with "servers" (0.40), never both. Claude Code in a
-chat of its own and Codex tell how each server stands: "mcp". A Claude Code in its Terminal and every other agent tell
+chat of its own and Codex tell how each server stands: "mcp". So does a Claude Code in its Terminal with Moonship's mod
+since 0.53, where one is turned on, off or connected again between two turns; signing in is its Terminal's, `/mcp`, as the
+server's `why` says. Without the mod it and every other agent tell
 nothing: "servers". Their rows come from the list of the computer that has the chat (Settings › MCP Servers) and from the
 agent's own settings, and have no `state`, which an earlier client would take for a failed one: it does not know the word
 and leaves the panel out, as before. No answer has a value of a server, its command or its address.

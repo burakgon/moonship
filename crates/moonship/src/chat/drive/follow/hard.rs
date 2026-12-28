@@ -118,7 +118,7 @@ impl Follow {
         }
     }
 
-    fn says(&mut self, id: &str, tone: &str, text: &str) {
+    pub(super) fn says(&mut self, id: &str, tone: &str, text: &str) {
         let note = J::obj().with("id", format!("note-{id}")).with("kind", "note").with("tone", tone).with("text", text);
         self.stands(&note);
         self.events.push(Event::Set(note));

@@ -679,6 +679,10 @@ impl Driver for Asleep {
         self.inner()?.home()
     }
 
+    fn tells_servers(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.tells_servers())
+    }
+
     fn profile(&self) -> Option<String> {
         self.inner()?.profile()
     }

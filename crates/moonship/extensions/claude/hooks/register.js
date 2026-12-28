@@ -49,6 +49,13 @@ export function register(on) {
                 return next(e);
             });
         } catch {}
+        // Nor one that does not tell its MCP servers.
+        try {
+            on("state.set", { plugin: "engine", key: "servers" }, ($, e, next) => {
+                if (Array.isArray(e.value)) say($, { servers: e.value });
+                return next(e);
+            });
+        } catch {}
         const started = await next(e);
         if (e.isInteractive !== false) void talk($).catch(() => {}).then(() => { before = undefined; });
         else before = undefined;
@@ -265,7 +272,11 @@ async function talk($) {
     const { token } = await $.process.open({ argv: [moonship, "hook", "claude-line"] });
     const model = await (async () => $.session.model())().catch(() => undefined);
     const mode = await (async () => $.state.get({ plugin: "engine", key: "mode" }))().catch(() => undefined);
-    await tell($, token, { can: ["show", "compact", "context", "prompt", "type", "answer", "asks", "plan", "stop", "abort", "hold"], model, mode: mode?.value });
+    const servers = await (async () => $.state.get({ plugin: "engine", key: "servers" }))().catch(() => undefined);
+    const can = ["show", "compact", "context", "prompt", "type", "answer", "asks", "plan", "stop", "abort", "hold"];
+    if (Array.isArray(servers?.value)) can.push("mcp");
+    await tell($, token, { can, model, mode: mode?.value });
+    if (Array.isArray(servers?.value)) await tell($, token, { servers: servers.value });
     // In its order, and what is said meanwhile behind it.
     for (let what; (what = before?.shift()); ) await tell($, token, what);
     line = token;
@@ -316,6 +327,9 @@ async function act($, ask) {
         // The turn that runs, where Escape was not heard. A command of it goes
         // on in the background then.
         case "abort": return void (await $.turn.abort({ turnId: turn }));
+        // "enable", "disable" or "reconnect" and the name of a server: how it
+        // stands then is told as that changes.
+        case "mcp": return void (await $.command.run({ command: "mcp", args: ask.args }));
         case "hold": return hold($, ask.until);
         case "go": return go();
         default: throw new Error("unknown");

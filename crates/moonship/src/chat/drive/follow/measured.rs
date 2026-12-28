@@ -86,7 +86,8 @@ impl Follow {
                 }
                 Said::Form(id, asked) => self.is_to_fill(&id, asked.as_ref()),
                 Said::Answer(n, said) => {
-                    if self.measured.asked.take_if(|asked| *asked == n).is_some() {
+                    if self.server_did(n, &said) {
+                    } else if self.measured.asked.take_if(|asked| *asked == n).is_some() {
                         self.holds_now(&said.unwrap_or_default());
                     } else if let Some(at) = self.measured.looks.iter().position(|(look, _)| *look == n) {
                         let key = self.measured.looks.remove(at).1;
@@ -102,6 +103,7 @@ impl Follow {
                     self.none_raced();
                     self.none_to_allow();
                     self.none_measured();
+                    self.none_served();
                     self.mod_changed(None, now);
                     self.mod_showed(None, now);
                     self.may_stop_now();

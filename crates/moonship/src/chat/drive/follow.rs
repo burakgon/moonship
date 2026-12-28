@@ -43,6 +43,7 @@ mod raced;
 mod rests;
 mod retried;
 pub mod sends;
+pub mod served;
 mod shows;
 pub use shows::untouched;
 mod typed;
@@ -215,6 +216,7 @@ pub struct Follow {
     beside: Vec<super::live::Runs>,
     /// The line to Moonship's mod in this Claude Code, and what it measured.
     line: line::Line,
+    servers: served::Served,
     measured: measured::Measured,
     /// Which try at an answer it is, where it asks again.
     retried: retried::Retried,
@@ -242,6 +244,7 @@ impl Follow {
             live: Default::default(),
             beside: Vec::new(),
             line: line::Line::new(pid),
+            servers: Default::default(),
             measured: measured::Measured::default(),
             retried: retried::Retried::default(),
             left: left::Left::default(),
@@ -1040,6 +1043,9 @@ impl Follow {
         if self.line.can("context") {
             can.push(J::from("context"));
         }
+        if self.line.can("mcp") {
+            can.push(J::from("mcp"));
+        }
         if self.works() {
             can.push(J::from("stop"));
         }
@@ -1052,7 +1058,7 @@ impl Follow {
         // the mod does.
         let phase = match self.told.status.as_str() {
             "blocked" if !self.is_answered() => "asking",
-            _ if self.raced.asks() => "asking",
+            _ if self.raced.asks() || self.servers.asks() => "asking",
             _ if self.works() => "working",
             _ => "quiet",
         };
@@ -1346,7 +1352,7 @@ impl Driver for Follow {
         let left = self.left.wake().filter(|_| self.chosen.seen());
         let line = self.line.wake().filter(|_| self.chosen.seen());
         let going = self.going.as_ref().map(shows::Going::wake);
-        [Some(self.watch.wake()), typing, self.chosen.wake(), going, left, line, self.back_at(), self.retries_wake(), self.hard.wake(), self.live.wake()].into_iter().flatten().min()
+        [Some(self.watch.wake()), typing, self.chosen.wake(), going, left, line, self.back_at(), self.retries_wake(), self.hard.wake(), self.live.wake(), self.servers_wake()].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1360,6 +1366,7 @@ impl Driver for Follow {
         self.typing(now);
         self.back_again(now);
         self.stopping_hard(now);
+        self.servers_settle(now);
         self.drawn(now);
         if self.watch.due(now, !self.out.is_empty()) {
             self.hear(now);
@@ -1503,6 +1510,9 @@ impl Driver for Follow {
         if (what, request.str("at")) == ("look", Some("context")) {
             return self.measures(key).map(|()| None);
         }
+        if what == "mcp" || (what, request.str("at")) == ("look", Some("mcp")) {
+            return self.asks_of_servers(key, what, request);
+        }
         if what == "take" {
             return self.takes(key, request.str("text").unwrap_or_default()).map(|()| None);
         }
@@ -1510,6 +1520,10 @@ impl Driver for Follow {
             return Err(crate::chat::asked::NOT_HERE.into());
         }
         self.change(key, what, request).map(|()| None)
+    }
+
+    fn tells_servers(&self) -> bool {
+        self.line.can("mcp")
     }
 
     fn option(&mut self, _id: &str, _value: &J) -> Result<(), String> {

@@ -759,6 +759,11 @@ pub trait Driver {
     fn asks(&mut self, _key: &str, _what: &str, _request: &J) -> Result<Option<J>, String> {
         Err(crate::chat::asked::NOT_HERE.into())
     }
+    /// Whether it says now how the agent's MCP servers stand (0.53): one that
+    /// follows a Terminal does where the agent there tells it.
+    fn tells_servers(&self) -> bool {
+        false
+    }
     /// What the agent's program has of the person's list of MCP servers now,
     /// as this driver gave it.
     fn given(&self) -> crate::chat::holds::servers::Given {
