@@ -11,10 +11,8 @@ import WebKit
 /// name can hold what stands in the page. Behind the door no name is looked up and nothing is connected to
 /// but by the door. While it stands every page is drawn by itself, whatever its script tries.
 @MainActor @Observable final class VisualDoor {
-    /// The one that all pages go by. A wall counts once it was tried where it is to stand, and this one was
-    /// tried on a Mac alone (`docs/chat.md`, "A page in an answer"): so it is none yet, and a page in which a
-    /// script runs waits for its person. `VisualDoor()` is the one that stands.
-    static var shared = VisualDoor(nil)
+    /// The one that all pages go by.
+    static var shared = VisualDoor()
 
     enum Way { case coming, stands, none }
     /// Whether it stands; none where this device gave it no port.

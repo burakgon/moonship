@@ -358,11 +358,11 @@ olanı. Adına dokununca bütün ekranda, yer varsa sohbetin yanında açılır.
 iki parmakla yaklaşır; **…** içindeki **Sayfayı Paylaş…** onu her tarayıcının
 açtığı bir dosya olarak, **Resmini Paylaş…** o anki hâliyle baştan sona bir resim
 olarak gönderir. Sayfa ne telefonunuza ne bilgisayarlarınıza ulaşır; yalnızca
-herkes için kod, biçim ve yazı tipi tutan altı yerden bir şey yükler. Ama içinde
-kod çalışan bir sayfa, üzerinde yazanı birine söyleyebilir: ajanın tam erişimi
-yoksa böyle bir sayfa **Sayfayı Göster**’i bekler, bu da uygulama kapanana kadar
-o konuşmanın sayfalarını çizer. **Kopyala** ve **Yanıtla** yalnızca çevresindeki
-sözleri alır. Bunun için bilgisayarda Moonship 0.51 gerekir.
+herkes için kod, biçim ve yazı tipi tutan altı yerden bir şey yükler. Uygulama
+içindeki kodu bu yerlerle sınırlayamıyorsa kodlu bir sayfa **Sayfayı Göster**’i
+bekler, bu da uygulama kapanana kadar o konuşmanın sayfalarını çizer. **Kopyala**
+ve **Yanıtla** yalnızca çevresindeki sözleri alır. Bunun için bilgisayarda
+Moonship 0.51 gerekir.
 
 Ajanın Mermaid ile yazdığı diyagram ve TeX ile yazdığı formül, yanıtın içinde
 resim olarak durur; telefonda çizilir, bağlantı gerekmez. Diyagrama ya da
