@@ -276,15 +276,19 @@ impl Talk {
     /// The turn step `step` came in and its place, also of one that lies in
     /// another's conversation.
     fn around_step(&self, step: &str) -> Option<(Option<String>, f64)> {
-        if let Some(&index) = self.ids.get(step) {
-            let entry = &self.entries[index];
-            return Some((entry.turn.clone(), entry.at));
+        let (mut step, mut further) = (step.to_owned(), 0.0);
+        // A conversation may have its own step in it, or two have each
+        // other's: more than are open at once lie in no other.
+        for _ in 0..=self.within.open.len() {
+            if let Some(&index) = self.ids.get(&step) {
+                let entry = &self.entries[index];
+                return Some((entry.turn.clone(), entry.at + further));
+            }
+            let (open, at) = self.within.find(&step)?;
+            step = self.within.side(open)?.item(at)?.str("in").map(str::to_owned)?;
+            further += (at + 1) as f64 * 1e-6;
         }
-        let (open, at) = self.within.find(step)?;
-        let outer = self.within.side(open)?.item(at)?.str("in").map(str::to_owned)?;
-        // No conversation lies in itself.
-        let (turn, from) = self.around_step(&outer).filter(|_| outer != step)?;
-        Some((turn, from + (at + 1) as f64 * 1e-6))
+        None
     }
 
     /// Whether the sub-agent that worked for `steps` works.
@@ -654,6 +658,27 @@ mod tests {
         // Opened again it is all there.
         assert_eq!(asks(&mut t, &mut driver, "k5", r#""do":"page","in":"a""#).arr("items").len(), 3);
         assert_eq!(asks(&mut t, &mut driver, "k6", r#""do":"page","in":"none""#).str("error"), Some(NO_ITEM));
+    }
+
+    /// The record of a fork begins with the call that began it; and of two
+    /// that set each other to work each has the other's.
+    #[test]
+    fn a_conversation_that_has_its_own_step_in_it_stands_nowhere_once_the_one_around_it_was_let_go() {
+        let records = Records::new("in-itself");
+        let task = |second: u32, step: &str| calls(second, step, "Agent", r#"{"description":"Count","prompt":"Count"}"#);
+        records.write("a1", &(asked(1, "Count") + &task(2, "b") + &task(3, "c")));
+        records.write("b1", &(asked(4, "Count") + &task(5, "b")));
+        records.write("c1", &(asked(6, "Count") + &task(7, "d")));
+        records.write("d1", &(asked(8, "Count") + &task(9, "c")));
+        let mut t = followed("within-itself");
+        let mut places = |step: &str| at(&records, &format!("{step}1"), step);
+        let mut driver = Beside(&mut places);
+        for step in ["a", "b", "c", "d"] {
+            assert!(!asks(&mut t, &mut driver, step, &format!(r#""do":"page","in":"{step}""#)).arr("items").is_empty(), "{step}");
+        }
+        assert!(["a", "b", "c", "d"].iter().all(|step| t.around_step(step).is_some()));
+        t.within.open.retain(|open| open.step != "a");
+        assert!(["b", "c", "d"].iter().all(|step| t.around_step(step).is_none()));
     }
 
     #[test]
