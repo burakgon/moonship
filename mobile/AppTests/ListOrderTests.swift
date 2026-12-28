@@ -53,18 +53,18 @@ private final class ListOrderMarker {}
             if !["case", "project", "row", "new"].contains(words[0]) { _ = order.take(now, told) }
             switch (words[0], words.count) {
             case ("case", 2): (order, told, now, name, cases) = (ListOrder(), [], start, words[1], cases + 1)
-            case ("project", 5):
-                told.append(
-                    .init(
-                        key: words[1], pinned: words[4] == "pin", wrote: try ago(words[2], now),
-                        looked: try ago(words[3], now), shells: words[4] == "shells"))
-            case ("row", 6):
-                var row = ListOrder.Line(
-                    key: words[2], wrote: try ago(words[3], now), looked: try ago(words[4], now))
-                set(&row, words[5])
+            case ("project", 4):
+                told.append(.init(key: words[1], pinned: words[3] == "pin", wrote: try ago(words[2], now)))
+            case ("row", 5):
+                var row = ListOrder.Line(key: words[2], wrote: try ago(words[3], now))
+                set(&row, words[4])
                 let one = try project(words[1])
                 told[one].wrote = max(told[one].wrote, row.wrote)
                 told[one].rows.append(row)
+            case ("tells", 4):
+                let (one, wrote) = (try project(words[1]), try ago(words[3], now))
+                told[one].rows[try row(one, words[2])].wrote = wrote
+                told[one].wrote = max(told[one].wrote, wrote)
             case ("new", 1): break
             case ("wait", 2): now += now - (try ago(words[1], now))
             case ("touch", 1): order.touch(now)
@@ -73,7 +73,7 @@ private final class ListOrderMarker {}
                 let row = try row(one, words[2])
                 // Two of one second are one after the other.
                 now += 1
-                (told[one].rows[row].wrote, told[one].rows[row].looked, told[one].wrote) = (now, now, now)
+                (told[one].rows[row].wrote, told[one].wrote) = (now, now)
             case ("is", 4):
                 let one = try project(words[1])
                 set(&told[one].rows[try row(one, words[2])], words[3])
@@ -105,18 +105,17 @@ private final class ListOrderMarker {}
         #expect(cases >= 25 && lists >= 35, "\(cases) cases, \(lists) lists")
     }
 
-    /// Whoever pins a row is at the app, where the order holds: they see it go
-    /// to the top of its project at once, also from under the line of the older
-    /// ones, and back to its time as they unpin it. The window's test and
-    /// Android's have the same case.
+    /// Whoever pins a row sees it go to the top of its project at once, also
+    /// from under the line of the older ones, and back to its time as they
+    /// unpin it. The window's test and Android's have the same case.
     @Test func aRowThatIsPinnedOrUnpinnedMovesAtOnce() throws {
         let words = """
             case|a pin moves a row at once
-            project|a|10m|10m|-
-            row|a|a1|10m|10m|-
-            row|a|a2|20m|20m|-
-            row|a|a3|2d|2d|-
-            row|a|a4|3d|3d|-
+            project|a|10m|-
+            row|a|a1|10m|-
+            row|a|a2|20m|-
+            row|a|a3|2d|-
+            row|a|a4|3d|-
             touch
             list|a=a1,a2,+2
             is|a|a4|pin

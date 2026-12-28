@@ -17,11 +17,27 @@ extension Computer {
         }
         var titles = [TerminalID: String]()
         for id in layout.profiles.keys { titles[id] = profileTitle(of: id) }
+        let colours = projects.known.compactMap { one in ProjectHue.index(one.colour).map { (one.id, $0) } }
         return ListComputer(
             rows: rows, loose: projects.loose, coming: projects.coming, arrived: projects.arrived, facts: facts,
             layout: layout,
             selected: selected, starts: projects.starts, names: names, last: last, user: profile.endpoint.user,
-            profiles: titles, usual: projects.usual, now: clock(), ahead: clockOffset ?? 0)
+            profiles: titles, colours: Dictionary(colours, uniquingKeysWith: { first, _ in first }),
+            usual: projects.usual, now: clock(), ahead: clockOffset ?? 0)
+    }
+
+    /// The conversations in a workspace, in the order of its tabs, without
+    /// those that one of them opened.
+    private func talks(in row: Projects.Row) -> [TerminalID] {
+        row.terminals.filter { one in
+            layout.parents[one].map(row.terminals.contains) != true && facts[one].map(OneName.isAgent) == true
+        }
+    }
+
+    /// What a workspace is called where it is given another name: a branch
+    /// that has a row beside its conversations' as that row is.
+    func called(_ row: Projects.Row) -> String {
+        row.workspace.map { $0.spreads(talks(in: row).count) ? $0.ofBranch : $0.name } ?? ""
     }
 
     /// The one name of what is in a Terminal: in the list, on its tab and
@@ -33,13 +49,9 @@ extension Computer {
         let row = projects.rows.first { $0.terminals.contains(id) }
         let place: ListEntry.Place = row == nil ? .loose : .task
         let its = row ?? projects.loose(for: id)
-        let first = its?.terminals.first { one in
-            layout.parents[one].map { its?.terminals.contains($0) == true } != true
-                && self.facts[one].map(OneName.isAgent) == true
-        }
-        return ReviewSource.visible(
-            OneName.of(
-                facts, first: first == id ? its?.workspace?.named(in: place) : nil, profile: profileTitle(of: id)))
+        let talks = its.map(talks(in:)) ?? []
+        let first = talks.first == id ? its?.workspace?.named(in: place, talks: talks.count) : nil
+        return ReviewSource.visible(OneName.of(facts, first: first, profile: profileTitle(of: id)))
     }
 
     /// This computer's clock at `date`, where it told how far it is from
@@ -718,6 +730,9 @@ struct WorkspaceList: View {
             if let pull { PullNumber(note: pull, size: size) }
             if !told.state.rests, told.wants == nil { StatusGlyph(state: .init(told.state), size: size.sign) }
         }
+        let ended =
+            told.count > 0 || told.age != nil || told.arrived != nil || pull != nil
+            || !told.state.rests && told.wants == nil
         // The tile and the signs stand beside the name's first line, whatever
         // is under that.
         let line = 1.2 * (bright ? size.project : size.name)
@@ -748,7 +763,7 @@ struct WorkspaceList: View {
                         HStack(spacing: 0) {
                             DrawerName(drawer: drawer, open: bright, size: size)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            if !large { ends.padding(.leading, 10) }
+                            if !large, ended { ends.padding(.leading, 10) }
                         }
                         .frame(minHeight: large ? 0 : height)
                         if !told.line.isEmpty {
@@ -764,9 +779,7 @@ struct WorkspaceList: View {
                 .frame(minHeight: height + reach, alignment: .top).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(
-                Text(verbatim: [drawer.name, drawer.computer, drawer.branch].compactMap { $0 }.joined(separator: ", "))
-            )
+            .accessibilityLabel(Text(verbatim: drawer.spoken))
             .accessibilityValue(spoken(told, row.door, drawer, pull))
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("workspace-row-" + drawer.name)
@@ -833,7 +846,7 @@ struct WorkspaceList: View {
     private func work(_ row: ListRow, of page: ListPage, on host: Computer, lit: Bool) -> some View {
         let drawer = page.drawers[row.drawer]
         let entry = drawer.entries[row.entry]
-        let mark = marked(row, entry)
+        let mark = host.marked(row, entry)
         var look = page.look(row)
         look.lit = lit
         look.pull = page.pulls(row).flatMap { marking.pull(of: $0, on: host.id) }
@@ -841,14 +854,13 @@ struct WorkspaceList: View {
             // It says until when, and no sign.
             (look.state, look.line, look.age) = (.quiet, until, nil)
         }
-        let spoken = [look.name, look.mark.map(AgentName.title), look.pull.map(PullMark.spoken)]
         return Button {
             fleet.follow(page.lead(.name, row), of: drawer)
         } label: {
             WorkRow(look: look, size: size, width: width).contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: spoken.compactMap { $0 }.joined(separator: ", ")))
+        .accessibilityLabel(Text(verbatim: look.spoken))
         .accessibilityValue(told(look))
         .accessibilityIdentifier(identifier(row, entry))
         .accessibilityActions { menu(row, entry, on: host, flat: true) }
@@ -1050,15 +1062,6 @@ struct WorkspaceList: View {
 
     // MARK: Marks
 
-    /// The row the computer marks for a piece of work, or for an agent that
-    /// stands for itself.
-    func marked(_ row: ListRow, _ entry: ListEntry) -> MarkedRow? {
-        switch row.kind {
-        case .task: entry.start == nil ? entry.row.workspace.map { .workspace($0.id.word) } : nil
-        case .agent(let n): entry.place == .task ? nil : .terminal(entry.agents[n].id)
-        default: nil
-        }
-    }
 
     /// Asks beside a row until when it is snoozed.
     func ask(_ host: Computer, _ row: MarkedRow) { snoozing = RowAsk(host: host.id, row: row) }

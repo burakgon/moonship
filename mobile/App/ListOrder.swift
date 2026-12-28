@@ -1,9 +1,9 @@
 /// In which order the list stands, and which of its drawers are open: by when
-/// the person last wrote, made anew only while nobody uses the app. It knows
-/// no computer and draws nothing: `docs/cases/order.txt` says what it does,
-/// and the window and Android do the same.
+/// the person last wrote. It knows no computer and draws nothing:
+/// `docs/cases/order.txt` says what it does, and the window and Android do the
+/// same.
 struct ListOrder: Sendable {
-    /// Untouched for so long, the order is made anew.
+    /// Untouched for so long, drawers may shut and open by themselves.
     static let pause: UInt64 = 3600
     /// For so long after the person last wrote there a drawer stands open, and
     /// a row is no older one.
@@ -16,30 +16,25 @@ struct ListOrder: Sendable {
         /// Its computer and its folder: one name for good.
         let key: String
         var pinned = false
-        /// When the person last wrote in it and last looked at it, by this
-        /// phone's clock: 0 where that is not known.
+        /// When the person last wrote in it, by this phone's clock: 0 where
+        /// they never did, or nobody knows.
         var wrote: UInt64 = 0
-        var looked: UInt64 = 0
         var rows = [Line]()
-        /// It has Terminals open and no agent.
-        var shells = false
-
-        /// When it was last written in, as far as that is known.
-        var time: UInt64 { wrote == 0 ? looked : shells ? max(wrote, looked) : wrote }
     }
 
     /// A piece of work or an agent in it.
     struct Line: Equatable, Sendable {
         let key: String
         var wrote: UInt64 = 0
-        var looked: UInt64 = 0
         /// It works, asks, failed, or has an answer nobody read.
         var alive = false
         var front = false
         var pinned = false
 
-        var time: UInt64 { wrote > 0 ? wrote : looked }
-        fileprivate var stays: Bool { alive || front || pinned }
+        /// Whether it may go under the line of the older ones.
+        fileprivate func older(_ now: UInt64) -> Bool {
+            !alive && !front && !pinned && !ListOrder.since(wrote, now)
+        }
     }
 
     /// What the list shows of a project.
@@ -59,39 +54,52 @@ struct ListOrder: Sendable {
         case shut(UInt64)
     }
 
-    fileprivate struct Drawer {
+    private struct Drawer {
         var open: Bool
-        var pinned: Bool
+        /// When they had last written there, as it was told last.
         var wrote: UInt64
-        var rows: [String]
-        /// When each row was last written in, as it was told last.
-        var last: [String: UInt64]
-        /// Those that are pinned, as it was told last.
-        var pinnedRows: Set<String>
+        /// The rows it had then, and those of them that are under the line.
+        var known: Set<String>
         var older: Set<String>
-        /// Nothing goes under the line until the order is made again.
+        /// Nothing is under the line until the drawers are looked at again.
         var all = false
+
+        /// Its rows, those under the line at the end, and how many those are.
+        func shown(_ rows: [Line]) -> ([String], Int) {
+            let under = all ? [] : rows.filter { older.contains($0.key) }
+            guard under.count >= fewest else { return (rows.map(\.key), 0) }
+            return ((rows.filter { !older.contains($0.key) } + under).map(\.key), under.count)
+        }
     }
 
     private var touched: UInt64?
-    private var places = [String]()
     private var drawers = [String: Drawer]()
     private(set) var hands: [String: Hand]
 
     /// `hands`: what a hand did to its drawers before, kept on the phone.
     init(hands: [String: Hand] = [:]) { self.hands = hands }
 
-    fileprivate static func since(_ time: UInt64, _ now: UInt64) -> Bool {
+    private static func since(_ time: UInt64, _ now: UInt64) -> Bool {
         time > 0 && (now > time ? now - time : 0) < fresh
     }
 
-    /// The person uses the app: from now on the order holds.
+    /// The last written on top, under what is pinned. Where two were written in
+    /// at once the one their computer lists first stands first.
+    private static func sorted<One>(_ all: [One], pinned: (One) -> Bool, wrote: (One) -> UInt64) -> [One] {
+        all.enumerated().sorted { one, other in
+            let over = pinned(one.element)
+            guard over == pinned(other.element) else { return over }
+            return (wrote(other.element), one.offset) < (wrote(one.element), other.offset)
+        }.map(\.element)
+    }
+
+    /// The person uses the app: from now on no drawer shuts under their hands.
     mutating func touch(_ now: UInt64) { touched = now }
 
-    /// As if nobody had touched it: the next one is made anew.
+    /// As if nobody had touched it: the drawers are looked at again.
     mutating func release() { touched = nil }
 
-    /// Whether the order is free to be made anew.
+    /// Whether drawers may shut and open by themselves.
     func free(_ now: UInt64) -> Bool {
         touched.map { (now > $0 ? now - $0 : 0) >= Self.pause } ?? true
     }
@@ -121,143 +129,50 @@ struct ListOrder: Sendable {
 
     /// Takes in what the computers tell now, and says what the list shows.
     mutating func take(_ now: UInt64, _ told: [Told]) -> [Shown] {
-        let by = Dictionary(told.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        drawers = drawers.filter { by[$0.key] != nil }
-        if free(now) { make(now, told) } else { hold(now, told, by) }
-        return places.compactMap { key in
-            guard let drawer = drawers[key] else { return nil }
-            let (rows, older) = drawer.shown
-            return Shown(key: key, open: drawer.open, rows: rows, older: older)
+        let before = free(now) ? [:] : drawers
+        drawers = [:]
+        // Pinned ones as their computer lists them.
+        return Self.sorted(told, pinned: \.pinned, wrote: { $0.pinned ? 0 : $0.wrote }).map { one in
+            let rows = Self.sorted(one.rows, pinned: \.pinned, wrote: \.wrote)
+            let drawer = before[one.key].map { hold(now, one, rows, $0) } ?? begin(now, one, rows)
+            drawers[one.key] = drawer
+            let (shown, older) = drawer.shown(rows)
+            return Shown(key: one.key, open: drawer.open, rows: shown, older: older)
         }
     }
 
-    /// Makes it anew: every place, every drawer, every line of older rows.
-    private mutating func make(_ now: UInt64, _ told: [Told]) {
-        // Where two were written in at once the one their computer lists
-        // first stands first.
-        let rest = told.filter { !$0.pinned }.enumerated()
-            .sorted { ($1.element.time, $0.offset) < ($0.element.time, $1.offset) }
-        places = told.filter(\.pinned).map(\.key) + rest.map(\.element.key)
-        for one in told { drawers[one.key] = begin(now, one) }
-    }
-
-    /// A drawer as it is when the order is made.
-    private mutating func begin(_ now: UInt64, _ told: Told) -> Drawer {
+    /// A drawer as it is at first, and again once nobody used the app for a
+    /// while.
+    private mutating func begin(_ now: UInt64, _ told: Told, _ rows: [Line]) -> Drawer {
         let open: Bool
         switch hands[told.key] {
         case .shut(let at)? where told.wrote <= at: open = false
         case .opened(let at)? where Self.since(at, now): open = true
         default:
             hands[told.key] = nil
-            open = Self.since(told.time, now) || told.rows.contains { $0.alive || $0.front }
+            open = Self.since(told.wrote, now) || rows.contains { $0.alive || $0.front }
         }
-        let rows = told.rows.enumerated().sorted { one, other in
-            guard one.element.pinned == other.element.pinned else { return one.element.pinned }
-            return (other.element.time, one.offset) < (one.element.time, other.offset)
-        }.map(\.element)
-        return Drawer(
-            open: open, pinned: told.pinned, wrote: told.wrote, rows: rows.map(\.key),
-            last: Dictionary(rows.map { ($0.key, $0.wrote) }, uniquingKeysWith: { first, _ in first }),
-            pinnedRows: Set(rows.filter(\.pinned).map(\.key)),
-            older: Set(rows.dropFirst().filter { !$0.stays && !Self.since($0.time, now) }.map(\.key)))
+        // Never all of them: the last written stays.
+        let older = rows.dropFirst().filter { $0.older(now) }.map(\.key)
+        return Drawer(open: open, wrote: told.wrote, known: Set(rows.map(\.key)), older: Set(older))
     }
 
-    /// Keeps every place, but for what the person writes in and what was not
-    /// there before.
-    private mutating func hold(_ now: UInt64, _ told: [Told], _ by: [String: Told]) {
-        var up = [String]()
-        for one in told {
-            guard var drawer = drawers[one.key] else { continue }
-            if one.wrote > drawer.wrote {
-                drawer.wrote = one.wrote
-                if !drawer.open {
-                    // Written in, a shut drawer is as good as new.
-                    hands[one.key] = nil
-                    (drawer.open, drawer.all) = (true, false)
-                    up.append(one.key)
-                }
-            }
-            drawer.hold(now, one)
-            drawers[one.key] = drawer
-        }
-        // Pinned or unpinned it is placed as one that was not there.
-        let moved = Set(told.filter { drawers[$0.key]?.pinned != $0.pinned }.map(\.key))
-        places.removeAll { by[$0] == nil || moved.contains($0) }
-        for one in told where moved.contains(one.key) {
-            if drawers[one.key] != nil {
-                drawers[one.key]?.pinned = one.pinned
-            } else {
-                drawers[one.key] = begin(now, one)
-            }
-            place(one, told, by)
-        }
-        for key in up where by[key]?.pinned == false {
-            places.removeAll { $0 == key }
-            places.insert(key, at: pins(by))
-        }
-    }
-
-    private func pins(_ by: [String: Told]) -> Int { places.prefix { by[$0]?.pinned == true }.count }
-
-    /// Before the first one that is older; a pinned one where its computer
-    /// lists it among those.
-    private mutating func place(_ one: Told, _ told: [Told], _ by: [String: Told]) {
-        let pins = pins(by)
-        let at: Int
-        if one.pinned {
-            let nth = Dictionary(told.enumerated().map { ($1.key, $0) }, uniquingKeysWith: { first, _ in first })
-            at = places[..<pins].firstIndex { nth[$0, default: 0] > nth[one.key, default: 0] } ?? pins
-        } else {
-            at = places[pins...].firstIndex { by[$0].map { $0.time < one.time } == true } ?? places.count
-        }
-        places.insert(one.key, at: at)
-    }
-}
-
-extension ListOrder.Drawer {
-    /// Takes in its rows while the order holds.
-    fileprivate mutating func hold(_ now: UInt64, _ told: ListOrder.Told) {
-        let by = Dictionary(told.rows.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        rows.removeAll { by[$0] == nil }
-        for row in told.rows {
-            let before = last.updateValue(row.wrote, forKey: row.key)
-            let turned = row.pinned ? pinnedRows.insert(row.key).inserted : pinnedRows.remove(row.key) != nil
-            if before != nil, turned {
-                // Pinned or unpinned it is placed as one that was not there.
-                older.remove(row.key)
-                rows.removeAll { $0 == row.key }
-                place(row, by)
-            } else if before == nil {
-                place(row, by)
-                if !row.stays, !ListOrder.since(row.time, now), rows.first != row.key { older.insert(row.key) }
-            } else if older.contains(row.key), let before, row.wrote > before {
-                older.remove(row.key)
-                rows.removeAll { $0 == row.key }
-                rows.insert(row.key, at: pins(by))
-            } else if row.stays {
-                older.remove(row.key)
+    /// The same while they use it: it neither shuts nor opens, and nothing goes
+    /// under its line, but for what they write in and what is new.
+    private mutating func hold(_ now: UInt64, _ told: Told, _ rows: [Line], _ before: Drawer) -> Drawer {
+        var drawer = before
+        if told.wrote > drawer.wrote {
+            drawer.wrote = told.wrote
+            // Long ago it is no news: a computer that did not tell it before
+            // does so once it has a new version, or answers again.
+            if !drawer.open, Self.since(told.wrote, now) {
+                hands[told.key] = nil
+                (drawer.open, drawer.all) = (true, false)
             }
         }
-        last = last.filter { by[$0.key] != nil }
-        pinnedRows = pinnedRows.filter { by[$0] != nil }
-        older = older.filter { by[$0] != nil }
-        // Without the row that stood over it the line has all there is.
-        if let first = rows.first, older.count == rows.count { older.remove(first) }
-    }
-
-    private func pins(_ by: [String: ListOrder.Line]) -> Int { rows.prefix { by[$0]?.pinned == true }.count }
-
-    private mutating func place(_ row: ListOrder.Line, _ by: [String: ListOrder.Line]) {
-        let pins = pins(by)
-        let among = row.pinned ? 0..<pins : pins..<rows.count
-        let at = rows[among].firstIndex { by[$0].map { $0.time < row.time } == true } ?? among.upperBound
-        rows.insert(row.key, at: at)
-    }
-
-    /// Its rows, those under the line at the end, and how many those are.
-    fileprivate var shown: ([String], Int) {
-        let under = all ? [] : rows.filter(older.contains)
-        guard under.count >= ListOrder.fewest else { return (rows, 0) }
-        return (rows.filter { !older.contains($0) } + under, under.count)
+        for row in rows where row.older(now) && !drawer.known.contains(row.key) { drawer.older.insert(row.key) }
+        drawer.known = Set(rows.map(\.key))
+        drawer.older.formIntersection(rows.dropFirst().filter { $0.older(now) }.map(\.key))
+        return drawer
     }
 }

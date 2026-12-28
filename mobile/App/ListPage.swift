@@ -24,10 +24,10 @@ struct ListDrawer: Identifiable {
     var letters = ""
     var hue = 0
     /// What its computer is called, and the same where it stands beside the
-    /// project's name.
+    /// project's name: wherever the list has more than one.
     var place = ""
     var computer: String?
-    /// The branch of its own folder, where that is not the usual one.
+    /// The branch of its own folder, where that is not main or master.
     var branch: String?
     var pinned = false
     var archived = false
@@ -38,14 +38,12 @@ struct ListDrawer: Identifiable {
     var arrived: Int?
     var entries = [ListEntry]()
     var blocks = [ListBlock]()
-    /// Terminals are open in it, and no agent.
-    var plain = false
     /// Of a computer reached over SSH alone: the shell that was in front last.
     var front: TerminalID?
     /// When the person last wrote in it and last looked at it, by the
     /// computer's clock, how many seconds ago that was, and by how many that
     /// clock is ahead of this device's.
-    var time = Wrote(wrote: 0, looked: 0)
+    var time = Wrote.never
     var age: Int?
     var ahead: TimeInterval = 0
 
@@ -55,27 +53,33 @@ struct ListDrawer: Identifiable {
     var own: ProjectWorkspace? { entries.first { $0.place == .own }?.row.workspace }
     /// What new work here is for: its own folder, else what it has.
     var item: ProjectWorkspace? { own ?? entries.lazy.compactMap(\.row.workspace).first }
+    /// What VoiceOver calls it: its project, that one's computer and its branch.
+    var spoken: String {
+        [name, computer, branch.map { String(localized: "on \($0)") }].compactMap { $0 }.joined(separator: ", ")
+    }
     /// Whether there is anything in it to be shown.
     var holds: Bool { kind == .shells || !blocks.isEmpty }
 
     /// As the order takes it. `here`: a time of its computer by this phone's
     /// clock, the same for good for what goes by that name.
-    func told(_ here: (_ time: UInt64, _ of: String?) -> UInt64) -> ListOrder.Told {
+    func told(_ here: (_ time: UInt64, _ of: String) -> UInt64) -> ListOrder.Told {
         ListOrder.Told(
-            key: id, pinned: pinned, wrote: here(time.wrote, id), looked: here(time.looked, nil),
+            key: id, pinned: pinned, wrote: here(time.wrote, id),
             rows: blocks.filter { $0.put == nil }.map { block in
                 var line = block.line
                 line.wrote = here(line.wrote, id + "\t" + line.key)
-                line.looked = here(line.looked, nil)
                 return line
-            }, shells: plain)
+            })
     }
 
     /// All that goes on in it, told as one.
     var sum: ListSum {
         var sum = ListSum()
         for block in blocks where block.put == nil {
-            sum.count += block.rows.count { if case .helper = $0.kind { false } else { true } }
+            sum.count += block.rows.count { row in
+                if case .helper = row.kind { return false }
+                return row.kind != .task || !entries[row.entry].spreads
+            }
             for row in block.rows {
                 let entry = entries[row.entry]
                 let state = ListPage.state(of: row, entry)
@@ -85,7 +89,7 @@ struct ListDrawer: Identifiable {
                     switch row.kind {
                     case .agent(let n): entry.agents[n]
                     case .helper(let n): entry.helpers[n].agent
-                    default: entry.agents.first
+                    default: entry.one
                     }
                 sum.wants = state.wants ? entry.start.map(ListSum.Wants.start) ?? one.map(ListSum.Wants.tab) : nil
             }
@@ -95,7 +99,8 @@ struct ListDrawer: Identifiable {
 }
 
 /// A piece of work, or an agent in its project's own folder, with all that
-/// stands under it: it has one place among those of its project.
+/// stands under it: it has one place among those of its project, and is put
+/// away with all of that.
 struct ListBlock {
     /// How the order takes it, by its computer's clock.
     var line: ListOrder.Line
@@ -112,7 +117,7 @@ struct ListSum {
         case tab(ListAgent)
         case start(Starting)
     }
-    /// How many are in it, Helpers left out.
+    /// How many are in it, Helpers and the rows of branches left out.
     var count = 0
     var state = WorkspaceState.asleep
     /// Where a press on the sign goes: to the one that wants the person. One
@@ -125,7 +130,8 @@ struct ListRow: Identifiable {
     enum Kind: Equatable {
         /// The heading of a drawer.
         case project
-        /// A piece of work, which is its first agent.
+        /// A piece of work, which is its first agent, or the branch that has
+        /// several.
         case task
         case agent(Int)
         case helper(Int)
@@ -243,7 +249,7 @@ extension ListComputer {
         (drawer.coming, drawer.arrived) = (coming, arrived[coming.id.word])
         drawer.letters = Computer.letters(coming.title)
         drawer.hue = Computer.hues([(coming.folder, coming.title)])[coming.folder] ?? 0
-        drawer.time = Wrote(wrote: since, looked: since)
+        drawer.time = Wrote(at: since)
         guard let id = coming.terminal, facts[id] != nil || layout.ordered.contains(id) else { return }
         let row = Projects.Row(workspace: nil, folder: coming.folder, terminals: [id])
         drawer.entries = [entry(of: coming, in: row)]
@@ -258,20 +264,18 @@ extension ListComputer {
         }
         let branch = drawer.own.map { ReviewSource.visible($0.on) } ?? ""
         drawer.branch = ["", "main", "master"].contains(branch) ? nil : branch
-        drawer.plain = all.contains { !$0.row.terminals.isEmpty } && all.allSatisfy(\.agents.isEmpty)
-        if drawer.time == Wrote(wrote: 0, looked: 0) { drawer.time = time(of: drawer) }
-        let time = drawer.time
-        let last = time.wrote == 0 ? time.looked : drawer.plain ? max(time.wrote, time.looked) : time.wrote
-        drawer.age = Self.ago(last, now: now)
+        if drawer.time == .never { drawer.time = time(of: drawer) }
+        drawer.age = Self.ago(drawer.time.wrote, now: now)
     }
 
     private func time(of drawer: ListDrawer) -> Wrote {
-        let own = drawer.entries.map(\.time).reduce(Wrote(wrote: 0, looked: 0)) { $0.or(later: $1) }
+        let own = drawer.entries.map(\.time).reduce(Wrote.never) { $0.or(later: $1) }
         return layout.list?.wrote?.projects[drawer.root]?.or(later: own) ?? own
     }
 
     /// What an entry has in the list, each piece with where it was put away:
-    /// the mark of a piece of work holds for all that is under it.
+    /// the mark of a piece of work holds for all that is under it, and for
+    /// each that stands by itself.
     private func blocks(
         of entry: ListEntry, _ at: Int, in drawer: String, put: (MarkedRow) -> PutAway?
     ) -> [ListBlock] {
@@ -288,14 +292,16 @@ extension ListComputer {
         }
         let shown = Set(entry.agents.map(\.id))
         let orphans = { (helper: ListHelper) in helper.under.map { !shown.contains($0) } ?? true }
+        // All that was opened as one piece of work was put away with it.
+        let whole = entry.place == .task ? entry.row.workspace.flatMap { put(.workspace($0.id.word)) } : nil
         // Its own folder's agents, and those in no project, each for itself.
-        if entry.place != .task, !entry.agents.isEmpty || entry.place == .own {
+        if entry.each, !entry.agents.isEmpty || entry.place == .own {
             let agents = entry.agents.enumerated().map { n, agent in
-                let away = put(.terminal(agent.id))
+                let away = whole ?? put(.terminal(agent.id))
                 let rows = [row(.agent(n), 0, "a\(agent.id)", away)] + helpers(1, away) { $0.under == agent.id }
                 return ListBlock(
                     line: .init(
-                        key: "a\(agent.id)", wrote: agent.time.wrote, looked: agent.time.looked, alive: alive(rows),
+                        key: "a\(agent.id)", wrote: agent.time.wrote, alive: alive(rows),
                         front: selected != nil && rows.contains { ListPage.terminal(of: $0, entry) == selected },
                         pinned: isPinned(agent.id)),
                     rows: rows, put: away)
@@ -306,22 +312,22 @@ extension ListComputer {
                 let rows = [row(.helper(n), 0, "h\(helper.id)", nil)]
                 return ListBlock(
                     line: .init(
-                        key: "h\(helper.id)", wrote: helper.time.wrote, looked: helper.time.looked, alive: alive(rows),
-                        front: helper.id == selected),
+                        key: "h\(helper.id)", wrote: helper.time.wrote, alive: alive(rows), front: helper.id == selected),
                     rows: rows, put: nil)
             }
             return agents + alone
         }
         let key = entry.start.map { "s" + $0.id.uuidString } ?? "w" + entry.id.base64EncodedString()
-        let away = entry.row.workspace.flatMap { put(.workspace($0.id.word)) }
-        let lead = entry.agents.first?.id
-        var rows = [row(entry.place == .loose ? .folder : .task, 0, key, away)]
-        rows += helpers(1, away) { $0.under == lead && lead != nil }
-        for (n, agent) in entry.agents.enumerated().dropFirst() {
-            rows.append(row(.agent(n), 1, "a\(agent.id)", away))
-            rows += helpers(2, away) { $0.under == agent.id }
+        let one = entry.one?.id
+        var rows = [row(entry.place == .loose ? .folder : .task, 0, key, whole)]
+        rows += helpers(1, whole) { $0.under == one && one != nil }
+        // Under a branch stand its agents, and what else wants the person there.
+        let deep = entry.apart ? 1 : 0
+        for (n, agent) in entry.agents.enumerated() where agent.id != one {
+            rows.append(row(.agent(n), deep, "a\(agent.id)", whole))
+            rows += helpers(deep + 1, whole) { $0.under == agent.id }
         }
-        rows += helpers(1, away, orphans)
+        rows += helpers(1, whole, orphans)
         // One that is on its way was written as it began.
         let began = entry.start.flatMap { start in
             now.map { UInt64(max(0, Double($0) - Date.now.timeIntervalSince(start.began))) }
@@ -329,9 +335,9 @@ extension ListComputer {
         return [
             ListBlock(
                 line: .init(
-                    key: key, wrote: began ?? entry.time.wrote, looked: began ?? entry.time.looked, alive: alive(rows),
+                    key: key, wrote: began ?? entry.time.wrote, alive: alive(rows),
                     front: selected.map(entry.row.terminals.contains) == true, pinned: entry.pinned),
-                rows: rows, put: away)
+                rows: rows, put: whole)
         ]
     }
 
@@ -375,15 +381,12 @@ extension ComingProject {
 }
 
 extension [ListDrawer] {
-    /// Names the computers: each beside its projects, but for the one that is
-    /// `here`, through which the others are reached. That is named only where
-    /// another computer has a project of the same name.
-    func naming(here: UUID?) -> [ListDrawer] {
-        let elsewhere = Set(filter { $0.host != here }.map(\.name))
-        return map { drawer in
+    /// Each says which computer it is on, in a list that has several. One
+    /// reached over SSH alone goes by that name itself.
+    func naming() -> [ListDrawer] {
+        map { drawer in
             var drawer = drawer
-            let named = drawer.kind != .shells && (drawer.host != here || elsewhere.contains(drawer.name))
-            drawer.computer = named ? drawer.place : nil
+            drawer.computer = drawer.kind == .shells ? nil : drawer.place
             return drawer
         }
     }
@@ -497,7 +500,7 @@ struct ListPage {
     /// Those of a drawer that were put away so, the last written in first.
     private static func away(_ blocks: [ListBlock], _ kind: PutAway) -> [ListBlock] {
         blocks.filter { $0.put == kind }.enumerated()
-            .sorted { ($1.element.line.time, $0.offset) < ($0.element.line.time, $1.offset) }.map(\.element)
+            .sorted { ($1.element.line.wrote, $0.offset) < ($0.element.line.wrote, $1.offset) }.map(\.element)
     }
 
     /// The rows what is typed finds in a drawer, under its heading, in the
@@ -537,7 +540,7 @@ struct ListPage {
                 case .agent(let n): Self.finds(entry.agents[n], search) || found(drawer.host, entry.agents[n].id)
                 case .helper(let n):
                     Self.finds(entry.helpers[n].agent, search) || found(drawer.host, entry.helpers[n].id)
-                case .task: entry.agents.first.map { Self.finds($0, search) || found(drawer.host, $0.id) } ?? false
+                case .task: entry.one.map { Self.finds($0, search) || found(drawer.host, $0.id) } ?? false
                 default: false
                 }
             }
@@ -569,12 +572,13 @@ struct ListPage {
         }
     }
 
-    /// The Terminal a row is of itself: a piece of work's is its first agent's.
+    /// The Terminal a row is of itself: a piece of work's is its agent's, and a
+    /// branch that has several has none.
     static func terminal(of row: ListRow, _ entry: ListEntry) -> TerminalID? {
         switch row.kind {
         case .agent(let n): entry.agents[n].id
         case .helper(let n): entry.helpers[n].id
-        case .task: entry.agents.first?.id
+        case .task: entry.one?.id
         default: nil
         }
     }
@@ -650,14 +654,23 @@ extension ListPage {
             switch row.kind {
             case .agent(let n): entry.agents[n]
             case .helper(let n): entry.helpers[n].agent
-            case .task: entry.agents.first
+            case .task: entry.one
             default: nil
             }
         let its = row.kind == .task ? nil : agent
         var look = RowLook(name: its?.name ?? entry.name, deep: row.deep)
         if case .helper = row.kind { look.helper = true }
+        if let agent {
+            look.head = agent.talks ? .agent(agent.mark, hue: agent.hue) : .shell
+            look.maker = agent.maker
+        } else {
+            look.head = entry.apart ? .branch : entry.last == nil ? .none : .shell
+        }
+        if row.kind == .task, entry.apart, let branch = entry.row.workspace?.on {
+            look.branch = ReviewSource.visible(branch)
+            look.apart = agent?.talks == true
+        }
         look.shared = agent?.shared ?? 0
-        if agent?.strange == true { look.mark = agent?.mark }
         look.state = its?.state ?? entry.state
         look.line = its?.said ?? entry.said
         look.age = if let its { its.age } else { entry.age }

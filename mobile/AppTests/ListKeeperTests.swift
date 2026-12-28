@@ -4,8 +4,8 @@ import Testing
 
 @testable import Moonship
 
-/// The order of the list over the hours in which the phone is used and is not,
-/// with computers that answer late and clocks that differ. Which place each
+/// The list and its drawers over the hours in which the phone is used and is
+/// not, with computers that answer late and clocks that differ. Which place each
 /// project takes in it `docs/cases/order.txt` says.
 @MainActor @Suite struct TheListWhileItIsUsed {
     /// A phone with a clock of its own, and what it keeps.
@@ -26,7 +26,7 @@ import Testing
             let time = UInt64(now.timeIntervalSince1970 + ahead - ago)
             return ListDrawer(
                 id: ListDrawer.key(host, name), host: host, kind: .project, root: name, name: name,
-                blocks: [ListBlock(line: .init(key: "a1", wrote: time, looked: time), rows: [], put: nil)],
+                blocks: [ListBlock(line: .init(key: "a1", wrote: time), rows: [], put: nil)],
                 time: Wrote(wrote: time, looked: time), ahead: ahead)
         }
 
@@ -35,7 +35,14 @@ import Testing
             var drawer = drawer
             let time = UInt64(now.timeIntervalSince1970 + drawer.ahead)
             drawer.time = Wrote(wrote: time, looked: time)
-            drawer.blocks = [ListBlock(line: .init(key: "a1", wrote: time, looked: time), rows: [], put: nil)]
+            drawer.blocks = [ListBlock(line: .init(key: "a1", wrote: time), rows: [], put: nil)]
+            return drawer
+        }
+
+        /// The same, with an agent in it that asks something, or does no more.
+        func asks(_ drawer: ListDrawer, _ asks: Bool = true) -> ListDrawer {
+            var drawer = drawer
+            drawer.blocks[0].line.alive = asks
             return drawer
         }
     }
@@ -44,58 +51,59 @@ import Testing
         shown.map { $0.key.split(separator: "\t").last.map(String.init)! + ($0.open ? "" : " shut") }
     }
 
-    /// The first touch after an hour changes nothing under itself: the list was
-    /// made anew before it was seen.
-    @Test func theOrderHoldsWhileThePhoneIsUsedAndIsMadeAnewAfterAnHour() {
+    /// What they write in is on top at once, also under their hands. No drawer
+    /// shuts there: only once nobody touched the phone for an hour, before the
+    /// list is seen.
+    @Test func whatTheyWriteInIsOnTopAtOnceAndNoDrawerShutsWhileThePhoneIsUsed() {
         let phone = Phone()
         defer { phone.end() }
         let keeper = phone.keeper()
         var (orbit, notes) = (phone.project("orbit", 600), phone.project("notes", 7200))
-        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes"])
+        let atlas = phone.project("atlas", TimeInterval(ListOrder.fresh) - 1800)
+        #expect(names(keeper.take([orbit, notes, atlas])) == ["orbit", "notes", "atlas"])
         phone.now += 60
         keeper.touch()
         notes = phone.written(notes)
-        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes"], "Nothing moves that is open")
-        // Every touch holds it for an hour more.
+        #expect(names(keeper.take([orbit, notes, atlas])) == ["notes", "orbit", "atlas"])
+        // Every touch holds the drawers for an hour more.
         phone.now += 3000
         keeper.touch()
         phone.now += 3000
-        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes"])
+        orbit = phone.written(orbit)
+        #expect(names(keeper.take([orbit, notes, atlas])) == ["orbit", "notes", "atlas"])
         phone.now += 700
         keeper.returned()
-        #expect(names(keeper.take([orbit, notes])) == ["notes", "orbit"])
-        phone.now += 11
-        keeper.touch()
-        orbit = phone.written(orbit)
-        #expect(names(keeper.take([orbit, notes])) == ["notes", "orbit"])
+        #expect(names(keeper.take([orbit, notes, atlas])) == ["orbit", "notes", "atlas shut"])
     }
 
     /// A person who touches the screen while the computers are still on their
-    /// way has the list by what they tell, and not by what was kept: but never
-    /// under the finger.
-    @Test func theOrderIsMadeOfWhatTheComputersTellAlsoAfterAnEarlyTouch() {
+    /// way has the drawers by what they tell, and not by what was kept: but none
+    /// opens under the finger.
+    @Test func theDrawersAreByWhatTheComputersTellAlsoAfterAnEarlyTouch() {
         let phone = Phone()
         defer { phone.end() }
         let keeper = phone.keeper()
-        var (orbit, notes) = (phone.project("orbit", 600), phone.project("notes", 7200))
-        #expect(names(keeper.take([orbit, notes], waits: true)) == ["orbit", "notes"])
+        var (orbit, notes) = (phone.project("orbit", 600), phone.project("notes", 90_000))
+        #expect(names(keeper.take([orbit, notes], waits: true)) == ["orbit", "notes shut"])
         phone.now += 1
         keeper.hand(down: true)
-        notes = phone.written(notes)
-        #expect(names(keeper.take([orbit, notes], waits: true)) == ["orbit", "notes"], "A finger is on it")
+        notes = phone.asks(notes)
+        #expect(names(keeper.take([orbit, notes], waits: true)) == ["orbit", "notes shut"], "A finger is on it")
         phone.now += 1
         keeper.hand(down: false)
-        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes"], "It presses something now")
+        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes shut"], "It presses something now")
         phone.now += 2
-        #expect(names(keeper.take([orbit, notes])) == ["notes", "orbit"])
-        // All have told theirs: from now on it holds, by that touch.
-        orbit = phone.written(orbit)
-        #expect(names(keeper.take([orbit, notes])) == ["notes", "orbit"])
+        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes"])
+        // All have told theirs: from now on they hold, by that touch.
+        notes = phone.asks(notes, false)
+        #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes"])
+        orbit = phone.project("orbit", 90_000)
+        #expect(names(keeper.take([orbit, notes])).allSatisfy { !$0.hasSuffix("shut") })
     }
 
-    /// Put in order again for a person who used it before, it is seen from its
-    /// top: once, and never while they use it.
-    @Test func theListIsSeenFromItsTopOnceItWasMadeAnew() {
+    /// Looked at again for a person who used it before, it is seen from its top:
+    /// once, and never while they use it.
+    @Test func theListIsSeenFromItsTopOnceItsDrawersWereLookedAtAgain() {
         let phone = Phone()
         defer { phone.end() }
         let keeper = phone.keeper()
@@ -122,7 +130,7 @@ import Testing
         phone.now += 7200
         keeper.returned()
         keeper.touch()
-        #expect(renewals() == 1, "Under the finger nothing moves")
+        #expect(renewals() == 1, "Under the finger it stays")
         phone.now += 2
         #expect(renewals() == 2)
         #expect(renewals() == 2)
@@ -133,15 +141,17 @@ import Testing
         let phone = Phone()
         defer { phone.end() }
         let keeper = phone.keeper()
-        var (orbit, notes) = (phone.project("orbit", 600), phone.project("notes", 7200))
+        let orbit = phone.project("orbit", 600)
+        var notes = phone.asks(phone.project("notes", 90_000))
         keeper.touch()
         phone.now += 5
-        notes = phone.written(notes)
-        #expect(names(keeper.take([orbit, notes], waits: true)) == ["notes", "orbit"])
+        #expect(names(keeper.take([orbit, notes], waits: true)) == ["orbit", "notes"])
+        notes = phone.asks(notes, false)
+        #expect(names(keeper.take([orbit, notes], waits: true)) == ["orbit", "notes shut"], "It is waited for")
         phone.now += 6
-        #expect(names(keeper.take([orbit, notes], waits: true)) == ["notes", "orbit"])
-        orbit = phone.written(orbit)
-        #expect(names(keeper.take([orbit, notes], waits: true)) == ["notes", "orbit"])
+        #expect(names(keeper.take([orbit, notes], waits: true)) == ["orbit", "notes shut"])
+        notes = phone.asks(notes)
+        #expect(names(keeper.take([orbit, notes], waits: true)) == ["orbit", "notes shut"], "They hold now")
     }
 
     /// How far a clock is ahead is read again and again and is never twice the
@@ -249,13 +259,14 @@ import Testing
         }
     }
 
-    @Test func theComputerThePhoneIsConnectedWithBearsNoNameAndTheOthersDo() throws {
+    /// Each project says which computer it is on, that of the one the phone is
+    /// connected with too.
+    @Test func eachProjectSaysItsComputerWhereTheListHasSeveral() throws {
         defer { fleet.shutdown() }
         let studio = try computer("Studio", "orbit", 1, 600)
         #expect(stands() == ["orbit", "- Agent 1 working"], "One alone has no name anywhere")
         let other = try computer("workbench", "notes", 2, 60)
-        #expect(stands() == ["notes@workbench", "- Agent 2 working", "orbit", "- Agent 1 working"])
-        // Another project of that name: both say which is which.
+        #expect(stands() == ["notes@workbench", "- Agent 2 working", "orbit@Studio", "- Agent 1 working"])
         let third = try computer("attic", "orbit", 3, 6000)
         #expect(stands().filter { !$0.hasPrefix("-") } == ["notes@workbench", "orbit@Studio", "orbit@attic"])
 
@@ -265,8 +276,10 @@ import Testing
         #expect(stands().count == 6)
         // The person disconnects one: it leaves the list at once.
         third.leave()
-        #expect(stands() == ["notes@workbench lost", "- Agent 2", "orbit", "- Agent 1 working"])
+        #expect(stands() == ["notes@workbench lost", "- Agent 2", "orbit@Studio", "- Agent 1 working"])
         #expect(fleet.listed.map(\.id) == [studio.id, other.id])
+        other.leave()
+        #expect(stands() == ["orbit", "- Agent 1 working"], "It is alone again")
     }
 
     /// One the person disconnected is out of the list also when the app begins
@@ -324,6 +337,73 @@ import Testing
         #expect(KeptLists.of(other.id) == nil && KeptLists.of(studio.id) != nil)
     }
 
+    /// A list that was kept while a look at a row counted is read by the rules
+    /// of now. Of a computer that does not tell when they wrote it has only when
+    /// they looked, and a branch goes by its first conversation in it.
+    @Test func aListThatWasKeptBeforeStandsByTheRulesOfNow() throws {
+        let now = UInt64(Date.now.timeIntervalSince1970)
+        let works = try ProjectCatalog(
+            reading: Data(
+                #"""
+                {"version":1,"agents":[],"workspaces":[{"id":"w1","root":"/code/orbit","project":"orbit","name":"orbit",
+                "folder":"/code/orbit","branch":"main","terminals":[1],"git":true},{"id":"w2","root":"/code/orbit",
+                "project":"orbit","name":"Look into it","folder":"/ws/look","branch":"look","terminals":[2,3],"git":true}]}
+                """#.utf8)).workspaces
+        /// What it shows: how far in each row stands, its name and how long ago
+        /// they wrote there.
+        func rows(_ list: KeptList) -> [String] {
+            let drawers = list.drawers(on: UUID(), called: "Studio", at: Date(timeIntervalSince1970: TimeInterval(now)))
+            let page = ListPage(drawers, ListOrder.fresh(drawers))
+            return page.rows.filter(\.kind.isWork).map(page.look).map { look in
+                "\(look.deep) \(look.name)" + (look.age.map { " \($0)" } ?? "")
+            }
+        }
+        for wrote in [true, false] {
+            func time(_ ago: UInt64) -> [String: Any] { ["wrote": wrote ? now - ago : 0, "looked": now - ago] }
+            func agent(_ id: Int, _ name: String, _ ago: UInt64) -> [String: Any] {
+                ["id": id, "name": name, "mark": "codex", "strange": true, "talks": true, "time": time(ago)]
+            }
+            func entry(_ at: Int, _ name: String, _ agents: [[String: Any]], _ ago: UInt64) throws -> [String: Any] {
+                [
+                    "item": try #require(works[at].kept).base64EncodedString(), "folder": works[at].folder,
+                    "terminals": agents.compactMap { $0["id"] }, "task": at > 0, "name": name, "pinned": false,
+                    "time": time(ago), "agents": agents,
+                ]
+            }
+            let entries = [
+                try entry(0, "orbit", [agent(1, "Fix the list", 600)], 600),
+                try entry(1, "Look into it", [agent(2, "Look into it", 60), agent(3, "Second opinion", 120)], 60),
+            ]
+            let told: [String: Any] = [
+                "ahead": 0,
+                "drawers": [
+                    [
+                        "root": "/code/orbit", "name": "orbit", "letters": "Or", "hue": 3, "pinned": false,
+                        "archived": false, "time": time(60), "entries": entries,
+                    ] as [String: Any]
+                ],
+            ]
+            let before = try JSONDecoder().decode(KeptList.self, from: JSONSerialization.data(withJSONObject: told))
+            #expect(
+                rows(before) == ["0 look", "1 Look into it 60", "1 Second opinion 120", "0 Fix the list 600"], "\(wrote)")
+        }
+        // Kept by now, one that they only looked at has no age here either.
+        var drawer = ListDrawer(
+            id: "orbit", host: UUID(), kind: .project, root: "/code/orbit", name: "orbit",
+            time: Wrote(wrote: 0, looked: now))
+        var entry = ListEntry(
+            row: Projects.Row(workspace: works[0], folder: "/code/orbit", terminals: [1]), place: .own,
+            root: "/code/orbit", project: "orbit", name: "orbit", letters: "Or", hue: 3, state: .quiet)
+        entry.agents = [
+            ListAgent(id: 1, mark: "codex", name: "Fix the list", line: "", time: drawer.time, state: .quiet)
+        ]
+        drawer.entries = [entry]
+        ListComputer(rows: [], facts: [:], layout: Sidebar()).settle(&drawer)
+        let kept = try JSONDecoder().decode(KeptList.self, from: JSONEncoder().encode(KeptList([drawer])))
+        let agent = try #require(kept.drawers(on: UUID(), called: "Studio").first?.entries.first?.agents.first)
+        #expect(agent.name == "Fix the list" && agent.time == drawer.time && agent.age == nil)
+    }
+
     /// A second computer that is reached over SSH alone has one drawer, by when
     /// it was in front last; alone it has no heading, for the title is its name.
     @Test func aComputerReachedOverSSHIsADrawerOfItsOwn() throws {
@@ -337,12 +417,12 @@ import Testing
         #expect(ListPage(alone, ListOrder.fresh(alone), untitled: true).rows.map(\.kind) == [.sessions])
 
         _ = try computer("Studio", "orbit", 1, 600)
-        #expect(stands().first == "orbit")
+        #expect(stands().first == "orbit@Studio")
         fleet.list.look(at: ListDrawer.key(box.id, ""))
         let drawers = fleet.drawers(of: fleet.listed)
         let page = ListPage(drawers, ListOrder.fresh(drawers))
         #expect(page.drawers.map(\.name) == ["Box", "orbit"])
-        #expect(page.drawers[0].computer == nil && page.drawers[1].computer == nil)
+        #expect(page.drawers[0].computer == nil && page.drawers[1].computer == "Studio")
         #expect(page.rows.map(\.kind).prefix(2) == [.project, .sessions])
         guard case .tab(id) = page.lead(.name, page.rows[0]) else {
             Issue.record("It leads to \(page.lead(.name, page.rows[0]))")

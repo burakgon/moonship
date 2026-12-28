@@ -256,6 +256,43 @@ final class FormWordsTests: XCTestCase {
         XCTAssertNil(fleet.notice)
     }
 
+    /// A branch that has several conversations is asked for by its own name, and
+    /// what is written there names that work and none of them.
+    func testTheNameOfABranchIsAskedApartFromThoseOfItsConversations() async throws {
+        func list(_ more: String = "", _ name: String = "draw-less") -> String {
+            """
+            {"version":1,"workspaces":[{"id":"\(ScriptedComputer.id)","root":"/shop","project":"shop","name":"\(name)",\
+            "folder":"/shop/draw-less","branch":"topic","terminals":[1,2],"git":true,"deletable":true\(more)}],"agents":[]}
+            """
+        }
+        let stage = try await Stage([
+            "list": { _ in list() }, "rename": { words in list(#","named":true"#, words[2]) },
+        ])
+        defer { stage.close() }
+        let (fleet, host) = (stage.fleet, stage.host)
+        for (id, title) in [(TerminalID(1), "Draw less"), (2, "")] {
+            var facts = Facts(id: id)
+            (facts.program, facts.app, facts.status, facts.title) = ("claude", "claude-code", "idle", title)
+            host.facts[id] = facts
+            if host.terminals[id] == nil { host.terminals[id] = Terminal(id: id, host: host) }
+        }
+        host.layout.rows = [.terminal(1), .terminal(2)]
+        host.projects.arrange(on: host)
+        let branch = NameAsked.workspace(host.id, ScriptedComputer.id)
+        fleet.panel = .name(branch)
+        let field = try await stage.question()
+        XCTAssertEqual(field.text, "topic")
+        fleet.panel = nil
+        try await stage.until("The question is still there") { stage.over == nil }
+
+        fleet.answer(branch, "Lunar")
+        try await stage.until("It has no other name") { host.projects.row(of: ScriptedComputer.id)?.workspace?.name == "Lunar" }
+        XCTAssertEqual(stage.computer.asked("rename"), [["rename", ScriptedComputer.id, "Lunar"]])
+        XCTAssertEqual(host.entries.map(\.name), ["Lunar"])
+        XCTAssertEqual(host.entries.flatMap(\.agents).map(\.name), ["Draw less", "Claude Code"])
+        XCTAssertEqual([1, 2].map { host.facts[$0]?.name }, ["", ""])
+    }
+
     /// The session's own pages ask for names as well: the model of each keeps
     /// what is written, and the page asks again.
     func testTheNameOfANewFolderAndOfACopyOutlivesTheAppLock() async throws {

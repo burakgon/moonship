@@ -143,6 +143,49 @@ import Testing
         #expect(last([4: .done, 5: .snoozed]) == 4)
     }
 
+    /// What works in the project's own folder is put away and muted each by
+    /// itself, also where several were opened as one piece of work, and a branch
+    /// with all that is on it. What went as one comes back as one.
+    @Test func aConversationInTheProjectsFolderGoesByItselfAndABranchWithAllThatIsOnIt() throws {
+        let host = Computer(Profile(name: "Studio", endpoint: .init(host: "studio.invalid", user: "dev")))
+        let shared = #""shared":true"#
+        let beside = row("orbit", "Look", [2, 3], shared).replacingOccurrences(of: "/ws/Look", with: "/code/orbit")
+        let rows = [row("orbit", nil, [1], shared), beside, row("orbit", "Skip", [4, 5])]
+        host.projects.take(
+            try ProjectCatalog(
+                reading: Data(#"{"version":1,"agents":[],"workspaces":[\#(rows.joined(separator: ","))]}"#.utf8)), on: host)
+        for id: TerminalID in 1...5 {
+            var facts = Facts(id: id)
+            (facts.program, facts.app, facts.status) = ("claude", "claude-code", "idle")
+            host.facts[id] = facts
+            host.layout.rows.append(.terminal(id))
+        }
+        host.projects.arrange(on: host)
+        /// Each row by what its computer puts away for it, and what it mutes.
+        func marks(_ put: [MarkedRow] = [], muted: Set<String> = []) -> [String] {
+            var list = ListState()
+            var wrote = [MarkedRow: Wrote]()
+            for id: TerminalID in 1...5 { wrote[.terminal(id)] = Wrote(wrote: Self.clock - UInt64(id), looked: Self.clock) }
+            list.wrote = WroteTimes(rows: wrote)
+            for row in put { list.marks[row] = RowMark(put: .done, at: Self.clock, why: .person) }
+            list.muted = muted
+            host.layout.list = list
+            let drawers = host.listing.drawers(on: Self.id, called: "Studio") { host.putAway($0) }
+            var order = ListOrder()
+            let foot = "done-" + ListDrawer.key(Self.id, "/code/orbit")
+            let page = ListPage(drawers, order.take(Self.clock, drawers.map { $0.told { time, _ in time } }), opened: [foot])
+            return page.rows.filter(\.kind.isWork).map { row in
+                let entry = page.drawers[row.drawer].entries[row.entry]
+                let (put, mute) = (host.marked(row, entry)?.word ?? "none", host.muted(row, entry)?.word ?? "none")
+                return put == mute ? put : put + "/" + mute
+            }
+        }
+        #expect(marks() == ["1", "2", "3", "id-Skip", "none", "none"])
+        #expect(marks([.terminal(2)], muted: ["2"]) == ["1", "3", "id-Skip", "none", "none", "2"])
+        #expect(marks([.workspace("id-Look")]) == ["1", "id-Skip", "none", "none", "id-Look/2", "id-Look/3"])
+        #expect(marks(muted: ["id-Look"]) == ["1", "2/id-Look", "3/id-Look", "id-Skip", "none", "none"])
+    }
+
     /// A project's name leads back to the conversation in front there, where
     /// nobody wrote in any: its computer tells no more often than once a minute
     /// that one was looked at. One that was written in later goes before it.

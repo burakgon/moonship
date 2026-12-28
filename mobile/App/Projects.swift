@@ -39,9 +39,9 @@ final class Projects {
     /// How much of each of them is there, in percent, by its id: asked for
     /// while its row is in sight.
     private(set) var arrived = [String: Int]()
-    /// The agent new work starts with, by the folder of its project and by ""
+    /// The profile new work starts with, by the folder of its project and by ""
     /// that of every project that chose none: known in the same way.
-    private(set) var usual = ["": "claude"]
+    private(set) var usual = [String: String]()
     private(set) var catalog: ProjectCatalog? {
         didSet {
             profiles = catalog?.profiles
@@ -510,9 +510,11 @@ final class Projects {
     }
 
     private func usual(on host: Computer) -> [String: String] {
-        let program = { (root: String?) in host.lastStarted(in: root).program?.nilIfEmpty }
-        var usual = ["": program(nil) ?? host.installedAgents.first.map(AgentName.mark) ?? "claude"]
-        for item in rows.compactMap(\.workspace) where item.lastStart != nil { usual[item.root] = program(item.root) }
+        var usual = [String: String]()
+        usual[""] = host.lastStarted(in: nil).profile
+        for item in rows.compactMap(\.workspace) where item.lastStart != nil {
+            usual[item.root] = host.lastStarted(in: item.root).profile
+        }
         return usual
     }
 

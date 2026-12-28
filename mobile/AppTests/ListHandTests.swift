@@ -105,10 +105,10 @@ import XCTest
         try await stage.until("It does not come after that") { stage.has("network-more") }
     }
 
-    /// After an hour without a touch the list is in another order: it is seen
-    /// from its top then, where what they wrote in last stands. While it is
+    /// After an hour without a touch its drawers are looked at again: it is
+    /// seen from its top then, where what they wrote in last stands. While it is
     /// used it stays where it was left.
-    func testTheListIsSeenFromItsTopOnceItsOrderWasMadeAnew() async throws {
+    func testTheListIsSeenFromItsTopOnceItsDrawersWereLookedAtAgain() async throws {
         let stage = try await stage((1...30).map { "work \($0)" })
         defer { stage.close() }
         let keeper = stage.fleet.list

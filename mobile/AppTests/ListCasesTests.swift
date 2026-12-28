@@ -22,7 +22,6 @@ private final class ListCasesMarker {}
         let name: String
         /// here, there, lost or off.
         let how: String
-        var usual = "claude-code"
         var workspaces = [[String: Any]]()
         var temps = [[String: Any]]()
         var coming = [[String: Any]]()
@@ -40,12 +39,11 @@ private final class ListCasesMarker {}
 
         func catalog() throws -> ProjectCatalog {
             let programs = ["claude", "codex", "agy", "pi"]
-            let agent = programs.first { TheListsCases.itself($0) == usual } ?? "claude"
             return try ProjectCatalog(
                 reading: JSONSerialization.data(withJSONObject: [
                     "version": 1, "workspaces": workspaces, "temps": temps, "coming": coming, "agents": programs,
                     "profiles": programs.map { ["id": $0, "agent": $0, "title": AgentName.title($0)] },
-                    "lastStart": ["profile": agent, "always": agent],
+                    "lastStart": ["profile": "claude", "always": "claude"],
                 ]))
         }
 
@@ -113,7 +111,7 @@ private final class ListCasesMarker {}
                 (listing.now, listing.ahead, listing.lost) = (clock, 0, one.how == "lost")
                 return listing.drawers(on: host.id, called: one.name)
             }
-            return shown.count > 1 ? drawers.naming(here: shown.first { $0.told.how == "here" }?.host.id) : drawers
+            return shown.count > 1 ? drawers.naming() : drawers
         }
 
         /// The page after what the case says that hands did.
@@ -181,7 +179,6 @@ private final class ListCasesMarker {}
             return terminals
         }
         switch fields[0] {
-        case "usual": one.usual = fields[1]
         case "workspace":
             let (key, project, name, branch) = (fields[1], fields[2], fields[3], fields[4])
             let root = "/code/" + project
@@ -274,6 +271,17 @@ private final class ListCasesMarker {}
         }
     }
 
+    /// What stands at the head of a row, as the cases tell it: an agent by its
+    /// own word, with the branch it is alone on.
+    private static func mark(_ look: RowLook) -> String {
+        switch look.head {
+        case .agent(let program, _): itself(program ?? "moonship") + (look.apart ? "+branch" : "")
+        case .branch: "branch"
+        case .shell: "shell"
+        case .none: ""
+        }
+    }
+
     /// A row as the cases tell it. The words the app translates are said in
     /// the phone's language.
     private static func told(_ row: ListRow, _ page: ListPage, _ of: Case) -> String {
@@ -317,7 +325,7 @@ private final class ListCasesMarker {}
                 }
             words = [
                 "\(look.deep)", kind, look.name, drawer.lost ? "lost" : word(look.state), age(look.age), look.line,
-                look.mark.map(itself) ?? "", pull,
+                mark(look), pull,
             ]
         }
         return words.map { $0.isEmpty ? "-" : $0 }.joined(separator: "\t")
@@ -384,9 +392,9 @@ private final class ListCasesMarker {}
     }
 
     /// What is typed finds an agent by its name, by what it says and by its
-    /// maker's name, under its project's heading; the first agent of a piece
-    /// of work stands over the others found in it; a project, a piece of work
-    /// or a computer found shows all of it; and nothing is shut meanwhile.
+    /// maker's name, under its project's heading; a branch stands over those of
+    /// its conversations that are found; a project, a piece of work or a
+    /// computer found shows all of it; and nothing is shut meanwhile.
     @Test func theSearchFindsAgentsUnderTheirProjects() throws {
         func found(_ query: String, _ more: String...) throws -> [String] {
             let made = Self.make(
@@ -415,20 +423,20 @@ private final class ListCasesMarker {}
             }
         }
         #expect(try found("render") == ["project orbit", "agent Review of render.rs"])
-        #expect(try found("measuring") == ["project orbit", "task Skip the frames"])
+        #expect(try found("measuring") == ["project orbit", "task skip", "agent Skip the frames"])
         #expect(
-            try found("codex")
-                == ["project orbit", "agent Review of render.rs", "task Skip the frames", "agent Second opinion"])
+            try found("codex") == ["project orbit", "agent Review of render.rs", "task skip", "agent Second opinion"])
         #expect(try found("antigravity") == ["project atlas", "agent Limits for four routes"])
-        #expect(try found("skip idle") == ["project orbit", "task Skip the frames", "agent Second opinion"])
+        #expect(
+            try found("skip idle") == ["project orbit", "task skip", "agent Skip the frames", "agent Second opinion"])
         #expect(try found("atlas") == ["project atlas", "agent Limits for four routes"])
         #expect(try found("nothing like it").isEmpty)
         // All of a computer, by its name, in the order it stands in.
         #expect(
             try found("studio")
                 == [
-                    "project orbit", "agent Review of render.rs", "agent Fix the list", "task Skip the frames",
-                    "agent Second opinion", "project atlas", "agent Limits for four routes",
+                    "project orbit", "agent Review of render.rs", "agent Fix the list", "task skip",
+                    "agent Skip the frames", "agent Second opinion", "project atlas", "agent Limits for four routes",
                 ])
         // One that sleeps by that word in both languages, also while nobody
         // has read its answer, and by what it said last.

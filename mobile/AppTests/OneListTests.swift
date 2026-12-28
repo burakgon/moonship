@@ -138,9 +138,17 @@ import Testing
         #expect(try opens("done", unseen: true) == 2, "It is done")
         #expect(try opens("working") == 1, "It works: back to where the person was")
         #expect(try opens("idle") == 1, "Nothing is new")
-        // With a row for each agent, each leads to its own.
+        // With several the row is its branch's, which leads back to where the
+        // person was whoever asks, and the row of each leads to its own.
         host.facts[3]?.app = "codex"
-        #expect(try opens("working") == 2, "Its row is that of its first agent")
+        #expect(try opens("blocked") == 1, "Its own row says that it asks")
+        let drawers = fleet.drawers(of: [host])
+        let page = ListPage(drawers, fleet.list.take(drawers))
+        for row in page.rows where row.kind.isWork && row.kind != .task {
+            fleet.follow(page.lead(.name, row), of: page.drawers[row.drawer])
+            #expect(host.selected == (row.kind == .agent(0) ? 2 : 3))
+        }
+        #expect(page.rows.map(\.kind) == [.project, .task, .agent(0), .agent(1)])
     }
 
     /// A plan's stop, as `sidebar/list.rs` tells it: no failure; under
@@ -346,12 +354,13 @@ import Testing
     }
 
     /// A conversation has one name wherever it is said: in the list, on its tab
-    /// and over its chat.
+    /// and over its chat. A branch that has several has one of its own.
     @Test func aConversationHasOneNameWhereverItIsSaid() throws {
-        /// The names of the two agents of a piece of work, whose first words
-        /// were "Look into the bridge", as the list has them and as their tabs do.
+        /// What the row of a piece of work is called whose first words were "Look
+        /// into the bridge", and each of its agents, as the list has them and as
+        /// their tabs do.
         func names(
-            named: Bool = false, title: String = "", given: String = "", folder: String = "/ws/bridge"
+            _ agents: Int = 2, named: Bool = false, title: String = "", given: String = "", folder: String = "/ws/bridge"
         ) throws -> [String] {
             let host = Computer(Profile(name: "Studio", endpoint: .init(host: "studio.invalid", user: "dev")))
             host.projects.take(
@@ -359,31 +368,85 @@ import Testing
                     reading: Data(
                         #"""
                         {"version":1,"agents":[],"workspaces":[{"id":"w","root":"/orbit","project":"orbit",
-                        "name":"\#(folder == "/orbit" ? "orbit" : "Look into the bridge")","folder":"\#(folder)","branch":"main",
-                        "terminals":[1,2],"git":true,"named":\#(named)}]}
+                        "name":"\#(folder == "/orbit" ? "orbit" : "Look into the bridge")","folder":"\#(folder)",
+                        "branch":"ms/bridge","terminals":\#(Array(1...agents)),"git":true,"named":\#(named)}]}
                         """#.utf8)), on: host)
-            for (id, title) in [(TerminalID(1), title), (2, "")] {
+            let tabs = [(TerminalID(1), title), (2, "")].prefix(agents)
+            for (id, title) in tabs {
                 var facts = Facts(id: id)
                 (facts.program, facts.app, facts.status) = ("claude", "claude-code", "idle")
                 (facts.title, facts.name) = (title, id == 1 ? given : "")
                 host.facts[id] = facts
                 host.terminals[id] = Terminal(id: id, host: host)
             }
-            host.layout.rows = [.terminal(1), .terminal(2)]
+            host.layout.rows = tabs.map { .terminal($0.0) }
             host.projects.arrange(on: host)
-            let listed = host.entries.flatMap(\.agents).map(\.name)
-            #expect([1, 2].compactMap { host.terminals[$0]?.called } == listed)
-            #expect(host.called(1, given: false) == (given.isEmpty ? listed[0] : try names(named: named, title: title, folder: folder)[0]))
-            return listed
+            let entry = try #require(host.entries.first)
+            let listed = entry.agents.map(\.name)
+            #expect(tabs.compactMap { host.terminals[$0.0]?.called } == listed)
+            let without = given.isEmpty ? listed[0] : try names(agents, named: named, title: title, folder: folder)[1]
+            #expect(host.called(1, given: false) == without)
+            return [entry.name] + listed
         }
-        #expect(try names() == ["Look into the bridge", "Claude Code"])
-        #expect(try names(title: "Flaky bridge") == ["Flaky bridge", "Claude Code"])
-        #expect(try names(title: "Claude Code") == ["Look into the bridge", "Claude Code"], "It says no more than its agent's name")
-        #expect(try names(named: true, title: "Flaky bridge") == ["Look into the bridge", "Claude Code"])
-        #expect(try names(named: true, title: "Flaky bridge", given: "Mine") == ["Mine", "Claude Code"])
+        for (one, name) in [
+            (try names(1), "Look into the bridge"), (try names(1, title: "Flaky bridge"), "Flaky bridge"),
+            // It says no more than its agent's name.
+            (try names(1, title: "Claude Code"), "Look into the bridge"),
+            (try names(1, named: true, title: "Flaky bridge"), "Look into the bridge"),
+            (try names(1, named: true, title: "Flaky bridge", given: "Mine"), "Mine"),
+        ] { #expect(one == [name, name]) }
+        // Of several the first has the words the work began with, until it has
+        // a title. What a person called the branch is the name of none of them,
+        // and what they called one of them is not the branch's.
+        #expect(try names() == ["ms/bridge", "Look into the bridge", "Claude Code"])
+        #expect(try names(title: "Flaky bridge") == ["ms/bridge", "Flaky bridge", "Claude Code"])
+        #expect(try names(given: "Mine") == ["ms/bridge", "Mine", "Claude Code"])
+        #expect(try names(named: true) == ["Look into the bridge", "Claude Code", "Claude Code"])
+        #expect(try names(named: true, title: "Flaky bridge") == ["Look into the bridge", "Flaky bridge", "Claude Code"])
+        #expect(try names(named: true, given: "Mine") == ["Look into the bridge", "Mine", "Claude Code"])
         // In the project's own folder the project's name is none of a conversation.
-        #expect(try names(folder: "/orbit") == ["Claude Code", "Claude Code"])
-        #expect(try names(title: "Flaky bridge", folder: "/orbit") == ["Flaky bridge", "Claude Code"])
+        #expect(try names(folder: "/orbit") == ["orbit", "Claude Code", "Claude Code"])
+        #expect(try names(title: "Flaky bridge", folder: "/orbit") == ["orbit", "Flaky bridge", "Claude Code"])
+    }
+
+    /// An agent has its mark in the colour of its profile, if that has one and
+    /// is not the one new work starts with there.
+    @Test func anAgentOfAnotherAccountHasTheColourOfThat() throws {
+        /// The colour of the agent of each project, by the profile it was
+        /// started through.
+        func hues(_ profiles: [TerminalID: String], last: String = "claude") throws -> [Int?] {
+            let host = Computer(Profile(name: "Studio", endpoint: .init(host: "studio.invalid", user: "dev")))
+            func project(_ name: String, _ id: TerminalID, _ more: String = "") -> String {
+                #"""
+                {"id":"w\#(id)","root":"/\#(name)","project":"\#(name)","name":"\#(name)","folder":"/\#(name)",
+                "branch":"main","terminals":[\#(id)],"git":true\#(more)}
+                """#
+            }
+            let rows = [project("orbit", 1), project("notes", 2, #","lastStart":{"always":"claude@work"}"#)]
+            host.projects.take(
+                try ProjectCatalog(
+                    reading: Data(
+                        #"""
+                        {"version":1,"agents":["claude","codex"],"workspaces":[\#(rows.joined(separator: ","))],
+                        "profiles":[{"id":"claude","agent":"claude","title":"Claude Code"},
+                        {"id":"claude@work","agent":"claude","title":"Claude Code · Work","colour":"green"},
+                        {"id":"codex","agent":"codex","title":"Codex"}],
+                        "lastStart":{"profile":"\#(last)","always":"\#(last)"}}
+                        """#.utf8)), on: host)
+            for id: TerminalID in [1, 2] {
+                var facts = Facts(id: id)
+                (facts.program, facts.app, facts.status) = ("claude", "claude-code", "idle")
+                host.facts[id] = facts
+            }
+            (host.layout.rows, host.layout.profiles) = ([.terminal(1), .terminal(2)], profiles)
+            host.projects.arrange(on: host)
+            return host.entries.flatMap(\.agents).map(\.hue)
+        }
+        let green = ProjectHue.index("green")
+        #expect(green != nil)
+        #expect(try hues([:]) == [nil, nil], "The agent's own has no colour")
+        #expect(try hues([1: "claude@work", 2: "claude@work"]) == [green, nil], "Notes starts with it")
+        #expect(try hues([1: "claude@work"], last: "claude@work") == [nil, nil])
     }
 
     @Test func aNameFromATaskEndsBeforeItsLittleWords() {

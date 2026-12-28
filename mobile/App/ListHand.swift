@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// The person's hand on a window. While there is one the list stands still:
-/// its order holds (`ListKeeper`), what moves all that stands in it waits, and
-/// the menu of a row stays as it was when the finger came down.
+/// The person's hand on a window. While there is one the drawers of the list
+/// hold (`ListKeeper`), what moves all that stands in it waits, and the menu of a
+/// row stays as it was when the finger came down.
 @MainActor @Observable
 final class ListHand {
     /// How often a finger came down on the list.

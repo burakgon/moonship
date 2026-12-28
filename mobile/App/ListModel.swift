@@ -50,9 +50,12 @@ enum WorkspaceState: Int, Comparable {
     /// own, with that profile's title (0.25): said where the maker's name
     /// would be.
     var profiles: [TerminalID: String] = [:]
-    /// The agent new work starts with, by the folder of its project, and by
-    /// "" that of every project that chose none: its mark is not told.
-    var usual = ["": "claude"]
+    /// The colours of the profiles that have one, by the id of each, and the
+    /// profile new work starts with, by the folder of its project and by ""
+    /// that of every project that chose none: an agent in another one has its
+    /// mark in that one's colour.
+    var colours: [String: Int] = [:]
+    var usual: [String: String] = [:]
     /// It does not answer: how anything goes there nobody knows.
     var lost = false
     var words = ChatWords.shared
@@ -197,26 +200,31 @@ enum WorkspaceState: Int, Comparable {
         return Int(clamping: now >= time ? now - time : 0)
     }
 
-    /// When the person last wrote in a row and last looked at it, by the
-    /// computer's clock. One that does not tell when they wrote says only when
-    /// they looked, or since when its agents are as they are.
-    private func time(_ row: MarkedRow?, _ terminals: [TerminalID]) -> Wrote {
-        if let told = layout.list?.wrote {
-            // At the latest when the last of its own was.
-            return ([row] + terminals.map { .terminal($0) }).compactMap { $0.flatMap { told.rows[$0] } }
-                .reduce(Wrote(wrote: 0, looked: 0)) { $0.or(later: $1) }
-        }
-        let touched = layout.list?.touched ?? [:]
-        let looked =
-            row.flatMap { touched[$0] } ?? terminals.compactMap { touched[.terminal($0)] }.max()
-            ?? terminals.compactMap { layout.since[$0] }.max()
-        return Wrote(wrote: 0, looked: looked ?? 0)
+    /// When the person last wrote in a Terminal and last looked at it, by the
+    /// computer's clock. One that does not tell when they wrote knows when they
+    /// were at a row, or since when its agent is as it is: that is the best
+    /// there is, and is taken for both.
+    private func time(of id: TerminalID) -> Wrote {
+        if let told = layout.list?.wrote { return told.rows[.terminal(id)] ?? .never }
+        // What is told of a tab is told of the one that all its Helpers go back to.
+        var tab = id
+        while let opener = layout.parents[tab], opener != id { tab = opener }
+        return (layout.list?.touched[.terminal(tab)] ?? layout.since[id]).map(Wrote.init(at:)) ?? .never
+    }
+
+    /// And in a workspace: at the latest when it was the last of its own.
+    private func time(of item: ProjectWorkspace?, _ open: [TerminalID]) -> Wrote {
+        let own = open.map(time(of:)).reduce(Wrote.never) { $0.or(later: $1) }
+        guard let row = item.map({ MarkedRow.workspace($0.id.word) }) else { return own }
+        if let told = layout.list?.wrote { return told.rows[row]?.or(later: own) ?? own }
+        return layout.list?.touched[row].map(Wrote.init(at:)) ?? own
     }
 
     /// What the end of a row says: since when it goes as its sign says, else
-    /// how long ago the person last wrote there, or looked at it.
+    /// how long ago the person last wrote there. That they looked at it is
+    /// never told.
     private func age(_ state: WorkspaceState, since: Int?, _ time: Wrote, now: UInt64?) -> Int? {
-        state.rests ? Self.ago(time.wrote > 0 ? time.wrote : time.looked, now: now) : since
+        state.rests ? Self.ago(time.wrote, now: now) : since
     }
 
     private func mark(_ id: TerminalID) -> String? { facts[id].flatMap(AgentName.maker)?.program }
@@ -241,12 +249,11 @@ enum WorkspaceState: Int, Comparable {
         let silent = line.isEmpty || line == name || line == facts[id]?.displayName
         let said = state.tells && !silent ? line : ""
         if line == name || line.isEmpty { line = maker.flatMap { $0 == name ? nil : $0 } ?? "" }
-        // What is told of a tab is told of the one that all its Helpers go back to.
-        var tab = id
-        while let opener = layout.parents[tab], opener != id { tab = opener }
-        let (since, time) = (ago(id, now: now), time(.terminal(tab), [id]))
+        let (since, time) = (ago(id, now: now), time(of: id))
+        let profile = layout.profiles[id] ?? mark
+        let other = profile != usual[root] ?? usual[""]
         return ListAgent(
-            id: id, mark: mark, maker: maker, strange: mark != nil && mark != usual[root] ?? usual[""], name: name,
+            id: id, mark: mark, maker: maker, hue: other ? profile.flatMap { colours[$0] } : nil, name: name,
             line: ReviewSource.visible(line), said: ReviewSource.visible(said), ago: since,
             age: age(state, since: since, time, now: now), time: time, state: state,
             talks: facts[id].map(OneName.isAgent) == true,
@@ -402,13 +409,11 @@ enum WorkspaceState: Int, Comparable {
         let (open, tabs) = open(in: row)
         let item = row.workspace
         let root = place == .loose ? "" : item?.root ?? row.folder
-        // The first agent of a piece of work is the work itself. A program
-        // that only rings comes after the agents.
+        // A program that only rings comes after the agents.
         let talks = tabs.filter { facts[$0].map(OneName.isAgent) == true }
         let rings = tabs.filter { !talks.contains($0) && followed($0) }
-        let agents = (place == .task ? talks + rings : tabs.filter { talks.contains($0) || rings.contains($0) }).map {
-            agent($0, first: $0 == talks.first ? item?.named(in: place) : nil, in: root, now: now)
-        }
+        let first = item?.named(in: place, talks: talks.count)
+        let agents = (talks + rings).map { agent($0, first: $0 == talks.first ? first : nil, in: root, now: now) }
         let helpers = tabs.flatMap(helpers(of:)).filter(helperShows).map { id in
             var opener = layout.parents[id]
             while let at = opener, !agents.contains(where: { $0.id == at }) { opener = layout.parents[at] }
@@ -417,26 +422,31 @@ enum WorkspaceState: Int, Comparable {
         let project =
             place == .loose
             ? String(localized: "No Project") : ReviewSource.visible(names[root] ?? row.project)
+        let spreads = place == .task && item?.spreads(talks.count) == true
         let name =
             switch place {
             case .own: project
             case .loose: ReviewSource.visible(folder(row))
+            case .task where spreads: ReviewSource.visible(item?.ofBranch ?? row.project)
             case .task: agents.first { $0.id == talks.first }?.name ?? ReviewSource.visible(item?.name ?? row.project)
             }
-        let time = time(item.map { .workspace($0.id.word) }, open)
-        // Of several agents the first tells of itself alone, where that is known.
-        let lead = place == .task ? agents.first : nil
-        let its = lead.flatMap { agents.count > 1 && $0.time.wrote > 0 ? $0.time : nil } ?? time
-        let state = lead?.state ?? .quiet
-        let gone = item?.isGone == true && open.isEmpty
-        return ListEntry(
+        let time = time(of: item, open)
+        var entry = ListEntry(
             row: row, place: place, root: root, project: project, name: name,
             letters: letters ?? Computer.letters(row.project), hue: hue,
             last: last[row.id].flatMap { open.contains($0) ? $0 : nil } ?? tabs.first ?? open.first,
             front: selected.map(open.contains) == true,
             pinned: row.terminals.contains(where: layout.pins.contains), agents: agents, helpers: helpers,
-            line: lead?.line ?? "", said: gone ? String(localized: "Its folder is not there.") : lead?.said ?? "",
-            ago: lead?.ago, age: age(state, since: lead?.ago, its, now: now), time: time, state: state)
+            time: time, state: .quiet)
+        // A piece of work goes as its agent does. With that one alone the
+        // person was there when they were last in any tab of it. The agents of a
+        // branch that has several say it themselves.
+        let one = entry.one
+        if let one { (entry.line, entry.said, entry.ago, entry.state) = (one.line, one.said, one.ago, one.state) }
+        if item?.isGone == true && open.isEmpty { entry.said = String(localized: "Its folder is not there.") }
+        let its = one.flatMap { agents.count > 1 ? $0.time : nil } ?? time
+        entry.age = spreads ? nil : age(entry.state, since: entry.ago, its, now: now)
+        return entry
     }
 
     /// The chat or the Terminal of a project on its way: it works for as long
@@ -469,12 +479,32 @@ extension ProjectWorkspace {
             && (name == project || name == branch || branch.isEmpty && !sharesFolder)
     }
 
-    /// Itself where its name says what its first agent is at: the first words
-    /// written for it, or what a person called it. A folder in no project has
-    /// only the latter.
-    func named(in place: ListEntry.Place) -> ProjectWorkspace? {
-        place == .loose ? isNamed ? self : nil : isProjects ? nil : self
+    /// It works in a folder of its own, and not in its project's.
+    var isApart: Bool { !folder.utf8.elementsEqual(root.utf8) }
+
+    /// Whether the branch it is on has a row for itself, since several
+    /// conversations are on it, each with its own.
+    func spreads(_ talks: Int) -> Bool { talks > 1 && isApart && name != project }
+
+    /// What the row of that branch is called: as a person called the work, else
+    /// as the branch is.
+    var ofBranch: String { isNamed || branch.isEmpty ? name : branch }
+
+    /// Itself where its name says what the first of its `talks` conversations is
+    /// at: the first words written for it, or what a person called it. A folder
+    /// in no project has only the latter, and what they called a branch that has
+    /// several is the branch's own.
+    func named(in place: ListEntry.Place, talks: Int) -> ProjectWorkspace? {
+        if place == .loose { return isNamed ? self : nil }
+        return isProjects || isNamed && spreads(talks) ? nil : self
     }
+}
+
+extension Wrote {
+    static let never = Wrote(wrote: 0, looked: 0)
+    /// Of a computer that does not tell when a person wrote: they were there at
+    /// this time, which is taken for it.
+    init(at time: UInt64) { self.init(wrote: time, looked: time) }
 }
 
 /// The one name of a conversation, wherever it stands: in the list, on its
@@ -512,8 +542,9 @@ struct ListAgent: Identifiable {
     /// Its maker's name, or its profile's title where it was started
     /// through another profile than its agent's own.
     var maker: String?
-    /// It is not the agent new work starts with there: its mark is told.
-    var strange = false
+    /// The colour of its profile, where that has one and is not the one new
+    /// work starts with there.
+    var hue: Int?
     let name: String
     /// How much of its name it shares with another one's in its project.
     var shared = 0
@@ -527,7 +558,7 @@ struct ListAgent: Identifiable {
     var age: Int?
     /// When the person last wrote to it and last looked at it, by its
     /// computer's clock.
-    var time = Wrote(wrote: 0, looked: 0)
+    var time = Wrote.never
     var state: WorkspaceState
     /// It is an agent, with a conversation; else a program that rings.
     var talks = true
@@ -565,7 +596,8 @@ struct ListEntry: Identifiable {
     /// The folder of its project, "" for none, and what that is called.
     let root, project: String
     /// A piece of work goes by the name of its first agent's conversation,
-    /// else by its own; a folder in no project by that folder's.
+    /// else by its own, and a branch that has several by the branch's; a folder
+    /// in no project by that folder's.
     let name: String
     /// The branches of all its repositories, to find it by.
     var branches: String { row.workspace?.branches.joined(separator: " ") ?? "" }
@@ -581,19 +613,37 @@ struct ListEntry: Identifiable {
     var lifted = false
     /// Its project was archived: out of the list until those are shown.
     var archived = false
-    /// In the order of their tabs; in a piece of work its agents first.
+    /// In the order of their tabs, and after the agents what else wants the
+    /// person there.
     var agents: [ListAgent] = []
     var helpers: [ListHelper] = []
     /// How its own row goes, what it says, since when it goes so, and what
-    /// the row's end says: as its first agent, which is the piece of work.
+    /// the row's end says: as the agent that is the piece of work (``one``).
     var line = "", said = ""
     var ago: Int?, age: Int?
     /// When the person last wrote anywhere in it and last looked at it, by
     /// its computer's clock.
-    var time = Wrote(wrote: 0, looked: 0)
-    let state: WorkspaceState
+    var time = Wrote.never
+    var state: WorkspaceState
 
-    /// It works in a folder of its own, not in its project's: what the sign
-    /// after a name says in Notifications.
-    var apart: Bool { row.workspace.map { place != .loose && !$0.folder.utf8.elementsEqual($0.root.utf8) } ?? false }
+    /// It works in a folder of its own, not in its project's: on a branch of
+    /// its own, whose mark and pull request its row tells.
+    var apart: Bool { place != .loose && row.workspace?.isApart == true }
+
+    /// How many conversations are in it. A program that is no agent and wants
+    /// the person is none.
+    private var talks: Int { agents.count(where: \.talks) }
+
+    /// Its row is that of its branch alone, with a row for each of its
+    /// conversations one step in under it.
+    var spreads: Bool { place == .task && row.workspace?.spreads(talks) == true }
+
+    /// It has no row itself but where nothing is in it: what works in a
+    /// project's own folder stands there by itself, each by its own time, also
+    /// where several were opened as one piece of work.
+    var each: Bool { place != .task || !apart && talks > 1 }
+
+    /// The agent whose row is that of the workspace itself: a piece of work
+    /// goes by its first one, where its row is not its branch's.
+    var one: ListAgent? { each || spreads ? nil : agents.first }
 }

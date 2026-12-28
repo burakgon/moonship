@@ -73,11 +73,11 @@ extension ListPage {
     }
 
     /// A piece of work leads back to the tab the person used in it last, or
-    /// to its agent where that wants them; where several have rows there,
-    /// each leads to its own.
+    /// to its agent where that wants them or others have rows under it. A branch
+    /// that has several always leads back: each of those has a row of its own.
     private func lead(_ entry: ListEntry) -> ListLead {
         if let start = entry.start { return .start(start) }
-        if let one = entry.agents.first, entry.agents.count > 1 || one.state.wants { return .tab(one.id) }
+        if let one = entry.one, entry.agents.count > 1 || one.state.wants { return .tab(one.id) }
         if let last = entry.last ?? entry.agents.first?.id { return .tab(last) }
         // No tab is there to go to, and none is opened unasked.
         return entry.row.workspace.map { entry.place == .loose ? .none : .folder($0) } ?? .none
@@ -98,7 +98,7 @@ extension ListDrawer {
         // last: a computer tells that no more often than once a minute.
         let talks = entries.flatMap { entry in
             entry.agents.filter(\.talks).map { agent in
-                let row = entry.place == .task ? entry.time.or(later: agent.time) : agent.time
+                let row = entry.each ? agent.time : entry.time.or(later: agent.time)
                 return (
                     id: agent.id, here: agents.contains(agent.id) ? 0 : 1, wrote: row.wrote,
                     looked: entry.front && entry.last == agent.id ? .max : row.looked, own: agent.time

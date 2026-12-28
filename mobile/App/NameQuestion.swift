@@ -140,7 +140,7 @@ extension Fleet {
         guard let host = computer(asked) else { return "" }
         switch asked {
         case .tab(let tab): return host.facts[tab.id]?.name ?? ""
-        case .workspace(_, let id): return host.projects.row(of: id)?.workspace?.name ?? ""
+        case .workspace(_, let id): return host.projects.row(of: id).map(host.called) ?? ""
         case .project(_, let root): return host.projects.group(of: root)?.name ?? ""
         case .session: return ""
         }

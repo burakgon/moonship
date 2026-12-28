@@ -23,8 +23,11 @@ struct ListMetrics {
     /// One line by a name, a shell's or a session's, as the system's own rows stand.
     var single: CGFloat { 52 * scale }
     var mark: CGFloat { 20 * signs }
-    /// The mark of an agent that is not the usual one.
-    var strange: CGFloat { 19 * signs }
+    /// What stands at the head of a row and says what it is, and a Helper's.
+    var head: CGFloat { 18 * signs }
+    var helperHead: CGFloat { 15 * signs }
+    /// The mark of a branch, after a name.
+    var fork: CGFloat { 15 * signs }
     var name: CGFloat { 17 * scale }
     var line: CGFloat { 15 * scale }
     var age: CGFloat { 12 * scale }
@@ -33,8 +36,9 @@ struct ListMetrics {
     var helperTall: CGFloat { 48 * scale }
     var helperWords: CGFloat { 15 * scale }
     var helperSign: CGFloat { 16 * signs }
-    /// So far in stands what is under another row.
-    var step: CGFloat { 18 * signs }
+    /// So far in stands what belongs to another row: what is at its head is
+    /// under that one's name.
+    var step: CGFloat { head + gap }
     /// Over a project that is open, and under one.
     let between: CGFloat = 14
     /// The column of the projects' tiles, and the room between it and the
@@ -52,6 +56,8 @@ struct ListMetrics {
     /// So much a computer's name keeps beside a long one of a project, and with
     /// its sign.
     var place: CGFloat { 62 * min(scale, 1.5) + ComputerSign.width(line) + ComputerSign.gap }
+    /// With less room than so a branch is not told beside them.
+    var branch: CGFloat { 36 * min(scale, 1.5) + line + ComputerSign.gap }
 }
 
 /// The sign of an agent: its maker's mark, in one ink, the app's spark for any
@@ -180,7 +186,7 @@ struct DrawerTile: View {
 
 /// What a drawer is called: its project, and beside that its computer and its
 /// branch where either is told. A long name gives way to the computer's, which
-/// is cut in its middle; the branch is there only whole.
+/// is cut in its middle, and the branch to both.
 struct DrawerName: View {
     let drawer: ListDrawer
     let open: Bool
@@ -208,7 +214,11 @@ struct DrawerName: View {
     }
 
     private func on(_ branch: String) -> some View {
-        Text(verbatim: branch).font(.system(size: size.line)).foregroundStyle(Ink.tertiary)
+        HStack(alignment: .firstTextBaseline, spacing: ComputerSign.gap) {
+            ListMark(program: nil, branch: true, size: size.line)
+            Text(verbatim: branch).font(.system(size: size.line)).lineLimit(1).truncationMode(.middle)
+        }
+        .foregroundStyle(Ink.tertiary)
     }
 
     var body: some View {
@@ -216,7 +226,7 @@ struct DrawerName: View {
             VStack(alignment: .leading, spacing: 2) {
                 name.lineLimit(2)
                 place
-                if let branch = drawer.branch { on(branch).lineLimit(1).truncationMode(.middle) }
+                if let branch = drawer.branch { on(branch) }
             }
         } else {
             ViewThatFits(in: .horizontal) {
@@ -227,6 +237,12 @@ struct DrawerName: View {
                         on(branch)
                     }
                     .fixedSize()
+                    HStack(alignment: .firstTextBaseline, spacing: size.gap) {
+                        name.fixedSize()
+                        place.fixedSize()
+                        on(branch).frame(
+                            minWidth: size.branch, idealWidth: size.branch, maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 HelperLine(gap: size.gap, keeps: size.place) {
                     name.lineLimit(1)
@@ -295,17 +311,38 @@ struct PullNumber: View {
     }
 }
 
+/// What stands at the head of a row, under its project's tile, and says what it
+/// is.
+enum RowHead: Equatable {
+    /// A conversation: the program its agent's mark goes by, none where the app
+    /// has no mark for it, and the colour of its profile where that is not the
+    /// one new work starts with there.
+    case agent(String?, hue: Int?)
+    /// A branch of its own, whose conversations stand under it if there are
+    /// several, or where none is open.
+    case branch
+    /// Shells alone, or another program that wants the person.
+    case shell
+    /// Nothing is open there, or is not yet.
+    case none
+}
+
 /// What a row under a project shows.
 struct RowLook {
     var name: String
+    var head = RowHead.none
+    /// It is a conversation on a branch of its own: that one's mark stands
+    /// after its name.
+    var apart = false
     /// How much of its name another one's there begins with too.
     var shared = 0
     var state = WorkspaceState.quiet
     /// What is said to the person: a second line.
     var line = ""
     var age: Int?
-    /// The program of an agent that is not the usual one there.
-    var mark: String?
+    /// Its agent's name and the branch it has for itself, as they are said to
+    /// whom the marks say nothing.
+    var maker: String?, branch: String?
     var pull: PullNote?
     /// How far in it stands.
     var deep = 0
@@ -313,6 +350,13 @@ struct RowLook {
     var helper = false
     /// It is what the work beside the list shows.
     var lit = false
+
+    /// What VoiceOver calls it.
+    var spoken: String {
+        let on = branch.map { $0 == name ? String(localized: "Branch") : String(localized: "on \($0)") }
+        return [name, maker == name ? nil : maker, on, pull.map(PullMark.spoken)].compactMap { $0 }
+            .joined(separator: ", ")
+    }
 
     fileprivate var ink: Color {
         switch state {
@@ -323,31 +367,77 @@ struct RowLook {
     }
 }
 
-/// A row under a project: a name, and at its end how it goes or how long ago
-/// the person wrote there. A second line stands under it only where something
-/// is said to the person.
+/// A row under a project: at its head what it is, its name, and at its end how
+/// it goes or how long ago the person wrote there. A second line stands under it
+/// only where something is said to the person.
 struct WorkRow: View {
     let look: RowLook
     let size: ListMetrics
     /// How wide the list is.
     let width: CGFloat
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.colorScheme) private var scheme
 
     private var named: CGFloat { look.helper ? size.helperWords : size.name }
     private var signed: CGFloat { look.helper ? size.helperSign : size.sign }
+    /// Where its words begin, and where what is at its head does: under its
+    /// project's tile, or under the name of the row it belongs to.
+    private var words: CGFloat { size.words + CGFloat(look.deep) * size.step }
+    private var start: CGFloat { look.deep == 0 ? size.outside + size.inside : words - size.step }
+    /// Between a name and the mark of its branch.
+    private static let near: CGFloat = 5
 
     var body: some View {
+        let large = type.isAccessibilitySize
+        HStack(alignment: large ? .firstTextBaseline : .center, spacing: size.gap) {
+            head
+                .frame(width: words - size.gap - start, alignment: look.deep == 0 ? .center : .leading)
+                // In the middle of the letters of the name's first line.
+                .alignmentGuide(.firstTextBaseline) { [named] in $0[VerticalAlignment.center] + named * 0.35 }
+            says
+        }
+        .padding(.leading, start).padding(.trailing, size.outside + size.inside)
+        .background {
+            // As a sidebar marks the one chosen.
+            if look.lit {
+                RoundedRectangle(cornerRadius: Measure.corner).fill(Color.primary.opacity(0.12))
+                    .padding(.leading, start - size.inside).padding(.trailing, size.outside)
+            }
+        }
+        .transformEnvironment(\.wordsGround) { if look.lit { $0 = .chosen } }
+    }
+
+    /// At rest it steps back with its name, and is a step stronger with news.
+    private var head: some View {
+        let mark = look.helper ? size.helperHead : size.head
+        let quiet = look.state.rests && !look.lit ? Ink.tertiary : Ink.secondary
+        return Group {
+            switch look.head {
+            case .agent(let program, let hue):
+                ListMark(program: program, size: mark)
+                    .foregroundStyle(hue.map { ProjectHue.ink($0, dark: scheme == .dark) } ?? quiet)
+            case .branch: ListMark(program: nil, branch: true, size: mark).foregroundStyle(quiet)
+            case .shell:
+                Image(systemName: "apple.terminal").font(.system(size: mark * 0.8)).foregroundStyle(quiet)
+                    .frame(width: mark, height: mark).accessibilityHidden(true)
+            case .none: Color.clear.frame(width: mark, height: mark)
+            }
+        }
+    }
+
+    private var says: some View {
         Group {
             if type.isAccessibilitySize {
                 // Words have the whole width there, on two lines.
                 VStack(alignment: .leading, spacing: 4) {
                     name.lineLimit(2)
                     if !look.line.isEmpty { line.lineLimit(3) }
-                    if !look.state.rests || look.age != nil || look.mark != nil || look.pull != nil {
+                    if !look.state.rests || look.age != nil || look.apart || look.pull != nil {
                         HStack(spacing: size.apart) {
                             sign
                             age
-                            aside
+                            fork
+                            pull
                         }
                     }
                 }
@@ -355,8 +445,8 @@ struct WorkRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
             } else if look.line.isEmpty {
                 HStack(spacing: size.apart) {
-                    name.lineLimit(1).truncationMode(cut).frame(maxWidth: .infinity, alignment: .leading)
-                    aside
+                    called
+                    pull
                     if tells { age }
                     sign
                 }
@@ -364,8 +454,8 @@ struct WorkRow: View {
             } else {
                 VStack(spacing: 2) {
                     HStack(spacing: size.apart) {
-                        name.lineLimit(1).truncationMode(cut).frame(maxWidth: .infinity, alignment: .leading)
-                        aside
+                        called
+                        pull
                         sign
                     }
                     HStack(spacing: size.apart) {
@@ -376,16 +466,15 @@ struct WorkRow: View {
                 .frame(minHeight: look.helper ? size.helperTall : size.tall)
             }
         }
-        .padding(.leading, size.words + CGFloat(look.deep) * size.step).padding(.trailing, size.outside + size.inside)
-        .background {
-            // As a sidebar marks the one chosen: it begins a little before the
-            // names, which stay in their column.
-            if look.lit {
-                RoundedRectangle(cornerRadius: Measure.corner).fill(Color.primary.opacity(0.12))
-                    .padding(.leading, size.words - size.gap).padding(.trailing, size.outside)
-            }
+    }
+
+    /// The name, which gives way to the mark of its branch after it.
+    private var called: some View {
+        HStack(spacing: Self.near) {
+            name.lineLimit(1).truncationMode(cut)
+            fork
         }
-        .transformEnvironment(\.wordsGround) { if look.lit { $0 = .chosen } }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var name: some View {
@@ -399,16 +488,16 @@ struct WorkRow: View {
     @ViewBuilder private var sign: some View {
         if !look.state.rests { StatusGlyph(state: .init(look.state), size: signed) }
     }
-    @ViewBuilder private var aside: some View {
-        if let pull = look.pull { PullNumber(note: pull, size: size) }
-        if let mark = look.mark { ListMark(program: mark, size: size.strange).foregroundStyle(Ink.tertiary) }
+    @ViewBuilder private var fork: some View {
+        if look.apart { ListMark(program: nil, branch: true, size: size.fork).foregroundStyle(Ink.tertiary) }
     }
+    @ViewBuilder private var pull: some View { if let pull = look.pull { PullNumber(note: pull, size: size) } }
 
-    /// The room the name has before all that is at the end, but for the age.
+    /// The room the name has before all that is after it, but for the age.
     private var room: CGFloat {
-        let ends = (look.state.rests ? 0 : signed + size.apart) + (look.mark == nil ? 0 : size.strange + size.apart)
+        let ends = (look.state.rests ? 0 : signed + size.apart) + (look.apart ? size.fork + Self.near : 0)
         let pull = look.pull.map { wide("#\($0.number)", size.line, .regular) + size.apart } ?? 0
-        return width - size.words - size.outside - size.inside - CGFloat(look.deep) * size.step - ends - pull
+        return width - words - size.outside - size.inside - ends - pull
     }
 
     private func wide(_ words: String, _ size: CGFloat, _ weight: UIFont.Weight) -> CGFloat {

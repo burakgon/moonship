@@ -11,14 +11,10 @@ extension Fleet {
     }
 
     /// The projects of these computers with all that is in them, each by when
-    /// its person last wrote there. Of several each says which it is on, but
-    /// for the one the phone is connected with, through which it reaches the
-    /// others; that one says it too while it does not answer.
+    /// its person last wrote there. Of several each says which it is on.
     func drawers(of hosts: [Computer]) -> [ListDrawer] {
         let all = hosts.flatMap(drawers)
-        guard hosts.count > 1 else { return all }
-        let here = hosts.first { $0.profile.mode == .moonship && $0.profile.byItself }
-        return all.naming(here: here.flatMap { $0.silent ? nil : $0.id })
+        return hosts.count > 1 ? all.naming() : all
     }
 
     private func drawers(of host: Computer) -> [ListDrawer] {
@@ -32,13 +28,14 @@ extension Fleet {
         return listing.drawers(on: host.id, called: name) { host.putAway($0) }
     }
 
-    /// A computer without Moonship stands by when it was in front last.
+    /// A computer without Moonship does not tell when the person wrote there: it
+    /// is taken that they did when it was in front last.
     private func shells(of host: Computer, called name: String) -> ListDrawer {
         let key = ListDrawer.key(host.id, "")
         let looked = list.looked(at: key)
         var drawer = ListDrawer(
-            id: key, host: host.id, kind: .shells, root: "", name: name, place: name, lost: !host.online, plain: true,
-            front: host.selected ?? host.layout.ordered.first, time: Wrote(wrote: 0, looked: looked))
+            id: key, host: host.id, kind: .shells, root: "", name: name, place: name, lost: !host.online,
+            front: host.selected ?? host.layout.ordered.first, time: looked == 0 ? .never : Wrote(at: looked))
         drawer.age = ListComputer.ago(looked, now: UInt64(max(0, Date.now.timeIntervalSince1970)))
         return drawer
     }

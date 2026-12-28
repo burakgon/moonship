@@ -3,8 +3,9 @@ import MoonshipBridge
 
 /// The order of a window's list and its drawers, over all the computers it
 /// has: what is told of each project goes in, and how the list stands comes
-/// out. It holds while the person uses the window, and is made anew once they
-/// come back from an hour or more without a touch, before they see it.
+/// out. No drawer opens or shuts by itself while the person uses the window:
+/// they are looked at again once they come back from an hour or more without a
+/// touch, before they see them.
 @MainActor @Observable
 final class ListKeeper {
     /// Goes up as a hand does something to the list, or as it is looked at
@@ -15,22 +16,23 @@ final class ListKeeper {
     /// that came to by this device's clock: a clock is never read twice alike,
     /// and a second more would be taken for the person's own writing there.
     @ObservationIgnored private var times: [String: Told]
-    /// When each computer that tells no times was in front last.
+    /// When each computer without Moonship was in front last.
     @ObservationIgnored private var looks: [String: UInt64]
     @ObservationIgnored private var saved: Kept
     @ObservationIgnored private var touched = Date.distantPast
     /// A finger is on the screen.
     @ObservationIgnored private var down = false
-    /// Until then a touch does not hold the order yet: the app has just begun,
-    /// or come back, and the computers still tell what was written there
+    /// Until then a touch does not hold the drawers yet: the app has just
+    /// begun, or come back, and the computers still tell what went on there
     /// meanwhile. And the first touch since.
     @ObservationIgnored private var settles = Date.distantPast
     @ObservationIgnored private var early: UInt64?
     @ObservationIgnored private var again: Task<Void, Never>?
-    /// How often it was put in order again for a person who had used it before:
-    /// what they saw of it then is somewhere else, and they see it from its top.
+    /// How often its drawers were looked at again for a person who had used it
+    /// before: what they saw of it then is somewhere else, and they see it from
+    /// its top.
     @ObservationIgnored private(set) var renewals = 0
-    /// A hand held the order since it was made last.
+    /// A hand held them since they were looked at last.
     @ObservationIgnored private var held = false
     @ObservationIgnored private let store: UserDefaults
     /// What time it is; the tests have a clock of their own.
@@ -95,7 +97,7 @@ final class ListKeeper {
             return order.take(second, told)
         }
         guard !down, now().timeIntervalSince(touched) >= Self.rest else {
-            // Nothing changes its place under a finger.
+            // No drawer opens or shuts under a finger.
             order.touch(second)
             defer { order.release() }
             look(after: Self.rest)
@@ -112,7 +114,8 @@ final class ListKeeper {
         return shown
     }
 
-    /// Before it is taken: it is made anew where nobody holds it any more.
+    /// Before it is taken: its drawers are looked at again where nobody holds
+    /// them any more.
     private func renew() {
         if held, order.free(second) { (held, renewals) = (false, renewals + 1) }
     }
@@ -128,10 +131,9 @@ final class ListKeeper {
     /// A time a computer told by this device's clock, the same for good for
     /// what goes by `name`. Where one of the two clocks was put right it is
     /// another one.
-    private func here(_ time: UInt64, _ name: String?, ahead: TimeInterval) -> UInt64 {
+    private func here(_ time: UInt64, _ name: String, ahead: TimeInterval) -> UInt64 {
         guard time > 0 else { return 0 }
         let here = UInt64(max(1, (Double(time) - ahead).rounded()))
-        guard let name else { return here }
         if let known = times[name], known.told == time, max(known.here, here) - min(known.here, here) <= 60 {
             return known.here
         }
@@ -158,7 +160,7 @@ final class ListKeeper {
         changes += 1
     }
 
-    /// One that tells no times is in front now; when it was last.
+    /// A computer without Moonship is in front now; when it was last.
     func look(at drawer: String) {
         looks[drawer] = second
         save()

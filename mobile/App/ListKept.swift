@@ -10,7 +10,8 @@ struct KeptList: Codable, Equatable {
         let id: TerminalID
         let name: String
         let mark: String?
-        let strange, talks: Bool
+        var hue: Int?
+        let talks: Bool
         let time: Wrote
     }
 
@@ -19,6 +20,7 @@ struct KeptList: Codable, Equatable {
         let item: Data?
         let folder: String
         let terminals: [TerminalID]
+        /// It is a piece of work with a row, or rows under it.
         let task: Bool
         let name: String
         let last: TerminalID?
@@ -36,6 +38,10 @@ struct KeptList: Codable, Equatable {
         let entries: [Entry]
     }
 
+    /// None in a list that was kept while a look at a row counted: where its
+    /// computer does not tell when they wrote, that one has only when they
+    /// looked, and it names a branch as the first conversation on it.
+    private(set) var byWrote: Bool? = true
     /// By how many seconds its clock was ahead of this device's.
     let ahead: TimeInterval
     let drawers: [Drawer]
@@ -55,17 +61,15 @@ struct KeptList: Codable, Equatable {
                 root: drawer.root, name: drawer.name, letters: drawer.letters, hue: drawer.hue, pinned: drawer.pinned,
                 archived: drawer.archived, time: drawer.time,
                 entries: drawer.entries.enumerated().compactMap { at, entry in
-                    guard entry.start == nil, entry.place == .own || whole.contains(at) || !entry.agents.isEmpty else {
+                    let agents = entry.agents.filter { whole.contains(at) || alone.contains($0.id) }
+                    guard entry.start == nil, entry.place == .own || whole.contains(at) || !agents.isEmpty else {
                         return nil
                     }
                     return Entry(
                         item: entry.row.workspace?.kept, folder: entry.row.folder, terminals: entry.row.terminals,
-                        task: entry.place == .task, name: entry.name, last: entry.last, pinned: entry.pinned,
-                        time: entry.time,
-                        agents: entry.agents.filter { whole.contains(at) || alone.contains($0.id) }.map {
-                            Agent(
-                                id: $0.id, name: $0.name, mark: $0.mark, strange: $0.strange, talks: $0.talks,
-                                time: $0.time)
+                        task: !entry.each, name: entry.name, last: entry.last, pinned: entry.pinned, time: entry.time,
+                        agents: agents.map {
+                            Agent(id: $0.id, name: $0.name, mark: $0.mark, hue: $0.hue, talks: $0.talks, time: $0.time)
                         })
                 })
         }
@@ -76,12 +80,14 @@ struct KeptList: Codable, Equatable {
         var computer = ListComputer(rows: [], facts: [:], layout: Sidebar())
         computer.lost = true
         computer.now = UInt64(max(0, date.timeIntervalSince1970 + ahead))
+        let tells = byWrote == true || drawers.contains { $0.time.wrote > 0 }
+        let when = { (time: Wrote) in tells ? time : Wrote(at: time.looked) }
         return drawers.map { kept in
             var drawer = ListDrawer(
                 id: ListDrawer.key(host, kept.root), host: host, kind: kept.root.isEmpty ? .loose : .project,
                 root: kept.root, name: kept.name, letters: kept.letters, hue: kept.hue, place: place,
-                pinned: kept.pinned, archived: kept.archived, lost: true, time: kept.time, ahead: ahead)
-            drawer.entries = kept.entries.map { computer.entry($0, in: kept) }
+                pinned: kept.pinned, archived: kept.archived, lost: true, time: when(kept.time), ahead: ahead)
+            drawer.entries = kept.entries.map { computer.entry($0, in: kept, before: byWrote == nil, when) }
             computer.settle(&drawer)
             return drawer
         }
@@ -89,22 +95,28 @@ struct KeptList: Codable, Equatable {
 }
 
 extension ListComputer {
-    fileprivate func entry(_ kept: KeptList.Entry, in drawer: KeptList.Drawer) -> ListEntry {
+    fileprivate func entry(
+        _ kept: KeptList.Entry, in drawer: KeptList.Drawer, before: Bool, _ when: (Wrote) -> Wrote
+    ) -> ListEntry {
         let place: ListEntry.Place = drawer.root.isEmpty ? .loose : kept.task ? .task : .own
+        let item = kept.item.flatMap(ProjectWorkspace.init(kept:))
+        let branch = before && item?.spreads(kept.agents.count(where: \.talks)) == true ? item?.ofBranch : nil
         let agents = kept.agents.map { agent in
-            ListAgent(
-                id: agent.id, mark: agent.mark, strange: agent.strange, name: agent.name, line: "",
-                age: Self.ago(agent.time.wrote > 0 ? agent.time.wrote : agent.time.looked, now: now), time: agent.time,
-                state: .quiet, talks: agent.talks)
+            let time = when(agent.time)
+            return ListAgent(
+                id: agent.id, mark: agent.mark, maker: agent.mark.map(AgentName.title), hue: agent.hue,
+                name: agent.name, line: "", age: Self.ago(time.wrote, now: now), time: time, state: .quiet,
+                talks: agent.talks)
         }
-        return ListEntry(
-            row: Projects.Row(
-                workspace: kept.item.flatMap(ProjectWorkspace.init(kept:)), folder: kept.folder,
-                terminals: kept.terminals),
-            place: place, root: drawer.root, project: drawer.name, name: kept.name, letters: drawer.letters,
-            hue: drawer.hue, last: kept.last, pinned: kept.pinned, lifted: drawer.pinned, archived: drawer.archived,
-            agents: agents, age: Self.ago(kept.time.wrote > 0 ? kept.time.wrote : kept.time.looked, now: now),
-            time: kept.time, state: .quiet)
+        let time = when(kept.time)
+        var entry = ListEntry(
+            row: Projects.Row(workspace: item, folder: kept.folder, terminals: kept.terminals), place: place,
+            root: drawer.root, project: drawer.name, name: branch.map(ReviewSource.visible) ?? kept.name,
+            letters: drawer.letters, hue: drawer.hue, last: kept.last, pinned: kept.pinned, lifted: drawer.pinned,
+            archived: drawer.archived, agents: agents, time: time, state: .quiet)
+        // The conversations of a branch each say it themselves.
+        entry.age = entry.spreads ? nil : Self.ago(time.wrote, now: now)
+        return entry
     }
 }
 

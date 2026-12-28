@@ -20,6 +20,28 @@ extension Computer {
 
     func mark(_ row: MarkedRow) -> RowMark? { layout.list?.marks[row] }
 
+    /// The row this computer marks for a piece of work, or for an agent that
+    /// stands for itself: that one is put away alone, and comes back with all
+    /// that was opened as one piece of work only where it went with that.
+    func marked(_ row: ListRow, _ entry: ListEntry) -> MarkedRow? {
+        marked(row, entry) { putAway($0) != nil }
+    }
+
+    /// And the one whose notifications it mutes, in the same way.
+    func muted(_ row: ListRow, _ entry: ListEntry) -> MarkedRow? {
+        marked(row, entry) { layout.list?.muted.contains($0.word) == true }
+    }
+
+    private func marked(_ row: ListRow, _ entry: ListEntry, whole: (MarkedRow) -> Bool) -> MarkedRow? {
+        let work = entry.start == nil && entry.place == .task ? entry.row.workspace : nil
+        let all = work.map { MarkedRow.workspace($0.id.word) }
+        switch row.kind {
+        case .task: return all
+        case .agent(let n) where entry.each: return all.flatMap { whole($0) ? $0 : nil } ?? .terminal(entry.agents[n].id)
+        default: return nil
+        }
+    }
+
     /// Sets what holds of a project in the lists, and reads them again; the
     /// computer's words where it refused.
     fileprivate func set(_ root: String, _ flag: ProjectFlag, _ on: Bool) async -> String? {

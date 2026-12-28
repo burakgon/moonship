@@ -67,9 +67,11 @@ extension WorkspaceList {
             }
         } else if host.online {
             switch row.kind {
-            case .agent(let n): tabMenu(host, entry.agents[n].id, mark: marked(row, entry), flat: flat)
+            case .agent(let n):
+                tabMenu(
+                    host, entry.agents[n].id, mark: host.marked(row, entry), mute: host.muted(row, entry), flat: flat)
             case .helper(let n): tabMenu(host, entry.helpers[n].id, mark: nil, flat: flat)
-            case .task: taskMenu(entry, marked(row, entry), on: host, flat: flat)
+            case .task: taskMenu(entry, host.marked(row, entry), on: host, flat: flat)
             case .folder:
                 if let item = entry.row.workspace, !item.isGone {
                     Button("New Tab", systemImage: "plus") { fleet.openProject(item, on: host) }
@@ -97,8 +99,11 @@ extension WorkspaceList {
     }
 
     /// Of one tab, an agent's or a Helper's: how to put it away where it stands
-    /// for itself, then its name and closing it.
-    @ViewBuilder func tabMenu(_ host: Computer, _ id: TerminalID, mark: MarkedRow?, flat: Bool = false) -> some View {
+    /// for itself, then its name and closing it. `mute`: the row whose
+    /// notifications are muted there.
+    @ViewBuilder func tabMenu(
+        _ host: Computer, _ id: TerminalID, mark: MarkedRow?, mute: MarkedRow? = nil, flat: Bool = false
+    ) -> some View {
         if host.online {
             if let mark { RowMarkItems(host: host, row: mark, marking: marking, grouped: !flat) { ask(host, mark) } }
             Section { TurnItem(host: host, terminal: id, flat: flat) }
@@ -106,7 +111,7 @@ extension WorkspaceList {
                 Section {
                     Button("Rename Tab…", systemImage: "pencil") { fleet.rename(id, on: host) }
                     CopyNumberItem(host: host, id: id, say: marking.say)
-                    if let mark, host.keepsList { MuteItem(host: host, row: mark, marking: marking) }
+                    if let mute, host.keepsList { MuteItem(host: host, row: mute, marking: marking) }
                     SleepItem(host: host, terminals: [id], flat: flat, say: marking.say)
                 }
                 Section {
@@ -114,8 +119,8 @@ extension WorkspaceList {
                         fleet.closeTab(host, id: id, file: false)
                     }
                 }
-            } else if let mark, host.keepsList {
-                MuteItem(host: host, row: mark, marking: marking)
+            } else if let mute, host.keepsList {
+                MuteItem(host: host, row: mute, marking: marking)
             }
         }
     }
