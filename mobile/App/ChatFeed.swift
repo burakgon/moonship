@@ -1662,8 +1662,11 @@ final class ChatFeed {
             if let turn, finished, item.id == lastWords[turn.id] {
                 flushSteps()
                 foot(turn, words: item, all: ends[unit]?.id == item.id)
-            } else if let turn, finished, !folded, ends[unit] == nil, item.id == last[unit], joined.ran(unit) != nil {
-                // One without last words says what ran in it at its end.
+            } else if let turn, finished, !folded, ends[unit] == nil, item.id == last[unit],
+                joined.ran(unit) != nil || turn.changed.files > 0
+                    || joined.turns(unit).contains(where: { $0["end"] != nil && $0.changed.files > 0 })
+            {
+                // One without last words says what ran in it at its end, and which files it changed.
                 flushSteps()
                 foot(turn, all: true)
             }
