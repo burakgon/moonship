@@ -4,6 +4,7 @@
 //! Of what is not held here its program says where the words are (0.49);
 //! that comes once it is gone to.
 
+use super::drawing;
 use super::markdown::{self, Block};
 use super::model::{Conversation, Item};
 use super::text::Laid;
@@ -41,7 +42,14 @@ pub struct Find {
     far: Option<Far>,
     /// The step it opened for the match shown.
     opened: Option<String>,
+    /// The item whose folded parts it opened for that, and how each of those
+    /// was chosen to be before.
+    unfolded: Option<(String, Vec<Chosen>)>,
 }
+
+/// A folded part, by where it begins, and whether one chose it to be open or
+/// shut.
+type Chosen = (usize, Option<bool>);
 
 /// What the program found: in the order of the conversation, with what is
 /// held here meanwhile.
@@ -256,6 +264,40 @@ impl Talk {
             self.opened.rev += 1;
             find.opened = Some(id.to_owned());
         }
+        self.unfold_found(id);
+    }
+
+    /// The parts of an answer that are folded and have what is looked for
+    /// open, all at once, so that its matches are counted as they stand
+    /// there. Those that were opened for the match before are as they were.
+    fn unfold_found(&mut self, id: &str) {
+        let Some(find) = &mut self.find else { return };
+        if let Some((was, parts)) = find.unfolded.take_if(|(was, _)| was != id)
+            && let Some(item) = self.conv.get(&was)
+        {
+            let folds = &mut self.opened.parts_mut(item).folds;
+            for (at, before) in parts.into_iter().filter(|(at, _)| folds.get(at) == Some(&true)).collect::<Vec<_>>() {
+                match before {
+                    Some(open) => folds.insert(at, open),
+                    None => folds.remove(&at),
+                };
+            }
+            self.opened.rev += 1;
+            drawing::turn();
+        }
+        let Some(item) = self.conv.get(id).filter(|item| matches!(item.kind.as_str(), "text" | "thought") && item.str("text").contains('<')) else { return };
+        let mut folded = vec![];
+        folded_with(&markdown::parse(item.str("text"), item.open()), &find.query, &mut folded);
+        let chosen = &self.opened.parts_of(item).folds;
+        let shut: Vec<(usize, Option<bool>)> = folded.iter().map(|(at, open)| (*at, chosen.get(at).copied(), *open)).filter(|(_, chosen, open)| !chosen.unwrap_or(*open)).map(|(at, chosen, _)| (at, chosen)).collect();
+        if shut.is_empty() {
+            return;
+        }
+        let folds = &mut self.opened.parts_mut(item).folds;
+        folds.extend(shut.iter().map(|(at, _)| (*at, true)));
+        find.unfolded.get_or_insert_with(|| (id.to_owned(), vec![])).1.extend(shut);
+        self.opened.rev += 1;
+        drawing::turn();
     }
 
     /// Has the program look for what the find bar says, once the typing
@@ -346,8 +388,15 @@ pub(super) fn shown(blocks: &[Block], out: &mut String) {
                 out.push('\n');
             }
             Block::Formula { written, .. } => spans(written, out),
-            Block::Quote(inner) => shown(inner, out),
+            Block::Quote(inner) | Block::Callout { blocks: inner, .. } => shown(inner, out),
+            Block::Folded { title, blocks, .. } => {
+                if !title.is_empty() {
+                    spans(title, out);
+                }
+                shown(blocks, out);
+            }
             Block::List { items, .. } => items.iter().for_each(|item| shown(&item.blocks, out)),
+            Block::Notes(notes) => notes.iter().for_each(|note| shown(&note.blocks, out)),
             Block::Rule => {}
             Block::Table { head, rows, .. } => {
                 for row in std::iter::once(head).chain(rows) {
@@ -356,6 +405,27 @@ pub(super) fn shown(blocks: &[Block], out: &mut String) {
                     }
                 }
             }
+        }
+    }
+}
+
+/// The parts of `blocks` that fold and have what is looked for in them, each
+/// by where it was written, and whether it is open at first.
+fn folded_with(blocks: &[Block], query: &str, out: &mut Vec<(usize, bool)>) {
+    for block in blocks {
+        match block {
+            Block::Folded { at, blocks, open, .. } => {
+                let mut words = String::new();
+                shown(blocks, &mut words);
+                if !places(&words, query).is_empty() {
+                    out.push((*at, *open));
+                    folded_with(blocks, query, out);
+                }
+            }
+            Block::Quote(blocks) | Block::Callout { blocks, .. } => folded_with(blocks, query, out),
+            Block::List { items, .. } => items.iter().for_each(|item| folded_with(&item.blocks, query, out)),
+            Block::Notes(notes) => notes.iter().for_each(|note| folded_with(&note.blocks, query, out)),
+            _ => {}
         }
     }
 }
@@ -401,6 +471,26 @@ mod tests {
             c.apply(&J::parse(line).unwrap());
         }
         c
+    }
+
+    /// What is folded is found, with its title before it, and which parts
+    /// have to open for that is known: in one another both.
+    #[test]
+    fn what_is_folded_is_found_and_known_by_where_it_was_written() {
+        let text = "Idle.\n\n<details>\n<summary>An idle title</summary>\n\n- <details>\n  <summary>In it</summary>\n\n  idle frames\n\n  </details>\n</details>\n\n<details open>\nidle too\n</details>\n\n> [!TIP]\n> <details>\n> none\n> </details>";
+        let blocks = markdown::parse(text, false);
+        let mut words = String::new();
+        shown(&blocks, &mut words);
+        assert_eq!(words, "Idle.\nAn idle title\nIn it\nidle frames\nidle too\nnone\n");
+        let with = |query: &str| {
+            let mut out = vec![];
+            folded_with(&blocks, &letters::typed(query), &mut out);
+            out.into_iter().map(|(at, open)| (text[..at].matches("<details").count(), open)).collect::<Vec<_>>()
+        };
+        assert_eq!(with("idle"), [(0, false), (1, false), (2, true)]);
+        assert_eq!(with("in it"), [(0, false)]);
+        assert_eq!(with("NONE"), [(3, false)]);
+        assert!(with("title").is_empty());
     }
 
     #[test]

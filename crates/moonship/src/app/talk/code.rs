@@ -255,7 +255,7 @@ impl Coded {
 
     fn run(&self, x: f64, piece: Range<usize>, tone: Tone) -> Run {
         let text = &self.shown[piece.clone()];
-        Run { x, width: self.wide(text), text: text.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: self.written(piece.start), drawn: None }
+        Run { x, width: self.wide(text), text: text.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, looks: 0, link: None, src: self.written(piece.start), drawn: None }
     }
 
     /// The line as it is, which moves sideways with the others of its block.

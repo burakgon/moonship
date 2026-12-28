@@ -282,6 +282,10 @@ _Avoid_: permission mode, sandbox, YOLO
 A diagram an Agent wrote in Mermaid, or a formula it wrote in TeX, shown as a picture in the colours of the **Chat** in place of its text. Show Text brings the text back, Open Large shows the picture over the chat. What cannot be drawn stays text, with why under it (ADR-0054).
 _Avoid_: render, preview, chart
 
+**Remark** (in a chat):
+Words an Agent sets apart in an answer, with a bar, a sign and what they are in a colour of the theme: Note, Tip, Important, Warning, Caution, and the Insight Claude Code writes between two lines.
+_Avoid_: callout, admonition, alert
+
 **Mark up**:
 Drawing on a picture before it goes to an Agent; the marked picture takes the place of the first.
 _Avoid_: annotate, edit (for the user's word)

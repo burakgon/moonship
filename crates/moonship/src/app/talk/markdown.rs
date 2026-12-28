@@ -1,13 +1,17 @@
 //! The Markdown of a chat, read as every client of Moonship reads it: one
 //! small subset, the same on the desktop, the iPhone and Android, held to
-//! the cases in `tests/markdown/cases.json`. Raw HTML is text, nothing is
+//! the cases in `tests/markdown/cases.json`. Of raw HTML only what says how
+//! words look or that they fold is read, all else is text; nothing is
 //! fetched, and a message that still streams is read as what it will most
 //! likely be, so that nothing jumps when the rest comes.
 //!
 //! Every span knows where its text lies in what the agent wrote, so that a
 //! selection is copied as it was written.
 
+use super::apart::{self, Callout};
 use super::drawing::Drawn;
+use super::footnotes::{self, Note};
+use super::html;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -26,7 +30,14 @@ pub enum Block {
     /// `\]`: what stands between the signs, and all of it as written.
     Formula { text: String, written: Vec<Span> },
     Quote(Vec<Block>),
+    /// A remark set apart from the words around it, by what it is.
+    Callout { kind: Callout, blocks: Vec<Block> },
+    /// A part that folds: where it was written, what its title says, nothing
+    /// where it has none, what is in it, and whether it is open at first.
+    Folded { at: usize, title: Vec<Span>, blocks: Vec<Block>, open: bool },
     List { ordered: bool, start: u32, items: Vec<Item> },
+    /// What `[^1]: …` says for the `[^1]` in the words.
+    Notes(Vec<Note>),
     Rule,
     Table { align: Vec<Align>, head: Vec<Vec<Span>>, rows: Vec<Vec<Vec<Span>>> },
 }
@@ -53,7 +64,7 @@ pub enum Align {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Span {
     pub text: String,
-    pub style: u8,
+    pub style: Flags,
     /// Where it leads; empty while a link that streams has no target yet.
     pub link: Option<String>,
     pub src: usize,
@@ -70,15 +81,25 @@ impl Span {
     }
 }
 
-pub const BOLD: u8 = 1;
-pub const ITALIC: u8 = 2;
-pub const STRIKE: u8 = 4;
-pub const CODE: u8 = 8;
+/// How the words of a span look, one bit each.
+pub type Flags = u16;
+pub const BOLD: Flags = 1;
+pub const ITALIC: Flags = 2;
+pub const STRIKE: Flags = 4;
+pub const CODE: Flags = 8;
 /// Beside the words that count: no Markdown writes it.
-pub const ASIDE: u8 = 16;
+pub const ASIDE: Flags = 16;
 /// A formula in a line, its signs with it: as it is written, where nothing
 /// draws it.
-pub const FORMULA: u8 = 32;
+pub const FORMULA: Flags = 32;
+/// What only HTML writes: underlined, lowered, raised, marked and small.
+pub const UNDER: Flags = 64;
+pub const SUB: Flags = 128;
+pub const SUP: Flags = 256;
+pub const MARK: Flags = 512;
+pub const SMALL: Flags = 1024;
+/// The name of a note, which leads to it.
+pub const NOTE: Flags = 2048;
 
 /// What a formula in a line says, without its signs.
 pub fn formula(written: &str) -> &str {
@@ -92,10 +113,10 @@ pub const DEPTH: usize = 8;
 /// A line of the source, or what is left of one inside a quote or a list,
 /// where its text starts in the source, and which line it is, from 0.
 #[derive(Debug, Clone)]
-struct Line {
-    text: String,
-    at: usize,
-    n: usize,
+pub(super) struct Line {
+    pub text: String,
+    pub at: usize,
+    pub n: usize,
 }
 
 /// Where a block was written: its first line and its last, from 0, and the
@@ -127,18 +148,43 @@ pub fn placed_from(text: &str, from: usize, open: bool) -> (Vec<Block>, Vec<Plac
         lines.push(Line { text: l.strip_suffix('\r').unwrap_or(l).to_owned(), at, n });
         at += l.len() + 1;
     }
-    if open && lines.last().is_some_and(|l| begun(l.text.trim())) {
+    if open && lines.last().is_some_and(|l| begun(l.text.trim()) || apart::begun(&l.text) || footnotes::begun(&l.text)) {
         lines.pop();
     }
     let mut places = vec![];
-    (blocks(&lines, open, 0, &mut places), places)
+    let mut out = blocks(&lines, open, 0, &mut places);
+    if text[from..].contains("[^") {
+        footnotes::settle(&mut out, open);
+    }
+    (out, places)
 }
 
 /// The blocks of Markdown that is given as code: its lines begin at `starts`
 /// in the text it is of.
 pub fn within(text: &str, starts: &[usize]) -> Vec<Block> {
     let lines: Vec<Line> = text.split('\n').zip(starts).enumerate().map(|(n, (line, at))| Line { text: line.to_owned(), at: *at, n }).collect();
-    blocks(&lines, false, 0, &mut vec![])
+    let mut out = blocks(&lines, false, 0, &mut vec![]);
+    footnotes::settle(&mut out, false);
+    out
+}
+
+/// Gives `with` all the words of `blocks`, a paragraph, a title or a cell at
+/// a time.
+pub fn each_text(blocks: &mut [Block], with: &mut dyn FnMut(&mut Vec<Span>)) {
+    for block in blocks {
+        match block {
+            Block::Paragraph(spans) | Block::Heading(_, spans) => with(spans),
+            Block::Quote(inner) | Block::Callout { blocks: inner, .. } => each_text(inner, with),
+            Block::Folded { title, blocks, .. } => {
+                with(title);
+                each_text(blocks, with);
+            }
+            Block::List { items, .. } => items.iter_mut().for_each(|item| each_text(&mut item.blocks, with)),
+            Block::Notes(notes) => notes.iter_mut().for_each(|note| each_text(&mut note.blocks, with)),
+            Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(&mut *with),
+            Block::Code { .. } | Block::Formula { .. } | Block::Rule => {}
+        }
+    }
 }
 
 /// One or two of a mark that will be a fence, a rule or a list's mark
@@ -151,7 +197,7 @@ fn begun(l: &str) -> bool {
 
 /// Columns of space before the first other character; a tab goes to the
 /// next multiple of four.
-fn indent(line: &str) -> usize {
+pub(super) fn indent(line: &str) -> usize {
     let mut n = 0;
     for c in line.chars() {
         match c {
@@ -164,7 +210,7 @@ fn indent(line: &str) -> usize {
 }
 
 /// `line` without up to `n` columns of its leading space.
-fn dedent(line: &Line, n: usize) -> Line {
+pub(super) fn dedent(line: &Line, n: usize) -> Line {
     if n == 0 {
         return line.clone();
     }
@@ -193,11 +239,11 @@ fn trimmed(line: &Line) -> (&str, usize) {
     (s.trim_end(), line.at + line.text.len() - s.len())
 }
 
-fn blank(line: &Line) -> bool {
+pub(super) fn blank(line: &Line) -> bool {
     line.text.trim().is_empty()
 }
 
-struct Fence {
+pub(super) struct Fence {
     mark: char,
     count: usize,
     indent: usize,
@@ -234,7 +280,7 @@ fn named(info: &str) -> String {
     }
 }
 
-fn fence(line: &str) -> Option<Fence> {
+pub(super) fn fence(line: &str) -> Option<Fence> {
     let indent = indent(line);
     let s = line.trim_start();
     let mark = s.chars().next().filter(|c| *c == '`' || *c == '~')?;
@@ -249,7 +295,7 @@ fn fence(line: &str) -> Option<Fence> {
     })
 }
 
-fn closes(line: &str, f: &Fence) -> bool {
+pub(super) fn closes(line: &str, f: &Fence) -> bool {
     let s = line.trim_start();
     let n = s.chars().take_while(|c| *c == f.mark).count();
     indent(line) < 4 && n >= f.count && s[n..].trim().is_empty()
@@ -277,6 +323,9 @@ fn heading(line: &str) -> Option<(u8, usize, usize)> {
 
 fn rule(line: &str) -> bool {
     let s = line.trim();
+    if s.starts_with('<') {
+        return ["<hr>", "<hr/>", "<hr />"].iter().any(|tag| s.eq_ignore_ascii_case(tag));
+    }
     let Some(mark) = s.chars().next().filter(|c| matches!(c, '-' | '*' | '_')) else { return false };
     indent(line) < 4 && s.chars().all(|c| c == mark || c == ' ' || c == '\t') && s.chars().filter(|c| *c == mark).count() >= 3
 }
@@ -323,6 +372,7 @@ fn marker(line: &str, depth: usize) -> Option<Marker> {
 /// Whether `line` ends a paragraph above it.
 fn interrupts(line: &str, depth: usize) -> bool {
     fence(line).is_some()
+        || depth < DEPTH && (apart::interrupts(line) || footnotes::begins(line).is_some())
         || heading(line).is_some()
         || rule(line)
         || quote(line, depth)
@@ -331,17 +381,17 @@ fn interrupts(line: &str, depth: usize) -> bool {
 
 /// Text and where each of its characters, and its end, lies in the source.
 #[derive(Debug, Default)]
-struct Mapped {
-    text: String,
+pub(super) struct Mapped {
+    pub text: String,
     at: Vec<usize>,
 }
 
 impl Mapped {
-    fn push(&mut self, c: char, at: usize) {
+    pub(super) fn push(&mut self, c: char, at: usize) {
         self.text.push(c);
         self.at.push(at);
     }
-    fn end(mut self, at: usize) -> Mapped {
+    pub(super) fn end(mut self, at: usize) -> Mapped {
         self.at.push(at);
         self
     }
@@ -467,7 +517,8 @@ fn formula_at(lines: &[Line], i: usize, none: &mut [usize; 2]) -> Option<(Block,
     }
     text.push_str(&inner[..inner.len() - close.len()]);
     let text = text.trim().to_owned();
-    if text.is_empty() {
+    // `\[!NOTE\]` is the mark of a remark, written so that it is none.
+    if text.is_empty() || k == 1 && Callout::marked(&format!("[{text}]")).is_some() {
         return None;
     }
     let mut written = Mapped::default();
@@ -488,6 +539,8 @@ fn formula_at(lines: &[Line], i: usize, none: &mut [usize; 2]) -> Option<(Block,
 fn blocks(lines: &[Line], open: bool, depth: usize, places: &mut Vec<Place>) -> Vec<Block> {
     let mut out = vec![];
     let mut none = [0; 2];
+    // Where the parts that fold end, once it was looked for.
+    let mut folds = None;
     let mut i = 0;
     let n = lines.len();
     // Whether what ends at `to` runs to the end of a text that streams.
@@ -525,6 +578,25 @@ fn blocks(lines: &[Line], open: bool, depth: usize, places: &mut Vec<Place>) -> 
         } else if rule(l) {
             i += 1;
             out.push(Block::Rule);
+        } else if let Some(blanks) = apart::insight(l, last(i + 1)).filter(|_| depth < DEPTH) {
+            let (inner, next) = apart::insight_lines(lines, i + 1, blanks, open);
+            i = next.unwrap_or(n);
+            out.push(Block::Callout { kind: Callout::Insight, blocks: blocks(&inner, open && next.is_none(), depth + 1, &mut within) });
+        } else if let Some(part) = (depth < DEPTH).then(|| apart::folded(lines, i, &mut folds, open)).flatten() {
+            i = part.next;
+            if part.comes() {
+                continue;
+            }
+            let title = inline(&part.title, part.more, depth);
+            out.push(Block::Folded { at: part.at, title, blocks: blocks(&part.lines, open && !part.closed, depth + 1, &mut within), open: part.open });
+            if let Some(after) = part.after {
+                // What stands behind its end is a paragraph of its own.
+                places.push(Place { from: line.n, to: after.n, within });
+                let mut also = vec![];
+                out.extend(blocks(&[after], last(i), depth + 1, &mut also));
+                places.extend(also);
+                continue;
+            }
         } else if quote(l, depth) {
             let mut inner = vec![];
             while i < n && quote(&lines[i].text, depth) {
@@ -534,7 +606,31 @@ fn blocks(lines: &[Line], open: bool, depth: usize, places: &mut Vec<Place>) -> 
                 inner.push(Line { text: s[mark + space..].to_owned(), at: lines[i].at + mark + space, n: lines[i].n });
                 i += 1;
             }
-            out.push(Block::Quote(blocks(&inner, last(i), depth + 1, &mut within)));
+            let first = inner.iter().position(|line| !blank(line));
+            let kind = first.and_then(|first| Callout::marked(&inner[first].text));
+            out.push(match (kind, first) {
+                (Some(kind), Some(first)) => Block::Callout { kind, blocks: blocks(&inner[first + 1..], last(i), depth + 1, &mut within) },
+                // The mark is not shown while it is being written.
+                (None, Some(first)) if last(i) && first + 1 == inner.len() && Callout::half(&inner[first].text) => Block::Quote(vec![]),
+                _ => Block::Quote(blocks(&inner, last(i), depth + 1, &mut within)),
+            });
+        } else if depth < DEPTH && footnotes::begins(l).is_some() {
+            let mut notes = vec![];
+            while let Some((name, from)) = lines.get(i).and_then(|line| footnotes::begins(&line.text)) {
+                let first = &lines[i];
+                let (inner, next) = footnotes::lines_of(lines, i, from, |line| interrupts(line, depth));
+                let mut places = vec![];
+                let end = inner.last().map_or(first.at, |line| line.at + line.text.len());
+                notes.push(Note { name: first.text[name.clone()].to_owned(), at: first.at + name.start, end, blocks: blocks(&inner, last(next), depth + 1, &mut places) });
+                within.push(Place { from: first.n, to: lines[next - 1].n, within: places });
+                // The next may stand after an empty line.
+                let then = (next..n).find(|&k| !blank(&lines[k])).filter(|&k| footnotes::begins(&lines[k].text).is_some());
+                i = then.unwrap_or(next);
+                if then.is_none() {
+                    break;
+                }
+            }
+            out.push(Block::Notes(notes));
         } else if let Some(m) = marker(l, depth) {
             i = list(lines, i, m, open, depth, &mut none, (&mut out, &mut within));
         } else if let Some((align, dashes)) = table(lines, i, open) {
@@ -665,14 +761,16 @@ pub fn words(text: &str) -> Vec<Span> {
     for (at, c) in text.char_indices() {
         mapped.push(c, at);
     }
-    inline(&mapped.end(text.len()), false, 0)
+    let mut spans = inline(&mapped.end(text.len()), false, 0);
+    spans.iter_mut().filter(|span| span.style & NOTE != 0).for_each(footnotes::as_written);
+    spans
 }
 
 fn inline(text: &Mapped, open: bool, depth: usize) -> Vec<Span> {
     let c: Vec<char> = text.text.chars().collect();
     let mut out = vec![];
     let code = Code::of(&c);
-    let mut reader = Reader { c: &c, at: &text.at, brackets: brackets(&c, &code), formulas: formulas(&c, &text.at, &code), code, ends: None, unpaired: [usize::MAX; TAGS.len()], uncommented: usize::MAX, out: &mut out };
+    let mut reader = Reader { c: &c, at: &text.at, brackets: brackets(&c, &code), formulas: formulas(&c, &text.at, &code), code, ends: None, unpaired: [usize::MAX; html::TAGS.len() + 1], uncommented: usize::MAX, out: &mut out };
     reader.spans(0, c.len(), 0, None, open, depth);
     out
 }
@@ -681,7 +779,7 @@ fn inline(text: &Mapped, open: bool, depth: usize) -> Vec<Span> {
 fn bare(text: &Mapped) -> Vec<Span> {
     let c: Vec<char> = text.text.chars().collect();
     let mut out = vec![];
-    Reader { c: &c, at: &text.at, brackets: vec![], formulas: vec![], code: Code::default(), ends: None, unpaired: [0; TAGS.len()], uncommented: 0, out: &mut out }.push_all(0, c.len(), 0, None);
+    Reader { c: &c, at: &text.at, brackets: vec![], formulas: vec![], code: Code::default(), ends: None, unpaired: [0; html::TAGS.len() + 1], uncommented: 0, out: &mut out }.push_all(0, c.len(), 0, None);
     out
 }
 
@@ -840,30 +938,10 @@ fn can_close(c: &[char], j: usize, n: usize) -> bool {
     !c[j - 1].is_whitespace() && (c[j] != '_' || c.get(j + n).is_none_or(|x| !x.is_alphanumeric()))
 }
 
-/// What HTML is read (0.49): a line break, a comment, and these in pairs,
-/// with nothing in them but their name. All else is text.
-const TAGS: [(&str, u8); 9] =
-    [("b", BOLD), ("strong", BOLD), ("i", ITALIC), ("em", ITALIC), ("s", STRIKE), ("del", STRIKE), ("code", CODE), ("kbd", CODE), ("samp", CODE)];
-
-/// A piece of HTML in a line, and where it ends.
-enum Tag {
-    Break(usize),
-    Comment(usize),
-    /// What is between `<b>` and `</b>`, for one, how it looks, and the end
-    /// of the last.
-    Pair(usize, usize, u8, usize),
-}
-
-/// Whether `name` stands at `at`, in any case, and `>` right behind it.
-fn named_at(c: &[char], at: usize, to: usize, name: &str) -> bool {
-    let end = at + name.len();
-    end < to && c[end] == '>' && c[at..end].iter().zip(name.chars()).all(|(a, b)| a.eq_ignore_ascii_case(&b))
-}
-
 struct Reader<'a> {
     c: &'a [char],
-    /// From where on none of the pairs ends any more.
-    unpaired: [usize; TAGS.len()],
+    /// From where on none of the pairs ends any more, a link's the last.
+    unpaired: [usize; html::TAGS.len() + 1],
     uncommented: usize,
     at: &'a [usize],
     brackets: Vec<usize>,
@@ -964,7 +1042,7 @@ struct Learnt {
 }
 
 impl Reader<'_> {
-    fn push(&mut self, k: usize, style: u8, link: Option<&str>) {
+    fn push(&mut self, k: usize, style: Flags, link: Option<&str>) {
         let (ch, src) = (self.c[k], self.at[k]);
         let end = self.at[k + 1].max(src);
         match self.out.last_mut() {
@@ -976,7 +1054,7 @@ impl Reader<'_> {
         }
     }
 
-    fn push_all(&mut self, from: usize, to: usize, style: u8, link: Option<&str>) {
+    fn push_all(&mut self, from: usize, to: usize, style: Flags, link: Option<&str>) {
         for k in from..to {
             self.push(k, style, link);
         }
@@ -1125,49 +1203,68 @@ impl Reader<'_> {
         fits.then_some(end)
     }
 
+    /// Where the name of a note ends that stands at `at` in the words, as
+    /// `[^1]`: a link of that name is one.
+    fn note(&mut self, at: usize, to: usize) -> Option<usize> {
+        let c = self.c;
+        let close = self.brackets[at];
+        let named = c.get(at + 1) == Some(&'^') && close < to && footnotes::is_name(&c[at + 2..close]);
+        (named && self.link_at(at, to).is_none()).then(|| close + 1)
+    }
+
     /// Where the formula at `at` ends.
     fn formula(&self, at: usize, to: usize) -> Option<usize> {
         self.formulas.get(at).copied().filter(|end| *end > 0 && *end <= to)
     }
 
-    /// `<scheme:…>`, and where it ends.
     /// The HTML at a `<`. In a text that streams (`open`) one that has not
-    /// ended yet goes to its end.
-    fn tag(&mut self, at: usize, to: usize, open: bool) -> Option<Tag> {
+    /// ended yet goes to its end. No link is read in one: `linked`.
+    fn tag(&mut self, at: usize, to: usize, open: bool, linked: bool) -> Option<html::Tag> {
         let c = self.c;
-        if ["br", "br/", "br /"].iter().any(|name| named_at(c, at + 1, to, name)) {
+        if ["br", "br/", "br /"].iter().any(|name| html::named_at(c, at + 1, to, name)) {
             let end = (at..to).find(|k| c[*k] == '>')? + 1;
             // The line it ends in the source, too, is the same end.
             let after = (end..to).find(|k| c[*k] != ' ').unwrap_or(to);
-            return Some(Tag::Break(after + usize::from(after < to && c[after] == '\n')));
+            return Some(html::Tag::Break(after + usize::from(after < to && c[after] == '\n')));
         }
         if c[at..to].starts_with(&['<', '!', '-', '-']) {
             let found = (at + 4 < self.uncommented).then(|| c[at + 4..to].windows(3).position(|w| w == ['-', '-', '>'])).flatten();
             if found.is_none() {
                 self.uncommented = self.uncommented.min(at);
             }
-            return found.map(|k| Tag::Comment(at + 4 + k + 3)).or(open.then_some(Tag::Comment(to)));
+            return found.map(|k| html::Tag::Comment(at + 4 + k + 3)).or(open.then_some(html::Tag::Comment(to)));
         }
-        let kind = TAGS.iter().position(|(name, _)| named_at(c, at + 1, to, name))?;
-        let (name, style) = TAGS[kind];
+        if let Some((said, end)) = html::attributes(c, at, to, "img") {
+            let part = |name: &str| said.iter().find(|(one, _)| one == name).map(|(_, value)| value.clone()).filter(|value| !value.is_empty());
+            return Some(html::Tag::Picture(part("alt").unwrap_or(at..at), part("src")?, end));
+        }
+        if !linked && let Some((said, from)) = html::attributes(c, at, to, "a") {
+            let target = said.iter().find(|(one, _)| one == "href").map(|(_, value)| html::value(c, value)).filter(|target| !target.is_empty())?;
+            return match self.pair(from, to, "a", html::TAGS.len()) {
+                Some(close) => Some(html::Tag::Link(from, close, target, close + 4)),
+                None => open.then_some(html::Tag::Link(from, to, target, to)),
+            };
+        }
+        let kind = html::TAGS.iter().position(|(name, _)| html::named_at(c, at + 1, to, name))?;
+        let (name, style) = html::TAGS[kind];
         let from = at + 1 + name.len() + 1;
-        let close = (from..to.min(self.unpaired[kind])).find(|k| c[*k] == '<' && c.get(k + 1) == Some(&'/') && named_at(c, k + 2, to, name));
-        match close {
-            Some(close) => Some(Tag::Pair(from, close, style, close + 2 + name.len() + 1)),
-            None => {
-                self.unpaired[kind] = self.unpaired[kind].min(at);
-                open.then_some(Tag::Pair(from, to, style, to))
-            }
+        match self.pair(from, to, name, kind) {
+            Some(close) => Some(html::Tag::Pair(from, close, style, close + 2 + name.len() + 1)),
+            None => open.then_some(html::Tag::Pair(from, to, style, to)),
         }
     }
 
-    /// Whether what a text that streams ends with is a tag half written.
-    fn half_a_tag(&self, at: usize, to: usize) -> bool {
-        let written: String = self.c[at + 1..to].iter().take(9).collect::<String>().to_ascii_lowercase();
-        let written = written.strip_prefix('/').unwrap_or(&written);
-        TAGS.iter().map(|(name, _)| *name).chain(["br/", "br /", "!--"]).any(|name| name.starts_with(written))
+    /// Where the first `</name>` from `from` on begins.
+    fn pair(&mut self, from: usize, to: usize, name: &str, kind: usize) -> Option<usize> {
+        let c = self.c;
+        let close = (from..to.min(self.unpaired[kind])).find(|k| c[*k] == '<' && c.get(k + 1) == Some(&'/') && html::named_at(c, k + 2, to, name));
+        if close.is_none() {
+            self.unpaired[kind] = self.unpaired[kind].min(from);
+        }
+        close
     }
 
+    /// `<scheme:…>`, and where it ends.
     fn autolink(&self, at: usize, to: usize) -> Option<usize> {
         let c = self.c;
         let mut j = at + 1;
@@ -1185,7 +1282,7 @@ impl Reader<'_> {
         (j < to).then_some(j + 1)
     }
 
-    fn spans(&mut self, from: usize, to: usize, style: u8, link: Option<&str>, open: bool, depth: usize) {
+    fn spans(&mut self, from: usize, to: usize, style: Flags, link: Option<&str>, open: bool, depth: usize) {
         let c = self.c;
         let mut learnt = Learnt { from, ..Learnt::default() };
         let deep = depth >= DEPTH;
@@ -1247,6 +1344,15 @@ impl Reader<'_> {
                         }
                     }
                 }
+                '[' if !deep && link.is_none() && self.note(i, to).is_some() => {
+                    let end = self.note(i, to).unwrap();
+                    let name: String = c[i + 2..end - 1].iter().collect();
+                    let link = Some(format!("{}{name}", footnotes::TO));
+                    self.out.push(Span { text: name, style: style | NOTE, link, src: self.at[i + 2], end: self.at[end - 1], drawn: None });
+                    i = end;
+                }
+                // One that is being written.
+                '[' if !deep && open && link.is_none() && c.get(i + 1) == Some(&'^') && (i + 2 == to || footnotes::is_name(&c[i + 2..to])) => i = to,
                 '[' | '!' if !deep && link.is_none() && (x == '[' || i + 1 < to && c[i + 1] == '[') => {
                     let image = x == '!';
                     let at = i + usize::from(image);
@@ -1288,15 +1394,25 @@ impl Reader<'_> {
                     self.push_all(i + 1, end - 1, style, Some(&target));
                     i = end;
                 }
-                '<' if !deep && open && self.half_a_tag(i, to) => i = to,
-                '<' if !deep => match self.tag(i, to, open) {
-                    Some(Tag::Break(end)) => {
+                '<' if !deep && open && html::half(c, i, to) => i = to,
+                '<' if !deep => match self.tag(i, to, open, link.is_some()) {
+                    Some(html::Tag::Break(end)) => {
                         self.out.push(Span { text: "\n".into(), style, link: link.map(str::to_owned), src: self.at[i], end: self.at[end - 1] + 1, drawn: None });
                         i = end;
                     }
-                    Some(Tag::Comment(end)) => i = end,
-                    Some(Tag::Pair(a, b, look, end)) => {
+                    Some(html::Tag::Comment(end)) => i = end,
+                    Some(html::Tag::Pair(a, b, look, end)) => {
                         self.spans(a, b, style | look, link, open && b == to, depth + 1);
+                        i = end;
+                    }
+                    Some(html::Tag::Link(a, b, target, end)) => {
+                        self.spans(a, b, style, Some(&target), open && b == to, depth + 1);
+                        i = end;
+                    }
+                    Some(html::Tag::Picture(words, source, end)) => {
+                        let target = html::value(c, &source);
+                        let shown = if words.is_empty() { source } else { words };
+                        self.push_all(shown.start, shown.end, style, link.or(Some(&target)));
                         i = end;
                     }
                     None => {
@@ -1381,7 +1497,7 @@ mod tests {
                 .zip(texts)
                 .map(|(s, text)| {
                     let mut j = J::obj().with("text", text);
-                    for (flag, name) in [(BOLD, "bold"), (ITALIC, "italic"), (STRIKE, "strike"), (CODE, "code")] {
+                    for (flag, name) in [(BOLD, "bold"), (ITALIC, "italic"), (STRIKE, "strike"), (CODE, "code"), (UNDER, "under"), (SUB, "sub"), (SUP, "sup"), (MARK, "mark"), (SMALL, "small"), (NOTE, "note")] {
                         if s.style & flag != 0 {
                             j.set(name, true);
                         }
@@ -1389,7 +1505,7 @@ mod tests {
                     if s.style & FORMULA != 0 {
                         j.set("formula", formula(&s.text));
                     }
-                    if let Some(link) = &s.link {
+                    if let Some(link) = s.link.as_ref().filter(|_| s.style & NOTE == 0) {
                         j.set("link", link.as_str());
                     }
                     j
@@ -1410,6 +1526,17 @@ mod tests {
             }
             Block::Formula { text, .. } => J::obj().with("kind", "formula").with("text", text.as_str()),
             Block::Quote(inner) => J::obj().with("kind", "quote").with("blocks", J::Arr(inner.iter().map(block).collect())),
+            Block::Callout { kind, blocks } => J::obj().with("kind", "callout").with("of", kind.word().to_lowercase()).with("blocks", J::Arr(blocks.iter().map(block).collect())),
+            Block::Folded { title, blocks, open, .. } => {
+                let mut j = J::obj().with("kind", "folded");
+                if !title.is_empty() {
+                    j.set("title", spans(title));
+                }
+                if *open {
+                    j.set("open", true);
+                }
+                j.with("blocks", J::Arr(blocks.iter().map(block).collect()))
+            }
             Block::List { ordered, start, items } => {
                 let mut j = J::obj().with("kind", "list").with("ordered", *ordered);
                 if *ordered {
@@ -1423,6 +1550,10 @@ mod tests {
                     i.with("blocks", J::Arr(item.blocks.iter().map(block).collect()))
                 });
                 j.with("items", J::Arr(items.collect()))
+            }
+            Block::Notes(notes) => {
+                let notes = notes.iter().map(|note| J::obj().with("name", note.name.as_str()).with("blocks", J::Arr(note.blocks.iter().map(block).collect())));
+                J::obj().with("kind", "notes").with("notes", J::Arr(notes.collect()))
             }
             Block::Rule => J::obj().with("kind", "rule"),
             Block::Table { align, head, rows } => {
@@ -1452,7 +1583,7 @@ mod tests {
     fn every_shared_case_gives_its_blocks() {
         let cases = cases();
         let mut failed = vec![];
-        for (list, case) in ["cases", "drawn"].into_iter().flat_map(|list| cases.arr(list).iter().map(move |case| (list, case))) {
+        for (list, case) in ["cases", "drawn", "more"].into_iter().flat_map(|list| cases.arr(list).iter().map(move |case| (list, case))) {
             let name = case.str("name").unwrap();
             let mut got: Vec<J> = parse(case.str("md").unwrap(), case.flag("open")).iter().map(block).collect();
             if list == "cases" {
@@ -1463,7 +1594,7 @@ mod tests {
                 failed.push(format!("{name}\n  want {}\n  got  {}", want.text(), got.text()));
             }
         }
-        assert!(cases.arr("cases").len() > 90 && cases.arr("drawn").len() > 30);
+        assert!(cases.arr("cases").len() > 90 && cases.arr("drawn").len() > 30 && cases.arr("more").len() > 30);
         assert!(failed.is_empty(), "{}", failed.join("\n"));
     }
 
@@ -1475,11 +1606,16 @@ mod tests {
         };
         let of = |place: &Place| J::obj().with("from", place.from + 1).with("to", place.to + 1);
         match block {
-            Block::Quote(inner) => of(place).with("blocks", all(inner, &place.within)),
+            Block::Quote(inner) | Block::Callout { blocks: inner, .. } | Block::Folded { blocks: inner, .. } => of(place).with("blocks", all(inner, &place.within)),
             Block::List { items, .. } => {
                 assert_eq!(items.len(), place.within.len());
                 let items = items.iter().zip(&place.within).map(|(item, place)| of(place).with("blocks", all(&item.blocks, &place.within)));
                 of(place).with("items", J::Arr(items.collect()))
+            }
+            Block::Notes(notes) => {
+                assert_eq!(notes.len(), place.within.len());
+                let notes = notes.iter().zip(&place.within).map(|(note, place)| of(place).with("blocks", all(&note.blocks, &place.within)));
+                of(place).with("notes", J::Arr(notes.collect()))
             }
             _ => of(place),
         }
@@ -1489,7 +1625,7 @@ mod tests {
     fn every_shared_case_says_on_which_lines_a_block_was_written() {
         let cases = cases();
         assert!(cases.arr("lines").len() > 12);
-        for case in cases.arr("lines") {
+        for case in cases.arr("lines").iter().chain(cases.arr("more").iter().filter(|case| case.get("lines").is_some())) {
             let (blocks, places) = placed(case.str("md").unwrap(), false);
             assert_eq!(blocks.len(), places.len());
             let got = J::Arr(blocks.iter().zip(&places).map(|(block, place)| lines(block, place)).collect());
@@ -1516,8 +1652,19 @@ mod tests {
         for b in blocks {
             match b {
                 Block::Paragraph(s) | Block::Heading(_, s) | Block::Formula { written: s, .. } => check(s),
-                Block::Quote(inner) => sourced(inner, source),
+                Block::Quote(inner) | Block::Callout { blocks: inner, .. } => sourced(inner, source),
+                Block::Folded { at, title, blocks, .. } => {
+                    assert!(source[*at..].to_ascii_lowercase().starts_with("<details"), "{at} in {source:?}");
+                    check(title);
+                    sourced(blocks, source);
+                }
                 Block::List { items, .. } => items.iter().for_each(|i| sourced(&i.blocks, source)),
+                Block::Notes(notes) => {
+                    for note in notes {
+                        assert!(source[note.at..].starts_with(&note.name) && source[..note.at].ends_with("[^") && note.end >= note.at, "{note:?} in {source:?}");
+                        sourced(&note.blocks, source);
+                    }
+                }
                 Block::Table { head, rows, .. } => {
                     head.iter().for_each(|c| check(c));
                     rows.iter().flatten().for_each(|c| check(c));
@@ -1535,7 +1682,7 @@ mod tests {
     #[test]
     fn every_span_knows_where_it_was_written() {
         let cases = cases();
-        for case in cases.arr("cases").iter().chain(cases.arr("drawn")) {
+        for case in ["cases", "drawn", "more"].into_iter().flat_map(|list| cases.arr(list)) {
             let md = case.str("md").unwrap();
             sourced(&parse(md, case.flag("open")), md);
         }
@@ -1546,7 +1693,7 @@ mod tests {
     #[test]
     fn every_beginning_of_a_text_reads() {
         let cases = cases();
-        let mut texts: Vec<String> = cases.arr("cases").iter().chain(cases.arr("drawn")).map(|c| c.str("md").unwrap().to_owned()).collect();
+        let mut texts: Vec<String> = ["cases", "drawn", "more"].into_iter().flat_map(|list| cases.arr(list)).map(|c| c.str("md").unwrap().to_owned()).collect();
         for line in include_str!("../../../tests/chat/play/long.jsonl").lines() {
             let line = J::parse(line).unwrap();
             for item in line.arr("set") {
@@ -1618,6 +1765,19 @@ mod tests {
             "[](x (".repeat(15_000) + ")" + &" ".repeat(60_000),
             "[a](".repeat(15_000) + &" ".repeat(60_000) + "\"",
             "[a](".repeat(30_000) + ")",
+            // Parts that fold and never end, one in another or one after
+            // another, and links and pictures as HTML that do not.
+            "<details>\n".repeat(20_000),
+            "<details>".repeat(20_000),
+            "<details><summary>".repeat(10_000),
+            "<details>x</details>".repeat(10_000),
+            "<details>\n".repeat(10_000) + &"</details>\n".repeat(10_000),
+            "<details><summary>x</summary>\n\ny\n\n</details>\n".repeat(4_000),
+            "<a href='x'>".repeat(15_000),
+            "<a href=\"".repeat(15_000),
+            "<img src=x ".repeat(15_000),
+            "★ Insight ───\n".repeat(8_000),
+            "> [!NOTE]\n".repeat(20_000),
             // Rows of one cell under a head of very many.
             "|a".repeat(2_000) + "\n" + &"|-".repeat(2_000) + "\n" + &"|\n".repeat(4_000),
         ];

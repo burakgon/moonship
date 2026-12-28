@@ -11,6 +11,9 @@ and Kotlin. That is in
   where an answer may be cut that is still being written
       crates/moonship/src/app/talk/growing.rs
       crates/moonship/tests/markdown/growing.json
+  what is a remark or an Insight in one
+      crates/moonship/src/app/talk/apart.rs
+      crates/moonship/tests/markdown/cases.json, the cases of those in `more`
   lists and blocks of code in a field one writes in
       crates/moonship/src/app/multiline/
       android/app/src/main/kotlin/com/bgnresearch/moonship/FieldLists.kt

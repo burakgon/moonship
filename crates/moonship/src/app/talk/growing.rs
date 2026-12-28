@@ -84,6 +84,8 @@ fn begins(line: &str, last: bool) -> bool {
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
     let mark = match line.as_bytes().first() {
         None | Some(b' ' | b'\t') => return false,
+        // A note, which stands with those before it.
+        Some(b'[') => return !line.starts_with("[^") && !(last && line.len() == 1),
         Some(b'-' | b'*' | b'+') => 1,
         _ if (1..=9).contains(&digits) => match line.as_bytes().get(digits) {
             None => return !last,

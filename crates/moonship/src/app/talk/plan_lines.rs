@@ -62,8 +62,9 @@ fn tables(blocks: &[Block], places: &[Place], out: &mut Vec<(usize, usize)>) {
     for (block, place) in blocks.iter().zip(places) {
         match block {
             Block::Table { .. } => out.push((place.from, place.to)),
-            Block::Quote(inner) => tables(inner, &place.within, out),
+            Block::Quote(inner) | Block::Callout { blocks: inner, .. } | Block::Folded { blocks: inner, .. } => tables(inner, &place.within, out),
             Block::List { items, .. } => items.iter().zip(&place.within).for_each(|(item, place)| tables(&item.blocks, &place.within, out)),
+            Block::Notes(notes) => notes.iter().zip(&place.within).for_each(|(note, place)| tables(&note.blocks, &place.within, out)),
             _ => {}
         }
     }
@@ -133,7 +134,7 @@ pub fn with_rooms(laid: &Laid, strips: &[Strip], rooms: &[Room]) -> Laid {
     for deco in &mut out.decos {
         match deco {
             Deco::Fill { y, height, .. } => (*y, *height) = (*y + down(*y), *height + more(*y, *height)),
-            Deco::Word { y, .. } | Deco::Check { y, .. } | Deco::Copy { y, .. } | Deco::Named { y, .. } | Deco::Does { y, .. } | Deco::Table { y, .. } | Deco::Part { y, .. } => *y += down(*y),
+            Deco::Word { y, .. } | Deco::Check { y, .. } | Deco::Copy { y, .. } | Deco::Named { y, .. } | Deco::Does { y, .. } | Deco::Table { y, .. } | Deco::Part { y, .. } | Deco::Sign { y, .. } => *y += down(*y),
         }
     }
     for pan in &mut out.pans {
@@ -235,7 +236,7 @@ mod tests {
         let lines = laid.lines.iter().map(|line| (line.y, line.height));
         let decos = laid.decos.iter().map(|deco| match deco {
             Deco::Fill { y, height, .. } | Deco::Word { y, height, .. } | Deco::Copy { y, height, .. } | Deco::Named { y, height, .. } | Deco::Does { y, height, .. } | Deco::Table { y, height, .. } | Deco::Part { y, height, .. } => (*y, *height),
-            Deco::Check { y, .. } => (*y, 0.),
+            Deco::Check { y, .. } | Deco::Sign { y, .. } => (*y, 0.),
         });
         lines.chain(decos).chain(laid.pans.iter().map(|pan| (pan.y, pan.height))).collect()
     }

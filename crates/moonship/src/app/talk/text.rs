@@ -3,14 +3,17 @@
 //! is laid out keeps, for each run of a line, where it was written, so that
 //! a selection is copied as it was written.
 
+use super::apart::{self, Callout};
 use super::code;
 use super::drawing::{self, Drawn, Press};
-use super::markdown::{self, ASIDE, Align as Column, BOLD, Block, CODE, ITALIC, STRIKE, Span};
+use super::footnotes;
+use super::markdown::{self, ASIDE, Align as Column, BOLD, Block, CODE, Flags, ITALIC, MARK, NOTE, SMALL, STRIKE, SUB, SUP, Span, UNDER};
 use super::parts;
 use crate::app::{
     card::{Paint, tint},
     files::syntax,
     glyphs::{Size, Style},
+    icons::Icon,
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::{Rgb, Theme},
@@ -30,6 +33,8 @@ pub enum Ink {
     Red,
     Amber,
     Tone(syntax::Tone),
+    /// What a remark is.
+    Remark(Callout),
 }
 
 impl Ink {
@@ -44,6 +49,7 @@ impl Ink {
             Ink::Red => c.status[4],
             Ink::Amber => c.status[2],
             Ink::Tone(tone) => tone.ink(t),
+            Ink::Remark(kind) => kind.rgb(t),
         }
     }
 }
@@ -60,6 +66,9 @@ pub struct Run {
     pub ink: Ink,
     pub code: bool,
     pub strike: bool,
+    /// What else is drawn of how it looks: lowered or raised, underlined, on
+    /// a ground of its own.
+    pub looks: Flags,
     pub link: Option<String>,
     pub src: usize,
     /// The diagram or the formula drawn in place of its words, all of them
@@ -106,6 +115,8 @@ pub enum Deco {
     Table { x: f64, y: f64, width: f64, height: f64, copies: std::rc::Rc<[String; 3]> },
     /// What a press on a part of the text does, as an icon.
     Part { x: f64, y: f64, width: f64, height: f64, press: parts::Press },
+    /// A sign that says what the words beside it are.
+    Sign { x: f64, y: f64, side: f64, icon: Icon, ink: Ink },
 }
 
 /// A table wider than its room, or code whose lines stay whole: where it is,
@@ -490,9 +501,15 @@ pub fn wrap_words(text: &str, style: Style, width: f64) -> Vec<String> {
 }
 
 /// The style of a span's flags in a paragraph of `base`.
-fn style_of(flags: u8, base: Style) -> Style {
+fn style_of(flags: Flags, base: Style) -> Style {
     if flags & CODE != 0 {
         return Style::Diff;
+    }
+    if flags & (SUB | SUP | NOTE) != 0 {
+        return Style::Age;
+    }
+    if flags & SMALL != 0 {
+        return Style::Note;
     }
     match (base, flags & BOLD != 0, flags & ITALIC != 0) {
         (Style::Body, true, true) => Style::StrongItalic,
@@ -675,6 +692,7 @@ pub(super) fn cut(text: &str, style: Style, room: f64) -> usize {
 fn add(line: &mut Line, at: &mut f64, span: &Span, text: &str, from: usize, style: Style, look: Look, pad: f64) {
     let code = span.style & CODE != 0;
     let strike = span.style & STRIKE != 0;
+    let looks = span.style & (UNDER | SUB | SUP | MARK | NOTE);
     let ink = match span.link {
         Some(_) => Ink::Accent,
         None if span.style & ASIDE != 0 => Ink::Secondary,
@@ -690,12 +708,12 @@ fn add(line: &mut Line, at: &mut f64, span: &Span, text: &str, from: usize, styl
     }
     match line.runs.last_mut() {
         Some(last)
-            if span.drawn.is_none() && last.drawn.is_none() && last.style == style && last.code == code && last.strike == strike && last.link == span.link && last.ink == ink && pad == 0. && last.src + last.text.len() == src =>
+            if span.drawn.is_none() && last.drawn.is_none() && last.style == style && last.code == code && last.strike == strike && last.looks == looks && last.link == span.link && last.ink == ink && pad == 0. && last.src + last.text.len() == src =>
         {
             last.text.push_str(text);
             last.width += width;
         }
-        _ => line.runs.push(Run { x: *at, width, text: text.to_owned(), style, ink, code, strike, link: span.link.clone(), src, drawn: span.drawn.clone() }),
+        _ => line.runs.push(Run { x: *at, width, text: text.to_owned(), style, ink, code, strike, looks, link: span.link.clone(), src, drawn: span.drawn.clone() }),
     }
     *at += width;
 }
@@ -712,7 +730,7 @@ pub fn plain(text: &str) -> Vec<Span> {
 fn gap(block: &Block) -> f64 {
     match block {
         Block::Heading(..) => 16.,
-        Block::Code { .. } | Block::Formula { .. } | Block::Table { .. } | Block::Quote(..) => 10.,
+        Block::Code { .. } | Block::Formula { .. } | Block::Table { .. } | Block::Quote(..) | Block::Callout { .. } | Block::Folded { .. } => 10.,
         Block::Rule => 12.,
         _ => 10.,
     }
@@ -772,6 +790,9 @@ pub(super) fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, la
                 put(inner, room - 15.5, x + 15.5, y, Ink::Secondary, laid);
                 laid.decos.push(Deco::Fill { x, y: top, width: 2.5, height: *y - top, radius: 1., alpha: 0xff, ink: Ink::Tertiary, pan: 0 });
             }
+            Block::Callout { kind, blocks } => apart::lay_callout(*kind, blocks, (room, x, ink), y, laid),
+            Block::Folded { at, title, blocks, open } => apart::lay_folded((*at, title, blocks, *open), (room, x, ink), y, laid),
+            Block::Notes(notes) => footnotes::lay(notes, (room, x), y, laid),
             Block::List { ordered, start, items } => {
                 let number = |k: usize| format!("{}.", u64::from(*start) + k as u64);
                 // The words begin after the widest number, one of the last ten.
@@ -1111,6 +1132,12 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                         press.paint(p, t, r, copying.0 == Some(press.mark.as_str()));
                     }
                 }
+                Deco::Sign { x: dx, y: dy, side, icon, ink } if pan == 0 => {
+                    let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*side), height: px(*side) };
+                    if visible(r.y, r.height) {
+                        p.sized(r, *icon, *side, ink.rgb(t));
+                    }
+                }
                 _ => {}
             }
         }
@@ -1141,18 +1168,27 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                     let inset = px(((own - 19.) / 2.).max(1.));
                     p.fill(Rect { x: rx - pad, y: ly + inset, width: w + 2 * pad, height: h - 2 * inset }, 5., tint(t.chrome.label, 0x17));
                 }
+                // What is raised or lowered stands off the line of the words.
+                let line = ly + h / 2;
+                let off = px(if run.looks & (SUP | NOTE) != 0 { -5. } else if run.looks & SUB != 0 { 3.5 } else { 0. });
+                if run.looks & MARK != 0 {
+                    p.fill(Rect { x: rx - px(2.), y: ly + px(1.), width: w + px(4.), height: h - px(2.) }, 3., tint(t.palette[3], if t.is_dark() { 0x40 } else { 0x55 }));
+                }
                 p.marks.push(Mark::Label {
                     text: shown(&run.text).into(),
                     style: run.style,
                     size: Size::now(),
                     x: rx,
-                    y: ly + h / 2 + px(run.style.font().0 * 0.34),
+                    y: line + off + px(run.style.font().0 * 0.34),
                     width: (w + px(4.)).max(1) as u16,
                     align: Align::Start,
                     color: run.ink.rgb(t),
                 });
                 if run.strike {
-                    p.fill(Rect { x: rx, y: ly + h / 2, width: w, height: px(1.).max(1) }, 0., tint(run.ink.rgb(t), 0xff));
+                    p.fill(Rect { x: rx, y: line + off, width: w, height: px(1.).max(1) }, 0., tint(run.ink.rgb(t), 0xff));
+                }
+                if run.looks & UNDER != 0 {
+                    p.fill(Rect { x: rx, y: line + off + px(run.style.font().0 * 0.34) + px(2.), width: w, height: px(1.).max(1) }, 0., tint(run.ink.rgb(t), 0xff));
                 }
             }
         }

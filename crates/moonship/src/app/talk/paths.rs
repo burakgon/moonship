@@ -108,7 +108,7 @@ impl Talk {
 
     /// What a rest on a link says that leads to no one file yet.
     pub(super) fn tip_of_link(&self, link: &str) -> Option<String> {
-        several(link).map(|several| format!("{} files are called so: a press asks which", several.paths.len() + several.more))
+        several(link).map(|several| format!("{} files are called so: a press asks which", several.paths.len() + several.more)).or_else(|| self.tip_of_address(link))
     }
 
     /// What a rest on a link to a file says: which it is, as its words may
@@ -194,8 +194,13 @@ fn in_blocks(blocks: &mut [Block], files: &[(String, String)]) {
     for block in blocks {
         match block {
             Block::Paragraph(spans) | Block::Heading(_, spans) => in_spans(spans, files),
-            Block::Quote(blocks) => in_blocks(blocks, files),
+            Block::Quote(blocks) | Block::Callout { blocks, .. } => in_blocks(blocks, files),
+            Block::Folded { title, blocks, .. } => {
+                in_spans(title, files);
+                in_blocks(blocks, files);
+            }
             Block::List { items, .. } => items.iter_mut().for_each(|item| in_blocks(&mut item.blocks, files)),
+            Block::Notes(notes) => notes.iter_mut().for_each(|note| in_blocks(&mut note.blocks, files)),
             Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(|cell| in_spans(cell, files)),
             Block::Code { .. } | Block::Formula { .. } | Block::Rule => {}
         }

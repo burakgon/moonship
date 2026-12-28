@@ -1,6 +1,7 @@
-//! The blocks of code in a chat's answers: a command goes to the prompt of a
-//! new Terminal and is not run there, and the head of a long block stays in
-//! sight, with what it does.
+//! The parts of a chat's answers that are pressed: a command goes to the
+//! prompt of a new Terminal and is not run there, the head of a long block of
+//! code stays in sight, with what it does, what is folded opens, and a link
+//! leads to another part of the same answer.
 use super::talking::{open, play, press};
 use super::*;
 
@@ -69,4 +70,82 @@ fn the_head_of_a_long_block_stays_in_sight_and_does_there_what_it_does() {
     turn(&mut app, 90_000);
     until(|| !app.scene().contains("\ntalk-code-head "));
     assert!(rect_of(&app.scene(), "talk-code-whole x1 ")[1] > feed[1]);
+}
+
+#[test]
+fn a_part_that_folds_opens_with_a_press_and_for_a_word_that_is_found_in_it() {
+    let host = Client::new();
+    // Longer than the window is high: what is pressed stays under the pointer.
+    let before = "It is built.\n\n".repeat(40);
+    play(&host, &answer(&format!("{before}<details>\n<summary>The log</summary>\n\nCompiling orbit. I run it twice.\n\n</details>\n\nAll of it is green.")));
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-part-open x1 ");
+    let part = |app: &mut App, state: &str| rect_of(&app.scene(), &format!("talk-part-{state} x1 "));
+    let high = |app: &mut App| rect_of(&app.scene(), "talk-text x1 ")[3];
+    let (at, shut) = (part(&mut app, "open"), high(&mut app));
+    assert!(app.scene().lines().any(|line| line.starts_with("talk-part-open x1 ") && line.ends_with(" The log")), "{}", app.scene());
+    app.click("talk-part-open x1");
+    see(&mut app, "\ntalk-part-shut x1 ");
+    assert_eq!(part(&mut app, "shut"), at, "it left the pointer: {}", app.scene());
+    assert!(high(&mut app) > shut + 20);
+    app.click("talk-part-shut x1");
+    see(&mut app, "\ntalk-part-open x1 ");
+    assert_eq!(high(&mut app), shut);
+    // A word in it is found, and it opens for that; as the one before is gone
+    // to, in the question, it folds again.
+    app.ask("command 8");
+    app.ask("commit run it");
+    see(&mut app, "\ntalk-part-shut x1 ");
+    see(&mut app, " drawn 1");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "\ntalk-part-open x1 ");
+}
+
+#[test]
+fn a_link_leads_to_a_part_of_the_same_answer_and_the_name_of_a_note_there_and_back() {
+    let host = Client::new();
+    let long = "A line of it.\n\n".repeat(80);
+    let text = format!("See [why](#why-not), [more](#nowhere), [the page](https://example.com/orbit) and what is said[^1].\n\n{long}<details>\n<summary>More</summary>\n\n## Why not?\n\nBecause.\n\n</details>\n\n{long}[^1]: With **cargo**.");
+    play(&host, &answer(&text));
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-part-back x1 ");
+    let feed = rect_of(&app.scene(), "talk-feed ");
+    let row = |app: &mut App, name: &str| app.scene().lines().find(|line| line.starts_with(name)).map(str::to_owned);
+    let y_of = |line: &str| line.split(' ').nth(3).and_then(|y| y.parse::<i32>().ok()).unwrap();
+    let in_sight = |line: &str| (feed[1]..feed[1] + feed[3]).contains(&y_of(line));
+    let link = |app: &mut App, to: &str| app.scene().lines().find(|line| line.starts_with("talk-part-go x1 ") && line.ends_with(&format!(" {to}"))).map(str::to_owned);
+    let middle = |line: &str| {
+        let at: Vec<i32> = line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+        (at[0] + at[2] / 2, at[1] + at[3] / 2)
+    };
+    let tips = |app: &mut App, line: &str, what: &str| {
+        let (x, y) = middle(line);
+        app.ask(&format!("mouse move 0 {x} {y}"));
+        until(|| app.ask("tip").trim() == format!("ok {what}"));
+    };
+    // From the note at the end to where it is mentioned, far above.
+    let note = row(&mut app, "talk-part-back x1 ").unwrap();
+    assert!(in_sight(&note), "{note}");
+    tips(&mut app, &note, "Go to where it is mentioned");
+    app.click("talk-part-back x1");
+    until(|| link(&mut app, "#^1").is_some_and(|line| in_sight(&line)));
+    see(&mut app, "\ntalk-landed x1 ");
+    // What each says before it is pressed.
+    let mention = link(&mut app, "#^1").unwrap();
+    tips(&mut app, &mention, "With cargo.");
+    let why = link(&mut app, "#why-not").unwrap();
+    tips(&mut app, &why, "Go to “Why not?”");
+    let nowhere = link(&mut app, "#nowhere").unwrap();
+    tips(&mut app, &nowhere, "This answer has no part “nowhere”");
+    // To the heading, at the top of the view, and what it is folded in opens.
+    let (x, y) = middle(&why);
+    app.ask(&format!("click {x} {y}"));
+    see(&mut app, "\ntalk-part-shut x1 ");
+    until(|| row(&mut app, "talk-part-shut x1 ").is_some_and(|line| (feed[1] - 60..feed[1] + 60).contains(&y_of(&line))));
+    // And back to the end by the name of the note.
+    app.ask(&format!("wheel {} {} 90000", feed[0] + feed[2] / 2, feed[1] + feed[3] / 2));
+    until(|| link(&mut app, "#^1").is_some_and(|line| in_sight(&line)));
+    let (x, y) = middle(&link(&mut app, "#^1").unwrap());
+    app.ask(&format!("click {x} {y}"));
+    until(|| row(&mut app, "talk-part-back x1 ").is_some_and(|line| in_sight(&line)));
 }

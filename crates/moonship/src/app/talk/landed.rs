@@ -22,7 +22,7 @@ fn strength(since: Duration) -> u8 {
 impl Talk {
     /// A jump led to item `id`.
     pub(super) fn land(&mut self, id: String) {
-        self.landed = Some((id, Instant::now()));
+        (self.landed, self.landed_at) = (Some((id, Instant::now())), None);
         self.waker.wake_after(GONE + Duration::from_millis(5));
     }
 
@@ -36,7 +36,9 @@ impl Talk {
     pub(super) fn ring(&self, row: &Row, (x, y): (i32, i32), p: &mut Paint<'_, '_>, t: &Theme) {
         let Some((_, at)) = self.landed.as_ref().filter(|(id, _)| *id == row.id) else { return };
         let (beside, over, radius) = if matches!(row.body, Body::Bubble { .. }) { (0., 0., 16.) } else { (8., 4., 10.) };
-        let r = Rect { x: x - p.px(beside), y: y - p.px(over), width: p.px(row.width + 2. * beside), height: p.px(row.height + 2. * over) };
+        let whole = Rect { x, y, width: p.px(row.width), height: p.px(row.height) };
+        let r = self.landed_in(row, p, (x, y)).unwrap_or(whole);
+        let r = Rect { x: r.x - p.px(beside), y: r.y - p.px(over), width: r.width + p.px(2. * beside), height: r.height + p.px(2. * over) };
         p.marks.push(Mark::Edge { x: r.x, y: r.y, width: r.width as u16, height: r.height as u16, radius: p.px(radius) as u16, line: p.px(2.) as u16, color: tint(t.accent(), strength(at.elapsed())) });
     }
 }

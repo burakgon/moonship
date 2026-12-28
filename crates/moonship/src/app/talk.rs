@@ -6,6 +6,7 @@
 
 pub(crate) mod access;
 mod answers;
+mod apart;
 mod arriving;
 mod asking;
 mod asleep;
@@ -22,10 +23,13 @@ mod drawn;
 mod embedded;
 mod feed;
 mod find;
+mod footnotes;
 mod forms;
 mod going_on;
 mod growing;
+mod html;
 mod landed;
+mod leads;
 mod left_off;
 pub(crate) mod pictures;
 mod line;
@@ -815,7 +819,7 @@ impl Talks {
                             (_, Some(Hit::Jump)) => Some("Go to the end (View, Scroll to Bottom)".to_owned()),
                             (_, Some(Hit::Plan(plan_notes::Spot::Line(..)))) => Some("Add a note".to_owned()),
                             (_, Some(Hit::Drawing(_, press))) => press.tip(),
-                            (_, Some(Hit::Part(_, press))) => Some(press.does.word().to_owned()),
+                            (_, Some(Hit::Part(id, press))) => talk.tip_of_part(id, press),
                             (_, Some(Hit::Copy(text))) => talk.tip_of_copy(text),
                             (_, Some(Hit::File(path, line))) => Some(talk.tip_of_file(path, *line)),
                             (_, Some(Hit::Link(link))) => talk.tip_of_link(link),

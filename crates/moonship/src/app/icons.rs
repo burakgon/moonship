@@ -148,6 +148,15 @@ pub enum Icon {
     Bring,
     /// Lines that wrap: a line that turns back at its end to go on.
     Wrap,
+    /// What a remark in an answer is, beside `Info`: a lamp for a hint, a
+    /// bubble that calls for what must be known, a triangle for what may go
+    /// wrong and an octagon for what does harm; and a star of five points for
+    /// what there is to learn.
+    Bulb,
+    Important,
+    Careful,
+    Halt,
+    Star,
     /// Where the strip is the window's top (Linux): the primary menu, three
     /// lines; and the window's own buttons, drawn in an 11-point box with
     /// one pen: minimize, maximize, restore while maximized, and close.
@@ -560,6 +569,33 @@ fn shape(icon: Icon) -> Vec<Part> {
             vec![line([(2.6, 3.6), (13.2, 3.6)]), stroke(turn), line([(9.3, 10.7), (7.5, 12.4), (9.3, 14.1)]), line([(2.6, 12.4), (4.8, 12.4)])]
         }
         Icon::Info => vec![ring((8.0, 8.0), 5.7), line([(8.0, 7.4), (8.0, 11.0)]), disc((8.0, 5.1), 0.75)],
+        Icon::Bulb => {
+            // Its glass, open below where the socket is.
+            let mut glass = vec![(6.2, 11.0), (6.2, 9.9)];
+            glass.extend(arc((8.0, 6.2), 4.2, 0.33, 1.17));
+            glass.extend([(9.8, 9.9), (9.8, 11.0), (6.2, 11.0)]);
+            vec![stroke(glass), line([(6.6, 13.6), (9.4, 13.6)])]
+        }
+        Icon::Important => {
+            let mut parts = shape(Icon::Chat);
+            parts.extend([line([(8.0, 4.9), (8.0, 7.2)]), disc((8.0, 9.2), 0.75)]);
+            parts
+        }
+        Icon::Careful => vec![round([(8.0, 2.4), (14.2, 13.2), (1.8, 13.2), (8.0, 2.4)], 1.4), line([(8.0, 6.6), (8.0, 9.3)]), disc((8.0, 11.3), 0.75)],
+        Icon::Halt => {
+            let corners: [Point; 9] = std::array::from_fn(|k| {
+                let turn = TAU * (k as f64 + 0.5) / 8.0;
+                (8.0 + 6.4 * turn.cos(), 8.0 + 6.4 * turn.sin())
+            });
+            vec![stroke(corners.to_vec()), line([(8.0, 5.0), (8.0, 8.6)]), disc((8.0, 10.95), 0.75)]
+        }
+        Icon::Star => {
+            let points = (0..=10).map(|k| {
+                let (turn, far) = (TAU * (f64::from(k) / 10.0 - 0.25), if k % 2 == 0 { 6.3 } else { 2.7 });
+                (8.0 + far * turn.cos(), 8.4 + far * turn.sin())
+            });
+            vec![stroke(points.collect())]
+        }
         Icon::User => {
             let mut shoulders = curve((2.7, 14.0), (3.7, 11.3), (5.7, 10.0), (8.0, 10.0));
             shoulders.extend(curve((8.0, 10.0), (10.3, 10.0), (12.3, 11.3), (13.3, 14.0)));
@@ -716,7 +752,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 94] = [
+    const ALL: [Icon; 99] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -811,6 +847,11 @@ mod tests {
         Icon::Home,
         Icon::Bring,
         Icon::Wrap,
+        Icon::Bulb,
+        Icon::Important,
+        Icon::Careful,
+        Icon::Halt,
+        Icon::Star,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

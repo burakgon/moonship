@@ -304,6 +304,10 @@ pub struct Talk {
     pub(super) paths: super::paths::Paths,
     /// The item a jump led to, and when.
     pub(super) landed: Option<(String, Instant)>,
+    /// Where in its text that was written, where it led to a part of it; and
+    /// what a press leads to that was made since the last frame.
+    pub(super) landed_at: Option<std::ops::Range<usize>>,
+    pub(super) leads: Option<super::leads::Leads>,
     pub(super) left_off: super::left_off::LeftOff,
     /// The card of its find, over the feed's top right, in pixels of the
     /// window: the first rows can be scrolled out from under it.
@@ -639,6 +643,8 @@ impl Talk {
             place: Default::default(),
             paths: Default::default(),
             landed: None,
+            landed_at: None,
+            leads: None,
             left_off: Default::default(),
             asked: vec![],
             page: None,
@@ -1063,7 +1069,7 @@ impl Talk {
     }
 
     /// How far down the feed its find's card reaches, in points.
-    fn under_card(&self, frame: &Frame) -> f64 {
+    pub(super) fn under_card(&self, frame: &Frame) -> f64 {
         self.find_card.map_or(0., |card| frame.taken_by(card))
     }
 
@@ -1083,6 +1089,7 @@ impl Talk {
                 self.land(id);
             }
         }
+        self.lead(frame);
         let width = frame.width();
         let room = frame.height();
         self.place_in(room);
@@ -1134,7 +1141,7 @@ impl Talk {
     }
 
     /// The words of row `k` laid out, wherever it is.
-    fn materialize(&mut self, k: usize) {
+    pub(super) fn materialize(&mut self, k: usize) {
         if let Some((_, built)) = &mut self.built
             && let Some(row) = built.rows.get_mut(k)
         {
@@ -2253,7 +2260,7 @@ pub(super) fn laid_of(row: &Row) -> Option<&text::Laid> {
 }
 
 /// Where a row's text starts in it, in points.
-fn text_left(row: &Row) -> f64 {
+pub(super) fn text_left(row: &Row) -> f64 {
     match &row.body {
         Body::Bubble { .. } => 14.,
         Body::Note { tone, .. } if tone != "plain" => 24.,
@@ -2595,6 +2602,9 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
             return Some(Hit::Copy(formula.clone()));
         }
         if let Some(run) = laid.run_at(tx, ty, pans) {
+            if let Some(link) = run.link.as_ref().filter(|l| l.len() > 1 && l.starts_with('#')) {
+                return Some(Hit::Part(row.id.clone(), super::parts::Press::new(super::parts::Does::Go, run.src, link)));
+            }
             if let Some(link) = run.link.as_ref().filter(|l| !l.is_empty()) {
                 return Some(linked(link).map_or_else(|| Hit::Link(link.clone()), |(path, line)| Hit::File(path, line)));
             }

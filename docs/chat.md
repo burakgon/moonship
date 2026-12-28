@@ -795,7 +795,10 @@ program's clock. One read back from a record that does not say has none.
                                                     to start on is one, right before its card, with `"plan":true` (0.38).
                                                     A fence of `mermaid` or `math` and a formula in it are text like any
                                                     other here: the client draws them, or shows them as they are
-                                                    (ADR-0054)
+                                                    (ADR-0054). How a client reads the Markdown is in
+                                                    `crates/moonship/tests/markdown/cases.json`, whose `about`
+                                                    says the rules: remarks, folded parts, notes and small HTML
+                                                    are `more` there (0.51)
     thought {"text","ms"?,"open"?}
                                                     What some of Claude's models say to the person between their steps
                                                     comes as thinking, signed as such words: it is a `text` (0.51), a

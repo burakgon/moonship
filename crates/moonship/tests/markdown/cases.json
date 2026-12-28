@@ -20,6 +20,11 @@
     "Formula on lines of its own, {kind: formula, text: what is between its signs, each line trimmed, joined by \\n}: a line that starts with $$ or \\[, and it or a later line that ends with $$ or \\], with the closing sign nowhere before that end and no blank line between. It interrupts a paragraph and ends a list, as a fence does. Not closed, the lines are text.",
     "Formula in a line, {text: as written, its signs with it, formula: what is between them, trimmed}, always a span of its own: \\(...\\); or $...$ or $$...$$ up to the very next such sign of the line, with no space inside the signs, no ` between them, no letter or digit of ASCII before the first, and after the last none either (but th, st, nd, rd and s are words of their own there) and no _ { or (. Nothing in it is read as marks. Code spans go before formulas, and the label of a link has none.",
     "While it streams (open): a last line of only one or two of ` ~ - * _ + = is not drawn. Only the end of the last block is open: an emphasis or code span that opened and has not closed runs to the end, marks at the very end are not drawn, and a [ not inside a word whose link has not ended is a link of \"\" with its label so far. A last line that starts with |, with or without a last line of only | - : under it, is the head of a table with no rows yet.",
+    "`more` are read by those that set remarks apart, fold, and read notes at the foot and small HTML (0.51); the others show these as they are written. Three blocks and six members of spans more: callout {of: note|tip|important|warning|caution|insight, blocks}; folded {title: spans, left out where it has none, open: true where it is open at first, blocks}; notes {notes: [{name, blocks}]}; sub, sup, under, mark, small and note. A case may have `lines`, as below; those of a callout and of a folded part are `blocks`, as a quote's, those of notes are `notes`, as a list's items.",
+    "Callout: a quote whose first line with anything on it is only [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION], in letters of any size; what is after that line is in it. An Insight, as Claude Code writes one: a line of up to 3 spaces, then ★ Insight, a space and 3 or more ─, all of that in ` or not; it goes to the next line of as many spaces and 3 or more ─ alone, in ` or not, no fence of its lines counted, or to the end. It interrupts a paragraph and ends a list, as a fence does.",
+    "Folded: a line that begins with <details>, whatever else that says, to its own </details>, wherever on a line, tags in code not counted; without one it is text, but while it streams. <summary>...</summary> is its title where it is the first thing in it. What stands behind its end on that line is a paragraph of its own. It interrupts a paragraph and ends a list.",
+    "Notes: a line of up to 3 spaces that begins with [^name]: begins one, in a name no space, bracket, ^ or `; what is after that is in it, with the lines that go on in its paragraph and, after an empty line too, those set in by 4. Notes with nothing but empty lines between them are one block. It interrupts a paragraph and ends a list. [^name] in the words is a span of its own with `note`, its text the name, where there is such a note anywhere in the text, in letters of any size, and else text; [^name](x) is a link. While it streams a name of digits alone counts as one that has its note, and one half written at the end is not drawn.",
+    "Small HTML: pairs with nothing in them but their name, b strong h1 to h6 (bold), i em cite dfn var (italic), s strike del (strike), u ins (under), code kbd samp tt (code), sub, sup, mark, small; <a href=\"x\">...</a> is a link and <img alt=\"a\" src=\"x\"> as ![a](x), whatever else they say, &amp; &quot; and &#39; read in where they lead; within a link a picture is its words. <hr> alone on a line is a rule. While it streams, a mark, a tag or a rule half written at the end is not drawn.",
     "`lines`: on which lines of the text a block was written, for notes on the lines of a plan. Each case: `md`, whole, gives `lines`, one entry a block in order: {from, to}, its first line and its last, counted from 1 in the whole text, wherever the block is. A quote's has `blocks`, the same for what is in it; a list's `items`: [{from, to, blocks}]. A fence goes from its opening line to its closing one, or to the end; a formula from sign to sign; a table from its head to its last row. A blank line is no block's, and one at an item's end not the item's. A case with `drawn` is for clients that draw formulas.",
     "`notes`: what goes with the answer to a plan. Each case: the notes on lines `from` to `to` of `md`, in the order they were written, and `words`, what else is said with it, give `message`: \"My notes on your plan. The quoted lines are the plan's.\", then, a blank line before each, the notes by their first line, their last, and when they were written, each its number, \"Line 4\" or \"Lines 6–7\", its lines as \"> \" and the line without the space at its end, a blank one \">\", and its text without the space around it; then the words after a blank line, without the space around them."
   ],
@@ -130,8 +135,8 @@
     {"name": "Markdown inside a tag, and a tag inside Markdown", "md": "<b>a `b` *c*</b> **d <i>e</i>**", "blocks": [
       {"kind": "paragraph", "spans": [{"text": "a ", "bold": true}, {"text": "b", "bold": true, "code": true}, {"text": " ", "bold": true}, {"text": "c", "bold": true, "italic": true}, {"text": " "}, {"text": "d ", "bold": true}, {"text": "e", "bold": true, "italic": true}]}
     ]},
-    {"name": "other tags, those with more in them, one alone and those in code are text", "md": "<Modal /> <b class=x>a</b> <b>c and `<br>` <sup>2</sup> a<b", "blocks": [
-      {"kind": "paragraph", "spans": [{"text": "<Modal /> <b class=x>a</b> <b>c and "}, {"text": "<br>", "code": true}, {"text": " <sup>2</sup> a<b"}]}
+    {"name": "other tags, those with more in them, one alone and those in code are text", "md": "<Modal /> <b class=x>a</b> <b>c and `<br>` <time>2</time> a<b", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "<Modal /> <b class=x>a</b> <b>c and "}, {"text": "<br>", "code": true}, {"text": " <time>2</time> a<b"}]}
     ]},
     {"name": "a cell of two lines", "md": "| A | B |\n|---|---|\n| one<br>two | <b>x</b> |", "blocks": [
       {"kind": "table", "align": ["none", "none"], "head": [[{"text": "A"}], [{"text": "B"}]], "rows": [[[{"text": "one\ntwo"}], [{"text": "x", "bold": true}]]]}
@@ -139,8 +144,8 @@
     {"name": "a tag that streams", "md": "so <b>far and <", "open": true, "blocks": [
       {"kind": "paragraph", "spans": [{"text": "so "}, {"text": "far and ", "bold": true}]}
     ]},
-    {"name": "an HTML block is text", "md": "<details>\n<summary>More</summary>\n</details>", "blocks": [
-      {"kind": "paragraph", "spans": [{"text": "<details>\n<summary>More</summary>\n</details>"}]}
+    {"name": "an HTML block is text", "md": "<section>\n<p>More</p>\n</section>", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "<section>\n<p>More</p>\n</section>"}]}
     ]},
     {"name": "references stay as written", "md": "[text][1]\n\n[1]: https://x.com", "blocks": [
       {"kind": "paragraph", "spans": [{"text": "[text][1]"}]},
@@ -516,6 +521,198 @@
     ]},
     {"name": "streaming: a formula on its own lines being written is text", "md": "$$\nx = 1", "open": true, "blocks": [
       {"kind": "paragraph", "spans": [{"text": "$$\nx = 1"}]}
+    ]}
+  ],
+  "more": [
+    {"name": "a remark of each kind", "md": "> [!NOTE]\n> One.\n\n> [!tip]\n> Two.\n\n> [!Important]\n> Three.\n\n> [!WARNING]\n> Four.\n\n> [!CAUTION]\n> Five.", "blocks": [
+      {"kind": "callout", "of": "note", "blocks": [{"kind": "paragraph", "spans": [{"text": "One."}]}]},
+      {"kind": "callout", "of": "tip", "blocks": [{"kind": "paragraph", "spans": [{"text": "Two."}]}]},
+      {"kind": "callout", "of": "important", "blocks": [{"kind": "paragraph", "spans": [{"text": "Three."}]}]},
+      {"kind": "callout", "of": "warning", "blocks": [{"kind": "paragraph", "spans": [{"text": "Four."}]}]},
+      {"kind": "callout", "of": "caution", "blocks": [{"kind": "paragraph", "spans": [{"text": "Five."}]}]}
+    ]},
+    {"name": "what follows a mark alone in its paragraph stays", "md": "> [!WARNING]\n>\n> ### A heading\n>\n> And a paragraph.", "blocks": [
+      {"kind": "callout", "of": "warning", "blocks": [{"kind": "heading", "level": 3, "spans": [{"text": "A heading"}]}, {"kind": "paragraph", "spans": [{"text": "And a paragraph."}]}]}
+    ],
+      "lines": [{"from": 1, "to": 5, "blocks": [{"from": 3, "to": 3}, {"from": 5, "to": 5}]}]},
+    {"name": "a remark that begins with a mark within the line", "md": "> [!NOTE]\n> **Medium Risk** Changes live transcript routing.", "blocks": [
+      {"kind": "callout", "of": "note", "blocks": [{"kind": "paragraph", "spans": [{"text": "Medium Risk", "bold": true}, {"text": " Changes live transcript routing."}]}]}
+    ]},
+    {"name": "blanks behind the mark", "md": "> [!NOTE]  \n> Trailing spaces.", "blocks": [
+      {"kind": "callout", "of": "note", "blocks": [{"kind": "paragraph", "spans": [{"text": "Trailing spaces."}]}]}
+    ]},
+    {"name": "an escaped mark, one with words behind it and one that is none are text", "md": "> \\[!WARNING\\]\n> Body text.\n\n> [!NOTE] Read this\n\n> [!DANGER]\n> No.\n\n[!NOTE]", "blocks": [
+      {"kind": "quote", "blocks": [{"kind": "paragraph", "spans": [{"text": "[!WARNING]\nBody text."}]}]},
+      {"kind": "quote", "blocks": [{"kind": "paragraph", "spans": [{"text": "[!NOTE] Read this"}]}]},
+      {"kind": "quote", "blocks": [{"kind": "paragraph", "spans": [{"text": "[!DANGER]\nNo."}]}]},
+      {"kind": "paragraph", "spans": [{"text": "[!NOTE]"}]}
+    ]},
+    {"name": "remarks in a list and in a quote", "md": "- item\n\n  > [!TIP]\n  > In a list.\n\n> outer\n>\n> > [!NOTE]\n> > Nested.", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "item"}]}, {"kind": "callout", "of": "tip", "blocks": [{"kind": "paragraph", "spans": [{"text": "In a list."}]}]}]}]},
+      {"kind": "quote", "blocks": [{"kind": "paragraph", "spans": [{"text": "outer"}]}, {"kind": "callout", "of": "note", "blocks": [{"kind": "paragraph", "spans": [{"text": "Nested."}]}]}]}
+    ],
+      "lines": [{"from": 1, "to": 4, "items": [{"from": 1, "to": 4, "blocks": [{"from": 1, "to": 1}, {"from": 3, "to": 4, "blocks": [{"from": 4, "to": 4}]}]}]}, {"from": 6, "to": 9, "blocks": [{"from": 6, "to": 6}, {"from": 8, "to": 9, "blocks": [{"from": 9, "to": 9}]}]}]},
+    {"name": "the mark in code is code", "md": "- ```md\n  > \\[!WARNING\\]\n  ```\n\n> [!WARNING]\n> Real", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "code", "lang": "md", "text": "> \\[!WARNING\\]"}]}]},
+      {"kind": "callout", "of": "warning", "blocks": [{"kind": "paragraph", "spans": [{"text": "Real"}]}]}
+    ]},
+    {"name": "a mark with nothing under it", "md": "> [!NOTE]", "blocks": [
+      {"kind": "callout", "of": "note", "blocks": []}
+    ]},
+    {"name": "a mark that is being written is not shown", "md": "> [!NO", "open": true, "blocks": [
+      {"kind": "quote", "blocks": []}
+    ]},
+    {"name": "a remark that is being written", "md": "> [!NOTE]\n> The cache is **war", "open": true, "blocks": [
+      {"kind": "callout", "of": "note", "blocks": [{"kind": "paragraph", "spans": [{"text": "The cache is "}, {"text": "war", "bold": true}]}]}
+    ]},
+    {"name": "an Insight between its two rules", "md": "Before **bold**.\n\n`★ Insight ─────`\n- Also this.\n- And that.\n`─────`\n\nAfter.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Before "}, {"text": "bold", "bold": true}, {"text": "."}]},
+      {"kind": "callout", "of": "insight", "blocks": [{"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "Also this."}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "And that."}]}]}]}]},
+      {"kind": "paragraph", "spans": [{"text": "After."}]}
+    ],
+      "lines": [{"from": 1, "to": 1}, {"from": 3, "to": 6, "blocks": [{"from": 4, "to": 5, "items": [{"from": 4, "to": 4, "blocks": [{"from": 4, "to": 4}]}, {"from": 5, "to": 5, "blocks": [{"from": 5, "to": 5}]}]}]}, {"from": 8, "to": 8}]},
+    {"name": "one without backticks, and one that nothing ends", "md": "## Setup\n\n★ Insight ─────\n```text\n─────\n```\n─────\n\n## Setup\n\n★ Insight ─────\nStill **here**", "blocks": [
+      {"kind": "heading", "level": 2, "spans": [{"text": "Setup"}]},
+      {"kind": "callout", "of": "insight", "blocks": [{"kind": "code", "lang": "text", "text": "─────"}]},
+      {"kind": "heading", "level": 2, "spans": [{"text": "Setup"}]},
+      {"kind": "callout", "of": "insight", "blocks": [{"kind": "paragraph", "spans": [{"text": "Still "}, {"text": "here", "bold": true}]}]}
+    ]},
+    {"name": "an Insight right after a line of a list, and in an item", "md": "- Cache the result\n★ Insight ─────\nThe cache is warm.\n─────\n\n1. Cache the result\n   ★ Insight ─────\n   The cache is warm.\n   ─────", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "Cache the result"}]}]}]},
+      {"kind": "callout", "of": "insight", "blocks": [{"kind": "paragraph", "spans": [{"text": "The cache is warm."}]}]},
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "Cache the result"}]}, {"kind": "callout", "of": "insight", "blocks": [{"kind": "paragraph", "spans": [{"text": "The cache is warm."}]}]}]}]}
+    ]},
+    {"name": "a rule further in does not end an Insight", "md": "★ Insight ─────\nout\n\n  ★ Insight ─────\n  in\n  ─────\n─────\n\noutside", "blocks": [
+      {"kind": "callout", "of": "insight", "blocks": [{"kind": "paragraph", "spans": [{"text": "out"}]}, {"kind": "callout", "of": "insight", "blocks": [{"kind": "paragraph", "spans": [{"text": "in"}]}]}]},
+      {"kind": "paragraph", "spans": [{"text": "outside"}]}
+    ]},
+    {"name": "an Insight in code is code, and its words alone are words", "md": "```text\n`★ Insight ─────`\n```\n\n★ Insight about this\nand that", "blocks": [
+      {"kind": "code", "lang": "text", "text": "`★ Insight ─────`"},
+      {"kind": "paragraph", "spans": [{"text": "★ Insight about this\nand that"}]}
+    ]},
+    {"name": "the lines of an Insight keep their breaks and its mark for a remark is text", "md": "★ Insight ─────\n[!NOTE]\nCache keys include the theme.\n─────", "blocks": [
+      {"kind": "callout", "of": "insight", "blocks": [{"kind": "paragraph", "spans": [{"text": "[!NOTE]\nCache keys include the theme."}]}]}
+    ]},
+    {"name": "an Insight whose rule is being written", "md": "So:\n\n`★ Insight ──", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "So:"}]},
+      {"kind": "callout", "of": "insight", "blocks": []}
+    ]},
+    {"name": "the first letters of an Insight are not shown", "md": "So:\n\n`★ Ins", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "So:"}]}
+    ]},
+    {"name": "an Insight that is being written, and the rule that will end it", "md": "`★ Insight ─────`\nThe cache is warm.\n`──", "open": true, "blocks": [
+      {"kind": "callout", "of": "insight", "blocks": [{"kind": "paragraph", "spans": [{"text": "The cache is warm."}]}]}
+    ]},
+    {"name": "a part that folds", "md": "<details>\n<summary>More</summary>\n\nIn **it**.\n\n</details>\n\nAfter.", "blocks": [
+      {"kind": "folded", "title": [{"text": "More"}], "blocks": [{"kind": "paragraph", "spans": [{"text": "In "}, {"text": "it", "bold": true}, {"text": "."}]}]},
+      {"kind": "paragraph", "spans": [{"text": "After."}]}
+    ],
+      "lines": [{"from": 1, "to": 6, "blocks": [{"from": 4, "to": 4}]}, {"from": 8, "to": 8}]},
+    {"name": "all of it on one line, and one that begins open", "md": "<details><summary>One</summary>Two</details>\n<DETAILS open><SUMMARY><b>Three</b> `x`</SUMMARY>\n\n- four\n\n</DETAILS>", "blocks": [
+      {"kind": "folded", "title": [{"text": "One"}], "blocks": [{"kind": "paragraph", "spans": [{"text": "Two"}]}]},
+      {"kind": "folded", "title": [{"text": "Three", "bold": true}, {"text": " "}, {"text": "x", "code": true}], "open": true, "blocks": [{"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "four"}]}]}]}]}
+    ]},
+    {"name": "a title of two lines, and none", "md": "<details>\n<summary>\nA title\nof two lines\n</summary>\nIn it.\n</details>\n\n<details>\nOnly this.\n</details>", "blocks": [
+      {"kind": "folded", "title": [{"text": "A title\nof two lines"}], "blocks": [{"kind": "paragraph", "spans": [{"text": "In it."}]}]},
+      {"kind": "folded", "blocks": [{"kind": "paragraph", "spans": [{"text": "Only this."}]}]}
+    ]},
+    {"name": "one in another, and what stands behind an end", "md": "<details>\n<summary>Out</summary>\n\n<details>\n<summary>In</summary>\n\ndeep\n\n</details>\n\n</details> and after", "blocks": [
+      {"kind": "folded", "title": [{"text": "Out"}], "blocks": [{"kind": "folded", "title": [{"text": "In"}], "blocks": [{"kind": "paragraph", "spans": [{"text": "deep"}]}]}]},
+      {"kind": "paragraph", "spans": [{"text": "and after"}]}
+    ]},
+    {"name": "code in it, and the tag in code", "md": "Use `<details>` for this.\n\n<details>\n<summary>The page</summary>\n\n```html\n</details>\n```\n\nand `</details>` there\n\n</details>", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Use "}, {"text": "<details>", "code": true}, {"text": " for this."}]},
+      {"kind": "folded", "title": [{"text": "The page"}], "blocks": [{"kind": "code", "lang": "html", "text": "</details>"}, {"kind": "paragraph", "spans": [{"text": "and "}, {"text": "</details>", "code": true}, {"text": " there"}]}]}
+    ]},
+    {"name": "one that does not end is text, so that nothing is out of sight", "md": "Write\n<details>\nto fold, and\n\nmore of it.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Write"}]},
+      {"kind": "paragraph", "spans": [{"text": "<details>\nto fold, and"}]},
+      {"kind": "paragraph", "spans": [{"text": "more of it."}]}
+    ]},
+    {"name": "one in a list", "md": "- item\n\n  <details>\n  <summary>More</summary>\n\n  In it.\n\n  </details>\n- next", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "item"}]}, {"kind": "folded", "title": [{"text": "More"}], "blocks": [{"kind": "paragraph", "spans": [{"text": "In it."}]}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "next"}]}]}]}
+    ]},
+    {"name": "one that is being written", "md": "<details>\n<summary>The lo", "open": true, "blocks": [
+      {"kind": "folded", "title": [{"text": "The lo"}], "blocks": []}
+    ]},
+    {"name": "what it has in it while that is being written", "md": "<details>\n<summary>The log</summary>\n\nLine **on", "open": true, "blocks": [
+      {"kind": "folded", "title": [{"text": "The log"}], "blocks": [{"kind": "paragraph", "spans": [{"text": "Line "}, {"text": "on", "bold": true}]}]}
+    ]},
+    {"name": "its tag alone is not shown yet", "md": "So:\n\n<details>\n", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "So:"}]}
+    ]},
+    {"name": "half of a tag is not shown", "md": "<details>\n<summary>The log</summary>\n\nAll of it.\n\n</deta", "open": true, "blocks": [
+      {"kind": "folded", "title": [{"text": "The log"}], "blocks": [{"kind": "paragraph", "spans": [{"text": "All of it."}]}]}
+    ]},
+    {"name": "what small HTML says of words", "md": "H<sub>2</sub>O, x<sup>2</sup>, <u>under</u>, <ins>new</ins>, <mark>marked</mark>, <small>small</small>, <strike>gone</strike>, <tt>code</tt> and <var>n</var>", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "H"}, {"text": "2", "sub": true}, {"text": "O, x"}, {"text": "2", "sup": true}, {"text": ", "}, {"text": "under", "under": true}, {"text": ", "}, {"text": "new", "under": true}, {"text": ", "}, {"text": "marked", "mark": true}, {"text": ", "}, {"text": "small", "small": true}, {"text": ", "}, {"text": "gone", "strike": true}, {"text": ", "}, {"text": "code", "code": true}, {"text": " and "}, {"text": "n", "italic": true}]}
+    ]},
+    {"name": "a link and a picture", "md": "<a href=\"https://x.com/?a=1&amp;b=2\" target=\"_blank\">the **docs**</a>, <A HREF='b.md'>b</A>, <img src=\"img/d.png\" width=\"200\" alt=\"A plan\"> and <img src=\"img/e.png\"/>", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "the ", "link": "https://x.com/?a=1&b=2"}, {"text": "docs", "bold": true, "link": "https://x.com/?a=1&b=2"}, {"text": ", "}, {"text": "b", "link": "b.md"}, {"text": ", "}, {"text": "A plan", "link": "img/d.png"}, {"text": " and "}, {"text": "img/e.png", "link": "img/e.png"}]}
+    ]},
+    {"name": "a picture in a link leads where the link does", "md": "[<img alt=\"build\" src=\"b.svg\">](https://ci.example) and <a href=\"https://ci.example\"><img src=\"b.svg\" alt=\"build\"></a>", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "build", "link": "https://ci.example"}, {"text": " and "}, {"text": "build", "link": "https://ci.example"}]}
+    ]},
+    {"name": "tags that lead nowhere, that do not end and wrappers are text", "md": "<a>x</a> <a name=\"y\">y</a> <img alt=\"z\"> <a href=\"u\">u, <div align=\"center\"><span>v</span></div>", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "<a>x</a> <a name=\"y\">y</a> <img alt=\"z\"> <a href=\"u\">u, <div align=\"center\"><span>v</span></div>"}]}
+    ]},
+    {"name": "a heading and a line across as HTML", "md": "<h3>Title</h3>\nunder it\n<hr>\nafter", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Title", "bold": true}, {"text": "\nunder it"}]},
+      {"kind": "rule"},
+      {"kind": "paragraph", "spans": [{"text": "after"}]}
+    ]},
+    {"name": "a link that is being written as HTML", "md": "See <a href=\"https://x.c", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "See "}]}
+    ]},
+    {"name": "its words while they are being written", "md": "See <a href=\"https://x.com\">the do", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "See "}, {"text": "the do", "link": "https://x.com"}]}
+    ]},
+    {"name": "a note and its name in the words", "md": "It is built[^1].\n\n[^1]: With **Rust**.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "It is built"}, {"text": "1", "note": true}, {"text": "."}]},
+      {"kind": "notes", "notes": [{"name": "1", "blocks": [{"kind": "paragraph", "spans": [{"text": "With "}, {"text": "Rust", "bold": true}, {"text": "."}]}]}]}
+    ],
+      "lines": [{"from": 1, "to": 1}, {"from": 3, "to": 3, "notes": [{"from": 3, "to": 3, "blocks": [{"from": 3, "to": 3}]}]}]},
+    {"name": "several, right under each other and after an empty line, and what is set in", "md": "A[^a] and B[^b].\n\n[^a]: First\ngoes on.\n[^b]: Second.\n\n    More of it.\n\n    ```sh\n    make\n    ```\n\n[^c]: Third.\n\nAfter.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "A"}, {"text": "a", "note": true}, {"text": " and B"}, {"text": "b", "note": true}, {"text": "."}]},
+      {"kind": "notes", "notes": [{"name": "a", "blocks": [{"kind": "paragraph", "spans": [{"text": "First\ngoes on."}]}]}, {"name": "b", "blocks": [{"kind": "paragraph", "spans": [{"text": "Second."}]}, {"kind": "paragraph", "spans": [{"text": "More of it."}]}, {"kind": "code", "lang": "sh", "text": "make"}]}, {"name": "c", "blocks": [{"kind": "paragraph", "spans": [{"text": "Third."}]}]}]},
+      {"kind": "paragraph", "spans": [{"text": "After."}]}
+    ],
+      "lines": [{"from": 1, "to": 1}, {"from": 3, "to": 13, "notes": [{"from": 3, "to": 4, "blocks": [{"from": 3, "to": 4}]}, {"from": 5, "to": 11, "blocks": [{"from": 5, "to": 5}, {"from": 7, "to": 7}, {"from": 9, "to": 11}]}, {"from": 13, "to": 13, "blocks": [{"from": 13, "to": 13}]}]}, {"from": 15, "to": 15}]},
+    {"name": "a name nobody wrote a note for is text, as in a pattern", "md": "Match `[^a-z]`, [^a-z] or **[^1]**, not [^ a].", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Match "}, {"text": "[^a-z]", "code": true}, {"text": ", [^a-z] or "}, {"text": "[^1]", "bold": true}, {"text": ", not [^ a]."}]}
+    ]},
+    {"name": "a name in letters of another size, twice", "md": "So[^Note] and so[^note].\n\n[^NOTE]: Why.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "So"}, {"text": "Note", "note": true}, {"text": " and so"}, {"text": "note", "note": true}, {"text": "."}]},
+      {"kind": "notes", "notes": [{"name": "NOTE", "blocks": [{"kind": "paragraph", "spans": [{"text": "Why."}]}]}]}
+    ]},
+    {"name": "a link by such a name is a link", "md": "[^1](https://example.com) and [^1]\n\n[^1]: Why.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "^1", "link": "https://example.com"}, {"text": " and "}, {"text": "1", "note": true}]},
+      {"kind": "notes", "notes": [{"name": "1", "blocks": [{"kind": "paragraph", "spans": [{"text": "Why."}]}]}]}
+    ]},
+    {"name": "names in a heading, a list, a cell and a remark", "md": "## So[^1]\n\n- **it is[^1]**\n\n| a[^1] |\n|---|\n| b |\n\n> [!NOTE]\n> And[^1].\n>\n> [^1]: Why.", "blocks": [
+      {"kind": "heading", "level": 2, "spans": [{"text": "So"}, {"text": "1", "note": true}]},
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "it is", "bold": true}, {"text": "1", "bold": true, "note": true}]}]}]},
+      {"kind": "table", "align": ["none"], "head": [[{"text": "a"}, {"text": "1", "note": true}]], "rows": [[[{"text": "b"}]]]},
+      {"kind": "callout", "of": "note", "blocks": [{"kind": "paragraph", "spans": [{"text": "And"}, {"text": "1", "note": true}, {"text": "."}]}, {"kind": "notes", "notes": [{"name": "1", "blocks": [{"kind": "paragraph", "spans": [{"text": "Why."}]}]}]}]}
+    ]},
+    {"name": "a note right under a paragraph and a list, and one with nothing on its line", "md": "So[^1][^2]\n[^1]: Why.\n\n- one\n[^2]:\n    Because.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "So"}, {"text": "1", "note": true}, {"text": "2", "note": true}]},
+      {"kind": "notes", "notes": [{"name": "1", "blocks": [{"kind": "paragraph", "spans": [{"text": "Why."}]}]}]},
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}]}]},
+      {"kind": "notes", "notes": [{"name": "2", "blocks": [{"kind": "paragraph", "spans": [{"text": "Because."}]}]}]}
+    ]},
+    {"name": "the name of a note that is being written is not shown", "md": "It is built[^", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "It is built"}]}
+    ]},
+    {"name": "a number that waits for its note, and what is most likely none", "md": "It is built[^1] of [^a-z] so", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "It is built"}, {"text": "1", "note": true}, {"text": " of [^a-z] so"}]}
+    ]},
+    {"name": "the first letters of a note are not shown", "md": "It is built[^1].\n\n[^1]", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "It is built"}, {"text": "1", "note": true}, {"text": "."}]}
+    ]},
+    {"name": "a note that is being written", "md": "It is built[^1].\n\n[^1]: With **Ru", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "It is built"}, {"text": "1", "note": true}, {"text": "."}]},
+      {"kind": "notes", "notes": [{"name": "1", "blocks": [{"kind": "paragraph", "spans": [{"text": "With "}, {"text": "Ru", "bold": true}]}]}]}
     ]}
   ],
   "lines": [

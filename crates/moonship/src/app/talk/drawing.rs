@@ -826,7 +826,7 @@ pub fn more(laid: &mut Laid, after: bool, blocks: &[markdown::Block], room: f64,
 /// A line that one takes alone, about the middle of its room.
 fn alone(drawn: Drawn, text: String, src: usize, ink: Ink, (room, x): (f64, f64), y: f64) -> Line {
     let (width, height) = (drawn.width, drawn.height);
-    let run = Run { x: 0., width, text, style: Style::Diff, ink, code: false, strike: false, link: None, src, drawn: Some(Rc::new(drawn)) };
+    let run = Run { x: 0., width, text, style: Style::Diff, ink, code: false, strike: false, looks: 0, link: None, src, drawn: Some(Rc::new(drawn)) };
     Line { x: x + (room - width) / 2., y, height, runs: vec![run], ..Line::default() }
 }
 

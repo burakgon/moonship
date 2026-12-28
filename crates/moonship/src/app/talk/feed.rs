@@ -688,7 +688,7 @@ impl Opened {
     }
 
     /// How the parts of an item are seen.
-    fn parts_of(&self, item: &Item) -> &Parts {
+    pub(super) fn parts_of(&self, item: &Item) -> &Parts {
         static NONE: std::sync::LazyLock<[Parts; 2]> = std::sync::LazyLock::new(|| [false, true].map(|whole| Parts { whole, ..Parts::default() }));
         self.parts.get(&item.id).unwrap_or_else(|| &NONE[usize::from(self.whole_code(item))])
     }
@@ -1742,7 +1742,7 @@ fn given(item: &Item, answer: &crate::chat::js::J, by: &str, room: f64) -> (Laid
             laid.height += 8.;
         }
         tops.push(laid.height);
-        let span = |text: String, style: u8| Span { text, style, ..Span::default() };
+        let span = |text: String, style: markdown::Flags| Span { text, style, ..Span::default() };
         // The marks in what was asked are read; where a link in it led is of
         // no use any more.
         let mut spans: Vec<Span> = super::question::in_a_run(question.str("title").unwrap_or_default()).into_iter().map(|s| Span { style: s.style | ASIDE, link: None, ..s }).collect();

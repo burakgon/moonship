@@ -229,7 +229,7 @@ impl Sheet {
                 let (range, colour) = &inks[ink];
                 let to = range.end.min(end);
                 let text = &shown.text[at..to];
-                let run = Run { x, width: wide(text), text: text.to_owned(), style: STYLE, ink: *colour, code: false, strike: false, link: None, src: start + shown.written(at, line), drawn: None };
+                let run = Run { x, width: wide(text), text: text.to_owned(), style: STYLE, ink: *colour, looks: 0, code: false, strike: false, link: None, src: start + shown.written(at, line), drawn: None };
                 x += run.width;
                 row.runs.push(run);
                 ink += usize::from(to == range.end);
