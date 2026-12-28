@@ -7,7 +7,7 @@
     <string name="goal_end">Hedefi Bitir</string>
     <string name="cold_whole">Bu uzun konuşmanın tamamı yeniden okunur.</string>
     <string name="cold_first">Önce konuşma sıkıştırılır.</string>
-    <string name="cold_compact">%1$s Sıkıştır</string>
+    <string name="cold_compact">%1$s Özetle</string>
     <string name="cold_keep">%1$s Koru</string>
     <string name="about_started">Başlattığı Sunucular</string>
     <string name="server_left">Kendi başına sürüyor</string>
