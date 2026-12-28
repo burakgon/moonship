@@ -1194,8 +1194,10 @@ final class ChatFeed {
         var worked = Set(left.keys.map { units[$0] ?? $0 })
         // Those at work that hold what will fold once they are over.
         var builds = Set<String>()
-        // How often they worked with no word between.
+        // How often they worked with no word between, and those of which some is still on its way: how often
+        // these did nobody knows yet.
         var stretches = [String: Int]()
+        let torn = Set(turns.values.lazy.filter { !held($0) || left[$0.id] != nil }.map { units[$0.id] ?? $0.id })
         var works: String?
         // Sub-agents begun one after the other, by the first of them, and those of whom one works.
         var beside = [String: String]()
@@ -1391,7 +1393,7 @@ final class ChatFeed {
             let turn = run[0].turn.flatMap { turns[$0] }
             let isOver = turn?["end"] != nil
             // Of a turn that was opened and did all it did at once, each has its line.
-            if isOver, let unit = turn.flatMap({ units[$0.id] }), stretches[unit] == 1 { return add(run) }
+            if isOver, let unit = turn.flatMap({ units[$0.id] }), stretches[unit] == 1, !torn.contains(unit) { return add(run) }
             if shows == .everything {
                 // What is over folds into one line, but for the last three of what a turn at work does
                 // last. What goes on never does.
