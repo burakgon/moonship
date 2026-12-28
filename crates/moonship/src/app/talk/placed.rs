@@ -213,7 +213,8 @@ impl Composer {
     /// The same for file `at`, where it has none; whether it has one now.
     pub fn place_file_at(&mut self, at: usize) -> bool {
         let Some(file) = self.files.get(at).filter(|file| file.mark.is_none()).cloned() else { return false };
-        let mark = self.put_place(&file.shown().to_owned(), &Thing::File(file));
+        let shown = file.shown().to_owned();
+        let mark = self.put_place(&shown, &Thing::File(file));
         let placed = mark.is_some();
         if placed {
             self.files[at].mark = mark;

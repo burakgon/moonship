@@ -167,7 +167,7 @@ impl Claude {
         let Some((id, request, _)) = self.asking.looks.remove(at).waits else { return };
         // The mode may have changed meanwhile.
         if !free || !self.is_let() || self.asking.hindered.is_some() {
-            return self.to_the_person(id, &request);
+            return self.person_answers(id, &request);
         }
         let step = request.get("tool_use_id").cloned().unwrap_or_default();
         let yes = J::obj().with("behavior", "allow").with("updatedInput", request.get("input").cloned().unwrap_or_default());
@@ -180,7 +180,7 @@ impl Claude {
 
     /// The request is the person's to answer, but for one about a removal that
     /// their settings have refused.
-    pub(super) fn to_the_person(&mut self, id: String, request: &J) {
+    pub(super) fn person_answers(&mut self, id: String, request: &J) {
         let mode = Some(self.asking.mode.as_str()).filter(|mode| *mode == self.current_mode);
         let words = mode.and_then(|mode| unchecked::refuses(mode, request)).filter(|_| self.asking.refuses.unwrap_or_else(|| crate::settings::current().refuses_unchecked));
         let Some(words) = words else { return self.card(id, request) };

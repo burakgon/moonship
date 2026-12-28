@@ -43,11 +43,14 @@ fn in_a_line(text: &str, most: usize) -> String {
     plain.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(most).collect()
 }
 
+/// Who looks, by its key and its connection, and where the answer comes.
+type Look = (String, RawFd, Receiver<Result<J, String>>);
+
 #[derive(Default)]
 pub(super) struct Crossing {
     going: Option<Going>,
     /// What would go, as it is looked up for those that asked.
-    looks: Vec<(String, RawFd, Receiver<Result<J, String>>)>,
+    looks: Vec<Look>,
 }
 
 struct Going {

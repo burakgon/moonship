@@ -13,6 +13,9 @@ use crate::chat::js::J;
 use desktop::window::View;
 use std::time::{Duration, Instant};
 
+/// The names of those that went on, and those that did not, each with why.
+type Ended = (Vec<String>, Vec<(String, String)>);
+
 /// How long a chat may take until it offers to go on: its agent starts first,
 /// and one that follows an agent in its Terminal reads what was said there.
 pub const LONGEST: Duration = Duration::from_secs(60);
@@ -201,7 +204,7 @@ impl Cuts {
 
     /// Once each went on, and its computer says so too, or stays: the names of
     /// those that did, and those that did not, each with why.
-    pub fn ended(&mut self, cut: &[CutOff], now: Instant) -> Option<(Vec<String>, Vec<(String, String)>)> {
+    pub fn ended(&mut self, cut: &[CutOff], now: Instant) -> Option<Ended> {
         let told = |one: &One| cut.iter().any(|cut| (&cut.computer, cut.terminal) == (&one.of.computer, one.of.terminal));
         let through = |one: &One| match &one.known.at {
             At::Went(since) => !told(one) || now.saturating_duration_since(*since) >= SETTLES,

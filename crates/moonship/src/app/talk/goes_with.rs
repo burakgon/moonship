@@ -23,7 +23,7 @@ pub(super) fn said(item: &J) -> Option<String> {
         .filter_map(|id| {
             let one = choice(item.arr("options"), id)?;
             let name = one.str("shown").or(one.str("value")).filter(|name| !name.is_empty())?;
-            Some(if *id == "mode" { super::access::named(name) } else { crate::app::text_field::visible(name).into() })
+            Some(if *id == "mode" { super::access::named(name) } else { crate::app::text_field::visible(name) })
         })
         .collect();
     (!words.is_empty()).then(|| format!("with {}", words.join(" · ")))

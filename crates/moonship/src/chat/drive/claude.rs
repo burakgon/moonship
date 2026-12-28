@@ -1360,7 +1360,7 @@ impl Claude {
             return;
         }
         if !self.may_need_no_card(&request_id, &request) {
-            self.to_the_person(request_id, &request);
+            self.person_answers(request_id, &request);
         }
     }
 

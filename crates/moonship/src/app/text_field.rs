@@ -12,7 +12,7 @@ const SEVERAL_LINES: &str = "A value is one line, and what you pasted has severa
 const VALUE_TOO_LONG: &str = "What you pasted is too long: a value has room for 16 KB.";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct TextField {
+pub struct TextField {
     pub(super) value: String,
     pub(super) cursor: usize,
     pub(super) anchor: usize,

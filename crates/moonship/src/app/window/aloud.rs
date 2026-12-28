@@ -277,7 +277,7 @@ impl Viewer {
                     match held {
                         Part::Pause => self.aloud_asked(view, Asks::Pause),
                         Part::Stop => self.aloud_stops(view),
-                        Part::There => self.to_what_is_read(view),
+                        Part::There => self.shows_what_is_read(view),
                     }
                 }
                 true
@@ -287,7 +287,7 @@ impl Viewer {
     }
 
     /// To the chat something is read of, whatever is in front.
-    fn to_what_is_read(&mut self, view: View) {
+    fn shows_what_is_read(&mut self, view: View) {
         let Some(Of { route, chat, .. }) = self.reader.aloud.of().cloned() else { return };
         self.clear_front(view);
         self.visit_terminal(view, &route, chat);

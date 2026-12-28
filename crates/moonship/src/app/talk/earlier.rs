@@ -593,8 +593,9 @@ mod tests {
 
         #[test]
         fn who_goes_further_up_comes_to_where_it_says_so_and_on_from_there() {
-            let (mut talk, all) = begun(900);
-            let ways: [(&str, fn(&mut Talk)); 3] = [
+            type Goes = fn(&mut Talk);
+            let (_, all) = begun(900);
+            let ways: [(&str, Goes); 3] = [
                 ("the beginning", |talk| {
                     let frame = frame(talk);
                     talk.scroll_top(&frame);
@@ -603,7 +604,7 @@ mod tests {
                 ("nowhere", |_| {}),
             ];
             for (what, goes) in ways {
-                (talk, _) = begun(900);
+                let (mut talk, _) = begun(900);
                 let stood = talk.top;
                 goes(&mut talk);
                 draw(&mut talk);

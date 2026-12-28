@@ -97,6 +97,9 @@ struct Told {
     came: bool,
 }
 
+/// Where matches are, and which of them Search found.
+type Hits = (Vec<(usize, usize)>, Option<usize>);
+
 /// An item's words, what they are of, where their matches are and which of
 /// those is the one Search found: none where they were not looked through for
 /// what is looked for now.
@@ -105,7 +108,7 @@ struct Text {
     /// The item's change, and whether part of it stands elsewhere.
     of: (u64, bool),
     words: String,
-    hits: Option<(Vec<(usize, usize)>, Option<usize>)>,
+    hits: Option<Hits>,
     /// How many the program knows of beside, in what is not held of it.
     more: usize,
 }

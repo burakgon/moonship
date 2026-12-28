@@ -217,6 +217,6 @@ mod tests {
     /// As people talk at one, and never past what the voices take.
     #[test]
     fn it_reads_as_fast_as_it_is_asked_to() {
-        assert_eq!([0.75, 1., 1.5].map(rate), [0.375, 0.5, 0.58333333]);
+        assert_eq!([0.75, 1., 1.5].map(rate), [0.375, 0.5, 0.583_333_3]);
     }
 }

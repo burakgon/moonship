@@ -144,12 +144,14 @@ pub struct Fence<'a> {
     pub closed: bool,
 }
 
+type Says<'a> = &'a dyn Fn(&mut f64, &mut Laid);
+
 /// What else a block has than its own: room in its head before its Copy, and
 /// what is said between its head and its lines.
 #[derive(Default, Clone, Copy)]
 pub struct Beside<'a> {
     pub width: f64,
-    pub says: Option<&'a dyn Fn(&mut f64, &mut Laid)>,
+    pub says: Option<Says<'a>>,
 }
 
 /// Lays a block out: its language and Copy over its lines. Where the text is

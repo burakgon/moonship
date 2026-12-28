@@ -30,10 +30,13 @@ pub(super) enum Part {
     Record,
 }
 
+/// What is copied, of which conversation, and where the answer comes.
+type Copying = (Part, Talked, mpsc::Receiver<Result<Told, String>>);
+
 /// What its computer was asked.
 #[derive(Default)]
 pub(super) struct Kept {
-    copying: Option<(Part, Talked, mpsc::Receiver<Result<Told, String>>)>,
+    copying: Option<Copying>,
     deleting: Vec<Deleting>,
 }
 

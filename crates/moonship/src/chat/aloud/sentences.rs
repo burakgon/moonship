@@ -15,13 +15,9 @@ const CLOSERS: &str = "\"'”’“)]）」』";
 /// Where what closes from `at` on ends: any of `CLOSERS`, then, with a blank
 /// or without, a French one with what closes after that.
 fn closed(chars: &[char], mut at: usize) -> usize {
-    let skip = |mut at: usize, of: &str| {
-        while chars.get(at).is_some_and(|c| of.contains(*c)) {
-            at += 1;
-        }
-        at
-    };
-    at = skip(at, CLOSERS);
+    while chars.get(at).is_some_and(|c| CLOSERS.contains(*c)) {
+        at += 1;
+    }
     french(chars, at)
 }
 

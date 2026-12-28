@@ -95,7 +95,7 @@ fn placed(written: &str) -> (usize, Vec<Range<usize>>) {
     let after_a_colon = |at: usize| at > 0 && written.as_bytes()[at - 1] == b':';
     match written.as_bytes()[last - 1] {
         b':' if before < last - 1 && after_a_colon(before) => (before - 1, std::iter::once(before..last - 1).collect()),
-        b':' => (last - 1, vec![last..written.len()]),
+        b':' => (last - 1, std::iter::once(last..written.len()).collect()),
         b'-' if before < last - 1 && after_a_colon(before) => (before - 1, vec![before..last - 1, last..written.len()]),
         _ => (written.len(), vec![]),
     }

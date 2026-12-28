@@ -253,6 +253,9 @@ pub fn run(key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Where it is kept how it stands, and why.
+type Notes = Box<dyn Fn(&str, &str)>;
+
 struct Way {
     key: String,
     order: Order,
@@ -266,7 +269,7 @@ struct Way {
     /// Since when a way is lost.
     lost: Option<Instant>,
     /// Keeps how it stands.
-    noted: Box<dyn Fn(&str, &str)>,
+    noted: Notes,
 }
 
 impl Way {

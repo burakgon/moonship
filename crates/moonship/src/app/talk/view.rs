@@ -2272,7 +2272,7 @@ impl Talk {
                     Some(Hit::Page(_, page)) => Some(&page.file),
                     _ => None,
                 },
-                stopped: if let Some(Hit::Web(id, page)) = &hover { Some(page.at).filter(|_| *id == row.id) } else { None },
+                stopped: if let Some(Hit::Web(id, page)) = &hover { (*id == row.id).then_some(page.at) } else { None },
                 over: newest == Some(k) || self.over.as_deref() == Some(row.id.as_str()) || copied == Some(row.id.as_str()),
                 copied,
                 lost: self.lost.is_some(),

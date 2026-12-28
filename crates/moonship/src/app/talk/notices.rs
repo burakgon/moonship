@@ -443,6 +443,7 @@ impl Talk {
                 }
                 Of::Aloud => {
                     let words = self.paint_read(p, t, r);
+                    said.push((of, r, words));
                 }
             }
         }

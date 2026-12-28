@@ -50,8 +50,7 @@ fn reads(app: &mut App) -> Lit {
 /// What the bar over the field says, and the speed on its button.
 fn bar(app: &mut App) -> Option<String> {
     let scene = app.scene();
-    let says = scene.lines().find_map(|line| Some(line.strip_prefix("talk-notice ")?.split_once(" aloud | ")?.1.to_owned()));
-    says
+    scene.lines().find_map(|line| Some(line.strip_prefix("talk-notice ")?.split_once(" aloud | ")?.1.to_owned()))
 }
 
 #[track_caller]
@@ -421,7 +420,7 @@ fn the_view_goes_along_and_leaves_alone_who_scrolls() {
     let mut last = 0;
     until(|| {
         // The view is on its way for a moment as it goes on to another part.
-        let now = found(|| lit(&mut app).filter(&in_sight)).expect("what is read is in sight");
+        let now = found(|| lit(&mut app).filter(in_sight)).expect("what is read is in sight");
         last = step(&now);
         last > 24
     });

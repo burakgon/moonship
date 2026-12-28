@@ -72,7 +72,7 @@ struct Layout {
 }
 
 #[derive(Debug)]
-pub(super) struct Editor {
+pub struct Editor {
     pub field: TextField,
     offset: Cell<f64>,
     reveal: Cell<bool>,

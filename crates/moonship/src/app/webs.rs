@@ -1223,7 +1223,7 @@ impl Webs {
             Live::Acts(acts) if acts.id == page => Some(acts),
             _ => None,
         })?;
-        let runs: Vec<J> = acts.runs.iter().map(|script| J::from(script)).collect();
+        let runs: Vec<J> = acts.runs.iter().map(J::from).collect();
         let told = J::obj().with("runs", runs).with("zoom", acts.zoom).with("scrolls", usize::from(acts.scrolls));
         Some(told.with("types", acts.types).with("presses", acts.presses).text())
     }

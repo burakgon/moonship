@@ -90,7 +90,7 @@ fn tells(link: &mut UnixStream, what: u16, id: u64, mark: Option<&str>) {
 const HELLO: [&str; 4] = ["SET SELF CLIENT_NAME user:moonship:reader", "SET SELF PRIORITY MESSAGE", "SET SELF NOTIFICATION ALL ON", "SET SELF SSML_MODE ON"];
 
 fn speaker(at: PathBuf) -> Box<dyn Voice> {
-    Speaker::new(&Waker::default(), move |orders, own, teller| Service::new(orders, own, teller, at).run()).unwrap()
+    Speaker::begin(&Waker::default(), move |orders, own, teller| Service::new(orders, own, teller, at).run()).unwrap()
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn speech_dispatcher_that_ends_or_refuses_is_told_and_begun_with_anew() {
     asked(&heard, 7);
     link.shutdown(Shutdown::Both).unwrap();
     let ended = Told::Failed(1, "Speech Dispatcher ended".into());
-    assert_eq!(told_until(&mut *voice, &ended), [ended.clone()]);
+    assert_eq!(told_until(&mut *voice, &ended), std::slice::from_ref(&ended));
     // The language is told to the new one too.
     voice.say(vec![sentence(2, "Two.", Some("en"))], 1.);
     let link = links.recv_timeout(SOON).unwrap();
@@ -177,7 +177,7 @@ fn speech_dispatcher_that_ends_or_refuses_is_told_and_begun_with_anew() {
     voice.say(vec![sentence(3, "Üç.", Some("xx"))], 1.);
     links.recv_timeout(SOON).unwrap();
     let refused = Told::Failed(3, "Speech Dispatcher says “ERR NO SUCH LANGUAGE”".into());
-    assert_eq!(told_until(&mut *voice, &refused), [refused.clone()]);
+    assert_eq!(told_until(&mut *voice, &refused), std::slice::from_ref(&refused));
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn a_program_says_a_sentence_after_the_other_and_is_ended_to_stop_it() {
     let folder = Folder::new("program");
     let asked = || std::fs::read_to_string(folder.0.join("asked")).unwrap_or_default();
     let speaks = program(&folder);
-    let mut voice = Speaker::new(&Waker::default(), move |orders, _, teller| by_program(speaks, &orders, &teller)).unwrap();
+    let mut voice = Speaker::begin(&Waker::default(), move |orders, _, teller| by_program(speaks, &orders, &teller)).unwrap();
     voice.say(vec![sentence(1, "Bir şey.", Some("tr")), sentence(2, "And -v this.", None)], 1.);
     assert_eq!(told_until(&mut *voice, &Told::Said(2)), [Told::Began(1), Told::Said(1), Told::Began(2), Told::Said(2)]);
     // What is read is nowhere among what it is started with.
@@ -257,7 +257,7 @@ fn a_program_says_a_sentence_after_the_other_and_is_ended_to_stop_it() {
 
 #[test]
 fn a_program_that_is_not_there_is_told() {
-    let mut voice = Speaker::new(&Waker::default(), |orders, _, teller| by_program("/nowhere/speaks".into(), &orders, &teller)).unwrap();
+    let mut voice = Speaker::begin(&Waker::default(), |orders, _, teller| by_program("/nowhere/speaks".into(), &orders, &teller)).unwrap();
     voice.say(vec![sentence(1, "One.", None)], 1.);
     let until = Instant::now() + SOON;
     let told = loop {

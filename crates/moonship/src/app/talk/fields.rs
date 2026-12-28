@@ -154,7 +154,7 @@ fn value(field: &J, chosen: &[String], words: &str) -> Result<Option<J>, String>
     let given = match kind(field) {
         "one" => chosen.first().map(|id| J::from(id.as_str())),
         "yes" => chosen.first().map(|id| J::from(id == "yes")),
-        "many" => Some(J::Arr(chosen.iter().map(|id| J::from(id.as_str())).collect())).filter(|_| !chosen.is_empty()),
+        "many" => (!chosen.is_empty()).then(|| J::Arr(chosen.iter().map(|id| J::from(id.as_str())).collect())),
         _ if words.is_empty() => None,
         of @ ("number" | "whole") => Some(J::from(number(words, of == "whole")?)),
         "date" => Some(J::from(day(words)?)),
@@ -211,7 +211,7 @@ fn thousands(words: &str) -> Option<(String, bool)> {
 fn number(words: &str, whole: bool) -> Result<f64, String> {
     if let Some((plain, small)) = thousands(words) {
         let shown = |number: &str| number.parse::<f64>().map_or_else(|_| number.to_owned(), |number| J::from(number).text());
-        let (plain, small) = (shown(&plain), Some(shown(&words.replace(',', "."))).filter(|_| small && !whole));
+        let (plain, small) = (shown(&plain), (small && !whole).then(|| shown(&words.replace(',', "."))));
         return Err(small.map_or_else(|| format!("Write it as {plain}."), |small| format!("This can be read as {plain} or as {small}. Write one of them.")));
     }
     let plain = words.replace(',', ".");
@@ -628,7 +628,7 @@ mod tests {
             let ask = talk.open_ask().unwrap();
             assert_eq!((ask.str("of"), ask.str("what"), ask.j.arr("questions").len()), ("choose", "", 3));
             assert_eq!(ask.j.arr("questions")[0].str("title"), Some("What should the release be \\*called\\*\\?\n\n**Name** · needed\n\nAs people read it"));
-            assert_eq!((at(&talk), talk.own_hint()), ((0, "At most 20 letters.".to_owned()), "Write it here"));
+            assert_eq!((at(&talk), &*talk.own_hint()), ((0, "At most 20 letters.".to_owned()), "Write it here"));
             // Return on it empty: it waits, and says why.
             press(&mut talk, RETURN, 0);
             assert_eq!(at(&talk), (0, "! This is needed.".to_owned()));
@@ -637,7 +637,7 @@ mod tests {
             assert_eq!(at(&talk).1, "At most 20 letters.");
             press(&mut talk, RETURN, 0);
             // The next has the keys at once, and what stands in it.
-            assert_eq!((at(&talk), talk.own_hint()), ((1, "A whole number from 1 to 9.".to_owned()), "Write it here, or leave it empty"));
+            assert_eq!((at(&talk), &*talk.own_hint()), ((1, "A whole number from 1 to 9.".to_owned()), "Write it here, or leave it empty"));
             assert_eq!(talk.field().field.value, "3");
             types(&mut talk, "12");
             assert_eq!(at(&talk).1, "! At most 9.");

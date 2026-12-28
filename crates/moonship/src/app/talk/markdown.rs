@@ -129,7 +129,7 @@ pub const DEPTH: usize = 8;
 /// A line of the source, or what is left of one inside a quote or a list,
 /// where its text starts in the source, and which line it is, from 0.
 #[derive(Debug, Clone)]
-pub(super) struct Line {
+pub struct Line {
     pub text: String,
     pub at: usize,
     pub n: usize,

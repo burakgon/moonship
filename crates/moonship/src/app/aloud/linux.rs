@@ -31,9 +31,9 @@ const WORDS: f64 = 175.;
 /// The voices there are: none where neither is installed.
 pub(super) fn voices(waker: &Waker) -> Option<Box<dyn Voice>> {
     if on_path("spd-say") || on_path(DISPATCHER) {
-        return Speaker::new(waker, |orders, own, teller| Service::new(orders, own, teller, socket()).run());
+        return Speaker::begin(waker, |orders, own, teller| Service::new(orders, own, teller, socket()).run());
     }
-    if on_path(ESPEAK) { Speaker::new(waker, |orders, _, teller| by_program(ESPEAK.into(), &orders, &teller)) } else { None }
+    if on_path(ESPEAK) { Speaker::begin(waker, |orders, _, teller| by_program(ESPEAK.into(), &orders, &teller)) } else { None }
 }
 
 /// What a voice's thread is asked, and what the service it speaks with says.
@@ -69,7 +69,7 @@ struct Speaker {
 }
 
 impl Speaker {
-    fn new(waker: &Waker, run: impl FnOnce(Receiver<Heard>, Sender<Heard>, Teller) + Send + 'static) -> Option<Box<dyn Voice>> {
+    fn begin(waker: &Waker, run: impl FnOnce(Receiver<Heard>, Sender<Heard>, Teller) + Send + 'static) -> Option<Box<dyn Voice>> {
         let (orders, takes) = mpsc::channel();
         let teller = Teller { waker: waker.clone(), ..Teller::default() };
         let (own, tells) = (orders.clone(), teller.clone());
