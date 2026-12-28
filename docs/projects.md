@@ -656,6 +656,17 @@ What you do without a project stands under **No Project**, one for each computer
 while there is any. A project that is still being cloned has its place from the
 start, and says how far it is.
 
+### Done with one, on to the next
+
+**Mark as Done** (**⇧⌘S**) folds a row at its project’s foot, and **Snooze…**
+(**⌃⌘S**) puts it away until a time. Both come back by themselves once their agent
+asks you something. Neither closes or deletes anything.
+
+When it was the conversation in front, the next one opens: the one that waits for
+you, on any computer, else the next below it in the list. **Undo** in the notice
+brings the row back, and the conversation with it. A row you put away while
+another is in front moves nothing. **Settings › General** turns it off.
+
 ## Open it in a window of its own
 
 Two screens show two projects, or a workspace beside the rest. **Open in New

@@ -597,10 +597,6 @@ impl Bar {
         use crate::notifications::Kind;
         // A row the person put away is not waited for, unless it asks: a
         // question snoozed still counts.
-        let put = |id: u32| match self.workspace_id(id) {
-            Some(ws) if self.sidebar.list.mark(&Row::Workspace(ws.to_owned())).is_some() => true,
-            _ => self.sidebar.list.mark(&Row::Terminal(self.root(id))).is_some(),
-        };
         self.sidebar.unseen.iter().filter(move |&&id| self.looked != Some(id)).filter_map(move |&id| {
             let kind = match self.alert_sound(id) {
                 Some(super::super::alerts::Sound::Blocked) => Kind::Asks,
@@ -610,7 +606,7 @@ impl Bar {
             };
             // One that waits for its plan to go on by itself is not waited for.
             let waits = kind == Kind::Limit && self.plan_stop(id).is_some_and(|stop| !stop.needs_you(crate::core::seconds()));
-            (kind == Kind::Asks || !put(id) && !waits).then(|| (kind, self.terminal_muted(id)))
+            (kind == Kind::Asks || !self.is_put_away(id) && !waits).then(|| (kind, self.terminal_muted(id)))
         })
     }
 

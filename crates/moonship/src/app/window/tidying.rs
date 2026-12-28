@@ -4,6 +4,7 @@
 //! the rows chosen with ⌘ and Shift, the page of archived workspaces, and
 //! what rings. The bell's list is in `bell`.
 use super::menu::{Menu, Offer};
+use super::onward::{Awaited, Onward};
 use super::*;
 use crate::app::icons::Icon;
 use crate::app::sidebar::{Action, Filter, How, Seeing};
@@ -54,6 +55,8 @@ pub(super) struct Tidying {
     told: isize,
     /// Asks on their way, and what they were about.
     sending: Vec<mpsc::Receiver<Result<(), String>>>,
+    /// The one that leads on to the next conversation once it is done.
+    pub(super) onward: Option<Awaited>,
     /// The notices of the computer in front.
     notices: Notices,
     /// Those of the other computers that are connected: the bell lists them
@@ -96,6 +99,22 @@ impl Tidying {
             self.elsewhere.push(Notices::of(computer));
         }
         &mut self.elsewhere[at]
+    }
+
+    /// What was asked for on `done` leads on to `next` once it is there. One
+    /// that waited so before leads nowhere any more.
+    fn lead_on(&mut self, done: mpsc::Receiver<Result<(), String>>, next: Option<Onward>, undo: Option<isize>) {
+        let Some(next) = next else { return self.sending.push(done) };
+        if let Some(before) = self.onward.replace(Awaited { done, next, undo }) {
+            self.sending.push(before.done);
+        }
+    }
+
+    /// The Undo of rows leads back too, to where they were gone on from.
+    pub(super) fn leads_back(&mut self, undo: isize, to: Option<Onward>) {
+        if let Some((_, Back::Rows(_, back))) = self.undos.iter_mut().find(|(command, _)| *command == undo) {
+            *back = to;
+        }
     }
 
     /// Whether the time a row is snoozed until is being written.
@@ -144,7 +163,8 @@ type Asks = Vec<(Connection, Vec<String>)>;
 
 /// The way back from what was done to the list of a computer.
 pub(super) enum Back {
-    Rows(Asks),
+    /// Rows, and the conversation that was in front of these.
+    Rows(Asks, Option<Onward>),
     /// The project with this folder that was archived there is shown again.
     Project(String, String),
     /// A repository that was put into a project there leaves it, or one that
@@ -350,6 +370,7 @@ impl Viewer {
         let mut asks = Vec::new();
         let mut undo = Vec::new();
         let mut named = Vec::new();
+        let mut leaving = Vec::new();
         // Rows whose agent asks are not put out of sight: they stay. An
         // agent in a project's own folder is no workspace to archive.
         let (mut stayed, mut unfit) = (0, false);
@@ -395,7 +416,11 @@ impl Viewer {
             named.push(bar.row_words(computer, row));
             asks.push((route.clone(), words));
             undo.push((route, back));
+            if matches!(how, How::Done | How::Snooze(_)) {
+                leaving.push((computer.clone(), row.clone()));
+            }
         }
+        let next = self.onward_from_rows(&leaving);
         if asks.is_empty() {
             if stayed > 0 {
                 self.toast_failed(view, stayed_words(stayed, rows.len()));
@@ -420,19 +445,22 @@ impl Viewer {
         };
         let stayed = (stayed > 0).then(|| stayed_words(stayed, rows.len()));
         let words = stayed.into_iter().chain(unfit.then(|| NOT_ARCHIVED.to_owned())).fold(words, |words, more| format!("{}. {more}", words.trim_end_matches('.')));
-        self.tidying.sending.push(tidy::send(asks, view.waker()));
+        let done = tidy::send(asks, view.waker());
         if let Some(bar) = &mut self.bar {
             bar.let_go();
         }
-        if undo.is_empty() {
+        let undo = if undo.is_empty() {
             self.toast(view, None, words, None);
+            None
         } else {
-            self.tell_done(view, words, Back::Rows(undo));
-        }
+            Some(self.tell_done(view, words, Back::Rows(undo, None)))
+        };
+        self.tidying.lead_on(done, next, undo);
     }
 
-    /// Says what was done to the list, with Undo for what undoes it.
-    pub(super) fn tell_done(&mut self, view: View, words: String, undo: Back) {
+    /// Says what was done to the list, with Undo for what undoes it: by the
+    /// command it gives.
+    pub(super) fn tell_done(&mut self, view: View, words: String, undo: Back) -> isize {
         self.tidying.told = (self.tidying.told + 1) % 1000;
         let command = UNDO_ROWS + self.tidying.told;
         self.tidying.undos.push((command, undo));
@@ -440,6 +468,7 @@ impl Viewer {
             self.tidying.undos.remove(0);
         }
         self.toast(view, None, words, Some(("Undo", command)));
+        command
     }
 
     /// What offered to undo something goes, as it was overtaken since.
@@ -768,7 +797,14 @@ impl Viewer {
             && let Some(at) = self.tidying.undos.iter().position(|(command, _)| command == number)
         {
             match self.tidying.undos.remove(at).1 {
-                Back::Rows(asks) => self.tidying.sending.push(tidy::send(asks, view.waker())),
+                Back::Rows(asks, back) => {
+                    // Taken back before it was done, it leads nowhere.
+                    if let Some(awaited) = self.tidying.onward.take_if(|awaited| awaited.undo == Some(*number)) {
+                        self.tidying.sending.push(awaited.done);
+                    }
+                    let done = tidy::send(asks, view.waker());
+                    self.tidying.lead_on(done, back, None);
+                }
                 Back::Project(computer, root) => self.project_flag(view, &computer, &root, "archived", false),
                 Back::Repository(computer, what) => self.repository_back(view, &computer, what),
             }
@@ -818,6 +854,7 @@ impl Viewer {
             self.toast_failed(view, reason);
             view.request_frame();
         }
+        self.tend_onward(view);
         if !self.main() {
             return;
         }

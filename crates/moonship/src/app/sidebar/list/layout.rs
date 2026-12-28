@@ -31,8 +31,8 @@ pub(super) const SIGNED: f64 = 28.;
 
 /// What of a project stands under its heading while that is open.
 #[derive(Default)]
-struct Under {
-    rows: Vec<Kind>,
+pub(super) struct Under {
+    pub(super) rows: Vec<Kind>,
     /// How many more there are that were not written in for long.
     older: usize,
     tasks: Vec<usize>,
@@ -114,7 +114,8 @@ impl Bar {
         }
     }
 
-    fn under(&self, drawer: &Drawer) -> Under {
+    /// What stands under the heading of a project while its drawer is open.
+    pub(super) fn under(&self, drawer: &Drawer) -> Under {
         let (group, first) = (drawer.group, drawer.first);
         let seeing = self.list.seeing;
         if seeing.filter == tidy::Filter::All {

@@ -1432,8 +1432,13 @@ impl Viewer {
     /// The agent that waits first of all that do, on every computer that
     /// answers here or comes back.
     pub(super) fn waits_first(&self) -> Option<(Connection, u32)> {
+        self.waits_among(|_, _, _| true)
+    }
+
+    /// The first of those that `may` be the one.
+    pub(super) fn waits_among(&self, may: impl Fn(&Connection, &Bar, u32) -> bool) -> Option<(Connection, u32)> {
         let next = |route: &Connection, bar: &Bar| {
-            let id = bar.attention().first().copied()?;
+            let id = bar.attention().into_iter().find(|&id| may(route, bar, id))?;
             Some((!bar.needs_reply(id), route.clone(), id))
         };
         let current = self

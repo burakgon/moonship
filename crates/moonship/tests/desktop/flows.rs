@@ -91,6 +91,8 @@ mod new_work_pictures;
 mod one_press;
 #[path = "one_press_pictures.rs"]
 mod one_press_pictures;
+#[path = "onward.rs"]
+mod onward;
 #[path = "opening.rs"]
 mod opening;
 #[path = "over_settings.rs"]

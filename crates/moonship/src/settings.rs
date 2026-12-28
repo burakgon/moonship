@@ -50,7 +50,7 @@ impl Awake {
 }
 
 /// Every setting, by name.
-pub const NAMES: [&str; 64] = [
+pub const NAMES: [&str; 65] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
@@ -64,6 +64,8 @@ pub const NAMES: [&str; 64] = [
     "voice-hears", "voice-models", "voice-server", "voice-microphone", "voice-tidy",
     // Settings › Git and Pull Requests (0.31): `app/shipping/choices.rs`.
     "commit-style", "commit-instructions", "branch-prefix", "on-default-branch", "diff-layout", "diff-wrap", "diff-whitespace", "diff-files", "diff-colours", "pull-request-drafts",
+    // Whether Done and Snooze lead on to the next conversation (0.51).
+    "next-after-done",
 ];
 
 /// How wide a chat's column may be, by the names the settings give it, in
@@ -213,6 +215,9 @@ pub struct Settings {
     /// Which named rows stand under the list: Pull Requests and Scheduled
     /// Tasks, in that order (0.30).
     pub sidebar_rows: [bool; 2],
+    /// Whether the next conversation opens once the one in front was marked
+    /// Done or snoozed (0.51).
+    pub next_after_done: bool,
     /// Whether the usage card and the bar say what is used of a limit
     /// rather than what is left (0.31).
     pub usage_used: bool,
@@ -252,6 +257,7 @@ impl Default for Settings {
             rings: crate::notifications::Rings::default(),
             voice: Default::default(),
             sidebar_rows: [true; 2],
+            next_after_done: true,
             usage_used: false,
             git: Default::default(),
         }
@@ -464,6 +470,13 @@ impl Settings {
                 };
             }
             "sidebar-rows" => self.sidebar_rows = sidebar_rows(value)?,
+            "next-after-done" => {
+                self.next_after_done = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(format!("next-after-done is on or off, not {value:?}")),
+                };
+            }
             "usage-shows" => {
                 self.usage_used = match value {
                     "left" => false,
@@ -508,6 +521,7 @@ impl Settings {
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
             "sidebar-rows" => self.sidebar_rows = now.sidebar_rows,
+            "next-after-done" => self.next_after_done = now.next_after_done,
             "usage-shows" => self.usage_used = now.usage_used,
             _ if crate::app::shipping::choices::NAMES.contains(&name) => self.git.keep(name, &now.git),
             "voice" | "voice-language" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" | "voice-hears" | "voice-models" | "voice-server" | "voice-microphone" | "voice-tidy" => self.voice.keep(name, &now.voice),
@@ -558,6 +572,10 @@ impl fmt::Display for Settings {
         // The rows under the list are told only where some are hidden.
         if self.sidebar_rows != [true; 2] {
             writeln!(f, "sidebar-rows = {}", sidebar_rows_value(self.sidebar_rows))?;
+        }
+        // As the rows: a file of before reads the same.
+        if !self.next_after_done {
+            writeln!(f, "next-after-done = off")?;
         }
         if self.usage_used {
             writeln!(f, "usage-shows = used")?;
@@ -1087,6 +1105,16 @@ mod tests {
 
     /// A file of before names the row of the Issues page, which went: the
     /// others stand or are hidden as it says, and nothing is said of it.
+    #[test]
+    fn the_next_conversation_opens_after_done_unless_the_file_says_no_and_only_that_is_written() {
+        assert!(Settings::default().next_after_done && !Settings::default().to_string().contains("next-after-done"));
+        let (settings, told) = Settings::parse("next-after-done = off\n", &Settings::default());
+        assert!(!settings.next_after_done && told.is_empty() && settings.to_string().contains("\nnext-after-done = off\n"));
+        assert!(Settings::parse("next-after-done = on\n", &settings).0.next_after_done);
+        let (kept, told) = Settings::parse("next-after-done = maybe\n", &settings);
+        assert!(!kept.next_after_done && told[0].1 == "next-after-done is on or off, not \"maybe\"", "{told:?}");
+    }
+
     #[test]
     fn the_rows_a_file_of_before_names_stand_and_the_one_that_went_is_passed_over() {
         for (value, rows) in [("pull-requests issues tasks", [true, true]), ("pull-requests issues", [true, false]), ("issues tasks", [false, true]), ("issues", [false, false]), ("none", [false, false]), ("tasks", [false, true])] {

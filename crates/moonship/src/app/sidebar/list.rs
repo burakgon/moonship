@@ -16,6 +16,7 @@ mod drawers;
 mod drawing;
 pub mod kept;
 pub(in crate::app::sidebar) mod layout;
+mod onward;
 #[cfg(test)]
 mod stays;
 mod windowed;
