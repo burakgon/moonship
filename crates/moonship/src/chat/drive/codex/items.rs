@@ -229,6 +229,11 @@ fn called(item: &J, done: bool) -> J {
         step.set("ms", ms);
     }
     pictures::give(&mut step, parts, None);
+    if let Some(given) = item.get("arguments") {
+        // Some of its tools are given JSON as a text.
+        let read = given.as_str().and_then(J::parse_agent);
+        crate::chat::given::takes(&mut step, read.as_ref().unwrap_or(given));
+    }
     step
 }
 

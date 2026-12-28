@@ -511,6 +511,7 @@ pub fn step(call: &str, tool: &str, args: &J, folder: &str) -> J {
         }
         item.set(crate::chat::found::SEEKS, seeks);
     }
+    crate::chat::given::takes(&mut item, args);
     item
 }
 

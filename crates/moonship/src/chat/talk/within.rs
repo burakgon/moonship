@@ -12,7 +12,7 @@ use super::super::drive::side::{self, Lies, Place, Side};
 use super::super::{pictures, printed, ran};
 use super::agents::Others;
 use super::sight::Marks;
-use super::{ITEM_BYTES, J, OUT_KEPT, PAGE_BYTES, PAGE_MAX, SET_BYTES, Talk, bounded, now, tail, unread, wire};
+use super::{J, OUT_KEPT, PAGE_BYTES, PAGE_MAX, SET_BYTES, Talk, now, tail, unread, wire};
 use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -38,7 +38,7 @@ const NEAR_RUNS: usize = 400;
 /// How much of what it was given goes with its step; `item` has all of it.
 const TASK: usize = 300;
 
-const NO_ITEM: &str = "There is no such item.";
+pub(super) const NO_ITEM: &str = "There is no such item.";
 const NOT_NOW: &str = "Moonship could not look now. Try again.";
 
 #[derive(Debug, Default)]
@@ -144,11 +144,6 @@ impl Talk {
             let Some((open, at)) = self.within.find(id) else { return self.other(id) };
             self.ready(open, at)
         })
-    }
-
-    pub(super) fn whole_item(&mut self, request: &J) -> Result<J, String> {
-        let item = request.str("id").and_then(|id| self.item_or_within(id)).ok_or(NO_ITEM)?;
-        Ok(J::obj().with("item", bounded(self.gives(whole(item)), ITEM_BYTES)))
     }
 
     /// The items that lie in step `step`, by their places.

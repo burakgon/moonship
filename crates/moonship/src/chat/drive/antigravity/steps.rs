@@ -265,6 +265,7 @@ fn called(step: &J) -> Option<J> {
     {
         item.set("out", out);
     }
+    crate::chat::given::takes(&mut item, &given);
     if mcp.flag("userRejected") {
         item.set("state", "refused");
     }

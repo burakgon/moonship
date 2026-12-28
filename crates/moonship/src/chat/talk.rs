@@ -2653,7 +2653,15 @@ impl Talk {
                     }
                 }
                 "find" => self.find(request),
-                "item" => self.whole_item(request),
+                "item" => {
+                    if self.later.waits(&key) {
+                        return String::new();
+                    }
+                    match self.whole_item(&key, request, driver) {
+                        Some(result) => result,
+                        None => return String::new(),
+                    }
+                }
                 "picture" => self.picture(request),
                 "paths" => {
                     if !self.later.waits(&key) {

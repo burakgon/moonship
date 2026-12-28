@@ -76,6 +76,9 @@ pub(in crate::chat::drive) fn begun(id: &str, name: &str, input: &J, folder: &st
     if let Some(seeks) = seeks(name, input) {
         item.set(crate::chat::found::SEEKS, seeks);
     }
+    if item.get(TAME).is_none() {
+        crate::chat::given::takes(&mut item, input);
+    }
     learns(&mut item, asked(input));
     item
 }

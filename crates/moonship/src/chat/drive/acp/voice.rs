@@ -134,6 +134,11 @@ impl Voice {
                 step.set(crate::chat::found::SEEKS, seeks);
             }
         }
+        if verb == "tool"
+            && let Some(input) = update.get("rawInput")
+        {
+            crate::chat::given::takes(&mut step, input);
+        }
         // What it writes down for itself, to do, runs nothing.
         if verb == "tool" && update.get("rawInput").is_some_and(|input| matches!(input.get("todos"), Some(J::Arr(_)))) {
             step.set(crate::chat::ran::TAME, true);

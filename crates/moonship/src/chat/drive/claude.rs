@@ -2457,7 +2457,11 @@ pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J
                 item.set("out", content);
             }
         }
-        "Read" if !failed => {}
+        "Read" if !failed => crate::chat::given::reads(&mut item, result, &content),
+        "WebSearch" if !failed => {
+            crate::chat::given::finds(&mut item, result, &content);
+            item.set("out", content);
+        }
         // What it said, in the place of how that was sent.
         "SendMessage" if !failed => {
             if let Some(said) = input.str("message").map(str::trim).filter(|said| !said.is_empty()) {

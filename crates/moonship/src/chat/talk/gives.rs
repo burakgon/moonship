@@ -1,12 +1,17 @@
 //! What a step tells of what it brought: how much a search found by itself, and
 //! where, with the whole step alone (0.52).
 
-use super::{J, Talk};
+use super::super::drive::claude;
+use super::super::drive::{Driver, side};
+use super::within::{self, NO_ITEM};
+use super::{ITEM_BYTES, J, Talk, bounded};
 use crate::chat::found::{self, FOUND, HITS, SEEKS};
+use crate::chat::given;
 
 /// A step as clients are told it: without what is for this program alone.
 pub(super) fn told(mut step: J) -> J {
     step.remove(SEEKS);
+    given::told(&mut step);
     step
 }
 
@@ -31,8 +36,9 @@ impl Talk {
         item
     }
 
-    /// The whole of a step, with the places it found.
-    pub(super) fn gives(&self, mut item: J) -> J {
+    /// The whole of a step, with the places it found and what its tool was
+    /// given; and whether more of it stands in the agent's record.
+    pub(super) fn gives(&self, mut item: J) -> (J, bool) {
         if item.get(FOUND).is_some()
             && let Some((hits, more)) = found::all(&item, None, self.head.str("folder").unwrap_or_default())
         {
@@ -41,7 +47,30 @@ impl Talk {
                 item.set("more", more);
             }
         }
-        told(item)
+        item.remove(SEEKS);
+        let further = item.str("kind") == Some("step") && given::whole(&mut item);
+        (item, further)
+    }
+
+    /// Item `id` whole. None where a part of it is read from the agent's
+    /// record, off the program's loop, and it is answered by its `key` then.
+    pub(super) fn whole_item(&mut self, key: &str, request: &J, driver: &dyn Driver) -> Option<Result<J, String>> {
+        let Some(item) = request.str("id").and_then(|id| self.item_or_within(id)) else { return Some(Err(NO_ITEM.into())) };
+        let whole = |item: J| J::obj().with("item", bounded(item, ITEM_BYTES));
+        let (item, further) = self.gives(within::whole(item));
+        if !further {
+            return Some(Ok(whole(item)));
+        }
+        let claude = self.head.str("agent") == Some("claude");
+        let session = driver.conversation().or_else(|| self.head.str("session").map(str::to_owned)).filter(|_| claude).unwrap_or_default();
+        self.later.job("item", key, false, move || {
+            let record = claude::transcript_anywhere(&session);
+            let within = item.str("in").is_some();
+            // What a sub-agent did stands in a record of its own.
+            let beside = record.as_deref().filter(|_| within).map(side::records).unwrap_or_default();
+            Ok(whole(given::from_records(item, beside.into_iter().chain(record))))
+        });
+        None
     }
 }
 

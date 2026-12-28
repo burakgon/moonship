@@ -6,6 +6,7 @@
 use super::Event;
 use super::claude::{answered_card, filler, iso_ms, output_of, step_end, told_mode, tools};
 use super::live::Runs;
+use crate::chat::given::GIVEN;
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
 use crate::chat::ran::{ENDED, HERE, PART, TAME};
@@ -1182,6 +1183,9 @@ impl Transcript {
         for (key, value) in tools::asked(input).members().iter().chain(tools::told_of(result).members()) {
             more.set(key, value.clone());
         }
+            if item.get(GIVEN).is_some() {
+                item.set(GIVEN, true);
+            }
         tools::learns(item, more);
         let agent = item.get(tools::AGENT).cloned().unwrap_or_default();
         *known = ["type", "model", "effort"].iter().filter_map(|key| Some((*key, agent.get(key)?))).fold(J::obj(), |known, (key, value)| known.with(key, value.clone()));

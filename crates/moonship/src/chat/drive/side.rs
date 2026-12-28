@@ -77,6 +77,14 @@ pub fn record_of(record: &Path, name: &str) -> Option<PathBuf> {
     beside.into_iter().find(|path| path.is_file())
 }
 
+/// The records of all sub-agents of the conversation written down at `record`.
+pub fn records(record: &Path) -> Vec<PathBuf> {
+    let own = folder(record);
+    let runs = std::fs::read_dir(own.join("workflows")).into_iter().flatten().flatten().map(|run| run.path());
+    let files = runs.chain([own]).filter_map(|folder| std::fs::read_dir(folder).ok()).flatten().flatten().map(|entry| entry.path());
+    files.filter(|path| path.extension().is_some_and(|kind| kind == "jsonl")).collect()
+}
+
 /// Where the sub-agent of `step` is written down that the conversation in
 /// `record` began: Claude calls it `name`, where that is known, and it worked
 /// for `steps`.
