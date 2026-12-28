@@ -38,6 +38,7 @@ mod times;
 mod todos;
 mod unplanned;
 mod unread;
+mod worked;
 
 /// Why something else waits for a message whose files are being kept: a
 /// moment, as a rule.
@@ -336,6 +337,8 @@ pub struct Talk {
     times: Option<times::Times>,
     /// What is noted of the steps for what ran in each turn.
     ran: ran::Notes,
+    /// The files of the project by their names, for a minute.
+    names: super::paths::Kept,
     /// The agent's list of what it does that stands over the field.
     list: Option<todos::List>,
     /// What the agent does now, and what each of its sub-agents.
@@ -540,6 +543,7 @@ impl Talk {
             since: f64::NEG_INFINITY,
             times: None,
             ran: ran::Notes::default(),
+            names: super::paths::Kept::default(),
             list: None,
             now: now::Now::default(),
             subagents: subagents::Subagents::default(),
@@ -1882,7 +1886,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).min()
+        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).min()
     }
 
     /// The answers to the panels' requests that came since (0.29): each
@@ -1906,6 +1910,7 @@ impl Talk {
             _ => "The agent",
         };
         self.later.tick(now, agent);
+        self.names.tick(now);
         if self.gathering.is_some_and(|at| now >= at + GATHER) {
             self.flush_growth();
         }
@@ -2311,8 +2316,8 @@ impl Talk {
                 "picture" => self.picture(request),
                 "paths" => {
                     if !self.later.waits(&key) {
-                        let mut later = std::mem::take(&mut self.later);
-                        super::paths::ask(&mut later, &key, request, |id| Some((self.item(id)?, self.stood_as(id).unwrap_or(self.folder()).to_owned())));
+                        let (mut later, mut made) = (std::mem::take(&mut self.later), HashMap::new());
+                        super::paths::ask(&mut later, &key, request, self.journal.beside(), &self.names, |id| self.named_in(id, &mut made));
                         self.later = later;
                     }
                     return String::new();

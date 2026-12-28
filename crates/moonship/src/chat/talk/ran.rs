@@ -121,6 +121,11 @@ impl Notes {
         }
     }
 
+    /// The folder a step or a turn began in, as far as that is told.
+    pub(super) fn here(&self, id: &str) -> Option<&str> {
+        self.here.get(id).map(String::as_str)
+    }
+
     pub(super) fn gone(&mut self, ids: &[String]) {
         for id in ids {
             self.began.remove(id);

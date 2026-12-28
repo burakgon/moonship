@@ -2381,6 +2381,7 @@ impl Talk {
                 self.choose("mode", &id);
             }
             ("look", _) => self.look_offer(key),
+            ("named", _) => self.which(key),
             ("park", _) => self.park(),
             ("parked", Some(n)) => self.take_parked(n),
             ("unfile", Some(n)) => self.dock_press(Press::Unfile(n)),

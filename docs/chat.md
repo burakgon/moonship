@@ -1418,14 +1418,26 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      answers (`text` items, at most 40) name in plain
                                                                      words → {"re","paths":{"i31":[{"words":
                                                                      "src/feed.rs:120","path":"/w/orbit/src/feed.rs",
-                                                                     "line"?:120}],"i32":[]}}. `words` stand so in the
-                                                                     text, `path` is whole, and the file was there as it
-                                                                     was asked: such words are a link to it. A path needs
-                                                                     a separator, and a root, an ending or a line; of
-                                                                     several the longest that is there counts. Folders
-                                                                     are not told, nor what stands in blocks of code. A
-                                                                     client asks for the answers it shows, once each and
-                                                                     once more when its turn is over
+                                                                     "line"?:120}],"i32":[]},"names"?:true}. `words`
+                                                                     stand so in the text, `path` is whole, and the file
+                                                                     was there as it was asked: such words are a link to
+                                                                     it. Folders are not told, nor what stands in blocks
+                                                                     of code. A client asks for the answers it shows,
+                                                                     once each and once more when its turn is over.
+                                                                     With "names" (0.51) also what is only the end of a
+                                                                     path or a name alone was looked for, "feed.rs",
+                                                                     "chat/talk.rs:7", and what stands in a pair of
+                                                                     backticks, whole: a client makes links of these too,
+                                                                     and code that is not told is no file. A file is
+                                                                     found by what the turn touched, else in the folders
+                                                                     its commands worked in, by its name in the
+                                                                     repository, in the project's others, and in the copy
+                                                                     a sub-agent works in. Where several are called so
+                                                                     there is "several":[PATH…] (the likeliest first, at
+                                                                     most 12, "more"?:N beside them): a client asks which
+                                                                     and never opens one unasked. A `path` beside
+                                                                     `several` is the one of just these words, where the
+                                                                     turn worked on others of them only
     {"inside":true}                                                  this client speaks for a program in a Terminal:
                                                                      from then on it may read, send and stop only
     {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint"}]};

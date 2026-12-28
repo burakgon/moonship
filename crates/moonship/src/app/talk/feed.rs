@@ -521,7 +521,7 @@ pub fn lay(item: &Item, how: Lay, texts: &HashSet<usize>) -> Laid {
         Lay::Markdown(room) => {
             let mut blocks = markdown::parse(item.str("text"), item.open());
             super::paths::link(&mut blocks, item);
-            drawing::laid(&blocks, room, Ink::Label, texts)
+            Laid { told: super::paths::told(item), ..drawing::laid(&blocks, room, Ink::Label, texts) }
         }
         // Agents write a thought as they write an answer: it reads as one,
         // in quieter letters.

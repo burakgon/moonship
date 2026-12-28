@@ -360,6 +360,20 @@ pub(crate) fn listed(folder: &Path, commit: Option<&str>) -> Result<Vec<String>>
     Ok(paths)
 }
 
+/// The top folder of the repository `folder` is in.
+pub(crate) fn top(folder: &Path) -> Option<String> {
+    super::repository(folder).ok()
+}
+/// Every file of the repository at `root`, each with a NUL after it, for a
+/// name to be looked for in it: of far larger ones than Files lists, as none of
+/// it goes to a window. Of a whole home what Git follows alone.
+pub(crate) fn names(root: &Path) -> Result<Vec<u8>> {
+    let others: &[&str] = if super::whole_home(root) { &[] } else { &["--others", "--exclude-standard"] };
+    let mut git = super::git_command(root).map_err(git_error)?;
+    git.args([&["ls-files", "-z", "--cached", "--deduplicate"][..], others].concat());
+    super::capture(&mut git, None, std::time::Duration::from_secs(15), 64 << 20, false, super::FAILED).map_err(git_error)
+}
+
 fn same(a: &File, b: &File) -> bool {
     a.metadata()
         .and_then(|m| {

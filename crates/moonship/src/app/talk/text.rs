@@ -167,6 +167,8 @@ pub struct Laid {
     /// Of a plan that has notes or takes them, where its lines are and the
     /// room under them.
     pub plan: Option<Box<super::plan_lines::Lines>>,
+    /// The files it names are links: no other code in it is one.
+    pub told: bool,
 }
 
 impl Laid {

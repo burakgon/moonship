@@ -804,6 +804,8 @@ impl Talks {
                             (_, Some(Hit::Plan(plan_notes::Spot::Line(..)))) => Some("Add a note".to_owned()),
                             (_, Some(Hit::Drawing(_, press))) => press.tip(),
                             (_, Some(Hit::Copy(text))) => talk.tip_of_copy(text),
+                            (_, Some(Hit::File(path, line))) => Some(talk.tip_of_file(path, *line)),
+                            (_, Some(Hit::Link(link))) => talk.tip_of_link(link),
                             (_, Some(Hit::Read(reading::Spot::Line(part)))) => Some(talk.line_tip(part)),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some(if cfg!(target_os = "linux") { "Drafts put aside in this project: Ctrl+S puts the field aside" } else { "Drafts put aside in this project: ⌘S puts the field aside" }.to_owned()),

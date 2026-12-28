@@ -1514,6 +1514,7 @@ impl Talk {
                     _ => {}
                 }
             }
+            Hit::Link(url) if super::paths::several(url).is_some() => self.ask_which(url),
             Hit::Link(url) => self.wants.push(Want::Open(self.terminal, url.clone())),
             Hit::File(path, line) => {
                 let (path, line) = (path.clone(), *line);
@@ -2521,7 +2522,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
                 return Some(linked(link).map_or_else(|| Hit::Link(link.clone()), |(path, line)| Hit::File(path, line)));
             }
             if run.code
-                && let Some((path, line)) = file_of(&run.text).or_else(|| {
+                && let Some((path, line)) = file_of(&run.text).filter(|_| !laid.told).or_else(|| {
                     let whole = run.text.trim();
                     (whole.starts_with('/') || whole.starts_with("~/") || whole.starts_with("file:///")).then(|| linked(whole)).flatten()
                 })

@@ -83,6 +83,8 @@ mod mcp_everywhere;
 mod mcp_page;
 #[path = "menus.rs"]
 mod menus;
+#[path = "named_files.rs"]
+mod named_files;
 #[path = "named_rows.rs"]
 mod named_rows;
 #[path = "new_work_page.rs"]

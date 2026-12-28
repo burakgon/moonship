@@ -20,7 +20,14 @@ impl Viewer {
         let mut menu = Menu::new();
         match over {
             Some(Hit::Link(uri)) => {
-                self.link_items(&mut menu, terminal, uri);
+                // One of several files: which, as a press asks.
+                let several = self.talks.several(&self.connection, terminal, &uri);
+                if several.is_empty() {
+                    self.link_items(&mut menu, terminal, uri);
+                }
+                for (name, file) in several {
+                    menu.add(format!("Open {name}"), Offer::Said(terminal, file));
+                }
             }
             Some(Hit::File(path, line)) => {
                 if let Some((whole, opens)) = self.talks.file_named(&self.connection, terminal, &path) {

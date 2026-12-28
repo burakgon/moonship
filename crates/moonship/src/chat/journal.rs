@@ -371,6 +371,12 @@ impl Journal {
         Ok(bytes)
     }
 
+    /// The same file, for a look at many of its lines off the program's loop:
+    /// a short one, as it holds what keeps others from this conversation.
+    pub fn beside(&self) -> Option<File> {
+        self.file.try_clone().ok()
+    }
+
     /// The item whose line is at `place`.
     pub fn read(&self, place: (u64, u32)) -> Option<J> {
         let mut bytes = vec![0; place.1 as usize];
