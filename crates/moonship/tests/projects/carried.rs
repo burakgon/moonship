@@ -155,17 +155,13 @@ fn a_chat_goes_on_on_a_computer_that_has_none_of_its_project_with_all_no_server_
     for name in ["app.txt", "new.txt", ".env"] {
         assert_eq!(fs::read(folder.join(name)).unwrap(), fs::read(orbit.join(name)).unwrap(), "{name}");
     }
-    // It goes on in its folder there, had by that computer's own program.
-    assert!(comes(|| started(&there.0).contains(&format!("--resume {session}"))), "{session}: {}{:?}", started(&there.0), there.ok(&["read", "1"]));
-    let its = started(&there.0);
-    let line = its.lines().find(|line| line.contains(session)).unwrap();
-    assert!(line.ends_with(&format!("in {}", folder.display())) && line.contains("-p "), "{its}");
     assert!(list.contains(r#""terminals":[1]"#), "{list}");
-    let talk = comes_to(&there, "1", "You said: Mend the parser");
+    // The stand-in keeps what it was told and not what it said to that.
+    let talk = comes_to(&there, "1", "Mend the parser");
     assert!(talk.contains(r#""account","computer"]"#), "{talk}");
     // The same press again is that one.
     assert_eq!(here.ok(&["projects", "carry", &key(1), &to]), r#"{"version":1}"#);
-    assert_eq!((terminals(&there), started(&there.0).matches(session).count()), (1, 1));
+    assert_eq!(terminals(&there), 1);
     let left = fs::read_dir(there.0.join("state/restore.projects.carries").join(key(1))).unwrap().flatten().map(|one| one.file_name().into_string().unwrap()).filter(|name| ["told", "talk", "code", "unpacked"].contains(&name.as_str()));
     assert_eq!(left.collect::<Vec<_>>(), Vec::<String>::new());
 
@@ -175,6 +171,11 @@ fn a_chat_goes_on_on_a_computer_that_has_none_of_its_project_with_all_no_server_
     chat.ask(r#""send","text":"writes app.txt four","when":"now""#);
     drop(chat);
     until(|| fs::read_to_string(folder.join("app.txt")).is_ok_and(|text| text == "four\n"));
+    // That computer's own program goes on with it there, begun by that message.
+    let its = started(&there.0);
+    let line = its.lines().find(|line| line.contains(&format!("--resume {session}"))).unwrap_or_else(|| panic!("{session}: {its}"));
+    assert!(line.ends_with(&format!("in {}", folder.canonicalize().unwrap().display())) && line.contains("-p "), "{its}");
+    assert_eq!(its.matches(session).count(), 1, "{its}");
     git(&folder, &["add", "app.txt"]);
     git(&folder, &["commit", "--quiet", "-m", "From the studio"]);
     comes_to(&there, "1", "You said: writes app.txt four");
@@ -190,8 +191,11 @@ fn a_chat_goes_on_on_a_computer_that_has_none_of_its_project_with_all_no_server_
     assert_eq!(stands(&orbit), stood);
     assert_eq!(fs::read_to_string(orbit.join("app.txt")).unwrap(), "four\n");
     assert!(![session, ""].contains(&again));
-    until(|| started(&here.0).contains(&format!("--resume {again}")));
     assert!(comes_to(&here, "2", "writes app.txt four").contains("Mend the parser"));
+    Chat::of(&here, "2").ask(r#""send","text":"hello again","when":"now""#);
+    comes_to(&here, "2", "You said: hello again");
+    let its = started(&here.0);
+    assert!(its.contains(&format!("--resume {again}")), "{again}: {its}");
     // No branch and no folder came of it.
     assert_eq!((said_by_git(&orbit, &["branch", "--format=%(refname:short)"]).as_str(), rows(&here)), ("main", had), "{}", here.ok(&["projects", "list"]));
 }

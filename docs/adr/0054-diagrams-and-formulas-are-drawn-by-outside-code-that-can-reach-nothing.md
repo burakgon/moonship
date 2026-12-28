@@ -22,7 +22,7 @@ From 0.38 a chat draws them, on a Mac, on Linux and on an iPhone. The same libra
 
 ## Consequences
 
-- The app for a Mac grows by 10 MB and the Linux package by 16 MB before it is packed. An iPhone's app grows by 10 MB; for Android it is 13 MB on ARM. A server installed by a bridge has no helper and needs none: the computer in front of the person draws.
+- The app for a Mac grows by 12 MB and the Linux package by 16 MB before it is packed. An iPhone's app grows by 10 MB; for Android it is 13 MB on ARM. A server installed by a bridge has no helper and needs none: the computer in front of the person draws.
 - 122 crates are in it. All but two may be used under MIT, Apache-2.0, Zlib, Unicode-3.0 or the Unlicense, and those two, cssparser and dtoa-short, are files under MPL-2.0, unchanged. The letters of the formulas are KaTeX's, under the SIL Open Font License. merman's second layout engine, ELK (EPL-2.0), stays out. `tools/draw-notices.py` writes their notices, `draw/NOTICES.txt`, and stops the build at a licence that is not on its list.
 - The first build of the helper on a computer that builds Moonship fetches those crates, and the ones that only help to build them, from crates.io, once.
 - A new version is a change of the pins, the lock file, the notices and `draw/tests/samples.txt`: 74 diagrams and 42 formulas as they were when they were looked at. `tools/test-draw.py` has the helper that is shipped draw them all before a release goes out.
