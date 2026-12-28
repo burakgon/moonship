@@ -135,6 +135,11 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   what Claude Code may do then, and what to change in it goes as `{"do":"answer","id":ID,"words":WORDS}`, in the words
   Claude Code has for it itself, so that its record tells whose they are. Where the line ends before one is over,
   its card is `gone` and the dialog is read off the screen again, as in a Claude Code without the mod.
+  A message of the chat's goes into the prompt with `{"do":"type","words":WORDS,"was":WORDS}` (0.52, where `can` has
+  "type"): they are written there where `was` is all that stands there, as `"typed":true` says, else the answer has the
+  `text` that does and nothing changed. The follower presses Return behind the Terminal's gate once the screen shows them,
+  and has what stood there brought back the same way before it opens the gate; what the mod could not say it reads off the
+  screen, so that no message is typed twice.
   What it asks leave for is said as its dialog comes to stand there (0.52, where `can` has "asks"): `{"asks":ID,"tool",
   "input","reason"?,"plugin"?,"agent"?,"folder"?}`, ID its call's, `input` whole, `folder` where a command of the
   conversation's own goes. The mod takes no part in it: over the line no leave is given and none refused, and none of its
@@ -848,8 +853,11 @@ program's clock. One read back from a record that does not say has none.
             pictures as pictures; it is `sent` once the agent has read it. A Claude Code there
             gets it pasted into its prompt, what
             was typed there put aside first and back after, a command half typed or a line for the shell once
-            Ctrl+S is pressed there; held while it asks. It is `sent` once the prompt
-            lets it go, and the next goes then; `unsure` when it stays there 20 seconds after its Return;
+            Ctrl+S is pressed there; held while it asks. Where Moonship's mod is in it (0.52), words alone are written
+            there by that, whole and as the person's own, where Claude is told of a long paste that it was pasted, also
+            over what cannot be put aside, which comes back after; Return is a key as ever. It is `sent` once the prompt
+            lets it go, and the next goes then; `unsure` when it stays there 20 seconds after its Return, and
+            since 0.52 when Claude Code rests and has nothing of it 10 seconds after it went, until it has;
             `failed` with "There is unsent text in the Terminal's own prompt." or "The Terminal shows something
             else now." (a picker, a pager, a question) when it cannot go. While Claude Code is stopped (Ctrl-Z)
             or another program has the Terminal in front, nothing is typed there: the message stays `sending`

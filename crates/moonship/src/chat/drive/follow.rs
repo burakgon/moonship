@@ -3,12 +3,13 @@
 //! the conversation from Claude's transcript as it grows, and the
 //! Terminal's Status from the Core. Stop is one Esc into the Terminal; a
 //! message is pasted into its prompt, as a person would, once what is typed
-//! there is put aside; an approval is answered with the number of its
-//! answer on the screen. A model, how hard it thinks, a mode and Compact are
-//! chosen there with the keys a person has for them (`chosen`), and another
-//! conversation is opened there the same way (`shows`); Moonship's mod does
-//! those two without a key, where the person has it there (`line`), and
-//! tells what fills the context. Nothing of it is kept: it ends a minute
+//! there is put aside, or written there by Moonship's mod (`fills`); an
+//! approval is answered with the number of its answer on the screen. A
+//! model, how hard it thinks, a mode and Compact are chosen there with the
+//! keys a person has for them (`chosen`), and another conversation is opened
+//! there the same way (`shows`); Moonship's mod does those two without a
+//! key, where the person has it there (`line`), and tells what fills the
+//! context. Nothing of it is kept: it ends a minute
 //! after its last client, or once the Terminal, its conversation or its
 //! program is gone, or the Terminal shows another, which has a follower of
 //! its own.
@@ -28,6 +29,7 @@ use std::time::{Duration, Instant};
 mod allows;
 mod asked;
 mod chosen;
+mod fills;
 pub mod goes;
 mod inside;
 mod kept;
@@ -78,6 +80,8 @@ struct Out {
     files: Vec<J>,
     /// What is pasted: the text, and the files' paths.
     words: String,
+    /// How they go in by the mod.
+    fill: fills::Fill,
     step: Step,
     /// When the step is looked at next, and until when it may take.
     at: Instant,
@@ -95,12 +99,16 @@ enum Step {
     /// The Terminal's gate is shut for it: what stands in the prompt is
     /// looked at.
     Looks,
+    /// The mod writes it there.
+    Fills,
     /// What was typed there is being put aside.
     Stashes,
-    /// Pasted; Return once the prompt shows it.
+    /// Pasted, or written there; Return once the prompt shows it.
     Pastes,
     /// Return pressed: the transcript tells when Claude has it.
     Lands,
+    /// Over, and told of: what stood in the prompt before it goes back.
+    Returns,
 }
 
 #[derive(Debug)]
@@ -167,6 +175,10 @@ pub struct Follow {
     /// What a client said to change in a plan: the transcript has it, too.
     change: Option<String>,
     lands: Duration,
+    /// Those that left the prompt and that Claude Code tells nothing of yet,
+    /// each since when; and what stood in the prompt and is not back there.
+    unheard: Vec<(String, Instant)>,
+    back: fills::Back,
     /// A message was taken: by then the prompt is back, or Claude Code works
     /// or asks, else it shows something of its own there.
     drawn: Option<Instant>,
@@ -247,6 +259,8 @@ impl Follow {
             alone: false,
             change: None,
             lands: std::env::var("MOONSHIP_FOLLOW_LANDS_MS").ok().and_then(|ms| ms.parse().ok()).map_or(LANDS, Duration::from_millis),
+            unheard: Vec::new(),
+            back: fills::Back::default(),
             drawn: None,
             notes: 0,
             chosen: chosen::Chosen::default(),
@@ -682,6 +696,7 @@ impl Follow {
                 self.beside(now);
                 self.heard(told);
                 self.landed(now);
+                self.never_heard(now);
                 self.look();
                 self.late_copies();
             }
@@ -712,13 +727,16 @@ impl Follow {
         self.none_changed(why);
         self.none_shown(why);
         self.none_measured();
+        self.nobody_waits();
         while let Some(out) = self.out.front() {
-            if out.step == Step::Lands {
-                let id = out.id.clone();
-                self.unsure(id);
-                self.next_out(now);
-            } else {
-                self.fail(why, now);
+            match out.step {
+                Step::Lands => {
+                    let id = out.id.clone();
+                    self.unsure(id);
+                    self.next_out(now);
+                }
+                Step::Returns => self.next_out(now),
+                _ => self.fail(why, now),
             }
         }
         self.over = true;
@@ -731,10 +749,10 @@ impl Follow {
     }
 
     /// The message being typed, a step on: put aside what the person typed
-    /// there, paste, Return once the prompt shows it, then wait for the
-    /// transcript to have it. What the person types meanwhile waits behind
-    /// the Terminal's gate, and goes on once the prompt has let the message
-    /// go: among its words it would be sent with them.
+    /// there, paste, or have the mod write it, Return once the prompt shows
+    /// it, then wait for the transcript to have it. What the person types
+    /// meanwhile waits behind the Terminal's gate, and goes on once the prompt
+    /// has let the message go: among its words it would be sent with them.
     fn typing(&mut self, now: Instant) {
         let Some(out) = self.out.front() else { return };
         if now < out.at {
@@ -751,14 +769,21 @@ impl Follow {
                 return self.fail(&not_sent("Claude Code", alone, step == Step::Pastes), now);
             }
         }
+        if step == Step::Fills {
+            return self.fills_late(now);
+        }
+        if step == Step::Returns {
+            return self.goes_back("", now);
+        }
         if step == Step::Lands {
             // Taken once the prompt no longer shows it: empty, the words put
             // aside back, or something else drawn in its place. The
             // transcript then only ties it to its turn.
-            let taken = self.screen().ok().map(|screen| prompt::prompt(&screen).is_none_or(|p| !out.shown(&p.draft)));
-            let id = self.out[0].id.clone();
+            let taken = self.screen().ok().map(|screen| !out.stands(&screen));
+            let (id, words) = (self.out[0].id.clone(), self.out[0].words.clone());
             if taken == Some(true) {
-                self.events.push(Event::Sent(id));
+                self.events.push(Event::Sent(id.clone()));
+                self.left_the_prompt(id, &words, now);
                 self.drawn = Some(now + DRAWN);
                 self.next_out(now);
             } else if now >= until {
@@ -817,18 +842,33 @@ impl Follow {
             self.out[0].at = worked(now, began) + STEP;
             return;
         }
-        let Some(shown) = prompt::prompt(&screen).filter(|_| modes.bracketed_paste) else {
+        if step == Step::Looks && self.was_filled(&screen, now) {
+            return;
+        }
+        // One that the mod wrote may be higher than the screen.
+        let stands = step == Step::Pastes && self.out[0].stands(&screen);
+        let shown = prompt::prompt(&screen).filter(|_| modes.bracketed_paste);
+        let Some(shown) = shown.or_else(|| stands.then(prompt::Prompt::default)) else {
             // Brought back to the front, it draws its prompt and sets its
-            // modes again: a moment for that.
-            if self.out[0].behind.is_some() && now < self.out[0].until {
-                self.out[0].at = worked(now, began) + STEP;
+            // modes again: a moment for that. What the mod wrote stands there
+            // behind what came in front of it right then.
+            let out = &mut self.out[0];
+            if (out.behind.is_some() || out.fill.done) && now < out.until {
+                out.at = worked(now, began) + STEP;
                 return;
+            }
+            if out.fill.done && step == Step::Pastes {
+                (out.step, out.at) = (Step::Waits, worked(now, began) + STEP);
+                return self.watch.let_go();
             }
             self.fail(ELSEWHERE, now);
             return self.shown_there();
         };
+        if step == Step::Looks && self.fills(&shown, now) {
+            return;
+        }
         let out = &self.out[0];
-        let words = out.words.clone();
+        let (words, filled) = (out.words.clone(), out.fill.done);
         let result = match step {
             Step::Looks if !shown.draft.is_empty() => {
                 if shown.stashed || !shown.sure {
@@ -842,13 +882,18 @@ impl Follow {
                 self.write(&modes.paste(&words)).map(|()| (Step::Pastes, now + takes))
             }
             Step::Stashes if now >= until => return self.fail("There is unsent text in the Terminal's own prompt.", now),
-            Step::Pastes if out.shown(&shown.draft) => {
+            Step::Pastes if stands => {
                 let (item, files) = (out.item(), out.paths());
                 // Return as a write of its own, once the paste is in.
                 self.write(b"\r").map(|()| {
                     self.reader.expect(&words, files, item);
                     (Step::Lands, now + self.lands)
                 })
+            }
+            // Something came in front of it: it goes once that has gone.
+            Step::Pastes if now >= until && filled => {
+                self.watch.let_go();
+                Ok((Step::Waits, until))
             }
             Step::Pastes if now >= until => {
                 let empty = shown.draft.trim().is_empty();
@@ -870,7 +915,8 @@ impl Follow {
                 }
                 out.step = next;
                 out.until = until;
-                out.at = worked(now, began) + STEP;
+                // What the mod wrote is drawn right after it said so.
+                out.at = worked(now, began) + if next == Step::Pastes && filled { DRAW * 2 } else { STEP };
             }
             Err(Fault::Behind(_)) => self.behind(crate::wire::held("Claude Code", self.watch.terminal), worked(now, began)),
             Err(Fault::Failed(why)) => self.fail(&why, now),
@@ -920,6 +966,9 @@ impl Follow {
     }
 
     fn next_out(&mut self, now: Instant) {
+        if self.gives_back(now) {
+            return;
+        }
         self.watch.let_go();
         self.look_at_prompt(now);
         self.out.pop_front();
@@ -1205,7 +1254,7 @@ impl Driver for Follow {
         self.none_shown(FELL_ASLEEP);
         self.none_measured();
         self.none_raced();
-        for out in std::mem::take(&mut self.out).into_iter().rev() {
+        for out in std::mem::take(&mut self.out).into_iter().rev().filter(|out| out.step != Step::Returns) {
             if out.step == Step::Lands { self.unsure(out.id) } else { self.events.push(Event::Unread(out.id)) }
         }
         if let Some(card) = self.card.take() {
@@ -1237,7 +1286,7 @@ impl Driver for Follow {
         let typing = self.out.front().map(|o| o.at).or(self.drawn);
         let left = self.left.wake().filter(|_| self.chosen.seen());
         let line = self.line.wake().filter(|_| self.chosen.seen());
-        [Some(self.watch.wake()), typing, self.chosen.wake(), self.going.as_ref().map(shows::Going::wake), left, line].into_iter().flatten().min()
+        [Some(self.watch.wake()), typing, self.chosen.wake(), self.going.as_ref().map(shows::Going::wake), left, line, self.back_at()].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1249,6 +1298,7 @@ impl Driver for Follow {
         self.showing(now);
         self.changing(now);
         self.typing(now);
+        self.back_again(now);
         self.drawn(now);
         if self.watch.due(now, !self.out.is_empty()) {
             self.hear(now);
@@ -1281,7 +1331,7 @@ impl Driver for Follow {
         let words = closed(&words);
         let now = Instant::now();
         let at = if self.out.is_empty() { now } else { now + LANDS };
-        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at, until: now, behind: None });
+        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, fill: fills::Fill::default(), step: Step::Waits, at, until: now, behind: None });
         Ok(false)
     }
 
@@ -1332,7 +1382,7 @@ impl Driver for Follow {
     /// A message not typed yet at all goes back: none of its words, nor a
     /// Ctrl-S for what stood in the prompt, was written.
     fn withdraw(&mut self, id: &str) -> bool {
-        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && matches!(out.step, Step::Waits | Step::Looks)) else { return false };
+        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && matches!(out.step, Step::Waits | Step::Looks) && !out.fill.done) else { return false };
         if at == 0 {
             self.next_out(Instant::now());
         } else {
@@ -1603,7 +1653,7 @@ mod turns {
     /// A message of a client's that waits to be typed.
     fn waits(follow: &mut Follow, id: &str, now: Instant) {
         let words = format!("the words of {id}");
-        follow.out.push_back(Out { id: id.into(), key: format!("key-{id}"), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now, behind: None });
+        follow.out.push_back(Out { id: id.into(), key: format!("key-{id}"), text: words.clone(), files: Vec::new(), words, fill: Default::default(), step: Step::Waits, at: now, until: now, behind: None });
     }
 
     /// Turns it as the chat's loop does, from `from` until `until` or its

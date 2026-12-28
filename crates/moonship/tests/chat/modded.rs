@@ -72,6 +72,60 @@ fn words_left_in_the_prompt_are_told_and_go_out_of_it_once_the_chat_has_them() {
     assert!(!after.contains(r#""unsent""#), "{after}");
 }
 
+/// What is pasted Claude takes for what its person was given: a message of the
+/// chat's is written into the prompt whole, as their own words. So it is over
+/// what nobody can put aside with a key; all of that is back after.
+#[test]
+fn a_message_from_the_chat_is_written_by_the_mod_whole_and_every_draft_comes_back() {
+    let ms = modded();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    let long: Vec<String> = (1..=9).map(|n| format!("part {n} of it")).collect();
+    let mine = field(&client.ask(&format!(r#"{{"do":"send","text":"{}"}}"#, long.join("\\n"))), "id").unwrap();
+    let lines = client.until(|l| l.contains(r#"Terminal answer to: part 1 of it\npart 2 of it"#)).join("\n");
+    assert!(lines.contains(&format!(r#""id":"{mine}","kind":"user""#)) && !lines.contains(r#""by":"Terminal""#), "{lines}");
+    logged_once(&ms, &format!("mod types {}", long.join("\n").len()));
+    let mut send = |words: &str| {
+        client.ask(&format!(r#"{{"do":"send","text":"{words}"}}"#));
+        client.until(|l| l.contains(&format!("Terminal answer to: {words}")));
+    };
+    let count = |what: &str| log(&ms).lines().filter(|line| line.split(' ').next() == Some(what)).count();
+    assert_eq!((count("pasted"), count("stash")), (0, 0), "{}", log(&ms));
+    // Claude Code itself keeps one draft, and brings it back.
+    ms.ok(&["write", &id, "half a thought"]);
+    shows(&ms, &id, "❯ half a thought");
+    send("over a draft");
+    shows(&ms, &id, "❯ half a thought");
+    assert_eq!((count("pasted"), count("stash")), (1, 1), "{}", log(&ms));
+    // Of two it has no place for the second.
+    ms.ok(&["write", &id, "\x13"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("draft stashed")));
+    ms.ok(&["write", &id, "another"]);
+    shows(&ms, &id, "❯ another");
+    send("past both");
+    ms.wait_for_screen(&id, |rows| rows.windows(2).any(|two| two[0].trim_end() == "❯ another" && two[1].trim_end() == "  half a thought"));
+    // Nor can anybody tell by its color whose word that is.
+    ms.ok(&["write", &id, "\x15ultracode\x01"]);
+    shows(&ms, &id, "❯ ultracode");
+    send("beside it");
+    shows(&ms, &id, "❯ ultracode");
+    assert_eq!((count("pasted"), count("stash")), (1, 2), "{}", log(&ms));
+}
+
+/// What the mod did and did not say stands on the screen: it is sent from
+/// there, and typed no second time.
+#[test]
+fn a_message_the_mod_wrote_without_a_word_is_sent_once() {
+    let ms = modded();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    say(&ms, &id, "busy", "minded", 1);
+    client.ask(r#"{"do":"send","text":"nobody said so"}"#);
+    client.until(|l| l.contains("Terminal answer to: nobody said so"));
+    let log = log(&ms);
+    assert!(log.matches("mod types 14").count() == 1 && log.matches("message 14").count() == 1 && !log.contains("pasted"), "{log}");
+}
+
 /// What Claude Code asks can be in front of its prompt before anybody saw
 /// that this is empty again.
 #[test]

@@ -106,6 +106,12 @@ impl Transcript {
         self.coming.as_ref().is_some_and(|typed| self.ours.iter().any(|ours| ours.id() == typed.id && ours.is(words)))
     }
 
+    /// Whether Claude Code has the client's message `id`, as the transcript or
+    /// the mod tells: it was told of what became of that then.
+    pub fn has(&self, id: &str) -> bool {
+        !self.ours.iter().any(|ours| ours.id() == id && !ours.sent)
+    }
+
     /// Whether a turn began that the transcript does not have yet.
     pub fn ahead(&self) -> bool {
         self.coming.is_some()

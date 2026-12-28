@@ -88,11 +88,12 @@ const $ = {
     },
     prompt: {
         read: async () => ({ text: now.prompt, cursor: now.prompt.length }),
+        // `room`: how much of what is written it takes.
         fill: async ({ text, mode }) => {
             if (now.dialog) return { isFilled: false, refusal: "dialog", text: now.prompt };
             if (mode !== "replace") throw new Error("not asked for here");
-            now.prompt = text;
-            return { isFilled: true, text };
+            now.prompt = text.slice(0, now.room);
+            return { isFilled: true, text: now.prompt };
         },
     },
     process: {

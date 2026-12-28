@@ -20,6 +20,11 @@ const CHANGED: &str = "It is not in the Terminal as it was any more.";
 /// apart: they are not what was pasted.
 const MARKS: [&str; 3] = ["[Pasted text #", "[Image #", "[...Truncated text #"];
 
+/// Whether something is kept apart of what stands in the prompt as `words`.
+pub(super) fn marked(words: &str) -> bool {
+    MARKS.iter().any(|mark| words.contains(mark))
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Left {
     /// How often something had been typed there as it was looked at last.
@@ -130,7 +135,7 @@ impl Follow {
         let left = &self.left;
         let unsent = (!left.words.is_empty()).then(|| {
             let long = left.words.len() > MOST;
-            let own = !long && left.told && !MARKS.iter().any(|mark| left.words.contains(mark));
+            let own = !long && left.told && !marked(&left.words);
             let sign = if left.told && left.shell { "!" } else { "" };
             let words = format!("{sign}{}", &left.words[..left.words.floor_char_boundary(MOST)]);
             let unsent = J::obj().with("text", words);

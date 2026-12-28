@@ -146,8 +146,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # than anybody waits, its prompt empty meanwhile; `screen` draws a plan it
     # asks about as in the full screen, and has it written down as it asks,
     # `dull` does nothing on the next Return in a dialog; and of its mod,
-    # `forbidden` refuses it each thing and `mute` ends its program as it is
-    # asked for one.
+    # `forbidden` refuses it each thing, `mute` ends its program as it is
+    # asked for one, and `busy` has it write into the prompt without a word.
     my @models = (
         ['Default (recommended)', 'Opus 5.5 · For complex work and everyday tasks', 'claude-opus-5-5'],
         ['Opus 5.5', 'For complex work and everyday tasks', 'claude-opus-5-5'],
@@ -383,7 +383,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # cursor behind it.
         my $typed_words = $shown_words eq 'ultracode' || $shown_words =~ m{^/\w+$} && !$before ? "\e[38;2;175;135;255m$shown_words\e[0m" : $shown_words;
         # A line longer than its row goes on in the next.
-        my ($first_words, @more_words) = $shown_words =~ /\n/ ? $typed_words : $fold->("  $shown_words", $cols - 1, '  ');
+        my ($first_words, @more_words) = $shown_words eq '' ? '  ' : map { $fold->("  $_", $cols - 1, '  ') } split /\n/, $shown_words, -1;
         $typed_words = substr $first_words, 2 if @more_words;
         my $own = $waiting ? 'Press up to edit queued messages' : 'Try "refactor <filepath>"';
         my $more = $menu eq 'file' ? 'Yes, allow all edits during this session' : "Yes, and don't ask again for printf $menu";
@@ -635,7 +635,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # asks for.
         IPC::Open2::open2($hears, $tells, 'perl', '-e', 'exit(system(@ARGV) >> 8)', $ENV{MOONSHIP_EXE}, 'hook', 'claude-line');
         $SIG{PIPE} = 'IGNORE';
-        $mod_says->({ can => ['show', 'compact', 'context', 'prompt', $races ? ('answer', 'asks', 'plan') : ()], model => $models[$model][2] });
+        $mod_says->({ can => ['show', 'compact', 'context', 'prompt', $races ? ('type', 'answer', 'asks', 'plan') : ()], model => $models[$model][2] });
         logged("mod in $modded");
     }
     my $does = sub {
@@ -653,6 +653,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
             my $there = $typed; utf8::decode($there);
             if (defined $asked->{takes} && $asked->{takes} eq $there =~ s/\s+$//r) { logged('mod empties'); ($typed, $there) = ('', ''); $draw->() }
             return $answers->(ok => { text => $there });
+        }
+        # Words go into the prompt as if typed, over those it is told of, with
+        # nothing in front of it. Told `busy`, it does that and says nothing.
+        if ($asked->{do} eq 'type') {
+            my $there = $typed; utf8::decode($there);
+            return $answers->(ok => { text => $there }) if $there ne $asked->{was} || $menu ne '' || $ask || $picker || $sure || $list;
+            ($typed, $before) = ($asked->{words}, 0); utf8::encode($typed);
+            logged('mod types', length $typed); $draw->();
+            return delete $told_to{busy} ? undef : $answers->(ok => { typed => JSON::PP::true });
         }
         return $answers->(ok => $drawn) if $asked->{do} eq 'asks';
         if (delete $told_to{mute}) { close $_ for $tells, $hears; ($tells, $hears) = (); return }
@@ -953,7 +962,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             if ($told_to{few}) { my $words = "❯ /compact\n  ⎿  Not enough messages to compact."; utf8::encode($words); $back->(); $draw->(); $say->($words); next }
             $compacts->(); next;
         }
-        if ($line =~ /^(warm|odd|stuck|heavy|hook|screen|dull|forbidden|mute|early|few)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
+        if ($line =~ /^(warm|odd|stuck|heavy|hook|screen|dull|forbidden|mute|early|few|busy)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
         # `claude -p` run by its own Bash tool: below it, with the same
         # secret, it tells of a session of its own while it runs.
         if ($line eq 'nested') {

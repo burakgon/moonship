@@ -83,7 +83,7 @@ impl Follow {
                         let told = said.as_ref().ok().and_then(|context| context.get("breakdown"));
                         let told = told.map(|kinds| context(kinds, &self.told.folder, self.measured.window)).ok_or_else(|| "Claude Code could not do that.".into());
                         self.events.push(Event::Answer(key, told));
-                    } else if !self.prompt_said(n, &said) {
+                    } else if !self.prompt_said(n, &said) && !self.filled(n, &said, now) {
                         self.mod_changed(Some((n, &said)), now);
                         self.mod_showed(Some((n, &said)), now);
                     }

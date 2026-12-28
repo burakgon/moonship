@@ -12,7 +12,7 @@ pub mod models;
 const SIGNS: [char; 3] = ['❯', '>', '!'];
 
 /// The line a message is typed on.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Prompt {
     /// What is typed there; empty when it shows only words of Claude Code's
     /// own. A line for the shell has its `!`, also with nothing behind it:
@@ -335,6 +335,32 @@ pub fn prompt(screen: &Screen) -> Option<Prompt> {
     let works = if shell { own(sign) } else { !rests(sign) };
     let works = works || under(screen, below).contains("esc to interrupt");
     Some(Prompt { draft: draft.join("\n"), sure: theirs || !any, stashed, works })
+}
+
+/// How many rows of a message tell that it is that one, where its beginning is
+/// not in view.
+const TELL: usize = 3;
+
+/// Whether `words` stand on the line a message is typed on, and nothing behind
+/// them: all of them, or the end of a message that has more rows than there is
+/// room for. They are told by their letters and figures, as a screen breaks
+/// words over its rows and draws other signs its own way: a message with none
+/// is not.
+pub fn holds(screen: &Screen, words: &str) -> bool {
+    let plain = |words: &str| words.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let words = plain(words);
+    let whole = rules(screen);
+    let below = || (0..screen.size().1 as usize).rev().find(|&at| rule(screen, at));
+    let Some(below) = whole.map(|(_, below)| below).or_else(below) else { return false };
+    let (mut left, mut rows) = (words.as_str(), 0);
+    for at in (0..below).rev().take_while(|&at| !rule(screen, at) && !named(screen, at)) {
+        let shown = plain(&row(screen, at, 2).0);
+        let Some(rest) = left.strip_suffix(shown.as_str()) else { return false };
+        (left, rows) = (rest, rows + usize::from(!shown.is_empty()));
+    }
+    // Without the line's own first row it may be a dialog that stands there,
+    // under what was sent.
+    rows >= TELL && (whole.is_some() || menu(screen).is_none()) || whole.is_some() && rows > 0 && left.is_empty()
 }
 
 /// What Claude Code says came of the last command: the row under it, near
@@ -738,6 +764,33 @@ mod tests {
         // A picker has none.
         let picker = screen(&["  Select model", "    1.  Default (recommended)", "  ❯ 5.  Haiku 5.5 ✔", "  ↑/↓ to navigate · enter to save · esc to cancel"]);
         assert_eq!(prompt(&picker), None);
+    }
+
+    #[test]
+    fn a_message_stands_in_the_prompt_by_all_its_words_or_its_end_where_it_is_higher_than_the_screen() {
+        let rule = format!("\x1b[37m{RULE}");
+        let (rule, foot) = (rule.as_str(), "  ⏸ manual mode on");
+        let line = |rows: &[&str]| screen(&[&["\x1b[2m◐ medium · /effort", rule][..], rows, &[rule, foot]].concat());
+        // As broken over its rows, with a tab as blanks, and a sign of its own.
+        const WORDS: &str = "Fix the test:\n\t- “one” 👍🏽\n\n- two";
+        assert!(holds(&line(&["❯ Fix the", "  test:", "      - “one” 👍", "", "  - two"]), WORDS));
+        // Only part of it, or something behind it, or before it.
+        for rows in [&["❯ - two"][..], &["❯ Fix the test:"], &["❯ Fix the test:", "      - “one”", "", "  - two more"], &["❯ Please", "  Fix the test:", "      - “one”", "  - two"], &["❯ \x1b[2mTry \"refactor <filepath>\""], &["❯ "]] {
+            assert!(!holds(&line(rows), WORDS), "{rows:?}");
+        }
+        // Without a letter or a figure nobody tells by them.
+        assert!(!holds(&line(&["❯ 👍"]), "👍"));
+        // Higher than the screen, it shows its end alone.
+        let long: Vec<String> = (1..=40).map(|n| format!("line {n}")).collect();
+        let rows: Vec<String> = long.iter().map(|line| format!("  {line}")).collect();
+        let end = |more: &[&str]| screen(&rows[rows.len() + more.len() - 24..].iter().map(String::as_str).chain(more.iter().copied()).collect::<Vec<_>>());
+        assert!(holds(&end(&[rule, foot]), &long.join("\n")));
+        assert!(!holds(&end(&["  and more", rule, foot]), &long.join("\n")));
+        assert!(!holds(&end(&[rule, foot]), &long[..39].join("\n")));
+        // What was sent stands over a dialog, too.
+        let asks = [rule, " Bash command", " Do you want to proceed?", " \x1b[34m❯\x1b[0m \x1b[2m1. \x1b[0mYes", "   \x1b[2m2. \x1b[0mNo", "", " esc to cancel"];
+        assert!(menu(&end(&asks)).is_some() && !holds(&end(&asks), &long.join("\n")));
+        assert!(!holds(&screen(&["$ "]), WORDS));
     }
 
     #[test]

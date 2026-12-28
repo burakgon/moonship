@@ -316,7 +316,7 @@ mod tests {
     use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
     /// What it can do, as it says that.
-    const CAN: &str = r#"["show","compact","context","prompt","answer","asks","plan"]"#;
+    const CAN: &str = r#"["show","compact","context","prompt","type","answer","asks","plan"]"#;
 
     struct Code {
         child: Child,
@@ -550,6 +550,43 @@ mod tests {
         code.does(r#"{"does":"suggest","text":"commit it"}"#);
         assert_eq!(code.said().text(), r#"{"proposes":"commit it"}"#);
         assert_eq!(code.next().text(), r#"{"shown":{"isShown":true}}"#);
+    }
+
+    /// Words for the prompt stand there whole, or what stood there still does.
+    #[test]
+    fn the_mod_writes_a_message_into_the_prompt_over_what_it_was_told_of_alone() {
+        let Some(mut code) = Code::with_line() else { return };
+        let stands = |code: &mut Code, words: &str| {
+            code.asks(r#"{"do":"prompt"}"#, 9000.);
+            assert_eq!(code.answer().unwrap().str("text"), Some(words));
+        };
+        const LONG: &str = r##"# The plan\n\n1. Read “a.rs”\n\t2. Mend it"##;
+        let writes = |words: &str, was: &str| format!(r#"{{"do":"type","words":"{words}","was":"{was}"}}"#);
+        code.asks(&writes(LONG, ""), 9000.);
+        assert_eq!(code.answer().unwrap().text(), r#"{"typed":true}"#);
+        stands(&mut code, "# The plan\n\n1. Read “a.rs”\n\t2. Mend it");
+        // Other words stand there than the chat knows of.
+        code.is(r#""prompt":"half a thought""#);
+        for was in ["", "half a"] {
+            code.asks(&writes("Go on", was), 9000.);
+            assert_eq!(code.answer().unwrap().text(), r#"{"text":"half a thought"}"#);
+        }
+        // Nobody waits for it any more, and the words may have been typed.
+        code.asks(&writes("Go on", "half a thought"), -1.);
+        assert_eq!(code.answer().unwrap().text(), r#"{"text":"half a thought"}"#);
+        // It takes only part of them.
+        code.is(r#""room":15"#);
+        code.asks(&writes("More words than it has room for", "half a thought"), 9000.);
+        assert_eq!(code.answer().unwrap().text(), r#"{"text":"half a thought"}"#);
+        stands(&mut code, "half a thought");
+        // A dialog is in front.
+        code.is(r#""room":100,"dialog":true"#);
+        code.asks(&writes("Go on", "half a thought"), 9000.);
+        assert_eq!(code.answer().unwrap().text(), r#"{"text":"half a thought"}"#);
+        code.is(r#""dialog":false"#);
+        code.asks(&writes("Go on", "half a thought"), 9000.);
+        assert_eq!(code.answer().unwrap().text(), r#"{"typed":true}"#);
+        stands(&mut code, "Go on");
     }
 
     #[test]

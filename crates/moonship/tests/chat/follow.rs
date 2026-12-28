@@ -1067,6 +1067,33 @@ fn a_message_taken_lets_the_next_go_at_once_one_left_in_the_prompt_is_unsure_and
     follower.wait().unwrap();
 }
 
+/// The prompt let a message go, and Claude Code writes nothing down of it: the
+/// chat says that nobody knows, and that it is sent once it is written down
+/// after all.
+#[test]
+fn a_message_that_is_never_written_down_is_unsure_until_it_is() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let mut follower = ms.command(&["chat", "follow", &id]).env("MOONSHIP_FOLLOW_LANDS_MS", "3000").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":40}"#);
+    say(&ms, &id, "swallow", "swallowing", 1);
+    let mine = field(&client.ask(r#"{"do":"send","text":"held somewhere"}"#), "id").unwrap();
+    let unsure = client.until(|l| l.contains(r#""state":"unsure""#)).join("\n");
+    assert!(unsure.contains("held somewhere") && unsure.contains(r#""why":"It may have arrived.""#), "{unsure}");
+    assert_eq!(log(&ms).matches("message 14").count(), 1, "{}", log(&ms));
+    // One that Claude Code does itself is written down nowhere.
+    client.ask(r#"{"do":"send","text":"/model"}"#);
+    client.until(|l| l.contains("Claude Code shows this in the Terminal."));
+    ms.ok(&["write", &id, "\x1b"]);
+    records(&ms, "late", &[user("u-late", "held somewhere", "04:00")]);
+    say(&ms, &id, "append late", "appended", 1);
+    let lines = client.until(|l| l.contains(&format!(r#""id":"{mine}""#)) && l.contains(r#""state":"sent""#)).join("\n");
+    assert!(!lines.contains(r#""state":"unsure""#), "{lines}");
+    follower.kill().unwrap();
+    follower.wait().unwrap();
+}
+
 #[test]
 fn approvals_back_to_back_are_two_cards_shown_whole_and_words_with_a_no_go_next() {
     let ms = agents();

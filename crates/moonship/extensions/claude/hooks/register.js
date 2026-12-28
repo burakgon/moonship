@@ -12,9 +12,11 @@
 // What Claude asks stands in both places, whole, and the first answer counts,
 // wherever it is given; a plan is sent back with words from either. What it asks
 // leave for the chat shows whole, too; that is given at the dialog in the
-// Terminal alone, never here, as is the yes to a plan. They speak through a
-// program of Moonship's that this holds open and that lets in Moonship's own
-// reader of this Terminal alone. Outside Moonship it does nothing.
+// Terminal alone, never here, as is the yes to a plan. What is said in the chat
+// is written into the prompt here, as if typed; the Return that sends it is a
+// key's. They speak through a program of Moonship's that this holds open and
+// that lets in Moonship's own reader of this Terminal alone. Outside Moonship it
+// does nothing.
 import { unchecked } from "./unchecked.js";
 import { visuals } from "./visuals.js";
 
@@ -213,7 +215,7 @@ async function talk($) {
     if (!moonship) return;
     const { token } = await $.process.open({ argv: [moonship, "hook", "claude-line"] });
     const model = await (async () => $.session.model())().catch(() => undefined);
-    await tell($, token, { can: ["show", "compact", "context", "prompt", "answer", "asks", "plan"], model });
+    await tell($, token, { can: ["show", "compact", "context", "prompt", "type", "answer", "asks", "plan"], model });
     // In its order, and what is said meanwhile behind it.
     for (let what; (what = before?.shift()); ) await tell($, token, what);
     line = token;
@@ -256,6 +258,7 @@ async function act($, ask) {
         case "compact": return idle(ask, $, () => begun($, $.session.compact(ask.words ? { instructions: ask.words } : {})));
         case "context": return context(await $.session.usage(ask.whole ? { breakdown: "summary" } : undefined));
         case "prompt": return prompt($, ask.takes);
+        case "type": return type($, ask);
         case "answer": return answered($, ask);
         // Which dialog for leave came last.
         case "asks": return drawn;
@@ -281,6 +284,18 @@ async function prompt($, takes) {
     if (takes === undefined || text.trimEnd() !== takes) return { text };
     const { isFilled } = await $.prompt.fill({ text: "", mode: "replace" });
     return { text: isFilled ? "" : text };
+}
+
+// Writes `words` into the prompt, where `was` stands there and nothing else:
+// they stand there whole then, or what stood there stands there still, and is
+// told. Past `until` whoever asked types them itself.
+async function type($, { words, was, until }) {
+    const { text } = await $.prompt.read();
+    if (text !== was || (await $.clock.now()) >= until) return { text };
+    const { isFilled, text: now } = await $.prompt.fill({ text: words, mode: "replace" });
+    if (isFilled && now === words) return { typed: true };
+    if (isFilled) await $.prompt.fill({ text: was, mode: "replace" });
+    return { text };
 }
 
 // The numbers, and of what fills it the kinds and the memory files: the rest
