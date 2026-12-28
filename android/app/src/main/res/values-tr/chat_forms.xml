@@ -9,7 +9,8 @@
     <string name="form_another">Değiştir…</string>
     <string name="form_needed">Bu gerekli.</string>
     <string name="form_no_number">Bu bir sayı değil.</string>
-    <string name="form_no_thousands">Binlik ayırıcı koymadan yazın.</string>
+    <string name="form_two_ways">Bu, %1$s ya da %2$s olarak okunabilir. Birini yazın.</string>
+    <string name="form_write_as">%1$s olarak yazın.</string>
     <string name="form_no_whole">Buraya yalnızca tam sayı yazılabilir.</string>
     <string name="form_min">En az %1$s.</string>
     <string name="form_max">En çok %1$s.</string>

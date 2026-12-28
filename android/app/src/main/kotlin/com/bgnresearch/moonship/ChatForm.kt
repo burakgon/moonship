@@ -87,7 +87,7 @@ internal class FormFill(val ask: ChatAsk.Form, kept: JSONObject? = null) {
                 val number = number(field, one)
                 val (min, max) = field.min to field.max
                 when {
-                    number == null -> Say.of(if (THOUSANDS.matches(one)) R.string.form_no_thousands else R.string.form_no_number)
+                    number == null -> unclear(one, whole = field.of == FormField.Of.Whole)
                     field.of == FormField.Of.Whole && number % 1.0 != 0.0 -> Say.of(R.string.form_no_whole)
                     min != null && number < min -> Say.of(R.string.form_min, shown(min))
                     max != null && number > max -> Say.of(R.string.form_max, shown(max))
@@ -153,8 +153,15 @@ internal class FormFill(val ask: ChatAsk.Form, kept: JSONObject? = null) {
             else -> text.replace(',', '.').takeIf { it.count { c -> c == '.' } <= 1 }?.toDoubleOrNull()?.takeIf { it.isFinite() }
         }
         private val THOUSAND = Regex("[+-]?[1-9]\\d{0,2}[.,]\\d{3}")
-        /** Its thousands are set apart, or seem to be. */
-        private val THOUSANDS = Regex("[+-]?[1-9]\\d{0,2}([.,'’ \\u00a0\\u202f]\\d{3})+([.,]\\d+)?")
+        /** Its thousands are set apart, or seem to be: before what is less than one. */
+        private val THOUSANDS = Regex("([+-]?[1-9]\\d{0,2}(?:[.,'’ \\u00a0\\u202f]\\d{3})+)([.,]\\d+)?")
+        /** Why [text] is not taken for a number, and how it is to be written, as this phone writes them. */
+        fun unclear(text: String, whole: Boolean, decimal: Char = DecimalFormatSymbols.getInstance().decimalSeparator): Say {
+            val (all, part) = THOUSANDS.matchEntire(text)?.destructured ?: return Say.of(R.string.form_no_number)
+            val plain = all.filter { it.isDigit() || it == '-' } + part.replaceFirst('.', decimal).replaceFirst(',', decimal)
+            return if (whole || !THOUSAND.matches(text)) Say.of(R.string.form_write_as, plain)
+                else Say.of(R.string.form_two_ways, plain, text.trimStart('+').replace(',', decimal).replace('.', decimal).trimEnd('0').trimEnd(decimal))
+        }
         private fun shown(number: Double) = if (number % 1.0 == 0.0 && kotlin.math.abs(number) < 1e15) number.toLong().toString() else number.toString()
     }
 }

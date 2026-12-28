@@ -56,7 +56,7 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
     var talk: Talk? = null
     /** What is being said is for the card in front. */
     val heard: Boolean get() = talk?.busy == true && writing.speaksFor(taking?.key)
-    /** A choice was pressed that ends what was being said: what still comes of that was said before it, and does not undo it. */
+    /** A choice was pressed that ended what was being said: what still comes of that was said before it, and does not undo it. */
     private var pressed = false
 
     /** Somebody begins to talk into the field: what is told of it from then on ([ChatWriting.speaks]). */
@@ -447,9 +447,9 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
             keeper.update(card.item.id, draft.copy(chosen = draft.chosen - question))
         else {
             choseAt = clock()
-            // Where one can see what they would look like, each is looked at first.
-            val goes = !card.last(draft) && choicesOf(front).all { ChatPreview.of(it) == null }
-            if (heard && (goes || !card.notes)) {
+            // Where one can see what they would look like, each is looked at first; and who is saying something to it goes on saying that.
+            val goes = !card.last(draft) && choicesOf(front).all { ChatPreview.of(it) == null } && !(card.notes && heard)
+            if (heard && !card.notes) {
                 pressed = true
                 talk?.finish()
             }

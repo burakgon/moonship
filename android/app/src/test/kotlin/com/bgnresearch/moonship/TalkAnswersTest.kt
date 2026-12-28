@@ -207,7 +207,7 @@ class TalkAnswersTest {
         assertEquals(null, phone.asks.draft(card).chosen["1"])
     }
 
-    /** Where both can be given, what was said stands beside the choice, whole. */
+    /** Where both can be given one goes on talking after the choice, and what was said stands beside it, whole. */
     @Test fun whatIsSaidStandsBesideAChoiceWhereItTakesBoth() = test {
         val phone = phone()
         program.set(question("q1", listOf("Which ring?", "Which box?"), notes = true))
@@ -217,9 +217,11 @@ class TalkAnswersTest {
         phone.asks.choose("2")
         phone.ear.hears("", "but a deep")
         delay(300)
+        val card = phone.asks.card as ChatAsk.Question
+        assertEquals("the question stays until one says so", 0 to true, card.at(phone.asks.draft(card)) to phone.talk.busy)
+        phone.asks.finish()
         phone.ear.hears("But a deep one.")
         phone.ear.tell(Heard.Ended)
-        val card = phone.asks.card as ChatAsk.Question
         assertEquals(1, card.at(phone.asks.draft(card)))
         assertEquals("But a deep one.", phone.asks.draft(card).own["0"])
         assertEquals(listOf("2"), phone.asks.draft(card).chosen["0"])

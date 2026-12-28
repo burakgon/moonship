@@ -102,11 +102,17 @@ class ChatFormTest {
         assertEquals(listOf(null, 1.5), listOf("1.500", "1,500").map { FormFill.number(it, decimal = ',') })
         assertEquals("nothing but a part of one", listOf(2.5, 2.5, 0.125, 0.125, 1.25, 1234.567, 1000.0), listOf("2,5", "2.5", "0,125", "0.125", "1,25", "1234,567", "1000").map { FormFill.number(it, decimal = '.') })
         val form = fill("""{"id":"n","name":"Limit","type":"whole"}""", """{"id":"p","name":"Price","type":"number","value":1.125}""")
-        for (text in listOf("1,000", "1.500", "1,000,000", "1 000", "1.000,50")) {
+        for ((text, plain) in listOf("1,000" to "1000", "1.500" to "1500", "1,000,000" to "1000000", "1 000" to "1000")) {
             form.write("n", text)
-            assertEquals(text, Say.of(R.string.form_no_thousands), form.wrong(form.field("n")))
+            assertEquals(text, Say.of(R.string.form_write_as, plain), form.wrong(form.field("n")))
             assertFalse(form.form().has("n"))
         }
+        // How it is to be written is said as this phone writes one.
+        assertEquals(Say.of(R.string.form_two_ways, "1500", "1.5"), FormFill.unclear("1,500", whole = false, decimal = '.'))
+        assertEquals(Say.of(R.string.form_two_ways, "-1500", "-1,5"), FormFill.unclear("-1.500", whole = false, decimal = ','))
+        assertEquals(Say.of(R.string.form_two_ways, "1000", "1"), FormFill.unclear("+1,000", whole = false, decimal = '.'))
+        assertEquals(Say.of(R.string.form_write_as, "1000,50"), FormFill.unclear("1,000.50", whole = false, decimal = ','))
+        assertEquals(Say.of(R.string.form_no_number), FormFill.unclear("many", whole = false, decimal = ','))
         form.write("n", "1000")
         assertTrue(form.ready())
         assertEquals("the server's own number is what it wrote, however this phone writes them", mapOf<String, Any>("n" to 1000L, "p" to 1.125), form.told())

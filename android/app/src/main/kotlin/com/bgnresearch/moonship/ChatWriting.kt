@@ -181,7 +181,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** Somebody begins to talk into the field. What they say is for the card that stands now, and never for one that comes before the words do: those are there only a while after
      * they were said. */
     fun speaks(): (String) -> Unit {
-        val under = if (known.isBlank()) taking()?.key else card
+        val under = if (known.isBlank() && files.isEmpty() && !waits) taking()?.key else card
         spoken = under
         return { now -> if (now != known) typed(now, of(now, under), voice = true) }
     }

@@ -188,10 +188,11 @@ internal class PhoneEar(private val app: Context, private val own: Boolean, priv
             }
         }
 
-        /** The service stops at each pause: it is had to go on until the person stops it, or says nothing for a while. */
+        /** The service stops at each pause: it is had to go on until the person stops it, or says nothing for a while. One that waits so long itself counts from the last sound, a little before
+         * the last word was written out. */
         private fun next() {
             if (over) return
-            if (ending || source != null || SystemClock.elapsedRealtime() - last > Talk.SILENCE) end(Heard.Ended) else main.postDelayed(::listen, 60)
+            if (ending || source != null || SystemClock.elapsedRealtime() - last > Talk.SILENCE - 3_000) end(Heard.Ended) else main.postDelayed(::listen, 60)
         }
 
         private fun fail(why: TalkTrouble) {
