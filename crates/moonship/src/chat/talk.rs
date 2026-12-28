@@ -489,6 +489,15 @@ fn io(e: std::io::Error) -> String {
     format!("could not keep the conversation ({e})")
 }
 
+/// With so many bytes left a disk is nearly full.
+const FULL: u64 = 2_000_000_000;
+
+/// What is said of a disk with `free` bytes left.
+fn nearly_full(free: u64) -> Option<String> {
+    let left = if free >= 1_000_000_000 { format!("{:.1} GB", free as f64 / 1e9) } else { format!("{} MB", free / 1_000_000) };
+    (free < FULL).then(|| format!("The disk is nearly full: {left} left. What the agent writes and builds fails once it is."))
+}
+
 impl Talk {
     /// A new conversation, its journal begun with `head`.
     pub fn create(chat: &str, head: J) -> Result<Talk, String> {
@@ -1826,6 +1835,18 @@ impl Talk {
                 self.put(item);
             }
         }
+    }
+
+    /// Says once that the disk the agent works on is nearly full, as a turn
+    /// begins: what it does fails there in ways that do not name it.
+    fn fills_up(&mut self) {
+        let Ok(free) = crate::sys::free_bytes(std::path::Path::new(self.head.str("folder").unwrap_or("/"))) else { return };
+        let said = nearly_full(free);
+        if said.is_some() && !std::mem::replace(&mut self.said_full, said.is_some()) {
+            let id = self.new_id();
+            self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", said.unwrap_or_default()));
+        }
+        self.said_full &= free < 2 * FULL;
     }
 
     /// What a driver tells, taken in.
@@ -3831,6 +3852,13 @@ mod tests {
 
     fn last_state(talk: &Talk) -> J {
         talk.state()
+    }
+
+    #[test]
+    fn a_disk_is_nearly_full_with_less_than_two_gigabytes() {
+        assert_eq!(nearly_full(2_000_000_000), None);
+        assert!(nearly_full(1_940_000_000).unwrap().contains(" 1.9 GB left"));
+        assert!(nearly_full(64_000_000).unwrap().contains(" 64 MB left"));
     }
 
     #[test]
