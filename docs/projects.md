@@ -655,8 +655,11 @@ is in the row’s tip, with its branch and its issue.
 A small pencil after a name says that words wait there which you did not send: in
 the field of its chat, a file or a quote too, from whichever device, or at Claude
 Code’s own prompt. The row in front has none, for you see them. A star with a
-number says how many sub-agents of the conversation are at work now. Of a
-conversation in its agent’s terminal both are known once you had its chat open.
+number says how many sub-agents of the conversation are at work now. A press on it
+shows them under the row, each by what it was given and with what it does now, and
+another press puts them away; a press on one goes to its step in the chat. They
+stay as you left them for as long as the window is open. Of a conversation in its
+agent’s terminal all this is known once you had its chat open.
 
 All that is in a project stands one step in under its name. What stands before a
 name says what it is:

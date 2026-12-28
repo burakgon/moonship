@@ -92,6 +92,7 @@ mod standing;
 mod stepping;
 pub(crate) mod takeback;
 mod taken;
+pub(crate) mod teams;
 pub(super) mod text;
 mod there;
 mod todos;
@@ -240,6 +241,8 @@ pub(crate) struct Talks {
     /// The chat the window went on to last by itself, by its computer and its
     /// Terminal, and when that was.
     led: Option<(Connection, u32, Instant)>,
+    /// The step a chat that is not there yet is to begin at.
+    leads: Option<(Connection, u32, String)>,
     /// The Terminal of the chat the pointer was pressed in, while it is held.
     held: Option<u32>,
     /// A chat drawn last says that its computer does not answer.
@@ -340,6 +343,16 @@ impl Talks {
         self.led = Some((route.clone(), id, at));
         if let Some(talk) = self.talks.get_mut().iter_mut().find(|talk| talk.terminal == id && talk.route.same(route)) {
             talk.led_to(at);
+        }
+    }
+
+    /// Brings the chat of Terminal `id` to one of its steps, now or as it
+    /// comes.
+    pub fn lead_to_step(&mut self, route: &Connection, id: u32, step: String) {
+        self.leads = None;
+        match self.talks.get_mut().iter_mut().find(|talk| talk.terminal == id && talk.route.same(route)) {
+            Some(talk) => talk.go_to_work(&step),
+            None => self.leads = Some((route.clone(), id, step)),
         }
     }
 
@@ -529,6 +542,9 @@ impl Talks {
                     talk.set_shows(self.steps);
                     if let Some((_, _, at)) = self.led.as_ref().filter(|(r, terminal, _)| r.same(route) && *terminal == id) {
                         talk.led_to(*at);
+                    }
+                    if let Some((.., step)) = self.leads.take_if(|(r, terminal, _)| r.same(route) && *terminal == id) {
+                        talk.go_to_work(&step);
                     }
                     talks.push(talk);
                     redraw = true;

@@ -370,6 +370,7 @@ fn agent_from(fields: &mut Fields<'_>) -> Option<Agent> {
         muted,
         pinned,
         stands: Default::default(),
+        chats: false,
     })
 }
 

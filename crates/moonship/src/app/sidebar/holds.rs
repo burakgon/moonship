@@ -190,7 +190,7 @@ impl Bar {
     pub fn leads_to(&self, action: &Action) -> &Holds {
         match action {
             Action::Open { workspace, .. } => self.window_of(workspace),
-            Action::Agent { terminal, .. } | Action::Helper { terminal, .. } | Action::Project { terminal: Some(terminal), .. } => self.window_with(*terminal).unwrap_or(&Holds::Everything),
+            Action::Agent { terminal, .. } | Action::Helper { terminal, .. } | Action::Member { terminal, .. } | Action::Project { terminal: Some(terminal), .. } => self.window_with(*terminal).unwrap_or(&Holds::Everything),
             Action::Add { project, .. } | Action::Project { project, .. } => self.window_of_project(project),
             // The page of its project, with its folder chosen there; a temp
             // project has one of its own.
@@ -222,6 +222,7 @@ impl Bar {
             | Action::Fold { .. }
             | Action::Older { .. }
             | Action::Shelf { .. }
+            | Action::Team { .. }
             | Action::Archived
             | Action::Filter
             | Action::See(_)

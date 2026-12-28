@@ -572,6 +572,14 @@ impl Talk {
         }
     }
 
+    /// Opens the step of what goes on by itself, and has it brought into view
+    /// as soon as it is here.
+    pub fn go_to_work(&mut self, id: &str) {
+        self.opened.steps.insert(id.to_owned());
+        self.opened.rev += 1;
+        self.reading.bring = Some(id.to_owned());
+    }
+
     /// Does what a press on a spot does.
     pub(super) fn read_press(&mut self, spot: &Spot) {
         match spot {
@@ -599,9 +607,7 @@ impl Talk {
             }
             Spot::Work(id) => {
                 self.reading.listed &= !self.reading.list_floats();
-                self.opened.steps.insert(id.clone());
-                self.opened.rev += 1;
-                self.reading.bring = Some(id.clone());
+                self.go_to_work(id);
             }
             Spot::Halt(id) => self.halt(id),
             Spot::HaltAll => {

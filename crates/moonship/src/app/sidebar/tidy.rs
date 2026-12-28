@@ -411,10 +411,10 @@ impl Bar {
         Some(place.rect).filter(|r| self.listed() && r.y >= top && r.y + r.height <= bottom)
     }
 
-    /// The row a button stands over.
+    /// The row a button stands over, or the number of its sub-agents.
     pub(super) fn quick_row(kind: Kind) -> Option<Kind> {
         match kind {
-            Kind::Quick(group, row, at, _) => Some(at.map_or(Kind::Entry(group, row), |at| Kind::Agent(group, row, at))),
+            Kind::Quick(group, row, at, _) | Kind::Team(group, row, at) => Some(at.map_or(Kind::Entry(group, row), |at| Kind::Agent(group, row, at))),
             _ => None,
         }
     }

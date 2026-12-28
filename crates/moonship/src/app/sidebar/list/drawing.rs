@@ -78,9 +78,10 @@ pub(super) struct Said<'a> {
     /// and its alerts are muted: a sign after its name for each.
     pinned: bool,
     muted: bool,
-    /// Words wait in its field; and how many of its sub-agents are at work.
+    /// Words wait in its field; and how many of its sub-agents are at work,
+    /// with whether the pointer is over that.
     draft: bool,
-    team: u32,
+    team: (u32, bool),
     /// The pointer is over it: its buttons stand at its end.
     quick: bool,
     /// What Git waits on in its folder, as "2 conflicts", and in which color
@@ -192,8 +193,11 @@ impl Bar {
                     p.sized(r, icon, 15., ink);
                 }
             }
-            Kind::Entry(..) | Kind::Agent(..) | Kind::Helper(..) => {
-                let Some(said) = self.row_says(place.kind, over) else { return };
+            // Drawn with its row.
+            Kind::Team(..) => {}
+            Kind::Entry(..) | Kind::Agent(..) | Kind::Helper(..) | Kind::Member(..) => {
+                let Some(mut said) = self.row_says(place.kind, over) else { return };
+                said.team.1 = matches!(hovered, Some(Kind::Team(..))) && over;
                 self.face(place, over, theme, &mut p);
                 self.row_marks(&said, r, theme, &mut p);
             }
@@ -310,7 +314,7 @@ impl Bar {
     pub(super) fn count_in(&self, at: usize, first: usize) -> usize {
         let rows = self.list.drawer(at, first).map(|drawer| drawer.rows.as_slice()).unwrap_or_default();
         let branches = |kind: Kind| matches!(kind, Kind::Entry(..)) && self.list.entry(kind).is_some_and(|(_, entry)| entry.branches());
-        rows.iter().flat_map(|&row| self.list.rows_of(row)).filter(|&(_, kind)| !matches!(kind, Kind::Helper(..)) && !branches(kind)).count()
+        rows.iter().flat_map(|&row| self.list.rows_of(row)).filter(|&(_, kind)| !matches!(kind, Kind::Helper(..) | Kind::Member(..)) && !branches(kind)).count()
     }
 
     /// "3 more", on the line of a project's older rows.
@@ -450,6 +454,9 @@ impl Bar {
 
     pub(super) fn row_says(&self, kind: Kind, over: bool) -> Option<Said<'_>> {
         let (group, entry) = self.list.entry(kind)?;
+        if let Kind::Member(..) = kind {
+            return Some(self.member_says(kind));
+        }
         let line = self.list.second(kind);
         let quick = over && !group.lost() && self.list.row_of(kind).is_some();
         let front = self.in_front(kind);
@@ -493,7 +500,7 @@ impl Bar {
                     pinned: entry.lifted,
                     muted: entry.muted,
                     draft: first.is_some_and(|first| self.tells_draft(kind, first)),
-                    team: first.map_or(0, |first| first.stands.agents),
+                    team: (first.map_or(0, |first| first.stands.agents), false),
                     quick,
                     held: self.held_in(&entry.workspace),
                     elsewhere: entry.elsewhere,
@@ -518,12 +525,39 @@ impl Bar {
             pinned: own && agent.pinned,
             muted: own && muted,
             draft: self.tells_draft(kind, agent),
-            team: agent.stands.agents,
+            team: (agent.stands.agents, false),
             quick: quick && own,
             held: None,
             elsewhere: entry.elsewhere.filter(|_| entry.temp),
             front,
         })
+    }
+
+    /// What the row of a sub-agent says: what it was given, and under that what
+    /// it does now. Those of one agent stand quiet under it, which says how all
+    /// of it goes.
+    fn member_says(&self, kind: Kind) -> Said<'_> {
+        let member = self.list.member(kind);
+        Said {
+            name: member.map_or("Sub-agent", |member| &member.name),
+            shared: 0,
+            line: self.list.second(kind),
+            state: State::Quiet,
+            inferred: false,
+            age: "",
+            lead: Lead::Agent("", Icon::Agent, None),
+            apart: false,
+            pull: None,
+            put: None,
+            pinned: false,
+            muted: false,
+            draft: false,
+            team: (0, false),
+            quick: false,
+            held: None,
+            elsewhere: None,
+            front: false,
+        }
     }
 
     /// A row under a project: what it is at its head, under the project's tile,
@@ -536,7 +570,7 @@ impl Bar {
         let asks = said.state == State::Waiting;
         let rests = !said.state.signed() || said.put.is_some() && !asks;
         let (x, right) = (r.x + p.px(WORDS), r.x + r.width - p.px(10.));
-        let upper = if said.line.is_some() { Rect { y: r.y + p.px(4.), height: p.px(18.), ..r } } else { r };
+        let upper = self.upper(r, said.line.is_some());
         // A snoozed one tells when it comes back, in place of how long ago it
         // was.
         let until = match said.put {
@@ -560,7 +594,7 @@ impl Bar {
             p.sized(Rect { x: end - p.px(15.), width: p.px(15.), ..upper }, icon, side, ink);
             end -= p.px(23.);
         }
-        let team = self.team_rect(said.team, r, upper);
+        let team = self.team_rect(said.team.0, r, upper);
         let width = wide(Style::Age, age, self.scale) + 1;
         // In a narrow list the time of what is at work goes before its name is
         // cut to a few letters; and anywhere for the number of its sub-agents.
@@ -586,7 +620,7 @@ impl Bar {
             end = buttons;
         }
         if let Some(team) = team {
-            self.team_marks(said.team, team, c.tertiary, p);
+            self.team_marks(said.team.0, team, said.team.1, theme, p);
         }
         // After its name stand its branch's mark, a pin where it is pinned,
         // muted a bell struck through, and a pencil where words wait in its
@@ -625,6 +659,7 @@ impl Bar {
                 [(Style::Name, row.heading()), (Style::Tab, row.name.as_str())].into_iter().chain(agents).chain(helpers)
             })
         });
+        let names = names.chain(self.member_names().map(|name| (Style::Tab, name)));
         names.chain(self.held.iter().map(|(_, word, _)| (Style::Note, word.as_str()))).chain(tidy::TEXTS).chain(windowed::TEXTS)
     }
 

@@ -1274,7 +1274,7 @@ impl Talk {
         self.back_to_place(frame.width());
         // What was asked to be brought into view, by the strip or the rail:
         // a message of the person to the top, as one that was held.
-        if let Some(id) = self.reading.bring.take_if(|id| !far(&self.conv, id)) {
+        if let Some(id) = self.reading.bring.take_if(|id| !self.conv.items.is_empty() && !far(&self.conv, id)) {
             let said = |row: &&Row| row.id == id && matches!(row.body, Body::Bubble { .. });
             match self.rows(frame.width()).rows.iter().find(said).map(|row| row.y) {
                 Some(y) => self.show_at(y),

@@ -109,6 +109,7 @@ mod kept;
 mod behind;
 mod recents;
 mod row_drops;
+mod teams;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -680,6 +681,7 @@ fn open(
         stopping: None,
         helpers: Default::default(),
         talks: Default::default(),
+        teams: Default::default(),
         voice: Default::default(),
         voice_remote: None,
         notebooks: Notebooks::default(),
@@ -1457,6 +1459,8 @@ pub(super) struct Viewer {
     helpers: super::helpers::Helpers,
     /// The chats of `moonship chat`, drawn in place of their Terminals.
     talks: super::talk::Talks,
+    /// Who is at work in the conversations whose sub-agents the list shows.
+    teams: super::talk::teams::Teams,
     /// Talking instead of typing (0.29).
     voice: super::voice::Voice,
     /// The computer and the service a key typed next is for.
@@ -1725,6 +1729,7 @@ impl Handler for Viewer {
             self.glyphs.empty();
             view.request_frame();
         }
+        self.tend_teams(view);
         // A picture that was to be opened before it was here.
         self.chat_wants(view);
         // What the chats' answers ask of the window (0.29, taking back).

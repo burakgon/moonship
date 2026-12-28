@@ -43,6 +43,8 @@ struct Shared {
     alive: AtomicBool,
     /// The window it wakes: another, once the chat went there.
     waker: Mutex<Waker>,
+    /// How many of its last items a hello asks for.
+    last: usize,
 }
 
 impl Shared {
@@ -75,12 +77,23 @@ impl Line {
     /// To the chat of Terminal `terminal`, or to one that follows the
     /// conversation that goes on there, started for it.
     pub fn open(view: View, route: &Connection, terminal: u32, follow: bool) -> Line {
+        Self::with(view, route, terminal, follow, super::model::LAST)
+    }
+
+    /// The same for who only looks at what goes on there: the steps at work
+    /// come, and one item of what was said.
+    pub fn look(view: View, route: &Connection, terminal: u32, follow: bool) -> Line {
+        Self::with(view, route, terminal, follow, 1)
+    }
+
+    fn with(view: View, route: &Connection, terminal: u32, follow: bool, last: usize) -> Line {
         let shared = Arc::new(Shared {
             heard: Mutex::default(),
             writer: Mutex::default(),
             since: Mutex::default(),
             alive: AtomicBool::new(true),
             waker: Mutex::new(view.waker()),
+            last,
         });
         let out = outward(&shared);
         let (inner, route) = (shared.clone(), route.clone());
@@ -210,7 +223,7 @@ fn serve(shared: &Shared, stream: UnixStream, wake: &dyn Fn()) -> String {
         .with("hello", 1u64)
         .with("app", format!("{} {}", if cfg!(target_os = "linux") { "linux" } else { "mac" }, env!("CARGO_PKG_VERSION")))
         .with("by", signed())
-        .with("last", super::model::LAST as u64)
+        .with("last", shared.last as u64)
         .with("around", true)
         .with("folded", true);
     if !since.epoch.is_empty() {
@@ -261,7 +274,7 @@ mod tests {
     use super::*;
 
     fn shared(writer: Option<UnixStream>, alive: bool) -> Arc<Shared> {
-        Arc::new(Shared { heard: Mutex::default(), writer: Mutex::new(writer.map(Arc::new)), since: Mutex::default(), alive: AtomicBool::new(alive), waker: Mutex::default() })
+        Arc::new(Shared { heard: Mutex::default(), writer: Mutex::new(writer.map(Arc::new)), since: Mutex::default(), alive: AtomicBool::new(alive), waker: Mutex::default(), last: super::super::model::LAST })
     }
 
     /// A part of a file on its way to a program that reads nothing for now,

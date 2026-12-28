@@ -629,6 +629,7 @@ impl Viewer {
             menu.add(if muted { "Unmute Notifications" } else { "Mute Notifications" }, Offer::List(Action::Put { rows: rows.to_vec(), how: How::Mute(!muted) }));
         }
         self.kept_item(menu, rows);
+        self.team_item(menu, rows);
         if sleeps {
             self.sleep_item(menu, &self.agents_in(rows), rows.len());
         }

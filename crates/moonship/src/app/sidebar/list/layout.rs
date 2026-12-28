@@ -65,6 +65,11 @@ impl List {
     /// What a row says to the person under its name: a question, an answer
     /// nobody read, a failure.
     pub(super) fn second(&self, kind: Kind) -> Option<&str> {
+        // As high whether it says what it does or not, so that nothing under it
+        // moves.
+        if let Kind::Member(..) = kind {
+            return Some(self.member(kind).map_or("", |member| &member.does));
+        }
         let (_, entry) = self.entry(kind)?;
         let agent = match kind {
             Kind::Agent(_, _, at) => entry.agents.get(at)?,
@@ -86,13 +91,22 @@ impl List {
         let (Some((group, row)), Some((_, entry))) = (kind.of(), self.entry(kind)) else { return vec![] };
         let helpers = |of: Option<u32>, deep: usize| entry.helpers.iter().enumerate().filter(move |(_, helper)| helper.under == of).map(move |(n, _)| (deep, Kind::Helper(group, row, n)));
         let mut rows = vec![(0, kind)];
+        // The sub-agents of one whose person wants them there come before the
+        // Helpers it opened.
+        let members = |of: Kind, deep: usize| self.members_of(of).into_iter().map(move |member| (deep, member));
         match kind {
-            Kind::Agent(_, _, at) => rows.extend(helpers(entry.agents.get(at).map(|agent| agent.terminal), 1)),
+            Kind::Agent(_, _, at) => {
+                rows.extend(members(kind, 1));
+                rows.extend(helpers(entry.agents.get(at).map(|agent| agent.terminal), 1));
+            }
             Kind::Entry(..) => {
+                rows.extend(members(kind, 1));
                 rows.extend(entry.one().into_iter().flat_map(|first| helpers(Some(first.terminal), 1)));
                 let deep = usize::from(entry.apart);
                 for at in entry.others() {
-                    rows.push((deep, Kind::Agent(group, row, at)));
+                    let agent = Kind::Agent(group, row, at);
+                    rows.push((deep, agent));
+                    rows.extend(members(agent, deep + 1));
                     rows.extend(helpers(Some(entry.agents[at].terminal), deep + 1));
                 }
                 rows.extend(helpers(None, 1));
@@ -146,6 +160,7 @@ impl Bar {
             self.list.groups[at] = group;
         }
         self.take_order();
+        self.list.forget_teams();
         self.list.places.clear();
         self.list.opened.clear();
         if !self.listed() {
@@ -252,6 +267,8 @@ impl Bar {
         self.list.opened = opened;
         let quick = self.quick_places(&places);
         places.extend(quick);
+        let teams = self.team_places(&places);
+        places.extend(teams);
         self.list.most = f64::from((y + px(8.) - bottom).max(0));
         // The row that is lit, with its project's name where that is right over
         // it. One that is not there yet, as of a chat begun a moment ago in no

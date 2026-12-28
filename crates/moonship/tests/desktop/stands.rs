@@ -1,5 +1,5 @@
-//! What the row of a chat says of it: that words wait in its field, and how
-//! many of its sub-agents are at work.
+//! What the row of a chat says of it: that words wait in its field, how many of
+//! its sub-agents are at work, and who they are.
 use super::onward::talk;
 use super::own_window::main_window;
 use super::talking::{DONE, play, play_in};
@@ -53,7 +53,7 @@ fn words_never_sent_mark_the_row_of_their_chat() {
 /// ends with the turn.
 const TEAM: &str = r#"{"agent":"claude","name":"Claude Code"}
 {"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
-{"after":0,"set":[{"id":"i1","kind":"user","text":"Look through both","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0},{"id":"a1","kind":"step","turn":"i2","verb":"agent","title":"Asking a sub-agent","what":"Read the renderer","state":"doing"},{"id":"a2","kind":"step","turn":"i2","verb":"agent","title":"Asking a sub-agent","what":"Read the parser","state":"doing"}]}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Look through both","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0},{"id":"a1","kind":"step","turn":"i2","verb":"agent","title":"Asking a sub-agent","what":"Read the renderer","state":"doing","does":{"text":"Reading src/render.rs"}},{"id":"a2","kind":"step","turn":"i2","verb":"agent","title":"Asking a sub-agent","what":"Read the parser","state":"doing"}]}
 {"after":0,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"allow","title":"Run this command?","code":"cargo bench","choices":[{"id":"allow","name":"Allow","main":true},{"id":"deny","name":"Don’t Allow","no":true}],"state":"open"}]}
 {"after":0,"hold":true,"set":[{"id":"a1","kind":"step","turn":"i2","verb":"agent","title":"Asked a sub-agent","what":"Read the renderer","state":"done"},{"id":"i4","kind":"ask","turn":"i2","of":"allow","title":"Run this command?","code":"cargo test","choices":[{"id":"allow","name":"Allow","main":true},{"id":"deny","name":"Don’t Allow","no":true}],"state":"open"}]}
 {"after":0,"set":[{"id":"a2","kind":"step","turn":"i2","verb":"agent","title":"Asked a sub-agent","what":"Read the parser","state":"done"}]}
@@ -79,4 +79,43 @@ fn a_row_says_how_many_sub_agents_are_at_work_until_none_is() {
     assert_eq!(say(&mut app, "row-team"), [format!("studio.{there} 1")]);
     pair.there.ok(&["chat", "answer", &there, "i4", "allow"]);
     until(|| say(&mut app, "row-team").is_empty());
+}
+
+/// A press on the number shows who they are under the row, each with what it
+/// does now, and nothing else moves; they stay there while something else is in
+/// front, and each leads to its step in the chat.
+#[test]
+fn a_press_on_the_number_shows_who_is_at_work_and_each_leads_to_its_step() {
+    let pair = Pair::new();
+    let folder = pair.there.0.join("Comet");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (here, there) = (talk(&pair.here, "Orbit", "First look"), play_in(&pair.there, &folder, TEAM));
+    let mut app = main_window(&pair.here, &here);
+    let row = format!("studio.{there}");
+    until(|| say(&mut app, "row-team") == [format!("{row} 2")]);
+    assert_eq!(say(&mut app, "row-member"), Vec::<String>::new());
+    app.click(&format!("row-team {row}"));
+    let both = [format!("{row} Read the renderer | Reading src/render.rs"), format!("{row} Read the parser | ")];
+    until(|| say(&mut app, "row-member") == both);
+    assert_eq!(say(&mut app, "row-team"), [format!("{row} 2 open")]);
+    app.still();
+    assert!(app.scene().contains(&format!("\npane {here} ")), "{}", app.scene());
+    maybe_save_frame(&mut app, pair.here.0.as_path(), "row-team");
+    // The menu of the row says it too, and folds them.
+    let menu = app.menu_of(&format!("agent {row}"));
+    assert!(menu.contains(&"Hide Sub-agents".to_owned()), "{menu:?}");
+    app.choose("Hide Sub-agents");
+    until(|| say(&mut app, "row-member").is_empty());
+    app.menu_of(&format!("agent {row}"));
+    app.choose("Show Sub-agents");
+    until(|| say(&mut app, "row-member") == both);
+    // The first of them leads to its step, where the chat is.
+    app.click(&format!("row-member {row}"));
+    see(&mut app, "\ntalk-landed a1 ");
+    assert!(app.scene().contains(&format!("\npane {there} ")), "{}", app.scene());
+    // Once one is done the other is left, and none once both are.
+    pair.there.ok(&["chat", "answer", &there, "i3", "allow"]);
+    until(|| say(&mut app, "row-member") == [both[1].clone()]);
+    pair.there.ok(&["chat", "answer", &there, "i4", "allow"]);
+    until(|| say(&mut app, "row-member").is_empty() && say(&mut app, "row-team").is_empty());
 }

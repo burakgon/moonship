@@ -1647,6 +1647,10 @@ impl Viewer {
                     bar.show_older(computer, project);
                     return view.request_frame();
                 }
+                Action::Team { computer, terminal } => {
+                    bar.unfold_team(computer, *terminal);
+                    return view.request_frame();
+                }
                 // Its name opens it as well, wherever that leads.
                 Action::Project { computer, project, .. } => bar.open_drawer(computer, project),
                 _ => {}
@@ -1706,8 +1710,9 @@ impl Viewer {
                     self.show_once_there(view, &computer, terminal, false);
                 }
             }
+            Action::Member { computer, terminal, step } => self.go_to_member(view, &computer, terminal, step),
             Action::Starting(id) => self.open_start(view, id),
-            Action::Fold { .. } | Action::Older { .. } | Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::ReadAll | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu | Action::Others | Action::OthersAway => {}
+            Action::Fold { .. } | Action::Older { .. } | Action::Team { .. } | Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::ReadAll | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu | Action::Others | Action::OthersAway => {}
         }
         view.request_frame();
     }
@@ -1739,7 +1744,7 @@ impl Viewer {
     /// press on it counts as one on a computer that is yet to be connected:
     /// the window says meanwhile that it connects, and whatever is pressed
     /// next takes it back.
-    fn show_once_there(&mut self, view: View, computer: &str, id: u32, as_left: bool) {
+    pub(super) fn show_once_there(&mut self, view: View, computer: &str, id: u32, as_left: bool) {
         let heard = self.route_of(computer).zip(self.list_named(computer)).filter(|_| self.comes_back(computer));
         let heard = heard.map(|(route, bar)| (route.numbered_by(), bar.workspace_of(id).map(|ws| ws.id.clone())));
         // One that was not heard since the window is there goes by what it

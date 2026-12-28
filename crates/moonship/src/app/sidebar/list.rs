@@ -155,6 +155,9 @@ pub struct Agent {
     pinned: bool,
     /// What its chat says of itself: a draft, sub-agents at work.
     pub(super) stands: crate::rows::Stands,
+    /// Its chat is what runs in its Terminal, and none that follows an agent
+    /// there.
+    chats: bool,
 }
 
 impl Agent {
@@ -573,6 +576,10 @@ pub enum Action {
     Snooze { computer: String, row: Row },
     /// Shows a project's rows put away, or folds them.
     Shelf { computer: String, project: String },
+    /// Shows the sub-agents a conversation has at work under its row, or no
+    /// more; and goes to one of them, by its step in the chat.
+    Team { computer: String, terminal: u32 },
+    Member { computer: String, terminal: u32, step: String },
     /// Shows the archived projects, or leaves them out (0.31).
     Archived,
     /// What the list shows, from the control at its head.
@@ -658,6 +665,10 @@ pub(super) enum Kind {
     Shelf(usize, usize),
     /// A button over the row of a task, or of an agent of it.
     Quick(usize, usize, Option<usize>, Quick),
+    /// The number of the sub-agents such a row has at work, which shows them
+    /// under it; and one of them there.
+    Team(usize, usize, Option<usize>),
+    Member(usize, usize, Option<usize>, usize),
     /// At the list's end: "1 archived · Show", with how many projects are
     /// archived (0.31).
     Archived(usize),
@@ -682,6 +693,7 @@ impl Kind {
     fn of(self) -> Option<(usize, usize)> {
         match self {
             Kind::Entry(group, row) | Kind::Agent(group, row, _) | Kind::Helper(group, row, _) | Kind::Older(group, row) | Kind::Shelf(group, row) | Kind::Quick(group, row, ..) => Some((group, row)),
+            Kind::Team(group, row, _) | Kind::Member(group, row, ..) => Some((group, row)),
             heading => heading.heading(),
         }
     }
@@ -725,6 +737,8 @@ pub struct List {
     /// Shift-click goes from.
     pub(super) picked: Vec<(String, Row)>,
     pub(super) anchor: Option<(String, Row)>,
+    /// The conversations whose sub-agents are shown.
+    teams: stands::Shown,
 }
 
 impl Default for List {
@@ -747,6 +761,7 @@ impl Default for List {
             seeing: super::tidy::Seeing::load(),
             picked: Vec::new(),
             anchor: None,
+            teams: Default::default(),
         }
     }
 }
@@ -829,6 +844,7 @@ impl List {
                 Action::Shelf { computer, project }
             }
             Kind::Archived(_) => Action::Archived,
+            Kind::Team(..) | Kind::Member(..) => return self.team_action(kind),
             Kind::Quick(group, row, at, quick) => {
                 let row_kind = at.map_or(Kind::Entry(group, row), |at| Kind::Agent(group, row, at));
                 let (computer, row) = self.row_of(row_kind)?;
@@ -1127,6 +1143,7 @@ impl Bar {
             muted,
             pinned: self.sidebar.pinned.contains(&id),
             stands: self.chat_stands(id),
+            chats: self.chat_of(id).is_some(),
         }
     }
 
@@ -1709,7 +1726,7 @@ impl Bar {
             return None;
         }
         // What stands a step in has the room at its left too.
-        let row = |kind| matches!(kind, Kind::Entry(..) | Kind::Agent(..) | Kind::Helper(..) | Kind::Task(..) | Kind::Older(..) | Kind::Shelf(..));
+        let row = |kind| matches!(kind, Kind::Entry(..) | Kind::Agent(..) | Kind::Helper(..) | Kind::Member(..) | Kind::Task(..) | Kind::Older(..) | Kind::Shelf(..));
         self.list.places.iter().rev().find(|place| place.rect.contains(if row(place.kind) { x.max(f64::from(place.rect.x)) } else { x }, y))
     }
 
@@ -1837,6 +1854,7 @@ impl Bar {
             }
             Kind::Older(..) => "Show those you did not write to for long".into(),
             Kind::Shelf(..) | Kind::Quick(..) => self.tidy_tip(kind)?,
+            Kind::Team(..) | Kind::Member(..) => self.team_tip(kind)?,
             Kind::Archived(_) => if self.list.archived { "Leave the archived projects out" } else { "Show the archived projects" }.into(),
             // They say what they are.
             Kind::Nothing | Kind::ShowAll => return None,
@@ -2067,8 +2085,8 @@ impl Bar {
                 let helper = entry.helpers.get(at)?;
                 Some(format!("helper {}.{} {rect} {} {} | {}", group.name, helper.terminal, helper.state.word(), helper.name, helper.line))
             }),
-            // Described with what is tidy.
-            Kind::Shelf(..) | Kind::Quick(..) => None,
+            // Described with what is tidy, and with what the chats say.
+            Kind::Shelf(..) | Kind::Quick(..) | Kind::Team(..) | Kind::Member(..) => None,
         };
         if let Some(line) = line {
             let _ = writeln!(out, "{line}");
