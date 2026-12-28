@@ -438,6 +438,7 @@ impl Host {
                     self.driver.clients(self.clients.len());
                     self.talk.looked_at(self.clients.len());
                     self.talk.read_by(self.clients.len());
+                    self.talk.serving_for(self.clients.len());
                 } else if fd == self.closing.as_raw_fd() {
                     // The agent's guard ends what is left here.
                     self.talk.closes();
@@ -492,6 +493,7 @@ impl Host {
             self.driver.clients(self.clients.len());
             self.talk.looked_at(self.clients.len());
             self.talk.read_by(self.clients.len());
+            self.talk.serving_for(self.clients.len());
             if !self.rested && self.front.is_none() && self.going.is_none() && self.quiet_since.is_some_and(|since| now >= since + self.quiet) {
                 self.rested = true;
                 self.driver.rest();
@@ -774,6 +776,7 @@ impl Host {
         // Going on at a reset waits as a message does, and asks as one.
         self.talk.go_on_if_due(self.driver.as_mut());
         self.talk.compact_while_idle(self.driver.as_mut());
+        self.talk.serve(self.driver.as_ref());
         self.talk.choose_for_next(self.driver.as_mut());
         if self.talk.next_goes(self.driver.as_ref()) {
             self.freshen();

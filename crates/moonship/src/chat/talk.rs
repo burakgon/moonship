@@ -55,6 +55,7 @@ mod page_tools;
 pub use page_tools::is_full;
 mod secret;
 pub use secret::{LONGEST, STANDS};
+mod serving;
 mod shown;
 mod sight;
 mod stands;
@@ -341,6 +342,10 @@ pub struct Talk {
     /// left for an hour then.
     cools: Option<Instant>,
     /// That the disk is nearly full was said.
+    /// What is told of one that is, and what was chosen for it.
+    cold: cold::Cold,
+    /// The servers it started.
+    serving: serving::Serving,
     said_full: bool,
     /// When one that is left alone is compacted by itself, and the turn after
     /// which that was done last.
@@ -617,6 +622,8 @@ impl Talk {
             helps: Vec::new(),
             cools: None,
             said_full: false,
+            cold: Default::default(),
+            serving: Default::default(),
             idles: None,
             idled: None,
             idles_wanted: None,
@@ -1124,6 +1131,7 @@ impl Talk {
         self.within_note(&item, new);
         self.pulls_note(&item);
         if let Some(from) = listed {
+        self.serving_note(&item);
             self.list_note(&item, before.as_ref(), from);
         }
         let held = kind != "user" || self.message_is(&item);
@@ -2162,7 +2170,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.idles).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake());
+        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.cold.wake()).chain(self.serving_wake()).chain(self.idles).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake());
         own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).chain(self.pages_wake()).chain(self.kin_wake()).min()
     }
 
@@ -2334,6 +2342,8 @@ impl Talk {
             // What comes next is asked once nothing runs: a turn that begins
             // shows no guess of the one before.
             if let Some(value) = self.told.get(key).filter(|_| key != "proposes" || self.running.is_none()) {
+        self.tell_cold(&mut state, &mut can);
+        self.tell_serving(&mut state);
                 state.set(key, value.clone());
             }
         }
@@ -2742,6 +2752,16 @@ impl Talk {
                     (Some(item), action) => match super::failed::pressed(action, self.head.str("agent").unwrap_or_default()) {
                         Some(instead) => Err(instead),
                         None => driver.act(&item, action).map(|()| J::obj()),
+                "end-server" => {
+                    if self.later.waits(&key) {
+                        return String::new();
+                    }
+                    match self.end_server(&key, request) {
+                        Some(result) => result,
+                        None => return String::new(),
+                    }
+                }
+                "shorten" => self.shorten(who, request),
                     },
                     (None, _) => Err("There is no such item.".into()),
                 },

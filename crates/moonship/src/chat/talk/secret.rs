@@ -31,7 +31,7 @@ const OLDER: &str = "Update Moonship on this device to give it here.";
 pub(super) struct Secrets {
     /// The Terminal whose agent asks, as its commands are named, and where
     /// its keys lie.
-    terminal: String,
+    pub(super) terminal: String,
     pub(super) store: Store,
     open: Vec<Card>,
     /// The cards that were answered while no command waited, until one asks

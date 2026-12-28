@@ -330,6 +330,28 @@ pub(crate) fn inventory() -> Report {
     Ok(rows)
 }
 
+/// What programs of this account listen at for this computer, or for all.
+pub(crate) fn ports() -> Result<Vec<(i32, u16)>, &'static str> {
+    let data = listening(&["-u", &crate::sys::uid().to_string(), "-iTCP"])?;
+    let (mut pid, mut all) = (0, Vec::new());
+    for line in String::from_utf8_lossy(&data).lines() {
+        match line.split_at_checked(1) {
+            Some(("p", value)) => pid = value.parse().unwrap_or(0),
+            Some(("n", value)) if pid > 0 => {
+                if let Some((address, port)) = value.rsplit_once(':')
+                    && ["*", "127.0.0.1", "0.0.0.0", "[::]", "[::1]"].contains(&address)
+                    && let Ok(port) = port.parse()
+                    && !all.contains(&(pid, port))
+                {
+                    all.push((pid, port));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(all)
+}
+
 /// What has a port: a program by the name the system has for it, and the
 /// Terminal it runs in, where it runs in one.
 pub(crate) struct Holder {
