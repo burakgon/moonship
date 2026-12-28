@@ -68,6 +68,9 @@ const KEYS: usize = 1024;
 /// The answer to a message with no words and no files whose key is not
 /// known: a window asks so whether one it sent before was taken.
 pub const NO_WORDS: &str = "Write something to send.";
+/// The item a new one comes right before, in a driver's own: what the agent
+/// wrote down of what stands after it is read only later.
+pub const AHEAD_OF: &str = "ahead-of";
 /// Uploads: the most a file holds, and how many may be under way.
 pub const FILE_MAX: u64 = 50 << 20;
 const UPLOADS: usize = 64;
@@ -1091,12 +1094,13 @@ impl Talk {
         let mut take = |name: &str| members.iter().position(|(k, _)| k == name).map(|at| members.remove(at).1);
         let id = take("id").and_then(|v| v.as_str().map(str::to_owned)).filter(|id| !id.is_empty() && id.len() <= 64 && !id.contains(['"', '\\']))?;
         let kind = take("kind").and_then(|v| v.as_str().map(str::to_owned)).filter(|k| !k.is_empty() && !k.contains(['"', '\\']))?;
+        let ahead = take(AHEAD_OF);
         let known = self.ids.get(&id).map(|&i| (self.entries[i].at, self.entries[i].turn.clone()));
         let at = match take("at").and_then(|v| v.as_num()).filter(|n| n.is_finite()) {
             Some(at) => at,
             None => match &known {
                 Some((at, _)) => *at,
-                None => self.new_at(),
+                None => ahead.as_ref().and_then(J::as_str).and_then(|id| self.ahead(id)).unwrap_or_else(|| self.new_at()),
             },
         };
         // Where its pictures are is for this program alone.
@@ -2956,6 +2960,15 @@ impl Talk {
         Some(if before < at { before + (at - before) / 2.0 } else { at })
     }
 
+    /// The place right before the item `id`, with room between for all that
+    /// may come there yet: each comes after those before it.
+    fn ahead(&self, id: &str) -> Option<f64> {
+        let there = self.ids.get(id).copied()?;
+        let at = self.entries.get(there)?.at;
+        let before = there.checked_sub(1).and_then(|i| self.entries.get(i)).map_or(at - 1.0, |e| e.at);
+        Some(before + (at - before) / 64.0).filter(|place| before < *place && *place < at)
+    }
+
     /// A waiting message goes to another place in the queue (0.29).
     fn move_queued(&mut self, request: &J) -> Result<J, String> {
         let item = self.waiting(request)?;
@@ -4352,6 +4365,31 @@ mod tests {
         let shown: Vec<&str> = t.entries.iter().filter(|e| e.kind != "turn").map(|e| e.id.as_str()).collect();
         assert_eq!(shown, ["n-a", &ids[0], "n-b", &ids[1], "n-c"]);
         assert!(["n-a", "n-b", "n-c"].iter().all(|id| t.item(id).unwrap().str("turn").is_none()));
+    }
+
+    /// What the agent wrote down is read later than what it says is told:
+    /// it comes before that, each after those that came so already, and is
+    /// told to the clients with its place. Where a known item comes again it
+    /// stays, and one that nobody knows is no place.
+    #[test]
+    fn what_is_read_later_comes_right_before_what_stands_there_already() {
+        let (mut t, mut d) = (talk("ahead"), Taker { turns: true, ..Taker::default() });
+        t.request(&person(), &request(r#"{"key":"a","do":"send","text":"Go"}"#), &mut d);
+        let step = |id: &str, more: &str| Event::Set(request(&format!(r#"{{"id":"{id}","kind":"step","verb":"run","title":"Ran","what":"make {id}","state":"done"{more}}}"#)));
+        t.apply(step("first", ""), &mut d);
+        t.apply(step("told", ""), &mut d);
+        let ids: Vec<String> = (0..100).map(|n| format!("s{n}")).collect();
+        for id in &ids {
+            t.apply(step(id, r#","ahead-of":"told""#), &mut d);
+        }
+        t.apply(step("last", r#","ahead-of":"nobody""#), &mut d);
+        t.apply(step("first", r#","ahead-of":"last""#), &mut d);
+        let shown: Vec<&str> = t.entries.iter().map(|e| e.id.as_str()).skip(2).collect();
+        let expected: Vec<&str> = ["first"].into_iter().chain(ids.iter().map(String::as_str)).chain(["told", "last"]).collect();
+        assert_eq!(shown, expected);
+        assert!(t.entries.is_sorted_by(|a, b| a.at < b.at));
+        let out = t.take_out().concat();
+        assert!(out.contains(r#""id":"s99""#) && !out.contains(AHEAD_OF));
     }
 
     #[test]

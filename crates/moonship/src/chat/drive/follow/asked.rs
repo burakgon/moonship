@@ -112,6 +112,9 @@ impl Follow {
                 if let Some(id) = planned.as_ref().and_then(|planned| planned.str("id")) {
                     card.set("plan", id);
                 }
+                if let Some(planned) = &planned {
+                    self.stands(planned);
+                }
                 self.events.extend(planned.map(Event::Set));
                 let mut choices: Vec<J> = asked.choices.iter().enumerate().map(|(k, choice)| one(k + 1, &choice.name).with(if k == 0 { "main" } else { "standing" }, true)).collect();
                 choices.push(one(choices.len() + 1, "Keep Planning").with("no", true));
@@ -129,6 +132,7 @@ impl Follow {
         if !matches!(asks, Asks::Question(_)) {
             card.set("action", J::obj().with("id", "terminal").with("name", "Show Terminal"));
         }
+        self.stands(&card);
         self.events.push(Event::Set(card.clone()));
         self.card = Some(card);
     }

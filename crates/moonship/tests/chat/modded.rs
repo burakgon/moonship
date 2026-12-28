@@ -2,7 +2,7 @@
 //! Moonship's mod in it: what the chat asks for is done there without a key,
 //! and the chat knows what fills the context.
 use super::claude::log;
-use super::follow::{boxed, claude_terminal, logged_once, say, shows};
+use super::follow::{boxed, claude_terminal, logged_once, records, say, shows, tool, user};
 use super::gone_back::{back, began_with, message, said, sessions, transcript};
 use super::*;
 
@@ -120,6 +120,58 @@ fn the_chat_tells_how_full_the_context_is_after_each_answer_and_what_fills_it() 
     if !lines.iter().any(|l| more(l)) {
         client.until(more);
     }
+}
+
+/// Claude Code writes down what it said and did a while after the mod told
+/// it: by then the next answer stands in the chat already. What comes then
+/// stands before that, also what the mod told nothing of, and nothing that is
+/// there moves or comes twice, in this client and in one that comes later.
+#[test]
+fn what_claude_writes_stands_in_the_order_of_its_record_though_that_comes_later() {
+    let ms = modded();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    let words = |uuid: &str, words: &str, at: &str| {
+        let message = format!(r#"{{"id":"m-{uuid}","role":"assistant","content":[{{"type":"text","text":"{words}"}}],"stop_reason":null}}"#);
+        format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"assistant","message":{message},"uuid":"{uuid}","timestamp":"2026-12-16T15:{at}.000Z"}}"#)
+    };
+    let run = |n: u32, at: &str| tool(&format!("a-run{n}"), &format!("toolu_run{n}"), "Bash", &format!(r#"{{"command":"make part{n}"}}"#), at);
+    records(&ms, "asks", &[user("u-both", "Do both", "01:00")]);
+    let told = [
+        r#"{"begins":"r.0","began":1797433261000}"#,
+        r#"{"flow":"r.0","pieces":[[0,"I split it."],[1,{"id":"toolu_run1","name":"Bash","input":{"command":"make part1"}}],[]]}"#,
+        r#"{"begins":"r.1","began":1797433266000}"#,
+        r#"{"flow":"r.1","pieces":[[0,"All of"]]}"#,
+    ];
+    records(&ms, "told", &told.map(str::to_owned));
+    records(&ms, "late", &[words("a-split", "I split it.", "01:02"), run(1, "01:03"), run(2, "01:04"), words("a-hint", "Both run.", "01:05"), words("a-all", "All of it passes.", "01:09")]);
+    say(&ms, &id, "status working", "told", 1);
+    say(&ms, &id, "append asks", "appended", 1);
+    client.until(|l| l.contains(r#""text":"Do both""#));
+    say(&ms, &id, "tells told", "told it", 1);
+    client.until(|l| l.contains(r#""text":"All of""#));
+    say(&ms, &id, "append late", "appended", 2);
+    let lines = client.until(|l| l.contains("All of it passes.")).join("\n");
+    assert!(!lines.contains(r#""gone":"#), "{lines}");
+    // Each item once, by its place among all.
+    let order = |lines: &str| {
+        let mut items: Vec<(f64, String)> = Vec::new();
+        for item in lines.split(r#"{"id":""#).skip(1) {
+            let number = |name: &str| item.split(&format!(r#""{name}":"#)).nth(1).and_then(|rest| rest.split([',', '}']).next()?.parse::<f64>().ok());
+            let said = ["I split it.", "make part1", "make part2", "Both run.", "All of"].into_iter().find(|said| item.contains(&format!(r#":"{said}"#)));
+            if let (Some(at), Some(said)) = (number("at"), said) {
+                items.retain(|(_, known)| known != said);
+                items.push((at, said.to_owned()));
+            }
+        }
+        items.sort_by(|a, b| a.0.total_cmp(&b.0));
+        items.into_iter().map(|(_, said)| said).collect::<Vec<_>>()
+    };
+    const WRITTEN: [&str; 5] = ["I split it.", "make part1", "make part2", "Both run.", "All of"];
+    let (_later, first) = Client::reach(&ms, &id);
+    assert_eq!(order(&first.join("\n")), WRITTEN, "{first:#?}");
+    let sees = client.ask_lines(r#"{"do":"page","count":200}"#).join("\n");
+    assert_eq!(order(&sees), WRITTEN, "{sees}");
 }
 
 /// A message typed there waits until its files are kept, and Claude Code

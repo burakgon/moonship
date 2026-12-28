@@ -13,6 +13,9 @@ const print = (what) => process.stdout.write(`${JSON.stringify(what)}\n`);
 const hooks = new Map();
 const { modules } = JSON.parse(readFileSync(join(folder, "hooks/hooks.json"), "utf8"));
 for (const module of modules) {
+    // Claude Code refuses a module that puts what it is given into an object,
+    // whole and without a word in the Terminal.
+    if (/\{\s*\$\s*[,}]|,\s*\$\s*\}/.test(readFileSync(join(folder, "hooks", module), "utf8"))) throw new Error("$ itself is put in an object");
     const { register } = await import(pathToFileURL(join(folder, "hooks", module)).href);
     register((name, hook) => hooks.set(name, hook));
 }

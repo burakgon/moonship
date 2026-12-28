@@ -111,9 +111,19 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   message that begins a turn, and `{"untyped":WORDS}` where it began none after all; and the main agent's answer as it is
   written, `{"flow":REQUEST,"pieces":[…]}`, each piece `[PART,WORDS]`, of a thought `[PART,WORDS,"thought"]`, of a tool
   `[PART,{"id","name","input"}]` with those arguments that are whole by then, and `[]` at the answer's end. Pieces that
-  come while a line is on its way go together in the next. The follower tells the words as an item that is `open` and
+  come while a line is on its way go together in the next. Before an answer's first piece stands `{"begins":REQUEST,
+  "began":MS}`, when it was asked for (0.51). The follower tells the words as an item that is `open` and
   grows, and gives it the transcript's words, under the same id, once that has them; a step under way from its first
-  arguments on. What the transcript never has of an answer is `gone`, but for one the person cut off. It is asked `{"n":1,"until":MS,"do":"show","id"?}` (a new conversation without `id`), `"do":"compact"` with `words`,
+  arguments on. What the transcript never has of an answer is `gone`, but for one the person cut off.
+  The order is the transcript's, always (0.51). Claude Code writes a part of an answer down only once that is whole, and
+  a moment late, so what the mod told stands at the end of the chat until then, and what the transcript brings meanwhile
+  gets an `at` before it, behind all that the transcript had: nothing that stands there moves, and nothing goes and comes
+  again. What it wrote down of an answer it says by the time the part was whole, which tells which request it answers,
+  and in newer versions by the part's number. A part told before one that the transcript has, and not there itself, was
+  lost on its way and is `gone`. A thought is written down without its words: its place is the transcript's, its words are
+  the mod's, whichever comes first. The cards of what Claude Code asks, which the transcript does not tell, stand after
+  what was written down before them.
+  It is asked `{"n":1,"until":MS,"do":"show","id"?}` (a new conversation without `id`), `"do":"compact"` with `words`,
   or `"do":"context"` with `"whole":true` for what fills it, and answers `{"n":1,"ok":…}` or `{"n":1,"error":WHY}`. What it
   hears of after `until` it does not do.
   The mod brings a skill (0.51), `moonship:visuals`: how Claude Code draws a page, an HTML file, into its answer, in its

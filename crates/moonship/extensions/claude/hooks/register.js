@@ -64,28 +64,38 @@ export function register(on) {
     visuals(on);
 }
 
-// Tells the pieces of one answer: `[block, words]`, of a thought `[block,
-// words, "thought"]`, of a tool `[block, { id, name, input }]`, as soon as what
-// it is done to is known. One line is under way at a time, and what comes
-// meanwhile goes with the next.
+// What is told of answers and has not gone yet, a line each. One is under way
+// at a time, also from one answer to the next, so that each comes in its order;
+// what comes meanwhile goes with the next.
+const waits = [];
+let going = false;
+
+async function go($) {
+    if (going) return;
+    going = true;
+    for (let told; (told = waits.shift()); ) await put($, { ...told, began: await told.began }).catch(() => {});
+    going = false;
+}
+
+// Tells one answer: when it was asked for, by which its record is known for its
+// own, and its pieces. `[block, words]`, of a thought `[block, words,
+// "thought"]`, of a tool `[block, { id, name, input }]`, as soon as what it is
+// done to is known, and `[]` at the end.
 function tells($, at) {
-    let pieces = [];
-    let going = false;
     const tools = new Map();
-    const go = async () => {
-        going = true;
-        while (pieces.length) await put($, { flow: at, pieces: pieces.splice(0) }).catch(() => {});
-        going = false;
-    };
+    waits.push({ begins: at, began: $.clock.now().catch(() => {}) });
+    void go($);
     const add = (...piece) => {
+        if (waits.at(-1)?.flow !== at) waits.push({ flow: at, pieces: [] });
+        const { pieces } = waits.at(-1);
         const last = pieces.at(-1);
         if (typeof piece[1] === "string" && last?.[0] === piece[0] && typeof last[1] === "string") last[1] += piece[1];
         else pieces.push(piece);
-        if (!going) void go();
+        void go($);
     };
     return (chunk) => {
         switch (chunk?.kind) {
-            case undefined: pieces.push([]); if (!going) void go(); break;
+            case undefined: add(); break;
             case "text": add(chunk.index, chunk.text); break;
             case "thinking": add(chunk.index, chunk.text, "thought"); break;
             case "tool": tools.set(chunk.index, { id: chunk.id, name: chunk.name, json: "", known: 0 }); add(chunk.index, { id: chunk.id, name: chunk.name, input: {} }); break;

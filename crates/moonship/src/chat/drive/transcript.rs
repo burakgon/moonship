@@ -8,8 +8,11 @@ use super::claude::{answered_card, filler, iso_ms, output_of, step_end, told_mod
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
 use crate::chat::ran::{ENDED, HERE, PART, TAME};
-use crate::chat::talk::{ACCESS, WAITED, now::WROTE, width};
+use crate::chat::talk::{ACCESS, AHEAD_OF, WAITED, now::WROTE, width};
 use std::collections::HashMap;
+
+mod flow;
+use flow::{Flow, Row};
 
 /// A turn that runs: its item's id, when it began, and the most Claude Code
 /// might do unasked in it.
@@ -74,39 +77,13 @@ struct Ours {
     doubted: bool,
 }
 
-/// A part of the answer that is written now, as Claude Code's mod tells it:
-/// the transcript has it only once it is whole.
-#[derive(Debug)]
-struct Part {
-    index: usize,
-    /// The item it is told as.
-    id: String,
-    thought: bool,
-    text: String,
-    /// How much of it was told.
-    told: usize,
-    /// The transcript has it.
-    written: bool,
-}
-
-/// The answer that is written now.
-#[derive(Debug, Default)]
-struct Flow {
-    /// The request it is the answer to, by the mod's name for it.
-    at: String,
-    parts: Vec<Part>,
-    /// The tools it asks for that the transcript has not yet.
-    tools: Vec<String>,
-}
-
 #[derive(Debug, Default)]
 pub struct Transcript {
     folder: String,
     events: Vec<Event>,
+    /// What Claude Code's mod tells of the turn that runs before the
+    /// transcript has it.
     flow: Flow,
-    /// What the transcript told in the turn that runs, and the mod had not:
-    /// it may come behind.
-    ahead: Vec<String>,
     /// The parts of answers that go by the item they were written as, by the
     /// transcript's own name for them.
     flowed: HashMap<String, String>,
@@ -326,7 +303,8 @@ impl Transcript {
     /// messages typed there that it may write down yet, and the names of its
     /// items go on.
     pub fn anew(&mut self, folder: &str) -> Transcript {
-        Transcript {
+        let gone = self.flow.forgotten();
+        let mut next = Transcript {
             folder: folder.to_owned(),
             model: self.model.take(),
             requested: self.requested.take(),
@@ -338,7 +316,9 @@ impl Transcript {
             names: std::mem::take(&mut self.names),
             flowed: std::mem::take(&mut self.flowed),
             ..Transcript::default()
-        }
+        };
+        next.goes(gone);
+        next
     }
 
     /// Another model answers from here on.
@@ -410,17 +390,26 @@ impl Transcript {
         // The message that begins a turn tells the mode of that one.
         self.widened();
         let after = if self.messages == messages { self.comes_after(&record) } else { self.now };
-        for event in &self.events[before..] {
+        for event in &mut self.events[before..] {
             if let Event::Set(item) = event
-                && let Some(id) = item.str("id")
-                && !self.made.contains_key(id)
+                && let Some(id) = item.str("id").map(str::to_owned)
+                && !self.made.contains_key(&id)
             {
-                self.made.insert(id.to_owned(), after);
+                self.flow.followed(&id);
+                // A message of the person's stays where they wrote it, under
+                // the words that were being written then.
+                if item.str("kind") != Some("user")
+                    && let Some(first) = self.flow.before(when)
+                {
+                    item.set(AHEAD_OF, first);
+                }
+                self.made.insert(id, after);
             }
         }
         if let Some(uuid) = record.str("uuid") {
             self.after.insert(mark(uuid.as_bytes()), after);
         }
+        self.tell_flow();
     }
 
     /// A record no item is made of: what comes after it comes after the same
@@ -530,121 +519,45 @@ impl Transcript {
 
     /// Whether what is written now is the answer to request `at`.
     pub fn flows_at(&self, at: &str) -> bool {
-        self.flow.at == at
+        self.flow.at() == at
     }
 
-    /// The next pieces of the answer to request `at`: `[part, words]`, of a
-    /// thought `[part, words, "thought"]`, of a tool `[part, {"id", "name",
-    /// "input"}]` with as much of its input as is there, `[]` at the end.
-    pub fn flows(&mut self, at: &str, pieces: &[J]) {
-        if self.flow.at != at {
-            if !self.flow.at.is_empty() {
-                self.ahead.clear();
-            }
-            self.flow_over(false);
-            self.flow.at = at.to_owned();
-        }
-        for piece in pieces {
-            let J::Arr(piece) = piece else { continue };
-            match piece.as_slice() {
-                [index, J::Str(more), kind @ ..] => {
-                    let index = index.as_num().unwrap_or_default() as usize;
-                    // It was cut off on its way and is written anew.
-                    if self.flow.parts.last().is_some_and(|last| last.index > index) {
-                        self.flow_over(false);
-                    }
-                    match self.flow.parts.iter_mut().find(|part| part.index == index) {
-                        Some(part) => part.text.push_str(more),
-                        None => {
-                            let id = format!("w-{at}.{index}");
-                            self.flow.parts.push(Part { index, id, thought: !kind.is_empty(), text: more.clone(), told: 0, written: false });
-                        }
-                    }
-                }
-                [_, tool] => {
-                    self.tell_flow();
-                    self.tool_comes(tool);
-                }
-                _ => {}
-            }
-        }
+    /// The answer to request `at` is what is written from here on: it began
+    /// at `began`.
+    pub fn answers(&mut self, at: &str, began: f64) {
+        self.flow.begins(at, Some(began));
+        self.tell_flow();
+    }
+
+    /// The next pieces of the answer to request `at`, heard at `now`: `[part,
+    /// words]`, of a thought `[part, words, "thought"]`, of a tool `[part,
+    /// {"id", "name", "input"}]` with as much of its input as is there, `[]`
+    /// at the end.
+    pub fn flows(&mut self, at: &str, pieces: &[J], now: f64) {
+        let gone = self.flow.takes(at, pieces, now);
+        self.goes(gone);
         self.tell_flow();
     }
 
     /// What is written and was not told yet, once the turn it is of is there.
     fn tell_flow(&mut self) {
-        let Some(turn) = self.turn_id() else { return };
-        for part in self.flow.parts.iter_mut().filter(|part| !part.written && part.told < part.text.len()) {
-            if part.told > 0 {
-                self.events.push(Event::Grow { id: part.id.clone(), field: "text", text: part.text[part.told..].to_owned() });
-            } else {
-                // Of what the transcript had first nothing is told twice.
-                if part.text.trim().is_empty() || self.ahead.iter().any(|words| words.starts_with(part.text.trim_end())) {
-                    continue;
-                }
-                let kind = if part.thought { "thought" } else { "text" };
-                let item = J::obj().with("id", part.id.as_str()).with("kind", kind).with("text", part.text.as_str()).with("turn", turn.as_str()).with("open", true);
-                self.events.push(Event::Set(item));
-            }
-            part.told = part.text.len();
-        }
+        let turn = self.turn.as_ref().map(|turn| turn.id.as_str());
+        let told = self.flow.tell(turn, &self.folder, |id| self.made.contains_key(id));
+        self.events.extend(told);
     }
 
-    /// Claude writes what it asks tool `tool` for.
-    fn tool_comes(&mut self, tool: &J) {
-        let (Some(id), Some(name), Some(turn)) = (tool.str("id"), tool.str("name"), self.turn_id()) else { return };
-        let card = matches!(name, "AskUserQuestion" | "ExitPlanMode") || tools::Tasks::keeps(name);
-        if card || self.made.contains_key(id) {
-            return;
-        }
-        let input = tool.get("input").cloned().unwrap_or_default();
-        self.events.push(Event::Set(tools::begun(id, name, &input, &self.folder).with("turn", turn)));
-        if !self.flow.tools.iter().any(|known| known == id) {
-            self.flow.tools.push(id.to_owned());
-        }
-    }
-
-    /// The item that part `row` of the transcript, which says `words`, was
-    /// written as.
-    fn written_as(&mut self, row: &str, thought: bool, words: &str) -> Option<(String, String)> {
-        if let Some(id) = self.flowed.get(row) {
-            return Some((id.clone(), words.to_owned()));
-        }
-        let is = |part: &&mut Part| !part.written && part.thought == thought && (words.starts_with(part.text.trim_end()) || thought && words.trim().is_empty());
-        let Some(part) = self.flow.parts.iter_mut().find(is) else {
-            if !words.trim().is_empty() {
-                self.ahead.push(words.to_owned());
-            }
-            return None;
-        };
-        part.written = true;
-        // A thought may be written down without its words.
-        let words = if words.trim().is_empty() { part.text.clone() } else { words.to_owned() };
-        let told = (part.told > 0).then(|| (part.id.clone(), words))?;
-        self.flowed.insert(row.to_owned(), told.0.clone());
-        Some(told)
-    }
-
-    /// Nothing more comes of the answer that was written: what the transcript
-    /// never had of it goes. Where the person cut it off, its words stay as
-    /// they stand in the Terminal.
-    fn flow_over(&mut self, cut: bool) {
-        let flow = std::mem::take(&mut self.flow);
-        let mut gone: Vec<String> = flow.tools.into_iter().filter(|id| !self.made.contains_key(id)).collect();
-        let turn = self.turn_id();
-        for part in flow.parts.into_iter().filter(|part| part.told > 0 && !part.written) {
-            match turn.as_deref().filter(|_| cut) {
-                Some(turn) => {
-                    let kind = if part.thought { "thought" } else { "text" };
-                    self.events.push(Event::Set(J::obj().with("id", part.id).with("kind", kind).with("text", part.text).with("turn", turn)));
-                }
-                None => gone.push(part.id),
-            }
-        }
+    /// What was told and does not stand goes.
+    fn goes(&mut self, gone: Vec<String>) {
         if !gone.is_empty() {
             self.events.push(Event::Gone(gone));
         }
-        self.flow.at = flow.at;
+    }
+
+    /// The chat has item `id` since `now`, which the transcript does not
+    /// tell, or not yet: what that wrote down before stands before it, also
+    /// where it is read only later.
+    pub fn stands(&mut self, id: &str, now: f64) {
+        self.flow.stands(id, now);
     }
 
     /// Whether the client's message `id` went is not known.
@@ -700,6 +613,8 @@ impl Transcript {
     pub fn finish(&mut self, how: &'static str) {
         let last = self.last;
         self.end(how, last, None);
+        self.flow.rests();
+        self.tell_flow();
     }
 
     /// Where the pictures are that the line being read has of `key`.
@@ -826,11 +741,8 @@ impl Transcript {
     /// The turn ends: what is open in it ends with it in the chat, but for
     /// work in the background.
     fn end(&mut self, how: &'static str, when: f64, ms: Option<f64>) {
-        if self.turn.is_some() {
-            self.flow_over(how == "stopped");
-            self.ahead.clear();
-        }
         let Some(turn) = self.turn.take() else { return };
+        self.events.extend(self.flow.over(how == "stopped", &turn.id, when));
         let ms = ms.unwrap_or(when - turn.began).max(0.0);
         self.set(turn.item().with("end", how).with("ms", ms));
         self.steps.retain(|_, open| open.behind);
@@ -946,8 +858,8 @@ impl Transcript {
         if !std::mem::take(&mut self.with_more) {
             return false;
         }
-        let turn = self.turn.take();
-        self.events.extend(turn.map(|turn| Event::Gone(vec![turn.id])));
+        let gone = self.turn.take().map(|turn| turn.id).into_iter().chain(self.flow.anew()).collect();
+        self.goes(gone);
         true
     }
 
@@ -988,10 +900,20 @@ impl Transcript {
             match block.str("type") {
                 Some(kind @ ("text" | "thinking")) => {
                     let words = block.str("text").or_else(|| block.str("thinking")).unwrap_or_default();
-                    let (row, thought) = (format!("r-{uuid}.{k}"), kind == "thinking");
-                    let (id, words) = self.written_as(&row, thought, words).unwrap_or_else(|| (row, words.to_owned()));
+                    let (own, said) = (format!("r-{uuid}.{k}"), super::claude::said_as(kind, block));
+                    let id = match self.flowed.get(&own) {
+                        Some(id) => id.clone(),
+                        None => {
+                            let index = record.num("apiBlockIndex").filter(|_| blocks.len() == 1).map(|index| index as usize);
+                            let row = Row { when, index, thought: kind == "thinking", kind: said, words: words.to_owned(), turn: turn.clone(), next: None };
+                            let (told, gone) = self.flow.writes(row);
+                            self.goes(gone);
+                            self.flowed.extend(told.clone().map(|told| (own.clone(), told)));
+                            told.unwrap_or(own)
+                        }
+                    };
                     if !words.trim().is_empty() {
-                        self.set(J::obj().with("id", id).with("kind", super::claude::said_as(kind, block)).with("text", words).with("turn", turn.as_str()));
+                        self.set(J::obj().with("id", id).with("kind", said).with("text", words).with("turn", turn.as_str()));
                     }
                 }
                 Some("tool_use") => self.tool_use(block, &turn, when),
@@ -1010,6 +932,8 @@ impl Transcript {
         let id = block.str("id").unwrap_or_default().to_owned();
         let name = block.str("name").unwrap_or_default().to_owned();
         let input = block.get("input").cloned().unwrap_or_default();
+        let gone = self.flow.uses(&id, when);
+        self.goes(gone);
         self.asked.push((id.clone(), name.clone(), input.clone()));
         match name.as_str() {
             // Asked of the person: a card, not a step.
@@ -1633,8 +1557,9 @@ mod tests {
 
     const LOOKS: &str = r#"{"type":"text","text":"I look at it."}"#;
 
+    /// Heard a second before the transcript has any of it.
     fn flows(reader: &mut Transcript, at: &str, pieces: &str) {
-        reader.flows(at, J::parse(pieces).unwrap().as_arr());
+        reader.flows(at, J::parse(pieces).unwrap().as_arr(), iso_ms("2026-12-26T19:00:04.000Z").unwrap());
     }
 
     /// Its words come as they are written, and are the same item once the
@@ -1658,7 +1583,7 @@ mod tests {
         flows(&mut reader, "t.1", r#"[[0,"Now "],[1,{"id":"toolu_2","name":"Bash","input":{"command":"ls"}}]]"#);
         assert_eq!(came_of(&mut reader), ["~text w-t.1.0 Now ", "step toolu_2 ls"]);
         reader.line(claude("a4", r#"{"type":"text","text":"Done."}"#, "\"end_turn\"").as_bytes());
-        assert_eq!(came_of(&mut reader), ["text r-a4.0 Done.", "gone toolu_2 w-t.1.0", "turn done"]);
+        assert_eq!(came_of(&mut reader), ["gone w-t.1.0 toolu_2", "text r-a4.0 Done.", "turn done"]);
         // Read anew, the same rows are the same items.
         let mut again = reader.anew("/tmp/orbit");
         for row in [person("u1", "Go"), claude("a2", LOOKS, "null")] {
@@ -1696,10 +1621,10 @@ mod tests {
         reader.line(claude("a2", r#"{"type":"text","text":"Then I write."}"#, "null").as_bytes());
         flows(&mut reader, "t.0", r#"[[0," at it."],[1,"Then"]]"#);
         flows(&mut reader, "t.0", r#"[[1," I write."],[2,"Then"]]"#);
-        assert_eq!(came_of(&mut reader), ["user u-u1 Go", "turn begins", "text r-a1.0 I look at it.", "text r-a2.0 Then I write."]);
-        // As far as it goes on otherwise, it is another.
+        // The next that begins with the same word is another.
+        assert_eq!(came_of(&mut reader), ["user u-u1 Go", "turn begins", "~text w-t.0.0 I look", "text w-t.0.0 I look at it.", "text r-a2.0 Then I write.", "~text w-t.0.2 Then"]);
         flows(&mut reader, "t.0", r#"[[2," I rest."]]"#);
-        assert_eq!(came_of(&mut reader), ["~text w-t.0.2 Then I rest."]);
+        assert_eq!(came_of(&mut reader), ["+w-t.0.2  I rest."]);
     }
 
     /// What the person cut off stays as it stands in the Terminal; what is

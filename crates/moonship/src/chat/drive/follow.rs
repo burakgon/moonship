@@ -18,7 +18,7 @@ use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
 use super::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
 use super::{Driver, ELSEWHERE, Event, Message, closed};
-use crate::chat::js::J;
+use crate::chat::js::{J, now_ms};
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -493,6 +493,7 @@ impl Follow {
         }
         card.set("choices", J::Arr(Vec::new()));
         card.set("action", J::obj().with("id", "terminal").with("name", "Show Terminal"));
+        self.stands(&card);
         self.events.push(Event::Set(card.clone()));
         self.card = Some(card);
         self.menu = None;
@@ -860,7 +861,14 @@ impl Follow {
             .with("tone", "plain")
             .with("text", "Claude Code shows this in the Terminal.")
             .with("action", J::obj().with("id", "terminal").with("name", "Show Terminal"));
+        self.stands(&note);
         self.events.push(Event::Set(note));
+    }
+
+    /// `item`, which Claude Code's record does not tell, is in the chat from
+    /// here on, among what that does.
+    fn stands(&mut self, item: &J) {
+        self.reader.stands(item.str("id").unwrap_or_default(), now_ms());
     }
 
     /// What a message opened in the Terminal, once it stands there.

@@ -99,7 +99,7 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
                     context.clone_from(&line);
                 } else if what.get("proposes").is_some() {
                     proposes.clone_from(&line);
-                } else if let Some(at) = what.str("flow") {
+                } else if let Some(at) = what.str("begins").or_else(|| what.str("flow")) {
                     proposes.clear();
                     flow.takes(at, &line);
                 }
@@ -164,8 +164,11 @@ pub(super) enum Said {
     Here,
     /// How full the context is, as Claude Code measured it.
     Context(J),
-    /// The next pieces of the answer to a request, by which it is known: as
-    /// the mod tells them (`register.js`).
+    /// The model is asked, and what it writes from here on answers that
+    /// request: by what it is known, and when it began.
+    Begins(String, f64),
+    /// The next pieces of the answer to a request: as the mod tells them
+    /// (`register.js`).
     Flow(String, Vec<J>),
     /// What Claude Code proposes in its empty prompt to say next.
     Proposes(String),
@@ -241,6 +244,8 @@ impl Line {
                 all.push(Said::Answer(n as u64, answer));
             } else if let Some(context) = said.get("context") {
                 all.push(Said::Context(context.clone()));
+            } else if let (Some(at), Some(began)) = (said.str("begins"), said.num("began")) {
+                all.push(Said::Begins(at.to_owned(), began));
             } else if let Some(at) = said.str("flow") {
                 all.push(Said::Flow(at.to_owned(), said.arr("pieces").to_vec()));
             } else if let Some(words) = said.str("proposes") {
@@ -508,8 +513,12 @@ mod tests {
     fn the_mod_tells_what_claude_writes_as_it_comes() {
         let Some(mut code) = Code::with_line() else { return };
         const PIECES: &str = r#"{"kind":"engine","ref":1},{"kind":"thinking","index":0,"text":"Hm."},{"kind":"text","index":1,"text":"I "},{"kind":"text","index":1,"text":"look."},{"kind":"tool","index":2,"id":"toolu_1","name":"Edit"},{"kind":"input","index":2,"json":"{\"file_path\":\"/a/\\\"b.rs"},{"kind":"input","index":2,"json":"\",\"old_string\":\"x\"}"},{"kind":"stop","stopReason":"tool_use","usage":null}"#;
-        // Its lines until one holds the end; each piece by itself.
+        // When it was asked for, then its lines until one holds the end;
+        // each piece by itself.
         let told = |code: &mut Code| {
+            let begins = code.said();
+            assert_eq!(begins.str("begins"), Some("t1.0"));
+            assert!(begins.num("began").is_some_and(|began| (began - now_ms()).abs() < 10_000.0), "{}", begins.text());
             let mut pieces: Vec<J> = Vec::new();
             while pieces.last().is_none_or(|piece| !matches!(piece, J::Arr(piece) if piece.is_empty())) {
                 let said = code.said();

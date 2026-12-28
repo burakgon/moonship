@@ -1000,6 +1000,12 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $last = $1 while $all =~ /"uuid":"([^"]+)"/g;
             $say->('appended'); next
         }
+        # What the mod tells, as the test wrote it, a line each.
+        if ($line =~ /^tells (\w+)$/) {
+            open my $told, '<', "$ENV{HOME}/records/$1.jsonl" or die "nothing to tell $1";
+            $mod_says->($json->decode($_)) while <$told>;
+            $say->('told it'); next
+        }
         # A turn that writes files of its folder, a comma between two, at the
         # times it does; while `holds` is in its home it goes on. One that
         # `leaves` a command in the background says at its end that it works

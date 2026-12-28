@@ -32,13 +32,18 @@ impl Follow {
             match said {
                 Said::Here => self.measured_anew(),
                 Said::Context(context) => self.filled(&context),
+                Said::Begins(at, began) => {
+                    self.grow();
+                    self.reader.answers(&at, began);
+                    self.tell();
+                }
                 Said::Flow(at, pieces) => {
                     // The message it answers may not have been read yet, nor
                     // what came of the request before.
                     if !self.reader.running() || !self.reader.flows_at(&at) {
                         self.grow();
                     }
-                    self.reader.flows(&at, &pieces);
+                    self.reader.flows(&at, &pieces, now_ms());
                     self.tell();
                 }
                 Said::Proposes(words) => self.proposed(words),
