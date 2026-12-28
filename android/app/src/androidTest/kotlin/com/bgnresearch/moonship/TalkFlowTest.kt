@@ -1,5 +1,8 @@
 package com.bgnresearch.moonship
 
+import android.Manifest
+import android.os.Build
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -7,9 +10,13 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import androidx.test.platform.app.InstrumentationRegistry
 import com.bgnresearch.moonship.bridge.Endpoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -121,6 +128,33 @@ internal class TalkFlowTest {
         stage.tap("chat-add")
         stage.seen("chat-talk")
         stage.shows("in-add", ChatStage.Look())
+    }
+
+    /** The names of one's projects help the phone itself to write them. Nobody said them to the service that hears for all apps. */
+    @Test fun aServiceIsToldNoNames() {
+        val names = listOf("orbit", "hava-durumu")
+        fun told(own: Boolean) = PhoneHearing.intent("tr-TR", names, own).getStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS)
+        if (Build.VERSION.SDK_INT >= 33) assertEquals(names, told(own = true))
+        assertNull(told(own = false))
+    }
+
+    /** What hears on the phone may take a while to say what it hears. */
+    @Test fun nobodyIsListenedToWhoHasLeftMeanwhile() {
+        stage.draw("queue", "steer", "stop", "draft", "move")
+        val app = ui.activity.applicationContext
+        assumeTrue("nobody hears on this phone", PhoneHearing.service(app) != null)
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.RECORD_AUDIO)
+        stage.settings.talk(ear = Ears.SERVICE)
+        val talk = stage.room.talk
+        val talker = Talker(talk, app, stage.settings, emptyList(), CoroutineScope(Dispatchers.Main.immediate)) { emptyList() }
+        talker.front = { false }
+        stage.main { talker.press() }
+        assertFalse(talk.busy)
+        talker.front = { true }
+        stage.main { talker.press() }
+        assertTrue(talk.busy)
+        stage.main { talk.drop() }
+        stage.settings.talk(ear = "")
     }
 
     @Test fun aLongPressOnTheMicrophoneAsksWhoHears() {

@@ -103,6 +103,8 @@ internal object PhoneHearing {
         } catch (_: RuntimeException) { told(null, false) }
     }
 
+    /** What an ear of the phone is asked for: to hear the language of [tag]. The [names] help the phone's [own] ear to write them as they are. The service that hears for all apps is
+     * told none of them: nobody said them, and who chose it agreed to its hearing what they say, not what their projects are called. */
     fun intent(tag: String, names: List<String>, own: Boolean): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
@@ -110,7 +112,7 @@ internal object PhoneHearing {
         if (own) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         if (Build.VERSION.SDK_INT < 33) return@apply
         putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
-        if (names.isNotEmpty()) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(names))
+        if (own && names.isNotEmpty()) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(names))
         // One who thinks between two sentences goes on: it ends after a long silence alone, and says each part as it is over.
         putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, Talk.SILENCE.toInt())
@@ -143,6 +145,8 @@ internal class PhoneEar(private val app: Context, private val own: Boolean, priv
 
         private fun listen() {
             if (over) return
+            // It was stopped between two parts.
+            if (ending) return end(Heard.Ended)
             try {
                 ear.startListening(PhoneHearing.intent(language, names, own).apply {
                     if (source != null && Build.VERSION.SDK_INT >= 33) {

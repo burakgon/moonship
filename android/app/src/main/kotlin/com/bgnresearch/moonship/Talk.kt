@@ -115,6 +115,8 @@ internal class Talk(private val field: TextFieldState, private val scope: Corout
         if (busy) return
         now?.takeIf { it !== this }?.finish()
         now = this
+    /** The app itself has the microphone, and somebody else writes out what it brings. */
+    val records get() = hearing?.patient == true
         note = null
         landing = TalkLanding(field)
         since = clock()

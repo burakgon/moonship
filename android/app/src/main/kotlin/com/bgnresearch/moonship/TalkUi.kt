@@ -8,6 +8,7 @@ import android.icu.util.ULocale
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
 import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.kit.AtFirstLine
 import com.bgnresearch.moonship.kit.CardNote
@@ -81,10 +83,13 @@ import com.bgnresearch.moonship.kit.WordsAndEnd
 import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.tells
 import java.util.Locale
+import java.util.concurrent.Executor
+import kotlin.coroutines.resume
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 // Talking as a person sees it, as in a window (`app/voice/paint.rs`): the microphone left of Send, and while it listens, in the field's line of controls, the way to take it back, how
 // loud it is, the language, for how long, and the microphone in red, which stops it.
@@ -132,10 +137,15 @@ internal object Ears {
 internal class Talker(val talk: Talk, private val app: Context, private val settings: Preferences, private val computers: List<Computer>, private val scope: CoroutineScope,
     private val names: () -> List<String>) {
     var allow: () -> Unit = {}
+    /** The app is in front. */
+    var front: () -> Boolean = { true }
+    /** Something hears on this phone, as it was when the app came to the front: a service can be put on it, or taken off, only elsewhere. */
+    private var phone by mutableStateOf(Ears.any(app))
+    fun looks() { phone = Ears.any(app) }
     /** Who hears is being chosen; [begins] once somebody was. */
     var choosing by mutableStateOf(false)
     private var begins = false
-    val there get() = Ears.any(app) || computers.isNotEmpty()
+    val there get() = phone || computers.isNotEmpty()
     private var asking = false
 
     fun language() = Ears.language(app, settings)
@@ -158,7 +168,8 @@ internal class Talker(val talk: Talk, private val app: Context, private val sett
                     choosing = true
                     return@launch
                 }
-                talk.start(ear, language, names())
+                // It may have taken a while to say what it hears, and nobody is listened to who has left meanwhile.
+                if (front()) talk.start(ear, language, names())
             } finally { asking = false }
         }
     }
@@ -198,6 +209,9 @@ internal fun rememberTalker(talk: Talk, names: () -> List<String>): Talker {
     val talker = remember(talk, settings, computers) { Talker(talk, app, settings, computers, scope) { words() } }
     val asks = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), talker::allowed)
     talker.allow = { asks.launch(Manifest.permission.RECORD_AUDIO) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    talker.front = { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { talker.looks() }
     val view: View = LocalView.current
     val busy = talk.busy
     // The screen stays on, and what plays rests meanwhile: it would be heard too.
@@ -205,6 +219,8 @@ internal fun rememberTalker(talk: Talk, names: () -> List<String>): Talker {
         if (!busy) return@DisposableEffect onDispose {}
         val sounds = app.getSystemService(AudioManager::class.java)
         val quiet = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            // Whoever takes it stops what this app records itself; a service that hears takes it for its own hearing.
+            .setOnAudioFocusChangeListener { if ((it == AudioManager.AUDIOFOCUS_LOSS || it == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) && talk.records) talk.finish() }
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build()
         view.keepScreenOn = true
         sounds?.requestAudioFocus(quiet)
@@ -213,6 +229,7 @@ internal fun rememberTalker(talk: Talk, names: () -> List<String>): Talker {
             sounds?.abandonAudioFocusRequest(quiet)
         }
     }
+    LaunchedEffect(talk, busy) { if (busy) app.getSystemService(AudioManager::class.java)?.let { untilCalled(it, app.mainExecutor); talk.finish() } }
     // A person who does not look at it feels when to begin.
     val haptic = LocalHapticFeedback.current
     val listens = talk.phase == Talk.Phase.Listens
@@ -221,6 +238,28 @@ internal fun rememberTalker(talk: Talk, names: () -> List<String>): Talker {
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { talk.finish() }
     if (talker.choosing) HeardBySheet(talker::chosen)
     return talker
+}
+
+/** Waits until a call rings, or somebody talks in one: it may ring over the app, or be taken elsewhere, and the app is in front all the while. What one says to somebody else is for nobody
+ * here, and once a call is taken the phone gives other apps silence. */
+internal suspend fun untilCalled(sounds: AudioManager, on: Executor) {
+    val before = sounds.mode
+    fun calls(mode: Int) = mode != before && mode != AudioManager.MODE_NORMAL
+    if (Build.VERSION.SDK_INT < 31) {
+        while (!calls(sounds.mode)) delay(500)
+        return
+    }
+    suspendCancellableCoroutine { waits ->
+        val hears = object : AudioManager.OnModeChangedListener {
+            override fun onModeChanged(mode: Int) {
+                if (!calls(mode)) return
+                sounds.removeOnModeChangedListener(this)
+                if (waits.isActive) waits.resume(Unit)
+            }
+        }
+        sounds.addOnModeChangedListener(on, hears)
+        waits.invokeOnCancellation { sounds.removeOnModeChangedListener(hears) }
+    }
 }
 
 /** Names that are written here as they are on the computer: its projects and their branches, and its agents. */
