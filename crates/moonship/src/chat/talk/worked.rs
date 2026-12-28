@@ -79,7 +79,7 @@ mod tests {
         // The first turn's are on the disk alone by now.
         assert!(t.memory("s1").is_none() && t.memory("n1").is_none());
         assert_eq!(t.request(&person(), &request(r#"{"key":"k1","do":"paths","of":["n1","n2","n3","s1","gone"]}"#), &mut Taker::default()), "");
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = crate::patience::patience();
         let line = loop {
             t.tick(Instant::now());
             if let Some((_, line)) = t.take_later().pop() {

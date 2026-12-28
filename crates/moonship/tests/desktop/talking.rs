@@ -6354,13 +6354,17 @@ fn menu_on_first_words(app: &mut App, row: &str) -> Vec<String> {
 }
 
 /// A right press on a link or a file in what an agent said offers to open
-/// it and to copy where it is, before what its message offers.
+/// it and to copy where it is, before what its message offers: also once the
+/// chat's program said which files are there.
 #[test]
 fn a_right_press_on_a_link_or_a_file_of_an_answer_offers_to_open_and_to_copy_it() {
     let host = Client::new();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("src/render.rs"), "// A line.\n".repeat(60)).unwrap();
     let said = |id: &str, text: &str| format!(r#",{{"id":"{id}","kind":"text","text":"{text}"}}]}}"#);
     let more = format!("{}\n", said("i6", "[The notes](https://example.com/notes) say why."));
-    let script = DONE.replacen(r#""name":"Claude Code"}"#, r#""name":"Claude Code","folder":"/w/orbit"}"#, 1).replacen("]}\n", &more, 1);
+    let script = DONE.replacen(r#""name":"Claude Code"}"#, &format!(r#""name":"Claude Code","folder":"{}"}}"#, folder.display()), 1).replacen("]}\n", &more, 1);
     let script = script.replacen("]}\n", &format!("{}\n", said("i7", "`src/render.rs:42` is where.")), 1);
     let script = script.replacen("]}\n", &format!("{}\n", said("i8", "Nothing else is left.")), 1);
     play(&host, &script);
@@ -6375,9 +6379,13 @@ fn a_right_press_on_a_link_or_a_file_of_an_answer_offers_to_open_and_to_copy_it(
     menu_on_first_words(&mut app, "talk-text i6");
     app.choose("Open in Default Browser");
     until(|| app.ask("links").trim() == "ok https://example.com/notes");
+    // Its name is a link from the moment it is drawn, and stays one as the
+    // program answers.
     assert_eq!(menu_on_first_words(&mut app, "talk-text i7"), with(["Open File", "Copy Path"]));
     app.choose("Copy Path");
-    until(|| app.ask("pasteboard").trim() == "ok /w/orbit/src/render.rs");
+    until(|| app.ask("pasteboard").trim() == format!("ok {}/src/render.rs", folder.display()));
+    see(&mut app, "\ntalk-file i7 ");
+    assert_eq!(menu_on_first_words(&mut app, "talk-text i7"), with(["Open File", "Copy Path"]));
 }
 
 /// What the agent of another computer names is of that computer: a server
