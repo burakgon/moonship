@@ -378,6 +378,23 @@ fn a_stop_takes_back_what_was_not_read_and_nothing_of_it_is_lost() {
     assert!(said.find("turn /etc/hosts is wrong") < said.find("turn and that"), "{said}");
 }
 
+/// What is said while a stop is on its way goes after what that takes back,
+/// as the turn is over.
+#[test]
+fn a_message_sent_while_a_stop_is_on_its_way_goes_after_what_was_not_read() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "build and never move, and stop slowly");
+    client.until(|l| l.contains(r#""what":"make""#));
+    send(&mut client, "also the docs");
+    logged(&ms, "steer next also the docs");
+    client.ask(r#"{"do":"stop"}"#);
+    send(&mut client, "no, only the tests");
+    client.until(|l| l.contains("You said: no, only the tests"));
+    let said = log(&ms);
+    let turn = |words: &str| said.find(&format!("\nturn {words}")).unwrap_or_else(|| panic!("{said}"));
+    assert!(turn("also the docs") < turn("no, only the tests") && !said.contains("steer next no, only"), "{said}");
+}
+
 /// What a line of one's own printed goes along with the message after it, and
 /// once more where a stop took that back unread.
 #[test]

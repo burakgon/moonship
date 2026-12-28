@@ -1527,7 +1527,8 @@ sub turn {
     if ($word eq 'build') {
         # A command in front, as Claude Code 2.1.358 told of one as a message came into its turn: it can put it in the
         # background only once it lists it as a task, and reads the message with its result then. With "never" it
-        # lists it not at all. Stopped, it would begin a turn with what it was not asked to give back.
+        # lists it not at all. Stopped, it would begin a turn with what it was not asked to give back; with "slowly" the
+        # turn is over half a second after it was told to stop.
         begin_message($msg);
         tool_use($msg, 'toolu_b', 'Bash', { command => 'make', description => 'Build it' });
         out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'message_stop' }, common() });
@@ -1576,6 +1577,7 @@ sub turn {
                 $says->($next, { cancelled => $held ? JSON::PP::true : JSON::PP::false });
             } elsif ($what eq 'interrupt') {
                 $says->($next, { still_queued => [map { $_->{uuid} } @queued] });
+                select undef, undef, undef, 0.5 if $text =~ /slowly/;
                 out({ type => 'user', parent_tool_use_id => undef, message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => 'toolu_b', content => 'It was stopped.', is_error => JSON::PP::true }] },
                       tool_use_result => 'User rejected tool use', tool_result_meta => [{ id => 'toolu_b', non_execution_kind => 'user-rejected', call_ended => 'stopped_during_run' }], common() });
                 out({ type => 'result', subtype => 'error_during_execution', is_error => JSON::PP::true, stop_reason => 'tool_use', terminal_reason => 'aborted_tools', user_message_uuids => [$uuid], common() });

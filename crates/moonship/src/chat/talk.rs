@@ -2646,7 +2646,13 @@ impl Talk {
         // The chat's own "continue" at its plan's reset is no person's, and
         // a scheduled task's words are not the person's either; and one that
         // goes back to its place is no new one.
-        if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() && !of_task && request.num("place").is_none() {
+        let new_word = !who.inside && !who.at_reset() && !of_task && request.num("place").is_none();
+        if new_word {
+            // So does one while the stop is on its way, for what that has
+            // yet to take back.
+            self.stop_holds = false;
+        }
+        if self.held.as_deref() == Some(PAUSED) && new_word {
             self.held = None;
             if self.running.is_none() && waiting && !self.holds() {
                 item.set("state", "waiting");
@@ -3148,10 +3154,16 @@ impl Talk {
     }
 
     /// Whether a message sent now goes into the turn that runs: the agent
-    /// reads one meanwhile, nothing holds the queue, and no other waits for
-    /// its files to be kept.
+    /// reads one meanwhile, nothing holds the queue, no other waits for its
+    /// files to be kept, and nobody has stopped that turn.
     fn steerable(&self) -> bool {
-        self.running.is_some() && !self.holds() && self.gated.is_none() && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"))
+        self.running.is_some() && !self.stops() && !self.holds() && self.gated.is_none() && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"))
+    }
+
+    /// Whether the turn that runs is about to end, as the person stopped it:
+    /// what is said now goes after it, and after what the stop takes back.
+    fn stops(&self) -> bool {
+        self.stopping.is_some() && !self.stuck
     }
 
     /// Whether `request`, a client's, sends a message into the turn that
@@ -3198,6 +3210,13 @@ impl Talk {
         let name = self.head.str("name").filter(|n| !n.is_empty()).unwrap_or("The agent").to_owned();
         if let Some(why) = self.held_by_form() {
             return Err(why.replace("They go", "It goes"));
+        }
+        // It goes as soon as the turn is over, which it is in a moment.
+        if self.running.is_some() && self.stops() {
+            self.settle_moved();
+            self.goes_past(&mut item);
+            self.put(item);
+            return Ok(J::obj());
         }
         if self.running.is_some() && !steer {
             return Err(format!("{name} reads no message while it works: this one goes next."));
@@ -4390,6 +4409,50 @@ mod tests {
         assert_eq!(d.sent, ["first", "third", "second"]);
         t.apply(Event::Ended("done"), &mut d);
         assert_eq!(d.sent, ["first", "third", "second", "fourth"]);
+    }
+
+    /// Nothing goes into a turn that is about to end by a stop: a message
+    /// sent then goes after what the stop takes back, whichever is told
+    /// first, and neither is held; and Send Now goes as soon as it is over.
+    #[test]
+    fn a_message_sent_while_a_stop_is_on_its_way_goes_after_what_that_takes_back() {
+        let ask = |t: &mut Talk, d: &mut Taker, text: &str| J::parse(&t.request(&person(), &request(text), d)).unwrap();
+        let stopped = |name: &str| {
+            let (mut t, mut d) = (talk(name), Taker { turns: true, ..Taker::default() });
+            t.told.set("can", J::Arr(vec!["steer".into()]));
+            ask(&mut t, &mut d, r#"{"key":"a","do":"send","text":"first"}"#);
+            let unread = ask(&mut t, &mut d, r#"{"key":"b","do":"send","text":"second"}"#).str("id").unwrap().to_owned();
+            assert_eq!(d.sent, ["first", "second"]);
+            ask(&mut t, &mut d, r#"{"key":"c","do":"stop"}"#);
+            (t, d, unread)
+        };
+        for late in [false, true] {
+            let (mut t, mut d, unread) = stopped("stops");
+            if !late {
+                t.apply(Event::Unread(unread.clone()), &mut d);
+            }
+            ask(&mut t, &mut d, r#"{"key":"d","do":"send","text":"third"}"#);
+            if late {
+                t.apply(Event::Unread(unread), &mut d);
+            }
+            assert_eq!((d.sent.len(), t.state().get("held")), (2, None));
+            t.apply(Event::Ended("stopped"), &mut d);
+            t.apply(Event::Ended("done"), &mut d);
+            assert_eq!(d.sent, ["first", "second", "second", "third"]);
+        }
+
+        let (mut t, mut d, unread) = stopped("stops-now");
+        t.apply(Event::Unread(unread.clone()), &mut d);
+        assert_eq!(t.state().str("held"), Some(PAUSED));
+        assert!(ask(&mut t, &mut d, &format!(r#"{{"key":"d","do":"now","id":"{unread}"}}"#)).flag("ok"));
+        assert_eq!(d.sent.len(), 2);
+        t.apply(Event::Ended("stopped"), &mut d);
+        assert_eq!(d.sent, ["first", "second", "second"]);
+        // One that does not stop takes messages again.
+        let (mut t, mut d, _) = stopped("stops-not");
+        t.tick(Instant::now() + STOP_GRACE);
+        ask(&mut t, &mut d, r#"{"key":"d","do":"send","text":"third"}"#);
+        assert_eq!(d.sent, ["first", "second", "third"]);
     }
 
     /// Esc in the Terminal is a stop as any other: what waits in the chat
