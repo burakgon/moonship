@@ -49,11 +49,10 @@ fn notes_go_beside_the_choice_of_a_question_of_codex_too() {
     let (_, mut client, _) = own::chat(&ms, &[]);
     let shown = card(&mut client);
     assert!(shown.contains(r#""notes":true"#), "{shown}");
-    let said = |line: &String| line.contains("Answers: ");
-    let mut lines = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{}","answers":{{"q1":["Blue"]}},"notes":{{"q1":"a deep one"}}}}"#, card_id(&shown)));
-    if !lines.iter().any(said) {
-        lines.extend(client.until(|line| line.contains("Answers: ")));
+    // It comes in pieces, and whole at its end.
+    let whole = r#"Answers: {\"q1\":{\"answers\":[\"Blue\",\"user_note: a deep one\"]}}"#;
+    let lines = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{}","answers":{{"q1":["Blue"]}},"notes":{{"q1":"a deep one"}}}}"#, card_id(&shown)));
+    if !lines.concat().contains(whole) {
+        client.until(|line| line.contains(whole));
     }
-    let told = lines.concat();
-    assert!(told.contains(r#"Answers: {\"q1\":{\"answers\":[\"Blue\",\"user_note: a deep one\"]}}"#), "{told}");
 }
