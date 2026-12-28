@@ -178,7 +178,8 @@ fn a_followed_conversation_says_what_a_sub_agent_does_and_what_came_of_it() {
     client.until(|l| l.contains(r#""id":"toolu_look""#) && l.contains(r#""does":{"text":"Run the tests","since":"#));
     own += &(result("s2", "toolu_test", "") + "\n");
     write(&own);
-    client.until(|l| l.contains(r#""id":"toolu_look""#) && l.contains(r#""does":{"text":"Thinking","since":"#));
+    // While it thinks it is said what it did last.
+    client.until(|l| l.contains(r#""id":"toolu_look""#) && l.contains(r#""does":{"text":"Ran make test","since":"#));
     let notice = r#"<task-notification>\n<task-id>a1b2</task-id>\n<status>failed</status>\n<summary>Agent \"Look around\" failed: Out of room.</summary>\n</task-notification>"#;
     records(&ms, "failed", &[format!(r#"{{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-16T15:02:00.000Z","content":"{notice}"}}"#)]);
     say(&ms, &id, "append failed", "appended", 2);
