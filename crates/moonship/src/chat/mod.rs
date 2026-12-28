@@ -5,6 +5,7 @@
 //! sends, stops and answers from a script.
 
 mod asked;
+mod beside;
 pub mod diff;
 mod drive;
 /// The id of the step a new workspace's setup is in a chat.

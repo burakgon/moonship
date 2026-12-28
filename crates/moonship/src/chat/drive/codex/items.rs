@@ -2,6 +2,7 @@
 //! chat that runs a `codex app-server` of its own and for one that joins the
 //! server a Codex in a Terminal speaks with (`codex-ts/`, Codex 0.178).
 
+use crate::chat::beside;
 use crate::chat::drive::claude::shown_path;
 use crate::chat::drive::{PARTIAL, line, step};
 use crate::chat::form;
@@ -553,6 +554,7 @@ pub fn card(key: &str, method: &str, params: &J, change: Option<&J>) -> Option<J
             card.set("of", "choose");
             card.set("title", questions[0].str("title").unwrap_or("A question"));
             card.set("questions", J::Arr(questions));
+            card.set("notes", true);
             return Some(card);
         }
         _ => return None,
@@ -566,13 +568,20 @@ pub fn card(key: &str, method: &str, params: &J, change: Option<&J>) -> Option<J
 /// What Codex is told for a person's answer to `card`'s request.
 pub fn reply(method: &str, params: &J, answer: &J) -> J {
     if method == "item/tool/requestUserInput" {
+        // Words of one's own go as Codex's own program gives them, and so do
+        // the notes and files beside what was chosen.
+        let own = |words: &str| J::Str(format!("user_note: {words}"));
         let mut all = J::obj();
-        for (question, values) in answer.get("answers").map(J::members).unwrap_or_default() {
-            let asked = params.arr("questions").iter().find(|q| q.str("id") == Some(question));
-            let offered = |value: &str| asked.is_some_and(|q| q.arr("options").iter().any(|o| o.str("label") == Some(value)));
-            // Words of one's own go as Codex's own program gives them.
-            let told = values.as_arr().iter().filter_map(J::as_str).map(|value| if offered(value) { J::from(value) } else { J::Str(format!("user_note: {value}")) });
-            all.set(question, J::obj().with("answers", J::Arr(told.collect())));
+        for asked in params.arr("questions") {
+            let question = asked.str("id").unwrap_or_default();
+            let given = answer.get("answers").and_then(|all| all.get(question));
+            let offered = |value: &str| asked.arr("options").iter().any(|o| o.str("label") == Some(value));
+            let chosen = given.map(J::as_arr).unwrap_or_default().iter().filter_map(J::as_str).map(|value| if offered(value) { J::from(value) } else { own(value) });
+            let noted = beside::told(answer, question);
+            let told: Vec<J> = chosen.chain(noted.as_deref().map(own)).collect();
+            if given.is_some() || !told.is_empty() {
+                all.set(question, J::obj().with("answers", J::Arr(told)));
+            }
         }
         return J::obj().with("answers", all);
     }
@@ -799,6 +808,13 @@ mod tests {
         assert_eq!((names(&shown), answered(tool, &params, "accept")), (vec!["Accept".to_owned(), "Decline".into()], r#"{"action":"accept","content":{}}"#.to_owned()));
         let (shown, params) = asked(tool, r#"{"serverName":"lab","mode":"url","message":"Sign in","url":"https://e.com","elicitationId":"u1"}"#);
         assert_eq!((shown.str("url"), answered(tool, &params, "done")), (Some("https://e.com"), r#"{"action":"accept"}"#.to_owned()));
+        // A question: a choice, words of one's own, and what goes beside them.
+        let input = "item/tool/requestUserInput";
+        let (shown, params) = asked(input, r#"{"questions":[{"id":"q","question":"Which?","isOther":true,"options":[{"label":"Red"}]},{"id":"r","question":"And?","options":[{"label":"Now"}]}]}"#);
+        assert!(shown.flag("notes"));
+        let given = r#"{"answers":{"q":["Red"],"r":["at noon"]},"notes":{"q":"a deep one"},"files":{"q":[{"path":"/up/a.png","type":"image/png"}]}}"#;
+        assert_eq!(reply(input, &params, &J::parse(given).unwrap()).text(), r#"{"answers":{"q":{"answers":["Red","user_note: a deep one\n\nAttached image: \"/up/a.png\""]},"r":{"answers":["user_note: at noon"]}}}"#);
+        assert_eq!(reply(input, &params, &J::parse(r#"{"answers":{},"notes":{"r":"later"}}"#).unwrap()).text(), r#"{"answers":{"r":{"answers":["user_note: later"]}}}"#);
         // One that a chat cannot show, a secret and what nobody knows yet are
         // its program's.
         for (method, params) in [

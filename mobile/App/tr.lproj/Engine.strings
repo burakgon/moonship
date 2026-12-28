@@ -2511,3 +2511,5 @@
 "%@: This is no date with a time and its zone." = "%@: Bu, saati ve saat dilimi olan bir tarih değil.";
 "%1$@: At least %2$@ letters." = "%1$@: En az %2$@ harf.";
 "%1$@: At most %2$@ letters." = "%1$@: En çok %2$@ harf.";
+"An answer takes up to %@ files." = "Bir yanıt en fazla %@ dosya alır.";
+"This agent takes no notes and no files with an answer." = "Bu ajan bir yanıtla birlikte not ya da dosya almaz.";

@@ -10,12 +10,14 @@ mod forms;
 mod guess;
 pub mod narration;
 mod parity;
+pub(super) mod questions;
 mod servers;
 mod steered;
 pub mod switches;
 pub(in crate::chat) mod tools;
 
 pub(super) use parity::context;
+pub(super) use questions::{answered_card, choice_id};
 
 use super::process::Process;
 use super::{Driver, Event, Message, plan_text};
@@ -1326,7 +1328,7 @@ impl Claude {
         let id = ask_id(&request_id);
         let mut item = J::obj().with("id", id.as_str()).with("kind", "ask").with("state", "open");
         if tool == "AskUserQuestion" {
-            item = choose_card(item, &input);
+            item = questions::card(item, &input);
         } else {
             if tool == "ExitPlanMode"
                 && let Some(plan) = self.planned(request.str("tool_use_id").unwrap_or(&request_id), &input)
@@ -1821,25 +1823,7 @@ impl Driver for Claude {
         let choice = answer.str("choice").unwrap_or_default();
         let mut response = J::obj();
         if info.tool == "AskUserQuestion" {
-            let mut answers = J::obj();
-            for (n, question) in info.input.arr("questions").iter().enumerate() {
-                let given = answer.get("answers").and_then(|a| a.get(&format!("q{}", n + 1)));
-                let Some(given) = given else { continue };
-                let choices = ask.arr("questions").get(n).map(|q| q.arr("choices")).unwrap_or_default();
-                let labels: Vec<String> = given
-                    .as_arr()
-                    .iter()
-                    .filter_map(J::as_str)
-                    .map(|value| {
-                        let chosen = choices.iter().position(|c| c.str("id") == Some(value)).and_then(|k| question.arr("options").get(k));
-                        chosen.and_then(|o| o.str("label")).unwrap_or(value).to_owned()
-                    })
-                    .collect();
-                if !labels.is_empty() {
-                    answers.set(question.str("question").unwrap_or_default(), labels.join(", "));
-                }
-            }
-            let input = info.input.clone().with("answers", answers);
+            let input = questions::said(&info.input, answer).members().iter().fold(info.input.clone(), |input, (name, said)| input.with(name, said.clone()));
             response = response.with("behavior", "allow").with("updatedInput", input);
         } else if choice == "deny" {
             let message = match (info.tool.as_str(), words) {
@@ -2627,91 +2611,6 @@ pub fn uuid_of(key: &str) -> String {
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
-/// What names the choice at `at` of a question: nothing a person would
-/// write as an answer of their own, as the number alone may be one.
-pub(super) fn choice_id(at: usize) -> String {
-    format!("choice-{}", at + 1)
-}
-
-/// The most of what shows a choice that goes with it, in bytes.
-const PREVIEW_MOST: usize = 8 << 10;
-
-/// What shows a choice: whole lines of it as far as there is room, and a line
-/// that says so where there are more. None where there is nothing to see.
-fn preview(text: &str) -> Option<String> {
-    let text = text.trim_end();
-    if text.trim().is_empty() {
-        return None;
-    }
-    if text.len() <= PREVIEW_MOST {
-        return Some(text.to_owned());
-    }
-    let kept = &text[..text.floor_char_boundary(PREVIEW_MOST)];
-    Some(format!("{}\n…", kept.rsplit_once('\n').map_or(kept, |(lines, _)| lines)))
-}
-
-/// The card of the questions Claude asks at once.
-fn choose_card(card: J, input: &J) -> J {
-    let questions: Vec<J> = input
-        .arr("questions")
-        .iter()
-        .enumerate()
-        .map(|(n, q)| {
-            let choices: Vec<J> = q
-                .arr("options")
-                .iter()
-                .enumerate()
-                .map(|(k, o)| {
-                    let mut c = J::obj().with("id", choice_id(k)).with("name", o.str("label").unwrap_or_default());
-                    if let Some(about) = o.str("description") {
-                        c.set("about", about);
-                    }
-                    if let Some(preview) = o.str("preview").and_then(preview) {
-                        c.set("preview", preview);
-                    }
-                    c
-                })
-                .collect();
-            let mut question = J::obj().with("id", format!("q{}", n + 1)).with("title", q.str("question").unwrap_or_default()).with("own", true).with("choices", J::Arr(choices));
-            if let Some(header) = q.str("header").map(str::trim).filter(|header| !header.is_empty()) {
-                question.set("header", header);
-            }
-            if q.flag("multiSelect") {
-                question.set("many", true);
-            }
-            question
-        })
-        .collect();
-    let title = input.arr("questions").first().and_then(|q| q.str("question")).unwrap_or("A question").to_owned();
-    card.with("of", "choose").with("title", title).with("questions", J::Arr(questions))
-}
-
-/// The card of questions that were answered, from what Claude keeps of
-/// them: the names of the choices, then words of one's own, in one line.
-pub(super) fn answered_card(card: J, told: &J) -> Option<J> {
-    let said = told.get("answers").filter(|said| matches!(said, J::Obj(_)))?;
-    let card = choose_card(card, told);
-    let mut answers = J::obj();
-    for question in card.arr("questions") {
-        let (id, title) = (question.str("id")?, question.str("title")?);
-        let mut rest = said.str(title).unwrap_or_default().trim();
-        let mut values: Vec<J> = Vec::new();
-        for choice in question.arr("choices") {
-            let name = choice.str("name").unwrap_or_default();
-            let after = rest.strip_prefix(name).filter(|after| !name.is_empty() && (after.is_empty() || (question.flag("many") && after.starts_with(", "))));
-            if let Some(after) = after {
-                values.push(choice.str("id").unwrap_or_default().into());
-                rest = after.trim_start_matches(", ");
-            }
-        }
-        if !rest.is_empty() {
-            values.push(rest.into());
-        }
-        answers.set(id, J::Arr(values));
-    }
-    Some(card.with("state", "answered").with("answer", J::obj().with("answers", answers)))
-}
-
 /// What Claude's own transcript of `session` tells of the turn opened by
 /// the message with `key`: its items, and whether it ended, finished.
 /// Texts already known are not told again.
@@ -3130,7 +3029,7 @@ mod review_tests {
         assert_eq!(question.str("header"), Some("Layout"));
         let shown: Vec<Option<&str>> = question.arr("choices").iter().map(|choice| choice.str("preview")).collect();
         assert_eq!((shown[0], shown[2]), (Some("+--+\n|  |\n+--+"), None));
-        assert!(shown[1].is_some_and(|p| p.len() > PREVIEW_MOST - 80 && p.len() < PREVIEW_MOST + 5 && p.ends_with("xxx\n…")));
+        assert!(shown[1].is_some_and(|p| p.len() > questions::PREVIEW_MOST - 80 && p.len() < questions::PREVIEW_MOST + 5 && p.ends_with("xxx\n…")));
     }
 
     /// What it says between its steps may come as thinking: a thought as long

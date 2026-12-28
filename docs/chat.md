@@ -894,8 +894,8 @@ program's clock. One read back from a record that does not say has none.
     ask     {"of":"allow|choose|form|link","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,"folders"?,"plan"?,
              "questions":[{"id","title","header"?,"many"?,"own"?,"choices":[{"id","name","about"?,"preview"?}]}], for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
-             "number"?,"count"?,"skip"?:"stop","action"?:{"id","name"},
-             "answer"?:{"by":"Ada's iPhone","choice"|"answers","words"?}, "state":"open|answered|gone"}
+             "number"?,"count"?,"skip"?:"stop","notes"?:true,"action"?:{"id","name"},
+             "answer"?:{"by":"Ada's iPhone","choice"|"answers","words"?,"notes"?,"files"?}, "state":"open|answered|gone"}
             `code` (a command, a change, what a tool is given), `what` (a path, an address) go whole; past 64 KB `code`
             is its beginning with `"cut":true`, and {"do":"item"} gives it whole. `partial` is said where the agent itself
             gave only part: "The agent does not say more." `step` is the id of the step the approval is for; `diff`, for
@@ -953,6 +953,12 @@ program's clock. One read back from a record that does not say has none.
             `"private":[{"path":".env","size":812}]`, the files with a key in them that stayed there, with `from`, that
             computer's name, and `root`, the project's folder there. A client that reaches that computer offers a tick
             for each, all off, with that folder beside it, and says the ticked ones in the answer's `copy`.
+            `"notes":true` (0.51) on questions: their agent takes words beside a choice, which stays chosen, and files, as
+            Claude Code and Codex do in a chat of their own. A client offers a field for them with each question, for a
+            word of explanation and for what is to be looked at, and sends them with the answer (below); alone they are
+            one, too. The answered card has both by the ids of the questions: `notes`, the very words that were sent, and
+            `files`, as a message has them. {"do":"picture"} with the card's `id` gives its pictures, `n` counted through
+            all its files in the order of the questions.
             What an MCP server that the agent works with asks (0.51): `"of":"form"` or `"of":"link"`, with `server`, its
             name, and `title`, its words. A form has `"fields":[{"id","name","about"?,"type","needed"?:true,"value"?,"min"?,
             "max"?,"least"?,"most"?,"choices"?:[{"id","name"}]}]` in its order; none at all is a yes or a no. `type` is
@@ -1506,7 +1512,14 @@ are refused: a client that lets a person change what waits takes it back with `d
          `from` and `root` that stood beside the tick, whatever `wants` and the card say by then, as any program of
          that account can answer where the chat's does. After `copy-again` it brings what that note names, and shows
          where from.
-    {"key","do":"answer","ask":"i41","answers":{"q":["a"],"r":["own words"]}}
+    {"key","do":"answer","ask":"i41","answers":{"q":["a"],"r":["own words"]},"notes"?:{"q":"a deep one"},"files"?:{"q":[FILE_ID]}}
+                                                                     `notes` and `files` where the card has `notes` (0.51):
+                                                                     what goes beside the choices of each question, at most
+                                                                     ten files each, named as in `send`. A plain list of
+                                                                     files goes with the first question that is answered.
+                                                                     The agent reads the words, and under them a line with
+                                                                     the path of each file. What cannot go is the request's
+                                                                     error, and the card stays open
     {"key","do":"answer","ask":"i42","form":{"name":"Ada","count":2,"tags":["a"],"fast":false}}
                                                                      (0.51) what a server asked for, each field by its id:
                                                                      words, a number, true or false, the ids of choices;

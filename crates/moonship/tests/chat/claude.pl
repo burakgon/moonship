@@ -1456,9 +1456,12 @@ sub turn {
             { question => 'Which sizes?', header => 'Size', multiSelect => JSON::PP::true, options => [{ label => 'Small' }, { label => 'Large' }] } ] };
         tool_use($msg, 'toolu_q', 'AskUserQuestion', $input);
         my $answer = ask(tool_name => 'AskUserQuestion', display_name => 'AskUserQuestion', input => $input, tool_use_id => 'toolu_q', requires_user_interaction => JSON::PP::true);
-        tool_result('toolu_q', 'answered', { answers => $answer->{updatedInput}{answers} });
+        my ($given, $notes) = @{ $answer->{updatedInput} // {} }{qw(answers annotations)};
+        tool_result('toolu_q', 'answered', { answers => $given, defined $notes ? (annotations => $notes) : () });
         begin_message("${msg}b");
-        stream_text("${msg}b", 0, 'text', 'Answers: ' . JSON::PP->new->canonical->encode($answer->{updatedInput}{answers} // {}));
+        my $told = 'Answers: ' . JSON::PP->new->canonical->encode($given // {});
+        $told .= ' Notes: ' . JSON::PP->new->canonical->encode($notes) if defined $notes;
+        stream_text("${msg}b", 0, 'text', $told);
         return finish($uuid);
     }
     if ($word eq 'plan') {

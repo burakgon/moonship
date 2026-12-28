@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 mod back;
 mod before;
+mod beside;
 mod carry_on;
 mod find;
 pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, NO_FILES, RAN, RECORD, Stay, anew, begins, up_to};
@@ -2697,6 +2698,9 @@ impl Talk {
                 }
             }
             answer.set("answers", given.clone());
+            for (what, given) in self.beside(who, &ask, request)? {
+                answer.set(what, given);
+            }
         } else if ask.str("of") == Some(super::form::FORM) && request.get("form").is_some() {
             // Looked over here: what its agent is told of it is final.
             let filled = super::form::content(&ask, request.get("form").unwrap_or(&J::Null))?;
@@ -3217,8 +3221,13 @@ impl Talk {
         let number = |name: &str| request.num(name).unwrap_or(0.0).max(0.0) as usize;
         let id = request.str("id").unwrap_or_default();
         let item = self.item(id).ok_or("There is no such item.")?;
-        let all = item.arr(if item.str("kind") == Some("user") { "files" } else { "pictures" });
-        let told = all.get(number("n")).filter(|told| told.num("w").is_some()).ok_or(pictures::GONE)?;
+        let told = match item.str("kind") {
+            Some("user") => item.arr("files").get(number("n")),
+            // Those that went with an answer, one after the other.
+            Some("ask") => super::beside::files(&item).get(number("n")).copied(),
+            _ => item.arr("pictures").get(number("n")),
+        };
+        let told = told.filter(|told| told.num("w").is_some()).ok_or(pictures::GONE)?;
         let from = number("from");
         let (part, bytes) = self.pictures.part(id, number("n"), told.str("path"), from)?;
         Ok(J::obj().with("type", told.str("type").unwrap_or_default()).with("bytes", bytes).with("from", from.min(bytes)).with("data", crate::resume::encoded(&part)))
@@ -3391,7 +3400,7 @@ mod tests {
         pub(in crate::chat::talk) sent: Vec<String>,
         /// Whether a person wrote each.
         persons: Vec<bool>,
-        answered: Vec<J>,
+        pub(in crate::chat::talk) answered: Vec<J>,
         pub(in crate::chat::talk) turns: bool,
         /// Words go along with an answer.
         told: bool,
@@ -3468,7 +3477,7 @@ mod tests {
 
     /// A conversation with a journal in a folder of its own, which goes
     /// with it.
-    pub(in crate::chat::talk) struct Tried(Talk, std::path::PathBuf);
+    pub(in crate::chat::talk) struct Tried(Talk, pub(in crate::chat::talk) std::path::PathBuf);
 
     impl std::ops::Deref for Tried {
         type Target = Talk;
