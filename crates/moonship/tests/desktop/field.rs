@@ -391,7 +391,8 @@ fn a_file_in_the_words_is_one_thing_and_the_agent_reads_its_path() {
     enter(&mut app, 0);
     until(|| things(&mut app) == [feed, readme, "file my notes.md | @\"my notes.md\""]);
     enter(&mut app, 0);
-    until(|| said_so(&host, &id, "Look at @src/feed.rs and the @README.md or @src/fed.rs now, and @\\\"my notes.md\\\""));
+    // The blank behind a name goes along, as it was written.
+    until(|| said_so(&host, &id, "Look at @src/feed.rs and the @README.md or @src/fed.rs now, and @\\\"my notes.md\\\" "));
     until(|| things(&mut app).is_empty());
 }
 
@@ -416,6 +417,7 @@ fn a_conversation_in_the_words_is_one_thing_with_its_name() {
     assert_eq!(words(&mut app), format!("Go on from {mend} with @README.md "));
     let id = play(&host, RESTS);
     see(&mut app, &format!("\ntab {id} "));
+    app.ask("focus in");
     app.click(&format!("tab {id}"));
     see(&mut app, "\ntalk-caret ");
     app.ask(&format!("paste-lines {mend}"));
