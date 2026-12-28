@@ -35,6 +35,10 @@ struct Said {
     /// What the person chose, allowed or refused with words of their own.
     decided: Vec<String>,
     answered: String,
+    /// Where in that the words begin that stand behind all steps before them.
+    last: usize,
+    /// A step came behind those.
+    stepped: bool,
     /// What was done, a line each.
     steps: Vec<String>,
     /// The turn it is a part of: one that was written into was answered in the
@@ -103,11 +107,14 @@ pub fn told(whole: &Whole, since: bool) -> Result<J, String> {
 }
 
 /// What came of a conversation, for a person who holds it against others
-/// (0.53): what its agent said last, and how the tests and checks ended that
-/// ran last, with whether they are good.
+/// (0.53): its last answer, and how the tests and checks ended that ran last,
+/// with whether they are good. An answer is what was said behind the last
+/// step: “I look at it.” in front of one is none, unless the turn ended with
+/// nothing said after it.
 fn last(items: &[J]) -> J {
     let (all, _) = parts(items);
-    let answer = all.iter().rev().map(|said| said.answered.trim()).find(|answer| !answer.is_empty()).unwrap_or_default();
+    let ended = |turn: &Option<String>| items.iter().any(|item| item.str("kind") == Some("turn") && item.str("id") == turn.as_deref() && item.str("end") == Some("done"));
+    let answer = all.iter().rev().filter(|said| !said.stepped || ended(&said.turn)).map(|said| said.answered[said.last..].trim()).find(|answer| !answer.is_empty()).unwrap_or_default();
     let ran = items.iter().rev().filter(|item| item.str("kind") == Some("turn") && item.get("in").is_none()).filter_map(|turn| turn.get("ran")).find(|ran| outcome(ran).is_some());
     let mut told = J::obj().with("answer", cut(answer, LAST_WORDS));
     if let Some(ran) = ran {
@@ -352,8 +359,12 @@ fn parts(items: &[J]) -> (Vec<Said>, HashMap<String, Turn>) {
         let within = |said: &Said| said.turn.as_deref() == Some(turn) || said.turn.is_none() && running.as_deref() == Some(turn);
         let Some(said) = all.iter_mut().rev().find(|said| within(said)) else { continue };
         said.turn.get_or_insert_with(|| turn.to_owned());
+        said.stepped |= kind == "step";
         match kind {
             "text" => {
+                if std::mem::take(&mut said.stepped) {
+                    said.last = said.answered.len();
+                }
                 if !said.answered.is_empty() {
                     said.answered.push_str("\n\n");
                 }
@@ -593,6 +604,11 @@ mod tests {
             r#"{"id":"t3","kind":"turn","ran":{"line":"commands","n":1}}"#,
         ]);
         assert_eq!(told(&lines), item(r#"{"answer":"All pass.","ran":"14 tests passed","well":true}"#));
+        // What stands in front of a step is no answer while it works on.
+        lines.extend([r#"{"id":"a3","kind":"text","turn":"t3","text":"I look."}"#, r#"{"id":"s3","kind":"step","turn":"t3","verb":"read","title":"notes.md","state":"done"}"#]);
+        assert_eq!(told(&lines).str("answer"), Some("All pass."));
+        lines.extend([r#"{"id":"a4","kind":"text","turn":"t3","text":"It is in."}"#, r#"{"id":"a5","kind":"text","turn":"t3","text":"Push it next."}"#]);
+        assert_eq!(told(&lines).str("answer"), Some("It is in.\n\nPush it next."));
         assert_eq!(told(&[]), item(r#"{"answer":""}"#));
     }
 }

@@ -347,7 +347,12 @@ impl Talk {
             y = r.y;
             match of {
                 Of::Abreast => {
-                    let words = if self.abreast == 1 { "1 other works on this".to_owned() } else { format!("{} others work on this", self.abreast) };
+                    let words = match (self.abreast, self.abreast_works) {
+                        (1, true) => "1 other works on this".to_owned(),
+                        (1, false) => "1 other worked on this".to_owned(),
+                        (n, true) => format!("{n} others work on this"),
+                        (n, false) => format!("{n} others worked on this"),
+                    };
                     let n = Notice { tone: Tone::Plain, icon: Some(Icon::Fork), words: &words, buttons: &["Compare", "Keep This One"], boxed: true };
                     let laid = page::notice_at(r, &n, scale);
                     let presses = [Press::Compare, Press::KeepOne];

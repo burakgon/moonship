@@ -233,7 +233,7 @@ mod tests {
     fn that_others_work_on_this_is_said_over_the_rest_with_what_leads_to_them() {
         let mut talk = chat();
         hears(&mut talk, &[told(1)]);
-        talk.abreast = 3;
+        (talk.abreast, talk.abreast_works) = (3, true);
         let (said, words) = drawn(&mut talk, 700);
         assert_eq!(said.iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>(), ["3 others work on this", "Waits for you: Do thing 1"]);
         assert!(["Compare", "Keep This One"].iter().all(|word| words.iter().any(|drawn| drawn == word)), "{words:?}");
@@ -242,6 +242,10 @@ mod tests {
         assert!(matches!(talk.wants.as_slice(), [Want::Compare(_), Want::KeepOne(_)]));
         talk.abreast = 1;
         assert_eq!(says(&mut talk, 700)[0], "1 other works on this");
+        talk.abreast_works = false;
+        assert_eq!(says(&mut talk, 700)[0], "1 other worked on this");
+        talk.abreast = 2;
+        assert_eq!(says(&mut talk, 700)[0], "2 others worked on this");
         talk.abreast = 0;
         assert_eq!(says(&mut talk, 700), ["Waits for you: Do thing 1"]);
     }

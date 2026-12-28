@@ -1662,7 +1662,7 @@ impl Talks {
                 talk.held_by = held_by(route, bar, s.id);
                 talk.put_away = bar.put_away_said(s.id);
                 talk.can_sleep = bar.sleep(s.id).is_some_and(|(sleep, _)| sleep == crate::asleep::CAN);
-                talk.abreast = bar.abreast_of(s.id).len().saturating_sub(1);
+                (talk.abreast, talk.abreast_works) = bar.others_abreast(s.id);
                 let name = bar.name(s.id);
                 if talk.reading.title != name {
                     talk.reading.title = name.into_owned();

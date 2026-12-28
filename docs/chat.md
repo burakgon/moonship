@@ -2433,8 +2433,8 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      for the one it is a copy of. `of` names one of `came`,
                                                                      which may be closed. Nothing is sent by it: a client
                                                                      puts the words in a field. `last` (0.53) is
-                                                                     {"answer","ran"?,"well"?}: what the agent said last, up
-                                                                     to 4 KB, and how the tests and checks ended that ran
+                                                                     {"answer","ran"?,"well"?}: what the agent said after its
+                                                                     last step, up to 4 KB, and how the tests and checks ended that ran
                                                                      last, in words, with whether they passed
     {"key","do":"export","as":"page|markdown","from":0,              (0.52, where `can` has "export") all of it as one file
      "stamp"?:STAMP,"thoughts"?:true}                                for a person → {"re","name","type","bytes","stamp",

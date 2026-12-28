@@ -82,7 +82,7 @@ impl One {
         match &self.said {
             None => ("", true),
             Some(Err(why)) => (why, true),
-            Some(Ok(said)) if said.answer.is_empty() => (if self.state.is_empty() { "It said nothing yet." } else { "" }, true),
+            Some(Ok(said)) if said.answer.is_empty() => (if self.state.is_empty() { "It has not answered yet." } else { "" }, true),
             Some(Ok(said)) => (&said.answer, false),
         }
     }
@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(one.words(), ("Done.", false));
         (one.changed, one.said) = (Some(Some((0, 0, 0))), Some(Ok(Said::default())));
         assert_eq!(one.facts().map(|(words, _)| words), ["Nothing changed", "No tests ran"]);
-        assert_eq!(one.words(), ("It said nothing yet.", true));
+        assert_eq!(one.words(), ("It has not answered yet.", true));
         (one.changed, one.said) = (Some(None), Some(Err("Its chat did not answer.".into())));
         assert_eq!((one.facts()[0].0.as_str(), one.words()), ("What it changed can’t be told here", ("Its chat did not answer.", true)));
     }

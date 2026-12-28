@@ -466,6 +466,8 @@ pub struct Talk {
     /// How many other agents were given the same task, each in a workspace
     /// of its own, until the person chose among them.
     pub(super) abreast: usize,
+    /// One of those works on it now.
+    pub(super) abreast_works: bool,
     /// Codex is still to be told whether it may run Moonship's hook, and no
     /// chat said so before.
     pub(super) unapproved: bool,
@@ -834,6 +836,7 @@ impl Talk {
             can_sleep: false,
             says_all: false,
             abreast: 0,
+            abreast_works: false,
             unapproved: false,
             notices_said: vec![],
             hover: None,

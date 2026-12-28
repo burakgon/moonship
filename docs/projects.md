@@ -321,9 +321,10 @@ The card asks three things: what is to be done, who does it, and where.
   commit, and Moonship 0.52 on its computer. Where it can’t be, the row says why
   with the pointer on it.
 - **Which of them to keep** (0.53). Over the field of each of those chats stands
-  “3 others work on this”. **Compare** shows them side by side: how many lines
-  and files each changed, its last answer whole, and the last tests it ran with
-  how they ended. From there you go into the chat of any of them or into its
+  “3 others work on this”, or “worked” once none of them does any more.
+  **Compare** shows them side by side: how many lines and files each changed,
+  its last answer whole, which is what it said after its last step, and the
+  last tests it ran with how they ended. From there you go into the chat of any of them or into its
   changes. **Keep This One** first names what the others hold, uncommitted files
   and commits that are nowhere else, and asks once. Then they are put away as
   any workspace is: nothing of theirs is lost, and **Undo** brings them back.
