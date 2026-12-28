@@ -12414,6 +12414,14 @@ fn told_where(place: &str, call: &str, names: &str) -> String {
          Never ask for a key or a password in words. `moonship secret ask \"npm token\"\n\
          --why \"to publish\"` asks on a private card and prints a file's path. For what\n\
          the user does elsewhere, as a sign-in, see `moonship capabilities signals`.\n\n\
+         The user reads your answers in Moonship's chat or in the terminal. The chat draws\n\
+         Markdown tables, ```mermaid diagrams, TeX formulas ($$ on lines of their own),\n\
+         remarks (a quote that begins with [!NOTE] or [!WARNING]), <details>, and pictures\n\
+         by their absolute path; a press on src/app.rs:42 opens that line.\n\
+         For a chart, a sortable table or a mock-up put a page into the answer: the skill\n\
+         `visuals` where you have it, else `moonship chat show --help`.\n\
+         Use one where it is clearer than words, never to decorate, and say what matters in\n\
+         words too: the terminal shows plain text. `moonship skill show` has all of them.\n\n\
          For web links and local web apps, use `moonship browser open <url>`\n\
          to open Chromium inside Moonship. All agents can use all tabs. To work\n\
          on an existing page, use `moonship browser list` and its numeric page id.\n\

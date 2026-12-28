@@ -325,6 +325,28 @@ A window that is away answers again once its computer is back, by the same
 page id. If Chromium is unavailable, tell the user. Do not silently open
 their personal browser or install software.
 
+## What the chat draws
+
+The user reads your answers in Moonship's chat, in its window or on a phone,
+or in the terminal. The chat draws what you write in Markdown:
+
+- tables, lists, headings, quotes, code with its colours, and `<details>`,
+  folded under its `<summary>`;
+- Mermaid in a fence that begins with ```mermaid: flowchart, sequence, class, state, entity,
+  requirement, C4, packet, architecture, Gantt, pie, quadrant, XY,
+  radar, Sankey, treemap, timeline, journey, Kanban, Git graph and mindmap;
+- TeX: `$` around a formula in a line, `$$` on lines of their own around a
+  large one;
+- a remark: a quote whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
+  `[!WARNING]` or `[!CAUTION]`;
+- a picture on this computer: `![what it shows](/absolute/path.png)`;
+- a web page in a fence that begins with ```html has a button that shows it;
+- a path with its line, such as `src/app.rs:42`: a press opens it there.
+
+Use them where they make an answer clearer than words alone, not to decorate:
+most answers need none. Say what matters in words too, as the terminal shows
+all of it as plain text.
+
 ## A page in your answer
 
 Where seeing something explains more than words, as with numbers to compare,
@@ -802,6 +824,14 @@ which Moonship Terminal you're running in, or null if you're in none.
 Your shell's MOONSHIP_TERMINAL can be another conversation's. Don't use it."
             .to_owned(),
     };
+    // What nobody told it of, an agent never uses.
+    let pages = if crate::settings::current().chat_pages {
+        "
+For a chart, a sortable table or a mock-up put a page into the answer: the skill
+`visuals` where you have it, else `moonship chat show --help`."
+    } else {
+        ""
+    };
     let text = format!(
         "{place} Available agents here: {names}.
 Run `moonship capabilities --json` for verified actions and limits here.
@@ -820,6 +850,13 @@ Never ask for a key or a password in words. `moonship secret ask \"npm token\"
 --why \"to publish\"` asks on a private card and prints a file's path. For what
 the user does elsewhere, as a sign-in, see `moonship capabilities signals`.
 {ports}{repositories}
+The user reads your answers in Moonship's chat or in the terminal. The chat draws
+Markdown tables, ```mermaid diagrams, TeX formulas ($$ on lines of their own),
+remarks (a quote that begins with [!NOTE] or [!WARNING]), <details>, and pictures
+by their absolute path; a press on src/app.rs:42 opens that line.{pages}
+Use one where it is clearer than words, never to decorate, and say what matters in
+words too: the terminal shows plain text. `moonship skill show` has all of them.
+
 For web links and local web apps, use `moonship browser open <url>`
 to open Chromium inside Moonship. All agents can use all tabs. To work
 on an existing page, use `moonship browser list` and its numeric page id.
@@ -860,7 +897,7 @@ mod tests {
         let mut all = heads(GUIDE);
         all.retain(|head| head != "## A page in your answer");
         assert!(heads(&without) == all && heads(GUIDE).len() == all.len() + 1, "{all:?}");
-        assert!(!without.contains("chat show") && GUIDE.contains("chat show") && without.contains("install software.\n\n## Working with other agents\n"));
+        assert!(!without.contains("chat show") && GUIDE.contains("chat show") && without.contains("all of it as plain text.\n\n## Working with other agents\n"));
     }
 
     #[test]
