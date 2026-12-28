@@ -13,6 +13,8 @@ struct MainArea: View {
     /// Where the bars' items stand in a column at the side, as on a Duo.
     @Environment(\.toolbarVerticalEdge) private var barEdge
     @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     /// The software keyboard is up; a hardware keyboard's bar is not.
     @State private var keyboardShown = false
     /// What the bar took for the keyboard when the switch asked its question:
@@ -53,7 +55,22 @@ struct MainArea: View {
     /// has the session it is told anew, with a word that differs.
     private var topBar: Visibility {
         let opened = footAway && widthClass == .regular
-        return immersive ? (opened ? .automatic : .hidden) : (opened ? .visible : .automatic)
+        return immersive || headAway && !firstRow
+            ? (opened ? .automatic : .hidden) : (opened ? .visible : .automatic)
+    }
+    /// A chat's head gets out of the way as one reads on and comes back as one goes up, on a narrow
+    /// screen, where words need the room. Not while Find is open, which goes both ways, nor for who
+    /// hears the screen: what is out of sight is not there for them.
+    private var headGoes: Bool {
+        guard widthClass != .regular, !immersive, !voiceOver, !several, host.activeDocument == nil else { return false }
+        return host.selectedTerminal.map { $0.reads && !$0.isFinding } == true
+    }
+    /// On its side a phone's bar is taken away and brought back here alone: were the system at it too, it
+    /// would keep the bar small and empty that is brought back.
+    private var headOnItsSide: Bool { heightClass == .compact }
+    /// Taken away here: the first row of a Duo's cover, which is no bar of the system's, and that bar.
+    private var headAway: Bool {
+        headGoes && (firstRow || headOnItsSide) && host.selectedTerminal?.openChat?.readsOn == true
     }
     /// Another tab than the one in front waits for the person.
     private var othersWait: Bool {
@@ -141,7 +158,7 @@ struct MainArea: View {
         }
         // On a Duo's cover the tabs stand in the screen's first row, and
         // leave it while the keyboard is up.
-        .firstRowStrip(firstRow, rests: firstRowRests, showsStrip: !typing) { TabStrip(host: host) }
+        .firstRowStrip(firstRow, rests: firstRowRests, showsStrip: !typing && !headAway) { TabStrip(host: host) }
         // As tall as its room, whatever its foot holds.
         .frame(minHeight: 0, maxHeight: .infinity)
         .onGeometryChange(for: CGFloat.self) {
@@ -160,6 +177,7 @@ struct MainArea: View {
         .background(several ? theme.backdrop : Color(rgb: theme.background))
         .modifier(SessionName(host: host, tabsInBar: !firstRow && !immersive))
         .toolbarBackground(.hidden, for: .navigationBar)
+        .modifier(HeadGoes(isOn: headGoes && !headOnItsSide))
         .tint(.primary)
         // A pane zoomed to the whole screen hides every bar, its foot's too,
         // and the places as the session in front of a narrow window does.

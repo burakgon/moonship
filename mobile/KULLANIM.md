@@ -223,7 +223,9 @@ kadar söyledikleriniz alanda kalır. Yeni iş sayfasında da aynı mikrofon var
 
 Gönderdiğiniz mesaj en üste çıkar, yanıtı altına yazılır: böylece onu başından
 okursunuz. Alttaki ok sona götürür ve oradan sonrasını izler. **Hakkında**’daki
-**Son Mesajınızda Aç** ile bir sohbet açılırken de böyle durur.
+**Son Mesajınızda Aç** ile bir sohbet açılırken de böyle durur. iPhone’da siz
+okudukça üstteki sekmeler çekilir, yazıya yer açılır; biraz yukarı kaydırınca
+geri gelirler.
 
 Konuşulanlar telefonda da, yalnızca bu aygıtta açılabilecek biçimde şifreli
 saklanır. Bu yüzden açtığınız bir sohbet, uygulama yeniden başlamış ya da

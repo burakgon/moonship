@@ -211,7 +211,8 @@ then stands in the field. The page of new work has the same microphone.
 What you send goes to the top, and its answer is written under it, so that you
 read it from its beginning; the arrow at the foot leads to the end and follows
 that. With **Open at Your Last Message**, in **About**, a chat stands so as you
-open it, too.
+open it, too. On an iPhone the tabs over a chat go as you read on, so that more
+words fit, and are back as soon as you scroll up a little.
 
 What was said is kept on the phone too, sealed, and to be read on this device
 alone. So a chat you open is there at once, also after a restart and while its

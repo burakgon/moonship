@@ -7499,6 +7499,50 @@ final class Flows: XCTestCase {
         return feed
     }
 
+    /// A chat's head goes as one reads on and comes back as one goes up: the tabs leave their room to the
+    /// words, which stay where a finger has them. In an iPhone's bar and in the first row of a Duo's cover.
+    func testTheHeadOfAChatGoesAsOneReadsOnAndComesBack() throws {
+        try headGoes(in: openLongChat(arguments: []), name: "Head of a long chat")
+    }
+
+    func testTheHeadOfAChatGoesAsOneReadsOnAlsoOnItsSide() throws {
+        let feed = try openLongChat(arguments: [])
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        sleep(2)
+        try headGoes(in: feed, name: "Head of a long chat on its side")
+    }
+
+    private func headGoes(in feed: XCUIElement, name: String) throws {
+        let tabs = element("workspace-tabs")
+        /// Beside the way to the end, which on its side takes most of the height.
+        func drag(_ from: CGFloat, _ to: CGFloat, _ velocity: XCUIGestureVelocity) {
+            feed.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: from)).press(
+                forDuration: 0.01, thenDragTo: feed.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: to)),
+                withVelocity: velocity, thenHoldForDuration: 0)
+        }
+        for _ in 0..<2 {
+            drag(0.2, 0.9, .fast)
+            XCTAssertTrue(tabs.waitForExistence(timeout: 5), app.debugDescription)
+            sleep(1)
+            let before = feed.frame
+            capture(name, fold: false)
+            drag(0.8, 0.3, .slow)
+            XCTAssertTrue(tabs.waitForNonExistence(timeout: 5), app.debugDescription)
+            sleep(1)
+            XCTAssertGreaterThan(feed.frame.height, before.height + 24)
+            XCTAssertEqual(feed.frame.maxY, before.maxY, accuracy: 1)
+            capture(name + ", read on", fold: false)
+            drag(0.3, 0.8, .slow)
+            XCTAssertTrue(tabs.waitForExistence(timeout: 5), app.debugDescription)
+            sleep(1)
+            XCTAssertEqual(feed.frame.height, before.height, accuracy: 1)
+        }
+        // What is in the bar takes a press as before.
+        button("workspace-new-tab").tap()
+        XCTAssertTrue(app.buttons["Resume a Conversation…"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     private func olderPagesGoInAboveWhatAFingerHolds(large: Bool) throws {
         var arguments = ["-MoonshipTestMeasureFinger"]
         if large {

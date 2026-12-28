@@ -228,6 +228,8 @@ final class ChatFeed {
     var reaches: Bool { bridge != nil }
     /// A finger moves its list, or that glides on from one.
     @ObservationIgnored var isScrolled = false
+    /// Somebody reads on in it: the head of its page is out of the way (`ChatHead`).
+    var readsOn = false
 
     /// The pictures of the conversation, as far as they are on this phone.
     @ObservationIgnored let shelf: ChatShelf

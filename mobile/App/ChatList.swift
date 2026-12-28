@@ -674,6 +674,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     /// somebody moved the list: a turn folded to a line fills no screen, however many of
     /// its steps came.
     private var pages = 0
+    private var head = ChatHead()
     private static let pagesByItself = 4
     private var away: [NSObjectProtocol] = []
     private var settled: Settled?
@@ -776,7 +777,10 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         VisualPool.shared.leaves(ahead)
         feed.isScrolled = false
         control.toEnd = nil
-        if feed.stand.leaves(self) { feed.hide(.list, true) }
+        if feed.stand.leaves(self) {
+            feed.hide(.list, true)
+            if feed.readsOn { feed.readsOn = false }
+        }
         for one in away { NotificationCenter.default.removeObserver(one) }
         away = []
     }
@@ -1670,6 +1674,20 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         let atEnd = feed.stand.follows || layout.under < ChatStand.slack
         if control.atEnd != atEnd { control.atEnd = atEnd }
         if control.unseen != feed.stand.unseen { control.unseen = feed.stand.unseen }
+        if feed.readsOn { heads(0) }
+    }
+
+    /// Somebody moved the rows by so much: the page's head goes as they read on, and comes back as they
+    /// go up. Past an end the list only springs back, which nobody meant.
+    private func heads(_ rows: CGFloat) {
+        let (at, top) = (collection.contentOffset.y, -collection.adjustedContentInset.top)
+        if at <= top + 1 {
+            head.comes()
+        } else if rows != 0, at < end {
+            head.moved(rows, over: at - top)
+        }
+        guard feed.readsOn != head.isAway else { return }
+        withAnimation(.snappy(duration: 0.25)) { feed.readsOn = head.isAway }
     }
 
     private func loadIfNearTop() {
@@ -1699,6 +1717,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
                 if abs(rows) > 0.01 {
                     pages = 0
                     feed.stand.moved(rows, end: end - scrollView.contentOffset.y)
+                    heads(rows)
                     keepPlace()
                 }
             }
