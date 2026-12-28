@@ -218,6 +218,8 @@ pub enum Command {
     /// Talk instead of typing into the field or Terminal in front, or
     /// stop (voice, 0.29: 390 to 399).
     Talk = 390,
+    /// The last answer of the chat in front, read aloud; or no more (0.51).
+    ReadAloud = 391,
     /// The browser's profiles: each its own cookies, storage and cache.
     BrowserProfiles = 370,
     /// Signed-in sessions from the person's own browsers, into a profile.
@@ -276,7 +278,7 @@ impl Command {
     /// Those of windows, which are there while they do something.
     pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
 
-    const ALL: [Command; 150] = [
+    const ALL: [Command; 151] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -400,6 +402,7 @@ impl Command {
         Command::NotificationSettings,
         Command::Welcome,
         Command::Talk,
+        Command::ReadAloud,
         Command::BrowserProfiles,
         Command::ImportCookies,
         Command::PrivateBrowser,
@@ -475,7 +478,7 @@ impl Command {
             WordWrap => Reach::Document,
             NewFile | NewFolder | ShowHiddenFiles | CollapseFolders => Reach::Window,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
-            | CheckForUpdates | WhatsNew | AddToChat | Welcome | Talk | CopyTerminalNumber => Reach::Window,
+            | CheckForUpdates | WhatsNew | AddToChat | Welcome | Talk | ReadAloud | CopyTerminalNumber => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
             | NextMessage => Reach::Behind,
             CopyMode | SwitchForm | Browser | BrowserTab | ReopenTab | MarkupBrowser | AboutConversation | PrivateBrowser | PointAtElements => Reach::Terminal,
@@ -572,6 +575,7 @@ const EDIT: Menu = Menu {
         // Shown with its key; the view takes the key itself, held or not.
         Separator,
         Do("Start Talking", Command::Talk as isize, " ", COMMAND | SHIFT),
+        Do("Read Aloud", Command::ReadAloud as isize, "", 0),
     ],
 };
 

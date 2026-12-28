@@ -55,6 +55,7 @@ pub(in crate::app) struct Part {
     /// HTTPS.
     linked: Option<(previews::Link, bool)>,
     voice: talking::Part,
+    reads: Option<crate::app::aloud::Going>,
     pulls_begun: Vec<pulls_page::Begun>,
     /// Of no workspace, and only of a window that closes: what its pages of
     /// Settings still wait for, and a new computer not saved.
@@ -140,6 +141,7 @@ impl Viewer {
             picked: self.browser_more.part(&goes, &pages),
             linked: self.linked.take_if(|link| front && link.of(route)).map(|link| (link, self.secure_previews)),
             voice: self.voice.part(into),
+            reads: self.reader.aloud.part(|of, id| of.same(route) && goes.has(id)),
             pulls_begun: self.pulls_begun.extract_if(.., |begun| begun.goes(route, &goes)).collect(),
             left_pages: if goes.all() { std::mem::take(&mut self.left_pages) } else { Vec::new() },
             computer_draft: self.computer_draft.take_if(|_| goes.all()),
@@ -248,6 +250,7 @@ impl Viewer {
             picked,
             linked,
             voice,
+            reads,
             pulls_begun,
             left_pages,
             computer_draft,
@@ -321,6 +324,10 @@ impl Viewer {
             (self.linked, self.secure_previews) = (Some(link), secure);
         }
         self.voice.join(voice, &view.waker(), Instant::now());
+        if let Some(reads) = reads {
+            self.reader.aloud.begin(&view.waker());
+            self.reader.aloud.join(reads, Instant::now());
+        }
         self.pulls_begun.extend(pulls_begun);
         self.left_pages.extend(left_pages);
         self.computer_draft = computer_draft.or(self.computer_draft.take());

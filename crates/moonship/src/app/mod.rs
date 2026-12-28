@@ -39,6 +39,7 @@ mod pull_page;
 mod projects_page;
 mod pull_request;
 mod word_lines;
+mod aloud;
 mod writer;
 mod files;
 mod first_message;
@@ -100,6 +101,9 @@ use desktop::font::Font;
 use desktop::graphics::Target;
 use renderer::{Renderer, View};
 use theme::Theme;
+/// How an answer is written and shown, for what is said of it too
+/// (`chat::aloud`).
+pub(crate) use talk::{markdown, visual::blocks as blocks_of_answer};
 
 /// The font size, in points, and pixels to a point, as on a Retina display.
 pub const FONT_SIZE: f64 = 13.0;

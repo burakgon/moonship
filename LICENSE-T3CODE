@@ -32,6 +32,12 @@ and Kotlin. That is in
       android/app/src/main/kotlin/com/bgnresearch/moonship/TalkWords.kt
   words that are misheard, put as their person writes them
       crates/moonship/src/app/voice/misheard.rs
+  an answer read aloud: what is said of it, and how the view goes along
+      crates/moonship/src/chat/aloud.rs
+      crates/moonship/src/chat/aloud/
+      crates/moonship/tests/aloud/cases.json
+      crates/moonship/src/app/aloud/
+      crates/moonship/src/app/talk/aloud.rs
 
 and in the tests that lie beside these.
 

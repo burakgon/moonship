@@ -1530,6 +1530,9 @@ While the words still come, a last line that may become one is held back. Where 
 in a list or by a notification, the line is left out with one blank line beside it; in an export it is
 `[Page: Latency by region]`. `crates/moonship/tests/markdown/pages.json` has what every client makes of which text.
 
+What is said of an answer that is read aloud, and which of its words is lit meanwhile, is alike on every client that reads:
+`crates/moonship/tests/aloud/cases.json` has the rules and what is said of which answer.
+
 A client asks for the page with `visual`, below, and is given the whole document, ready for a view of the web: nobody adds a
 policy or a style to it. Its page is the one in the folder of this conversation, or, where that has none of the name, the last
 that a step of it names: a conversation that went on as a copy shows the pages of the one it was. It is never read through a

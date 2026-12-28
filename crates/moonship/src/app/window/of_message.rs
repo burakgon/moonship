@@ -94,6 +94,9 @@ impl Viewer {
             menu.rule();
             menu.add("Repeat This…", Offer::Message(terminal, message.item.clone(), REPEAT.into()));
         }
+        if message.of == Of::Answer && let Some(title) = self.reads_item(terminal, &message.item) {
+            menu.add(title, Offer::Message(terminal, message.item.clone(), super::aloud::ALOUD.into()));
+        }
     }
 
     /// What was chosen in a message's menu.
@@ -106,6 +109,7 @@ impl Viewer {
                 let from = crate::app::tasks_page::Repeat { computer: route.name().to_owned(), words: message.words, profile, agent: message.agent, terminal };
                 self.repeat_as_task(view, from);
             }
+            super::aloud::ALOUD => self.read_item(view, terminal, item),
             // The row's own: as a press on it, and what that asks of the
             // window. Its actions ask nothing else of it.
             _ => {

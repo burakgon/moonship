@@ -39,7 +39,7 @@ pub const LEFT: f64 = 18.;
 pub const RIGHT: f64 = 14.;
 /// A control in a row of tools and a notice's button are a little lower
 /// than the head's.
-const LOW: f64 = 26.;
+pub const LOW: f64 = 26.;
 /// The room of the line between a row's link and its selects.
 const LINK_GAP: f64 = 15.;
 
@@ -281,7 +281,7 @@ impl Tone {
 
     /// The ground of a notice in a box: faintly its colour, or the
     /// group's.
-    fn ground(self, theme: &Theme) -> Rgba {
+    pub fn ground(self, theme: &Theme) -> Rgba {
         let alpha = if theme.is_dark() { 0x17 } else { 0x1f };
         match self {
             Tone::Warn => tint(theme.chrome.status[2], alpha),

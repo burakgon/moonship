@@ -8,6 +8,7 @@
 //! checked against the runtime by the tests (`tests/signatures.rs`); the C
 //! functions are copied from the SDK's headers.
 
+pub mod aloud;
 pub mod appkit;
 pub mod audio;
 pub mod block;
@@ -48,6 +49,7 @@ pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
         appkit::DELEGATE_CALLBACKS,
         notify::SIGNATURES,
         notify::DELEGATE_CALLBACKS,
+        aloud::SIGNATURES,
         sound::SIGNATURES,
         speech::SIGNATURES,
         speech::newer(),

@@ -54,6 +54,7 @@ enum Of {
     Helper,
     /// What the person is to do elsewhere, counted from the field.
     Waits(usize),
+    Aloud,
 }
 
 impl Of {
@@ -75,6 +76,7 @@ impl Of {
             Of::Warning => "warning",
             Of::Helper => "helper",
             Of::Waits(_) => "waits",
+            Of::Aloud => "aloud",
         }
     }
 }
@@ -192,6 +194,10 @@ impl Talk {
         // It stands for as long as the person is elsewhere: what comes and
         // goes over it moves it not.
         of.extend((0..self.waits_shown()).rev().map(Of::Waits));
+        // Its buttons stay where they are, whatever is said over them.
+        if self.reads_aloud() {
+            of.push(Of::Aloud);
+        }
         of
     }
 
@@ -413,6 +419,9 @@ impl Talk {
                     let (r, words) = self.paint_wait(n, p, t, r);
                     y = r.y;
                     said.push((of, r, words));
+                }
+                Of::Aloud => {
+                    let words = self.paint_read(p, t, r);
                 }
             }
         }

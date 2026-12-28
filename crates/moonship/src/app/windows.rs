@@ -112,8 +112,8 @@ pub enum Word {
     Settings,
     /// To the main one: a window of its own came to the front.
     Front,
-    /// Another one listens to a person who talks now: there is one
-    /// microphone.
+    /// Another one listens to a person who talks now, or reads to them:
+    /// there is one microphone, and they have two ears for one voice.
     Hush,
     /// A page an agent opened, whose Terminal this one has.
     Page(u32),

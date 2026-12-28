@@ -60,7 +60,7 @@ impl<'t> Said<'t> {
 
 /// Whether `name` reads as one of a file: it has an ending, is hidden as
 /// `.env` is, or is one of those that never have one.
-fn named(name: &str) -> bool {
+pub fn named(name: &str) -> bool {
     let ending = |end: &str| (1..=8).contains(&end.len()) && end.bytes().all(|b| b.is_ascii_alphanumeric()) && end.bytes().any(|b| b.is_ascii_alphabetic());
     match name.rsplit_once('.') {
         Some(("", hidden)) => hidden.len() > 1 && hidden.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)),

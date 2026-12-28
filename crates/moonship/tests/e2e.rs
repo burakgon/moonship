@@ -156,6 +156,8 @@ impl Moonship {
             .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
             // No talking: on Linux it would find the system's recorder.
             .env("MOONSHIP_RECORDER", "none")
+            // Nothing is read aloud but by a test's own silent voice.
+            .env("MOONSHIP_ALOUD", "none")
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
             // The clock of scheduled tasks runs in this Core, beside its own
             // restore file, and looks a second after it starts.

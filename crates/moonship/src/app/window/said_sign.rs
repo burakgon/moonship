@@ -53,7 +53,7 @@ impl Viewer {
 
     /// Its room in the strip, where that is in sight and has some. In the
     /// frame it comes in, the tabs have yet to make it.
-    fn sign_strip(&self) -> Option<Rect> {
+    pub(super) fn sign_strip(&self) -> Option<Rect> {
         let bar = self.bar.as_ref().filter(|_| self.screen.is_none() && !self.middle_open())?;
         bar.strip_free().filter(|room| !bar.talked_elsewhere() || f64::from(room.width) >= (talking::SIGN * self.glyphs.scale).floor())
     }
@@ -68,18 +68,30 @@ impl Viewer {
     /// Draws it at the window's bottom right, over what covers the strip.
     pub(super) fn draw_said_sign_over(&self, over: &mut Vec<Mark<'_>>) {
         let Some(sign) = self.said_sign().filter(|sign| sign.floats) else { return };
+        let (w, h) = (self.size.0 as i32, self.size.1 as i32);
+        over.push(Mark::Clip(None));
+        let room = self.sign_foot(MOST);
+        talking::sign(&mut crate::app::card::Paint { marks: over, scale: self.glyphs.scale }, &self.theme, room, Rect { x: 0, y: 0, width: w, height: h }, sign);
+    }
+
+    /// The room of a sign at the window's bottom right, `most` points wide.
+    pub(super) fn sign_foot(&self, most: f64) -> Rect {
         let px = |n: f64| (n * self.glyphs.scale).round() as i32;
         let (w, h) = (self.size.0 as i32, self.size.1 as i32);
-        let (high, wide) = (px(34.), px(MOST).min(w - px(32.)));
+        let (high, wide) = (px(34.), px(most).min(w - px(32.)));
         let foot = self.bar.as_ref().map_or(h, |bar| bar.above()) - px(16.);
-        over.push(Mark::Clip(None));
-        let room = Rect { x: w - px(16.) - wide, y: foot - high, width: wide, height: high };
-        talking::sign(&mut crate::app::card::Paint { marks: over, scale: self.glyphs.scale }, &self.theme, room, Rect { x: 0, y: 0, width: w, height: h }, sign);
+        Rect { x: w - px(16.) - wide, y: foot - high, width: wide, height: high }
+    }
+
+    /// Whether talking has its sign now: what is read aloud has none beside
+    /// it.
+    pub(super) fn said_sign_shows(&self) -> bool {
+        self.said_sign().is_some()
     }
 
     /// The strip keeps its room while there is a sign, from the next frame on.
     pub(super) fn sign_drawn(&mut self, view: View) {
-        let shown = self.said_sign().is_some();
+        let shown = self.said_sign_shows() || self.read_sign_shows();
         if self.bar.as_mut().is_some_and(|bar| bar.talks_elsewhere(shown)) {
             view.request_frame();
         }

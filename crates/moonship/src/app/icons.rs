@@ -108,8 +108,9 @@ pub enum Icon {
     Foldable,
     Tablet,
     /// A project's actions: run, test, lint, build, configure, debug; and
-    /// Open In, a box with an arrow out of it.
+    /// Open In, a box with an arrow out of it. What plays or is read pauses.
     Play,
+    Pause,
     Flask,
     Lint,
     Hammer,
@@ -632,6 +633,7 @@ fn shape(icon: Icon) -> Vec<Part> {
             vec![body, stroke(shackle)]
         }
         Icon::Play => vec![round([(5.0, 3.0), (12.8, 8.0), (5.0, 13.0), (5.0, 3.0)], 1.3)],
+        Icon::Pause => vec![line([(5.6, 3.4), (5.6, 12.6)]), line([(10.4, 3.4), (10.4, 12.6)])],
         Icon::Flask => vec![
             round([(6.6, 2.6), (6.6, 6.4), (2.9, 12.0), (3.6, 13.3), (12.4, 13.3), (13.1, 12.0), (9.4, 6.4), (9.4, 2.6)], 0.9),
             line([(5.6, 2.6), (10.4, 2.6)]),
@@ -752,7 +754,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 99] = [
+    const ALL: [Icon; 100] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -812,6 +814,7 @@ mod tests {
         Icon::Chat,
         Icon::Eye,
         Icon::Play,
+        Icon::Pause,
         Icon::Flask,
         Icon::Lint,
         Icon::Hammer,

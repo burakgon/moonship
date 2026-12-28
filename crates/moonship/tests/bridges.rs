@@ -77,6 +77,8 @@ impl Client {
             .env("MOONSHIP_SETTINGS", self.0.join("config/settings"))
             // No talking: on Linux it would find the system's recorder.
             .env("MOONSHIP_RECORDER", "none")
+            // Nothing is read aloud but by a test's own silent voice.
+            .env("MOONSHIP_ALOUD", "none")
             .env("MOONSHIP_RUNTIME_DIR", self.0.join("r"))
             .env("MOONSHIP_RESTORE", self.0.join("state/restore"))
             // Nothing keeps the computer awake for a test, but the

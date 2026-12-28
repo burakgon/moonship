@@ -78,6 +78,7 @@ mod carry_on;
 mod tidying;
 mod welcome;
 mod voice;
+mod aloud;
 mod browser_more;
 mod said_sign;
 mod saying;
@@ -685,6 +686,7 @@ fn open(
         teams: Default::default(),
         cut_offs: Default::default(),
         voice: Default::default(),
+        reader: Default::default(),
         voice_remote: None,
         notebooks: Notebooks::default(),
         review_split: !control && native::remembered(REVIEW_SPLIT),
@@ -1467,6 +1469,8 @@ pub(super) struct Viewer {
     cut_offs: cut::CutOffs,
     /// Talking instead of typing (0.29).
     voice: super::voice::Voice,
+    /// What is read aloud (0.51).
+    reader: aloud::Reader,
     /// The computer and the service a key typed next is for.
     voice_remote: Option<(String, String)>,
     notebooks: Notebooks,
@@ -2264,8 +2268,10 @@ impl Viewer {
                 super::talk::Want::BringBack(id) => self.bring_back(view, id),
                 super::talk::Want::EndsSaying => self.ends_saying(view, 0),
                 super::talk::Want::Page(id, page) => self.open_drawn(view, id, &page),
+                super::talk::Want::Aloud(asks) => self.aloud_asked(view, asks),
             }
         }
+        self.aloud_folds();
     }
 
     /// Hands a pointer that is held to the chat or the pull request's page
@@ -2346,7 +2352,7 @@ impl Viewer {
             return;
         }
         self.tree_pointed(view, &event);
-        if self.voice_input(view, &event) {
+        if self.voice_input(view, &event) || self.aloud_input(view, &event) {
             return;
         }
         // A field out of sight, as its tab can go behind the dots, would
@@ -2731,8 +2737,8 @@ impl Viewer {
                                 pane.page(view, pages);
                             }
                         }
-                        // Talking took it, where it can be.
-                        Command::Talk => {}
+                        // Talking took it, where it can be, and reading aloud.
+                        Command::Talk | Command::ReadAloud => {}
                         Command::Bigger => self.size_text(view, 1),
                         Command::Smaller => self.size_text(view, -1),
                         Command::ActualSize => self.size_text(view, 0),
@@ -4206,6 +4212,7 @@ impl Viewer {
             self.talks.describe(&self.connection, bar, self.glyphs.scale, &mut rows);
         }
         self.describe_voice(&mut rows);
+        self.describe_aloud(&mut rows);
         if let Some(key) = self.behind() {
             let name = self.editors.file(key).and_then(|f| f.path()).unwrap_or("Changes");
             rows.push_str(&format!("behind {name} {}\n", self.review_area()));
@@ -4433,6 +4440,7 @@ impl Viewer {
         }
 
         self.voice_frame();
+        self.aloud_frame();
         self.sync_explorer(view);
         self.follow_plus();
         // A selection held past its Terminal's edge goes on in the history.
@@ -4615,7 +4623,7 @@ impl Viewer {
                 fading = true;
             }
         }
-        if fading {
+        if fading || self.talks.glides() {
             view.request_frame();
         }
         self.draw_voice(&mut over);
@@ -4688,6 +4696,7 @@ impl Viewer {
             framed = over.len();
         }
         self.draw_said_sign(&mut over);
+        self.draw_read_sign(&mut over);
         if veiled && self.screen.is_none() && let Some(bar) = &self.bar {
             bar.panel_ground(&self.theme, &mut over);
             framed = over.len();
@@ -5365,6 +5374,7 @@ impl Viewer {
             ["secure-keyboard"] => reply_text(&format!("asked {} held {}", windows::secure(), self.secured)),
             ["menu-title", "close"] => reply_text(&view.menu_title(Command::CloseTerminal as isize).unwrap_or_default()),
             ["menu-title", "toggle-sidebar"] => reply_text(&view.menu_title(Command::ToggleSidebar as isize).unwrap_or_default()),
+            ["menu-title", "read-aloud"] => reply_text(&view.menu_title(Command::ReadAloud as isize).unwrap_or_default()),
             [what @ ("new-terminal" | "toggle-sidebar" | "show-waiting-agent" | "go-to-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
                 let command = match *what {
                     "new-terminal" => Command::NewTerminal,

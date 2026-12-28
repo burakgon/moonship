@@ -135,6 +135,8 @@ mod plan_notes;
 mod projects_page;
 #[path = "reading.rs"]
 mod reading;
+#[path = "read_aloud.rs"]
+mod read_aloud;
 #[path = "readable.rs"]
 mod readable;
 #[path = "chat_pulls.rs"]
@@ -157,6 +159,8 @@ mod said_into;
 mod said_elsewhere;
 #[path = "said_to_cards.rs"]
 mod said_to_cards;
+#[path = "said_pictures.rs"]
+mod said_pictures;
 #[path = "search.rs"]
 mod search;
 #[path = "scheduling.rs"]

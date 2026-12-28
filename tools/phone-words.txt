@@ -23,6 +23,7 @@ file bridge/profile.rs
 file bridge/worker.rs
 file browser.rs
 file capabilities.rs
+file chat/aloud
 file chat/brief.rs
 file chat/drive/calls.rs
 file chat/drive/dialect.rs

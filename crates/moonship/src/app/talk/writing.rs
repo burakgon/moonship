@@ -606,6 +606,7 @@ impl Talk {
                 Press::WaitOpen(id) => format!("wait-open-{id}"),
                 Press::WaitDone(id) => format!("wait-done-{id}"),
                 Press::Helper(id) => format!("helper-{id}"),
+                Press::Aloud(bar) => format!("aloud-{}", bar.name()),
                 Press::Field => continue,
             };
             let said = match press {
@@ -2533,6 +2534,10 @@ impl Talk {
             Press::WaitOpen(id) => self.wait_opens(&id),
             Press::WaitDone(id) => self.wait_is_done(&id),
             Press::Helper(id) => self.show_helper(id),
+            Press::Aloud(bar) => {
+                let under = self.hit_place(&Press::Aloud(bar));
+                self.read_bar(bar, under);
+            }
         }
     }
 
@@ -2609,6 +2614,7 @@ impl Talk {
             ("look", _) => self.look_offer(key),
             ("mend", _) => self.mend(key),
             ("going", _) => self.going_picked(key),
+            ("aloud", _) => self.read_speed(key),
             ("named", _) => self.which(key),
             ("park", _) => self.park(),
             ("parked", Some(n)) => self.take_parked(n),

@@ -18,7 +18,7 @@ mod worked;
 use looks::Looks;
 pub use names::Kept;
 use seek::{From, Seek};
-pub use words::{begins_at, ends_at};
+pub use words::{begins_at, ends_at, named};
 use words::{Said, said_in};
 pub use worked::{Around, Did, STEPS, Step};
 use worked::{Steps, Worked};

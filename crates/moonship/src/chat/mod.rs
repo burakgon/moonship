@@ -4,6 +4,8 @@
 //! journal and serves it on a socket of its own; the same command reads,
 //! sends, stops and answers from a script.
 
+/// What is said of an answer read aloud (0.51).
+pub(crate) mod aloud;
 mod asked;
 mod beside;
 pub mod diff;

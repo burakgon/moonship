@@ -822,6 +822,8 @@ impl Viewer {
     pub(super) fn voice_after(&mut self, view: View, now: Instant) {
         if self.voice.take_began() {
             windows::tell_others(view, || windows::Word::Hush);
+            // Nor does it hear what is read aloud.
+            self.aloud_stops(view);
             self.voice.asked = self.voice.target().is_some_and(|target| self.asks_in(target));
         }
         if self.voice.take_rekeyed() {
@@ -881,10 +883,12 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// A person talks in another window now: what was said here until then
-    /// lands where it was said.
+    /// A person talks in another window now, or has something read there: what
+    /// was said here until then lands where it was said, and nothing is read
+    /// here any more.
     pub(super) fn voice_hushed(&mut self, view: View) {
         let now = Instant::now();
+        self.aloud_stops(view);
         self.voice.hush(now);
         self.voice_after(view, now);
         view.request_frame();

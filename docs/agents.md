@@ -361,6 +361,16 @@ On Linux everything but Apple Speech is there, recorded with `pw-record`, `parec
 
 On an iPhone or iPad the microphone stands beside Send in a chat and on the page of new work. The device hears by itself, with the recognizer of its system, and nothing you say leaves it; no service hears there, and your keys stay on your computers. Hold the microphone for the language and for who hears; **Settings › Talk Instead of Typing** has both, too.
 
+## Have an answer read aloud
+
+Right-click an answer and choose **Read Aloud**. The voices of this computer read it, and nothing of it is sent anywhere: on a Mac the system's, the better ones first that you downloaded for a language, on Linux those of Speech Dispatcher or `espeak-ng`. A computer that has none does not offer it. **Read Aloud** in the Edit menu reads the last answer of the chat in front; it can have a key of its own in **Keyboard Shortcuts…**.
+
+A bar stands over the field while an answer is read, with pause, the speed, from 0.75× to 1.5×, and stop. The paragraph is lit, and in it the word that is said, and the view goes along with it. Scroll away and it leaves you where you are; **Go to Current Line** in the bar leads back. Press a word, and it is read on from there.
+
+Each sentence is read in its own language. A link is read by its words and not by its address, a file by its name and its line, a table row by row, and of code you hear how long it is: “Code, 12 lines”. What is folded away in the answer is read by its title alone, and with all that is in it once you open it.
+
+Look at something else and it reads on. A sign where that of talking stands has pause, the name of the conversation, which leads there, and stop. It ends as you begin to talk, as you have another answer read, in any window, and as you close its tab.
+
 ## Set your agents up
 
 Claude Code, Codex, OpenCode, Pi and Antigravity can know Moonship: a skill teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts.

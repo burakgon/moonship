@@ -1003,6 +1003,8 @@ pub enum Press {
     WaitDone(String),
     /// Show, beside what a Helper asks that the agent began: its card.
     Helper(String),
+    /// A button of the bar of what is read aloud (0.51).
+    Aloud(super::aloud::Bar),
 }
 
 /// How full a conversation is, in words: `84K of 1M tokens · 8%`.

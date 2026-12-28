@@ -167,7 +167,7 @@ pub struct Point {
 /// What a press takes at once: a place between two characters, the word
 /// there, or the whole line, with what only the column broke of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Grain {
+pub(super) enum Grain {
     Place,
     Word,
     Line,
@@ -512,6 +512,8 @@ pub struct Talk {
     pub(super) waker: desktop::window::Waker,
     /// The head, the rail, the strip and the card about the conversation.
     pub(super) reading: super::reading::Reading,
+    /// What of it is read aloud (0.51).
+    pub(super) read: super::aloud::Read,
     pub(super) messages: super::messages::Messages,
     /// The panel a command opened over the field (0.29), and where the
     /// pointer is, for it to light what it is over.
@@ -655,6 +657,9 @@ pub enum Want {
     /// A page an agent drew into its answer in the chat of a Terminal, to be
     /// opened large.
     Page(u32, Box<super::visual::Whole>),
+    /// What reads aloud is to do so another way, or from somewhere else
+    /// (0.51).
+    Aloud(super::aloud::Asks),
 }
 
 impl Talk {
@@ -781,6 +786,7 @@ impl Talk {
             look_lens: Default::default(),
             look_asked: None,
             reading: Default::default(),
+            read: Default::default(),
             messages: Default::default(),
             takeback: Default::default(),
             there: Default::default(),
@@ -1354,6 +1360,10 @@ impl Talk {
         }
     }
 
+    pub(super) fn row(&self, k: usize) -> Option<&Row> {
+        self.built.as_ref()?.1.rows.get(k)
+    }
+
     /// Scrolls by `dy` points.
     pub fn scroll(&mut self, frame: &Frame, dy: f64) {
         self.moving = None;
@@ -1372,10 +1382,12 @@ impl Talk {
             self.reading.at_end(&self.conv);
         }
         self.place.moved();
+        self.read.moves();
     }
 
     pub fn follow_end(&mut self) {
         (self.follow, self.moving) = (true, None);
+        self.read.moves();
         self.reading.at_end(&self.conv);
     }
 
@@ -1391,6 +1403,7 @@ impl Talk {
     pub(super) fn show_at(&mut self, y: f64) {
         (self.follow, self.moving) = (false, None);
         self.place.moved();
+        self.read.moves();
         self.top = (y - 12.).max(0.);
     }
 
@@ -1401,6 +1414,7 @@ impl Talk {
         self.top = -self.under_card(frame);
         self.reading.bring = None;
         self.place.moved();
+        self.read.moves();
         self.place.go_to_top(self.conv.more);
     }
 
@@ -1549,6 +1563,7 @@ impl Talk {
         }
         let Some(y) = y else { return };
         self.follow = false;
+        self.read.moves();
         self.top = y - self.brought(frame);
     }
 
@@ -1605,7 +1620,7 @@ impl Talk {
         None
     }
 
-    fn pans_of(&self, row: &Row) -> &[f64] {
+    pub(super) fn pans_of(&self, row: &Row) -> &[f64] {
         self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice)
     }
 
@@ -1901,6 +1916,7 @@ impl Talk {
     pub fn mouse_down(&mut self, hit: Option<Hit>, shift: bool, clicks: usize) {
         match hit {
             Some(Hit::Text(point)) => {
+                self.read_pressed();
                 let (grain, taken) = match (&self.selection, shift) {
                     (Some((a, _)), true) => (Grain::Place, (a.clone(), point)),
                     _ => {
@@ -1986,7 +2002,7 @@ impl Talk {
     }
 
     /// What a press at `point` takes at once.
-    fn taken(&self, point: &Point, grain: Grain) -> (Point, Point) {
+    pub(super) fn taken(&self, point: &Point, grain: Grain) -> (Point, Point) {
         let laid = self.built.as_ref().and_then(|(_, built)| built.rows.get(point.row)).and_then(laid_of);
         laid.map_or_else(|| (point.clone(), point.clone()), |laid| taken_in(laid, point, grain))
     }
@@ -1998,8 +2014,8 @@ impl Talk {
             return;
         }
         if self.selecting.take().is_some() {
-            if self.selection.as_ref().is_some_and(|(a, b)| a == b) {
-                self.selection = None;
+            if let Some((at, _)) = self.selection.take_if(|(a, b)| a == b) {
+                self.read_on_from(&at);
             }
             return;
         }
@@ -2165,6 +2181,7 @@ impl Talk {
         let current = self.find.as_ref().and_then(|f| f.current().cloned());
         let mut drawn = 0;
         let noted = self.plans_noted();
+        let read = self.read_now().cloned();
         let mut turns = false;
         let Some((_, built)) = &self.built else { return };
         let copied = self.copied.as_ref().map(|(what, _)| what.as_str());
@@ -2236,7 +2253,11 @@ impl Talk {
                 p.fill(Rect { x: words.x - px(8.), width: words.width + px(16.), ..words }, 7., tint(t.chrome.status[2], if t.is_dark() { 0x38 } else { 0x4c }));
                 drawn += 1;
             }
-            drawn += paint_row(row, k, p, t, x, y, frame, spin, &near, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
+            let pans = self.pans.get(&(row.id.clone(), row.part)).map_or(&[][..], Vec::as_slice);
+            if let Some(read) = read.as_ref().filter(|read| read.lit.item == row.id) {
+                super::aloud::light(p, t, row, read, (x, y), frame.feed, pans);
+            }
+            drawn += paint_row(row, k, p, t, x, y, frame, spin, &near, (selection.as_ref(), found), pans, &mut want);
             if let Some((sheet, false)) = &sheet {
                 self.plans.paint_cards(p, t, sheet, on, self.focused);
                 p.marks.push(Mark::Clip(Some(frame.feed)));
@@ -2327,6 +2348,7 @@ impl Talk {
             let _ = writeln!(out, "talk-landed {id} 0 0 0 0");
         }
         self.describe_reading(frame, out);
+        self.describe_read(frame, origin, out);
         if self.marking.is_some() {
             self.describe_marking(&frame.usual().0, out);
             return;
@@ -2635,7 +2657,7 @@ fn src_from(laid: &text::Laid, (line, char): (usize, usize), to: Option<(usize, 
 
 /// The byte of `source` where the `char`th character of a line was written,
 /// or where the words before it end.
-fn src_at(laid: &text::Laid, line: usize, char: usize, source: &str) -> usize {
+pub(super) fn src_at(laid: &text::Laid, line: usize, char: usize, source: &str) -> usize {
     let Some(l) = laid.lines.get(line) else { return source.len() };
     let mut left = text::whole(l, char, true);
     for run in &l.runs {
@@ -2679,7 +2701,7 @@ fn written(run: &text::Run, count: usize, source: &str) -> usize {
 }
 
 /// How far a line's table was moved sideways.
-fn shift(line: &text::Line, pans: &[f64]) -> f64 {
+pub(super) fn shift(line: &text::Line, pans: &[f64]) -> f64 {
     text::moved_by(line.pan, pans)
 }
 
@@ -3431,7 +3453,7 @@ pub(super) fn blend(ground: [u8; 3], over: [u8; 3], alpha: u8) -> [u8; 3] {
     [mix(ground[0], over[0]), mix(ground[1], over[1]), mix(ground[2], over[2])]
 }
 
-fn intersect(a: Rect, b: Rect) -> Rect {
+pub(super) fn intersect(a: Rect, b: Rect) -> Rect {
     let x = a.x.max(b.x);
     let y = a.y.max(b.y);
     let right = (a.x + a.width).min(b.x + b.width);
@@ -3440,7 +3462,7 @@ fn intersect(a: Rect, b: Rect) -> Rect {
 }
 
 /// Where `count` characters of a line end, from its start, in points.
-fn x_at(line: &text::Line, count: usize) -> f64 {
+pub(super) fn x_at(line: &text::Line, count: usize) -> f64 {
     let mut left = count;
     for run in &line.runs {
         let n = run.text.chars().count();

@@ -5,6 +5,7 @@
 //! whose program it is shows as its chat while the chat's form is a chat.
 
 pub(crate) mod access;
+pub(crate) mod aloud;
 mod anew;
 mod answers;
 mod apart;
@@ -119,6 +120,7 @@ pub(super) use size::{grown, set_text_size, zoom};
 pub(super) use view::{composer_face, set_widest};
 
 use crate::app::{
+    aloud::{Answer, says_anything},
     card::Paint,
     connection::Connection,
     menus::Command,
@@ -126,6 +128,7 @@ use crate::app::{
     theme::Theme,
 };
 use crate::app::line_notes::card::Press;
+use crate::chat::aloud::Folds;
 use desktop::window::{Dropped, Event, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -253,6 +256,10 @@ pub(crate) struct Talks {
     feet: RefCell<Vec<crate::app::sidebar::Rect>>,
     /// A chat drawn last shows the ring of tests that still run.
     turns: std::cell::Cell<bool>,
+    /// One is on its way to what is read in it, and one has the bar of that
+    /// (0.51).
+    glides: std::cell::Cell<bool>,
+    reads_here: std::cell::Cell<bool>,
 }
 
 /// Why words handed to a chat did not go into its field (`Talks::paste_now`):
@@ -761,6 +768,21 @@ impl Talks {
         }
     }
 
+    /// What is read aloud of which chat now, for it to show that.
+    pub fn reads(&self, read: Option<(&crate::app::aloud::Of, crate::app::aloud::Shown)>) {
+        self.reads_here.set(false);
+        for talk in self.talks.borrow_mut().iter_mut() {
+            let its = read.as_ref().filter(|(of, _)| talk.terminal == of.chat && talk.route.same(&of.route));
+            talk.reads(its.map(|(_, shown)| shown.clone()));
+        }
+    }
+
+    /// Whether the bar of what is read stands in one of them, as they were
+    /// drawn last.
+    pub fn reads_in_sight(&self) -> bool {
+        self.reads_here.get()
+    }
+
     /// Whether the chat in front has the keys for its text.
     pub fn typing(&self, route: &Connection, bar: &Bar) -> bool {
         bar.selection().is_some_and(|id| self.shows(route, bar, id) == Some(true))
@@ -982,6 +1004,7 @@ impl Talks {
                             (Some(composer::Press::Unquote(_)), _) => Some("Remove this quote".to_owned()),
                             (Some(composer::Press::Unfile(_)), _) => Some("Remove this file".to_owned()),
                             (Some(composer::Press::SendAll), _) => Some(talk.sends_all().to_owned()),
+                            (Some(composer::Press::Aloud(bar)), _) => talk.read_tip(*bar),
                             _ => None,
                         }.as_deref());
                         talk.hover = lit;
@@ -1300,6 +1323,28 @@ impl Talks {
         talk.conv.items.iter().rev().filter(|i| i.kind == "text").map(visual::said).find(|said| !said.trim().is_empty()).map(Cow::into_owned)
     }
 
+    /// The answer `item` of the chat of `id`, or the last it has. None where
+    /// it is still written, or says nothing.
+    pub fn to_read(&self, route: &Connection, id: u32, item: Option<&str>) -> Option<Answer> {
+        let talks = self.talks.borrow();
+        let talk = talks.iter().find(|t| t.terminal == id && t.route.same(route))?;
+        let folds = |i: &model::Item| &talk.opened.parts_of(i).folds;
+        let whole = |i: &&model::Item| i.kind == "text" && i.inside.is_none() && !i.open() && says_anything(i.str("text"), folds(i));
+        let found = match item {
+            Some(item) => talk.conv.get(item).filter(whole),
+            None => talk.conv.items.iter().rev().find(whole),
+        };
+        found.map(|i| Answer { item: i.id.clone(), words: i.str("text").to_owned(), folds: folds(i).clone() })
+    }
+
+    /// What of the answer `item` that folds was opened or shut in the chat of
+    /// `id`.
+    pub fn folds(&self, route: &Connection, id: u32, item: &str) -> Option<Folds> {
+        let talks = self.talks.borrow();
+        let talk = talks.iter().find(|t| t.terminal == id && t.route.same(route))?;
+        Some(talk.opened.parts_of(talk.conv.get(item)?).folds.clone())
+    }
+
     /// Hands the chat of `id` a file that stayed behind on another computer,
     /// or why it did not come.
     pub fn brought(&mut self, route: &Connection, id: u32, path: &str, came: Result<String, String>) {
@@ -1412,6 +1457,7 @@ impl Talks {
                 let _size = size::held();
                 talk.move_on(&frame, talk.focused);
                 talk.show_found(&frame);
+                talk.go_along(&frame, Instant::now());
                 talk.paint(&frame, &mut Paint { marks: p.marks, scale: frame.scale }, theme, spin);
                 if talk.says_away() {
                     self.said_away.set(true);
@@ -1419,6 +1465,12 @@ impl Talks {
                 self.feet.borrow_mut().extend(talk.foot);
                 if talk.turns {
                     self.turns.set(true);
+                }
+                if talk.read.glides() {
+                    self.glides.set(true);
+                }
+                if talk.shows_reading() {
+                    self.reads_here.set(true);
                 }
                 talk.older(&frame);
                 if talk.focused {
@@ -1473,6 +1525,13 @@ impl Talks {
     /// time they are drawn.
     pub fn turns(&self) -> bool {
         self.turns.take()
+    }
+
+    /// Whether one of them goes along with what is read in it, and is on its
+    /// way there: the next frame has it further. Once for each time they are
+    /// drawn.
+    pub fn glides(&self) -> bool {
+        self.glides.take()
     }
 
     /// The card of each chat that asks, again, over the Panes faded for not
