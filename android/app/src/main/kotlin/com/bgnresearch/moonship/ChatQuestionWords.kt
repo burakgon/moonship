@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
-/** What an agent asks, its Markdown read: a first paragraph is the title of its card, and what comes after it stands under that as in any message. */
+/** What an agent asks, its Markdown read: a first paragraph is the title of its card, or of one that also explains itself the question it begins with; and what comes after
+ * that stands under it as in any message. */
 internal data class AskedWords(
     /** None where the plane's head would not hold it, or it begins otherwise: then that says who asks, and all of it stands over the choices. */
     val title: List<MdSpan>?,
@@ -10,15 +11,18 @@ internal data class AskedWords(
         /** [fits] tells whether a table has room in the card. Nothing moves sideways there: with one that has none all stands as it was written. */
         fun of(asked: String, fits: (MdBlock.Table) -> Boolean = { true }): AskedWords {
             val words = visible(asked, breaks = false)
-            val blocks = ChatMarkdown.read(words)
+            val lead = QuestionLead.of(words)?.takeIf { it.asks.length <= LONG_TITLE }
+            val blocks = ChatMarkdown.read(lead?.rest ?: words)
             if (!tables(blocks).all(fits)) return AskedWords(null, listOf(MdBlock.Paragraph(listOf(MdSpan(words)))))
+            if (lead != null) return AskedWords(listOf(MdSpan(lead.asks)), blocks)
             val first = (blocks.firstOrNull() as? MdBlock.Paragraph)?.spans?.takeIf { it.said.length <= LONG_TITLE }
             return if (first == null) AskedWords(null, blocks) else AskedWords(first, blocks.drop(1))
         }
 
-        /** Its first line that has words, without their marks. */
-        fun begins(asked: String): String = ChatPiece.of(ChatMarkdown.read(visible(asked, breaks = false))).asSequence()
-            .flatMap { it.words.lineSequence() }.firstOrNull { it.isNotBlank() }.orEmpty()
+        /** The question it begins with, else its first line that has words, without their marks. */
+        fun begins(asked: String): String = visible(asked, breaks = false).let { words ->
+            QuestionLead.of(words)?.asks ?: ChatPiece.of(ChatMarkdown.read(words)).asSequence().flatMap { it.words.lineSequence() }.firstOrNull { it.isNotBlank() }.orEmpty()
+        }
 
         private fun tables(blocks: List<MdBlock>): List<MdBlock.Table> = blocks.flatMap { block ->
             when (block) {

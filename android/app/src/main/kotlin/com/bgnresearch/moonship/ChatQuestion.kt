@@ -48,8 +48,8 @@ import com.bgnresearch.moonship.kit.scrolls
 import org.json.JSONObject
 
 /** A question of the agent's over the field, one at a time: its choices as rows, Skip and Answer, and the way back to the one before. What is written in
- * the field under it is the answer of one's own; Answer takes it, and so does the field's Send. Its arrow folds it to a line, and the field is for a
- * message then. */
+ * the field under it is the answer of one's own, or stands beside the choice where the card takes both, and its files with it; Answer takes it, and so does
+ * the field's Send. Its arrow folds it to a line, and the field is for a message then. */
 @Composable
 internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean, keys: CardKeys, modifier: Modifier, unfold: () -> Unit) {
     val asks = room.asks
@@ -61,8 +61,11 @@ internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean
     val many = front.optBoolean("many")
     val chosen = draft.chosen[question].orEmpty()
     val own = draft.own[question]?.trim()?.ifEmpty { null }
+    val files = draft.files[question].orEmpty()
     val ready = settled(room, card)
     val can = asks.answers(ask)
+    // A file for it is still being read: it goes with it.
+    val waits = room.writing.waits
     val written = front.optString("title").ifEmpty { card.title }
     var wide by remember { mutableIntStateOf(0) }
     val least = leastTable()
@@ -72,7 +75,7 @@ internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean
     val head = if (folded) begins else asked.title?.said ?: t(R.string.card_asks, agent)
     val link = LocalChatLink.current
     val scroll = rememberScrollState()
-    fun finish(skip: Boolean) { if (ready && asks.takesPress) asks.finish(skip) }
+    fun finish(skip: Boolean) { if (ready && asks.takesPress && (skip || !waits)) asks.finish(skip) }
     fun choose(choice: String) { if (asks.takesPress) asks.choose(choice) }
     Keyed(keys, CardKeys.Does(enter = { if (can) finish(skip = false) }.takeIf { !folded }, back = asks::back.takeIf { !folded && at > 0 }, forth = asks::forth.takeIf { !folded },
         fold = { if (folded) unfold() else asks.fold(true) }))
@@ -85,7 +88,7 @@ internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean
             // With nothing to go on to, passing it over stops the agent.
             val stops = at == ask.all.lastIndex && card.json.optString("skip") == "stop"
             AnswerPair(t(if (stops) R.string.chat_stop else R.string.card_skip), t(if (ask.last(at)) R.string.card_answer else R.string.next), { finish(skip = true) },
-                { finish(skip = false) }, plainEnabled = ready, mainEnabled = ready && can, plainTag = "question-skip", mainTag = "question-answer",
+                { finish(skip = false) }, plainEnabled = ready, mainEnabled = ready && can, busy = waits, plainTag = "question-skip", mainTag = "question-answer",
                 onBack = asks::back.takeIf { at > 0 }, backTag = "question-back")
             ToTerminal(room, card, main = false)
         }) {
@@ -107,8 +110,11 @@ internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean
                 }
             }
             // While something else is written in the field: they are given with the rest, or go there. No marks are read in them.
-            if (own != null) ChoiceRow(ChoiceWords(listOf(MdSpan("“$own”")), emptyList(), false), on = true, many, ready, "choice-own", line = choices.isNotEmpty()) {
-                if (asks.takesPress) asks.takeBack()
+            if (own != null || files.isNotEmpty()) {
+                val names = files.joinToString(", ") { visible(it.name, breaks = false) }
+                val words = if (own == null) ChoiceWords(listOf(MdSpan(names)), emptyList(), false)
+                    else ChoiceWords(listOf(MdSpan("“$own”")), if (names.isEmpty()) emptyList() else listOf(MdSpan(names)), false)
+                ChoiceRow(words, on = true, many || chosen.isNotEmpty(), ready, "choice-own", line = choices.isNotEmpty()) { if (asks.takesPress) asks.takeBack() }
             }
         }
     }

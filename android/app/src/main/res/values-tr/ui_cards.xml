@@ -15,6 +15,9 @@
     <string name="card_answer">Yanıtla</string>
     <string name="card_own">Ya da kendi sözlerinizle yanıtlayın</string>
     <string name="card_own_short">Ya da kendiniz yazın</string>
+    <string name="card_note">Seçiminize bir not ekleyin</string>
+    <string name="card_note_short">Not ekle</string>
+    <string name="card_files_most">Bir yanıtla en çok 10 dosya gidebilir.</string>
     <string name="card_renews">%1$s yenilenir</string>
     <string name="card_go_on_at">%1$s Sürdür</string>
     <string name="card_go_on_now">Şimdi Devam Et</string>

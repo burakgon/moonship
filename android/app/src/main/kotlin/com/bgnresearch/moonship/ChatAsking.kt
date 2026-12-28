@@ -11,6 +11,7 @@ import com.bgnresearch.moonship.bridge.ChatChange
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatRefusal
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -28,8 +29,8 @@ internal enum class AllowPress {
 }
 
 /** What the agent asks at a chat's foot and how it is answered from here, and which words of the field are for it. Those begun in the
- * empty field under a card are its answer, and no other's. Those begun before it came, put in the field otherwise, or with a file or
- * a quote beside them are a message of their own, which waits.
+ * empty field under a card are its answer, and no other's, and so are the files beside them where it takes any. Those begun before it came, put
+ * in the field otherwise, or with a file it does not take or a quote beside them are a message of their own, which waits.
  *
  * It goes on while nobody looks at the chat: a question that goes meanwhile leaves in the field what was written for it. */
 @Stable
@@ -40,8 +41,11 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     private val keeper = QuestionKeeper(keep, clock)
     private val field = object : AnswerField {
         override var text by writing::sharedText
+        override var files by writing::sharedFiles
         override var note by writing::note
     }
+
+    init { writing.late = ::late }
 
     /** The person answers here. */
     var onAnswer: () -> Unit = {}
@@ -132,6 +136,8 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
 
     /** The next question comes once the choice for this one was seen. */
     private var going: Job? = null
+    /** When a choice was last made. */
+    private var choseAt = Long.MIN_VALUE / 2
     /** How far the person came in the questions of the card in sight. */
     private var reached: Pair<String, Int>? = null
 
@@ -169,17 +175,34 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         showOwn()
     }
 
-    /** The field's words that are the answer to the question in front are kept with it, and leave the field. */
+    /** The field's words and files that are the answer to the question in front are kept with it, and leave the field. */
     private fun keeps(card: ChatAsk.Question) {
         val own = writing.instead ?: return
         val draft = draft(card)
         val front = card.front(draft)
         val question = front.optString("id")
-        if (!front.optBoolean("many") && !draft.chosen[question].isNullOrEmpty()) return
+        if (!front.optBoolean("many") && !card.notes && !draft.chosen[question].isNullOrEmpty()) return
         // Before they leave the field.
-        keeper.update(card.item.id, draft.copy(own = draft.own + (question to joined(draft.own[question].orEmpty(), own))))
-        writing.write("")
+        keeper.update(card.item.id, draft.with(question, own, writing.files.toList()))
+        writing.given()
     }
+
+    /** A [file] for the question that is kept by [key] came as another one was in front already: it is kept with its own. */
+    private fun late(file: ChatFile, key: String): Boolean {
+        val card = card as? ChatAsk.Question ?: return false
+        val question = card.all.indices.firstOrNull { card.takes(it) == key }?.let { card.all[it].optString("id") } ?: return false
+        if (card.item.id in answering) return false
+        keeper.update(card.item.id, draft(card).with(question, "", listOf(file)))
+        return true
+    }
+
+    /** The one choice of the question in front has been made, and what is written now stands beside it. */
+    val notes: Boolean
+        get() {
+            val card = card as? ChatAsk.Question ?: return false
+            val draft = draft(card)
+            return card.notes && card.front(draft).let { !it.optBoolean("many") && !draft.chosen[it.optString("id")].isNullOrEmpty() }
+        }
 
     /** The card that the words begun now are for. The answer to a question is all that was written for it: what is written while that is on its
      * way is no part of it any more. One that is folded to a line takes none: they are a message then. */
@@ -190,7 +213,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
             val away = card.item.id in answering
             return when (card) {
                 is ChatAsk.Allow -> card.takes(0)?.let { Taking(it, no = true, away) }
-                is ChatAsk.Question -> card.takes(card.at(draft(card)))?.takeUnless { away }?.let { Taking(it, no = false) }
+                is ChatAsk.Question -> card.takes(card.at(draft(card)))?.takeUnless { away }?.let { Taking(it, no = false, files = card.notes) }
             }
         }
 
@@ -228,9 +251,12 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         checking = wait?.let { scope.launch { delay(it + 50); follow() } }
     }
 
-    /** What [id] was answered with, by each of its questions; none where it was not answered. In the agent's Terminal nobody tells with what. */
-    private fun given(id: String): Map<String, List<String>>? =
-        line.item(id)?.takeIf { it.state == "answered" }?.let { it.json.optJSONObject("answer")?.optJSONObject("answers").lists() }
+    /** What [id] was answered with, by each of its questions, and the words beside it; none where it was not answered. In the agent's Terminal nobody tells with what. */
+    private fun given(id: String): Map<String, List<String>>? = line.item(id)?.takeIf { it.state == "answered" }?.let { item ->
+        val answer = item.json.optJSONObject("answer")
+        val notes = answer?.optJSONObject("notes")
+        answer?.optJSONObject("answers").lists().mapValues { (question, all) -> all + listOfNotNull(notes?.opt(question) as? String) }
+    }
 
     private fun turned() {
         val now = when (val card = card) {
@@ -317,7 +343,8 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     }
 
     /** [choice] of the question in front is pressed. The only one of a question is its answer in place of words of one's own: those in the
-     * field stay there. Of several questions the next comes once it was seen; on the last it waits for Answer, which sends them all. */
+     * field stay there. Where both can be given they stand beside it, and the same choice pressed again leaves them as the answer alone. Of several
+     * questions the next comes once it was seen; on the last it waits for Answer, which sends them all. */
     fun choose(choice: String) {
         val card = card as? ChatAsk.Question ?: return
         if (card.item.id in answering) return
@@ -328,28 +355,35 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         val question = front.optString("id")
         val chosen = draft.chosen[question].orEmpty()
         if (front.optBoolean("many")) keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to if (choice in chosen) chosen - choice else chosen + choice)))
+        else if (card.notes && chosen == listOf(choice) && clock() - choseAt > TWICE && (writing.instead != null || !draft.own[question].isNullOrBlank() || !draft.files[question].isNullOrEmpty()))
+            keeper.update(card.item.id, draft.copy(chosen = draft.chosen - question))
         else {
-            leaves(draft.own[question])
-            keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to listOf(choice)), own = draft.own - question))
+            choseAt = clock()
+            if (card.notes) keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to listOf(choice))))
+            else {
+                leaves(draft.own[question])
+                keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to listOf(choice)), own = draft.own - question))
+            }
             // Where one can see what they would look like, each is looked at first.
             if (!card.last(card.at(draft)) && choicesOf(front).all { ChatPreview.of(it) == null }) goesOn()
         }
     }
 
-    /** Words of one's own that the question in front holds are a message again, in the field. */
+    /** Words and files of one's own that the question in front holds are a message again, in the field. */
     fun takeBack() {
         val card = card as? ChatAsk.Question ?: return
         if (card.item.id in answering) return
         val draft = draft(card)
         val question = card.front(draft).optString("id")
-        leaves(draft.own[question])
-        keeper.update(card.item.id, draft.copy(own = draft.own - question))
+        leaves(draft.own[question], draft.files[question].orEmpty())
+        keeper.update(card.item.id, draft.without(question))
     }
 
-    /** What the person has written after a choice is the answer in its place, where there is only one. */
+    /** What the person has written after a choice is the answer in its place, where there is only one and nothing goes beside it. */
     fun written() {
         going?.cancel()
         val card = card as? ChatAsk.Question ?: return
+        if (card.notes) return
         val draft = draft(card)
         val front = card.front(draft)
         val question = front.optString("id")
@@ -361,12 +395,12 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     fun answers(card: ChatAsk.Question): Boolean {
         val draft = draft(card)
         val question = card.front(draft).optString("id")
-        return !draft.chosen[question].isNullOrEmpty() || !draft.own[question].isNullOrBlank() || writing.instead != null
+        return !draft.chosen[question].isNullOrEmpty() || !draft.own[question].isNullOrBlank() || !draft.files[question].isNullOrEmpty() || writing.instead != null
     }
 
     /** The question in front is answered with its choice, or with what was written in the field for it; [skip] passes over it. Said from the
-     * field ([words]) the words are the answer, whatever is chosen. With the last of them all are given. While the agent does not ask it, it
-     * takes no answer and keeps all. */
+     * field ([words]) the words are the answer, whatever is chosen, unless they can stand beside that. With the last of them all are given. While the
+     * agent does not ask it, it takes no answer and keeps all. */
     fun finish(skip: Boolean = false, words: Boolean = false) {
         if (card.let { it is ChatAsk.Question && it.item.id !in answering }) writing.feels(Felt.Heard)
         gives(skip, words)
@@ -388,13 +422,13 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         val question = card.all[at].optString("id")
         val own = writing.instead
         if (skip) {
-            leaves(draft.own[question])
-            draft = draft.copy(chosen = draft.chosen - question, own = draft.own - question)
-        } else if (own != null && (words || many || draft.chosen[question].isNullOrEmpty())) {
-            draft = draft.copy(own = draft.own + (question to joined(draft.own[question].orEmpty(), own)), chosen = if (many) draft.chosen else draft.chosen - question)
+            leaves(draft.own[question], draft.files[question].orEmpty())
+            draft = draft.without(question).copy(chosen = draft.chosen - question)
+        } else if (own != null && (words || many || card.notes || draft.chosen[question].isNullOrEmpty())) {
+            draft = draft.with(question, own, writing.files.toList()).copy(chosen = if (many || card.notes) draft.chosen else draft.chosen - question)
             // They are kept with the question before they leave the field.
             keeper.update(id, draft)
-            writing.write("")
+            writing.given()
         }
         if (last) {
             keeper.update(id, draft)
@@ -408,20 +442,30 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
 
     private fun give(card: ChatAsk.Question, draft: QuestionDraft) {
         val id = card.item.id
+        val beside = HashMap<String, String>()
         val answers = card.all.associate { one ->
             val question = one.optString("id")
-            question to draft.chosen[question].orEmpty() + listOfNotNull(draft.own[question]?.trim()?.ifEmpty { null })
+            val chosen = draft.chosen[question].orEmpty()
+            val own = draft.own[question]?.trim()?.ifEmpty { null }
+            // Among several choices words are one more; to the only one they are what there is to say to it.
+            val note = own != null && card.notes && chosen.isNotEmpty() && !one.optBoolean("many")
+            if (note) beside[question] = own.orEmpty()
+            question to chosen + listOfNotNull(own.takeUnless { note })
         }
+        val key = UUID.randomUUID().toString()
         answering.add(id)
         notTaken.remove(id)
         onAnswer()
         keeper.sent(id)
         writing.sends(id)
         giving[id] = scope.launch {
-            val why = ask { line.answer(id, answers) }
+            val why = ask {
+                line.answer(id, answers, beside, draft.files.mapValues { (question, all) -> all.mapIndexed { at, file -> writing.upload("$key-$question-f$at", file) } })
+            }
             giving.remove(id)
             answering.remove(id)
             if (why == null) {
+                for (file in draft.allFiles) file.file.delete()
                 writing.arrived(id)
                 return@launch keeper.accepted(id)
             }
@@ -450,15 +494,17 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         val takes = taking ?: return
         val draft = draft(card)
         val question = card.front(draft).optString("id")
-        val words = draft.own[question]?.trim()?.ifEmpty { null } ?: return
-        if (!writing.clear) return
-        writing.again(words, takes.key)
-        keeper.update(card.item.id, draft.copy(own = draft.own - question))
+        val words = draft.own[question]?.trim().orEmpty()
+        val files = draft.files[question].orEmpty()
+        if (words.isEmpty() && files.isEmpty() || !writing.clear) return
+        writing.again(words, takes.key, files)
+        keeper.update(card.item.id, draft.without(question))
     }
 
-    /** [words] that are no answer any more are a message of their own, after what stands in the field. */
-    private fun leaves(words: String?) {
+    /** [words] and [files] that are no answer any more are a message of their own, after what stands in the field. */
+    private fun leaves(words: String?, files: List<ChatFile> = emptyList()) {
         if (!words.isNullOrBlank()) field.text = joined(field.text, words.trim())
+        if (files.isNotEmpty()) field.files = field.files + files
     }
 
     private companion object {
@@ -466,5 +512,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         const val GO_ON = "continue"
         /** How long a choice is seen before the next question comes. */
         const val SEEN = 200L
+        /** A choice pressed again sooner was pressed twice by one finger. */
+        const val TWICE = 500L
     }
 }

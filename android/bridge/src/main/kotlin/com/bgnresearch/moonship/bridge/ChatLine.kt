@@ -500,10 +500,13 @@ class ChatLine(
             if (!words.isNullOrBlank()) put("words", words)
             if (copy.isNotEmpty()) put("copy", JSONArray(copy))
         })
-    suspend fun answer(ask: String, answers: Map<String, List<String>>) =
-        ask(JSONObject().put("do", "answer").put("ask", ask).here().put("answers", JSONObject().apply {
-            for ((question, chosen) in answers) put(question, JSONArray(chosen))
-        }))
+    /** [notes]: words beside the choice of a question, and [files], as they were taken in, for each, where the card has `"notes"` (0.51). */
+    suspend fun answer(ask: String, answers: Map<String, List<String>>, notes: Map<String, String> = emptyMap(), files: Map<String, List<String>> = emptyMap()) =
+        ask(JSONObject().put("do", "answer").put("ask", ask).here().put("answers", answers.lists()).apply {
+            if (notes.isNotEmpty()) put("notes", JSONObject().apply { for ((question, words) in notes) put(question, words) })
+            if (files.isNotEmpty()) put("files", files.lists())
+        })
+    private fun Map<String, List<String>>.lists() = JSONObject().also { all -> for ((name, list) in this) all.put(name, JSONArray(list)) }
     /** The folder the screen shows as this is said (0.50): where the conversation works in another once it comes there, a message waits for a person to send it. */
     private fun JSONObject.here() = apply { folder?.let { put("in", it) } }
     /** One of the files it [ChatState.wants], as it is on the computer it was asked from; [failed]: why it could not be had. */

@@ -1123,8 +1123,8 @@ internal fun decided(item: ChatItem) = item.kind == "ask" && item.state == "answ
 
 /** A question that was answered, as it was asked, and its answer: none where it was passed over, or while only its Terminal knows it. */
 internal data class Decision(val question: String, val answers: List<Answer>) {
-    /** A choice by its name, whose marks are read, or [words] as they stand. */
-    data class Answer(val words: String, val marked: Boolean)
+    /** A choice by its name, whose marks are read, or [words] as they stand; or what was given [beside] that. */
+    data class Answer(val words: String, val marked: Boolean, val beside: Boolean = false)
 
     /** What was asked, as it is read: a list or code in it line by line. Where a link in it led is of no use any more. */
     val asked: List<MdSpan> get() {
@@ -1134,19 +1134,24 @@ internal data class Decision(val question: String, val answers: List<Answer>) {
     }
     /** What was answered, as it is read. */
     val answer: List<MdSpan> get() = answers.flatMapIndexed { at, one ->
-        listOfNotNull(MdSpan(", ").takeIf { at > 0 }) + if (one.marked) ChatMarkdown.words(one.words).map { it.copy(link = null) } else listOf(MdSpan(one.words))
+        listOfNotNull(MdSpan(if (one.beside) " · " else ", ").takeIf { at > 0 }) + if (one.marked) ChatMarkdown.words(one.words).map { it.copy(link = null) } else listOf(MdSpan(one.words))
     }
 }
 
 internal fun decisions(item: ChatItem): List<Decision> {
-    val given = item.json.optJSONObject("answer")?.optJSONObject("answers")
+    val answer = item.json.optJSONObject("answer")
+    val given = answer?.optJSONObject("answers")
     return item.objects("questions").map { question ->
-        val chosen = given?.optJSONArray(question.optString("id"))?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+        val id = question.optString("id")
+        val chosen = given?.optJSONArray(id)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
         val choices = question.optJSONArray("choices")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
-        Decision(visible(question.optString("title"), breaks = false), chosen.map { id ->
-            val name = choices.firstOrNull { it.optString("id") == id }?.optString("name")
-            Decision.Answer(visible(name ?: id, breaks = false), marked = name != null)
-        })
+        // What went beside the choice (0.51): the words that were said to it, and its files by their names.
+        val beside = listOfNotNull((answer?.optJSONObject("notes")?.opt(id) as? String)?.trim()?.ifEmpty { null }?.let { "“$it”" }) +
+            answer?.optJSONObject("files")?.optJSONArray(id)?.let { a -> (0 until a.length()).mapNotNull { at -> a.optJSONObject(at)?.optString("name")?.ifEmpty { null } } }.orEmpty()
+        Decision(visible(question.optString("title"), breaks = false), chosen.map { one ->
+            val name = choices.firstOrNull { it.optString("id") == one }?.optString("name")
+            Decision.Answer(visible(name ?: one, breaks = false), marked = name != null)
+        } + beside.map { Decision.Answer(visible(it, breaks = false), marked = false, beside = true) })
     }
 }
 

@@ -78,6 +78,8 @@ internal interface TakesFiles {
     fun insert(words: String)
     /** A file for the words that stand there now, once it is read. */
     fun take(name: String?, failed: () -> Unit, read: suspend () -> ChatFile)
+    /** Whether another one can go along. */
+    val takesMore: Boolean get() = true
 }
 
 /** What the phone is asked for to go with the words [writing] holds: photos of its own, one of the camera's, files, what was copied. What
@@ -158,7 +160,11 @@ internal class ChatPickers(private val name: String, private val writing: TakesF
         if (words.isNullOrEmpty()) tell(R.string.clipboard_empty) else writing.insert(words)
     }
 
-    private fun take(uri: Uri, image: Boolean) = writing.take(null, { tell(R.string.failure_read) }) {
+    private fun take(uri: Uri, image: Boolean) {
+        if (writing.takesMore) read(uri, image) else tell(R.string.card_files_most)
+    }
+
+    private fun read(uri: Uri, image: Boolean) = writing.take(null, { tell(R.string.failure_read) }) {
         order.withLock {
             val read = Attachment.read(app, uri, image)
             val shown = read.forAgent()

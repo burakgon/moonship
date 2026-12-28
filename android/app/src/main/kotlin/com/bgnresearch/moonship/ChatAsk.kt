@@ -29,6 +29,8 @@ internal sealed interface ChatAsk {
     /** A question with choices, or several of them, each asked in its turn. */
     data class Question(override val item: ChatItem) : ChatAsk {
         val all: List<JSONObject> = item.objects("questions")
+        /** Whether an answer takes words beside the choice it is, and files (0.51). */
+        val notes: Boolean = item.json.optBoolean("notes")
         /** What makes it the same one: it goes on under another id. */
         val print: String by lazy(LazyThreadSafetyMode.NONE) { questionPrint(item.json) ?: item.id }
 
@@ -53,6 +55,8 @@ internal data class Taking(
     val key: String,
     /** They go with its no; else they are the answer itself. */
     val no: Boolean,
+    /** Files that are chosen with them, or alone, are for it as well. */
+    val files: Boolean = false,
     /** Its answer is on its way: what is written meanwhile goes nowhere, and is there with the rest should that come back. */
     val away: Boolean = false)
 

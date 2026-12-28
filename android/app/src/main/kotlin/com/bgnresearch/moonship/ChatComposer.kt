@@ -79,13 +79,13 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     // Words begun now are for the card that stands: its no, or the answer of one's own. Ones begun before it are not, and the field says so to
     // whoever hears it.
     val none by remember(writing) { derivedStateOf { writing.field.text.isEmpty() } }
-    val card = room.asks.taking?.takeUnless { it.away }?.takeIf { if (none) writing.clear else says.instead }
+    val card = room.asks.taking?.takeUnless { it.away }?.takeIf { says.instead || none && writing.clear }
     val runs = "shell" in room.state?.can.orEmpty()
     val asks = t(R.string.foot_ask)
     val message = t(R.string.foot_message)
     val hints = when (card?.no) {
         true -> listOf(t(R.string.foot_instead))
-        false -> listOf(t(R.string.card_own), t(R.string.card_own_short))
+        false -> if (room.asks.notes) listOf(t(R.string.card_note), t(R.string.card_note_short)) else listOf(t(R.string.card_own), t(R.string.card_own_short))
         null -> if (writing.editing != null) listOf(message) else remember(asks, runs) { hintsOf(asks, runs) }
     }
     val proposed by remember(room) { derivedStateOf { room.proposed } }

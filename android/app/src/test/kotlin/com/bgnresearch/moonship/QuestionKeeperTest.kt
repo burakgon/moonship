@@ -21,6 +21,7 @@ class QuestionKeeperTest {
     private var keeper = opened()
     private val field = object : AnswerField {
         override var text = ""
+        override var files = emptyList<ChatFile>()
         override var note: FieldNote? = null
     }
     /** What was answered, with what for each of its questions. */

@@ -16,6 +16,10 @@
     <string name="card_answer">Answer</string>
     <string name="card_own">Or answer in your own words</string>
     <string name="card_own_short">Or write your own</string>
+    <!-- What the field takes once a choice is made. -->
+    <string name="card_note">Add a note to your choice</string>
+    <string name="card_note_short">Add a note</string>
+    <string name="card_files_most">An answer takes up to 10 files.</string>
     <!-- Its plan ran out, or it is not signed in. -->
     <string name="card_renews">Renews at %1$s</string>
     <string name="card_go_on_at">Go On at %1$s</string>
