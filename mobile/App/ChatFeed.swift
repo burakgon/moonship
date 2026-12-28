@@ -184,6 +184,8 @@ final class ChatFeed {
     /// went left them, or a conversation its Terminal showed before. And of
     /// a message sent from it that waits behind a card.
     var fieldNote: String?
+    /// What is typed on the cards that ask for a key.
+    let keys = ChatKeys()
     /// The agent's own commands and the files of its folder, once they were
     /// asked for: those of the conversation that is here.
     var commands = [ChatCommand]()
@@ -1886,6 +1888,7 @@ extension ChatFeed {
             notAsking()
         }
         followForms()
+        followKeys()
     }
 
     /// The question the agent asks now: what was chosen and written for it

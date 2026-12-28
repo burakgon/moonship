@@ -247,6 +247,7 @@ enum ChatAsk {
     /// The sign of that line: a no has no tick.
     static func sign(_ item: ChatItem) -> String {
         if item.state == "gone" { return "minus.circle" }
+        if item["of"]?.string == "secret" { return ChatSecret.isDeclined(item) ? "xmark.circle" : "checkmark.circle" }
         if isServers(item) { return declined(item) ? "xmark.circle" : "checkmark.circle" }
         let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == item["answer"]?["choice"]?.string }
         return named?["no"]?.bool == true ? "xmark.circle" : "checkmark.circle"
@@ -286,7 +287,9 @@ enum ChatAsk {
     static func line(_ item: ChatItem, said: String?, me: String, device: String) -> String {
         let answer = item["answer"]
         var words: String
-        if item.state == "gone" {
+        if item["of"]?.string == "secret" {
+            words = ChatSecret.line(item)
+        } else if item.state == "gone" {
             let title = ChatWords.local(item["title"]?.string ?? "")
             words =
                 (item["of"]?.string == "choose" ? ChatMarkdown.line(title) : title) + " "

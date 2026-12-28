@@ -42,6 +42,7 @@ extension ChatFeed {
     /// The field was changed by hand: words typed, or a long text pasted into them, which goes
     /// beside them. Not where they are for a card, or a waiting message: those take words alone.
     func change(to words: String) {
+        if takesKey(in: words) { return }
         if words.utf8.count > ChatPasted.lines, editing == nil, !isForCard, instead == nil {
             let (text, rest) = ChatPasted.inserted(in: words, over: draft)
             if ChatPasted.isLong(text), text.utf8.count <= Attachment.limit {

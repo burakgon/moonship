@@ -188,6 +188,8 @@ import Testing
             guard let id = line["ask"] as? String, asks.contains(id) else { return [refusal(key, "It was withdrawn.")] }
             var given = line.filter { ["choice", "answers", "words", "notes", "form"].contains($0.key) }
             given["by"] = UIDevice.current.name
+            // Of keys their names alone are told.
+            if let keys = line["secret"] as? [String: String] { given["secret"] = keys.keys.sorted() }
             given["files"] = (line["files"] as? [String: [String]])?.mapValues { $0.map { ["name": named[$0] ?? $0] } }
             told = [unask(id, as: "answered", given)]
         case "file":

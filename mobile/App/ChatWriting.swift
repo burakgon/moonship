@@ -57,6 +57,11 @@ final class ChatWriting {
     static func answered(_ by: String) -> String { by + answered }
     private static let answered = " answered it already. What you wrote for it is in the field."
 
+    /// Of a key that was pasted among the words while a card asks for one, and of those typed on a
+    /// card that went.
+    static let keyTaken = "That key is on the card now, and not in your message."
+    static let keysWent = "The agent asks for it no more: nothing you typed on its card was kept."
+
     /// What is said of the files that wait beside an answer.
     static func waits(_ files: [Attachment]) -> String {
         files.count == 1
@@ -71,6 +76,8 @@ final class ChatWriting {
             "\(String(note.dropLast(answered.count))) answered it already. What you wrote for it is in the field."
         case moved: "This Terminal shows another conversation now: what you wrote for the one before stands here."
         case differed: "Two versions of this draft differed: both stand here."
+        case keyTaken: "That key is on the card now, and not in your message."
+        case keysWent: "The agent asks for it no more: nothing you typed on its card was kept."
         case queued: "It waits its turn: it goes once the question above is answered."
         default: "The question went before it was answered: what you wrote for it is in the field."
         }

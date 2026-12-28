@@ -355,6 +355,7 @@ extension ChatFeed {
     /// not go stays kept, what was written for its question with it.
     func end() {
         ended = true
+        keys.forgetAll()
         talk.stop()
         detach()
         fetched.end()

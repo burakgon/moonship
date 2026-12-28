@@ -251,6 +251,11 @@ struct ChatView: View {
             ChatServerCard(
                 item: ask, feed: feed, host: host, terminal: terminal, typing: typing, folded: folded, unfold: unfold
             ).id(ask.id)
+        } else if let ask, let card = ChatSecret(ask) {
+            ChatSecretCard(
+                item: ask, card: card, feed: feed, host: host, terminal: terminal, typing: typing, folded: folded,
+                unfold: unfold
+            ).id(ask.id)
         } else if let ask {
             ChatApprovalCard(item: ask, feed: feed, typing: typing, folded: folded, unfold: unfold).id(ask.id)
         } else {

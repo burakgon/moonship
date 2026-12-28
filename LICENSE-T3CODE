@@ -28,6 +28,7 @@ and Kotlin. That is in
       crates/moonship/src/app/talk/named_on.rs
   which pasted words are a key
       crates/moonship/src/chat/secrets/forms.rs
+      mobile/Bridge/Sources/MoonshipBridge/KnownKeys.swift
       android/app/src/main/kotlin/com/bgnresearch/moonship/KeyForms.kt
   words that are no words, in what was dictated
       crates/moonship/src/app/voice/words.rs

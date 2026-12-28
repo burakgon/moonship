@@ -265,6 +265,14 @@ gidene kadar kalır. Oturum açmanız istenen bir sayfanın önce tam adresi ve
 sitesinin adı gösterilir. **Sayfayı Aç** onu kendi tarayıcınızda açar,
 **Bitti** de sunucuya orada işinizin bittiğini bildirir.
 
+Bir anahtara, parolaya ya da belirtece ihtiyaç duyan ajan bunu kendi kartında
+ister. Oraya yazdığınız nokta nokta durur; göz simgesi onu gösterir, parolalarınız
+alanı kendisi doldurabilir. **Kaydet** onu bir kez, ajanın çalıştığı bilgisayara
+gönderir: orada komutlarının bir gün boyunca okuyabildiği özel bir dosyada durur.
+Hiçbir mesajda, taslakta ya da uygulamanın resminde yer almaz; sohbette adı kalır:
+“Gizli tutuldu: npm token”. Böyle bir kart beklerken mesajınıza yapıştırdığınız
+anahtar karta konur. Ajan artık istemiyorsa yazdığınız da kartla birlikte gider.
+
 Yarıda kalan bir tur, nedenini tek cümleyle söyler; işe yarayacak olan da
 yanında durur: **Giriş Yap**, **Sürdür**, **Özetle**, **Model Seç…** ya da
 **Başka Bir Ajanla Sürdür…**, yalnızca yapılabilecek olanlar. Ajanın kendi

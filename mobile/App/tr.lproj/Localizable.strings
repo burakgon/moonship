@@ -2885,3 +2885,14 @@
 "Goes on in" = "Artık burada sürüyor:";
 "See this page on %@." = "Bu sayfayı %@ üzerinde görebilirsiniz.";
 "%lld of %lld sub-agents done" = "%2$lld alt ajandan %1$lld tanesi bitti";
+"The agent asks no more for %@" = "Ajan artık istemiyor: %@";
+"Declined: %@" = "Reddedildi: %@";
+"Kept private: %@" = "Gizli tutuldu: %@";
+"%@ (optional)" = "%@ (isteğe bağlı)";
+"Paste or type it here" = "Buraya yapıştırın veya yazın";
+"Type it here" = "Buraya yazın";
+"Show the Key" = "Anahtarı Göster";
+"Hide the Key" = "Anahtarı Gizle";
+"Kept in a private file on %@. The agent’s commands can read it for a day; the chat has only its name." = "%@ adlı bilgisayarda özel bir dosyada tutulur. Ajanın komutları onu bir gün boyunca okuyabilir; sohbette yalnızca adı kalır.";
+"That key is on the card now, and not in your message." = "Bu anahtar mesajınıza değil, karta kondu.";
+"The agent asks for it no more: nothing you typed on its card was kept." = "Ajan artık bunu istemiyor: karta yazdıklarınızın hiçbiri tutulmadı.";

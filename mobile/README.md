@@ -250,6 +250,15 @@ you filled in is kept until you send it or the card goes. A page to sign in at
 shows its whole address and the name of its site first. **Open Page** opens it
 in your own browser, and **Done** tells the server that you are through there.
 
+An agent that needs a key, a password or a token asks for it on a card of its
+own. What you type there stands in dots, with an eye to look at it, and your
+passwords can fill it in. **Save** sends it once to the computer the agent works
+on, into a private file its commands can read for a day. It is in no message, no
+draft and no picture of the app, and what stays in the chat is its name: “Kept
+private: npm token”. A key you paste into the message while such a card waits
+goes on the card. Where the agent needs it no more, what you typed goes with the
+card.
+
 The last line of a conversation says what the agent does now and for how long.
 What it thinks is such a line, too, and a tap opens its words. Over the field
 stands the list of what it set out to do, where it keeps one, with the step it
