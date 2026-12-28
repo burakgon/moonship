@@ -490,7 +490,14 @@ pub(super) fn read(laid: &Laid) -> (String, Vec<Range<usize>>) {
             None => text.push('\n'),
         }
         let start = text.len();
-        text.extend(line.runs.iter().map(|run| run.text.as_str()));
+        for run in &line.runs {
+            // What the agent did not write is not found, and has its room.
+            if run.looks & super::markdown::ADDED != 0 {
+                text.extend(run.text.chars().map(|_| '\u{1}'));
+            } else {
+                text.push_str(&run.text);
+            }
+        }
         lines.push(start..text.len());
     }
     (text, lines)

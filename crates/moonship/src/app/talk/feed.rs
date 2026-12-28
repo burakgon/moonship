@@ -696,6 +696,7 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
             let stands = super::shown::place(&mut blocks, item);
             super::paths::link(&mut blocks, item);
             super::pulls::numbers::link(&mut blocks, item);
+            super::two_named::told(&mut blocks);
             let mut laid = drawing::laid(&blocks, room, Ink::Label, parts);
             laid.drawings.taller += super::shown::higher(&laid);
             Laid { told: super::paths::told(item), stands, ..laid }

@@ -116,6 +116,9 @@ pub const NOTE: Flags = 2048;
 /// The words of a picture, `![words](target)`: a link to it, where nothing
 /// shows it.
 pub const PICTURE: Flags = 4096;
+/// Words that stand beside those of the agent, who did not write them: they
+/// are not copied and not looked through (0.53).
+pub const ADDED: Flags = 8192;
 
 /// What a formula in a line says, without its signs.
 pub fn formula(written: &str) -> &str {

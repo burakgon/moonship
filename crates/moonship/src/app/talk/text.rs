@@ -8,7 +8,7 @@ use super::code;
 use super::drawing::{self, Drawn, Press};
 use super::footnotes;
 use super::tables::Table;
-use super::markdown::{self, ASIDE, Align as Column, BOLD, Block, CODE, Flags, ITALIC, MARK, NOTE, SMALL, STRIKE, SUB, SUP, Span, UNDER};
+use super::markdown::{self, ADDED, ASIDE, Align as Column, BOLD, Block, CODE, Flags, ITALIC, MARK, NOTE, SMALL, STRIKE, SUB, SUP, Span, UNDER};
 use super::parts;
 use crate::app::{
     card::{Paint, tint},
@@ -783,7 +783,7 @@ pub(super) fn cut(text: &str, style: Style, room: f64) -> usize {
 fn add(line: &mut Line, at: &mut f64, span: &Span, text: &str, from: usize, style: Style, look: Look, pad: f64) {
     let code = span.style & CODE != 0;
     let strike = span.style & STRIKE != 0;
-    let looks = span.style & (UNDER | SUB | SUP | MARK | NOTE);
+    let looks = span.style & (UNDER | SUB | SUP | MARK | NOTE | ADDED);
     let ink = match span.link {
         Some(_) => Ink::Accent,
         None if span.style & ASIDE != 0 => Ink::Secondary,

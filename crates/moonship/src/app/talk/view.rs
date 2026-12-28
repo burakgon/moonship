@@ -2847,7 +2847,7 @@ fn written(run: &text::Run, count: usize, source: &str) -> usize {
     while !source.is_char_boundary(at) {
         at += 1;
     }
-    if run.drawn.is_some() {
+    if run.drawn.is_some() || run.looks & super::markdown::ADDED != 0 {
         return at;
     }
     let mut shown = run.text.chars().take(count);
