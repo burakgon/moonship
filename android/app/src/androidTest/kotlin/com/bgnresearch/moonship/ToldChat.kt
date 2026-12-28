@@ -354,6 +354,10 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     @Composable
     fun Screen() = CompositionLocalProvider(LocalFleet provides fleet) { ChatScreen(state, session, room) }
 
+    /** The sub-agent of it that is read, in its place. */
+    @Composable
+    fun Helper() = CompositionLocalProvider(LocalFleet provides fleet) { HelperColumn(fleet, session, room) }
+
     /** The same, or the page of an answer in its place that was opened over the whole screen. */
     @Composable
     fun Front() = CompositionLocalProvider(LocalFleet provides fleet) { when (val front = fleet.panel) { is PageLarge -> PageLargeScreen(fleet, front); else -> ChatScreen(state, session, room) } }

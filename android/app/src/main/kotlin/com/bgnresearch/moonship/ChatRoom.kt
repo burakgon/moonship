@@ -583,9 +583,20 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         attach()
     }
 
+    /** Over the conversation it is of, which tells it to come again once that is there. */
+    private fun attachInside(of: ChatRoom) {
+        if (!of.line.ready) return of.attach()
+        if (line.connected) return
+        refused = null
+        connected = try {
+            line.connect(checkNotNull(inside)::open)
+            true
+        } catch (_: LinkException) { false }
+    }
+
     /** On the computer's current Bridge, if it is not already. */
     fun attach() {
-        if (outer != null && !outer.line.ready) return outer.attach()
+        if (outer != null) return attachInside(outer)
         val current = host.bridge
         if (current == null || !current.active || !host.interactive) {
             close()
@@ -602,7 +613,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         // What came meanwhile is known once the chat is told anew.
         leftOff.told(items, ready = false)
         try {
-            line.connect { opening, receive, end -> inside?.open(opening, receive, end) ?: current.chat(terminal, opening, receive, end) }
+            line.connect { opening, receive, end -> current.chat(terminal, opening, receive, end) }
             connected = true
         } catch (_: LinkException) {
             connected = false

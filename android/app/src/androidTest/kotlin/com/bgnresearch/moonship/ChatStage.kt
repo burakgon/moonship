@@ -32,12 +32,15 @@ internal class ChatStage(private val ui: AndroidComposeTestRule<*, ComponentActi
         private set
     private var look by mutableStateOf(Look())
     val room get() = chat.room
+    /** What stands in the place of the chat. */
+    private var other by mutableStateOf<(@androidx.compose.runtime.Composable () -> Unit)?>(null)
+    fun draws(what: @androidx.compose.runtime.Composable () -> Unit) = main { other = what }
 
     fun draw(vararg can: String = arrayOf("queue", "steer", "stop", "draft", "move"), follows: Boolean = false, agent: Pair<String, String> = "claude" to "Claude Code", version: String = "0.51.0") {
         settings = Preferences(ui.activity)
         settings.selectTheme(look.theme)
         ui.runOnUiThread { chat = ToldChat(ui.activity, *can, follows = follows, agent = agent, version = version) }
-        ui.setContent { MoonTheme(settings) { Box(Modifier.fillMaxSize().safeDrawingPadding()) { InWindow(look.wide.dp, look.high.dp, look.text, look.language) { chat.Screen() } } } }
+        ui.setContent { MoonTheme(settings) { Box(Modifier.fillMaxSize().safeDrawingPadding()) { InWindow(look.wide.dp, look.high.dp, look.text, look.language) { other?.invoke() ?: chat.Screen() } } } }
         ui.waitForIdle()
         main { chat.isThere() }
     }
