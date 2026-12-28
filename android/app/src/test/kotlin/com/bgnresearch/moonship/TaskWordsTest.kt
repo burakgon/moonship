@@ -148,6 +148,9 @@ class TaskWordsTest {
         assertEquals("", english.answer(json("{}")))
         assertEquals("the lines of a table are no words", "Slower by 2 ms. The rest is as it was.",
             english.answer(json("""{"answer":"Slower by 2 ms.\n\n| Bench | Today |\n|---|---|\n| open | 14 ms |\n\nThe rest is as it was."}""")))
+        assertEquals("nor is the line that shows a page", "Slower by 2 ms. The rest is as it was.",
+            english.answer(json("""{"answer":"Slower by 2 ms.\n\n::moonship-visual{file=\"bench-7c1e.html\" title=\"Each bench\"}\n\nThe rest is as it was."}""")))
+        assertEquals("", english.answer(json("""{"answer":"::moonship-visual{file=\"bench-7c1e.html\"}"}""")))
     }
 
     @Test fun howLongARunMayWorkAndWhatAnotherMeets() {

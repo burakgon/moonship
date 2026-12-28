@@ -735,7 +735,9 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
         if (ran != null) RanButton(room, row.turn, ran)
     }, {
         row.words?.let {
-            ChatCopyButton(it.copied, Modifier.testTag("copy-${it.id}"), named = true, tint = tint)
+            // One that shows a page and says nothing has nothing to copy.
+            val copied = it.copied
+            if (copied.isNotEmpty()) ChatCopyButton(copied, Modifier.testTag("copy-${it.id}"), named = true, tint = tint)
             AnswerMore(state, room, it, tint, ended)
         }
     }, {
@@ -757,15 +759,15 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
         val worded = row.newest && planes + near + buttons.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } <= wide
         val others = buttons.map { it.measure(if (worded) Constraints() else Constraints(maxWidth = target)) }
         val time = times.firstOrNull()?.measure(Constraints())
-        // Alone, their signs stand as far in as the words they copy.
-        val from = if (planes > 0) near else if (worded) -ANSWER_SIDE.roundToPx() else (sign.roundToPx() - target) / 2
+        // Alone, their signs stand as far in as the words they copy, and without them when it was said does.
+        val from = if (planes > 0) near else if (buttons.isEmpty()) -near else if (worded) -ANSWER_SIDE.roundToPx() else (sign.roundToPx() - target) / 2
         val over = told?.takeIf { beside == 0 }?.measure(Constraints(maxWidth = wide))
         val second = told?.takeIf { beside > 0 }?.measure(Constraints(maxWidth = beside))
         val rest = from + others.sumOf { it.width } + if (second == null) 0 else second.width + gap
         val first = changed?.measure(Constraints(maxWidth = (wide - rest).coerceAtLeast(0)))
         val said = time?.takeIf { (first?.width ?: 0) + rest + near + it.width <= wide }
         val top = over?.height ?: 0
-        val high = maxOf(first?.height ?: 0, second?.height ?: 0, others.maxOfOrNull { it.height } ?: 0)
+        val high = maxOf(first?.height ?: 0, second?.height ?: 0, others.maxOfOrNull { it.height } ?: 0, said?.height ?: 0)
         layout(wide, top + high) {
             over?.placeRelative(0, 0)
             first?.placeRelative(0, top + (high - first.height) / 2)

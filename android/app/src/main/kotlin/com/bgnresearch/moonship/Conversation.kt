@@ -57,7 +57,9 @@ internal fun WorkspaceChat(workspace: WorkspaceState, session: Session) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SelectionContainer { Text(turn.question, Modifier.background(ink.layer, RoundedCornerShape(14.dp)).padding(12.dp)) }
                     Text(turn.agent.agentTitle() + " · " + t(turn.statusLabel), color = ink.muted, fontSize = 13.sp)
-                    if (turn.answer.isNotBlank()) Answer(host, turn.answer)
+                    // A page that it shows stands in its chat.
+                    val answer = remember(turn.answer) { VisualLines.without(turn.answer) }
+                    if (answer.isNotBlank()) Answer(host, answer)
                 }
             }
         }

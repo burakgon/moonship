@@ -242,7 +242,7 @@ internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss:
 @Composable
 internal fun AnswerMore(state: WorkspaceState, room: ChatRoom, answer: ChatItem, tint: Color, at: Long?) {
     val ways = if (room.endsTurn(answer)) room.ways else emptyList()
-    val replies = room.writes && !room.over
+    val replies = room.writes && !room.over && answer.copied.isNotEmpty()
     if (ways.isEmpty() && !replies) return
     var open by remember(answer.id) { mutableStateOf(false) }
     var picking by remember(answer.id) { mutableStateOf(false) }

@@ -40,5 +40,13 @@ internal class ChatVisualTest {
         ui.waitUntil(15_000) { ui.onAllNodesWithTag("page-web").fetchSemanticsNodes().isNotEmpty() }
         assertEquals("it is asked for once", 1, chat.heard("visual").size)
         for (words in listOf("Here it is:", "The north is slow.")) assertEquals(1, ui.onAllNodes(hasText(words), useUnmergedTree = true).fetchSemanticsNodes().size)
+        // Where the page is all that it says there is nothing to copy.
+        fun copies() = ui.onAllNodesWithTag("copy-w1", useUnmergedTree = true).fetchSemanticsNodes().size
+        ui.runOnUiThread { chat.tells(JSONObject(turn.toString()).put("ms", 9_000).put("end", "done")) }
+        ui.waitForIdle()
+        assertEquals(1, copies())
+        ui.runOnUiThread { chat.tells(answer(line)) }
+        ui.waitForIdle()
+        assertEquals(0, copies())
     }
 }

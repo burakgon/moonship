@@ -374,7 +374,7 @@ private fun RunLine(host: Computer, run: JSONObject, told: TaskTold, clock: Task
     val end = told.end(run)
     val began = told.began(run, clock)
     val took = told.took(run)
-    val all = run.text("answer").trim()
+    val all = remember(run) { VisualLines.without(run.text("answer")).trim() }
     val answer = told.answer(run)
     val about = told.about(run)
     var cut by remember(answer, about) { mutableStateOf(false) }
