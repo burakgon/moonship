@@ -35,5 +35,10 @@ internal class ReadingScenes(private val ui: AndroidComposeTestRule<*, Component
                 chat.tells(step("s2", "tu2", "read", "Read", "src/timer.rs"), step("s3", "tu2", "edit", "Edited", "src/timer.rs"), words("w2", "tu2", "`timer_sleeps` has a clock of its own now, which the test moves by hand."), turn("tu2", "done"))
             }
         }),
+        // An answer that shows a page its agent drew.
+        "page" to Scene(begins = { chat ->
+            chat.tells(said("u1", "How long do the tests take on each computer?"), turn("t1", "done"),
+                words("w1", "t1", "The timer is the slowest part everywhere:\n\n::moonship-visual{file=\"suresi-7c1e.html\" title=\"Time of each test, by computer\"}\n\nOn the oldest one it is **two thirds** of the whole."))
+        }),
     )
 }

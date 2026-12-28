@@ -72,7 +72,7 @@ internal data class LinkedFile(val words: String, val path: String, val target: 
                     is MdBlock.Quote -> MdBlock.Quote(linking(block.blocks, files))
                     is MdBlock.Listing -> block.copy(items = block.items.map { it.copy(blocks = linking(it.blocks, files)) })
                     is MdBlock.Table -> block.copy(head = block.head.map(::all), rows = block.rows.map { row -> row.map(::all) })
-                    is MdBlock.Code, is MdBlock.Formula, MdBlock.Rule -> block
+                    is MdBlock.Code, is MdBlock.Formula, MdBlock.Rule, is MdBlock.Page -> block
                 }
             }
         }

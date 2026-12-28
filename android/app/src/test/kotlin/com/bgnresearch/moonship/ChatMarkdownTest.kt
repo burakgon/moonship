@@ -39,6 +39,7 @@ class ChatMarkdownTest {
                 })
             }
             MdBlock.Rule -> JSONObject().put("kind", "rule")
+            is MdBlock.Page -> JSONObject().put("kind", "page").put("file", b.page.file)
             is MdBlock.Table -> JSONObject().put("kind", "table").put("align", JSONArray(b.align))
                 .put("head", JSONArray().apply { b.head.forEach { put(spans(it)) } })
                 .put("rows", JSONArray().apply { b.rows.forEach { row -> put(JSONArray().apply { row.forEach { put(spans(it)) } }) } })

@@ -192,7 +192,7 @@ internal class ChatFinding(private val line: ChatLine, private val scope: Corout
             val item = all[at]
             if (item.kind == "turn") began = item.json.optLong("began").takeIf { it > 0 }
             if (messages && !item.own) return@mapNotNull null
-            val text = if (item.kind == "step") listOfNotNull(item.about, item.acted.ifEmpty { null }).joinToString("\n") else item.text
+            val text = if (item.kind == "step") listOfNotNull(item.about, item.acted.ifEmpty { null }).joinToString("\n") else item.plainWords
             val places = text.places(sought)
             if (text.isBlank() || places.isEmpty() && sought.isNotEmpty()) return@mapNotNull null
             val from = places.firstOrNull()?.min ?: text.indexOfFirst { !it.isWhitespace() }

@@ -305,6 +305,7 @@ private fun Block(block: MdBlock, link: (String) -> Unit, color: Color, spot: Ch
         }
         MdBlock.Rule -> HorizontalDivider(Modifier.padding(vertical = 6.dp), color = ink.hairline)
         is MdBlock.Table -> ChatTable(block, link, color, spot)
+        is MdBlock.Page -> AnswerPage(block.page)
     }
 }
 

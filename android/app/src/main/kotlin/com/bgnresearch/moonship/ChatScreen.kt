@@ -361,6 +361,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     LaunchedEffect(room.sought, rows) { if (room.sought?.let { brings(it) } == true) room.sought = null }
     val draws = remember(room, hold) { ChatDraws(ChatDrawings.shared, hold) { room.drawing = it } }
+    val pages = room.host.profile.name.let { remember(room, it) { ChatPages(it) } }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var pressed by remember(room) { mutableStateOf<PressedLink?>(null) }
@@ -404,7 +405,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     if (last != null) item(NOW, NOW) { Box(Modifier.heldBy(hold), propagateMinConstraints = true) { LastLineRow(room, last) } }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
                         val sought = room.lights?.takeIf { it.row == row.key }?.words.orEmpty()
-                        CompositionLocalProvider(LocalDraws provides draws, LocalCodeFiles provides files, LocalSought provides sought) {
+                        CompositionLocalProvider(LocalDraws provides draws, LocalCodeFiles provides files, LocalPages provides pages, LocalSought provides sought) {
                             // What opens or grows does so under its line; words, and what is drawn among them, hold themselves.
                             Box((if (row is ChatRow.Words) Modifier else Modifier.heldBy(hold)).then(if (bubble(row)) Modifier else Modifier.rings(room, row.key)), propagateMinConstraints = true) {
                                 ChatRowView(room, session, state, row, marks, link)
@@ -683,7 +684,7 @@ private fun Sent(room: ChatRoom, item: ChatItem, words: String, tint: Color, why
 private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, spot: ChatSpot?, link: (String) -> Unit) {
     val item = room.live(row.item)
     val named = room.linked.of(item.id, LocalCodeFiles.current)
-    val blocks = remember(item.text, item.open, named) { LinkedFile.linking(readCached(item.text, item.open), named) }
+    val blocks = remember(item.text, item.open, named) { LinkedFile.linking(item.answerBlocks, named) }
     // What is still written grows at its end. Where something in it is drawn, that holds its own place.
     val hold = LocalDraws.current?.hold?.takeIf { item.open && blocks.all { it.places.isEmpty() } }
     // Where work between two texts is out of sight the second stands further down than a paragraph does.

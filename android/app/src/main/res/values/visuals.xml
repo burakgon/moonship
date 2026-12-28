@@ -1,0 +1,4 @@
+<resources>
+    <!-- Under the name of a page that an answer shows: the computer it was said on. -->
+    <string name="page_on">See this page on %1$s.</string>
+</resources>
