@@ -63,6 +63,20 @@ impl Bar {
         self.workspace_id(id).is_some_and(|ws| self.sidebar.list.mark(&Row::Workspace(ws.to_owned())).is_some()) || self.sidebar.list.mark(&Row::Terminal(self.root(id))).is_some()
     }
 
+    /// What the chat of a conversation out of the list says of that, and its
+    /// button that brings it back; a Helper's has no row of its own.
+    pub fn put_away_said(&self, id: u32) -> Option<(String, &'static str)> {
+        let computer = self.list.active.as_str();
+        let row = self.row_for(computer, Row::Terminal(id)).filter(|_| self.root(id) == id)?;
+        let mark = self.mark_of(computer, &row)?;
+        let button = match mark.put {
+            Put::Done => "Mark as Not Done",
+            Put::Snoozed(_) => "Bring Back Now",
+            Put::Archived => "Restore",
+        };
+        Some((crate::app::sidebar::tidy::put_words(mark, crate::core::seconds()), button))
+    }
+
     /// Whether one that is unseen is worth going to by itself: not one they
     /// put away, whatever it says, nor one that waits for its plan and goes on
     /// without them.

@@ -2220,6 +2220,7 @@ impl Viewer {
                 super::talk::Want::Onward => self.sent_onward(view),
                 super::talk::Want::Talked(talked, under) => self.open_talked(view, talked, under),
                 super::talk::Want::Stays { computer, terminal, why } => self.message_stays(view, &computer, terminal, &why),
+                super::talk::Want::BringBack(id) => self.bring_back(view, id),
             }
         }
     }

@@ -949,6 +949,9 @@ pub enum Press {
     Access,
     /// The drafts put aside in the project.
     Parked,
+    /// The button beside what is said of a conversation put out of the list:
+    /// it brings its row back.
+    BringBack,
 }
 
 /// How full a conversation is, in words: `84K of 1M tokens · 8%`.

@@ -400,6 +400,9 @@ pub struct Talk {
     /// What the window says of the computer while it does not answer, and
     /// the button that leads back to it.
     pub(super) away: Option<(String, Option<&'static str>)>,
+    /// What is said of its row while that is out of the list, and the button
+    /// that brings it back.
+    pub(super) put_away: Option<(String, &'static str)>,
     /// Codex is still to be told whether it may run Moonship's hook, and no
     /// chat said so before.
     pub(super) unapproved: bool,
@@ -598,6 +601,8 @@ pub enum Want {
     /// A conversation named in the words of a message, to open; and where
     /// these stand.
     Talked(super::pills::Talked, Rect),
+    /// The row of this conversation back into the list.
+    BringBack(u32),
 }
 
 impl Talk {
@@ -680,6 +685,7 @@ impl Talk {
             lost: None,
             lost_at: None,
             away: None,
+            put_away: None,
             unapproved: false,
             notices_said: vec![],
             hover: None,

@@ -126,3 +126,31 @@ fn a_row_that_stays_until_its_person_is_done_with_it_has_a_tick_in_its_menu() {
         until(|| ticked(&mut app, row) == Some(kept));
     }
 }
+
+/// The chat of a conversation that is out of the list says so over its field
+/// while its agent rests, with the way back.
+#[test]
+fn a_chat_put_away_says_so_over_its_field_and_brings_its_row_back() {
+    let host = Client::new();
+    let id = talking::play(&host, talking::DONE);
+    let mut app = talking::open(&host);
+    let row = format!("local.{id}");
+    see(&mut app, "\ntalk-text i5 ");
+    until(|| agent_row(&mut app, &row).is_some());
+    let says = |app: &mut App| {
+        let scene = app.scene();
+        let words = scene.lines().find(|line| line.starts_with("talk-notice ") && line.contains(" put-away | ")).map(|line| line.split_once(" | ").unwrap().1.to_owned());
+        let button = scene.lines().find_map(|line| line.strip_prefix("talk-dock bring-back ")).map(|line| line.splitn(5, ' ').nth(4).unwrap().to_owned());
+        words.zip(button)
+    };
+    assert_eq!(says(&mut app), None);
+    host.ok(&["list", "done", &id, "merged"]);
+    until(|| says(&mut app) == Some(("Done when its pull request was merged".into(), "Mark as Not Done".into())));
+    app.click("talk-dock bring-back");
+    until(|| says(&mut app).is_none() && agent_row(&mut app, &row).is_some());
+    assert_eq!(toasts(&mut app).len(), 1, "{}", app.scene());
+    host.ok(&["list", "snooze", &id, "+86400"]);
+    until(|| says(&mut app).is_some_and(|(words, button)| words.starts_with("Snoozed until Tomorrow ") && button == "Bring Back Now"));
+    app.click("talk-dock bring-back");
+    until(|| says(&mut app).is_none() && !host.ok(&["list", "rows"]).contains("snoozed"));
+}

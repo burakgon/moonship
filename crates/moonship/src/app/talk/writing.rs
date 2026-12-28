@@ -575,6 +575,7 @@ impl Talk {
                 Press::Room => "room".to_owned(),
                 Press::Access => "access".to_owned(),
                 Press::Parked => "parked".to_owned(),
+                Press::BringBack => "bring-back".to_owned(),
                 Press::Field => continue,
             };
             let said = match press {
@@ -607,6 +608,7 @@ impl Talk {
                 Press::Reach => self.away.as_ref().and_then(|(_, button)| *button).unwrap_or_default().to_owned(),
                 Press::Parked => self.composer.parked.to_string(),
                 Press::End => self.unheard().map(|(_, button)| button).unwrap_or_default().to_owned(),
+                Press::BringBack => self.put_away.as_ref().map(|(_, button)| *button).unwrap_or_default().to_owned(),
                 _ => String::new(),
             };
             let _ = writeln!(out, "talk-dock {name} {} {} {} {} {said}", r.x, r.y, r.width, r.height);
@@ -2380,6 +2382,7 @@ impl Talk {
             Press::Reach => self.wants.push(Want::Reach),
             Press::Approve => self.wants.push(Want::Approve(self.terminal)),
             Press::End => self.end_unheard(),
+            Press::BringBack => self.wants.push(Want::BringBack(self.terminal)),
         }
     }
 

@@ -137,6 +137,20 @@ pub fn until_words(until: u64, now: u64) -> String {
     }
 }
 
+/// Why a row is put away, or until when: as its menu says it, and the chat
+/// of its conversation.
+pub fn put_words(mark: Placed, now: u64) -> String {
+    use crate::rows::Why;
+    match (mark.put, mark.why) {
+        (Put::Done, Why::Merged) => "Done when its pull request was merged".to_owned(),
+        (Put::Done, Why::Untouched) => "Done after it rested untouched".to_owned(),
+        (Put::Done, Why::Task) => "Done when its scheduled task ended".to_owned(),
+        (Put::Done, Why::Person) => "Marked as Done".to_owned(),
+        (Put::Snoozed(until), _) => format!("Snoozed until {}", until_words(until, now)),
+        (Put::Archived, _) => "Archived".to_owned(),
+    }
+}
+
 pub const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 pub const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 

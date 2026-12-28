@@ -1303,6 +1303,7 @@ impl Talks {
             if let Some(talk) = self.talks.borrow_mut().iter_mut().find(|t| t.terminal == s.id && t.route.same(route)) {
                 talk.focused = keys && bar.selection() == Some(s.id);
                 talk.held_by = held_by(route, bar, s.id);
+                talk.put_away = bar.put_away_said(s.id);
                 let name = bar.name(s.id);
                 if talk.reading.title != name {
                     talk.reading.title = name.into_owned();

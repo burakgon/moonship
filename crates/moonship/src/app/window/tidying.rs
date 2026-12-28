@@ -584,16 +584,9 @@ impl Viewer {
         let one = rows.len() == 1;
         // One row put away says why, and until when.
         if one && let Some(mark) = bar.mark_of(computer, &row) {
-            use crate::rows::Why;
-            let words = match (mark.put, mark.why) {
-                (Put::Done, Why::Merged) => "Done when its pull request was merged".to_owned(),
-                (Put::Done, Why::Untouched) => "Done after it rested untouched".to_owned(),
-                (Put::Done, Why::Task) => "Done when its scheduled task ended".to_owned(),
-                (Put::Snoozed(until), _) => format!("Snoozed until {}", crate::app::sidebar::tidy::until_words(until, crate::core::seconds())),
-                _ => String::new(),
-            };
-            if !words.is_empty() {
-                menu.heading(words);
+            // What they did themselves needs no words but until when.
+            if mark.why != crate::rows::Why::Person && mark.put != Put::Archived || matches!(mark.put, Put::Snoozed(_)) {
+                menu.heading(crate::app::sidebar::tidy::put_words(mark, crate::core::seconds()));
             }
         }
         if let Some((title, offer)) = first {
@@ -628,6 +621,15 @@ impl Viewer {
             } else {
                 rows_item(menu, rows, ("Archive", "", How::Archive), Some(Command::Archive));
             }
+        }
+    }
+
+    /// Brings the row of a conversation in front back into the list, from its
+    /// chat.
+    pub(super) fn bring_back(&mut self, view: View, id: u32) {
+        let computer = self.connection.name().to_owned();
+        if let Some(row) = self.bar.as_ref().and_then(|bar| bar.row_for(&computer, Row::Terminal(id))) {
+            self.put_rows(view, vec![(computer, row)], How::Back);
         }
     }
 

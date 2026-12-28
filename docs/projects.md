@@ -670,6 +670,10 @@ you, on any computer, else the next below it in the list. **Undo** in the notice
 brings the row back, and the conversation with it. A row you put away while
 another is in front moves nothing. **Settings › General** turns it off.
 
+A chat that was put away says so over its field, with why and until when, and
+**Mark as Not Done**, **Bring Back Now** or **Restore** beside it brings its row
+back. The line is away while its agent works.
+
 **Never Mark as Done by Itself** in a row’s menu keeps the two rules of
 **Settings › Notifications** from it, by which a merged pull request, or days
 without a word, mark a row as Done. A pinned row is kept from them as well. You

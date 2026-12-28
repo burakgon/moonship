@@ -37,6 +37,7 @@ const LINES: usize = 8;
 /// What a notice tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Of {
+    PutAway,
     SignIn,
     Hook,
     Going,
@@ -54,6 +55,7 @@ impl Of {
     /// Its name, for the description.
     fn name(self) -> &'static str {
         match self {
+            Of::PutAway => "put-away",
             Of::SignIn => "sign-in",
             Of::Hook => "hook",
             Of::Going => "plan",
@@ -129,6 +131,11 @@ impl Talk {
     /// The notices that hold now, from the top.
     fn notices_of(&self) -> Vec<Of> {
         let mut of = vec![];
+        // Its row comes back by itself for much of what an agent does: what
+        // is said of it is for one at rest.
+        if self.put_away.is_some() && !self.working() {
+            of.push(Of::PutAway);
+        }
         if self.conv.state.flag("signin") {
             of.push(Of::SignIn);
         } else if self.unapproved {
@@ -246,6 +253,16 @@ impl Talk {
             let r = Rect { x: column.x, y: y - px(GAP + page::NOTICE), width: column.width, height: px(page::NOTICE) };
             y = r.y;
             match of {
+                Of::PutAway => {
+                    let (words, button) = self.put_away.clone().unwrap_or_default();
+                    let icon = if words.starts_with("Snoozed") { Icon::Clock } else { Icon::Complete };
+                    let n = Notice { tone: Tone::Plain, icon: Some(icon), words: &words, buttons: &[button], boxed: true };
+                    let laid = page::notice_at(r, &n, scale);
+                    let lit = Lit::hover((self.dock_hover == Some(Press::BringBack)).then_some(Part::NoticeButton(0)));
+                    page::notice(p, &laid, &n, lit, t, &mut page::quiet);
+                    self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::BringBack, b)));
+                    said.push((of, r, words));
+                }
                 Of::SignIn => {
                     let words = format!("{} is not signed in on this computer.", self.conv.agent_name());
                     let n = Notice { tone: Tone::Plain, icon: Some(Icon::User), words: &words, buttons: &["Sign In in Terminal"], boxed: true };
