@@ -2677,3 +2677,14 @@ Updated	Güncelledi
 %s tasks	%s görev
 A picture	Bir resim
 Pictures	Resimler
+The list of projects was damaged	Projelerin listesi hasar gördü
+What is kept of your projects was damaged	Projelerinizle ilgili saklananlar hasar gördü
+In %s, as a power cut can leave a file.	%s klasöründe; bir dosya elektrik kesintisinden sonra böyle kalabilir.
+Moonship goes on with the last good copy of %s: what changed after it may be missing.	Moonship şu dosyanın son sağlam kopyasıyla devam ediyor: %s. Ondan sonra değişenler eksik olabilir.
+There was no good copy of %s, so it begins empty.	Şu dosyanın sağlam bir kopyası yoktu, bu yüzden boş başlıyor: %s.
+Add your projects again: their folders are as they were.	Projelerinizi yeniden ekleyin: klasörleri olduğu gibi duruyor.
+The files as they were are kept there, with names that end in %s.	Dosyaların eski hâlleri orada, sonu %s olan adlarla saklanıyor.
+Cannot read Projects.	Projeler okunamıyor.
+Check this file and your Moonship’s version: %s	Bu dosyayı ve Moonship’inizin sürümünü denetleyin: %s
+The list of repositories could not be read.	Depoların listesi okunamadı.
+It was left as it is: %s	Olduğu gibi bırakıldı: %s

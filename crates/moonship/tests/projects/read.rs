@@ -71,7 +71,14 @@ fn an_open_conversation_is_read_where_it_stands_and_takes_a_message_by_its_name(
     let read = || String::from_utf8_lossy(&host.run(&["chat", "read", &name]).stdout).into_owned();
     until(|| read().lines().next().is_some_and(|over| over.ends_with(&format!(" · Claude Code · {orbit} · open in Terminal {terminal}"))));
     assert!(read().contains("\n› Which backoff for the bridge?\n") && read().contains("\nDone.\n"), "{}", read());
-    assert_eq!(host.ok(&["chat", "send", &name, "--wait", "and the upload?"]), "You said: and the upload?");
+    // Its Terminal is there a moment before its chat takes a message.
+    let mut said = String::new();
+    until(|| {
+        let sent = host.run(&["chat", "send", &name, "--wait", "and the upload?"]);
+        said = String::from_utf8_lossy(if sent.status.success() { &sent.stdout } else { &sent.stderr }).trim().to_owned();
+        !said.ends_with("there is no chat in 1")
+    });
+    assert_eq!(said, "You said: and the upload?");
     assert!(read().contains("\n› and the upload?\n") && read().contains("\nYou said: and the upload?\n"), "{}", read());
     // An agent reads it as well, and it is told what was said in it alone.
     let said = host.0.join("said");

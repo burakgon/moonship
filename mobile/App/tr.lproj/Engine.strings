@@ -2678,3 +2678,14 @@
 "%@ tasks" = "%@ görev";
 "A picture" = "Bir resim";
 "Pictures" = "Resimler";
+"The list of projects was damaged" = "Projelerin listesi hasar gördü";
+"What is kept of your projects was damaged" = "Projelerinizle ilgili saklananlar hasar gördü";
+"In %@, as a power cut can leave a file." = "%@ klasöründe; bir dosya elektrik kesintisinden sonra böyle kalabilir.";
+"Moonship goes on with the last good copy of %@: what changed after it may be missing." = "Moonship şu dosyanın son sağlam kopyasıyla devam ediyor: %@. Ondan sonra değişenler eksik olabilir.";
+"There was no good copy of %@, so it begins empty." = "Şu dosyanın sağlam bir kopyası yoktu, bu yüzden boş başlıyor: %@.";
+"Add your projects again: their folders are as they were." = "Projelerinizi yeniden ekleyin: klasörleri olduğu gibi duruyor.";
+"The files as they were are kept there, with names that end in %@." = "Dosyaların eski hâlleri orada, sonu %@ olan adlarla saklanıyor.";
+"Cannot read Projects." = "Projeler okunamıyor.";
+"Check this file and your Moonship’s version: %@" = "Bu dosyayı ve Moonship’inizin sürümünü denetleyin: %@";
+"The list of repositories could not be read." = "Depoların listesi okunamadı.";
+"It was left as it is: %@" = "Olduğu gibi bırakıldı: %@";
