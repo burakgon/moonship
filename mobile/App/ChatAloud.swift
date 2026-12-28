@@ -47,7 +47,8 @@ import SwiftUI
 
     @ObservationIgnored private let voice: any AloudVoice
     /// So long a voice may take before that is said, and before it is given up.
-    @ObservationIgnored private let slow, lost: Duration
+    @ObservationIgnored private let slow: Duration
+    @ObservationIgnored private let lost: Duration
     @ObservationIgnored private let over: @MainActor (_ failed: Bool) -> Void
     /// What the voice has, and the number of the first of it: what it still tells of what it had before counts
     /// for nothing.

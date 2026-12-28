@@ -61,9 +61,9 @@ import Testing
         talk.plan(["carried": went])
         try await talk.until { talk.shows("chat-carry-line") }
         #expect(talk.label("chat-carry-line")?.hasPrefix(String(localized: "Goes on as \("Work").")) == true)
-        #expect(feed.asksWhere(after: true) && feed.moving.sends == true)
+        #expect(feed.asksWhere(after: true) && feed.onward.sends == true)
         // Said yes to, it is asked no more; gone again, it is.
-        (feed.moving.sends, feed.moving.here) = (nil, 7)
+        (feed.onward.sends, feed.onward.here) = (nil, 7)
         #expect(!feed.asksWhere(after: false))
         talk.plan(["carried": went.merging(["at": 9]) { $1 }])
         try await talk.until { feed.carried?.at == 9 }

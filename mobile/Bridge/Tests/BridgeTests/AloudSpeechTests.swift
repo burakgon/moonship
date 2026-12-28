@@ -5,13 +5,13 @@ import Testing
 
 /// The cases of reading aloud that every client has.
 @Suite struct AloudSpeechTests {
-    private static let cases: [String: Any] = {
+    private static var cases: [String: Any] {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "crates/moonship/tests/aloud/cases.json")
         let read = (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
         return read as? [String: Any] ?? [:]
-    }()
+    }
 
     private func answers() -> [(name: String, md: String, said: String)] {
         (Self.cases["cases"] as? [[String: Any]] ?? []).compactMap {

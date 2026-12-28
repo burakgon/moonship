@@ -135,7 +135,7 @@ extension ChatFeed {
     var carrying: ChatCarrying? { over ? nil : ChatCarrying(state?["carry"]) }
 
     /// It is on its way to somewhere, and nothing else can be asked of that.
-    var isLeaving: Bool { moving.leaving != nil || carrying.map { !$0.isAsked } == true }
+    var isLeaving: Bool { onward.leaving != nil || carrying.map { !$0.isAsked } == true }
 
     /// How many tokens are read once more.
     var tokensHeld: Double? { state?["context"]?["used"]?.number.flatMap { $0 > 0 ? $0 : nil } }
@@ -149,18 +149,18 @@ extension ChatFeed {
 
     /// Before the first thing is sent in one that goes on elsewhere, its person is asked. Whether so.
     func asksWhere(after: Bool) -> Bool {
-        guard let carried, carried.at != moving.here else { return false }
-        moving.sends = after
+        guard let carried, carried.at != onward.here else { return false }
+        onward.sends = after
         return true
     }
 
     /// What was asked for from here came to be.
     func followMoving() {
         guard ready else { return }
-        if moving.leaving != nil, carrying != nil { moving.leaving = nil }
-        if let left = moving.left, let carried, carried.isComputer, carried.at != left.before {
-            moving.left = nil
-            moving.arrived = left.place
+        if onward.leaving != nil, carrying != nil { onward.leaving = nil }
+        if let left = onward.left, let carried, carried.isComputer, carried.at != left.before {
+            onward.left = nil
+            onward.arrived = left.place
         }
     }
 
@@ -170,7 +170,7 @@ extension ChatFeed {
         switch does {
         case .open: break
         case .stay, .notNow:
-            moving.left = nil
+            onward.left = nil
             ask(["do": "carry", "stay": true])
         case .again where carrying.again: ask(["do": "carry", "again": true])
         case .again, .choose:
@@ -255,18 +255,18 @@ extension Fleet {
         if !files.isEmpty { order.private = files }
         if go { order.go = true }
         feed.problemWithSend = nil
-        (feed.moving.leaving, feed.moving.left) = (place.title, (place, feed.carried?.at))
+        (feed.onward.leaving, feed.onward.left) = (place.title, (place, feed.carried?.at))
         Task {
             do {
                 try await bridge.carry(order, key: CarryOrder.key)
             } catch {
                 // Its state says how it is, where the answer alone was lost.
                 if case BridgeFailure.remote = error {
-                    feed.moving.left = nil
+                    feed.onward.left = nil
                     feed.problemWithSend = ResumeCopy.message(error)
                 }
             }
-            feed.moving.leaving = nil
+            feed.onward.leaving = nil
         }
     }
 

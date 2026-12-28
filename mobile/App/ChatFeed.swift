@@ -191,7 +191,7 @@ final class ChatFeed {
     let keys = ChatKeys()
     /// What was done here of what waits elsewhere, and of what Helpers ask.
     let around = ChatAroundHere()
-    let moving = ChatMoving()
+    let onward = ChatMoving()
     /// The agent's own commands and the files of its folder, once they were
     /// asked for: those of the conversation that is here.
     var commands = [ChatCommand]()
@@ -776,7 +776,7 @@ final class ChatFeed {
     /// The files its answers name in plain words.
     @ObservationIgnored private(set) lazy var linked = ChatLinked(session)
     /// The pages its answers show.
-    @ObservationIgnored private(set) lazy var visuals = VisualPages(session, of: outer?.visuals)
+    @ObservationIgnored private(set) lazy var visuals: VisualPages = VisualPages(session, of: outer?.visuals)
     @ObservationIgnored let read = ChatRead()
     /// The words after which the line "New" stands.
     private(set) var newAfter: ChatLeftOff.Place?

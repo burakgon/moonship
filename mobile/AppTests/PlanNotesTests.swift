@@ -213,14 +213,21 @@ import UIKit
         talk.feed.noting?.text = String(repeating: "Say more. ", count: 1_600)
         try await talk.press("plan-note-save")
         try await talk.until { talk.shows("plan-note-issue") }
-        try await Task.sleep(for: .milliseconds(300))
-        let shown = try #require(talk.frame("plan-note-issue"))
         let font = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: window.traitCollection)
-        let whole = (ChatFeed.tooMuch as NSString).boundingRect(
-            with: CGSize(width: shown.width, height: .infinity), options: .usesLineFragmentOrigin,
-            attributes: [.font: font], context: nil)
-        #expect(whole.height > 2 * font.lineHeight)
-        #expect(shown.height > whole.height - font.lineHeight / 2, "\(shown.height) of \(whole.height)")
+        func whole(_ width: CGFloat) -> CGFloat {
+            (ChatFeed.tooMuch as NSString).boundingRect(
+                with: CGSize(width: width, height: .infinity), options: .usesLineFragmentOrigin,
+                attributes: [.font: font], context: nil
+            ).height
+        }
+        // The sheet, the keyboard and the field all move meanwhile: it is what comes of that which counts.
+        var last = CGRect.zero
+        try? await talk.until {
+            last = talk.frame("plan-note-issue") ?? .zero
+            return last.height > whole(last.width) - font.lineHeight / 2
+        }
+        #expect(whole(last.width) > 2 * font.lineHeight)
+        #expect(last.height > whole(last.width) - font.lineHeight / 2, "\(last.height) of \(whole(last.width))")
     }
 
     /// The line it is on stays in sight as the room for the lines gets less:

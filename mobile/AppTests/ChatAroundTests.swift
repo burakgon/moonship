@@ -71,10 +71,12 @@ import Testing
         (facts.program, facts.questions, facts.questionRevision) = ("claude", 1, 2)
         facts.asksFor = "npm token"
         var listing = ListComputer(rows: [], facts: [4: facts], layout: Sidebar())
-        #expect(listing.says(4) == String(localized: "Asks for \("npm token")"))
+        // A row begins large, whatever the language puts first.
+        func row(_ line: String) -> String { line.prefix(1).uppercased() + line.dropFirst() }
+        #expect(listing.says(4) == row(String(localized: "Asks for \("npm token")")))
         facts.elsewhere = true
         listing = ListComputer(rows: [], facts: [4: facts], layout: Sidebar())
-        #expect(listing.says(4) == String(localized: "Waits for you: \("npm token")"))
+        #expect(listing.says(4) == row(String(localized: "Waits for you: \("npm token")")))
         facts.asksFor = ""
         #expect(facts.wantsLine == nil)
     }

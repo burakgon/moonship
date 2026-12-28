@@ -257,7 +257,7 @@ extension View {
             .onAppear { pieces.leads = leads }
             .accessibilityActions {
                 ForEach(Array(pieces.openable(words).enumerated()), id: \.offset) { _, one in
-                    Button(String(localized: "field.open", defaultValue: "Open \(one.name)"), action: one.open)
+                    Button("Open: \(one.name)", action: one.open)
                 }
             }
     }

@@ -37,12 +37,12 @@ struct ChatShownPictures: View {
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     /// One is as large as it is, and never larger than this, or than its column is wide.
-    static let most: CGFloat = 480
-    private static let least: CGFloat = 16
+    nonisolated static let most: CGFloat = 480
+    private nonisolated static let least: CGFloat = 16
     /// The words under a narrow one have at least so much room.
-    private static let words: CGFloat = 160
+    private nonisolated static let words: CGFloat = 160
 
-    static func size(_ size: CGSize, room: CGFloat = most) -> CGSize {
+    nonisolated static func size(_ size: CGSize, room: CGFloat = most) -> CGSize {
         let by = min(1, min(most, room) / size.width, most / size.height)
         return CGSize(width: max(least, (size.width * by).rounded()), height: max(least, (size.height * by).rounded()))
     }
@@ -276,7 +276,7 @@ private struct ChatPicturePlate: View {
 /// reads, and no more than a chat shows.
 final class WebPictureLine: NSObject, URLSessionDataDelegate {
     enum Failure: Error { case large, kind, refused }
-    static let most = 20 << 20
+    nonisolated static let most = 20 << 20
 
     private struct Told {
         var data = Data()

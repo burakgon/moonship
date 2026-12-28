@@ -24,10 +24,10 @@ struct KnownKeysTests {
             ("npm_" + word(36), "NPM_TOKEN"), ("SG." + word(22) + "." + word(43), "SENDGRID_API_KEY"),
             ("hf_" + String(String(repeating: "aBCdefGH", count: 5).prefix(34)), "HF_TOKEN"),
         ]
-        for (whole, is) in forms {
-            #expect(name(whole) == is)
-            #expect(name(String(whole.dropLast())) == nil, "\(is) without its last")
-            #expect(name(whole + "b") == nil, "\(is) and one more")
+        for (whole, called) in forms {
+            #expect(name(whole) == called)
+            #expect(name(String(whole.dropLast())) == nil, "\(called) without its last")
+            #expect(name(whole + "b") == nil, "\(called) and one more")
         }
         for (n, known) in [(23, false), (24, true), (64, true), (65, false)] {
             #expect((name("xoxb-123456-1234567-" + word(n)) == "SLACK_TOKEN") == known)

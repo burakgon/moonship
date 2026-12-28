@@ -1,4 +1,5 @@
 import MoonshipBridge
+import MoonshipLink
 import SwiftUI
 
 /// What the person is to do elsewhere for the agent of a chat (0.52).
@@ -141,6 +142,7 @@ struct ChatAroundLines: View {
     let folded: Bool
     let show: () -> Void
     @Environment(Fleet.self) private var fleet
+    @Environment(\.dynamicTypeSize) private var size
     /// As many as stand there at once.
     private static let most = 3
 
@@ -167,21 +169,27 @@ struct ChatAroundLines: View {
     }
 
     private func line(_ one: ChatElsewhere, more: Int) -> some View {
-        HStack(spacing: Measure.gap) {
+        // At the largest sizes the words need the whole width: what is to be done is read to its end.
+        let large = size.isAccessibilitySize
+        let layout =
+            large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: Measure.gap))
+        return layout {
             VStack(alignment: .leading, spacing: 1) {
                 Text(
                     more > 0
                         ? "Waits for you: \(one.says) (and \(more) more)" : "Waits for you: \(one.says)"
                 )
-                .font(.subheadline.weight(.medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .font(.subheadline.weight(.medium)).lineLimit(large ? 4 : 2)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("chat-waits-" + one.id)
                 if let site = one.site {
                     Text(verbatim: site).font(.footnote).foregroundStyle(Ink.secondary).lineLimit(1)
                         .truncationMode(.head)
                 }
             }
-            Spacer(minLength: 6)
-            Group {
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: large ? 24 : Measure.gap) {
                 if let url = one.url {
                     Button("Open") { _ = fleet.openHere(url, on: host, in: terminal) }
                         .accessibilityIdentifier("chat-waits-open")

@@ -369,7 +369,7 @@ struct ChatCarryLine: View {
                         .accessibilityIdentifier("carry-does-\(does)")
                     }
                 }
-            } else if let to = feed.moving.leaving {
+            } else if let to = feed.onward.leaving {
                 line(String(localized: "On its way to \(to)…")) {}
             } else if let carried = feed.carried {
                 line(
@@ -427,11 +427,11 @@ struct ChatSendHereQuestion: ViewModifier {
     func body(content: Content) -> some View {
         content.alert(
             Text("Send it here?"),
-            isPresented: Binding(get: { feed.moving.sends != nil }, set: { if !$0 { feed.moving.sends = nil } }),
-            presenting: feed.moving.sends
+            isPresented: Binding(get: { feed.onward.sends != nil }, set: { if !$0 { feed.onward.sends = nil } }),
+            presenting: feed.onward.sends
         ) { after in
             Button("Send Here") {
-                feed.moving.here = feed.carried?.at
+                feed.onward.here = feed.carried?.at
                 if let chat = terminal.conversation { feed.sendField(after: after, chat: chat) }
             }
             Button("Open the Other") { fleet.openCarried(feed, in: terminal, on: host) }
@@ -446,9 +446,9 @@ struct ChatSendHereQuestion: ViewModifier {
             }
         }
         // The line over the field comes with it: what is there all the while hears of it.
-        .onChange(of: feed.moving.arrived) { _, place in
+        .onChange(of: feed.onward.arrived) { _, place in
             guard let place else { return }
-            feed.moving.arrived = nil
+            feed.onward.arrived = nil
             fleet.arrived(feed, in: terminal, on: place)
         }
     }

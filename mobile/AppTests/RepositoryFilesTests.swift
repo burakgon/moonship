@@ -406,6 +406,8 @@ import Testing
         talk.feed.write("@api")
         try await talk.press("suggest-../api/src/api.rs")
         #expect(talk.feed.draft == "@../api/src/api.rs ")
+        // The list goes, and with it its row of that file: a press on it as it fades is none.
+        try await talk.until { !talk.shows("suggest-src/shop.rs") }
         talk.feed.write("@shop")
         try await talk.press("suggest-src/shop.rs")
         #expect(talk.feed.draft == "@src/shop.rs ")

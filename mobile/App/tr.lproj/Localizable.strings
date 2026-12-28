@@ -692,7 +692,7 @@
 "Search conversations" = "Konuşma ara";
 "Conversations" = "Konuşmalar";
 "conversation.open" = "Açık";
-"field.open" = "%@ öğesini aç";
+"Open: %@" = "Aç: %@";
 "“%@” is no longer among the conversations." = "“%@” artık konuşmalar arasında değil.";
 "%@ is none of your computers." = "%@ bilgisayarlarınızdan biri değil.";
 "Open in a tab" = "Bir sekmede açık";
