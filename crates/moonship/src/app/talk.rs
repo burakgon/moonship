@@ -72,6 +72,7 @@ mod return_key;
 mod reading;
 pub(crate) mod under;
 mod queue;
+mod said;
 mod sending;
 mod sent;
 pub(super) mod several;
@@ -671,11 +672,7 @@ impl Talks {
     /// and with `sends` it goes to the agent, as by Return. Whether it went in.
     pub fn said(&mut self, route: &Connection, terminal: u32, words: &str, sends: bool) -> bool {
         let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) else { return false };
-        let taken = talk.takes_said(words);
-        if taken && sends {
-            talk.sends_what_was_said();
-        }
-        taken
+        talk.lands(words, sends)
     }
 
     /// The chat in Terminal `terminal` shows nothing of what was being said.

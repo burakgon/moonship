@@ -123,8 +123,8 @@ pub struct Asking {
     /// begun before it, they are a message that waits its turn, and never its
     /// answer.
     pub before: bool,
-    /// The question whose answer in one's own words is being said: it stood
-    /// there as that began.
+    /// The question whose answer in one's own words is being said, or the
+    /// first where it is why not: it stood there as that began.
     pub hears: Option<usize>,
     /// Why the answer given was not taken.
     pub said: Option<String>,
@@ -844,6 +844,11 @@ impl Talk {
         }
     }
 
+    /// Whether the answer `choice` is the card's no.
+    pub(super) fn says_no(&self, choice: &str) -> bool {
+        self.choices().iter().any(|c| c.0 == choice && c.3)
+    }
+
     /// Whether the card has a "no" that words can go with: what only its
     /// Terminal answers has none, and words wait for the turn's end.
     pub fn refusable(&self) -> bool {
@@ -896,15 +901,14 @@ impl Talk {
 
     /// A press on a card.
     pub fn card_press(&mut self, pick: &Pick) {
-        if !self.takes_press(pick) {
+        if !self.takes_press(pick) || self.words_first(super::said::Asked::Card(pick.clone())) {
             return;
         }
         match pick {
             Pick::Choice(id) => {
                 // A yes with part of the command unseen shows the next
                 // part instead; a no is a no at once.
-                let no = self.choices().into_iter().any(|c| c.0 == *id && c.3);
-                if no || id == TERMINAL || !self.unseen() {
+                if self.says_no(id) || id == TERMINAL || !self.unseen() {
                     self.allow(id);
                 }
             }

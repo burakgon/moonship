@@ -580,8 +580,13 @@ pub const LANGUAGE: &str = "moonship:settings/voice-language";
 const RETRY: &str = "moonship:voice/retry";
 /// The words as heard, in place of those a model tidied.
 pub const RAW: &str = "moonship:voice/raw";
-/// How long a hearer elsewhere may take.
+/// How long a hearer elsewhere may take, and a model for its last words since
+/// it was there or told some; and how long it may take to be there.
 const HEARING_MOST: Duration = Duration::from_secs(180);
+const LOADS_MOST: Duration = Duration::from_secs(4 * 60);
+/// What is said of a model that is loaded still, from when on.
+const LOADS: &str = "Loading the model…";
+const LOADS_SEEN: Duration = Duration::from_secs(1);
 /// A recording shorter than this is no talking.
 const SHORTEST: usize = crate::hearing::RATE as usize * 3 / 10;
 
@@ -618,8 +623,10 @@ struct Session {
     waits: Option<usize>,
     /// A recording of before, heard again.
     again: bool,
-    /// When words last came or changed.
+    /// When words last came or changed; and when the model that hears them
+    /// was last seen to be loaded still.
     changed: Option<Instant>,
+    loading: Option<Instant>,
     /// When the microphone's level last changed, and the time of the
     /// meter's last bar.
     leveled: Instant,
@@ -698,6 +705,8 @@ pub struct Look {
     pub asking: bool,
     pub listening: bool,
     pub finishing: bool,
+    /// The model that is to hear is not there yet.
+    pub loading: bool,
     pub bars: Vec<f32>,
     pub loud: bool,
     pub elapsed: Duration,
@@ -961,6 +970,9 @@ pub struct Voice {
     keyboard: Option<(Instant, Option<String>)>,
     /// The field words were last shown in.
     pub shown: Option<Target>,
+    /// Whether an agent asked something in the Terminal that is talked into,
+    /// as one began to.
+    pub asked: bool,
     /// What the window last made of the key and the menu's item: whether
     /// talking is there, whether the key is held for it, and the item's
     /// title.
@@ -1050,6 +1062,7 @@ impl Default for Voice {
             aloud: Vec::new(),
             keyboard: None,
             shown: None,
+            asked: false,
             titled: None,
             pressed: None,
             access: None,
@@ -1529,6 +1542,7 @@ impl Voice {
                     waits: None,
                     again: false,
                     changed: None,
+                    loading: None,
                     leveled: now,
                     bar_at: now,
                     ended: false,
@@ -1753,6 +1767,7 @@ impl Voice {
             waits: kept.waits,
             again: true,
             changed: None,
+            loading: None,
             leveled: now,
             bar_at: now,
             ended: false,
@@ -1926,7 +1941,10 @@ impl Voice {
                 self.hear(&mut s, now);
                 let failed = s.failed_or_done();
                 let waited = now.saturating_duration_since(since);
-                if failed || waited >= LAST_WORDS && !s.hearing.pending() || waited >= HEARING_MOST {
+                // What was said while the model was loaded is heard from then
+                // on: none of it goes for the time that took.
+                let patient = [s.changed, s.loading].into_iter().flatten().fold(since, Instant::max);
+                if failed || waited >= LAST_WORDS && !s.hearing.pending() || now.saturating_duration_since(patient) >= HEARING_MOST {
                     if let Some(waiting) = self.tidy(&s, waker) {
                         s.hearing.cancel();
                         s.waiting = Some(waiting);
@@ -1982,6 +2000,9 @@ impl Voice {
                 }
                 Heard::Failed(failure) => s.failure = Some(failure),
             }
+        }
+        if s.hearing.loading() && now.saturating_duration_since(s.began) < LOADS_MOST {
+            s.loading = Some(now);
         }
         // A bar for each twentieth of a second gone, of the level last
         // heard: none heard for a while, nothing.
@@ -2116,10 +2137,9 @@ impl Voice {
         self.say("Click in a field or a Terminal first, then talk.", false, None, None, now);
     }
 
-    /// The field the words were for went, or has no room for them: they are
-    /// on the clipboard.
-    pub fn lost(&mut self, there: bool, now: Instant) {
-        let why = if there { "it does not fit in its field" } else { "its field closed" };
+    /// The words could not go where they were for, as `why` says: they are on
+    /// the clipboard.
+    pub fn lost(&mut self, why: &str, now: Instant) {
         self.say(format!("What you said is on the clipboard: {why}."), false, None, None, now);
     }
 
@@ -2248,7 +2268,9 @@ impl Voice {
                 look.elapsed = now.saturating_duration_since(s.began);
                 look.language = self.name_of(&s.language);
                 look.after = s.after.is_some() || s.hearing.slow();
+                look.loading = s.hearing.loading() && look.elapsed >= LOADS_SEEN;
                 look.ending = match (look.after, s.waiting.is_some()) {
+                    _ if look.loading => LOADS,
                     (true, _) => "Transcribing…",
                     (false, true) if self.tidies_into_english() => "Translating…",
                     (false, true) => "Tidying…",

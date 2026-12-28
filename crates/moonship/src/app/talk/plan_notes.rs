@@ -713,6 +713,11 @@ impl Talk {
         self.plans.hears = now && self.writes_note();
     }
 
+    /// Whether what is being said goes into it.
+    pub(super) fn note_is_heard(&self) -> bool {
+        self.plans.hears && self.writes_note()
+    }
+
     pub(super) fn note_takes(&mut self, words: &str) -> Option<bool> {
         let taken = crate::app::voice::land(self.plans.heard()?, words);
         self.note_written(taken);

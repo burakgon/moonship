@@ -129,6 +129,10 @@ pub trait Hearing {
     fn pending(&self) -> bool {
         false
     }
+    /// The model that is to hear is loaded still: what is said waits for it.
+    fn loading(&self) -> bool {
+        false
+    }
 }
 
 /// The ear for this window: the stand-in where `MOONSHIP_VOICE_SCRIPT`

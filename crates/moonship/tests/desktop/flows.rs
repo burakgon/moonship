@@ -151,6 +151,8 @@ mod said;
 mod said_into;
 #[path = "said_elsewhere.rs"]
 mod said_elsewhere;
+#[path = "said_to_cards.rs"]
+mod said_to_cards;
 #[path = "search.rs"]
 mod search;
 #[path = "scheduling.rs"]

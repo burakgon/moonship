@@ -469,30 +469,6 @@ impl Talk {
         !self.composer.empty() || self.saying && !self.asking.as_ref().is_some_and(|a| !a.told && a.hears == Some(a.question))
     }
 
-    /// What is said from now on is for what the field shows now: the answer
-    /// to the question in front in one's own words, or a message. A recording
-    /// heard again was begun before what stands there, and is a message.
-    pub(super) fn begins_saying(&mut self, again: bool) {
-        self.follow_ask();
-        self.note_hears(!again);
-        let own = !again && self.own_field().is_some() && !self.held_back() && !self.on_its_way() && !self.under_the_press();
-        self.saying = true;
-        if let Some(a) = &mut self.asking {
-            a.hears = own.then_some(a.question);
-            a.before |= again;
-        }
-    }
-
-    /// Nothing is said into it any more: what was heard has landed, or went.
-    pub(super) fn ends_saying(&mut self) {
-        self.saying = false;
-        self.note_hears(false);
-        if let Some(a) = &mut self.asking {
-            a.hears = None;
-        }
-        self.written_anew();
-    }
-
     /// Shows nothing of what was being said, in none of its fields.
     pub(super) fn shows_nothing_said(&mut self) {
         self.composer.editor.heard = None;
@@ -541,6 +517,8 @@ impl Talk {
     pub(super) fn sends_what_was_said(&mut self) {
         if self.plans.heard().is_some() {
             self.keep_note();
+        } else if self.said_to_one_gone() {
+            // It stands in the field.
         } else if self.writing_own() {
             self.answer_question();
         } else if self.question_shown() {
@@ -914,7 +892,7 @@ impl Talk {
             // number too, and the caret moves in them.
             _ if stands && (matches!(key.code, SPACE | LEFT | RIGHT) || text_keys::types(key)) => return false,
             LEFT | RIGHT if !command && !shift && held & modifiers::OPTION == 0 => {
-                if !key.repeat {
+                if !key.repeat && !self.words_first(super::said::Asked::Turn(key.code == RIGHT)) {
                     self.turn_question(key.code == RIGHT);
                 }
             }
@@ -1127,7 +1105,7 @@ impl Talk {
         let nameless = aw + named > room;
         let b = Rect { x: row.x + row.width - px(aw), width: px(aw), ..row };
         // It answers once there is an answer.
-        button(p, t, b, answer, key, Kind::Main, hover.as_ref() == Some(&Pick::Answer), guard || !asking.settled());
+        button(p, t, b, answer, key, Kind::Main, hover.as_ref() == Some(&Pick::Answer), guard || !asking.settled() && !self.says_to_card());
         hits.push((Pick::Answer, b));
         let s = Rect { x: b.x - px(7. + sw), width: px(sw), ..row };
         button(p, t, s, skip, "", Kind::Quiet, hover.as_ref() == Some(&Pick::Skip), guard);

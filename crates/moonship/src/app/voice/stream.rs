@@ -26,6 +26,8 @@ enum Order {
 
 /// What the thread tells.
 enum Told {
+    /// The model is there, and has what was said until now.
+    Loaded,
     Words { settled: String, tentative: String },
     Slow,
     Done,
@@ -74,6 +76,7 @@ pub struct Streamed {
     stopped: bool,
     done: bool,
     slow: bool,
+    loaded: bool,
 }
 
 impl Streamed {
@@ -103,6 +106,8 @@ impl Streamed {
                 }
             };
             let mut ending = false;
+            let _ = tell.send(Told::Loaded);
+            waker.wake();
             loop {
                 loop {
                     match inbox.try_recv() {
@@ -151,9 +156,9 @@ impl Streamed {
         if spawned.is_err() {
             let (tell, told2) = mpsc::channel();
             let _ = tell.send(Told::Failed("Moonship could not start hearing.".into()));
-            return Streamed { recording, orders, told: told2, settled: String::new(), tentative: String::new(), stopped: false, done: false, slow: false };
+            return Streamed { recording, orders, told: told2, settled: String::new(), tentative: String::new(), stopped: false, done: false, slow: false, loaded: false };
         }
-        Streamed { recording, orders, told, settled: String::new(), tentative: String::new(), stopped: false, done: false, slow: false }
+        Streamed { recording, orders, told, settled: String::new(), tentative: String::new(), stopped: false, done: false, slow: false, loaded: false }
     }
 
     /// The sound recorded since last, to the model.
@@ -176,6 +181,7 @@ impl Hearing for Streamed {
         let mut out = Vec::new();
         while let Ok(told) = self.told.try_recv() {
             match told {
+                Told::Loaded => self.loaded = true,
                 Told::Words { settled, tentative } => {
                     self.settled.push_str(&settled);
                     self.tentative = tentative;
@@ -237,6 +243,10 @@ impl Hearing for Streamed {
 
     fn pending(&self) -> bool {
         !self.done
+    }
+
+    fn loading(&self) -> bool {
+        !self.loaded && !self.done
     }
 }
 

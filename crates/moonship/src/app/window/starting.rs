@@ -958,6 +958,11 @@ impl Viewer {
     /// Starts what is on the page and leads there; or `behind` the page,
     /// which stays for the next.
     pub(super) fn start_card(&mut self, view: View, behind: bool) {
+        // What is being said into its field goes along: it starts for the
+        // person, behind the page or not, once that stands.
+        if self.voice.saying().is_some_and(|(target, _)| matches!(target, crate::app::voice::Target::NewWork(draft) if self.starting.draft() == Some(*draft))) {
+            return self.ends_saying(view, usize::from(behind));
+        }
         if self.starting.card.as_ref().is_some_and(|card| card.turns().is_some()) {
             return self.turn_from_page(view);
         }

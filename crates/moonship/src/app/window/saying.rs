@@ -189,10 +189,8 @@ impl Viewer {
     /// Something in a field waits for what is being said into it: talking
     /// ends for it.
     pub(super) fn said_waits(&mut self, view: View) {
-        let Some(held) = talking::fields::waits() else { return };
-        let now = Instant::now();
-        self.voice.waited_for(held, now);
-        self.voice_after(view, now);
-        view.request_frame();
+        if let Some(held) = talking::fields::waits() {
+            self.ends_saying(view, held);
+        }
     }
 }

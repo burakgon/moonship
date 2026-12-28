@@ -822,6 +822,7 @@ impl Viewer {
     pub(super) fn voice_after(&mut self, view: View, now: Instant) {
         if self.voice.take_began() {
             windows::tell_others(view, || windows::Word::Hush);
+            self.voice.asked = self.voice.target().is_some_and(|target| self.asks_in(target));
         }
         if self.voice.take_rekeyed() {
             // Each asks anew which services have a key.
@@ -864,6 +865,22 @@ impl Viewer {
         self.voice_sync(view);
     }
 
+    /// Whether an agent asks something in the Terminal that is talked into.
+    fn asks_in(&self, target: &talking::Target) -> bool {
+        let talking::Target::Terminal(route, id) = target else { return false };
+        let agent = self.bar.as_ref().filter(|_| route.same(&self.connection)).and_then(|bar| bar.terminal_facts(*id));
+        agent.is_some_and(|facts| facts.exited.is_none() && facts.attention_status() == "blocked")
+    }
+
+    /// Something in what is talked into waits for the words: talking ends for
+    /// it, and it is done once they stand.
+    pub(super) fn ends_saying(&mut self, view: View, held: usize) {
+        let now = Instant::now();
+        self.voice.waited_for(held, now);
+        self.voice_after(view, now);
+        view.request_frame();
+    }
+
     /// A person talks in another window now: what was said here until then
     /// lands where it was said.
     pub(super) fn voice_hushed(&mut self, view: View) {
@@ -902,9 +919,12 @@ impl Viewer {
         let Landing { target, text, then_return, waits } = landing;
         let in_front = self.voice_front().is_some_and(|front| front.same(&target));
         let mut full = false;
+        // What an agent asks in its Terminal since one began to talk is not
+        // what one talked to.
+        let asks = self.asks_in(&target) && !self.voice.asked;
         let landed = match &target {
             talking::Target::Terminal(route, id) => {
-                let index = self.panes.iter().position(|pane| pane.id == *id && !pane.asleep).filter(|_| route.same(&self.connection));
+                let index = self.panes.iter().position(|pane| pane.id == *id && !pane.asleep).filter(|_| route.same(&self.connection) && !asks);
                 match index {
                     Some(index) => {
                         // One line: a Return never goes with it.
@@ -957,7 +977,7 @@ impl Viewer {
             if let Err(reason) = view.set_pasteboard_text(&text) {
                 eprintln!("moonship: {reason}");
             }
-            self.voice.lost(full, now);
+            self.voice.lost(if full { "it does not fit in its field" } else if asks { "the agent asks something now" } else { "its field closed" }, now);
             return;
         }
         if let (talking::Target::Field(number, _), Some(held)) = (&target, waits)
@@ -967,7 +987,12 @@ impl Viewer {
         }
         if matches!(target, talking::Target::NewWork(_)) {
             self.starting.keep();
-            if then_return && in_front {
+            if waits.is_some() && !in_front {
+                self.voice.stays(now);
+            } else if waits == Some(1) {
+                // Behind the page, as was asked: see `start_card`.
+                self.start_card(view, true);
+            } else if (then_return || waits.is_some()) && in_front {
                 // Held as it starts the work whichever key sends.
                 let held = if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND };
                 let enter = native::Key { kind: Some(KeyKind::Down), code: 0x24, modifiers: held, ..native::Key::default() };

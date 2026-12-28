@@ -238,6 +238,8 @@ pub fn dock(p: &mut Paint<'_, '_>, t: &Theme, card: Rect, top: i32, send: Rect, 
             look.ending.to_owned()
         } else if look.loud {
             "Too loud".to_owned()
+        } else if look.loading {
+            super::LOADS.to_owned()
         } else if look.after {
             format!("{}: words when you stop", look.language)
         } else {
@@ -339,6 +341,7 @@ pub fn terminal(id: u32, pane: Rect, scale: f64, t: &Theme, marks: &mut Vec<Mark
     if text.is_empty() {
         let says = match (look.finishing, look.after) {
             (true, _) => look.ending,
+            _ if look.loading => super::LOADS,
             (false, true) => "Words come when you stop",
             (false, false) => "Listening…",
         };

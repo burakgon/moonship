@@ -333,6 +333,7 @@ pub struct Talk {
     pub typed: Option<Instant>,
     /// Whether something is being said into it now.
     pub(super) saying: bool,
+    pub(super) said: super::said::Said,
     /// Where the person is in the card the agent asks with, and what of
     /// it can be pressed.
     pub(super) asking: Option<super::asking::Asking>,
@@ -604,6 +605,9 @@ pub enum Want {
     Talked(super::pills::Talked, Rect),
     /// The row of this conversation back into the list.
     BringBack(u32),
+    /// Something in the chat that is talked into waits for the words: talking
+    /// ends (0.51).
+    EndsSaying,
 }
 
 impl Talk {
@@ -702,6 +706,7 @@ impl Talk {
             wants: vec![],
             held_by: None,
             saying: false,
+            said: Default::default(),
             keys: 0,
             opened_at: Instant::now(),
             ready: None,

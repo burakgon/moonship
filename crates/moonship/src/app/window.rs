@@ -2238,6 +2238,7 @@ impl Viewer {
                 super::talk::Want::Talked(talked, under) => self.open_talked(view, talked, under),
                 super::talk::Want::Stays { computer, terminal, why } => self.message_stays(view, &computer, terminal, &why),
                 super::talk::Want::BringBack(id) => self.bring_back(view, id),
+                super::talk::Want::EndsSaying => self.ends_saying(view, 0),
             }
         }
     }

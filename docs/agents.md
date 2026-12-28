@@ -309,6 +309,8 @@ Hold **⇧⌘Space**, or **Ctrl+Shift+Space** on Linux, or press the microphone 
 
 The key talks into the other fields you write in as well: the message of a commit, the title and description of a pull request, its comments and your review, a note on a line, and what you look for in a conversation. The level stands at the caret there. Press **Commit**, **Comment**, **Add Note** or **Open** while you talk, or their keys: talking ends, and it goes with what you said. Esc throws away what you said and sends nothing. Where the field closed meanwhile, your words are on the clipboard.
 
+What you say is for what stood in front of you as you began to talk. Under a question it is your answer in your own words, and under an approval why not; **Answer**, **Next** and **Don’t Allow** wait for the last of it, as **Send** and the start of new work do. A question or an approval that comes while you talk is not answered by it: your words are a message, which waits its turn. Where an agent asks something in its Terminal meanwhile, they are on the clipboard.
+
 Look at something else while you talk, and it goes on where you began. A sign in the strip over the Main area shows the level and into what you talk: press its name to go there, or its microphone to stop. Over Settings, a page or a narrow window's list it is at the window's bottom right. What could not be heard is said there too, with **Try Again**. What you said on the New Work page is in its draft when you come back to it.
 
 Settings › Voice shows six rows: **Talk instead of typing**, **Heard by**, **Talk key**, **Language**, **Translate to English** and **Microphone**. Models, keys and the finer settings stand under **Advanced**, where Search in Settings finds each of them too. **Heard by** is who hears your words, in one menu:
@@ -323,7 +325,7 @@ Settings › Voice shows six rows: **Talk instead of typing**, **Heard by**, **T
 
 At the end of a row stands what it needs first. **Add Key…** and **Address…** open their fields under Advanced, and it hears once they are filled; **Choose a Model…** shows the models. The row of Heard by then says what is still missing, or why it cannot hear, with the button for it.
 
-A Whisper model is downloaded from there or from its own row, with its size and how far it has come. It can be stopped and goes on later from where it stopped; it is checked by its hash before it is used, and **Delete a Model** takes it away. It hears on a Mac with Metal and on Linux on the processor, words coming as you talk, and is let go after five idle minutes.
+A Whisper model is downloaded from there or from its own row, with its size and how far it has come. It can be stopped and goes on later from where it stopped; it is checked by its hash before it is used, and **Delete a Model** takes it away. It hears on a Mac with Metal and on Linux on the processor, words coming as you talk, and is let go after five idle minutes. While it is loaded again you can talk already: it hears all of it once it is there.
 
 A service takes your key in its row under Advanced, masked while you type it and never shown again: in the Keychain on a Mac, in a file only you can read on Linux, never sent to a phone. The row then says how many of its models hear, or why not, and its menu lists them as the service tells them, with **Type a Model's Name…** for one it does not list. **Forget Key…** asks once, then forgets it here; the key stays valid at the service. Moonship calls a service with the system's `curl`, the key on its standard input, never on its command line.
 

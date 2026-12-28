@@ -397,11 +397,15 @@ impl Talk {
         // answer takes them once it is written in, or is the row the arrows
         // are at; and a note that is written has them.
         let caret_here = !self.writes_note() && (!own || self.own_has_keys());
+        let stop = self.stops() && self.can("stop");
+        // What is being said is sent by it too, but not where Stop stands: no
+        // button takes another's place for that.
+        let said = self.saying && !self.note_is_heard() && !stop;
         let shown = Shown {
             thumbs,
             fresh,
-            can_send: !own && !empty && self.composer.once.is_none() && !(approval && self.composer.files.is_empty() && self.composer.quotes.is_empty() && self.composer.text().trim().is_empty()),
-            stop: self.stops() && self.can("stop"),
+            can_send: !own && self.composer.once.is_none() && (said || !empty && !(approval && self.composer.files.is_empty() && self.composer.quotes.is_empty() && self.composer.text().trim().is_empty())),
+            stop,
             // It turns until the agent has stopped; once it can be ended
             // instead, a press counts again.
             stops: (self.conv.phase() == "stopping" && !self.can("hard")).then_some(self.spin),
@@ -1532,6 +1536,7 @@ impl Talk {
                 RETURN | ENTER if !shift && (sending::sends(key, by_command) || self.composer.row_lit()) => {
                     if !primary && self.composer.row_lit() {
                         self.take_row(false, key.repeat);
+                    } else if primary && !by_command && !key.repeat && self.words_first(super::said::Asked::Other) {
                     } else if primary && !option && !key.repeat && self.composer.empty() && self.working() && self.composer.editing.is_none() && !self.folded() {
                         // ⌘Return with nothing written: the first waiting
                         // message goes now. Not past a question that is
@@ -2324,6 +2329,9 @@ impl Talk {
                 }
             }
             Press::Parked => self.show_parked(),
+            // What is being said goes along.
+            Press::Send if self.words_first(super::said::Asked::Send) => {}
+            Press::Other if self.words_first(super::said::Asked::Other) => {}
             // Over a question, words of the field's own wait their turn, as
             // Return sends them there.
             Press::Send if self.question_shown() => self.send_over_question(),
