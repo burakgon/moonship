@@ -130,9 +130,16 @@ struct AttachedChip: View {
     var open: (() -> Void)?
     /// What a press on it has, where that is several things.
     var menu: AnyView?
+    /// Where its name is cut, if that is longer than the field is wide.
+    var cut = Text.TruncationMode.middle
     let remove: () -> Void
+    @Environment(\.chipRoom) private var room
 
     var body: some View {
+        ChipAtMost(width: room) { chip }
+    }
+
+    private var chip: some View {
         HStack(spacing: 6) {
             if let menu {
                 Menu { menu } label: { what.contentShape(.rect.inset(by: -8)) }.buttonStyle(.plain).accessibilityIdentifier("attached-menu")
@@ -154,8 +161,38 @@ struct AttachedChip: View {
     private var what: some View {
         HStack(spacing: 6) {
             Image(systemName: symbol).font(.caption)
-            Text(verbatim: name).font(.footnote).lineLimit(1)
+            Text(verbatim: name).font(.footnote).lineLimit(1).truncationMode(cut)
         }
+    }
+}
+
+extension EnvironmentValues {
+    /// How wide one of the things over a field's words can be, to be seen whole.
+    @Entry var chipRoom: CGFloat = .infinity
+}
+
+/// On the line that scrolls: none of what stands in it is wider than the line, so that each can be taken off.
+struct ChipRoom: ViewModifier {
+    @State private var room = CGFloat.infinity
+
+    func body(content: Content) -> some View {
+        content.environment(\.chipRoom, room)
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { room = max(80, $0 - 16) }
+    }
+}
+
+/// As wide as it is by itself, and no wider than this: a line that scrolls would let it be as wide as it likes.
+private struct ChipAtMost: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let one = subviews.first else { return .zero }
+        let own = one.sizeThatFits(.unspecified)
+        return own.width <= width ? own : one.sizeThatFits(.init(width: width, height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: .init(bounds.size))
     }
 }
 
@@ -201,6 +238,7 @@ struct FieldFiles: View {
             }
             .padding(.horizontal, 8)
         }
+        .modifier(ChipRoom())
         .padding(.top, 8)
     }
 

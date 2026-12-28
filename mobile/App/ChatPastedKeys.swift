@@ -111,6 +111,7 @@ struct ChatPastedKeysRow: View {
             }
             .padding(.horizontal, 8)
         }
+        .modifier(ChipRoom())
         .padding(.top, 8)
         .alert("Rename the Key", isPresented: Binding(get: { renames != nil }, set: { if !$0 { renames = nil } }), presenting: renames) { name in
             TextField("NAME", text: $new).textInputAutocapitalization(.characters).autocorrectionDisabled()

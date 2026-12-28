@@ -60,7 +60,7 @@ struct ChatQuoteChip: View {
 
     var body: some View {
         let remark = quote["remark"]?.string
-        AttachedChip(symbol: remark == nil ? "text.quote" : "text.bubble", name: name(remark), menu: AnyView(entries)) {
+        AttachedChip(symbol: remark == nil ? "text.quote" : "text.bubble", name: name(remark), menu: AnyView(entries), cut: .tail) {
             feed.extras.quotes.removeAll { $0 == quote }
             feed.typed()
         }
