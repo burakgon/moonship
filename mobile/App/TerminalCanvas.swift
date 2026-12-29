@@ -519,6 +519,7 @@ final class GridView: UIView {
             } else if terminal?.pages.active != true {
                 setNeedsDisplay()
             }
+            lookBelow()
         }
         if self.active != active {
             self.active = active
@@ -705,6 +706,7 @@ final class GridView: UIView {
         showMark()
         guard let painter, let terminal, area.width >= 20, area.height >= 12 else { return }
         let dimensions = painter.fit(area, scale: scale)
+        DispatchQueue.main.async { [weak self] in self?.lookBelow() }
         guard fitting != dimensions else { return }
         fitting = dimensions
         DispatchQueue.main.async { [weak self, weak terminal] in
@@ -1147,6 +1149,41 @@ final class GridView: UIView {
         terminal.markedCells = cell(mark.first).flatMap { first in cell(mark.last).map { (first, $0) } }
     }
 
+    // MARK: The way to the end of a program's text
+
+    /// Since when nothing says any more that there is more below.
+    private var silent: CFTimeInterval?
+
+    /// Whether the text of the program goes on below what it shows, and where in the view it
+    /// ends: the way to its end stands there.
+    private func lookBelow() {
+        guard let terminal else { return }
+        if let place = endOfText(terminal) {
+            silent = nil
+            if terminal.textGoesOn.map({ abs($0 - place) >= 1 }) ?? true { terminal.textGoesOn = place }
+        } else if terminal.textGoesOn != nil, silent == nil {
+            // It lays its words over the text anew a moment after that went on.
+            let now = CACurrentMediaTime()
+            silent = now
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self, weak terminal] in
+                guard let self, let terminal, self.terminal === terminal, silent == now else { return }
+                silent = nil
+                if endOfText(terminal) == nil { terminal.textGoesOn = nil }
+            }
+        }
+    }
+
+    private func endOfText(_ terminal: Terminal) -> CGFloat? {
+        guard terminal.canType, !terminal.holds, !terminal.showingHistory, let painter, let screen = terminal.live,
+            screen.alternate, screen.tracksMouse, AgentName.program(terminal.facts) == "claude"
+        else { return nil }
+        // In the middle of a frame its rows are new ones above old ones.
+        if program == nil, screen.synchronized { return terminal.textGoesOn }
+        let row = program.map { $0.goesOn == true ? $0.rows.map { $0.upperBound - 1 } : nil } ?? painter.pointsDown(screen)
+        guard let row, let lie = lie(.printed) else { return nil }
+        return max(0, bounds.maxY - lie.y(lie.row + row + 1))
+    }
+
     private var initialSize = 13.0
     @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
         guard active, window != nil else { return }
@@ -1231,12 +1268,14 @@ final class GridView: UIView {
                 extend()
                 keepWords()
                 showMark()
+                lookBelow()
                 if !goes, marking == nil { rest() }
             } else {
                 // Where another row came there meanwhile nothing is given to anybody.
                 let waited = waiting.flatMap { program.isStill && abs(program.place - $0.place) < 0.01 ? $0 : nil }
                 memory = program.memory
                 cancelGlide(settle: false)
+                lookBelow()
                 if let waited { give(waited) }
             }
             return

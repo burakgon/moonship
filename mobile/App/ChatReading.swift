@@ -237,7 +237,7 @@ extension ChatFeed {
         }
         opened.formUnion(within + (itself ? [item.id] : []))
         var isShown: Bool {
-            Self.rows(items, state: state, opened: opened, shows: shows, over: over, left: left, rests: rests)
+            Self.rows(items, state: state, opened: opened, shows: shows, hides: hides, over: over, left: left, rests: rests)
                 .contains { $0.has(item.id) }
         }
         if isShown { return true }
@@ -436,7 +436,7 @@ struct ChatRunningRow: View {
 
 /// A part of About, where a command opens it.
 enum ChatAboutPart: Hashable {
-    case top, pulls, context, running, todos, family, mcp
+    case top, pulls, context, running, tasks, todos, family, mcp
 
     init?(_ sheet: ChatSheet?) {
         switch sheet {
@@ -472,6 +472,8 @@ struct ChatAboutPage: View {
     var at: ChatAboutPart?
     @Environment(Fleet.self) private var fleet
     @State private var servers: Int?
+    /// What the conversation changed in each repository it works in.
+    @State private var repositories = [ChatRepository]()
 
     private func shown(_ id: String) -> String? {
         ChatStart.option(feed.state, id).flatMap { $0["shown"]?.string ?? $0["value"]?.string }.map(ChatWords.local)
@@ -508,6 +510,22 @@ struct ChatAboutPage: View {
                         SectionTitle(Text("Running · \(feed.running.count)"))
                     }
                     .id(ChatAboutPart.running)
+                }
+                let tasks = feed.state?.tasks ?? []
+                if !tasks.isEmpty {
+                    Section {
+                        ChatTaskRows(host: host, feed: feed, tasks: tasks)
+                    } header: {
+                        SectionTitle("Scheduled Tasks")
+                    }
+                    .id(ChatAboutPart.tasks)
+                }
+                if repositories.count > 1 {
+                    Section {
+                        ChatRepositoryRows(host: host, terminal: terminal, all: repositories)
+                    } header: {
+                        SectionTitle("What It Changed")
+                    }
                 }
                 if feed.state?.servers.isEmpty == false {
                     Section {
@@ -570,7 +588,9 @@ struct ChatAboutPage: View {
                         ForEach(ChatShows.allCases) { Text($0.title).tag($0) }
                     }
                     .accessibilityIdentifier("chat-about-shows")
+                    ChatHiddenRows()
                     ChatOpensSwitch()
+                    ChatTicksSwitch()
                     let files = turnsChanged
                     if files > 0 {
                         Button {
@@ -616,6 +636,11 @@ struct ChatAboutPage: View {
             }
         }
         .task(id: feed.helpersApart) { await feed.bringHelpers() }
+        // Asked anew as each turn ends: the computer has Git count.
+        .task(id: can.contains("repositories") ? feed.lastWholeTurn ?? "" : nil) {
+            guard can.contains("repositories"), let told = try? await feed.session.repositories() else { return }
+            repositories = told
+        }
         .task(id: feed.state?.cameRevision) { await feed.family.read(feed, again: true) }
         .task {
             guard feed.tellsServers else { return }
@@ -644,7 +669,7 @@ struct ChatAboutPage: View {
             PlanMeters(reading: reading, agent: feed.program(on: host, in: terminal))
         }
         if let model = shown("model") {
-            fact("Model", [model, shown("effort")].compactMap { $0 }.joined(separator: " · "))
+            fact("Model", [model, shown("effort")?.nilIfEmpty].compactMap { $0 }.joined(separator: " · "))
         }
         if let mode = modeWords { fact("Mode", mode) }
         if let folder = feed.hello?.folder, !folder.isEmpty {
@@ -692,6 +717,9 @@ struct ChatAboutPage: View {
                     .foregroundStyle(Ink.secondary).monospacedDigit()
             }
             ProgressView(value: min(1, context.used / context.of)).tint(.primary)
+            if let at = feed.state?.compacts {
+                Text("Compacts by itself at \(ChatCount.tokens(at))").font(.footnote).foregroundStyle(Ink.secondary)
+            }
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)

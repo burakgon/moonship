@@ -95,6 +95,7 @@ final class StartDraft {
             if caret == nil { names(FieldNames()) { _ in false } }
             // Where one was in other words says nothing of these: one goes on at their end.
             caret = nil
+            if words.isEmpty { linked = nil }
             wrote()
             changed()
         }
@@ -119,8 +120,18 @@ final class StartDraft {
     /// Those of them that are not on this device any more: the page says so
     /// until the words are sent or gone, or another is chosen.
     private(set) var missing = [KeptFile]() { didSet { if missing != oldValue { keep() } } }
+    /// The keys whose places stand in the words: held while the app runs, and written nowhere. Those that a person
+    /// wanted among the words as they are.
+    var keys = [String: String]()
+    @ObservationIgnored var plainKeys = Set<String>()
     /// How many more files are being read for the words: they wait for them.
     private(set) var reading = 0 { didSet { wrote() } }
+    /// Those that could not be read and may be tried again, by the words they were chosen for.
+    private var unreadOf = [UUID: [UnreadFile]]()
+    var unread: [UnreadFile] {
+        get { unreadOf[id] ?? [] }
+        set { unreadOf[id] = newValue.isEmpty ? nil : newValue }
+    }
     var computer: UUID?
     var source: ProjectWorkspace? {
         // The same one over another connection is no change.
@@ -164,6 +175,10 @@ final class StartDraft {
     /// The branch chosen for a new one, kept while the work goes in the
     /// project's folder instead.
     @ObservationIgnored private var base: StartPlace?
+    /// A link filled the page: that is said until the words are started or gone.
+    var linked: StartLinked?
+    /// One that waits for the person's word, as something is written already.
+    var offered: StartLink?
     /// Why the last try did not start; gone with the next change.
     var problem: String?
     /// The start that failed and is written anew here. It stays in the list
@@ -631,7 +646,16 @@ final class StartDraft {
             }
         } failed: { [weak self] why in
             if self?.id == id { self?.problem = why }
+        } unread: { [weak self] file in
+            self?.unreadOf[id, default: []].append(file)
         }
+    }
+
+    /// One that was not read is tried once more.
+    func readAgain(_ file: UnreadFile) {
+        unread.removeAll { $0.id == file.id }
+        problem = nil
+        target().take([file.read])
     }
 
     /// The words go without the files still being read: those find them no more.
@@ -701,6 +725,7 @@ final class StartDraft {
     func went(_ start: Starting, noted: Bool) {
         again = nil
         used(by: start)
+        unread = []
         if !next() { unchoose(noted: noted) }
         problem = nil
         dropKeyboard()
@@ -1143,7 +1168,8 @@ struct StartOrder {
     /// it there.
     var name: String { Self.name(words) }
     static func name(_ words: String) -> String {
-        words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Workspace" : WorkspaceTitle.firstLine(words)
+        let words = ChatPastedKeys.bare(words)
+        return words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Workspace" : WorkspaceTitle.firstLine(words)
     }
 }
 
@@ -1163,6 +1189,8 @@ final class Starting: Identifiable {
     /// Under which key the computer is asked for one that makes, clones or
     /// adds its folder first: the same once more does nothing twice.
     var key: String?
+    /// The keys that its first message has places for.
+    @ObservationIgnored let keys: StartKeys?
     /// The computer said that it has the order.
     var begun = false
     var failure: String?
@@ -1184,10 +1212,11 @@ final class Starting: Identifiable {
     /// Terminal it started, or nil where it did not start.
     @ObservationIgnored var came: ((TerminalID?) -> Void)?
 
-    init(_ order: StartOrder, before: Set<String> = []) {
+    init(_ order: StartOrder, before: Set<String> = [], keys: StartKeys? = nil) {
         self.order = order
         ask = order.ask
         self.before = before
+        self.keys = keys
     }
 
     /// As long as a computer is at one start at most, a fetch and a large
@@ -1641,6 +1670,7 @@ struct StartNow {
                     localized: "Update Moonship on \(fleet.computerName(computer)) to start its agents with files.")
             }
         }
+        if let keys = staysForKeys { return keys }
         if draft.long, asks, !chat, !lacks {
             return canChat
                 ? String(localized: "That is too long for a first message. Shorten it, or start it as a chat.")
@@ -1936,7 +1966,8 @@ extension Fleet {
         let first = draft.again.flatMap { $0.unsure && order.ask.same(as: $0.order.ask) ? $0 : nil }
         if let again = draft.again { giveUp(again) }
         let start = Starting(
-            order, before: first?.before ?? Set(host.projects.catalog?.workspaces.map(\.id.word) ?? []))
+            order, before: first?.before ?? Set(host.projects.catalog?.workspaces.map(\.id.word) ?? []),
+            keys: order.asks ? first?.keys ?? StartKeys(order.words, held: draft.keys) : nil)
         if let first {
             start.called = first.called
             start.asked = first.asked
@@ -1956,7 +1987,10 @@ extension Fleet {
         Task {
             do {
                 let made: StartedWorkspace
-                if let begin = order.begin, let key = start.key {
+                // A chat that gets its first message by the line has them with that.
+                if !order.byLine { try await handKeys(of: start, to: host) }
+                if var begin = order.begin, let key = start.key {
+                    if let keys = start.keys, let words = begin.start?.words { begin.start?.words = keys.handed(words) }
                     made = try await self.begin(start, begin, key: key, on: host)
                 } else {
                     guard let bridge else { throw BridgeFailure.disconnected }
@@ -1971,6 +2005,7 @@ extension Fleet {
                 host.projects.refresh(on: host)
                 if let warning = made.warning, !warning.isEmpty { notice = ReviewSource.visible(warning) }
                 enter(start, made.terminal, on: host)
+                draft.forgetKeys(of: start)
                 draft.say(start)
                 if order.byLine {
                     sendFirst(start, to: made.terminal, on: host)
@@ -2147,6 +2182,7 @@ extension Fleet {
                 }
                 if acceptsNavigation, panel == nil, newWorkInSight, !opensSession {
                     host.selectOpened(terminal)
+                    Task { await AgentAlerts.shared.asks(after: host) }
                     if let standIn = start.order.standIn, let there = host.terminals[terminal] {
                         say(standIn.words, in: there)
                     }
@@ -2174,13 +2210,16 @@ extension Fleet {
             do {
                 // Nobody knows how far they came: they wait in the chat's own field.
                 guard !order.apart else { throw StartUnsure() }
-                try await ChatFirstMessage.send(order.words, files: order.files, to: id, first: start.found) { [self] in
+                try await ChatFirstMessage.send(
+                    order.words, files: order.files, keys: start.keys?.all ?? [:], to: id, first: start.found
+                ) { [self] in
                     guard has(host, keeper) else { throw ChatFailure.none }
                     return host.canInteract ? host.bridge : nil
                 }
             } catch {
                 if has(host, keeper) { await host.awaitOpened(id, chat: true) }
                 if has(host, keeper), let terminal = host.terminals[id], let chat = terminal.conversation {
+                    ChatWriting.of(chat).keys.merge(start.keys?.all ?? [:]) { $1 }
                     terminal.chatFeed().writeAgain(order.words, files: order.files, chat: chat)
                     ChatWriting.of(chat).missing += order.ask.missing
                 } else {
@@ -2233,7 +2272,7 @@ extension Fleet {
             for _ in 0..<50 where host.projects.awaited { try await Task.sleep(for: .milliseconds(100)) }
         }
         let named = !host.projects.older
-        let task = try await firstTask(order, on: host)
+        let task = try await firstTask(order, on: host).map { start.keys?.handed($0) ?? $0 }
         if let folder = order.loose { return try await startLoose(start, in: folder, task: task, on: host) }
         var key: Data?
         if order.place != .folder && order.place != .row && order.source.holdsGit {
@@ -2411,7 +2450,7 @@ extension Fleet {
                 }
             }
         }
-        for name in WorkspaceTitle.names(start.order.words, used: used().union(refused))
+        for name in WorkspaceTitle.names(ChatPastedKeys.bare(start.order.words), used: used().union(refused))
         where !used().contains(name.lowercased()) {
             do { return try await sure(start, as: name, call) } catch WorkspaceIssue.conflict {}
         }

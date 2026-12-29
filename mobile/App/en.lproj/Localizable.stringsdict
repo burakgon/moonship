@@ -92,6 +92,16 @@
 			<string>%@ no longer knows this phone</string>
 		</dict>
 	</dict>
+	<key>%@ on this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ on this iPad</string>
+			<key>iphone</key>
+			<string>%@ on this phone</string>
+		</dict>
+	</dict>
 	<key>%lld computers are on this phone now</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -120,6 +130,16 @@
 			<string>Check its address, and that it is awake and on this network or, like the iPad, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing.</string>
 			<key>iphone</key>
 			<string>Check its address, and that it is awake and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing.</string>
+		</dict>
+	</dict>
+	<key>Clear the chats kept on this phone?</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Clear the chats kept on this iPad?</string>
+			<key>iphone</key>
+			<string>Clear the chats kept on this phone?</string>
 		</dict>
 	</dict>
 	<key>Connect this phone with %@</key>

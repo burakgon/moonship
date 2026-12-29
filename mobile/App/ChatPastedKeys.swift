@@ -30,13 +30,16 @@ enum ChatPastedKeys {
         return (2...).lazy.map { "\(name)_\($0)" }.first { !taken.contains($0) } ?? name
     }
 
+    /// The words with each place by its name alone, as a name is made of them.
+    static func bare(_ words: String) -> String { words.replacing(/⟦([A-Za-z_][A-Za-z0-9_]{0,63})⟧/) { String($0.1) } }
+
     /// What a message says for a person: each place by its name alone.
     static func shown(_ words: String, _ names: [String]) -> String {
         names.reduce(words) { $0.replacing(place($1), with: "🔑\u{00a0}" + $1) }
     }
 }
 
-extension ChatFeed {
+extension ChatFeed: HoldsPastedKeys {
     /// The keys whose places stand in the field, and whether this app holds each.
     var pastedKeys: [(name: String, tail: String?)] {
         guard state?.can.contains("secrets") == true else { return [] }
@@ -45,19 +48,11 @@ extension ChatFeed {
 
     /// A known key was pasted: its place goes into the words and not the key.
     func takesPastedKey(in words: String) -> Bool {
-        guard state?.can.contains("secrets") == true, words.utf8.count > draft.utf8.count + 8 else { return false }
-        let (text, _) = ChatPasted.inserted(in: words, over: draft)
-        guard let key = KnownKeys.key(in: text), ChatPastedKeys.takes(key.value), let at = words.range(of: text) else { return false }
-        // One that was brought back as it is stays so.
-        guard !writing.plainKeys.contains(key.value) else { return false }
-        let here = ChatPastedKeys.names(in: draft)
-        guard here.count < ChatPastedKeys.most else { return false }
-        // One that waits to be pasted again is that one, and the same key has the name it had.
-        let name = here.first { $0 == key.name && writing.keys[$0] == nil }
-            ?? writing.keys.first { $0.value == key.value && !here.contains($0.key) }?.key ?? ChatPastedKeys.free(key.name, but: here + writing.keys.keys)
-        writing.keys[name] = key.value
-        let before = String(words[..<at.lowerBound]), after = String(words[at.upperBound...])
-        write(here.contains(name) ? before + after : before + ChatPastedKeys.place(name) + after)
+        guard state?.can.contains("secrets") == true,
+            let placed = ChatPastedKeys.placed(words, over: draft, held: writing.keys, plain: writing.plainKeys)
+        else { return false }
+        writing.keys[placed.name] = placed.value
+        write(placed.words)
         return true
     }
 
@@ -94,7 +89,7 @@ extension ChatFeed {
 
 /// The keys of the field, over its words, each to be renamed, taken off or put there as it is.
 struct ChatPastedKeysRow: View {
-    let feed: ChatFeed
+    let holder: any HoldsPastedKeys
     @State private var renames: String?
     @State private var bares: String?
     @State private var new = ""
@@ -102,9 +97,9 @@ struct ChatPastedKeysRow: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(feed.pastedKeys, id: \.name) { key in
+                ForEach(holder.pastedKeys, id: \.name) { key in
                     AttachedChip(symbol: "key", name: key.tail.map { "\(key.name) •••• \($0)" } ?? key.name, menu: AnyView(entries(key.name, held: key.tail != nil))) {
-                        feed.removeKey(key.name)
+                        holder.removeKey(key.name)
                     }
                     .accessibilityIdentifier("chat-key-" + key.name)
                 }
@@ -116,15 +111,15 @@ struct ChatPastedKeysRow: View {
         .alert("Rename the Key", isPresented: Binding(get: { renames != nil }, set: { if !$0 { renames = nil } }), presenting: renames) { name in
             TextField("NAME", text: $new).textInputAutocapitalization(.characters).autocorrectionDisabled()
             Button("Cancel", role: .cancel) {}
-            Button("Rename") { feed.renameKey(name, to: new) }
+            Button("Rename") { holder.renameKey(name, to: new) }
         }
         .alert("Paste the key as it is?", isPresented: Binding(get: { bares != nil }, set: { if !$0 { bares = nil } }), presenting: bares) { name in
             Button("Cancel", role: .cancel) {}
-            Button("Paste as Is", role: .destructive) { feed.plainKey(name) }
+            Button("Paste as Is", role: .destructive) { holder.plainKey(name) }
         } message: { _ in
             Text("The full key will appear in your draft and chat history if you send it.")
         }
-        if feed.pastedKeys.contains(where: { $0.tail == nil }) {
+        if holder.pastedKeys.contains(where: { $0.tail == nil }) {
             Text("This key was pasted on another device or before the app started anew. Paste it again to send it.")
                 .font(.footnote).foregroundStyle(Ink.waitingText).padding(.horizontal, 12).padding(.top, 4)
                 .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("chat-key-again")
@@ -136,6 +131,6 @@ struct ChatPastedKeysRow: View {
             Button("Rename…", systemImage: "pencil") { (new, renames) = (name, name) }
             Button("Paste as Is…", systemImage: "text.cursor") { bares = name }
         }
-        Button("Remove", systemImage: "trash", role: .destructive) { feed.removeKey(name) }
+        Button("Remove", systemImage: "trash", role: .destructive) { holder.removeKey(name) }
     }
 }

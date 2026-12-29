@@ -19,8 +19,14 @@
     <key>UTTypeDescription</key><string>Moonship workspace</string>
     <key>UTTypeConformsTo</key><array><string>public.data</string></array>
   </dict></array>
+  <!-- A film goes on in the system's small window, and a sound behind another app. -->
+  <key>UIBackgroundModes</key>
+  <array><string>audio</string></array>
   <key>UILaunchScreen</key>
   <dict><key>UIColorName</key><string>LaunchBackground</string></dict>
+  <key>MoonshipAlertsRelay</key><string>$(MOONSHIP_ALERTS_RELAY)</string>
+  <key>MoonshipPush</key><string>$(MOONSHIP_PUSH)</string>
+  <key>MoonshipAlertsKeychain</key><string>$(AppIdentifierPrefix)com.bgnresearch.moonship.mobile.alerts</string>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsLocalNetworking</key><true/><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
 </dict></plist>

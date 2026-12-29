@@ -139,12 +139,16 @@ struct ProgramScrollTests {
         /// later.
         private let slips: Double
         private var slides = false
+        /// It leaps as seldom as it was seen to: 2.1.358 did not once for up to six rows that came
+        /// together, for 3 of 40 packets of eight, and for 15 of 80 of more (December 2026).
+        /// Otherwise it does wherever it can.
+        private let asSeen: Bool
 
         init(
             _ text: [String], view: Int, from: Int? = nil, set: Double = 1, count: Int? = nil,
-            every: Double = .infinity, cost: Double = 0, slips: Double = 0, seed: UInt64 = 1
+            every: Double = .infinity, cost: Double = 0, slips: Double = 0, asSeen: Bool = false, seed: UInt64 = 1
         ) {
-            (self.set, self.every, line) = (set, every, 1 + every)
+            (self.set, self.every, line, self.asSeen) = (set, every, 1 + every, asSeen)
             (self.cost, takes, dice, self.slips) = (cost, cost, Dice(state: seed), slips)
             super.init(text, view: view, count: count)
             if let from { (top, laid) = (from, true) }
@@ -207,9 +211,10 @@ struct ProgramScrollTests {
                 return
             }
             // It glides: three quarters of the way with every frame. Where that takes
-            // more than one frame up to what it never drew, it leaps far beyond.
+            // more than one frame up to what it never drew, it can leap far beyond.
             let left = abs(target - top)
-            if target < drawn, left > 4 {
+            let most = asSeen ? 6 : 4
+            if target < drawn && left > most && (!asSeen || dice.next() < (left > 8 ? 0.2 : 0.08)) {
                 leaps += 1
                 top = max(0, top - 38 - dice.next(119))
                 target = top
@@ -364,6 +369,11 @@ struct ProgramScrollTests {
         var way = 0.0
         var left = 0.0
         var seconds = 0.0
+        /// How long the text stood at most, in seconds, before it went on by itself or under a
+        /// finger that pulled all along.
+        var stood = 0.0
+        /// Whether it went at all yet.
+        var goes = false
         var memory: ProgramScroll.Memory?
     }
 
@@ -548,6 +558,7 @@ struct ProgramScrollTests {
         // When the finger came down, and when it was lifted.
         var (down, up) = (0.0, Double?.none)
         var (most, heads) = (-Double.infinity, 0.0)
+        var waited = 0.0
         while seen.seconds < (up ?? down + 5) + lifted + 0.2 {
             seen.seconds += 1.0 / 60
             let time = start + seen.seconds
@@ -633,6 +644,17 @@ struct ProgramScrollTests {
             seen.frames += 1
             stage.look(wheel, from: top, &seen)
             seen.step = max(seen.step, Double(abs(wheel.place - place)))
+            // A finger that rests holds it, and what has come to rest is no hold-up.
+            let pulls = up != nil || gone < finger.seconds
+            if abs(wheel.place - place) > 0.02 {
+                if waited > 0.05 { seen.stood = max(seen.stood, waited) }
+                waited = 0
+            } else if pulls, seen.goes {
+                waited += 1.0 / 60
+            } else {
+                waited = 0
+            }
+            if abs(wheel.place - begin) > 0.02 { seen.goes = true }
             place = wheel.place
             let goes = finger.speed < 0 ? -sign : sign
             if goes != heads { (heads, most) = (goes, -.infinity) }
@@ -735,6 +757,24 @@ struct ProgramScrollTests {
                 finger(), then: (0..<dice.next(3)).map { _ in finger() }, stage, trip: trip, memory: memory)
             #expect(seen.wrong == 0, "\(seen.wrong) of \(seen.frames) frames: \(seen.first)")
             memory = seen.memory
+        }
+    }
+
+    /// A text that is thrown again and again goes on by itself: where Claude Code leaps as
+    /// seldom as it was seen to, nobody waits for long, and never sees a wrong row.
+    @Test(arguments: [(0.012, 0.0), (0.09, 0.02), (0.04, 0.05)], [1.0, -1.0])
+    func aTextThatIsThrownAgainAndAgainGoesOn(line: (trip: Double, cost: Double), way: Double) throws {
+        for seed in 1...2 as ClosedRange<UInt64> {
+            let claude = Claude(
+                Self.conversation(1600, seed: seed), view: 28, from: way < 0 ? 300 : 1200, cost: line.cost, slips: 0.05,
+                asSeen: true, seed: seed)
+            let stage = try Stage(claude)
+            defer { stage.session.fleet.shutdown() }
+            let one = Finger(name: "", speed: 130 * way, seconds: 0.13, lets: true, after: 0.25)
+            let seen = try drag(one, then: Array(repeating: one, count: 5), stage, trip: line.trip, lifted: 9)
+            #expect(seen.wrong == 0 && seen.stood < 1.2, "\(line), text \(seed): it stood for \(seen.stood) s")
+            // The finger itself goes a hundred.
+            #expect(abs(seen.way) > 130, "\(line), text \(seed): it went \(seen.way) rows")
         }
     }
 

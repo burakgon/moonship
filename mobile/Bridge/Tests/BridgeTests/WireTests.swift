@@ -1372,6 +1372,20 @@ private let unfolded = WindowSize(
     var two = Writer()
     call.encode(into: &two)
     #expect(one.data == two.data && one.data.count <= 128)
+    // A picture's side follows the chosen file, in a revision as in the folder.
+    for source in [GitReview.Source.revision(stamp), .working] {
+        (call.source, call.picture) = (source, nil)
+        call.digest = nil
+        var plain = Writer()
+        call.encode(into: &plain)
+        for after in [false, true] {
+            call.picture = after
+            var asked = Writer()
+            call.encode(into: &asked)
+            #expect(asked.data == plain.data + Data([2, 0, 0, 0, 0x50, after ? 1 : 0]))
+        }
+    }
+    call.picture = nil
     var menu = Writer()
     menu.tag(4, 0, 2)
     for _ in 0..<2 {

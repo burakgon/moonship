@@ -18,13 +18,30 @@ enum ChatStart {
         state?["options"]?.array?.first { $0["id"]?.string == id }
     }
 
-    /// The choices of an option, as the chat names them.
+    /// What an option is called. Of an agent at work "Thinking" says that it thinks now; here it is how much.
+    static func name(_ option: ChatValue) -> String {
+        guard option["id"]?.string != "thinking" else {
+            return String(localized: "option.thinking", defaultValue: "Thinking", comment: "An option of a chat: whether the agent thinks before it answers")
+        }
+        return option["name"]?.string.map(ChatWords.local) ?? option["id"]?.string ?? ""
+    }
+
+    /// The choices of an option, as the chat names them; the level that holds
+    /// while none was chosen says that it is the default (0.54).
     static func choices(_ option: ChatValue?) -> [MenuChoice] {
-        (option?["choices"]?.array ?? []).compactMap { choice in
+        let own = option?["own"]?.string
+        return (option?["choices"]?.array ?? []).compactMap { choice in
             choice["id"]?.string.map {
-                MenuChoice(id: $0, title: ChatWords.local(choice["name"]?.string ?? $0), why: why(choice))
+                let name = ChatWords.local(choice["name"]?.string ?? $0)
+                return MenuChoice(id: $0, title: $0 == own ? String(localized: "\(name) (Default)") : name, why: why(choice))
             }
         }
+    }
+
+    /// The choice that holds now: the one chosen, else the agent's own where
+    /// it says which that is.
+    static func holds(_ option: ChatValue?) -> String {
+        option?["value"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? option?["own"]?.string ?? ""
     }
 
     /// What an option says now: its own words, or Default where it is the
@@ -107,7 +124,7 @@ struct ChatStartsWith: View {
     /// so. Why one was not taken stands over the field.
     func choosing(_ id: String, _ option: ChatValue?) -> Binding<String> {
         Binding(
-            get: { option?["value"]?.string ?? "" },
+            get: { ChatStart.holds(option) },
             set: { value in
                 guard !ChatStart.locked(option) else { return }
                 feed.ask(["do": "option", "id": id, "value": value])

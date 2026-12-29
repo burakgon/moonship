@@ -61,7 +61,7 @@ extension ChatFeed {
     /// What a note offers that can be done here and now: nothing stands on a button that does nothing.
     func offers(of note: ChatItem, on host: Computer, in terminal: Terminal) -> [(id: String, name: String)] {
         let now = host.clock() ?? UInt64(Date.now.timeIntervalSince1970)
-        return ChatNote.actions(note).compactMap { action in
+        var all = ChatNote.actions(note).compactMap { action -> (id: String, name: String)? in
             let named = (id: action.id, name: ChatWords.local(action.name))
             switch action.id {
             case "go-on", "continue-at-reset":
@@ -75,11 +75,16 @@ extension ChatFeed {
                 return some && !ChatStart.locked(model) ? named : nil
             case "compact": return state?.can.contains("compact") == true ? named : nil
             case "terminal": return (action.id, String(localized: "Show Terminal"))
-            // Another folder is chosen in the window.
+            // It stands at the end, by this app's own page.
             case "folder": return nil
             default: return named
             }
         }
+        // The folder of the conversation is gone: it goes on in another one.
+        if note["of"]?.string == "no-folder", note.state != "gone", state?["follows"]?.bool != true, within == nil {
+            all.append((id: "folder", name: String(localized: "Choose Another Folder…")))
+        }
+        return all
     }
 
     /// Whether that can be done now. The Terminal is there to be seen at any time; all else is the computer's to do,

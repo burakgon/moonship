@@ -684,6 +684,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     /// its steps came.
     private var pages = 0
     private var head = ChatHead()
+    /// What works by itself came into sight, or went, a moment ago.
+    private var seeing: Task<Void, Never>?
     private static let pagesByItself = 4
     private var away: [NSObjectProtocol] = []
     private var settled: Settled?
@@ -798,6 +800,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         stopped = true
         aloud.stop()
         opening?.cancel()
+        seeing?.cancel()
         rise?.stop()
         VisualPool.shared.leaves(ahead)
         feed.isScrolled = false
@@ -868,6 +871,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             _ = feed.left
             _ = feed.rests
             _ = feed.shows
+            _ = feed.hides
             _ = feed.sought
             _ = feed.more
             _ = feed.floor
@@ -1092,6 +1096,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         var left: [String: Int]
         var rests: [String: ChatFeed.Rest]
         var shows: ChatShows
+        var hides: ChatHides
         /// Whether the head of the turn at work is among them, as it says for how long
         /// that has worked.
         var works: Bool
@@ -1133,7 +1138,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         // its cell: a page that goes into a cell would move what is read in it.
         let live = running.flatMap { turn in feed.began.flatMap { turn.at < $0 ? $0 : nil } }
         var rows = ChatFeed.rows(
-            items, state: feed.state, opened: feed.opened, shows: feed.shows, over: feed.over, left: feed.left,
+            items, state: feed.state, opened: feed.opened, shows: feed.shows, hides: feed.hides, over: feed.over, left: feed.left,
             rests: feed.rests, floor: floor, live: live)
         if let at = feed.newAfter?.over(rows, items) { rows.insert(.new(at: rows[at].at), at: at) }
         var cut = rows.count
@@ -1173,7 +1178,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             ids: ids, rows: byID, live: tail, running: running,
             settled: Settled(
                 items: settled, state: feed.state, opened: feed.opened, left: feed.left, rests: feed.rests,
-                shows: feed.shows, works: works, new: byID["new"] != nil))
+                shows: feed.shows, hides: feed.hides, works: works, new: byID["new"] != nil))
     }
 
     /// Measures rows for two fifths of a frame; the rest after the next. True
@@ -1773,6 +1778,44 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         let free = (max(0, -layout.under) / 4).rounded(.down) * 4
         if control.free != free { control.free = free }
         if feed.readsOn { heads(0) }
+        sees()
+    }
+
+    /// Whether all that works by itself has its row in sight: what stands over the field says nothing of it then. A row
+    /// that only passes by changes nothing.
+    private func sees() {
+        guard isSeen != feed.seesByItself else {
+            seeing?.cancel()
+            seeing = nil
+            return
+        }
+        guard seeing == nil else { return }
+        seeing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self else { return }
+            seeing = nil
+            let now = isSeen
+            if now != feed.seesByItself { feed.seesByItself = now }
+        }
+    }
+
+    private var isSeen: Bool {
+        guard !feed.atWork.isEmpty, collection.window != nil else { return false }
+        let view = CGRect(origin: collection.contentOffset, size: collection.bounds.size).inset(by: collection.adjustedContentInset)
+        var seen = Set<String>()
+        func look(_ row: ChatFeed.Row, _ frame: CGRect) {
+            let part = frame.intersection(view)
+            if !part.isNull, part.height >= min(24, frame.height) { seen.formUnion(row.atWork) }
+        }
+        for path in collection.indexPathsForVisibleItems where path.item < shown.count {
+            guard let frame = collection.layoutAttributesForItem(at: path)?.frame else { continue }
+            if shown[path.item].hasPrefix(ChatRowStore.running) {
+                for row in store.live { store.places[row.id].map { look(row, $0.offsetBy(dx: frame.minX, dy: frame.minY)) } }
+            } else if let row = store.rows[shown[path.item]] {
+                look(row, frame)
+            }
+        }
+        return feed.atWork.isSubset(of: seen)
     }
 
     /// Somebody moved the rows by so much: the page's head goes as they read on, and comes back as they

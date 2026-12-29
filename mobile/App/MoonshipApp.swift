@@ -1,3 +1,4 @@
+import CoreSpotlight
 import MoonshipBridge
 import SwiftUI
 
@@ -10,13 +11,26 @@ struct MoonshipApp: App {
                 if KitGallery.asked {
                     KitGallery()
                 } else {
-                    HostContainer(target: target.wrappedValue).ignoresSafeArea()
+                    HostContainer(target: target.wrappedValue).ignoresSafeArea().modifier(OpensAddresses())
                 }
             #else
-                HostContainer(target: target.wrappedValue).ignoresSafeArea()
+                HostContainer(target: target.wrappedValue).ignoresSafeArea().modifier(OpensAddresses())
             #endif
 
         }
+    }
+}
+
+/// What the app was opened with: an address of its own, or a row of the phone's search.
+private struct OpensAddresses: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .onOpenURL { Fleet.open($0) }
+            .onContinueUserActivity(CSSearchableItemActionType) { found in
+                if let token = found.userInfo?[CSSearchableItemActivityIdentifier] as? String {
+                    Incoming.shared.destination = .notification(token)
+                }
+            }
     }
 }
 
@@ -268,6 +282,8 @@ struct WindowRoot: View {
             Text(verbatim: fleet.told() ?? "")
         }
         .modifier(UnsentQuestion(fleet: fleet))
+        .modifier(FollowsArrivals(fleet: fleet))
+        .modifier(FollowsAlerts(fleet: fleet))
         .environment(fleet)
         .environment(preferences)
         .environment(\.theme, theme)

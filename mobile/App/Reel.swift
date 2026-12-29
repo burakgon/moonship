@@ -1153,8 +1153,10 @@ struct ReelWheel {
     /// No more notches than these go at once.
     static let most = 16
 
-    /// Claude Code goes so many rows with one frame. Where it takes two for a way, it
-    /// leaps over a message above that it had only guessed the height of (2.1.358).
+    /// Claude Code goes so many rows with one frame. Where it takes two for a way, it can
+    /// leap over a message above that it had only guessed the height of (2.1.358): of six
+    /// rows that came together it never did, of eight seldom, of more once in five times.
+    /// More than one frame's go no faster to the eye: the text comes in jerks then.
     static let step: CGFloat = 4
 
     /// For so many seconds an answer can come at most: over a line that stood still.

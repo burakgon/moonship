@@ -9,6 +9,8 @@ final class Flows: XCTestCase {
     /// Held upright: what ran before may have left the device on its side.
     override func setUp() async throws {
         XCUIDevice.shared.orientation = .portrait
+        // The computer's card, also for an app that is installed anew as a run begins and has lost its own copy.
+        app.launchEnvironment["MS_TEST_CARD"] = ProcessInfo.processInfo.environment["MS_TEST_CARD"]
     }
 
     /// Opens the app on the fixture computer, in the test shell's
@@ -38,12 +40,17 @@ final class Flows: XCTestCase {
             ]
         }
         app.launch()
+        // The tabs' strip, in the bar or in a Duo cover's first row (0.33).
+        let tabs = element("workspace-tabs")
+        // Installed anew while something of it stands on the lock screen, the app is started by the system as well, without
+        // what a test tells it: then it knows no computer.
+        if !(list ? app.buttons["new-workspace"].firstMatch : tabs).waitForExistence(timeout: 12), element("welcome-pair").exists {
+            app.launch()
+        }
         if list {
             XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 12), app.debugDescription)
             return
         }
-        // The tabs' strip, in the bar or in a Duo cover's first row (0.33).
-        let tabs = element("workspace-tabs")
         XCTAssertTrue(tabs.waitForExistence(timeout: 12), app.debugDescription)
         // The real Keeper preserves focus across app restarts. Make every
         // flow independent by selecting the test shell before typing.
@@ -241,7 +248,15 @@ final class Flows: XCTestCase {
 
     /// Who does new work: a row of the menu over its field.
     private func chooseWorkspaceAgent(_ words: String) {
+        choicesInSight()
         choose("new-workspace-agent", words)
+    }
+
+    /// Where it goes and who does it. On a low screen what is said of the agent or of a start that failed takes their
+    /// room while the keyboard is up, and they are back once it is down.
+    private func choicesInSight() {
+        if !element("new-workspace-agent").waitForExistence(timeout: 2) { keyboardDown() }
+        XCTAssertTrue(element("new-workspace-agent").waitForExistence(timeout: 5), app.debugDescription)
     }
 
     /// As a chat or in its Terminal, side by side beside the agent.
@@ -5348,7 +5363,7 @@ final class Flows: XCTestCase {
         let field = newWork()
         // The session's own frame: who does it and where it starts stand over its field.
         XCTAssertTrue(app.navigationBars["New Work"].firstMatch.exists, app.debugDescription)
-        XCTAssertTrue(element("new-workspace-agent").exists, app.debugDescription)
+        choicesInSight()
         // Where nobody says otherwise it goes in the project's folder.
         let folder = workspacePlace("folder")
         XCTAssertTrue(folder.isSelected && !workspacePlace("branch").isSelected, app.debugDescription)
@@ -5367,6 +5382,7 @@ final class Flows: XCTestCase {
             app.debugDescription)
         // The branch was for that work alone.
         newWork()
+        choicesInSight()
         XCTAssertTrue(folder.isSelected && !workspacePlace("branch").isSelected, app.debugDescription)
     }
 
@@ -5656,6 +5672,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("new-workspace-problem").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(holds(element("new-workspace-task"), name), app.debugDescription)
         // Chosen already, New Branch asks from which one, and takes main.
+        choicesInSight()
         workspacePlace("branch").tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'main'")).firstMatch.tap()
         XCTAssertTrue(element("new-workspace-problem").waitForNonExistence(timeout: 5), app.debugDescription)
@@ -5864,7 +5881,7 @@ final class Flows: XCTestCase {
 
         // A photo the person sends stands over their words: Add, then Photo….
         button("chat-attach").tap()
-        menuButton("Photo…").tap()
+        menuButton("Photo or Video…").tap()
         let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 20), app.debugDescription)
         photo.tap()
@@ -6953,11 +6970,21 @@ final class Flows: XCTestCase {
         }
         // What was copied is what is pasted; the field is empty again after it.
         let field = element("chat-field")
-        func pasted() -> String {
+        func pasted(isLong: Bool = false) -> String {
             field.tap()
             connectSimulatedKeyboard()
             app.typeKey("v", modifierFlags: .command)
             sleep(1)
+            if isLong {
+                // It goes beside the words, and becomes words again from its page.
+                let piece = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Pasted text")).firstMatch
+                XCTAssertTrue(piece.waitForExistence(timeout: 5), app.debugDescription)
+                piece.tap()
+                XCTAssertTrue(element("pasted-words").waitForExistence(timeout: 5), app.debugDescription)
+                element("pasted-words").tap()
+                sleep(1)
+                field.tap()
+            }
             let words = field.value as? String ?? ""
             app.typeKey("a", modifierFlags: .command)
             field.typeText(XCUIKeyboardKey.delete.rawValue)
@@ -6975,7 +7002,7 @@ final class Flows: XCTestCase {
         point(word.minX, word.minY - 3).press(
             forDuration: 0.1, thenDragTo: point(word.minX + 60, feed.frame.minY + 4), withVelocity: .slow, thenHoldForDuration: 3)
         copies("Up past the edge")
-        let up = pasted()
+        let up = pasted(isLong: true)
         XCTAssertTrue(up.hasSuffix("Paragraph 24 is about pane 24: it keeps what it drew, and draws the rest again.\n\nOmega"), up)
         XCTAssertTrue(up.contains("Paragraph 8 is about"), up)
         // Down from the first word over everything there is.
@@ -7030,12 +7057,12 @@ final class Flows: XCTestCase {
         }
         try start()
         openTab("Retry tests")
-        // It answered, and its two helpers work on: that alone stands over the field.
+        // It answered, and its two helpers work on: each stands in the chat with its stop, and what is in sight there is
+        // not said over the field once more.
         let field = element("chat-field")
-        let line = element("chat-by-itself")
-        XCTAssertTrue(line.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(line.label.hasPrefix("2 sub-agents"), app.debugDescription)
-        XCTAssertLessThanOrEqual(line.frame.maxY, field.frame.minY, "It stands over the field")
+        XCTAssertTrue(element("chat-step-a1").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(element("chat-stop-step-a2").exists, app.debugDescription)
+        XCTAssertTrue(element("chat-by-itself").waitForNonExistence(timeout: 3), app.debugDescription)
         capture("Helpers at work", fold: false)
         // How full it is, and not what fills it.
         panel("Context")
@@ -7083,10 +7110,13 @@ final class Flows: XCTestCase {
         let chip = element("chat-model")
         XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
         chip.tap()
+        let model = menuButton("Model")
+        XCTAssertTrue(model.exists && !model.isEnabled, app.debugDescription)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        element("chat-mode").tap()
         let full = menuButton("Full Access")
         XCTAssertTrue(full.exists && !full.isEnabled, full.debugDescription)
         XCTAssertTrue(said("Only where Claude Code was started with it.").exists, app.debugDescription)
-        XCTAssertFalse(menuButton("Model").isEnabled, app.debugDescription)
         capture("A choice that is shut", fold: false)
         menuButton("What It May Do…").tap()
         let row = element("chat-access-full")
@@ -7992,13 +8022,16 @@ final class Flows: XCTestCase {
         let proposed = element("chat-proposed")
         XCTAssertTrue(proposed.waitForExistence(timeout: 20), app.debugDescription)
         capture("Proposed", fold: false)
-        // At its left, in its middle, just before the arrow, over the words, and between the controls under them.
+        // At its left, in its middle, just before the arrow, over the words, and between the controls under them,
+        // where none is.
+        let (left, right, row) = (element("chat-mode").frame.maxX, element("talk").frame.minX, element("chat-attach").frame.midY)
+        XCTAssertGreaterThan(right, left + 8, app.debugDescription)
         let places: [(CGPoint, String)] = [
             (CGPoint(x: field.frame.minX + 6, y: field.frame.midY), "a"),
             (CGPoint(x: field.frame.midX, y: field.frame.midY), "b"),
             (CGPoint(x: proposed.frame.minX - 8, y: field.frame.midY), "c"),
             (CGPoint(x: field.frame.midX, y: field.frame.minY - 3), "d"),
-            (CGPoint(x: element("chat-attach").frame.maxX + 12, y: element("chat-attach").frame.midY), "e"),
+            (CGPoint(x: (left + right) / 2, y: row), "e"),
         ]
         for (place, words) in places {
             keyboardDown()
@@ -11654,8 +11687,8 @@ final class Flows: XCTestCase {
         sleep(1)
         capture("Chat, the waiting card", fold: false)
         measureChat("keyboard down, one waiting")
-        // What it may do, from who answers: the four and Plan First; Full Access asks once.
-        let who = element("chat-model")
+        // What it may do, beside who answers: the four and Plan First; Full Access asks once.
+        let who = element("chat-mode")
         if who.exists && who.isHittable {
             who.tap()
             let may = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'What It May Do'")).firstMatch

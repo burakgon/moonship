@@ -92,6 +92,16 @@
 			<string>%@ bu telefonu artık tanımıyor</string>
 		</dict>
 	</dict>
+	<key>%@ on this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’de %@</string>
+			<key>iphone</key>
+			<string>Bu telefonda %@</string>
+		</dict>
+	</dict>
 	<key>%lld computers are on this phone now</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -120,6 +130,16 @@
 			<string>Adresini denetleyin; bilgisayar uyanık olmalı ve bu ağda ya da iPad gibi Tailscale’de bulunmalı. Mac’te ayrıca Uzaktan Oturum Açma açık olmalı: Sistem Ayarları › Genel › Paylaşma.</string>
 			<key>iphone</key>
 			<string>Adresini denetleyin; bilgisayar uyanık olmalı ve bu ağda ya da telefon gibi Tailscale’de bulunmalı. Mac’te ayrıca Uzaktan Oturum Açma açık olmalı: Sistem Ayarları › Genel › Paylaşma.</string>
+		</dict>
+	</dict>
+	<key>Clear the chats kept on this phone?</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’de saklanan sohbetler temizlensin mi?</string>
+			<key>iphone</key>
+			<string>Bu telefonda saklanan sohbetler temizlensin mi?</string>
 		</dict>
 	</dict>
 	<key>Connect this phone with %@</key>

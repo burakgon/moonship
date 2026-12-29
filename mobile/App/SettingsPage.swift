@@ -61,6 +61,9 @@ struct SettingsPage: View {
                         }
                     }
                 }
+                if preferences.alerts || AgentAlerts.shared.offered {
+                    NavigationLink("Alerts", value: MoreRoute.alerts).accessibilityIdentifier("settings-alert-kinds")
+                }
                 Toggle("Lock Moonship", isOn: Binding(get: { prefs.lock }, set: setLock))
                     .accessibilityIdentifier("settings-lock")
                     .alert(
@@ -71,6 +74,12 @@ struct SettingsPage: View {
                     } message: {
                         Text(verbatim: lockProblem ?? "")
                     }
+            }
+            Section {
+                NavigationLink(value: MoreRoute.keptChats) {
+                    LabeledContent("Kept Chats") { KeptChatsSize() }
+                }
+                .accessibilityIdentifier("settings-kept-chats")
             }
             Section {
                 NewsLink()

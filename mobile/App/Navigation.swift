@@ -8,6 +8,23 @@ import UserNotifications
 enum Destination: Hashable {
     case newWork
     case notification(String)
+    /// What the plans have left.
+    case plans
+    /// A link fills the page of new work, or could not.
+    case link(StartLink, byLink: Bool = true)
+    case refused(String)
+    /// Words for the conversation of a token, agreed to outside of the app: they go once.
+    case say(String, token: String, chat: String?, id: UUID)
+    /// What a pushed alert is of.
+    case alert(AlertTarget)
+
+    /// The one that leads to its conversation.
+    var token: String? {
+        switch self {
+        case .notification(let token), .say(_, let token, _, _): token
+        default: nil
+        }
+    }
 
     static func token(profile: Profile, id: TerminalID) -> String? {
         guard let keeper = profile.keeper else { return nil }
@@ -28,7 +45,7 @@ final class Incoming {
     /// A targeted workspace may have intentionally left other hosts idle.
     @discardableResult
     func route(_ token: String, in fleet: Fleet, expired: Bool) -> Bool {
-        guard destination == .notification(token), fleet.acceptsNavigation else { return false }
+        guard let pending = destination, pending.token == token, fleet.acceptsNavigation else { return false }
         let windows = [fleet] + fleet.windows.navigable.filter { $0 !== fleet }
         for window in windows {
             for host in window.computers where host.online {
@@ -38,6 +55,9 @@ final class Incoming {
                     destination = nil
                     window.panel = nil
                     window.select(host, id)
+                    if case .say(let words, _, _, _) = pending, let terminal = host.terminals[id] {
+                        window.send(words, to: terminal)
+                    }
                     return true
                 }
             }
@@ -47,7 +67,11 @@ final class Incoming {
         }
         destination = nil
         fleet.panel = nil
-        fleet.compactColumn = .sidebar
+        if case .say(let words, _, let chat, _) = pending {
+            fleet.keep(words, for: chat)
+        } else {
+            fleet.compactColumn = .sidebar
+        }
         return true
     }
 }
@@ -59,7 +83,9 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
     ) -> Bool {
         StagedDocument.cleanPreviousLaunch()
         UNUserNotificationCenter.current().delegate = self
+        AgentAlert.register()
         IconMenu.tell()
+        SystemTeller.shared.begin()
         return true
     }
 
@@ -72,12 +98,46 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         return one
     }
 
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        PushToken.shared.came(token)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        PushToken.shared.failed()
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
-        let token = response.notification.request.content.userInfo["target"] as? String
-        await MainActor.run { Incoming.shared.destination = token.map(Destination.notification) }
+        let content = response.notification.request.content
+        let words = (response as? UNTextInputNotificationResponse)?.userText
+        let alert = AgentAlert(carried: content.userInfo), pushed = AlertTarget(content.userInfo)
+        let token = content.userInfo["target"] as? String
+        switch response.actionIdentifier {
+        case UNNotificationDefaultActionIdentifier, AgentAlert.Act.open.rawValue:
+            await MainActor.run {
+                Incoming.shared.destination = pushed.map(Destination.alert) ?? token.map(Destination.notification)
+            }
+        case let act:
+            guard let act = AgentAlert.Act(rawValue: act) else { return }
+            if let alert {
+                await AlertActs.shared.act(act, words: words, on: alert)
+            } else if let pushed, act == .reply, let words {
+                await AlertActs.shared.reply(words, to: pushed)
+            }
+        }
+    }
+
+    /// Moonship is in front: what stands in sight there is told by itself.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        let content = notification.request.content
+        guard let pushed = AlertTarget(content.userInfo) else {
+            // Its own the window tells by itself, in its list and its bell.
+            return []
+        }
+        return await AgentAlerts.shared.presents(pushed, mark: notification.request.identifier)
     }
 }
 
@@ -92,9 +152,11 @@ struct NavigationEvents: View {
             guard let pending, !Task.isCancelled, incoming.destination == pending, !fleet.finished, !fleet.locked else {
                 return
             }
-            if case .notification(let token) = pending {
-                // On cold launch the verified sidebar may still be arriving.
-                let end = ContinuousClock.now + .seconds(4)
+            if case .alert(let target) = pending { return await AgentAlerts.shared.follow(target, in: fleet, as: pending) }
+            if let token = pending.token {
+                // On cold launch the verified sidebar may still be arriving; what is to be said waits longer for it.
+                let says = if case .say = pending { true } else { false }
+                let end = ContinuousClock.now + .seconds(says ? 20 : 4)
                 await Task.yield()
                 while !Task.isCancelled, incoming.destination == pending, fleet.acceptsNavigation {
                     if incoming.route(token, in: fleet, expired: .now >= end) { return }
@@ -103,9 +165,16 @@ struct NavigationEvents: View {
                 return
             }
             incoming.destination = nil
-            if pending == .newWork {
+            switch pending {
+            case .newWork:
                 fleet.panel = nil
                 fleet.startWorkspace()
+            case .plans: fleet.openMore(.usage)
+            case .link(let link, let byLink):
+                fleet.panel = nil
+                fleet.fill(from: link, byLink: byLink)
+            case .refused(let why): fleet.notice = why
+            case .notification, .say, .alert: break
             }
         }
     }

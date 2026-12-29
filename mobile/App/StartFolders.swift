@@ -101,7 +101,7 @@ struct StartFolders: View {
         case .loose: home
         case .parent:
             (now.kind == .new ? now.goals.new.parent : now.goals.clone?.parent) ?? places.usual
-        case .open, .there, .moved: places.usual
+        case .open, .there, .moved, .chat: places.usual
         }
     }
 
@@ -187,6 +187,7 @@ struct StartFolders: View {
         case .moved:
             guard let source = StartNow(fleet).source else { return }
             Task { await fleet.relocate(source, to: path, on: host) }
+        case .chat(let terminal, let note): host.terminals[terminal]?.chatFeed().goes(on: path, under: note)
         }
     }
 }

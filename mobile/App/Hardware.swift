@@ -45,6 +45,14 @@ struct WorkspaceKey {
 }
 
 extension Fleet {
+    /// To the page before the one in front, as the bar's own button leads there; nil where there is none.
+    private var wayBack: (@MainActor () -> Void)? {
+        if !openPages.isEmpty { return { self.openPages = Array(self.openPages.dropLast()) } }
+        if newWorkInSight { return { self.backFromNewWork() } }
+        guard !expanded, showsDetail else { return nil }
+        return { self.compactColumn = .sidebar }
+    }
+
     func workspaceKeys() -> [WorkspaceKey] {
         guard !locked, started, notice == nil, current?.notice == nil, panel == nil else { return [] }
         var keys = [WorkspaceKey]()
@@ -63,6 +71,10 @@ extension Fleet {
         }
         bind("New Work", "n") { self.startWorkspace() }
         bind("Next Waiting Agent", "j") { self.nextWaitingAgent() }
+        if let wayBack { bind("Back", "[") { wayBack() } }
+        if expanded, current?.selectedTerminal != nil {
+            bind(workAlone ? "Show the List" : "Hide the List", "\\") { self.putList(away: !self.workAlone) }
+        }
         // A page over the session has the keys: none of them is the Terminal's.
         guard let host = current, let terminal = host.selectedTerminal, showsDetail, openPages.isEmpty else {
             return keys
@@ -114,6 +126,8 @@ struct HostContainer: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: WorkspaceHost, context: Context) {
         let scene = controller.rootView.scene
         if scene.phase != phase { scene.phase = phase }
+        // ⌘ that leads to another app is let go there.
+        if phase != .active { controller.holds(nil) }
     }
 }
 
@@ -155,6 +169,40 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: ⌘ held
+
+    private var holding: Task<Void, Never>?
+
+    /// ⌘ alone, held for a moment: each tab says the number that leads to it with that key.
+    func holds(_ event: UIPressesEvent?) {
+        let down = (event?.allPresses ?? []).filter { $0.phase != .ended && $0.phase != .cancelled }.compactMap(\.key)
+        let isAlone = !down.isEmpty && down.allSatisfy { [.keyboardLeftGUI, .keyboardRightGUI].contains($0.keyCode) }
+        holding?.cancel()
+        holding = nil
+        let fleet = rootView.fleet
+        guard isAlone else {
+            if fleet.numbersTabs { fleet.numbersTabs = false }
+            return
+        }
+        holding = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { fleet.numbersTabs = true }
+        }
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        super.pressesBegan(presses, with: event)
+        holds(event)
+    }
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        super.pressesEnded(presses, with: event)
+        holds(event)
+    }
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        super.pressesCancelled(presses, with: event)
+        holds(nil)
+    }
 
     override var canBecomeFirstResponder: Bool { true }
     // It takes the keys' commands, never words: a menu that opens (its

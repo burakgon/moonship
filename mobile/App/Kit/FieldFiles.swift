@@ -11,6 +11,8 @@ struct FileTarget {
     let add: (Attachment) -> Void
     /// Why one could not be taken, in the system's words.
     let failed: (String) -> Void
+    /// One that may still come: it is tried again as the person says so.
+    var unread: (UnreadFile) -> Void = { _ in }
 
     /// Reads one after the other, each as an agent can be shown it. Why one
     /// failed is said last: what is added after it would take the words away.
@@ -25,11 +27,27 @@ struct FileTarget {
                     why = read.why ?? why
                 } catch {
                     why = error.localizedDescription
+                    if UnreadFile.mayCome(error) { unread(UnreadFile(read: file)) }
                 }
                 reading(-1)
             }
             if let why { failed(why) }
         }
+    }
+}
+
+/// One that could not be read now, such as a photo that lies in iCloud alone while the phone has no network.
+struct UnreadFile: Identifiable {
+    let id = UUID()
+    let read: () async throws -> Attachment
+
+    /// Whether another try may bring it: not where it is too large, or nothing an agent can be shown.
+    static func mayCome(_ error: any Error) -> Bool {
+        if error is CancellationError || error is PickedFilm.TooLarge { return false }
+        let never: [CocoaError.Code] = [
+            .fileReadTooLarge, .fileReadCorruptFile, .fileReadUnsupportedScheme, .fileReadNoSuchFile, .userCancelled,
+        ]
+        return (error as? CocoaError).map { !never.contains($0.code) } ?? true
     }
 }
 
@@ -196,6 +214,39 @@ private struct ChipAtMost: Layout {
     }
 }
 
+/// One that did not come, with the way to try it again.
+private struct UnreadChip: View {
+    let again: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(Ink.waitingText)
+            Text("Could not be read").font(.footnote).foregroundStyle(Ink.secondary).lineLimit(1)
+            Button("Try Again", action: again).font(.footnote.weight(.semibold)).foregroundStyle(Brand.blue)
+                .accessibilityIdentifier("attached-again")
+            Button("Remove", systemImage: "xmark", action: remove)
+                .labelStyle(.iconOnly).font(.caption2.weight(.semibold))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10).frame(minHeight: 30)
+        .background(Plane.field, in: .capsule)
+    }
+}
+
+/// A row of chips goes to its end as one more comes, so that what was added is seen.
+struct ShowsNewest: ViewModifier {
+    let count: Int
+    @State private var place = ScrollPosition(edge: .leading)
+
+    func body(content: Content) -> some View {
+        content.scrollPosition($place)
+            .onChange(of: count) { before, now in
+                if now > before { withAnimation(.snappy(duration: 0.3)) { place.scrollTo(edge: .trailing) } }
+            }
+    }
+}
+
 /// The pictures and files that go with a field's words, in one line over
 /// its row, each to be taken off again: a picture as it is, a file by its
 /// name; last, while more are read, a sign that says so, to go on without
@@ -204,6 +255,9 @@ struct FieldFiles: View {
     @Binding var files: [Attachment]
     /// Reads no more; nil where nothing is being read.
     let stop: (() -> Void)?
+    /// Those that could not be read, each to be tried again or left out.
+    var unread: Binding<[UnreadFile]> = .constant([])
+    var again: (UnreadFile) -> Void = { _ in }
     /// Shows a long paste, which is a file of its own.
     var read: ((Attachment) -> Void)?
     @Environment(Fleet.self) private var fleet
@@ -225,6 +279,9 @@ struct FieldFiles: View {
                             open: opens(file), remove: remove)
                     }
                 }
+                ForEach(unread.wrappedValue) { file in
+                    UnreadChip(again: { again(file) }, remove: { unread.wrappedValue.removeAll { $0.id == file.id } })
+                }
                 if let stop {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
@@ -238,6 +295,7 @@ struct FieldFiles: View {
             }
             .padding(.horizontal, 8)
         }
+        .modifier(ShowsNewest(count: files.count + unread.wrappedValue.count))
         .modifier(ChipRoom())
         .padding(.top, 8)
     }

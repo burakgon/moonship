@@ -530,6 +530,7 @@ struct ChatBeside: View {
             }
             .padding(.horizontal, 8)
         }
+        .modifier(ShowsNewest(count: feed.extras.quotes.count + feed.extras.files.count))
         .modifier(ChipRoom())
         .padding(.top, 8)
         .accessibilityIdentifier("chat-beside")

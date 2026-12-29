@@ -502,6 +502,9 @@ card=dict(port=int(env["MS_TEST_PORT"]),user=env["MS_TEST_USER"],name="Studio",m
 if env.get("MS_TEST_FAR"): card["others"]=[json.loads(pathlib.Path(env["MS_TEST_FAR"]).read_text())]
 pathlib.Path(sys.argv[1]).write_text(json.dumps(card))
 PY
+# For the flows: Xcode may install the app anew as they begin, and what lay in its folder is gone then.
+install -m 600 "$target" "$MS_TEST_DIR/card.json"
+export TEST_RUNNER_MS_TEST_CARD="$MS_TEST_DIR/card.json"
 arguments=(-MoonshipTestHost)
 if [[ "${MS_TEST_MOSH:-}" == 1 ]]; then arguments+=(-MoonshipTestMosh); fi
 if [[ "${MS_TEST_RECOVERY:-}" == 1 ]]; then arguments+=(-MoonshipMeasureRecovery); fi

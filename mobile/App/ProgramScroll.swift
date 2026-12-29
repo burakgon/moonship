@@ -384,7 +384,7 @@ final class ProgramScroll {
 
     /// Whether the text has more rows below: Claude Code lays its “Jump to bottom”
     /// over the last one wherever it has. nil where that does not show.
-    private var goesOn: Bool? { claude && text.marked && !text.unsure ? text.over.last : nil }
+    var goesOn: Bool? { claude && text.marked && !text.unsure ? text.over.last : nil }
 
     /// It comes there a moment after the text has left its end.
     private func atBottom(_ now: TimeInterval) -> Bool { goesOn == false && now - rose > wheel.moment }

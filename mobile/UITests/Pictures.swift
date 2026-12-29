@@ -12,15 +12,16 @@ import XCTest
 /// - `MS_PICTURE_ARGS`: the launch arguments, separated by a unit separator
 ///   (U+001F).
 /// - `MS_PICTURE_STEPS`: steps separated by `|`:
-///   `tap:ID`, `middle:ID` (its middle, where a bar covers a part of it),
+///   `there:ID` (waits for it), `tap:ID`, `middle:ID` (its middle, where a bar covers a part of it),
 ///   `label:TEXT` (a button or text by its label), `press:ID` (held),
-///   `swipeleft:ID`, `swiperight:ID`, `drag:X,Y,TOX,TOY` (points of the screen),
+///   `swipeleft:ID`, `swiperight:ID`, `at:X,Y`, `hold:X,Y` (a tap, a long press at a point of the screen),
+///   `drag:X,Y,TOX,TOY` (such points, too),
 ///   `carry:X,Y,TOX,TOY,REST,HELD` (held for so many seconds, then moved, and
 ///   let go of after a rest there),
 ///   `type:TEXT`, `back`, `wait:SECONDS`,
 ///   `scroll` (one swipe up of what is in front), `down` (one swipe down).
 ///   `turn:left`, `turn:right`, `turn:up` (the device, which stays so),
-///   `home` (out of the app), `app` (back into it).
+///   `home` (out of the app), `app` (back into it), `shot:NAME` (a picture on the way, NAME.png in this runner's tmp).
 ///   ID is an accessibility identifier; one that ends in `*` is a prefix.
 @MainActor
 final class Pictures: XCTestCase {
@@ -70,6 +71,7 @@ final class Pictures: XCTestCase {
         let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
         let value = parts.count > 1 ? parts[1] : ""
         switch parts[0] {
+        case "there": _ = try found(value)
         case "tap": try found(value).tap()
         case "label":
             // "label:Ran*" is the first label that begins so.
@@ -86,6 +88,11 @@ final class Pictures: XCTestCase {
         case "swipeleft": try found(value).swipeLeft()
         case "swiperight": try found(value).swipeRight()
         case "swipeup": try found(value).swipeUp()
+        case "at", "hold":
+            let at = value.split(separator: ",").compactMap { Double($0) }
+            guard at.count == 2 else { throw XCTSkip("No place \(value)") }
+            let point = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: at[0], dy: at[1]))
+            if parts[0] == "at" { point.tap() } else { point.press(forDuration: 1.2) }
         case "drag":
             // "drag:X,Y,TOX,TOY" in points of the screen.
             let at = value.split(separator: ",").compactMap { Double($0) }
@@ -107,6 +114,9 @@ final class Pictures: XCTestCase {
             ]
             guard let way = ways[value] else { throw XCTSkip("No turn \(value)") }
             XCUIDevice.shared.orientation = way
+        case "shot":
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(value + ".png")
+            try XCUIScreen.main.screenshot().pngRepresentation.write(to: file)
         case "home": XCUIDevice.shared.press(.home)
         case "app": app.activate()
         case "back": app.navigationBars.buttons.element(boundBy: 0).tap()

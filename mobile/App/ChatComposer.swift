@@ -21,7 +21,7 @@ enum ChatFirstMessage {
     /// chat is not to be had any more. With `first` it goes only where
     /// nothing was said yet.
     static func send(
-        _ words: String, files: [Attachment], to terminal: TerminalID, first: Bool = false,
+        _ words: String, files: [Attachment], keys: [String: String] = [:], to terminal: TerminalID, first: Bool = false,
         within coming: Duration = coming, over bridge: @escaping () throws -> Bridge?
     ) async throws {
         let session = ChatSession(
@@ -59,7 +59,9 @@ enum ChatFirstMessage {
         else { throw ChatBegun() }
         var ids = [String]()
         for file in files { ids.append(try await session.upload(file)) }
-        try await session.request(session.seen(["do": "send", "text": words, "files": ids, "when": "now"]))
+        var message: [String: Any] = ["do": "send", "text": words, "files": ids, "when": "now"]
+        if !keys.isEmpty { message["secrets"] = keys.map { ["name": $0.key, "value": $0.value] } }
+        try await session.request(session.seen(message))
     }
 }
 
@@ -69,12 +71,13 @@ enum ChatFirstMessage {
 /// send stand between them.
 enum ChatPlaneLayer: Equatable { case net, card, work }
 
-/// The field at the foot of a chat, in one glass shape: "+" for files and
-/// the two shortcuts, the words (one line that grows to five), who answers
-/// and how, and send, or Stop while the agent works. Over it the one plane,
-/// for the highest of what claims it: the connection, the "/" and "@"
-/// suggestions, a card, the two ways to send what is typed while the agent
-/// works, its list and what works by itself; nothing where there is none.
+/// The field at the foot of a chat, in one glass shape: the words, which
+/// have its whole width and grow to two fifths of the chat, or to all of it;
+/// under them "+" for files and the two shortcuts, who answers, what it may do
+/// unasked, the microphone, and send, or Stop while the agent works. Over it
+/// the one plane, for the highest of what claims it: the connection, the "/"
+/// and "@" suggestions, a card, the two ways to send what is typed while the
+/// agent works, its list and what works by itself; nothing where there is none.
 struct ChatComposer<Over: View>: View {
     let host: Computer
     let terminal: Terminal
@@ -100,8 +103,12 @@ struct ChatComposer<Over: View>: View {
     @State private var askingFull: ChatAccess.Choice?
     /// The field is in a narrow pane.
     @State private var narrow = false
-    /// It is in one that has room for the words beside the controls.
-    @State private var wide = false
+    /// The words are so many lines that they are worth all of the chat's height, and how high they
+    /// stand where they have that.
+    @State private var isLong = false
+    @State private var room: CGFloat = 0
+    /// How high the chat is, with its field.
+    @Environment(\.chatHeight) private var chat
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.hasKeys) private var hasKeys
     /// Where the words are written: the arrow pad moves it, and what is said comes there.
@@ -121,6 +128,7 @@ struct ChatComposer<Over: View>: View {
     @State private var others = FieldOthers()
     /// What the words call by its name is drawn as one thing.
     @State private var pieces = FieldPieces()
+    @AppStorage(ChatReturn.key) private var returnBreaks = false
     @ScaledMetric(relativeTo: .body) private var letters = ChatType.text
     @Environment(\.openURL) private var openURL
     /// When the round control became Stop, or stopped being it, under the finger.
@@ -189,6 +197,9 @@ struct ChatComposer<Over: View>: View {
         }
         let named = Named(ask: ask, state: feed.state, chat: feed.hello?.chat, read: feed.commands.count)
         return offers.rows(for: named) {
+            if ask.sort == .skill {
+                return ChatSlash.filter(ChatSlash.skills(feed), ask.typed, about: false).map { .init(name: $0.name, about: $0.about) }
+            }
             let isWithin = ask.sort == .within
             let all = isWithin ? ChatSlash.within(feed) : ChatSlash.all(feed, agents: feed.commands)
             return ChatSlash.filter(all, ask.typed, about: !isWithin).map {
@@ -204,6 +215,20 @@ struct ChatComposer<Over: View>: View {
         return feed.pathsReader != nil ? .reading : feed.pathsFailed && feed.paths == nil ? .failed : nil
     }
 
+    /// The words have all of the chat's height.
+    private var full: Bool { feed.writesFull }
+
+    /// How high a line of the words is.
+    private var line: CGFloat { UIFont.systemFont(ofSize: letters).lineHeight }
+
+    /// How many lines the field shows before it scrolls: two fifths of the chat, and in full as many
+    /// as have room.
+    private var lines: Int {
+        let least = size.isAccessibilitySize ? 3 : 5
+        let high = full && room > 0 ? room : chat.isFinite ? chat * 0.4 : 0
+        return max(least, Int(((high - 22) / line).rounded(.down)))
+    }
+
     /// What the plane shows now, the highest claim first.
     private enum Shown: Equatable { case chat(ChatPlaneLayer), suggestions, ways }
 
@@ -213,7 +238,7 @@ struct ChatComposer<Over: View>: View {
         if layer == .card { return .chat(.card) }
         // A waiting message that is changed only goes back to its place, and a line runs at once.
         if working && !empty && feed.editing == nil && !feed.isLine { return .ways }
-        if layer == .work { return .chat(.work) }
+        if layer == .work, !full { return .chat(.work) }
         return nil
     }
 
@@ -240,7 +265,8 @@ struct ChatComposer<Over: View>: View {
             notes
             ChatAloudLine(feed: feed)
             if !fleet.sideBar && focused.wrappedValue && arrows { cursorKeys }
-            fieldRow.modifier(FormBeside(host: host, terminal: terminal, field: focused))
+            fieldRow.frame(maxHeight: full ? .infinity : nil)
+                .modifier(FormBeside(host: host, terminal: terminal, field: focused))
         }
         .modifier(TalkKey(talk: feed.talk, isOn: talks) { host.spokenNames })
         .animation(.snappy(duration: 0.25), value: shown)
@@ -367,14 +393,27 @@ struct ChatComposer<Over: View>: View {
     private var fieldRow: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !feed.extras.empty { ChatBeside(feed: feed) }
-            if !feed.pastedKeys.isEmpty { ChatPastedKeysRow(feed: feed) }
-            if !attached.isEmpty || feed.reading > 0 {
-                FieldFiles(files: files, stop: feed.reading > 0 ? { feed.stopReading() } : nil) {
+            if !feed.pastedKeys.isEmpty { ChatPastedKeysRow(holder: feed) }
+            if !attached.isEmpty || feed.reading > 0 || !feed.unread.isEmpty {
+                FieldFiles(
+                    files: files, stop: feed.reading > 0 ? { feed.stopReading() } : nil,
+                    unread: Binding(get: { feed.unread }, set: { feed.unread = $0 }), again: feed.readAgain
+                ) {
                     feed.sheet = .pasted($0.id)
                 }
             }
-            ChatFieldRow(sparing: fleet.sideBar, fills: feed.talk.isBusy, over: over) {
-                if feed.talk.isBusy { TalkCancel(talk: feed.talk) } else { plus }
+            ChatFieldRow(sparing: fleet.sideBar, fills: feed.talk.isBusy, over: true, tall: full) {
+                if feed.talk.isBusy {
+                    TalkCancel(talk: feed.talk)
+                } else {
+                    HStack(spacing: 0) {
+                        plus
+                        ChatChips {
+                            who
+                            may
+                        }
+                    }
+                }
                 field
                 if feed.talk.isBusy {
                     HStack(spacing: 2) {
@@ -389,7 +428,6 @@ struct ChatComposer<Over: View>: View {
                         // pad moves where they are written.
                         if !fleet.sideBar && focused.wrappedValue && !arrows { direction }
                         if talks, !talksInMenu { TalkButton(talk: feed.talk) { host.spokenNames } }
-                        who
                         action
                     }
                 }
@@ -399,33 +437,42 @@ struct ChatComposer<Over: View>: View {
                     if let proposed = feed.proposed {
                         ChatProposed.sized(proposed)
                     } else {
-                        measure(pieces.sized(text, letters))
+                        measure(pieces.sized(text, letters)).padding(.trailing, opens ? corner : 0)
                     }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { isLong = $0 > 2.5 * line + 22 }
                 .hidden().accessibilityHidden(true)
-                measure(AttributedString(String(repeating: "\n", count: 4))).hidden().accessibilityHidden(true)
+                measure(AttributedString(String(repeating: "\n", count: lines - 1))).hidden().accessibilityHidden(true)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                room = full ? $0 - Measure.target + 8 : 0
+            }
+            .overlay(alignment: .topTrailing) { if opens { opener } }
         }
-        .animation(.snappy(duration: 0.25), value: over)
+        .animation(.snappy(duration: 0.25), value: feed.talk.isBusy)
         .padding(.horizontal, 4)
-        // A tap beside the words and between the buttons is meant for the field, too: of itself it takes
-        // one on its lines alone, half of what one sees.
-        .background {
-            Color.clear.contentShape(.rect).onTapGesture { focused.wrappedValue = true }.accessibilityHidden(true)
-        }
+        .background(FieldReach(pieces: pieces))
         .glassEffect(.regular, in: .rect(cornerRadius: 24))
-        .onGeometryChange(for: [Bool].self) {
-            [$0.size.width < 280, $0.size.width >= 480]
-        } action: {
-            (narrow, wide) = ($0[0], $0[1])
-        }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 280 } action: { narrow = $0 }
     }
 
-    /// Where one writes, and where there is something to read, the words have the whole width and the
-    /// controls a line of their own under them: beside those a phone left them a few letters. An empty
-    /// field that nobody writes in is one line.
-    private var over: Bool {
-        !wide && (focused.wrappedValue || !text.isEmpty || feed.proposed != nil || feed.editing != nil || feed.isForCard)
+    /// The corner that gives a long text all of the chat's height, or takes that back.
+    private var opens: Bool { full || isLong && !text.isEmpty && !feed.talk.isBusy }
+    /// So much of the words' width is its.
+    private var corner: CGFloat { 26 }
+
+    private var opener: some View {
+        Button {
+            withAnimation(.snappy(duration: 0.3)) { feed.writesFull.toggle() }
+        } label: {
+            Image(systemName: full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: 40, height: Measure.target).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(full ? Text("Smaller Field") : Text("Larger Field"))
+        .accessibilityIdentifier("chat-field-full")
     }
 
     private func measure(_ words: AttributedString) -> some View {
@@ -455,16 +502,19 @@ struct ChatComposer<Over: View>: View {
         }
         .accessibilityIdentifier("chat-field")
         .asking(text.isEmpty && proposed == nil ? hints.map { Text(verbatim: $0) } : [])
-        .chatFont(size: ChatType.text).lineLimit(1...5).focused(focused)
+        .chatFont(size: ChatType.text).lineLimit(1...lines).focused(focused)
         .names(pieces, ChatSlash.known(feed, on: host), in: text, leads: leads)
+        .pastes(
+            pieces, to: { feed.isLine || feed.editing != nil ? nil : feed.target() }, brings: { feed.brings($0, on: host) },
+            copied: { feed.copied($0, all: $1, on: host) })
         // A command is no sentence.
         .autocorrectionDisabled(feed.isLine).textInputAutocapitalization(feed.isLine ? .never : .sentences)
         .onKeyPress(phases: [.down, .repeat], action: key)
         // As Return is let go a field of several lines gives the keyboard back: what is written
         // next goes here, too.
         .onSubmit { focused.wrappedValue = true }
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, maxHeight: proposed == nil ? nil : .infinity, alignment: .topLeading)
+        .padding(.vertical, 11).padding(.trailing, opens ? corner : 0)
+        .frame(maxWidth: .infinity, maxHeight: proposed == nil && !full ? nil : .infinity, alignment: .topLeading)
         .overlay(alignment: .topLeading) { if let proposed { ChatProposed(words: proposed, take: takeProposed) } }
         .takesOver(proposed != nil, take: takeProposed)
         .onAppear {
@@ -543,6 +593,9 @@ struct ChatComposer<Over: View>: View {
         }
         guard with.isEmpty else { return .ignored }
         switch press.key {
+        case .return where returnBreaks && !empty:
+            // ⌘Return sends then. With nothing written it is the answer to what asks, as ever.
+            field?.insertText("\n")
         case .return:
             // Held down it goes once.
             if !isHeld { enter() }
@@ -561,6 +614,8 @@ struct ChatComposer<Over: View>: View {
                 feed.talk.drop()
             } else if asking.now != nil, shown == .suggestions {
                 asking.close(in: text)
+            } else if full {
+                withAnimation(.snappy(duration: 0.3)) { feed.writesFull = false }
             } else if feed.editing != nil {
                 feed.putBack()
             } else if stops, empty, layer != .card {
@@ -682,26 +737,45 @@ struct ChatComposer<Over: View>: View {
             .flatMap { ChatModeWord.short($0) }
     }
 
-    /// Who answers and how: the agent's mark and the mode's word; where that
-    /// has no room, in a narrow pane and in the largest type, the mark
-    /// alone. Its menu holds the mode, the model, and what the agent may do.
+    /// What it may do unasked, beside who answers: a sign and its word, or the sign alone where that
+    /// has no room. Its menu holds the modes.
+    @ViewBuilder private var may: some View {
+        if let word = modeWord {
+            MayMenu(
+                feed: feed, word: word, bare: narrow || size.isAccessibilitySize, access: access,
+                mode: ChatStart.option(feed.state, "mode"), asksFull: { askingFull = $0 }
+            )
+            .equatable()
+            .accessibilityLabel(Text("What It May Do"))
+            .accessibilityValue(Text(verbatim: access?.name ?? word))
+            .accessibilityIdentifier("chat-mode")
+        }
+    }
+
+    /// Who answers and how: the agent's mark, its model and how hard it works; the model alone, or
+    /// the mark, where that has no room. Its menu holds the account, the model and what else it lets
+    /// one choose.
     private var who: some View {
-        let word = modeWord
-        let shownWord = focused.wrappedValue && !over || narrow || size.isAccessibilitySize ? nil : word
         let model = ChatStart.option(feed.state, "model")
-        let shownModel = model.flatMap { $0["shown"]?.string ?? $0["value"]?.string }.map(ChatWords.local)
+        let shownModel = model.flatMap { $0["shown"]?.string ?? $0["value"]?.string }.map(ChatWords.local)?.nilIfEmpty
+        let effort = ChatStart.option(feed.state, "effort")
+            .flatMap { $0["shown"]?.string ?? $0["value"]?.string }.map(ChatWords.local)?.nilIfEmpty
+        let isBare = narrow || size.isAccessibilitySize
         let account = feed.account(on: host, in: terminal)
         let profile = host.agentProfiles?.first { $0.id == account }
-        let full = feed.state?.context.flatMap { ChatCount.nearlyFull(used: $0.used, of: $0.of) }
+        let full = feed.state?.fullness.flatMap { ChatCount.nearlyFull(used: $0.used, of: $0.of) }
         let nearly = full.map { _ in String(localized: "The conversation is nearly full") }
         let menu = WhoMenu(
-            feed: feed, agent: agent, word: shownWord, access: access, options: feed.state?["options"]?.array ?? [],
+            // One that told of no model yet stands there by its name.
+            feed: feed, agent: agent, model: isBare ? nil : shownModel ?? AgentName.title(agent), effort: isBare ? nil : effort,
+            options: feed.state?["options"]?.array ?? [],
             full: full, compacts: feed.state?.can.contains("compact") == true,
-            account: profile.map { ChatAccount($0, on: host) }, asksFull: { askingFull = $0 })
+            account: profile.map { ChatAccount($0, on: host) }, host: host, others: feed.agentsHere(on: host, in: terminal),
+            works: feed.busy)
         return menu.equatable()
             .modifier(ChatPlanRead(host: host, feed: feed, account: profile?.id))
             .accessibilityLabel(Text(verbatim: profile?.title ?? AgentName.title(agent)))
-            .accessibilityValue(Text(verbatim: [shownModel, word, nearly].compactMap { $0 }.joined(separator: ", ")))
+            .accessibilityValue(Text(verbatim: [shownModel, effort, nearly].compactMap { $0 }.joined(separator: ", ")))
             .accessibilityIdentifier("chat-model")
     }
 
@@ -743,6 +817,7 @@ struct ChatComposer<Over: View>: View {
         if let words = row.puts ?? (row.isFile ? FieldNames.at(row.name) : nil) {
             return put(ask.put(words, in: text))
         }
+        if ask.sort == .skill { return say(row.name, for: ask) }
         let slash = ChatSlash.all(feed, agents: feed.commands).first { $0.name == row.name }
         let without = ask.put("", in: text)
         // With words behind it a command of the chat's own is begun, and not done yet.
@@ -753,6 +828,25 @@ struct ChatComposer<Over: View>: View {
         if slash.run.acts, !feed.acts() { return }
         put(without)
         run(slash)
+    }
+
+    /// What a skill says goes into the message where its name was begun, to be read and changed before it goes.
+    private func say(_ skill: String, for ask: FieldAsk) {
+        guard let path = feed.commands.first(where: { ChatSlash.skill($0) == skill })?.path else { return }
+        asking.close(in: text)
+        Task {
+            do {
+                let told = try await feed.session.request(["do": "commands", "path": path], again: false)
+                guard let words = told["text"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty else {
+                    feed.problemWithSend = String(localized: "Moonship there cannot read a skill yet: its “/” name works.")
+                    return
+                }
+                // More may have been written meanwhile, before it or behind it.
+                if let now = ask.found(in: text) { put(now.put(words, in: text)) }
+            } catch {
+                if case ChatFailure.refused(let why) = error { feed.problemWithSend = why }
+            }
+        }
     }
 
     private func load(_ mark: Character) async {
@@ -845,6 +939,7 @@ struct ChatComposer<Over: View>: View {
         }
         // Queued, more is written mostly, and the keyboard stays.
         feed.sentOff = asked ? nil : .now
+        if feed.writesFull { withAnimation(.snappy(duration: 0.3)) { feed.writesFull = false } }
         if feed.isLine { return feed.runLine() }
         // Sent: the field's note of a question's words goes with them.
         feed.fieldNote = nil
@@ -922,16 +1017,17 @@ struct ChatCamera: UIViewControllerRepresentable {
 }
 
 /// The agent's mark with its menu: that the conversation is nearly full, the
-/// mode, the model and all else the agent lets one choose, and what it may do.
-/// An amber dot on the mark says the first. It is made anew only where one of
-/// these is another: the agent writes meanwhile, and where an open menu is made
-/// anew under a finger, that press is lost.
+/// model, how hard it works and all else the agent lets one choose, but for
+/// what it may do, which has its own. An amber dot on the mark says the first,
+/// and one that the account's plan has little left. It is made anew only where
+/// one of these is another: the agent writes meanwhile, and where an open menu
+/// is made anew under a finger, that press is lost.
 private struct WhoMenu: View, Equatable {
     let feed: ChatFeed
     let agent: String
-    /// The mode in one word, where that has room beside the mark.
-    let word: String?
-    let access: ChatAccess?
+    /// The model that answers and how hard it works, where they have room beside the mark.
+    let model: String?
+    let effort: String?
     /// The chat's own, the mode among them.
     let options: [ChatValue]
     /// How full the conversation is, once it nearly is: "812K of 1M tokens · 81%".
@@ -939,23 +1035,25 @@ private struct WhoMenu: View, Equatable {
     let compacts: Bool
     /// The account it answers with, and what its plan has left.
     let account: ChatAccount?
-    /// Full Access is asked once before it is given.
-    let asksFull: (ChatAccess.Choice) -> Void
+    /// Who else can go on in this chat, once nothing of it goes on.
+    let host: Computer
+    let others: [ChatAgentHere]
+    let works: Bool
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.feed === b.feed && a.agent == b.agent && a.word == b.word && a.access == b.access && a.options == b.options
+        a.feed === b.feed && a.agent == b.agent && a.model == b.model && a.effort == b.effort && a.options == b.options
             // Its count goes up with every step: its last percent alone is worth a new menu.
             && a.full?.suffix(4) == b.full?.suffix(4) && a.compacts == b.compacts && a.account == b.account
+            && a.host === b.host && a.others == b.others && (a.works == b.works || a.others.isEmpty)
     }
-
-    private var mode: ChatValue? { options.first { $0["id"]?.string == "mode" } }
 
     var body: some View {
         Menu {
             rows
         } label: {
             ViewThatFits(in: .horizontal) {
-                if let word { mark(word) }
+                if let model, let effort { mark("\(model) · \(effort)") }
+                if let model { mark(model) }
                 mark(nil)
             }
         }
@@ -963,22 +1061,15 @@ private struct WhoMenu: View, Equatable {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
-    private func mark(_ word: String?) -> some View {
-        HStack(spacing: 5) {
+    private func mark(_ words: String?) -> some View {
+        ChatChip(words: words) {
             AgentTile(agent: agent, size: 22, bare: true)
                 .overlay(alignment: .topTrailing) {
-                    if full != nil { Circle().fill(Ink.waiting).frame(width: 7, height: 7).offset(x: 2, y: -2) }
+                    if full != nil || account?.isLow == true {
+                        Circle().fill(Ink.waiting).frame(width: 7, height: 7).offset(x: 2, y: -2)
+                    }
                 }
-            if let word {
-                Text(verbatim: word).font(.footnote.weight(.medium)).foregroundStyle(Ink.secondary)
-                    .lineLimit(1).fixedSize()
-            }
         }
-        .padding(.horizontal, word == nil ? 0 : 10)
-        .frame(minWidth: 34, minHeight: 34)
-        .background(Plane.field, in: .capsule)
-        .padding(.horizontal, 3).frame(height: Measure.target)
-        .contentShape(.rect)
     }
 
     @ViewBuilder private var rows: some View {
@@ -997,49 +1088,80 @@ private struct WhoMenu: View, Equatable {
                 if compacts { Text("The conversation is nearly full") }
             }
         }
-        if let access {
-            modes(access.items, modeChoice(access), locked: access.locked, why: access.why)
-        } else if let mode {
-            if !ChatStart.choices(mode).isEmpty {
-                modes(
-                    ChatStart.choices(mode), optionChoice("mode", mode), locked: ChatStart.locked(mode),
-                    why: ChatStart.why(mode))
-            } else if let why = ChatStart.why(mode) {
-                shut(String(localized: "Mode"), why)
-            }
-        }
         ForEach(options.indices.filter { options[$0]["id"]?.string != "mode" }, id: \.self) { at in
             let option = options[at]
             let id = option["id"]?.string ?? ""
-            let name = option["name"]?.string.map(ChatWords.local) ?? id
+            let name = ChatStart.name(option)
             let choices = ChatStart.choices(option)
             if let why = ChatStart.why(option) {
-                shut(name, why)
+                MenuShut(name: name, words: why)
             } else if ChatStart.locked(option), !choices.isEmpty {
-                shut(name, ChatStart.shown(option))
+                MenuShut(name: name, words: ChatStart.shown(option))
             } else if !choices.isEmpty {
                 Menu {
-                    ChoiceItems(choices: choices, selection: optionChoice(id, option))
+                    ChoiceItems(choices: choices, selection: feed.choice(id, option))
                 } label: {
                     Text(verbatim: name)
                     Text(verbatim: ChatStart.shown(option))
                 }
             }
         }
-        if access != nil {
-            Button("What It May Do…", systemImage: "hand.raised") { feed.sheet = .access }
+        if !others.isEmpty { Section { ChatAgentHereItems(host: host, feed: feed, all: others, works: works) } }
+    }
+}
+
+/// What the agent may do unasked, with its menu, made anew as seldom as that of who answers.
+private struct MayMenu: View, Equatable {
+    let feed: ChatFeed
+    /// The mode in one word.
+    let word: String
+    /// Its sign alone.
+    let bare: Bool
+    let access: ChatAccess?
+    let mode: ChatValue?
+    /// Full Access is asked once before it is given.
+    let asksFull: (ChatAccess.Choice) -> Void
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.feed === b.feed && a.word == b.word && a.bare == b.bare && a.access == b.access && a.mode == b.mode
+    }
+
+    private var kind: String? { access?.plan?.on == true ? "plan" : access?.current }
+
+    var body: some View {
+        Menu {
+            rows
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                if !bare { sign(word) }
+                sign(nil)
+            }
+        }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private func sign(_ words: String?) -> some View {
+        ChatChip(words: words) {
+            Image(systemName: ChatAccess.sign(kind)).font(.footnote.weight(.semibold))
+                .foregroundStyle(kind == "full" ? AnyShapeStyle(Ink.failed) : AnyShapeStyle(Ink.secondary))
+                .frame(width: 22, height: 22)
         }
     }
 
-    /// An option none of whose choices can be made now, and why, or the one
-    /// in force: a menu in a menu stays bright, whatever is said of it.
-    private func shut(_ name: String, _ words: String) -> some View {
-        Button {
-        } label: {
-            Text(verbatim: name)
-            Text(verbatim: words)
+    @ViewBuilder private var rows: some View {
+        if let access {
+            modes(access.items, choice(access), locked: access.locked, why: access.why)
+            Button("What It May Do…", systemImage: "hand.raised") { feed.sheet = .access }
+        } else if let mode {
+            if !ChatStart.choices(mode).isEmpty {
+                modes(
+                    ChatStart.choices(mode), feed.choice("mode", mode), locked: ChatStart.locked(mode),
+                    why: ChatStart.why(mode))
+            } else if let why = ChatStart.why(mode) {
+                MenuShut(name: String(localized: "Mode"), words: why)
+            }
         }
-        .disabled(true)
     }
 
     /// The modes in the menu; over them why none can be chosen now.
@@ -1055,7 +1177,7 @@ private struct WhoMenu: View, Equatable {
 
     /// The mode chosen in the menu: Plan as one of them, Full Access asked
     /// once before it is given.
-    private func modeChoice(_ access: ChatAccess) -> Binding<String> {
+    private func choice(_ access: ChatAccess) -> Binding<String> {
         Binding(
             get: {
                 if let plan = access.plan, plan.on { return plan.id }
@@ -1074,15 +1196,84 @@ private struct WhoMenu: View, Equatable {
                 }
             })
     }
+}
 
+extension ChatFeed {
     /// A choice of the chat's own option goes to the chat at once; the menu
     /// shows it once the chat says so.
-    private func optionChoice(_ id: String, _ option: ChatValue) -> Binding<String> {
+    fileprivate func choice(_ id: String, _ option: ChatValue) -> Binding<String> {
         Binding(
-            get: { option["value"]?.string ?? "" },
+            get: { ChatStart.holds(option) },
             set: { value in
                 guard !ChatStart.locked(option) else { return }
-                feed.ask(["do": "option", "id": id, "value": value])
+                self.ask(["do": "option", "id": id, "value": value])
             })
+    }
+}
+
+/// An option none of whose choices can be made now, and why, or the one
+/// in force: a menu in a menu stays bright, whatever is said of it.
+private struct MenuShut: View {
+    let name: String
+    let words: String
+
+    var body: some View {
+        Button {
+        } label: {
+            Text(verbatim: name)
+            Text(verbatim: words)
+        }
+        .disabled(true)
+    }
+}
+
+/// Who answers and what it may do, side by side: the second says its word only where the first has
+/// said all of its own, so that the model never goes for "Asks".
+private struct ChatChips: Layout {
+    private func sizes(_ width: CGFloat?, _ parts: Subviews) -> [CGSize] {
+        let whole = parts.map { $0.sizeThatFits(.unspecified) }
+        guard let width, parts.count == 2 else {
+            return width.map { width in parts.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) } } ?? whole
+        }
+        let least = parts[1].sizeThatFits(ProposedViewSize(width: 0, height: nil))
+        guard whole[0].width + least.width <= width else {
+            let left = ProposedViewSize(width: max(0, width - least.width), height: nil)
+            return [parts[0].sizeThatFits(left), least]
+        }
+        return [whole[0], parts[1].sizeThatFits(ProposedViewSize(width: width - whole[0].width, height: nil))]
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = sizes(proposal.width, subviews)
+        return CGSize(width: sizes.map(\.width).reduce(0, +), height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (part, size) in zip(subviews, sizes(bounds.width, subviews)) {
+            part.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(size))
+            x += size.width
+        }
+    }
+}
+
+/// A choice in the field's row: its sign, with words beside it where they have room.
+struct ChatChip<Sign: View>: View {
+    var words: String?
+    @ViewBuilder let sign: Sign
+
+    var body: some View {
+        HStack(spacing: 5) {
+            sign
+            if let words {
+                Text(verbatim: words).font(.footnote.weight(.medium)).foregroundStyle(Ink.secondary)
+                    .lineLimit(1).fixedSize()
+            }
+        }
+        .padding(.leading, words == nil ? 0 : 7).padding(.trailing, words == nil ? 0 : 10)
+        .frame(minWidth: 34, minHeight: 34)
+        .background(Plane.field, in: .capsule)
+        .padding(.horizontal, 3).frame(height: Measure.target)
+        .contentShape(.rect)
     }
 }

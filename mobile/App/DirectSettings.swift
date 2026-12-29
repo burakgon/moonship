@@ -194,6 +194,7 @@ struct DirectSettings: View {
         let old = host.profile.direct
         let pending = host.requestDirect
         host.requestDirect = false
+        if access == nil, old != nil { AgentAlerts.shared.revoked(host.id) }
         host.profile.direct = access
         (found, problem) = (nil, nil)
         do {

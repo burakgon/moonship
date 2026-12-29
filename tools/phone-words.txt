@@ -98,6 +98,7 @@ file runtime.rs
 file settings.rs
 file settings/card.rs
 file settings/chosen.rs
+file settings/hides.rs
 file sys.rs
 file sys/
 file update/own.rs
@@ -976,3 +977,17 @@ UserPromptSubmit operation blocked by hook:
 Operation stopped by hook:
 Stop says:
 Original prompt:
+
+# What hands over the keys of a start, or changes a task, in the wrong words is told it.
+A start is named by 32 hexadecimal digits.
+Name each key and what it is.
+Say what to do with the task: pause, resume, run or remove.
+That Terminal is not yours.
+
+# The agent is told it, not a person.
+“%s” (run %s: %s of its %s sub-agents did not finish)
+The plan’s limit cut these workflows short, though they may say that they completed: %s.
+Take each up again with the Workflow tool, with its same script and resumeFromRunId set to that run: what was done is not done again.
+
+# A line of a file for the desktop of Linux.
+Exec="%s" app %u

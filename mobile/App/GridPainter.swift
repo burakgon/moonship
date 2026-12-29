@@ -363,6 +363,15 @@ final class GridPainter {
         return marks.enumerated().map { DrawnRow(row: $1, ink: RowInk(grid: ink, row: $0)) }
     }
 
+    /// The last row whose words point down, on a ground of their own in its middle: so Claude
+    /// Code says that its text goes on below.
+    func pointsDown(_ screen: Screen) -> Int? {
+        let text = UnsafeBufferPointer(start: screen.frame.text.data, count: screen.frame.text.count)
+        guard let start = text.baseAddress, memmem(start, text.count, Self.arrow, Self.arrow.count - 1) != nil
+        else { return nil }
+        return rows(of: screen).lastIndex { $0.row.points }
+    }
+
     private func line(_ row: Int) -> CGRect {
         CGRect(x: 0, y: CGFloat(row) * cell.height, width: .greatestFiniteMagnitude, height: cell.height)
     }

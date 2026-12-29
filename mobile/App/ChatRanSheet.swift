@@ -125,11 +125,18 @@ private struct ChatRanRow: View {
             ChatStrip(pictures: all, feed: feed, inset: inset + 2 * (Measure.margin - Measure.edge))
                 .padding(.leading, inset).padding(.vertical, 13)
         case .clip(_, let name, let bytes, let path):
-            line(.recording) {
-                words(verbatim: name + (bytes.map { " · " + $0 } ?? ""))
-                quiet(path)
+            VStack(alignment: .leading, spacing: 0) {
+                line(.recording) {
+                    words(verbatim: name + (bytes.map { " · " + $0 } ?? ""))
+                    quiet(path)
+                }
+                .accessibilityElement(children: .combine)
+                if let plays = feed.recording(of: turn, at: path) {
+                    let inset = mark + Self.gap
+                    ChatPlayRow(media: plays, feed: feed).environment(\.chatInset, inset + 2 * (Measure.margin - Measure.edge))
+                        .padding(.leading, inset).padding(.bottom, 13)
+                }
             }
-            .accessibilityElement(children: .combine)
             .accessibilityIdentifier("ran-clip")
         case .answer(_, let sign, let what, let who):
             line(sign) {

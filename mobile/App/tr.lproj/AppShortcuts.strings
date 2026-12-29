@@ -1,0 +1,5 @@
+/* What one can say to Siri. */
+"Begin new work in ${applicationName}" = "${applicationName} ile yeni iş başlat";
+"Open ${target} in ${applicationName}" = "${applicationName} içinde ${target} konuşmasını aç";
+"Send a message in ${applicationName}" = "${applicationName} ile mesaj gönder";
+"What waits in ${applicationName}" = "${applicationName} içinde ne bekliyor";

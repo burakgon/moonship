@@ -214,6 +214,10 @@ struct ConversationRow: View {
                     Text(verbatim: detail).font(.subheadline).foregroundStyle(Ink.secondary)
                         .lineLimit(tall ? 2 : 1).truncationMode(said == nil ? .middle : .tail)
                 }
+                if let went {
+                    Text(verbatim: went).font(.subheadline).foregroundStyle(Ink.secondary)
+                        .lineLimit(tall ? 2 : 1).truncationMode(.middle)
+                }
                 // At the largest sizes the words take the row's whole width.
                 if tall { state }
             }
@@ -224,9 +228,19 @@ struct ConversationRow: View {
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            Text(verbatim: [said?.line ?? talk.title, detail ?? AgentName.title(talk.agent)].joined(separator: ", "))
+            Text(
+                verbatim: [said?.line ?? talk.title, detail ?? AgentName.title(talk.agent), went].compactMap(\.self)
+                    .joined(separator: ", "))
         )
         .accessibilityValue(spoken)
+    }
+
+    /// It goes on elsewhere since: this one is as it was then.
+    private var went: String? {
+        talk.wentOn.map { went in
+            let name = ReviewSource.visible(went.to)
+            return went.isComputer ? String(localized: "Continues on \(name)") : String(localized: "Goes on as \(name)")
+        }
     }
 
     @ViewBuilder private var state: some View {

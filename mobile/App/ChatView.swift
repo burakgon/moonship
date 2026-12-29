@@ -62,7 +62,8 @@ struct ChatView: View {
 
     var body: some View {
         let little = shown > Little.least + Little.room ? little : nil
-        VStack(spacing: 0) {
+        let full = feed.writesFull && feed.finding == nil
+        ChatOverFoot(full: full) {
             // As tall as what it says; the conversation has the rest.
             if let clone = feed.state?.clone, !feed.over {
                 ChatCloning(host: host, terminal: terminal, feed: feed, clone: clone)
@@ -95,8 +96,10 @@ struct ChatView: View {
                 // Its own room, with that of the page.
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
             // The foot is as tall as what it holds, a card's words wrapped
-            // and none cut; the conversation has the rest.
-            foot.fixedSize(horizontal: false, vertical: true)
+            // and none cut; the conversation has the rest. For a long text it
+            // has all of it, and lies over the conversation.
+            foot.fixedSize(horizontal: false, vertical: !full)
+                .background { if full { Color(rgb: theme.background) } }
         }
         .environment(\.chatHeight, height)
         .environment(\.hasKeys, host.hasKeys(terminal.id))
@@ -108,11 +111,16 @@ struct ChatView: View {
             height = $0.height
         }
         .background(Color(rgb: theme.background))
+        .background {
+            ChatSpoken(feed: feed, inFront: inFront && !fleet.covered)
+            ChatTicks(feed: feed, inFront: inFront && !fleet.covered)
+        }
         .modifier(ChatLinks(host: host, terminal: terminal, feed: feed))
         .modifier(ChatSheets(host: host, terminal: terminal, feed: feed))
         .modifier(ChatRewindQuestion(feed: feed, host: host))
         .modifier(ChatSendHereQuestion(host: host, terminal: terminal, feed: feed))
         .modifier(ChatSetUpQuestion(feed: feed))
+        .modifier(ChatHandOverQuestion(host: host, feed: feed))
         // One pressed in a sheet is shown over that.
         .fullScreenCover(item: Binding(get: { feed.sheet == nil ? feed.looking : nil }, set: { feed.looking = $0 })) {
             ChatLook(feed: feed, picture: $0)
@@ -141,7 +149,10 @@ struct ChatView: View {
         }
         .onDisappear {
             host.writes(in: terminal.id, false)
-            if !inFront { terminal.chatKeyboard = nil }
+            if !inFront {
+                terminal.chatKeyboard = nil
+                feed.plays.leaves()
+            }
         }
         .onChange(of: fleet.covered) { _, covered in
             guard !covered, terminal.chatKeyboard != nil else { return }
@@ -207,7 +218,7 @@ struct ChatView: View {
                 NoticeLine(Text(verbatim: notice.text), undoID: "session-undo", undo: notice.undo)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if feed.finding == nil {
+            if feed.finding == nil, !feed.writesFull {
                 ChatAroundLines(host: host, terminal: terminal, feed: feed, folded: composing) { composing = false }
                 if host.online {
                     ChatMemoryLine(host: host, terminal: terminal, feed: feed)
@@ -378,11 +389,13 @@ private struct ChatAnswerWords: View {
         } else {
             let own = ChatOwnPictures(item, in: feed)
             let others = own.others(than: blocks)
+            let plays = own.media.isEmpty ? [] : own.playing(beside: blocks)
             VStack(alignment: .leading, spacing: ChatType.between) {
                 ChatMarkdownView(blocks: blocks, said: feed.agentName).environment(\.chatPictures, own)
                     .environment(\.chatComputer, host.map(fleet.computerName) ?? "")
                 // Those it names in other words.
                 if !others.isEmpty { ChatStrip(pictures: others, feed: feed) }
+                if !plays.isEmpty { ChatPlaysStrip(all: plays, feed: feed) }
             }
         }
     }
@@ -547,6 +560,8 @@ struct ChatRowView: View {
             ) { toggle("whole-" + item.id) }
         case .compacted(let item):
             ChatCompacted(item: item)
+        case .hidden(let step, let count, let open):
+            ChatHiddenLine(count: count, open: open) { toggle(ChatFeed.Row.hidden + (step.turn ?? step.id)) }
         case .between:
             ChatOlder(comes: feed.paging).accessibilityIdentifier("chat-between")
         case .new:
@@ -571,7 +586,8 @@ struct ChatRowView: View {
             ChatFold(
                 words: plan
                     ? ChatTime.steps(PlanStopWords.fold(ms), steps)
-                    : ChatTime.worked(ms, end: item["end"]?.string, by: item["by"]?.string, steps: steps),
+                    : item.stopper.map { ChatTime.steps(ChatTime.stopped(ms, by: $0), steps) }
+                        ?? ChatTime.worked(ms, end: item["end"]?.string, by: item["by"]?.string, steps: steps),
                 failed: failed, open: open, ink: plan ? Ink.waitingText : Ink.secondary)
         } else if feed.phase == "asking" {
             ChatFold(
@@ -733,6 +749,41 @@ struct ChatEdge: View {
     }
 }
 
+/// What a chat is made of, one over the other: what stands over it, the conversation, and its foot,
+/// which is as high as it asks to be. Where that has all of the room (`full`) the conversation stays
+/// under it as it was, and is where it was read once the foot goes down again.
+struct ChatOverFoot: Layout {
+    var full = false
+
+    func makeCache(subviews: Subviews) -> CGFloat? { nil }
+    /// How high the conversation was beside the foot last.
+    func updateCache(_ cache: inout CGFloat?, subviews: Subviews) {}
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CGFloat?) -> CGSize {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 320, height: 480))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CGFloat?) {
+        guard subviews.count > 1, let foot = subviews.last else { return }
+        let wide = ProposedViewSize(width: bounds.width, height: nil)
+        var top = bounds.minY
+        for part in subviews.dropLast(2) {
+            part.place(at: CGPoint(x: bounds.midX, y: top), anchor: .top, proposal: wide)
+            top += part.sizeThatFits(wide).height
+        }
+        let room = max(0, bounds.maxY - top)
+        let high = full ? room : foot.sizeThatFits(wide).height
+        let left = full ? cache ?? max(0, room - high) : max(0, room - high)
+        if !full { cache = left }
+        subviews[subviews.count - 2].place(
+            at: CGPoint(x: bounds.minX, y: top), anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: left))
+        foot.place(
+            at: CGPoint(x: bounds.midX, y: bounds.maxY), anchor: .bottom,
+            proposal: ProposedViewSize(width: bounds.width, height: full ? high : nil))
+    }
+}
+
 /// What a turn or a row of steps folds to: one quiet line with its chevron,
 /// or none where nothing is folded (`open` nil). A turn's stands where its
 /// words do; `among` its steps, the chevron stands where their marks do, and
@@ -810,7 +861,7 @@ extension ChatFeed.Row {
         // The line of what goes on is as high as what stands under an answer, which takes its place.
         case .now, .foot: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
         case .thought(let item) where item.open: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
-        case .turn, .rest, .went, .thought, .plan, .steps, .agents, .ask, .between: EdgeInsets()
+        case .turn, .rest, .went, .thought, .plan, .steps, .agents, .ask, .hidden, .between: EdgeInsets()
         // Why the agent went on by itself: close under what it said before, over what it does since.
         case .note(let item) where item["of"]?.string == "why": EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0)
         case .user: EdgeInsets(top: Self.over, leading: 0, bottom: 8, trailing: 0)
@@ -916,6 +967,7 @@ private struct ChatAnswerFoot: View {
 
     private func button(_ ran: ChatRan.Line, short: Bool = false) -> some View {
         ChatRanButton(line: ran, short: short) { feed.openRan(of: turn) }
+            .contextMenu { ChatHideButton(kind: .ran) }
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
@@ -976,7 +1028,10 @@ private struct ChatAnswerFoot: View {
                             .accessibilityIdentifier("chat-fork-here")
                     }
                     if reads { ChatAloudItems(answer: answer, feed: feed) }
-                    if shares { ChatShareAnswer(answer: answer) }
+                    if shares {
+                        ChatNewWorkItems(item: answer, feed: feed, terminal: terminal)
+                        ChatShareAnswer(answer: answer)
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis").chatFont(size: 13.5, weight: .medium).foregroundStyle(ink)
@@ -1046,6 +1101,7 @@ private struct ChatAnswerFoot: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .contextMenu { ChatHideButton(kind: .files) }
         .accessibilityHint("Opens Changes")
         .accessibilityIdentifier("chat-turn-files")
     }
@@ -1084,7 +1140,7 @@ struct ChatBubble: View {
             .contentShape(.contextMenuPreview, .rect(cornerRadius: 18))
             .contextMenu {
                 ChatSaidOver(said: ChatTime.said(feed.said(item), ahead: feed.hello?.ahead ?? 0)) {
-                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
+                    Button("Copy", systemImage: "doc.on.doc") { FieldOver.copy(item, on: terminal.host) }
                     if feed.editable(item) {
                         Button("Edit from Here", systemImage: "pencil") { feed.askToGoBack(to: item) }
                     } else if feed.isPlaceToGoBack(item) {
@@ -1096,6 +1152,7 @@ struct ChatBubble: View {
                         }
                         .disabled(true)
                     }
+                    ChatNewWorkItems(item: item, feed: feed, terminal: terminal)
                 }
                 if let repeatThis {
                     Divider()
@@ -1132,9 +1189,12 @@ struct ChatBubble: View {
             let pictures = ChatPicture.of(item)
             let files = ChatSentFile.of(item)
             if !pictures.isEmpty { ChatStrip(pictures: pictures, feed: feed, share: 0.84).padding(.bottom, 4) }
+            let media = files.isEmpty ? [] : item.media
             ForEach(Array(files.enumerated()), id: \.offset) { _, file in
                 Group {
-                    if Attachment.isFilm(file.name), file.path != nil {
+                    if let plays = media.first(where: { $0.file == file.path }) {
+                        ChatPlayRow(media: plays, feed: feed, room: min(widest ?? 300, 340))
+                    } else if Attachment.isFilm(file.name), file.path != nil {
                         ChatFilm(file: file, feed: feed, widest: widest)
                     } else {
                         ChatFileCard(file: file, feed: feed, widest: widest)
@@ -1661,6 +1721,7 @@ struct ChatThought: View {
                 }
             }
             .buttonStyle(.plain)
+            .contextMenu { if let kind = ChatFeed.hideable(item) { ChatHideButton(kind: kind) } }
             .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
             .accessibilityIdentifier("chat-thought-" + item.id)
             if open, !item.blank {
@@ -1713,6 +1774,7 @@ struct ChatNote: View {
     let feed: ChatFeed
     let host: Computer
     let terminal: Terminal
+    @Environment(Fleet.self) private var fleet
     @Environment(\.chatLights) private var lights
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
 
@@ -1795,9 +1857,15 @@ struct ChatNote: View {
         }
     }
 
+    private func press(_ action: String) {
+        guard action == "folder" else { return feed.act(action, under: item) }
+        // Its folder is gone: another one is chosen on this computer.
+        fleet.panel = .startFrom(.folders(host.id, .chat(terminal.id, item.id)))
+    }
+
     private func buttons(_ offers: [(id: String, name: String)]) -> some View {
         ForEach(offers, id: \.id) { action in
-            Button(action.name) { feed.act(action.id, under: item) }
+            Button(action.name) { press(action.id) }
                 .buttonStyle(PlainAnswer()).chatFont(size: ChatType.line, weight: .medium).fixedSize()
                 .disabled(!feed.takes(action.id))
                 .accessibilityIdentifier("note-action-" + action.id)

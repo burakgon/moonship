@@ -90,6 +90,17 @@ struct ChatAccess: Equatable {
         }
     }
 
+    /// The sign of a kind, or of a plan first.
+    static func sign(_ kind: String?) -> String {
+        switch kind {
+        case "edits": "pencil"
+        case "auto": "bolt"
+        case "full": "lock.open"
+        case "plan": "checklist"
+        default: "hand.raised"
+        }
+    }
+
     /// The mode in force by its whole name, "Plan First" while it plans.
     var name: String? {
         plan?.on == true ? String(localized: "Plan First") : choices.first { $0.kind == current }?.name
@@ -199,6 +210,7 @@ struct ChatAccessSheet: View {
 /// How much a chat shows, for every chat on the phone, each way with its line.
 struct ChatShowsSheet: View {
     let feed: ChatFeed
+    @AppStorage(ChatHides.key) private var hides = ""
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
 
@@ -221,12 +233,19 @@ struct ChatShowsSheet: View {
                 } footer: {
                     Text("For every chat on this phone.").foregroundStyle(Ink.secondary)
                 }
+                if !ChatHides(parse: hides).all.isEmpty { Section { ChatHiddenRows() } }
                 Section { ChatLooksRows() }
                 Section {
                     ChatOpensSwitch()
                 } footer: {
                     Text("Your last message is at the top then, and what answers it under it.")
                         .foregroundStyle(Ink.secondary)
+                }
+                Section { ChatTicksSwitch() }
+                Section {
+                    ChatReturn()
+                } footer: {
+                    Text("On a keyboard with keys. ⌘Return sends then.").foregroundStyle(Ink.secondary)
                 }
             }
             .sheetTitle("Chats Show")
@@ -287,9 +306,14 @@ struct ChatCommand: Equatable, Sendable {
     /// It was given to the agent by a file, its person's or a plugin's: it can be told of it anywhere in a
     /// message by its name. A program before 0.52 does not say so.
     let isGiven: Bool
+    /// Where that file is, for one whose words can be put into a message.
+    let path: String?
     fileprivate let near: ChatSlash.Near
 
-    init(_ name: String, _ about: String = "", short: String = "", hint: String = "", from: String = "") {
+    init(
+        _ name: String, _ about: String = "", short: String = "", hint: String = "", from: String = "", path: String? = nil
+    ) {
+        self.path = path.flatMap { $0.hasPrefix("/") ? $0 : nil }
         self.name = name.hasPrefix("/") ? name : "/" + name
         self.about = short.isEmpty ? about : short
         self.hint = hint
@@ -302,7 +326,7 @@ struct ChatCommand: Equatable, Sendable {
         func words(_ key: String) -> String { told[key]?.string ?? "" }
         self.init(
             name, ChatWords.local(words("about")), short: ChatWords.local(words("short")), hint: words("hint"),
-            from: words("from"))
+            from: words("from"), path: told["path"]?.string)
     }
 }
 
@@ -404,6 +428,19 @@ struct ChatSlash: Identifiable, Equatable {
     @MainActor static func within(_ feed: ChatFeed) -> [ChatSlash] {
         feed.commands.filter { $0.isGiven && !notHere.contains($0.name) }.map(ChatSlash.init)
             + own(feed).filter { $0.run == .model || $0.run == .plan }
+    }
+
+    /// What a ":" offers: what the agent was given by files, by its name.
+    @MainActor static func skills(_ feed: ChatFeed) -> [ChatSlash] {
+        feed.commands.compactMap { one in
+            skill(one).map { ChatSlash(name: $0, about: one.about, hint: "", run: .words) }
+        }
+    }
+
+    /// The name one goes by behind a ":"; nil for one whose words nobody can read.
+    static func skill(_ command: ChatCommand) -> String? {
+        guard command.isGiven, command.path != nil, !notHere.contains(command.name) else { return nil }
+        return ":" + command.name.drop { $0 == "/" || $0 == "$" }
     }
 
     /// What the words of a field may name in this chat: nothing in a line to run.

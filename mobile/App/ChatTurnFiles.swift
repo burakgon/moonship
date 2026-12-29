@@ -85,6 +85,7 @@ struct ChatTurnFiles: View {
                 .padding(.horizontal, 12).frame(minHeight: 40).contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .contextMenu { ChatHideButton(kind: .files) }
             .accessibilityHint("Opens Changes").accessibilityIdentifier("chat-turn-files")
             Rectangle().fill(Plane.line).frame(height: 1 / max(1, screen))
             VStack(alignment: .leading, spacing: 0) {

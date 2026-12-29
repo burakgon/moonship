@@ -11,6 +11,8 @@ public struct ShownPicture: Hashable, Sendable {
         /// One of the web. Nothing fetches it before its reader asks for it: its server would be told that somebody
         /// reads the answer.
         case web(URL)
+        /// It is a film or a sound (0.54), this one of its answer's.
+        case plays(Int)
     }
 
     /// Why there is none: no file is there, it is none that is shown, it is larger than those are, or it was not
@@ -28,7 +30,13 @@ public struct ShownPicture: Hashable, Sendable {
     /// `blocks`, the words of `item`, with its pictures in the place of each paragraph that has nothing else, all of
     /// them known or of the web.
     public static func placed(_ blocks: [MarkdownBlock], of item: ChatItem) -> [MarkdownBlock] {
-        item.isAnswer && blocks.contains(where: shows) ? placed(blocks, item["pictures"]?.array ?? []) : blocks
+        item.isAnswer && blocks.contains(where: shows) ? placed(blocks, Told(pictures: item["pictures"]?.array ?? [], media: item.media)) : blocks
+    }
+
+    /// What the program says of those an answer names.
+    private struct Told {
+        let pictures: [ChatValue]
+        let media: [ChatMedia]
     }
 
     /// Whether a paragraph in it begins with a picture: of most answers there is none, and they are read at every
@@ -40,7 +48,7 @@ public struct ShownPicture: Hashable, Sendable {
         }
     }
 
-    private static func placed(_ blocks: [MarkdownBlock], _ told: [ChatValue]) -> [MarkdownBlock] {
+    private static func placed(_ blocks: [MarkdownBlock], _ told: Told) -> [MarkdownBlock] {
         blocks.map { block in
             switch block {
             case .paragraph(let spans): return alone(spans, told).map(MarkdownBlock.pictures) ?? block
@@ -56,7 +64,7 @@ public struct ShownPicture: Hashable, Sendable {
         }
     }
 
-    private static func alone(_ spans: [MarkdownSpan], _ told: [ChatValue]) -> [ShownPicture]? {
+    private static func alone(_ spans: [MarkdownSpan], _ told: Told) -> [ShownPicture]? {
         var all = [ShownPicture]()
         for span in spans {
             guard span.picture, let target = span.link else {
@@ -70,7 +78,9 @@ public struct ShownPicture: Hashable, Sendable {
     }
 
     /// What the picture is that an answer shows by `target`. None where nothing is known of it.
-    private static func known(_ target: String, _ told: [ChatValue]) -> Is? {
+    private static func known(_ target: String, _ told: Told) -> Is? {
+        if let plays = told.media.first(where: { $0.written.map { $0 == target } ?? leads(target, to: $0.file) }) { return .plays(plays.n) }
+        let told = told.pictures
         let at = told.firstIndex { $0["as"]?.string == target }
             ?? told.firstIndex { $0["as"] == nil && $0["file"]?.string.map { leads(target, to: $0) } == true }
         guard let at else { return web(target).map(Is.web) }
@@ -105,12 +115,20 @@ public struct ShownPicture: Hashable, Sendable {
 
     /// The numbers of the answer's pictures that stand in these blocks.
     public static func numbers(in blocks: [MarkdownBlock]) -> Set<Int> {
+        numbers(in: blocks) { if case .there(let n) = $0 { n } else { nil } }
+    }
+
+    /// The same of its films and sounds.
+    public static func playing(in blocks: [MarkdownBlock]) -> Set<Int> {
+        numbers(in: blocks) { if case .plays(let n) = $0 { n } else { nil } }
+    }
+
+    private static func numbers(in blocks: [MarkdownBlock], _ number: (Is) -> Int?) -> Set<Int> {
         var all = Set<Int>()
         for block in blocks {
             switch block {
-            case .pictures(let shown):
-                for one in shown { if case .there(let n) = one.is { all.insert(n) } }
-            default: all.formUnion(numbers(in: block.inside.map(\.block)))
+            case .pictures(let shown): all.formUnion(shown.compactMap { number($0.is) })
+            default: all.formUnion(numbers(in: block.inside.map(\.block), number))
             }
         }
         return all

@@ -15,6 +15,8 @@ struct FieldAsk: Hashable {
         case command
         /// After a "/" that begins a word further on: what the agent can be told of within a message.
         case within
+        /// After a ":" that begins a word: a skill, whose own words go there.
+        case skill
     }
 
     let sort: Sort
@@ -50,6 +52,25 @@ struct FieldAsk: Hashable {
         let isEnd = end < all.count && Self.ends.contains(all[end])
         let words = chosen + (hasBlank || isEnd ? "" : " ")
         return FieldEdit(cut: at..<end, words: words, caret: at + words.utf16.count + (hasBlank ? 1 : 0))
+    }
+
+    /// The same sign with the same words behind it, where it is by now: others may have been written before it.
+    func found(in text: String) -> FieldAsk? {
+        let all = Array(text.utf16)
+        func stands(_ place: Int) -> Bool {
+            let end = place + caret - at
+            guard end <= all.count, all.words(place + 1..<end) == typed, all[place] == sign else { return false }
+            return (place == 0 || all[place - 1].isBlank) && (end == all.count || !all[end].isWord)
+        }
+        return stands(at) ? self : all.indices.first(where: stands).map { FieldAsk(sort: sort, at: $0, typed: typed) }
+    }
+
+    private var sign: UInt16 {
+        switch sort {
+        case .name: .at
+        case .command, .within: .slash
+        case .skill: .colon
+        }
     }
 
     private static func folded(_ words: String) -> String { CommandSearch.normalize(words) }
@@ -97,7 +118,7 @@ struct FieldAsking {
         func first(_ sign: UInt16) -> Int? {
             (start..<caret).first { all[$0] == sign && ($0 == start || FieldAsk.opens.contains(all[$0 - 1])) }
         }
-        guard let at = first(.at) ?? first(.slash) else { return nil }
+        guard let at = first(.at) ?? first(.slash) else { return skill(all, start..<caret) }
         let typed = all[(at + 1)..<caret]
         func ask(_ sort: FieldAsk.Sort) -> FieldAsk { FieldAsk(sort: sort, at: at, typed: all.words(at + 1..<caret)) }
         if all[at] == .at { return ask(.name) }
@@ -106,6 +127,17 @@ struct FieldAsking {
         let isName = typed.allSatisfy { $0.isWord || FieldNames.joins.contains($0) }
         return isName && (caret == all.count || all[caret].isBlank || FieldAsk.ends.contains(all[caret]))
             ? ask(.within) : nil
+    }
+
+    /// The word at the caret where a ":" begins it and a letter of a name follows: a face, a time and what goes on
+    /// behind the caret are none.
+    private func skill(_ all: [UInt16], _ word: Range<Int>) -> FieldAsk? {
+        guard word.count > 1, all[word.lowerBound] == .colon, all[word.lowerBound + 1].isWord,
+            word.upperBound == all.count || all[word.upperBound].isBlank
+        else { return nil }
+        let typed = word.lowerBound + 1..<word.upperBound
+        guard all[typed].allSatisfy({ $0.isWord || FieldNames.joins.contains($0) }) else { return nil }
+        return FieldAsk(sort: .skill, at: word.lowerBound, typed: all.words(typed))
     }
 
     /// The name that was looked for before, past a blank. It is no longer that where the caret went elsewhere, or

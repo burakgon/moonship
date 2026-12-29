@@ -15,6 +15,12 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     TARGETED_DEVICE_FAMILY: "1,2"
+    # Alerts while the app is closed: the address of the service that carries
+    # them (https, no path) and the push service of the build ("development",
+    # as run from Xcode, or "production"). Without either there are none, and
+    # the app has no right to push.
+    MOONSHIP_ALERTS_RELAY: ""
+    MOONSHIP_PUSH: ""
     # The simulator VT archive is built for Apple Silicon by prepare.sh.
     "ARCHS[sdk=iphonesimulator*]": arm64
     GENERATE_INFOPLIST_FILE: YES
@@ -56,9 +62,19 @@ targets:
         product: MoonshipLink
       - package: OpenScreensKit
         product: OpenScreensCore
+      - target: MoonshipAlerts
+      - target: MoonshipShare
+      - target: MoonshipWidgets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bgnresearch.moonship.mobile
+        # The right to push and the Keychain group it needs stand only in a
+        # build that has a push service.
+        CODE_SIGN_ENTITLEMENTS: $(MOONSHIP_ENTITLEMENTS_$(MOONSHIP_PUSH))
+        MOONSHIP_ENTITLEMENTS_: Moonship.entitlements
+        MOONSHIP_ENTITLEMENTS_development: Push.entitlements
+        MOONSHIP_ENTITLEMENTS_production: Push.entitlements
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_CFBundleDisplayName: Moonship
         INFOPLIST_FILE: Info.plist
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -76,6 +92,61 @@ targets:
         OTHER_LDFLAGS: "$(inherited) -lmoonship_mobile -lmoonship_draw -lmoonship_tailnet -lresolv"
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/../target/aarch64-apple-ios/release"
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/../target/aarch64-apple-ios-sim/release"
+  # Opens the box an alert came in and writes its words. It has nothing of the
+  # app but what that takes: no terminal, no bridge.
+  MoonshipAlerts:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Alerts
+      - path: Shared/Alerts
+      - path: Bridge/Sources/MoonshipBridge/ChatWords.swift
+      # The app's own tables, not copies of them.
+      - path: App
+        includes: ["*.lproj/Alerts.strings", "*.lproj/Engine.strings"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bgnresearch.moonship.mobile.alerts
+        INFOPLIST_KEY_CFBundleDisplayName: Moonship
+        INFOPLIST_FILE: Alerts/Info.plist
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ALERTS_EXTENSION"
+        CODE_SIGN_ENTITLEMENTS: Alerts/Alerts.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+  # The sheet in which another app shares something with Moonship. It connects
+  # to nothing: what it takes waits in the group's folder for the app.
+  MoonshipShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Share
+      - path: Shared/System
+      - path: App
+        includes: ["*.lproj/System.strings"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bgnresearch.moonship.mobile.share
+        INFOPLIST_KEY_CFBundleDisplayName: Moonship
+        INFOPLIST_FILE: Share/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Share/Share.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+  # The widgets, and what the Lock Screen and the Dynamic Island show of the
+  # agents at work.
+  MoonshipWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Shared/System
+      - path: Shared/MoonMark.swift
+      - path: App
+        includes: ["*.lproj/System.strings"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bgnresearch.moonship.mobile.widgets
+        INFOPLIST_KEY_CFBundleDisplayName: Moonship
+        INFOPLIST_FILE: Widgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Widgets/Widgets.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
   MoonshipTests:
     type: bundle.unit-test
     platform: iOS

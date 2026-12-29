@@ -58,6 +58,7 @@ final class ProfileWindows {
         return windows.allObjects.filter { !$0.finished && $0.started }
     }
     var active: Fleet? { scenes.first }
+    var all: [Fleet] { scenes }
     /// The other windows that are open now.
     func others(than fleet: Fleet) -> [Fleet] { scenes.filter { $0 !== fleet } }
     var navigable: [Fleet] { scenes.filter(\.acceptsNavigation) }

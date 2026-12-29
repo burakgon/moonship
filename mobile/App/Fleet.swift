@@ -221,6 +221,8 @@ final class Fleet {
     /// The column of a wide screen shows Changes and the pull request beside
     /// the work: they open there rather than over it.
     var pagesInColumn = false
+    /// ⌘ is held: the tabs say their numbers.
+    var numbersTabs = false
 
     /// A sheet, a cover or a picker stands over the session. The keyboard is
     /// only lent to it: the session has it again once that is gone.
@@ -795,6 +797,7 @@ final class Fleet {
                 keepLists()
             }
             for host in computers { host.active(false) }
+            SystemTeller.shared.leaves()
             if Preferences.shared.lock {
                 let over = locked ? behindLock : panel
                 locked = true
@@ -867,16 +870,8 @@ final class Fleet {
         guard !finished, Preferences.shared.alerts, facts.needsAttention, !windows.isViewing(host.id, facts.id),
             suspended || !showsDetail || current !== host || host.selected != facts.id
         else { return }
-        let message = UNMutableNotificationContent()
-        // Which one it is, as the list calls it: several may be at work.
-        message.title = ReviewSource.visible(host.terminals[facts.id]?.called ?? facts.displayName).nilIfEmpty ?? "Moonship"
-        message.body = Self.alerted(
-            facts, plan: host.layout.list?.plans[facts.id], now: host.clock() ?? UInt64(Date.now.timeIntervalSince1970))
-        message.sound = .default
-        if let token = Destination.token(profile: host.profile, id: facts.id) {
-            message.userInfo = ["target": token]
-        }
-        let id = host.id.uuidString + "-" + String(facts.id)
-        UNUserNotificationCenter.current().add(.init(identifier: id, content: message, trigger: nil))
+        // Its computer tells this phone by itself.
+        guard !AgentAlerts.shared.sends(host.id) else { return }
+        Task { await tell(of: facts, on: host) }
     }
 }

@@ -185,6 +185,13 @@ when the connection is lost first, the phone says that it was not closed.
 port of its server, such as “Dev · 21340”, also when it was started on the
 computer, and **Open** shows its page.
 
+An alert has what the agent asks (0.54): **Allow**, **Don't Allow** or an answer
+of your own, without going into the app. What deletes something is never allowed
+from there, and with Moonship locked an alert names nothing. While Moonship is
+awake the agents at work stand on the Lock Screen and in the Dynamic Island.
+Widgets for the Home Screen and the Lock Screen show who waits for you, who works
+and what your plans have left, and say as of when they know it.
+
 ## Chat
 
 An agent that runs as a chat needs no Terminal on the phone: its answers
@@ -289,7 +296,7 @@ What it thinks is such a line, too, and a tap opens its words. Over the field
 stands the list of what it set out to do, where it keeps one, with the step it
 is at and how much is done, such as “2/5”: a tap opens it there. Beside it
 stands what works by itself, sub-agents and commands in the background, each
-with its stop. **About** has two other ways to show the work than the one
+with its stop, unless all of it is in sight in the chat. **About** has two other ways to show the work than the one
 described here: **All Steps** and **Messages Only**.
 
 What the agent did between two things it said is one line, such as **Edited 2
@@ -468,6 +475,28 @@ Goal**, and the side questions that are still open: tap one to go there, **X**
 closes it. **About** lists where a conversation came from and those that began in
 it, and the servers it started, each with **Open** and **Stop**.
 
+Your words have the whole width of the field (0.54). Under them stand **+**, who
+answers, what it may do, the microphone and Send. A tap anywhere in the field brings
+the keyboard. It grows with what you write up to two fifths of the chat, and the
+button in the corner of a long text gives it nearly all of the height. A picture or
+a file you copied is pasted as words are. Words you copy out of a field, and a
+message of another chat, bring their quotes and files along. **:** with the name of
+a skill puts what that skill says into your words.
+
+A film or a recording that you sent, that an answer names or that a turn made plays
+where it stands (0.54), one at a time. It comes from the computer a piece at a time,
+as it is played. A film goes on in a small window as you leave the app. Where one
+stands still, the button under it sends the picture that is seen with your next
+message.
+
+**Go On Here with** in the menu of who answers has another agent, or another
+profile, go on in this chat with what was said (0.54). **Undo** takes it back until
+you send something. **About** lists the scheduled tasks that write into the chat,
+each with its pause, a run now and a way out of the chat. **Last Answers Only**, under
+**Chats Show**, leaves the last answer of each turn, and a long press on a step hides
+all steps of its kind. **New Work with This…** in the menu of a message takes its words
+to the page of new work.
+
 Two fingers on a chat make its words larger or smaller (0.53). **Text Size**, **Code
 Size**, **Line Spacing**, **Typeface** and **Wrap Code** stand in **About**, under
 Chats Show, and hold for all chats on this phone. The button in the head of a block
@@ -567,6 +596,14 @@ for, also when the app was closed, and words for the folder of a computer that
 you took off the list go to no other one. On a computer without tasks the field
 names the work.
 
+From another app, **Share** and then Moonship takes words, links, pictures and files
+of up to 64 MB into a conversation or into new work (0.54), where they wait as a
+draft. A link fills in the page of new work: `moonship://new?prompt=…`, also with
+`agent`, `model` and `project`. It starts nothing, and the page says that a link wrote
+the words; **Copy as a Link** makes one of what you wrote. Shortcuts and Siri begin
+work, open a conversation, send a message once you have confirmed it, and say what
+waits for you.
+
 ### A conversation becomes a project
 
 What began in no project can go on in one. **Turn into Project…** is in the
@@ -592,6 +629,9 @@ base, the pull request, the changed files, and the branch's commits. One
 button at the foot names the next step; the others are in the page's own
 **…**. Tap a file for its diff, or a commit for its files. Tap a line of a
 diff to write a note on it; **Send 2 Notes to the Agent** hands them over.
+
+A picture that was changed is shown before and after, one that is new or deleted by
+itself (0.54).
 
 - **Commit 4 Files…** opens the message at the foot, with the computer's
   proposal selected. The marks beside the files say which ones it takes.
@@ -718,7 +758,8 @@ app. In book posture each half keeps to its side of the fold.
 With a keyboard: ⌘N new work, ⌘T new tab, ⌘W close tab, ⌘P search, ⌘J next
 waiting agent, ⌘F find, ⌘1–9 and ⇧⌘[ ⇧⌘] for tabs, ⌥⌘G Changes, ⇧⌘C copy
 mode. In a chat Return sends, ⇧Return begins a new line, Esc stops the agent,
-and ↑ in the empty field brings your last message back.
+and ↑ in the empty field brings your last message back. Hold ⌘ to see the keys that
+work where you are.
 
 ## More
 
@@ -738,9 +779,13 @@ and is tried, turn it off and it is taken away there. **Put on All** gives it to
 every computer that lacks it. A key goes along only if you say so then, and the
 phone keeps none of it.
 
+A server that wants you to sign in opens its page in this phone's own browser and
+comes back by itself (0.54).
+
 **Settings** holds font and size, colors (System, Light, Dark, OLED or an
 imported Ghostty or iTerm theme), the key bar, talking instead of typing,
-notifications, lock, and What's New. **Key Bar** shows the row as the Terminal has it: take a key
+notifications, lock, **Kept Chats** and What's New. Kept Chats says how much of your
+chats this phone keeps and clears it. **Key Bar** shows the row as the Terminal has it: take a key
 out, put another in, or drag one to its place, on a foldable past the hinge
 too.
 

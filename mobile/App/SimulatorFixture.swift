@@ -40,7 +40,10 @@
                 /// More private computers, each with its own server.
                 let others: [Fixture]?
             }
-            let url = URL.temporaryDirectory.appending(path: "TestHost.json")
+            // A run of the flows names the card of its computer; else it lies with the app.
+            let url =
+                ProcessInfo.processInfo.environment["MS_TEST_CARD"].map { URL(filePath: $0) }
+                ?? URL.temporaryDirectory.appending(path: "TestHost.json")
             let f = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
             let login = try Credential.importing(f.key)
             // Of tailnet-fixture.sh: it is reached in that network alone.

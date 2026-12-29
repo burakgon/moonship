@@ -34,3 +34,5 @@ Put %s on %s? | one computer is "bilgisayarına", several are "bilgisayarlarına
 From %s | branches have their endings already, "main’den", an address is "deposundan"
 Archived | a state is "Arşivlendi", the rows that are archived are "Arşivlenenler"
 Resolve | conflicts and failed steps are mended with "Çöz", a remark is only marked so: "Çözüldü İşaretle"
+Edits | what an agent does without asking is "Düzenler", the rows of a kind are "Düzenlemeler"
+%s | words that stand alone, and repositories of which something is lost: "depolarının"

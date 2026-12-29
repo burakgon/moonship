@@ -23,10 +23,15 @@ struct FileDiff: Sendable {
     let area: String?
     /// The repository beside the row's own that the file is in.
     let beside: ProjectRepository?
+    /// Its two sides, where it is a picture that the computer can send.
+    let picture: ChangedPicture?
     /// More of one line than this is no longer read, only laid out.
     static let shown = 2000
 
-    init(_ read: [(staged: Bool, patch: ReviewPatch)], area: String? = nil, beside: ProjectRepository? = nil) {
+    init(
+        _ read: [(staged: Bool, patch: ReviewPatch)], area: String? = nil, beside: ProjectRepository? = nil,
+        picture: ChangedPicture? = nil
+    ) {
         var halves = [Half]()
         var changes = [Int]()
         for (staged, patch) in read {
@@ -46,6 +51,7 @@ struct FileDiff: Sendable {
         self.changes = changes
         self.area = area
         self.beside = beside
+        self.picture = picture
         added = halves.reduce(0) { $0 + $1.patch.additions }
         removed = halves.reduce(0) { $0 + $1.patch.deletions }
         numberWidth = halves.map(\.patch.numberWidth).max() ?? 1
@@ -117,15 +123,32 @@ struct FileDiff: Sendable {
             let repo = try await book.list(of: commit)
             guard let file = repo.changes.first(where: { $0.path == path }) else { throw Gone() }
             return FileDiff(
-                [(false, try await patch(file, false, in: repo, on: host))], area: repo.branch, beside: beside)
+                [(false, try await patch(file, false, in: repo, on: host))], area: repo.branch, beside: beside,
+                picture: picture(path, in: repo, on: host))
         }
         // The list may be older than the file: then it is read again, once.
         if host.canInteract, let known = book.repo, let read = try? await halves(path, in: known, on: host) {
-            return FileDiff(read, beside: beside)
+            return FileDiff(read, beside: beside, picture: picture(path, in: known, on: host))
         }
         try Task.checkCancellation()
-        guard let read = try await halves(path, in: try await book.list(), on: host) else { throw Gone() }
-        return FileDiff(read, beside: beside)
+        let repo = try await book.list()
+        guard let read = try await halves(path, in: repo, on: host) else { throw Gone() }
+        return FileDiff(read, beside: beside, picture: picture(path, in: repo, on: host))
+    }
+
+    /// A picture has two sides to look at. Staged in part it is shown as the last commit and the folder have it.
+    @MainActor private static func picture(_ path: String, in repo: Repository, on host: Computer) -> ChangedPicture? {
+        guard repo.usesBridge, PatchWords.isPicture(path) else { return nil }
+        let rows = repo.changes.filter { $0.path == path }
+        guard let last = rows.last else { return nil }
+        let code = { (row: Change) in row.status.first { $0 != " " } }
+        return ChangedPicture(
+            path: path, isNew: rows.contains { $0.untracked || code($0) == "A" }, isGone: code(last) == "D"
+        ) { after in
+            guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
+            // What is not staged was not known to the last commit, but to the index: the first row tells the name.
+            return try await bridge.picture(after ? last : rows[0], after: after, in: repo)
+        }
     }
 
     @MainActor private static func halves(
@@ -248,7 +271,12 @@ struct DiffLines<Items: View, Under: View>: View {
 
     /// What happened to the file itself, over the lines it happened with.
     @ViewBuilder private func about(_ half: FileDiff.Half) -> some View {
-        let words = PatchWords.about(half, path: path)
+        // A picture stands in the place of its lines, once for both halves.
+        let sides = half.patch.about.contains(.binary) ? diff.picture : nil
+        let words = PatchWords.about(half, path: path, seen: sides != nil)
+        if let sides, half.offset == diff.halves.last?.offset {
+            ChangedPictures(picture: sides)
+        }
         if !words.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(words, id: \.self) { words in
@@ -727,8 +755,9 @@ struct NoteCard<Words: View>: View {
 /// The words of a file's changes that are not its lines.
 enum PatchWords {
     /// What happened to the file as a whole, a sentence each.
-    static func about(_ half: FileDiff.Half, path: String) -> [String] {
-        let told = half.patch.about
+    /// Where it is a picture that is `seen`, that says the rest.
+    static func about(_ half: FileDiff.Half, path: String, seen: Bool = false) -> [String] {
+        let told = half.patch.about.filter { !seen || $0 != .deleted && $0 != .binary }
         var words = [String]()
         for about in told {
             switch about {
@@ -747,7 +776,7 @@ enum PatchWords {
                         : String(localized: "This is not a text file: it has no lines to compare."))
             }
         }
-        if words.isEmpty && half.rows.isEmpty { words.append(String(localized: "There is nothing to show of this change.")) }
+        if words.isEmpty && half.rows.isEmpty && !seen { words.append(String(localized: "There is nothing to show of this change.")) }
         return words
     }
 

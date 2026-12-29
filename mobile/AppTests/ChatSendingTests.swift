@@ -122,8 +122,8 @@ import UIKit
     }
 
     /// Its agent writes while a menu of the chat is open, and that stays as it was opened: made anew
-    /// under a finger it would lose the press. That of a message that waits, and that of who answers.
-    @Test(arguments: ["chat-queue-menu-0", "chat-model"])
+    /// under a finger it would lose the press. That of a message that waits, and that of what the agent may do.
+    @Test(arguments: ["chat-queue-menu-0", "chat-mode"])
     func aMenuOfTheChatStaysAsItWasOpenedWhileTheAgentWrites(_ id: String) async throws {
         let talk = try await ScriptedChat()
         defer { talk.end() }
@@ -131,7 +131,7 @@ import UIKit
         talk.options = [["id": "mode", "value": "ask", "choices": modes]]
         try await talk.appear()
         _ = try await talk.wait("Draw the ring")
-        try await talk.until { talk.shows("chat-queue-menu-0") && talk.shows("chat-model") }
+        try await talk.until { talk.shows("chat-queue-menu-0") && talk.shows("chat-mode") }
         let window = try #require(talk.field?.window)
         let scene = try #require(window.windowScene)
         let place = try #require(talk.frame(id))

@@ -204,6 +204,9 @@ public final class Bridge {
             case .profiles where request?.readsServers == true:
                 blocksRecovery = false
                 blocksUpgrade = single
+            case .list where request?.asksForAlerts == true:
+                blocksRecovery = false
+                blocksUpgrade = single
             case .hear where request?.hearsNow == true:
                 blocksRecovery = false
                 blocksUpgrade = true
@@ -221,6 +224,8 @@ public final class Bridge {
                     case .terminal where request?.readsVersions == true: 45
                     case .terminal where request?.waitsForServers != nil: request?.waitsForServers ?? 0
                     case .terminal where request?.hearsFor != nil: request?.hearsFor ?? 0
+                    // A test alert is answered once the service that carries it answered.
+                    case .terminal where request?.asksForAlerts == true: 30
                     case .terminal: 20
                     // GitHub's own answers through the computer (0.31): as long as
                     // a window waits for a remote one (`projects/mod.rs`).

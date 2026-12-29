@@ -246,6 +246,8 @@ public struct ProjectCatalog: ProjectResponse {
     public private(set) var agentSetup: MoonshipSetup?
     /// It makes, clones and adds the folder of a start (0.50): ``BeginOrder``.
     public private(set) var begins = false
+    /// It takes a key beside the first message of a start (0.54).
+    public private(set) var startKeys = false
     /// It turns a conversation without a project into one (0.50): ``TurnLook``.
     public private(set) var turns = false
     /// The folders that something runs in there, or did, and that are in no
@@ -256,7 +258,7 @@ public struct ProjectCatalog: ProjectResponse {
 
     private enum Key: String, CodingKey {
         case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart
-        case actions, pullRequests, ports, network, byItself, agentSetup, temps, coming, turns
+        case actions, pullRequests, ports, network, byItself, agentSetup, temps, coming, turns, startKeys
         case begins = "begin"
         case ordered = "projectOrder"
         case holdsRepositories = "projectRepositories"
@@ -293,6 +295,7 @@ public struct ProjectCatalog: ProjectResponse {
         agentSetup = (try? list.decodeIfPresent(MoonshipSetup.self, forKey: .agentSetup)) ?? nil
         begins = ((try? list.decodeIfPresent(Int.self, forKey: .begins)) ?? nil) ?? 0 > 0
         turns = ((try? list.decodeIfPresent(Int.self, forKey: .turns)) ?? nil) ?? 0 > 0
+        startKeys = (try? list.decodeIfPresent(Bool.self, forKey: .startKeys)) == true
         shelves = begins || (try? list.decodeIfPresent(Bool.self, forKey: .ordered)) == true
         let ids = Set(workspaces.map(\.id))
         temps = ((try? list.decode(Lossy<ProjectWorkspace>.self, forKey: .temps))?.items ?? []).filter {

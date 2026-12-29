@@ -45,6 +45,10 @@ struct ChatStepMenu: View {
                 feed.sheet = .ran(run.turn)
             }
         }
+        if let kind = ChatFeed.hideable(step) {
+            Divider()
+            ChatHideButton(kind: kind)
+        }
     }
 
     private func copies(_ name: LocalizedStringKey, _ symbol: String, _ words: String) -> some View {

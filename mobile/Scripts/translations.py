@@ -23,12 +23,14 @@ def keys(directory, sources=None, required=True):
 
 
 def fields(text):
-    """What is filled in, in the order it is given: a translation may take it in another, as %2$@."""
+    """What is filled in, in the order it is given: a translation may take it in another, as %2$@, and
+    what goes by a name, as ${target}, wherever it likes."""
     found = re.findall(r"%(?:(\d+)\$)?([-+ #0-9.]*[hlLztj]*[diuoxXfFeEgGaAcCsSp@%])|(\$\{[^}]*\})", text)
     placed = sorted((int(place), "%" + kind) for place, kind, _ in found if place)
     plain = ["%" + kind if kind else name for place, kind, name in found if not place]
     signs = [field for field in plain if field == "%%"]
-    return [kind for _, kind in placed] + [field for field in plain if field != "%%"] + signs
+    named = sorted(field for field in plain if field.startswith("$"))
+    return [kind for _, kind in placed] + [field for field in plain if field != "%%" and field not in named] + named + signs
 
 
 # A place with an ending of its own, or an hour's word beside it: what fills a
@@ -152,6 +154,13 @@ def main(app):
     screens = build / "OpenScreensKit.build" / phone / "OpenScreensCore-t.build"
     for table, entries in keys(screens, required=False).items():
         tables[table].update(entries)
+    # What stands outside the app reads tables of the app's: every word of an
+    # extension is in one of those, and none in the app's own large one.
+    for target in ("MoonshipAlerts", "MoonshipShare", "MoonshipWidgets"):
+        for table, entries in keys(products / phone / (target + ".build"), required=False).items():
+            if table == "Localizable":
+                raise SystemExit(f"{target} has words of a table that it is not given: {sorted(entries)!r}")
+            tables[table].update(entries)
     check(app, tables)
     by_device(app)
 

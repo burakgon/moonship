@@ -20,10 +20,23 @@ public struct Conversation: Sendable, Equatable {
     /// It is known from what Moonship keeps of its chat there alone, and
     /// opens again as that chat, never in a Terminal.
     public let journal: Bool
+    /// Where it goes on since: what is said here now is not heard there (0.54).
+    public let wentOn: WentOn?
+
+    public struct WentOn: Sendable, Equatable {
+        /// The account's name, or the computer's.
+        public let to: String
+        public let isComputer: Bool
+
+        public init(to: String, isComputer: Bool) {
+            self.to = to
+            self.isComputer = isComputer
+        }
+    }
 
     public init(
         agent: String, id: String, title: String, folder: String, used: UInt64, chat: Bool, running: Bool,
-        terminal: TerminalID?, journal: Bool = false
+        terminal: TerminalID?, journal: Bool = false, wentOn: WentOn? = nil
     ) {
         self.agent = agent
         self.id = id
@@ -34,6 +47,7 @@ public struct Conversation: Sendable, Equatable {
         self.running = running
         self.terminal = terminal
         self.journal = journal
+        self.wentOn = wentOn
     }
 
     /// One of two agents may have the same id.
@@ -50,7 +64,8 @@ public struct Conversation: Sendable, Equatable {
 }
 
 extension Conversation: Decodable {
-    private enum Key: String, CodingKey { case agent, id, title, folder, used, chat, running, terminal, journal }
+    private enum Key: String, CodingKey { case agent, id, title, folder, used, chat, running, terminal, journal, wentOn }
+    private enum Went: String, CodingKey { case to, of }
 
     public init(from decoder: any Decoder) throws {
         let row = try decoder.container(keyedBy: Key.self)
@@ -71,6 +86,9 @@ extension Conversation: Decodable {
         running = try row.decodeIfPresent(Bool.self, forKey: .running) == true
         terminal = try row.decodeIfPresent(TerminalID.self, forKey: .terminal)
         journal = try row.decodeIfPresent(Bool.self, forKey: .journal) == true
+        let went = try? row.nestedContainer(keyedBy: Went.self, forKey: .wentOn)
+        let to = (try? went?.decode(String.self, forKey: .to))?.filter { !$0.isNewline } ?? ""
+        wentOn = to.isEmpty ? nil : WentOn(to: to, isComputer: (try? went?.decode(String.self, forKey: .of)) == "computer")
         guard Self.agents.contains(agent), folder.hasPrefix("/"), terminal != 0 else { throw BridgeFailure.malformed }
     }
 }

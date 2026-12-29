@@ -8,10 +8,22 @@ import UniformTypeIdentifiers
 struct ChatOwnPictures: Equatable {
     let feed: ChatFeed
     let all: [ChatPicture]
+    /// Its films and sounds.
+    let media: [ChatMedia]
 
-    @MainActor init(_ item: ChatItem, in feed: ChatFeed) { (self.feed, all) = (feed, ChatPicture.of(item)) }
+    @MainActor init(_ item: ChatItem, in feed: ChatFeed) {
+        (self.feed, all, media) = (feed, ChatPicture.of(item), item.media)
+    }
 
-    static func == (one: Self, other: Self) -> Bool { one.feed === other.feed && one.all == other.all }
+    static func == (one: Self, other: Self) -> Bool {
+        one.feed === other.feed && one.all == other.all && one.media == other.media
+    }
+
+    /// Those that play under the answer, as they have no place of their own in its `blocks`.
+    func playing(beside blocks: [MarkdownBlock]) -> [ChatMedia] {
+        let shown = ShownPicture.playing(in: blocks)
+        return media.filter { !shown.contains($0.n) }
+    }
 
     /// Those that stand under the answer, as they have no place of their own in its `blocks`.
     func others(than blocks: [MarkdownBlock]) -> [ChatPicture] {
@@ -61,6 +73,8 @@ struct ChatShownPictures: View {
             if let own, let picture = own.all.first(where: { $0.n == n }) {
                 tile(picture, of: shown, room: room, feed: own.feed, said: said)
             }
+        case .plays(let n):
+            if let own, let media = own.media.first(where: { $0.n == n }) { ChatPlayRow(media: media, feed: own.feed) }
         case .not(let why):
             ChatNoPicture(shown: shown, why: why, said: said).frame(maxWidth: room, alignment: .leading)
         case .web(let url):

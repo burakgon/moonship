@@ -158,6 +158,7 @@ extension ChatFeed {
         send(words, chosen: attached, extras: extras, after: after, chat: chat)
         draft = ""
         attached = []
+        unread = []
         writing.missing = []
         extras = ChatDraftExtras()
         sayDraft()
@@ -376,7 +377,11 @@ extension ChatFeed {
         aloud?.end()
         detach()
         fetched.end()
-        for one in inner { one.feed.fetched.end() }
+        plays.end()
+        for one in inner {
+            one.feed.fetched.end()
+            one.feed.plays.end()
+        }
         questionsEnd()
         session.giveUp(CancellationError())
     }

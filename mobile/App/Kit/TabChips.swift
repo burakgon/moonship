@@ -98,6 +98,8 @@ struct TabChips<ID: Hashable>: View {
         var symbol: String?
         /// What goes on there, which VoiceOver says after the name.
         var value: String?
+        /// The number that leads to it with ⌘, in place of its sign while that is held.
+        var number: Int?
     }
 
     let tabs: [Item]
@@ -193,7 +195,13 @@ struct TabChips<ID: Hashable>: View {
             selected = tab.id
         } label: {
             HStack(spacing: 5) {
-                TabSign(sign: tab.sign, agent: tab.agent, shell: tab.shell, symbol: tab.symbol)
+                if let number = tab.number {
+                    Text(verbatim: String(number)).font(.caption2.weight(.bold).monospacedDigit())
+                        .frame(width: 16, height: 16).background(Ink.chip, in: .rect(cornerRadius: 4))
+                        .accessibilityHidden(true)
+                } else {
+                    TabSign(sign: tab.sign, agent: tab.agent, shell: tab.shell, symbol: tab.symbol)
+                }
                 Text(verbatim: tab.title)
                     .font(.footnote.weight(on ? .semibold : .regular))
                     .lineLimit(1).truncationMode(.middle)

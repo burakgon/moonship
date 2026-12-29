@@ -205,3 +205,16 @@ private func row(
     await #expect(throws: BridgeFailure.malformed) { try await said(#"{"version":2,"conversations":[]}"#) }
     #expect(BridgeFailure.remote("Unknown Projects command.").unknownThere && !BridgeFailure.timeout.unknownThere)
 }
+
+@Test @MainActor func aConversationThatGoesOnElsewhereSaysWhere() async throws {
+    let rows = [
+        row("claude", "a", "Copied", #","wentOn":{"to":"workbench","of":"computer"}"#),
+        row("claude", "b", "Handed over", #","wentOn":{"to":"Claude · work","of":"account"}"#),
+        row("claude", "c", "Of a newer Moonship", #","wentOn":{"to":"moon","of":"planet"}"#),
+        row("claude", "d", "Nowhere", #","wentOn":{"of":"computer"}"#), row("claude", "e", "Here"),
+        row("claude", "f", "Not whole", #","wentOn":7"#),
+    ]
+    let told = try await conversations(#"{"version":1,"conversations":[\#(rows.joined(separator: ","))]}"#)
+    #expect(told.map(\.wentOn?.to) == ["workbench", "Claude · work", "moon", nil, nil, nil])
+    #expect(told.map(\.wentOn?.isComputer) == [true, false, false, nil, nil, nil])
+}

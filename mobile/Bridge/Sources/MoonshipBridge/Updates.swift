@@ -373,4 +373,6 @@ private enum Loosely {
 extension Request {
     /// It asks for a version, which the computer may have to find out first.
     var readsVersions: Bool { if case .versions = self { true } else { false } }
+    /// It is about the alerts that a computer sends to closed phones.
+    var asksForAlerts: Bool { if case .list(let words) = self { words.first == "alerts" } else { false } }
 }

@@ -233,6 +233,14 @@ public struct ChatState: Sendable, Equatable {
         else { return nil }
         return (used, of)
     }
+    /// How many it holds as it is compacted by itself, where that is set below what it may hold (0.54).
+    public var compacts: Double? {
+        guard let context, let at = fields["context"]?["compacts"]?.number, at > 0, at.isFinite, at < context.of
+        else { return nil }
+        return at
+    }
+    /// What it holds, and what is full for it: where it is compacted, else all it may hold.
+    public var fullness: (used: Double, of: Double)? { context.map { ($0.used, compacts ?? $0.of) } }
     /// What the whole conversation used (0.29).
     public var usage: ChatUsage? { fields["usage"].flatMap(ChatUsage.init) }
     /// Sub-agents still at work in the background; 0 for none.
@@ -444,6 +452,8 @@ public struct ChatDraft: Sendable, Equatable {
 public enum ChatFailure: Error, Equatable, LocalizedError {
     /// The program's own words, for a person.
     case refused(String)
+    /// The same, with what would end by it: asked once more where the person says that it may (0.54).
+    case ends(String, [String])
     /// A line that isn't one, or one over 4 MB.
     case malformed
     /// The computer's Moonship has no chats, or this Terminal holds none.
@@ -451,7 +461,7 @@ public enum ChatFailure: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .refused(let words): words
+        case .refused(let words), .ends(let words, _): words
         case .malformed: String(localized: "The chat sent something this app can’t read.")
         case .none: String(localized: "This Terminal holds no chat.")
         }
@@ -875,7 +885,8 @@ public final class ChatSession {
             order.removeAll { $0 == key }
             if let words = line["error"]?.string {
                 if let offer = line["offer"]?.string { refusal = (words, offer) }
-                request.done.resume(throwing: ChatFailure.refused(words))
+                let ends = line["ends"]?.strings ?? []
+                request.done.resume(throwing: ends.isEmpty ? ChatFailure.refused(words) : .ends(words, ends))
             } else {
                 request.done.resume(returning: line)
             }

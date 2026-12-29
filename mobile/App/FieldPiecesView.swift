@@ -16,6 +16,8 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
     private(set) var names = FieldNames()
     /// What a press on one does; nothing for one that leads nowhere from here.
     var leads: (FieldOpens) -> (() -> Void)? = { _ in nil }
+    /// What is pasted there, and copied out of it.
+    let paste = FieldPaste()
     /// Where they are written, once it was found.
     private(set) weak var field: UITextView?
     /// Those that stood there, by their words.
@@ -23,6 +25,8 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
     /// Where the caret is, or what is marked; and where it went with a change that is not told yet.
     private var caret: Range<Int>?
     private var moved: Range<Int>?
+    /// What was marked last, with the words it was marked in: once somebody hears of a cut, both are gone.
+    private var marked: (words: String, at: Range<Int>)?
     /// They are to be drawn anew once what an input method composes is written.
     private var owes = false
     private lazy var press = UITapGestureRecognizer(target: self, action: #selector(isPressed))
@@ -83,6 +87,9 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
         field?.removeGestureRecognizer(press)
         NotificationCenter.default.removeObserver(self)
         field = new
+        paste.takes(new)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(isCopied), name: UIPasteboard.changedNotification, object: UIPasteboard.general)
         guard draw(in: new.textLayoutManager) else { return }
         press.delegate = self
         new.addGestureRecognizer(press)
@@ -98,6 +105,25 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
     private func drawAll() {
         drawAnew()
         drawn.times += 1
+    }
+
+    /// Something was copied while one writes here: words of this field, where some are marked, or were as they were cut.
+    @objc private func isCopied() {
+        guard let field, field.isFirstResponder else { return }
+        func told(_ words: String, _ at: Range<Int>) {
+            let all = Array(words.utf16)
+            guard at.upperBound <= all.count else { return }
+            let own = all.words(at)
+            func bare(_ words: String) -> String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
+            paste.copied(own, bare(own) == bare(words))
+        }
+        let now = Range(field.selectedRange) ?? 0..<0
+        if !now.isEmpty { return told(field.text, now) }
+        guard let marked else { return }
+        var rest = Array(marked.words.utf16)
+        guard marked.at.upperBound <= rest.count else { return }
+        rest.removeSubrange(marked.at)
+        if rest.words() == field.text { told(marked.words, marked.at) }
     }
 
     @objc private func isLeft() { look() }
@@ -142,6 +168,7 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
         let now = range.lowerBound.utf16Offset(in: words)..<range.upperBound.utf16Offset(in: words)
         let place = pieces(of: words).outside(now, from: caret)
         caret = place
+        if !place.isEmpty { marked = (words, place) }
         guard place != now else { return selection }
         let start = String.Index(utf16Offset: place.lowerBound, in: words)
         let end = String.Index(utf16Offset: place.upperBound, in: words)
@@ -268,6 +295,24 @@ private struct FieldFinder: UIViewRepresentable {
         finder.pieces = pieces
         finder.setNeedsLayout()
     }
+}
+
+/// What stands around a field's lines, behind its buttons: a finger there is one on the field. Of itself it takes one on
+/// its lines alone, half of what one sees. A tap that only brought the keyboard would keep a long press from it, and
+/// with that Paste.
+struct FieldReach: UIViewRepresentable {
+    let pieces: FieldPieces
+
+    final class Reach: UIView {
+        var pieces: FieldPieces?
+
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            super.hitTest(point, with: event).map { pieces?.field ?? $0 }
+        }
+    }
+
+    func makeUIView(context: Context) -> Reach { Reach() }
+    func updateUIView(_ reach: Reach, context: Context) { reach.pieces = pieces }
 }
 
 extension View {

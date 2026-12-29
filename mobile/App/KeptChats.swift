@@ -143,6 +143,16 @@ actor KeptChats {
         if FileManager.default.fileExists(atPath: place.path) { try FileManager.default.removeItem(at: place) }
     }
 
+    /// How much of them is on this device.
+    nonisolated func size() -> Int { Self.holds(folder).bytes }
+
+    /// All of it goes: each chat comes whole from its computer as it is opened next. Words that were not sent
+    /// are kept elsewhere, and stay.
+    func clear() throws {
+        for host in Self.inside(folder) { try FileManager.default.removeItem(at: host) }
+        came = 0
+    }
+
     /// Nothing is kept without end.
     func tidy() {
         came = 0

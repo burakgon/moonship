@@ -49,6 +49,8 @@ enum MoreRoute: Hashable {
     case keyGroup(KeyGroup)
     /// Who hears a person who talks instead of typing.
     case talk
+    case alerts
+    case keptChats
     case news
     case notes
     case acknowledgements
@@ -507,6 +509,8 @@ private struct MoreRoutePage: View {
         case .report: DiagnosticsReport()
         case .colours: ColoursPage()
         case .talk: HeardByPage().navigationTitle("Talk Instead of Typing").navigationBarTitleDisplayMode(.inline)
+        case .alerts: AlertsPage()
+        case .keptChats: KeptChatsPage()
         case .keys: KeyBarPage()
         case .keyGroup(let group): KeyGroupPage(group: group)
         case .news: NewsPage()

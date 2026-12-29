@@ -404,6 +404,9 @@ extension Fleet {
         if !others.isEmpty {
             all.append(String(localized: "It stays connected with \(others.map(\.profile.name).inWords)."))
         }
+        if !host.canInteract, AgentAlerts.shared.outlives(host.id) {
+            all.append(String(localized: "Alerts from \(name) may still come until it is reached or a month has gone."))
+        }
         if forgets(host) {
             all.append(String(localized: "\(name) forgets this phone too."))
         } else if host.profile.byItself, host.listsThisPhone {
@@ -441,6 +444,7 @@ extension Fleet {
                     target.disconnect()
                     target.state = .stopped(String(localized: "Select a verified SSH jump host."))
                 }
+                AgentAlerts.shared.removed(going)
                 drop(going, telling: forgets(going))
                 Computer.forgetPages(of: going.id)
             }

@@ -66,7 +66,7 @@ import Testing
         #expect(TaskWords.place(inFolder: true) == String(localized: "In the Folder Itself, Each Run"))
         #expect(
             ChatShows.allCases.map { String(localized: $0.title) }
-                == ["All Steps", "Hide What Worked", "Messages Only"].map {
+                == ["All Steps", "Hide What Worked", "Messages Only", "Last Answers Only"].map {
                     Bundle.main.localizedString(forKey: $0, value: nil, table: nil)
                 })
     }

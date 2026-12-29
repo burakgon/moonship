@@ -204,9 +204,21 @@ struct WorkControls: View {
                 }
             } else if terminal.asleep, !terminal.hasFoot, let host = terminal.host, host.online {
                 row { SleepLine(host: host, terminal: terminal) }
+            } else if let room = terminal.textGoesOn, terminal.canType, !terminal.asleep {
+                // Beside the words with which the program says so, over its field.
+                GlassCircle("Jump to Latest", systemImage: "arrow.down") { terminal.toEndOfText() }
+                    .accessibilityIdentifier("terminal-to-end")
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, Measure.gap)
+                    // And over the way out of full screen and the keyboard's key.
+                    .padding(
+                        .bottom,
+                        max(room, full ? ExitTerminalFullScreen.room.height + 2 * (Measure.target + Measure.gap) : 0))
+                    .transition(.opacity)
             }
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
+        .animation(.snappy(duration: 0.2), value: terminal.textGoesOn != nil)
     }
 
     private func row(@ViewBuilder _ content: () -> some View) -> some View {

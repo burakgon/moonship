@@ -54,7 +54,7 @@ struct ChatFilm: View {
     let file: ChatSentFile
     let feed: ChatFeed
     let widest: CGFloat?
-    @State private var player: AVPlayer?
+    @State private var screen: AVPlayerViewController?
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 280
 
     /// "0:12".
@@ -67,13 +67,13 @@ struct ChatFilm: View {
     var body: some View {
         let wide = min(width, widest ?? width)
         Group {
-            if let player {
-                VideoPlayer(player: player).frame(width: wide, height: wide * 9 / 16)
+            if let screen {
+                ChatFilmScreen(screen: screen).frame(width: wide, height: wide * 9 / 16)
                     .clipShape(.rect(cornerRadius: 12)).accessibilityIdentifier("chat-film-plays")
             } else {
                 let transfer = file.path.flatMap { feed.fetched.coming[$0] }
                 VStack(alignment: .trailing, spacing: 4) {
-                    Button { feed.fetched.bring(file) { player = play($0) } } label: {
+                    Button { feed.fetched.bring(file) { screen = play($0) } } label: {
                         ZStack {
                             Rectangle().fill(Plane.field)
                             if transfer == nil {
@@ -99,12 +99,14 @@ struct ChatFilm: View {
                 Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
             }
         }
-        .onDisappear { player?.pause() }
+        .onDisappear { screen?.player?.pause() }
     }
 
-    private func play(_ file: URL) -> AVPlayer {
-        let player = AVPlayer(url: file)
-        player.play()
-        return player
+    private func play(_ file: URL) -> AVPlayerViewController {
+        let screen = AVPlayerViewController()
+        screen.player = AVPlayer(url: file)
+        screen.view.backgroundColor = .black
+        screen.player?.play()
+        return screen
     }
 }

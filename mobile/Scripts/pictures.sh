@@ -40,8 +40,8 @@
 #       seconds, default 7, without one) and writes $OUT/NAME.png.
 #   pictures.sh tap NAME cover|inner|phone 'STEP|STEP...' [launch arguments...]
 #       As shoot, but a UI test (UITests/Pictures.swift) launches the app and
-#       takes the steps first: tap:ID, label:TEXT, press:ID, swipeleft:ID,
-#       swiperight:ID, type:TEXT, back, scroll, down, turn:left|right|up,
+#       takes the steps first: there:ID, tap:ID, label:TEXT, press:ID, swipeleft:ID,
+#       swiperight:ID, at:X,Y, hold:X,Y, type:TEXT, back, scroll, down, turn:left|right|up,
 #       home, app, wait:S. Needs the MoonshipFlows build-for-testing beside APP (its
 #       .xctestrun).
 #   pictures.sh down

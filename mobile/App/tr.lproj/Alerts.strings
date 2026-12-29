@@ -1,0 +1,16 @@
+/* What an alert says, in a table that its extension has too. */
+"News from an agent" = "Bir ajandan haber var";
+"Open Moonship to read it." = "Okumak için Moonship’i açın.";
+"An agent asks you" = "Bir ajan size soruyor";
+"An agent finished" = "Bir ajan bitirdi";
+"An agent stopped with an error" = "Bir ajan hatayla durdu";
+"A limit ran out" = "Bir sınır doldu";
+"Checks of a pull request" = "Bir pull request’in denetimleri";
+"A scheduled task ran" = "Zamanlanmış bir görev çalıştı";
+"A limit renewed" = "Bir sınır yenilendi";
+"A banked reset is about to end" = "Biriktirilmiş bir sıfırlamanın süresi dolmak üzere";
+"Answered on %@" = "Yanıtlandığı yer: %@";
+"Alerts from %@ arrive here." = "Bu bilgisayarın uyarıları buraya geliyor: %@";
+"Open Moonship once to keep its alerts." = "Uyarılarının sürmesi için Moonship’i bir kez açın.";
+"And 1 more waits" = "1 ajan daha bekliyor";
+"And %lld more wait" = "%lld ajan daha bekliyor";

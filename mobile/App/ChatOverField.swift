@@ -113,11 +113,14 @@ struct ChatOverField: View {
     @Environment(\.displayScale) private var screen
     @Environment(\.accessibilityReduceMotion) private var still
 
-    static func shows(_ feed: ChatFeed) -> Bool { !feed.over && (feed.todos != nil || feed.byItself.count > 0) }
+    static func shows(_ feed: ChatFeed) -> Bool { !feed.over && (feed.todos != nil || works(feed).count > 0) }
+
+    /// What works by itself, but where all of it is in sight in the chat: it says how it stands there.
+    private static func works(_ feed: ChatFeed) -> ChatByItself { feed.seesByItself ? ChatByItself() : feed.byItself }
 
     var body: some View {
         let list = feed.todos
-        let works = feed.byItself
+        let works = Self.works(feed)
         let opens = ChatTodosOpen.shared
         let open = opens.on && !typing && list?.steps.isEmpty == false
         VStack(spacing: 0) {

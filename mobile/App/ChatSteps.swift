@@ -178,8 +178,12 @@ struct ChatPrinted: View {
     @Environment(\.theme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
     @ChatMetric private var letter = ChatType.output * 0.6
+    @ChatMetric private var small = ChatType.small * 0.6
 
     private static let inset: CGFloat = 12
+    /// How many lines of the output stand there, and where the box was made taller at its foot.
+    private static let rows = 12, tall = 40
+    private var key: String { "tall-" + item.id }
     private var ran: String { item["verb"]?.string == "run" ? item.copied : "" }
 
     /// Whether there is anything of it to show.
@@ -193,17 +197,14 @@ struct ChatPrinted: View {
         let command = item["verb"]?.string == "run"
         let room = min(width > 0 ? width - 2 * Measure.edge : 340, ChatType.measure) - 2 * Self.inset
         let out = item["out"]?.string ?? ""
-        let (lines, left) = ChatWork.part(PrintedLines.of(out), end: command, letters: max(20, Int(room / max(1, letter))))
+        let letters = max(20, Int(room / max(1, letter)))
+        let isTall = feed.opened.contains(key)
+        let (lines, left) = ChatWork.part(
+            PrintedLines.of(out), end: command, rows: isTall ? Self.tall : Self.rows, letters: letters)
         let more = Self.more(left, cut: item["cut"]?.int ?? 0, out: out, shown: lines, end: command)
         VStack(alignment: .leading, spacing: 9) {
             if !ran.isEmpty {
-                HStack(alignment: .top, spacing: 0) {
-                    Text(AttributedString(ran).lit(lights)).chatFont(size: ChatType.small, design: .monospaced).lineLimit(12)
-                        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                    ChatCopyButton(name: "Copy Command", words: ran)
-                        .padding(.vertical, -14).padding(.trailing, -14)
-                        .accessibilityIdentifier("chat-copy-command")
-                }
+                ChatRanCommand(item: item, words: ran, feed: feed, letters: max(20, Int(room / max(1, small))))
                 if !lines.isEmpty || more != nil || item.state != "doing" { Rectangle().fill(Ink.rule).frame(height: 1) }
             }
             if command { whole(more) }
@@ -219,8 +220,34 @@ struct ChatPrinted: View {
                     .accessibilityIdentifier("chat-printed-" + item.id)
             }
             if !command { whole(more) }
+            foot(left: left, isTall: isTall)
         }
         .padding(Self.inset).background(Plane.raised, in: .rect(cornerRadius: 12))
+    }
+
+    /// At the box's foot: more of its lines or fewer, and where all of it lies that its agent kept a part of.
+    @ViewBuilder private func foot(left: Int, isTall: Bool) -> some View {
+        if left > 0 || isTall {
+            Button {
+                feed.turn(key)
+            } label: {
+                Image(systemName: isTall ? "chevron.compact.up" : "chevron.compact.down")
+                    .chatFont(size: 17, weight: .semibold).foregroundStyle(Ink.tertiary)
+                    .frame(maxWidth: .infinity, minHeight: Measure.target).contentShape(.rect)
+            }
+            .buttonStyle(.plain).padding(.vertical, -14)
+            .accessibilityLabel(isTall ? Text("Show Fewer Lines") : Text("Show More Lines"))
+            .accessibilityIdentifier("chat-taller-" + item.id)
+        }
+        if let log = item["log"]?.string, !log.isEmpty, item["cut"]?.int ?? 0 > 0 {
+            HStack(spacing: 8) {
+                Text("Not all of it is here.").foregroundStyle(Ink.secondary)
+                Button("Copy Path of Its Output") { UIPasteboard.general.string = log }
+                    .fontWeight(.medium).foregroundStyle(Brand.blue).buttonStyle(.plain)
+                    .accessibilityIdentifier("chat-copy-log")
+            }
+            .chatFont(size: 13)
+        }
     }
 
     /// How much of it is out of sight: in lines, or where its computer left out some of it, in bytes.

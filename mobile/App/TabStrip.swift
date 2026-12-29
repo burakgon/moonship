@@ -134,13 +134,22 @@ struct TabStrip: View {
         }
     }
 
+    /// The numbers of the first nine, in the order that the keys go by; none while no ⌘ is held.
+    private var numbers: [TerminalID: Int] {
+        guard fleet.numbersTabs, let id = host.selected else { return [:] }
+        let order = host.projects.row(for: id)?.terminals ?? host.layout.ordered
+        return Dictionary(order.prefix(9).enumerated().map { ($1, $0 + 1) }, uniquingKeysWith: { one, _ in one })
+    }
+
     private var chips: [TabChips<Chip>.Item] {
+        let numbers = numbers
         let terminals = tabs.compactMap { tab -> TabChips<Chip>.Item? in
             guard let terminal = host.terminals[tab.target] else { return nil }
             let sign = host.sign(of: terminal)
             return TabChips<Chip>.Item(
                 id: .terminal(tab.id), title: title(tab, terminal), sign: sign.sign, agent: sign.agent,
-                shell: sign.shell, testID: "workspace-tab-\(tab.id)", value: host.subtitle(of: tab.target))
+                shell: sign.shell, testID: "workspace-tab-\(tab.id)", value: host.subtitle(of: tab.target),
+                number: numbers[tab.id])
         }
         let files = files
         return terminals

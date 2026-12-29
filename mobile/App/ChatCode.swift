@@ -239,6 +239,23 @@ enum CodeInk {
         }
     }
 
+    /// A command, in the colours of the shell, and each script that stands in it in those of its own language.
+    @MainActor static func command(_ text: String) -> AttributedString {
+        let scripts = ScriptWithin.all(in: text)
+        guard !scripts.isEmpty else { return words(text, lang: "sh") }
+        let key = ("command\u{0}" + text) as NSString
+        if let known = known.object(forKey: key) { return known.words }
+        var all = words(text, lang: "sh")
+        for script in scripts.reversed() {
+            let range = NSRange(location: script.at.lowerBound, length: script.at.count)
+            guard let place = Range(range, in: all), let part = Range(range, in: text) else { continue }
+            all.replaceSubrange(place, with: words(String(text[part]), lang: script.ending))
+        }
+        known.countLimit = 200
+        known.setObject(Words(all), forKey: key)
+        return all
+    }
+
     @MainActor static func words(_ text: String, lang: String) -> AttributedString {
         guard let reader = CodeWords(lang) else { return AttributedString(text) }
         let key = (lang + "\u{0}" + text) as NSString

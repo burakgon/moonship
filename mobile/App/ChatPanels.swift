@@ -53,6 +53,8 @@ struct ChatPanelLook: View {
     @State private var busy: Set<String> = []
     /// The servers whose tools are open.
     @State private var shown: Set<String> = []
+    /// The sign-in to one of them that is under way here.
+    @State private var signs: ChatSignIn?
 
     var body: some View {
         List {
@@ -76,6 +78,9 @@ struct ChatPanelLook: View {
             }
         }
         .task { await read() }
+        .sheet(item: $signs, onDismiss: { Task { await read() } }) { sign in
+            ChatSignInSheet(sign: sign) { address in await finish(sign, at: address) }
+        }
         .accessibilityIdentifier("chat-panel-" + panel.rawValue)
     }
 
@@ -122,7 +127,7 @@ struct ChatPanelLook: View {
         }
         Section {
             if let model = told["model"]?.string {
-                row(String(localized: "Model"), [model, told["effort"]?.string].compactMap { $0 }.joined(separator: " · "))
+                row(String(localized: "Model"), [model, told["effort"]?.string?.nilIfEmpty].compactMap { $0 }.joined(separator: " · "))
             }
             if let mode = told["mode"]?.string { row(String(localized: "Mode"), ChatWords.local(mode)) }
             if let context = feed.state?.context {
@@ -132,6 +137,7 @@ struct ChatPanelLook: View {
                         localized:
                             "\(ChatCount.tokens(context.used)) of \(ChatCount.tokens(context.of)) used · \(ChatCount.tokens(max(0, context.of - context.used))) left"
                     ))
+                if let at = feed.state?.compacts { row(String(localized: "Compacts by itself at"), ChatCount.tokens(at)) }
             }
             if let usage = feed.state?.usage {
                 row(
@@ -192,7 +198,10 @@ struct ChatPanelLook: View {
                     Button(feed.hello?.agent == "codex" ? "Read Again" : "Reconnect") { act(name, "reconnect") }
                         .disabled(busy.contains(name))
                 }
-                if server.state == "signin" {
+                if server.state == "signin", server.can.contains("signin") {
+                    Button("Sign In…") { signIn(name) }.disabled(busy.contains(name))
+                        .accessibilityIdentifier("mcp-sign-in-" + name)
+                } else if server.state == "signin" {
                     Text("Sign in to \(name) in the window: the browser it opens is on the computer.")
                         .font(.footnote).foregroundStyle(Ink.secondary)
                 }
@@ -225,6 +234,41 @@ struct ChatPanelLook: View {
                 }
             }
             .accessibilityIdentifier("mcp-notes")
+        }
+    }
+
+    /// Its agent begins the sign-in and says which page that is on.
+    private func signIn(_ server: String) {
+        guard feed.ready else { return problem = ChatFeed.notYet }
+        busy.insert(server)
+        Task {
+            defer { busy.remove(server) }
+            do {
+                let answer = try await feed.session.request(["do": "mcp", "server": server, "act": "signin"], again: false)
+                if let sign = ChatSignIn(answer, to: server) {
+                    signs = sign
+                } else if answer["servers"] != nil {
+                    told = .object(answer)
+                } else {
+                    await read()
+                }
+            } catch ChatFailure.refused(let words) {
+                problem = ChatWords.sentences(words)
+            } catch {}
+        }
+    }
+
+    /// Where the browser ended goes to the agent, which waits for it. Why it was not taken.
+    private func finish(_ sign: ChatSignIn, at address: String) async -> String? {
+        do {
+            let answer = try await feed.session.request(
+                ["do": "mcp", "server": sign.server, "act": "finish", "address": address], again: false)
+            if answer["servers"] != nil { told = .object(answer) }
+            return nil
+        } catch ChatFailure.refused(let words) {
+            return ChatWords.sentences(words)
+        } catch {
+            return String(localized: "\(feed.agentName) did not answer. Try again.")
         }
     }
 
@@ -292,6 +336,7 @@ struct ChatMenuItems: View {
             Button("Continue with Another Agent…", systemImage: "arrow.turn.up.right") { feed.sheet = .continueWith }
                 .accessibilityIdentifier("chat-menu-continue")
         }
+        ChatAgentHereItems(host: host, feed: feed, all: feed.agentsHere(on: host, in: terminal), works: feed.busy)
         if let back = feed.undoable {
             Button("Undo Going Back", systemImage: "arrow.uturn.backward") { feed.undoRewind(note: back.id) }
                 .accessibilityIdentifier("chat-menu-undo")

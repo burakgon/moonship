@@ -22,6 +22,8 @@ struct ChatFieldRow: Layout {
     var fills = false
     /// The words have the whole width, and the controls a line of their own under them.
     var over = false
+    /// The words have all of the height that there is, for a long text.
+    var tall = false
     /// Between the parts side by side.
     var gap: CGFloat = 2
     /// The words' own margin over the controls, where they have the width.
@@ -34,14 +36,17 @@ struct ChatFieldRow: Layout {
         var front, words, end, whole: CGSize
     }
 
-    private func plan(_ width: CGFloat, _ parts: Subviews) -> Plan {
-        let front = parts[0].sizeThatFits(.unspecified)
+    private func plan(_ width: CGFloat, _ height: CGFloat? = nil, _ parts: Subviews) -> Plan {
         let end = parts[2].sizeThatFits(.unspecified)
+        // Over them the front has what the end leaves of its line, and says less where that is little.
+        let left = over && !fills ? ProposedViewSize(width: max(40, width - end.width - gap), height: nil) : .unspecified
+        let front = parts[0].sizeThatFits(left)
         let controls = max(front.height, end.height)
         if fills || over {
             let across = max(40, width - 2 * inset)
             let most = parts[4].sizeThatFits(.unspecified).height
-            let high = min(parts[3].sizeThatFits(ProposedViewSize(width: across, height: nil)).height, most)
+            var high = min(parts[3].sizeThatFits(ProposedViewSize(width: across, height: nil)).height, most)
+            if tall, let height, height.isFinite { high = max(high, height - controls + lift) }
             let beside = width - front.width - gap
             return Plan(
                 under: true, front: front, words: CGSize(width: across, height: high),
@@ -82,11 +87,12 @@ struct ChatFieldRow: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        plan(proposal.replacingUnspecifiedDimensions(by: CGSize(width: 320, height: 44)).width, subviews).whole
+        let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 320, height: 44)).width
+        return plan(width, proposal.height, subviews).whole
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let plan = plan(bounds.width, subviews)
+        let plan = plan(bounds.width, bounds.height, subviews)
         // At the largest text one line is taller than its controls: they stand
         // beside its middle, as they do beside a smaller one's.
         // A third of the five lines' height is more than one, less than two.
@@ -100,7 +106,7 @@ struct ChatFieldRow: Layout {
             proposal: ProposedViewSize(plan.end))
         let words =
             plan.under
-            ? CGPoint(x: bounds.minX + (named && !sparing && !fills ? plan.front.width + gap : inset), y: bounds.minY)
+            ? CGPoint(x: bounds.minX + (named && !sparing && !fills && !over ? plan.front.width + gap : inset), y: bounds.minY)
             : CGPoint(
                 x: bounds.minX + plan.front.width + gap,
                 // One line in the middle of its controls; more, down to their foot.

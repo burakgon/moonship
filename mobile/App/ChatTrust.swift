@@ -212,6 +212,19 @@ extension ChatFeed {
         }
     }
 
+    /// The conversation goes on in this folder, where its own is gone; why it does not is said over the field.
+    func goes(on folder: String, under note: String) {
+        guard acts(), answering.insert(note).inserted else { return }
+        Task {
+            defer { answering.remove(note) }
+            do {
+                try await session.request(["do": "act", "id": note, "action": "folder", "folder": folder], again: false)
+            } catch {
+                if case ChatFailure.refused(let why) = error { problemWithSend = why }
+            }
+        }
+    }
+
     /// One of the choices under a note of the conversation's program, once until that has heard it.
     func choose(_ action: String, under note: String) {
         guard acts(), answering.insert(note).inserted else { return }

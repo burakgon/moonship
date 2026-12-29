@@ -79,6 +79,8 @@ public struct GitReview: Sendable {
     var source = Source.working
     var selection: Data?
     var digest: Data?
+    /// The chosen file's picture is asked for, as it is after the change or was before it.
+    var picture: Bool?
 
     init(_ terminal: TerminalID, folder: String, greeting: Greeting) throws {
         guard folder.hasPrefix("/"), !folder.utf8.contains(0) else { throw BridgeFailure.malformed }
@@ -114,8 +116,15 @@ public struct GitReview: Sendable {
             w.blob(trees.ended)
         }
         if let selection { w.blob(selection) }
-        if source == .working, let digest { w.blob(digest) }
+        if let picture {
+            w.blob(Data([UInt8(ascii: "P"), picture ? 1 : 0]))
+        } else if source == .working, let digest {
+            w.blob(digest)
+        }
     }
+
+    /// The most that a picture's side can have, as the computer sends it.
+    static let largest = 4 << 20
 
     static func hash(_ bytes: Data) -> Data { Data(SHA256.hash(data: bytes)) }
 
@@ -171,6 +180,8 @@ public struct GitReview: Sendable {
                 throw BridgeFailure.remote(String(localized: "No Git repository in this Terminal’s folder."))
             case "This patch is too large to preview.": throw NoLines.tooLarge
             case "Use Git to review this file type.", "This file has no lines to show.": throw NoLines.notText
+            case "This picture is too large to show here.":
+                throw BridgeFailure.remote(String(localized: "This picture is too large to show here."))
             case "This workspace or its folder is gone. Refresh Changes.":
                 throw BridgeFailure.remote(String(localized: "Its folder is not there."))
             case "Resolve the merge conflict before staging this file.":
@@ -261,6 +272,9 @@ extension Bridge {
                 throw BridgeFailure.remote(String(localized: "Update not confirmed. Refresh before trying again."))
             }
             if case BridgeFailure.ended = error {
+                if call.picture != nil {
+                    throw BridgeFailure.remote(String(localized: "Update Moonship on the computer to see pictures here."))
+                }
                 if call.source != .working {
                     throw BridgeFailure.remote(String(localized: "Update Moonship on the computer to compare changes."))
                 }
@@ -317,6 +331,19 @@ extension Bridge {
         }
         call.selection = key
         return try await call.preview(sendReview(call), in: repo, file: file)
+    }
+
+    /// A picture that changed: as it is now, or was before that. nil where that side has none.
+    /// A computer of before 0.54 tells it of a saved workspace's file only, one of before 0.31 of none.
+    public func picture(_ file: Change, after: Bool, in repo: Repository) async throws -> Data? {
+        guard var call = repo.review, let key = file.selector, repo.changes.contains(file) else {
+            throw BridgeFailure.malformed
+        }
+        (call.selection, call.digest, call.picture) = (key, nil, after)
+        var r = try call.response(try await sendReview(call), 5)
+        let bytes = try r.blob()
+        guard r.available == 0, bytes.count <= GitReview.largest else { throw BridgeFailure.malformed }
+        return bytes.isEmpty ? nil : bytes
     }
 
     public func apply(_ review: ReviewedChange) async throws {

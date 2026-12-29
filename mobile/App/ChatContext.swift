@@ -120,7 +120,11 @@ struct ChatContextLook: View {
     /// The total alone: no row says what is in it.
     @ViewBuilder private func full(_ used: Double, _ of: Double) -> some View {
         Section {
-            bar(used, of, parts: [used / of]) { EmptyView() }
+            bar(used, of, parts: [used / of]) {
+                if let at = feed.state?.compacts {
+                    Text("Compacts by itself at \(ChatCount.tokens(at))").font(.footnote).foregroundStyle(Ink.secondary)
+                }
+            }
             part(ChatMeter.ink(0), used, of) { Text("Used", comment: "The part of a conversation’s room that is used") }
             part(Ink.tertiary, max(0, of - used), of) { Text("Free") }
         } footer: {

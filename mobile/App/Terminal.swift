@@ -479,6 +479,9 @@ final class Terminal: Identifiable {
     /// What did not get through before is no question where the agent sleeps.
     var canType: Bool { inputReady && (!inputRejected || asleep) }
     var showingHistory: Bool { historyTop != nil }
+    /// How far over the lower edge of its pane the text of a program ends, where that says that
+    /// there is more of it below.
+    var textGoesOn: CGFloat?
     var raw: Bool { host?.profile.mode != .moonship }
 
     // A read-only viewer borrows the host's grid. Releasing its former
@@ -1084,6 +1087,12 @@ final class Terminal: Identifiable {
         let mods = heldWith | extra
         let chars = mods & 1 != 0 && text.count == 1 ? text.uppercased() : text
         if send(live.key(code, mods, chars, action)), action == 0 { modifiers = locked }
+    }
+
+    /// The program shows the end of its text: Claude Code goes there for Control and End, from
+    /// wherever it is, and whatever stands in its field.
+    func toEndOfText() {
+        if let live { _ = send(live.key(14, 4, "", 0)) }
     }
 
     func type(_ text: String) {

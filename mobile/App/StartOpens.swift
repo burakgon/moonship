@@ -1,4 +1,5 @@
 import Foundation
+import MoonshipBridge
 
 /// What the sheet of a start's page opens on.
 enum StartOpens: Hashable {
@@ -26,4 +27,6 @@ enum FolderUse: Hashable {
     case there
     /// The project was moved to it.
     case moved
+    /// The conversation of this Terminal goes on in it, where its own is gone: the note that says so.
+    case chat(TerminalID, String)
 }

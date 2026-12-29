@@ -98,12 +98,14 @@ import Testing
         let font = UIFont.systemFont(ofSize: ChatType.text)
         let wide = talk.feed.wanted.map { $0.size(withAttributes: [.font: font]).width }
         try #require(wide.count == 2)
-        // What stands beside the field keeps its width: it has room for the shorter words.
-        let before = try #require(talk.field)
-        let window = try #require(before.window)
-        let beside = window.bounds.width - before.bounds.width
-        window.frame = CGRect(x: 0, y: 0, width: beside + wide[1] + 20, height: 800)
-        try await Task.sleep(for: .milliseconds(600))
+        // It has room for the shorter words: beside what stands there, and where that leaves too
+        // little for them, over it.
+        let window = try #require(talk.field?.window)
+        for _ in 0..<2 {
+            let beside = window.bounds.width - (try #require(talk.field)).bounds.width
+            window.frame = CGRect(x: 0, y: 0, width: beside + wide[1] + 20, height: 800)
+            try await Task.sleep(for: .milliseconds(600))
+        }
         let field = try #require(talk.field)
         let room = field.bounds.width
         try #require(wide[0] > room && wide[1] < room, "\(wide) in \(room)")

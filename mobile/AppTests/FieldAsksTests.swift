@@ -48,6 +48,20 @@ import Testing
         #expect(asking.now == nil)
     }
 
+    /// A ":" that begins a word asks for a skill once a letter follows: a face, a time and code are none.
+    @Test func aSkillIsAskedForByAColon() {
+        for (text, asked) in [
+            ("Do :ti|", "skill ti"), (":ti|", "skill ti"), ("Do\n:orbit:pl|", "skill orbit:pl"), ("Do :|", nil), ("Well :)|", nil),
+            ("a:ti|", nil), ("at 12:30|", nil), ("::ti|", nil), ("Do :ti|dy", nil), ("Do :ti |", nil), ("```\n:ti|", nil),
+        ] as [(String, String?)] { #expect(Self.asked([text]) == [asked], "\(text)") }
+        #expect(Self.asked(["! ls :a|"], isLine: true) == [nil])
+        // Its words came while others were written before it.
+        let ask = FieldAsk(sort: .skill, at: 3, typed: "tidy")
+        #expect(ask.found(in: "Do :tidy") == ask && ask.found(in: "Now do :tidy it")?.at == 7)
+        #expect(ask.found(in: "Do :tidying") == nil && ask.found(in: "Do it") == nil && ask.found(in: "") == nil)
+        #expect(ask.put("Tidy it up.", in: "Do :tidy").applied(to: "Do :tidy") == "Do Tidy it up. ")
+    }
+
     @Test func aNameGoesOnPastItsBlanksAsItIsWrittenAndTakenBack() {
         #expect(
             Self.asked(["See @Foreign", "See @Foreign ", "See @Foreign Sub", "See @Foreign ", "See @Foreign"]) == [

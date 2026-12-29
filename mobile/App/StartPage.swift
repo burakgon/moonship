@@ -419,6 +419,8 @@ private struct StartRoom: View {
                             } action: {
                                 lead = $0
                             }
+                            // What scrolls keeps a tap from what stands behind it.
+                            .background { Color.clear.contentShape(.rect).onTapGesture(perform: rest) }
                     }
                     .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
                     AllOrNothing(least: now.kind == .new ? Measure.target : 64) {
@@ -899,6 +901,8 @@ enum StartClaim: Equatable {
     case withheld
     /// The agent is signed out there.
     case out(String)
+    /// A link wrote what stands in the field.
+    case linked(String)
 
     /// It stands with a way on.
     var leadsOn: Bool {
@@ -925,6 +929,7 @@ extension StartNow {
             return slow ? .waits : nil
         }
         if let problem = draft.problem { return .failed(problem) }
+        if let linked = draft.linked { return .linked(linked.says()) }
         if let stays { return outdated ? .older(stays) : .stays(stays) }
         if !draft.missing.isEmpty { return .missing(KeptFile.gone(draft.missing)) }
         let plan = profile.flatMap { computer.plans[$0.id] }
@@ -1034,6 +1039,8 @@ private struct StartPlane: View {
             NetLine(.failed, text: Text(verbatim: ChatWords.sentences(why)))
                 .accessibilityIdentifier("new-workspace-problem")
         case .stays(let why), .missing(let why), .out(let why): NetLine(.needsYou, text: Text(verbatim: why))
+        case .linked(let words):
+            NetLine(.needsYou, text: Text(verbatim: words)).accessibilityIdentifier("new-workspace-linked")
         case .spent(let why): NetLine(.limited, text: Text(verbatim: why))
         case .withheld:
             NetLine(
@@ -1461,17 +1468,20 @@ private struct StartField: View {
         let press = StartPress(now, sent: waits)
         let asks = draft.sent?.order.asks ?? (!now.known || now.asks)
         // Words in the largest type leave room for what stands over them.
-        let lines = !type.isAccessibilitySize ? 5 : low ? 2 : 3
+        let lines = !type.isAccessibilitySize ? low ? 5 : 8 : low ? 2 : 3
         let talk = draft.talk
         // A name is written.
         let talks = asks && !waits
         let names = { now.computer?.spokenNames ?? [] }
         VStack(alignment: .leading, spacing: 0) {
             if let note = talk.note { TalkLine(talk: talk, note: note).padding(.horizontal, 8).padding(.top, 8) }
-            if !waits, !draft.files.isEmpty || draft.reading > 0 {
-                FieldFiles(files: $draft.files, stop: draft.reading > 0 ? { draft.stopReading() } : nil)
+            if !waits, !draft.files.isEmpty || draft.reading > 0 || !draft.unread.isEmpty {
+                FieldFiles(
+                    files: $draft.files, stop: draft.reading > 0 ? { draft.stopReading() } : nil, unread: $draft.unread,
+                    again: draft.readAgain)
             }
-            ChatFieldRow(sparing: fleet.sideBar || low, named: press.name != nil, fills: talk.isBusy) {
+            if !waits, asks, !draft.pastedKeys.isEmpty { ChatPastedKeysRow(holder: draft) }
+            ChatFieldRow(sparing: fleet.sideBar || low, named: press.name != nil, fills: talk.isBusy, over: !low) {
                 if talk.isBusy {
                     TalkCancel(talk: talk)
                 } else {
@@ -1479,6 +1489,7 @@ private struct StartField: View {
                         if talks, type.isAccessibilitySize {
                             Button("Talk Instead of Typing", systemImage: "mic") { fleet.talk(talk, names: names()) }
                         }
+                        if asks, let link = now.link { StartLinkCopy(link: link) }
                     }
                     .disabled(waits || !asks)
                     .accessibilityIdentifier("new-workspace-attach")
@@ -1487,6 +1498,7 @@ private struct StartField: View {
                     text: Binding(
                         get: { words },
                         set: { new in
+                            if now.takesKeys, draft.takesPastedKey(in: new, for: id) { return }
                             pieces.change(waits ? "" : draft.words, to: new) { draft.typed($0, for: id, caret: $1) }
                         }
                     ),
@@ -1504,6 +1516,7 @@ private struct StartField: View {
                     !words.isEmpty ? [] : talk.hint.map { [Text(verbatim: $0)] } ?? [question(now, asks: asks)])
                 .chatFont(size: ChatType.text).lineLimit(1...lines).focused(typing)
                 .names(pieces, known, in: words)
+                .pastes(pieces, to: { asks && !waits ? draft.target() : nil })
                 .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(waits)
                 if talk.isBusy {
@@ -1529,6 +1542,7 @@ private struct StartField: View {
             }
         }
         .padding(.horizontal, 4)
+        .background { if !waits { FieldReach(pieces: pieces) } }
         .glassEffect(.regular, in: .rect(cornerRadius: 24))
         .modifier(TalkSeen(talk: talk))
         .modifier(TalkKey(talk: talk, isOn: talks, names: names))

@@ -253,6 +253,11 @@ final class Preferences {
         var haptics = true
         var lock = false
         var alerts = false
+        var alertKinds = AlertKind.first
+        var agentAlerts = false
+        var askedOfAlerts = false
+        var atWork = true
+        var ticksAnswers = false
         var column = false
         var tool = InspectorTool.changes
         var passed = Set<Data>()
@@ -278,6 +283,11 @@ final class Preferences {
             haptics = read(.haptics, haptics)
             lock = read(.lock, lock)
             alerts = read(.alerts, alerts)
+            alertKinds = read(.alertKinds, alertKinds)
+            agentAlerts = read(.agentAlerts, agentAlerts)
+            askedOfAlerts = read(.askedOfAlerts, askedOfAlerts)
+            atWork = read(.atWork, atWork)
+            ticksAnswers = read(.ticksAnswers, ticksAnswers)
             column = read(.column, column)
             tool = read(.tool, tool)
             passed = read(.passed, passed)
@@ -357,11 +367,42 @@ final class Preferences {
             values.lock = newValue
             // The app's icon names no conversation while the app is locked.
             IconMenu.tell()
+            // Nor do the widgets, the Lock Screen and the phone's search.
+            SystemTeller.shared.soon(atOnce: true)
         }
     }
     var alerts: Bool {
         get { values.alerts }
         set { values.alerts = newValue }
+    }
+    /// What this phone tells of: of the agents, whether Moonship tells it while it is awake or a
+    /// computer sends it to a closed one.
+    var alertKinds: Set<AlertKind> {
+        get { values.alertKinds }
+        set { values.alertKinds = newValue }
+    }
+    /// The computers send alerts to this phone while Moonship is closed (`AgentAlerts`).
+    var agentAlerts: Bool {
+        get { values.agentAlerts }
+        set { values.agentAlerts = newValue }
+    }
+    /// It was asked once whether they should.
+    var askedOfAlerts: Bool {
+        get { values.askedOfAlerts }
+        set { values.askedOfAlerts = newValue }
+    }
+    /// The Lock Screen and the Dynamic Island show who is at work.
+    var atWork: Bool {
+        get { values.atWork }
+        set {
+            values.atWork = newValue
+            SystemTeller.shared.soon(atOnce: true)
+        }
+    }
+    /// A light tick while an answer is written.
+    var ticksAnswers: Bool {
+        get { values.ticksAnswers }
+        set { values.ticksAnswers = newValue }
     }
     /// The column beside the work, which nobody sees before somebody opens
     /// it, and what it shows: both as they were left.

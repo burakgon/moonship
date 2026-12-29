@@ -20,6 +20,7 @@ extension ChatFeed {
         for one in inner.filter({ $0.feed.lookers == 0 }).dropLast(most) {
             session.leaves(one.place)
             one.feed.fetched.end()
+            one.feed.plays.end()
             inner.removeAll { $0.feed === one.feed }
         }
     }
