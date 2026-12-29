@@ -137,6 +137,15 @@ internal class ReelDrag<Ink>(
      */
     var isStill = false
         private set
+    /** What the program would show on a taller screen, as long as it is not known yet which of its rows are text. */
+    private var tall: List<ReelText.Row<Ink>>? = null
+    /**
+     * Until when the program is left where it stands, as the computer was asked for that: it shows what is above it there, and from no other
+     * place.
+     */
+    private var waits: Double? = null
+    /** Its screen comes anew once more after that, and misses nothing. */
+    private var comesAnew: Double? = null
     /** Nothing is seen to move, and no finger holds it. The program can be on its way there yet. */
     val stands get() = motion.rests(0.005)
 
@@ -167,6 +176,31 @@ internal class ReelDrag<Ink>(
 
     /** For the next drag. What this one was given is still good if it asked for nothing, or pulled at the end of what Claude Code shows. */
     val memory: Memory<Ink>? get() = if (text.area != null && (answered || claude || !asks)) Memory(text, wheel, claude) else null
+
+    // What is above its screen
+
+    /** The text of Claude Code goes on above the screen, and the finger is about to go there: it stands at its end, and too little is known of what is above. */
+    val wantsAbove get() = claude && !asks && tall == null && waits == null && begins && (text.area == null || text.place + ENOUGH > text.reach.last)
+
+    /** The computer is asked for it, and waited for up to that [time]. */
+    fun awaits(time: Double) {
+        waits = time
+        comesAnew = time + 0.6
+    }
+
+    /** What the program shows on a taller screen, or null where the computer had none for it. False where that is not what this text goes on with. */
+    fun learn(rows: List<ReelText.Row<Ink>>?): Boolean {
+        waits = null
+        if (!claude || rows == null || text.area == null && !ReelText.fits(rows, text.grid)) return false
+        tall = rows
+        return learns()
+    }
+
+    private fun learns(): Boolean {
+        val lesson = text.learnAbove(tall ?: return true)
+        if (lesson != ReelText.Lesson.Later) tall = null
+        return lesson != ReelText.Lesson.None
+    }
 
     // The finger
 
@@ -268,7 +302,7 @@ internal class ReelDrag<Ink>(
      * on under the finger as over any other frame, but how far the program went tells nothing of the wheel.
      */
     fun anew(now: Double) {
-        isAnew = true
+        if (now < (comesAnew ?: Double.NEGATIVE_INFINITY)) comesAnew = null else isAnew = true
         outputChanged(now)
     }
 
@@ -426,6 +460,7 @@ internal class ReelDrag<Ink>(
             }
             peak = maxOf(peak, climbed)
         }
+        if (tall != null) learns()
         if (went) {
             isNear = false
             isAbove = true
@@ -462,6 +497,11 @@ internal class ReelDrag<Ink>(
             guessed = !isSeen && (guessed || !stays)
             stays = true
         } else if (isHeld && pull > 0.5 && (!isThere || motion.wanted > text.place + 0.3)) stays = false
+        if (now < (waits ?: Double.NEGATIVE_INFINITY)) {
+            isStill = false
+            return true
+        }
+        waits = null
         if (!drive(now)) return false
         val band = text.band
         // A late answer moves nothing that is shown where the program never gave one. Where nothing at all was heard since it was asked, it can be
@@ -470,9 +510,10 @@ internal class ReelDrag<Ink>(
             if (answered || trusted) wheel.settled(now) && wheel.quiet(now) else !wheel.waits
         if (isStill && (!answered && !trusted || !isSilent(now) || sinceAsked(now) >= 2.5)) return false
         if (band != null) {
-            // Some screens of rows on either side: they are come back over, and what a program shows after it leapt is found among them.
+            // Some screens of rows on either side, and all that a taller one had: they are come back over, and what a program shows after it leapt is
+            // found among them.
             val top = band.first - motion.place
-            val around = band.count * 20.0
+            val around = maxOf(band.count * 20.0, 600.0)
             text.keep(floor(top - around).toInt(), ceil(top + band.count + around).toInt())
         }
         return true
@@ -715,6 +756,9 @@ internal class ReelDrag<Ink>(
     private companion object {
         /** Claude Code leaps some forty to a hundred and sixty rows. */
         const val LEAP = 50.0
+
+        /** So many rows are a flick or two. */
+        const val ENOUGH = 100
 
         /** A finger that went less than this, in rows, only holds the text. */
         const val LEAST = 0.15

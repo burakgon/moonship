@@ -198,7 +198,7 @@ public final class Bridge {
             case .document(let call) where call.update == nil:
                 blocksRecovery = false
                 blocksUpgrade = single
-            case .scroll, .programs, .agentOverview, .agentTurn, .history, .inbox, .chat, .usage, .versions:
+            case .scroll, .above, .programs, .agentOverview, .agentTurn, .history, .inbox, .chat, .usage, .versions:
                 blocksRecovery = false
                 blocksUpgrade = single
             case .profiles where request?.readsServers == true:
@@ -367,6 +367,9 @@ public final class Bridge {
     private var pendingBytes = 0
     private var window: UInt32?
     private var supportsPresent: Bool?
+    /// The computer said that it knows no request for what is above a program's screen: it is an
+    /// older one, and not asked again.
+    private var lacksAbove = false
     public var usesLegacySizing: Bool { supportsPresent == false }
     private var offers = [TerminalID: WindowSize]()
     private var windowPending: [TerminalID] = []
@@ -925,6 +928,20 @@ public final class Bridge {
                 discard(id)
                 stream.receive(.failure(CancellationError()))
             }
+        }
+    }
+
+    /// The rows of the screen that Claude Code in that Terminal would have if it were so many rows
+    /// tall. Nil where the computer has no such, or knows no such request.
+    public func above(_ id: TerminalID, rows: UInt16) async -> (columns: UInt16, rows: UInt16, bytes: Data)? {
+        guard ready, !lacksAbove else { return nil }
+        do {
+            guard case .above(let columns, let rows, let bytes) = try await request(.above(id, rows)) else { return nil }
+            return (columns, rows, bytes)
+        } catch {
+            let isUnknown = (error as? BridgeFailure) == .ended || (error as? BridgeFailure) == .remote("malformed request")
+            if isUnknown { lacksAbove = true }
+            return nil
         }
     }
 

@@ -355,6 +355,12 @@ The others show the whole screen, scaled to fit. Moving the pointer over a
 window changes nothing. When the window that gave the size goes away, the last
 one used takes over.
 
+Claude Code in full screen keeps its conversation to itself: a Terminal has only
+the rows on its screen, and what is above comes as the wheel is turned. So a
+phone asks the computer for more of it beforehand: for a moment Claude Code gets
+a screen of 512 rows, is read, and has its own size back. Nobody sees that, and
+it is done only while Claude Code shows the end of its text.
+
 ## From the command line
 
 Put `--on NAME` before almost any command. The numbers of terminals belong to

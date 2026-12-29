@@ -17458,6 +17458,7 @@ fn the_command_palette_runs_the_matching_menu_action_without_typing_into_the_ter
     assert_eq!(ms.ok(&["read", &id]).trim(), "");
 }
 
+mod above;
 mod alerts;
 mod asleep;
 mod awake;

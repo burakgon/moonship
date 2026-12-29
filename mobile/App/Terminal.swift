@@ -1080,6 +1080,17 @@ final class Terminal: Identifiable {
         return send(packet, wheel: true)
     }
 
+    /// The screen that its program would have if it were so many rows tall, at the place where it
+    /// stands: Claude Code alone, and not from an older computer.
+    func above(rows: UInt16) async -> Screen? {
+        guard !raw, !previewOnly, canType, roaming == nil, let bridge = host?.bridge,
+            let (columns, rows, bytes) = await bridge.above(id, rows: rows), bytes.count <= 4 << 20
+        else { return nil }
+        let screen = Screen(columns, rows)
+        screen.feed(bytes)
+        return screen
+    }
+
     func key(_ code: UInt16, text: String = "", extra: UInt8 = 0, action: UInt8 = 0) {
         guard let live else { return }
         // A key that is held goes on with the modifier it went down with.

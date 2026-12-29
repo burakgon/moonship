@@ -87,6 +87,13 @@ internal class ProgramScroll(
         !view.readingHistory && screen.alternate == alternate &&
         screen.tracksMouse && screen.columns == columns && screen.rows == rows
 
+    /** Too little is known of what is above the screen of Claude Code, where the finger is about to go. */
+    val wantsAbove get() = drag.wantsAbove
+    /** The computer is asked for that, and waited for as long as so many [seconds]. */
+    fun awaits(seconds: Double) = drag.awaits(clock() + seconds)
+    /** What it would show on a taller screen, or null where the computer has none for it. False where that is not what this text goes on with. */
+    fun learn(rows: List<DrawnRow>?) = drag.learn(rows)
+
     fun move(pixels: Float) = drag.move(pixels.toDouble() / rowHeight)
     /** The text goes on by so many [rows] while a finger stays near an edge of it: more than 0 for older ones. */
     fun lead(rows: Double) = drag.lead(rows)

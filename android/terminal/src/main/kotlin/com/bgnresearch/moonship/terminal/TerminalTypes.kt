@@ -23,6 +23,8 @@ data class TerminalSelection(val first: TerminalPosition, val last: TerminalPosi
 data class TerminalMatch(val first: TerminalPosition, val last: TerminalPosition, val index: Int, val total: Int)
 data class TerminalMove(val position: TerminalPosition, val start: Long)
 data class TerminalPage(val top: Long, val start: Long, val end: Long, val bytes: ByteArray)
+/** The screen that a program would have with so many [rows]. */
+class TerminalAbove(val columns: Int, val rows: Int, val bytes: ByteArray)
 data class TerminalHistoryPosition(val top: Long, val start: Long, val end: Long)
 data class TerminalOutput(val replies: ByteArray, val clipboard: String?)
 
@@ -156,6 +158,9 @@ interface TerminalCallbacks {
     fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) { complete(null) }
     /** Whether the program on the screen is Claude Code, whose text goes the further the closer notches of the wheel follow each other. */
     fun showsClaudeCode(): Boolean = false
+    /** What that one would show on a screen of so many [rows], at the place where it stands: what is above its own is known to it alone. Complete once, on the main
+     * thread, with null where the computer has none. */
+    fun onRequestAbove(rows: Int, complete: (TerminalAbove?) -> Unit) { complete(null) }
     /** How long the way to the computer and back takes, in seconds, if that is known. */
     fun latency(): Double? = null
     /** A primary-screen prompt can accept mouse clicks while the transcript stays in scrollback. */

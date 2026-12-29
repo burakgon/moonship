@@ -198,6 +198,9 @@ public enum Request: Sendable {
     case resize(TerminalID, UInt16, UInt16, UInt16, UInt16, [UInt32])
     case present(TerminalID, WindowSize?, claim: Bool)
     case scroll(TerminalID, UInt64)
+    /// What Claude Code would show on a screen of so many rows, at the place where it stands
+    /// (0.54): it keeps what is above its screen to itself. An older computer calls it malformed.
+    case above(TerminalID, UInt16)
     case sidebar
     case focus(TerminalID)
     case focused(TerminalID, Bool)
@@ -306,6 +309,7 @@ public enum Request: Sendable {
         case .scroll(let id, let top):
             w.tag(11, id)
             w.u64(top)
+        case .above(let id, let rows): w.tag(77, id, UInt32(rows))
         case .join(let id, let other, let side): w.tag(13, id, other, side.rawValue)
         case .tab(let id, let at): w.tag(14, id, at)
         case .move(let id, let at): w.tag(15, id, at)
@@ -465,6 +469,8 @@ public enum Reply: Sendable, Equatable {
     case exited(Int32)
     case attached(UInt16, UInt16, UInt64)
     case scroll(top: UInt64, start: UInt64, end: UInt64, bytes: Data)
+    /// The rows of a taller screen of the same program, without what is linked and drawn in them.
+    case above(UInt16, UInt16, Data)
     case numbered(UInt64)
     case sidebar(Sidebar)
     case facts(Facts)
@@ -556,6 +562,11 @@ public enum Reply: Sendable, Equatable {
         case 22:
             let count = try r.count(limit: 64)
             return .turns(try (0..<count).map { _ in try r.turn() })
+        case 28:
+            let size = try r.u32()
+            let (columns, rows) = (UInt16(size >> 16), UInt16(truncatingIfNeeded: size))
+            guard 1...1024 ~= columns, 1...512 ~= rows else { throw BridgeFailure.malformed }
+            return .above(columns, rows, try r.blob())
         default: throw BridgeFailure.malformed
         }
     }

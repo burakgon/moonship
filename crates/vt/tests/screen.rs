@@ -1946,6 +1946,35 @@ fn a_viewport_shows_the_rows_from_any_row_of_the_history_on() {
 }
 
 #[test]
+fn the_rows_of_a_screen_are_drawn_without_its_links_and_all_else() {
+    let mut s = screen(12, 4, b"before\x1b[?1049h\x1b[?1000h\x1b]2;a title\x07");
+    s.feed("\x1b[1;1H\x1b]8;;https://example.com/long\x1b\\\x1b[31;1mred\x1b]8;;\x1b\\ \x1b[0m梨 end".as_bytes());
+    s.feed(b"\x1b[4;3H\x1b[42m  \x1b[0m");
+    let bytes = s.drawn();
+    assert!(!bytes.windows(7).any(|part| part == b"example") && !bytes.windows(5).any(|part| part == b"title"));
+    let mut again = Screen::new(12, 4);
+    again.feed(&bytes);
+    assert_eq!(again.rows(), s.rows());
+    assert_eq!(again.rows(), ["red 梨 end", "", "", ""]);
+    let look = |s: &Screen, row: usize| s.line(row).iter().map(|cell| cell.style.unlinked()).collect::<Vec<_>>();
+    assert!((0..4).all(|row| look(&again, row) == look(&s, row)), "a ground without words, too");
+    assert!(!again.modes().alt_screen && again.modes().mouse == vt::MouseTracking::None && !again.modes().cursor_visible);
+}
+
+#[test]
+fn frames_that_erase_the_whole_screen_first_are_counted_as_they_end() {
+    let mut s = screen(10, 3, b"\x1b[2J");
+    assert_eq!(s.anew(), 0, "outside of any frame");
+    s.feed(b"\x1b[?2026h\x1b[2");
+    s.feed(b"J\x1b[Hone");
+    assert_eq!(s.anew(), 0, "it is not whole yet");
+    s.feed(b"\x1b[?2026l");
+    assert_eq!(s.anew(), 1);
+    s.feed(b"\x1b[?2026h\x1b[Htwo\x1b[?2026l\x1b[?2026l");
+    assert_eq!(s.anew(), 1, "one that only goes on");
+}
+
+#[test]
 fn a_screen_rebuilt_from_a_snapshot_numbers_its_history_as_the_original_did() {
     let mut original = screen(5, 2, b"");
     original.set_history_lines(3);

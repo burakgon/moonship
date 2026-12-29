@@ -720,6 +720,39 @@ class ProtocolTest {
         } finally { bridge.close() }
     }
 
+    /** What is above the screen of Claude Code: a computer that knows no such request is asked once. */
+    @Test fun whatIsAboveAScreenIsAskedOfAComputerThatHasIt() = runBlocking {
+        val request = Request.above(5, 512)
+        assertArrayEquals(byteArrayOf(9, 0, 0, 0, 77, 5, 0, 0, 0, 0, 2, 0, 0), request.frame)
+        assertFalse(request.blocksRecovery)
+        assertThrows(LinkException::class.java) { Reply.decode(Writer().apply { tag(28, (37 shl 16) + 513); int(0) }.data()) }
+        val pipe = Scripted(greeting)
+        val bridge = Bridge.prepare(pipe, dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        bridge.start()
+        try {
+            val told = mutableListOf<Reply.Above?>()
+            suspend fun ask(id: Int, answer: Writer.() -> Unit) {
+                val count = told.size
+                bridge.above(5, 512) { told += it }
+                pipe.feed(Packet.make(2, id, Writer().apply(answer).frame()))
+                withTimeout(1_500) { while (told.size == count) delay(1) }
+            }
+            ask(1) { tag(28, (37 shl 16) + 512); blob("rows".encodeToByteArray()) }
+            assertEquals(37 to 512, told.single()?.let { it.columns to it.rows })
+            assertEquals("rows", told.single()?.data?.decodeToString())
+            // Where its program has none, it is asked again; where it knows no such request, it is not.
+            ask(2) { tag(4); string("what is above comes as its wheel is turned") }
+            ask(3) { tag(4); string("malformed request") }
+            assertEquals(listOf(null, null), told.drop(1))
+            val sent = pipe.outgoing.size
+            bridge.above(5, 512) { told += it }
+            assertEquals(4, told.size)
+            assertNull(told.last())
+            assertEquals(sent, pipe.outgoing.size)
+            assertTrue(bridge.active)
+        } finally { bridge.close() }
+    }
+
     @Test fun resumeOpeningContainsOnlyReadOnlySubscriptions() {
         val proof = Bridge.resumeProof(greeting, 12)
         assertEquals(greeting, Greeting.parse(proof.copyOf(36)))

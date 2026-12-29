@@ -159,6 +159,35 @@ class TerminalDrawingTest {
         }
     }
 
+    /** The marks of Claude Code: the phone's own fonts have an orange button for some of them, and none for others. */
+    @Test fun aPlayersSignsAreTextInTheirColor() = onMain {
+        TerminalScreen(20, 3).use { s ->
+            val view = terminalView(s, Events())
+            s.feed("\u001b[?25l\u001b[38;2;0;255;0m⏴⏵⏶⏷⏸⏹⏺\r\n\u001b[38;2;255;0;0m⏺\ufe0f".encodeToByteArray())
+            val painter = view.painter
+            view.fit(painter.cellWidth * s.columns, painter.cellHeight * s.rows)
+            val bitmap = view.render()
+            fun cell(column: Int) = buildList {
+                for (y in 0 until painter.cellHeight) for (x in 0 until painter.cellWidth)
+                    add(bitmap.getPixel(column * painter.cellWidth + x, y))
+            }
+            val ground = bitmap.getPixel(bitmap.width - 1, 0)
+            val seen = (0..6).map { column ->
+                val cell = cell(column)
+                val full = cell.count { it == Color.GREEN }
+                assertTrue("sign $column has its color, $full of ${cell.size}", full > cell.size / 12)
+                assertTrue("sign $column has no other", cell.all { Color.red(it) <= Color.red(ground) && Color.blue(it) <= Color.blue(ground) })
+                cell
+            }
+            assertEquals("each is another", 7, seen.toSet().size)
+            // The one that asks for a picture has it.
+            var pictured = false
+            for (y in painter.cellHeight until 2 * painter.cellHeight) for (x in 0 until 2 * painter.cellWidth)
+                if (Color.green(bitmap.getPixel(x, y)) > 100) pictured = true
+            assertTrue("a picture where one is asked for", pictured)
+        }
+    }
+
     @Test fun wideGraphemesDecorationsAndCellMasksComposeAtRealDensity() = onMain {
         TerminalScreen(48, 15).use { s ->
             val view = terminalView(s, Events())

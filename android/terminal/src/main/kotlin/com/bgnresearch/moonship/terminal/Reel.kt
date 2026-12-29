@@ -793,6 +793,38 @@ internal class ReelText<Ink>(
         return if (isOne) best else null
     }
 
+    /** What was learned of a taller screen of the program. */
+    sealed interface Lesson {
+        /** Which rows of the grid are its text is not known yet, or not where that is. */
+        data object Later : Lesson
+        /** It shows nothing of what is known of the text. */
+        data object None : Lesson
+        /** So many [rows] above those in sight are known with it. */
+        data class Above(val rows: Int) : Lesson
+    }
+
+    /**
+     * The rows that the program would show if its screen were that [tall], as it was asked for where it stood at the end of its text: those above
+     * the known ones are known now, too, and the program has measured them. What stands below its text there is what stands below it here.
+     */
+    fun learnAbove(tall: List<Row<Ink>>): Lesson {
+        val area = area
+        val band = band
+        val seen = seen
+        if (!leaps || isle != null || area == null || band == null || seen == null) return Lesson.Later
+        val own = area.first until tall.size - (grid.lastIndex - area.last)
+        if (own.count() <= area.count) return Lesson.None
+        val shift = shift(tall, own, seen) { rows[it]?.row?.words } ?: return Lesson.None
+        // A program that is still at it draws the last rows first. Over the very first one can lie the message that the text belongs to.
+        var first = own.firstOrNull { tall[it].row.words != 0L } ?: return Lesson.None
+        if (first == own.first && tall[first].row.ground != 0L) first++
+        for (row in first until seen.first + shift) rows[row - shift] = tall[row]
+        val known = minOf(seen.first, first - shift)..seen.last
+        this.seen = known
+        oldest = minOf(oldest ?: known.first, first - shift)
+        return Lesson.Above(maxOf(0, band.first - place - known.first))
+    }
+
     /** Whether enough rows are known of what a grid shows at that [place] to find it by them. */
     private fun knows(place: Int): Boolean {
         val area = area ?: return false
@@ -972,8 +1004,49 @@ internal class ReelText<Ink>(
         }
     }
 
-    private companion object {
-        const val FAR = 1_000_000
+    companion object {
+        private const val FAR = 1_000_000
+
+        /**
+         * Whether that [tall] screen shows the text of this [grid], as far as can be told before it is known which rows that is: what a program has
+         * below it are a few at the foot.
+         */
+        fun <Ink> fits(tall: List<Row<Ink>>, grid: List<Row<Ink>>): Boolean {
+            if (tall.size <= grid.size || grid.size < 12) return false
+            return shift(tall, tall.indices, 1..grid.size - maxOf(6, grid.size / 4)) { grid[it].row.words } != null
+        }
+
+        /** How much further down the [seen] rows stand in that taller screen, if enough of them do, and all in one place. */
+        private inline fun <Ink> shift(tall: List<Row<Ink>>, own: IntRange, seen: IntRange, words: (Int) -> Long?): Int? {
+            val known = HashMap<Long, MutableList<Int>>()
+            for (n in seen) words(n)?.let { if (it != 0L) known.getOrPut(it) { mutableListOf() } += n }
+            val votes = HashMap<Int, Int>()
+            for (row in own) known[tall[row].row.words]?.forEach { votes.merge(row - it, 1, Int::plus) }
+            var best: Int? = null
+            var highest = 0
+            var isOne = true
+            for ((shift, count) in votes) {
+                if (count < 3 || count * 3 < highest) continue
+                var hits = 0
+                var misses = 0
+                val said = HashSet<Long>()
+                for (n in maxOf(seen.first, own.first - shift)..minOf(seen.last, own.last - shift)) {
+                    val there = words(n) ?: continue
+                    if (there != tall[n + shift].row.words) misses++
+                    else if (there != 0L) {
+                        hits++
+                        said += there
+                    }
+                }
+                // The last rows can have gone on since: the time that a command takes, and what it says.
+                val score = hits * 3 - misses
+                if (said.size < 3 || misses * 2 > hits || score < maxOf(1, highest)) continue
+                isOne = score != highest
+                best = shift
+                highest = score
+            }
+            return if (isOne) best else null
+        }
     }
 }
 

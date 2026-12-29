@@ -47,6 +47,8 @@ internal class GridPainter(
     private val fill = Paint()
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = stroke.toFloat() }
     private val wave = Path()
+    private val solid = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val arrow = Path()
     private val masks = SparseArray<Bitmap>()
     private val colors = IntArray(256) { opaque(theme.indexed(it)) }
     private val fg = opaque(theme.foreground)
@@ -140,7 +142,8 @@ internal class GridPainter(
             if (flags and TerminalFrame.DIM != 0) ink = alpha(ink, 158)
             val offset = r[i + TerminalFrame.OFFSET]
             val length = r[i + TerminalFrame.LENGTH]
-            if (length > 0 && (length != 1 || chars[offset] != ' ')) {
+            if (length == 1 && width == cellWidth && chars[offset] in SIGNS) sign(canvas, chars[offset], left, top, ink)
+            else if (length > 0 && (length != 1 || chars[offset] != ' ')) {
                 val mask = if (length == 1 && width == cellWidth) sprite(chars[offset].code) else null
                 if (mask != null) {
                     fill.color = ink
@@ -227,6 +230,39 @@ internal class GridPainter(
         }
     }
 
+    /**
+     * One of [SIGNS]. A phone has no font for them, or the one with pictures in color alone: what Claude Code on a Mac
+     * begins each message with would be an orange button here.
+     */
+    private fun sign(canvas: Canvas, sign: Char, left: Float, top: Float, color: Int) {
+        solid.color = color
+        val x = left + cellWidth / 2f
+        // The middle of a capital beside it.
+        val y = top + baseline - pixels * 0.36f
+        val half = cellWidth * 0.36f
+        when (sign) {
+            '\u23f8' -> {
+                canvas.drawRect(x - half, y - half * 1.2f, x - half * 0.3f, y + half * 1.2f, solid)
+                canvas.drawRect(x + half * 0.3f, y - half * 1.2f, x + half, y + half * 1.2f, solid)
+            }
+            '\u23f9' -> canvas.drawRect(x - half, y - half, x + half, y + half, solid)
+            '\u23fa' -> canvas.drawCircle(x, y, half, solid)
+            else -> {
+                // It points to the right, turned from there.
+                arrow.rewind()
+                arrow.moveTo(half, 0f)
+                arrow.lineTo(-half * 0.8f, -half * 1.2f)
+                arrow.lineTo(-half * 0.8f, half * 1.2f)
+                arrow.close()
+                val saved = canvas.save()
+                canvas.translate(x, y)
+                canvas.rotate(when (sign) { '\u23f4' -> 180f; '\u23f6' -> 270f; '\u23f7' -> 90f; else -> 0f })
+                canvas.drawPath(arrow, solid)
+                canvas.restoreToCount(saved)
+            }
+        }
+    }
+
     private fun sprite(code: Int): Bitmap? {
         if (code !in 0x2500..0x259f || cellWidth > 256 || cellHeight > 512) return null
         masks[code]?.let { return it }
@@ -307,6 +343,9 @@ internal class GridPainter(
     }
 
     private companion object {
+        /** ⏴ ⏵ ⏶ ⏷ ⏸ ⏹ ⏺, where nothing after them asks for a picture. */
+        val SIGNS = '\u23f4'..'\u23fa'
+
         fun opaque(rgb: Int) = rgb or -0x1000000
         fun alpha(color: Int, opacity: Int) = (color and 0xffffff) or (opacity shl 24)
         fun luma(color: Int) = (299 * Color.red(color) + 587 * Color.green(color) + 114 * Color.blue(color)) / 1000

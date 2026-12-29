@@ -1351,6 +1351,42 @@ struct EngineTests {
         }
     }
 
+    /// What is above the screen of Claude Code is asked for as that has come to rest, and not once
+    /// more while it shows the same.
+    @Test func whatIsAboveAScreenIsAskedForAsItStands() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        _ = try await f.interactiveFleet()
+        func rows(_ from: Int, at first: Int, _ count: Int) -> String {
+            "\u{1b}[\(first);1H" + (from..<from + count).map { "w\($0)" }.joined(separator: "\r\n")
+        }
+        f.terminal.ingest(.output(Data(rows(60, at: 1, 20).utf8)))
+        let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 2)
+        let above = RowsAbove()
+        let request = Request.above(1, 512)
+        func look() {
+            above.look { f.terminal.live.map { (f.terminal, painter, $0) } }
+        }
+        look()
+        #expect(try f.requests(request).isEmpty)
+        try await f.until { try f.requests(request).count == 1 }
+        // It ends with the rows that are on the screen, and has others above them.
+        let text = Array((rows(52, at: 481, 28)).utf8)
+        f.receive(
+            try #require(try f.requests(request).first), [28, 0, 2, 80, 0, UInt8(text.count), 0, 0, 0] + text)
+        try await f.until { above.rows(of: f.terminal, painter, columns: 80) != nil }
+        let known = try #require(above.rows(of: f.terminal, painter, columns: 80))
+        let grid = painter.rows(of: try #require(f.terminal.live))
+        #expect(known.count == 512 && !above.isWhole)
+        #expect(ReelText.fits(known, grid))
+        #expect(above.rows(of: f.terminal, painter, columns: 79) == nil)
+        look()
+        try await Task.sleep(for: .seconds(0.8))
+        #expect(try f.requests(request).count == 1)
+        above.forget()
+        #expect(above.rows(of: f.terminal, painter, columns: 80) == nil)
+    }
+
     @Test func aLateWorkspaceReplyCannotOverrideAnExplicitReturnToTheOriginalTab() async throws {
         enum Choice: CaseIterable { case tap, keyboard, awayAndBack }
         for choice in Choice.allCases {
@@ -2174,6 +2210,32 @@ struct EngineTests {
             wheel.show(on: canvas, surface: surface, pictures: pictures, scale: 2, caret: false, until: 0)
             return true
         }
+    }
+
+    /// iOS has the signs that Claude Code writes before its messages as emoji first.
+    @Test func aSignIsTextAsLongAsNothingSaysOtherwise() {
+        #expect(GridPainter.asText("⏺") == "⏺\u{FE0E}" && GridPainter.asText("⏸") == "⏸\u{FE0E}")
+        for other in ["a", "1", "#", "✅", "⏵", "⏺\u{FE0F}", "ab"] { #expect(GridPainter.asText(other) == nil, "\(other)") }
+        let screen = Screen(20, 2)
+        screen.feed(Data("\u{1B}[38;2;10;200;10m⏺\u{1B}[0mword".utf8))
+        let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 3)
+        let row = painter.rows(of: screen)[0]
+        guard let image = painter.picture(of: row.ink, caret: false, scale: 3, ratio: 1) else {
+            Issue.record("no picture")
+            return
+        }
+        // It has the color that the program gave it, all of it, and none of it is outside of its cell.
+        let cell = Int(painter.cell.width * 3)
+        var (green, others) = (0, 0)
+        let (bytes, step) = (image.dataProvider?.data as Data? ?? Data(), image.bytesPerRow)
+        for y in 0..<image.height {
+            for x in 0..<cell {
+                let at = y * step + x * 4
+                let (b, g, r) = (Int(bytes[at]), Int(bytes[at + 1]), Int(bytes[at + 2]))
+                if g > 150, r < 60, b < 60 { green += 1 } else if r > 120 || b > 120 { others += 1 }
+            }
+        }
+        #expect(green > cell * cell / 4 && others == 0, "\(green), \(others)")
     }
 
     @Test func onlyInlineAntigravityUsesHistoryForTrackedTouchDrags() {

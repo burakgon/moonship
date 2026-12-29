@@ -3,6 +3,7 @@
 //! can die, or hand off to its next version, without any program noticing
 //! (ADR-0005). One thread, one kernel event queue.
 
+mod above;
 mod agent_tab;
 mod alerts;
 mod around;
@@ -459,6 +460,8 @@ struct Core {
     /// The Terminals into which only one connection's words go now, with
     /// what others wrote there meanwhile.
     gates: BTreeMap<u32, gate::Gate>,
+    /// The Terminals whose program draws a taller screen for a moment.
+    taller: BTreeMap<u32, above::Taller>,
     /// The connections whose gate opened by itself, with its Terminal, until
     /// they say that they know.
     opened: BTreeSet<(RawFd, u32)>,
@@ -1546,6 +1549,7 @@ impl Core {
             placing: BTreeMap::new(),
             firsts: BTreeMap::new(),
             gates: BTreeMap::new(),
+            taller: BTreeMap::new(),
             opened: BTreeSet::new(),
             far_ends: far::FarEnds::default(),
             pages: pages::Pages::default(),
@@ -1677,6 +1681,7 @@ impl Core {
             (sys::EVFILT_TIMER, _) if ev.ident >= SERVED => self.look_served((ev.ident - SERVED) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= turn::TIMER => self.turn_timer((ev.ident - turn::TIMER) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= sleep::TIMER => self.sleep_timer((ev.ident - sleep::TIMER) as u32),
+            (sys::EVFILT_TIMER, _) if ev.ident >= above::TIMER => self.taller_timer((ev.ident - above::TIMER) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= gate::TIMER => self.gate_timer((ev.ident - gate::TIMER) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
             // The list is tended as the turn ends.
@@ -1729,9 +1734,10 @@ impl Core {
     fn serve_inbox(&mut self, fd: RawFd) {
         loop {
             // A client waiting on a Handoff, on agents that are set up or on
-            // an in-progress Find or a test of a phone's alerts is answered
-            // before anything it asked after it.
-            if self.handoff == Some(Some(fd)) || self.set_up.awaited_by(fd) || self.finds.iter().any(|find| find.client == fd) || self.phones.waits(fd) {
+            // an in-progress Find, a test of a phone's alerts or a Terminal
+            // whose screen is a taller one is answered before anything it
+            // asked after it.
+            if self.handoff == Some(Some(fd)) || self.set_up.awaited_by(fd) || self.finds.iter().any(|find| find.client == fd) || self.phones.waits(fd) || self.above_holds(fd) {
                 return;
             }
             let Some(client) = self.clients.get_mut(&fd) else { return };
@@ -1746,49 +1752,61 @@ impl Core {
                 self.send(fd, &Reply::Failed { reason });
                 continue;
             }
-            let reply = match request {
-                Some(Request::Handoff) => self.begin_handoff(fd),
-                Some(Request::Wait { id }) => self.wait(fd, id),
-                Some(Request::List(words)) if words.first().is_some_and(|word| word == "alerts") => self.alerts_request(fd, &words),
-                Some(Request::Attach { id }) => self.attach(fd, id),
-                Some(Request::Sidebar) => self.follow(fd),
-                Some(Request::FarEnd { told }) => self.far_end(fd, &told),
-                Some(Request::Setup(words)) => self.set_up_asked(fd, words),
-                Some(Request::Network(words)) => self.network(fd, &words),
-                Some(Request::Browser { words, payload }) => self.browser(fd, &words, payload),
-                Some(Request::ToolCall { terminal, turn, call }) => match self.tool_call(fd, terminal, &turn, call) {
-                    Ok(reply) => reply,
-                    Err(reason) => Some(Reply::Failed { reason }),
-                },
-                Some(Request::Consult(call)) => match self.consult(fd, call) {
-                    Ok(reply) => reply,
-                    Err(reason) => Some(Reply::Failed { reason }),
-                },
-                Some(Request::LegacyConsult(call)) => match self.consult(fd, call) {
-                    Ok(Some(Reply::Turns(mut turns))) => {
-                        for turn in &mut turns { turn.for_previous_version(); }
-                        Some(Reply::Turns(turns))
-                    }
-                    Ok(reply) => reply,
-                    Err(reason) => Some(Reply::Failed { reason }),
-                },
-                Some(Request::Find { id, text, row, col, backwards, count }) => {
-                    self.find(fd, id, count, |s| s.start_find(&text, (row, col as usize), backwards, count))
-                }
-                Some(Request::CopyFind { id, from, text, backwards }) => {
-                    self.find(fd, id, false, |s| s.start_copy_find(&text, (from.0, from.1 as usize), backwards))
-                }
-                Some(Request::Write { id, bytes }) => {
-                    self.typed(fd, id, &bytes);
-                    Some(self.respond(fd, Request::Write { id, bytes }))
-                }
-                Some(request) => Some(self.respond(fd, request)),
-                None => Some(Reply::Failed { reason: "malformed request".into() }),
+            let Some(request) = request else {
+                self.began(fd);
+                self.send(fd, &Reply::Failed { reason: "malformed request".into() });
+                continue;
             };
-            self.began(fd);
-            if let Some(reply) = reply {
-                self.send(fd, &reply);
+            let Some(request) = self.until_its_own(fd, request) else { return };
+            self.answer(fd, request);
+        }
+    }
+
+    /// Answers `request` of client `fd` now, or once what it waits for is
+    /// there.
+    fn answer(&mut self, fd: RawFd, request: Request) {
+        let reply = match request {
+            Request::Handoff => self.begin_handoff(fd),
+            Request::Wait { id } => self.wait(fd, id),
+            Request::List(words) if words.first().is_some_and(|word| word == "alerts") => self.alerts_request(fd, &words),
+            Request::Attach { id } => self.attach(fd, id),
+            Request::Above { id, rows } => self.above(fd, id, rows),
+            Request::Sidebar => self.follow(fd),
+            Request::FarEnd { told } => self.far_end(fd, &told),
+            Request::Setup(words) => self.set_up_asked(fd, words),
+            Request::Network(words) => self.network(fd, &words),
+            Request::Browser { words, payload } => self.browser(fd, &words, payload),
+            Request::ToolCall { terminal, turn, call } => match self.tool_call(fd, terminal, &turn, call) {
+                Ok(reply) => reply,
+                Err(reason) => Some(Reply::Failed { reason }),
+            },
+            Request::Consult(call) => match self.consult(fd, call) {
+                Ok(reply) => reply,
+                Err(reason) => Some(Reply::Failed { reason }),
+            },
+            Request::LegacyConsult(call) => match self.consult(fd, call) {
+                Ok(Some(Reply::Turns(mut turns))) => {
+                    for turn in &mut turns { turn.for_previous_version(); }
+                    Some(Reply::Turns(turns))
+                }
+                Ok(reply) => reply,
+                Err(reason) => Some(Reply::Failed { reason }),
+            },
+            Request::Find { id, text, row, col, backwards, count } => {
+                self.find(fd, id, count, |s| s.start_find(&text, (row, col as usize), backwards, count))
             }
+            Request::CopyFind { id, from, text, backwards } => {
+                self.find(fd, id, false, |s| s.start_copy_find(&text, (from.0, from.1 as usize), backwards))
+            }
+            Request::Write { id, bytes } => {
+                self.typed(fd, id, &bytes);
+                Some(self.respond(fd, Request::Write { id, bytes }))
+            }
+            request => Some(self.respond(fd, request)),
+        };
+        self.began(fd);
+        if let Some(reply) = reply {
+            self.send(fd, &reply);
         }
     }
 
@@ -1943,7 +1961,7 @@ impl Core {
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
-            Request::Find { .. } | Request::CopyFind { .. } => unreachable!("handled before respond"),
+            Request::Find { .. } | Request::CopyFind { .. } | Request::Above { .. } => unreachable!("handled before respond"),
             Request::Owner { pid } => {
                 // Some agent shells strip MOONSHIP_TERMINAL. Walk the
                 // kernel's process tree once, independent of the environment.
@@ -2302,6 +2320,9 @@ impl Core {
     }
 
     fn fit_window(&mut self, id: u32) {
+        if self.fits_later(id) {
+            return;
+        }
         let Some(t) = self.terminals.get(&id) else {
             return;
         };
@@ -2396,6 +2417,7 @@ impl Core {
         self.set_up.client_gone(fd);
         self.window_gone(fd);
         self.gate_left(fd);
+        self.above_left(fd);
         self.finds.retain(|find| find.client != fd);
         self.phones.drop_client(fd);
         if self.handoff == Some(Some(fd)) {
@@ -2554,7 +2576,7 @@ impl Core {
     /// A client has been sent everything it was owed: every screen it fell
     /// behind on starts over.
     fn catch_up(&mut self, fd: RawFd) {
-        let behind: Vec<u32> = self.terminals.iter().filter(|(_, t)| t.stale.contains(&fd)).map(|(&id, _)| id).collect();
+        let behind: Vec<u32> = self.terminals.iter().filter(|(id, t)| t.stale.contains(&fd) && !self.taller.contains_key(id)).map(|(&id, _)| id).collect();
         for id in behind {
             if let Some(t) = self.terminals.get_mut(&id) {
                 t.stale.retain(|&w| w != fd);
@@ -2856,6 +2878,7 @@ impl Core {
         if self.returned.contains_key(&id) && !self.terminals.get(&id).is_some_and(goes_on) {
             self.restore_changed = true;
         }
+        self.drew_taller(id);
     }
 
     /// Whether what runs in front of a Terminal's shell is worth watching:
@@ -3180,6 +3203,7 @@ impl Core {
 
     /// The Terminal will never carry output again: tell its watchers.
     fn output_ended(&mut self, id: u32) {
+        self.its_own(id);
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.ended = true;
         self.conversation_over(id);
@@ -3477,6 +3501,7 @@ impl Core {
             return Some(Reply::Failed { reason: "a handoff is already under way".into() });
         }
         self.open_gates();
+        self.all_their_own();
         // Both states are checked before either process commits: a version
         // that refused only one would leave a new Keeper with an old Core.
         let state = self.state(Some(requester)).encode();

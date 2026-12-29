@@ -146,6 +146,14 @@ final class ProgramScroll {
     /// The text is at rest and nothing more is seen to come: a tap is the program's. An
     /// answer can be waited for all the same, where the line is silent.
     private(set) var isStill = false
+    /// What the program would show on a taller screen, as long as it is not known yet which of
+    /// its rows are text.
+    private var tall: [DrawnRow]?
+    /// Until when the program is left where it stands, as the computer was asked for that: it
+    /// shows what is above it there, and from no other place.
+    private var waits: TimeInterval?
+    /// Its screen comes anew once more after that, and misses nothing.
+    private var comesAnew: TimeInterval?
     /// Nothing is seen to move, and no finger holds it. The program can be on its way there
     /// yet.
     var stands: Bool { motion.rests(within: 0.005) }
@@ -209,6 +217,41 @@ final class ProgramScroll {
             && terminal.inputGeneration == sent && terminal.scrollGeneration == generation
             && terminal.host?.selectedTerminal === terminal && !terminal.showingHistory && !terminal.isFinding && grid.alternate == alternate
             && grid.tracksMouse
+    }
+
+    // MARK: What is above its screen
+
+    /// The text of Claude Code goes on above the screen, and the finger is about to go there: it
+    /// stands at its end, and too little is known of what is above.
+    var wantsAbove: Bool {
+        guard claude, !isHalf, !asks, tall == nil, waits == nil, begins else { return false }
+        return text.area == nil || text.place + Self.enough > text.reach.upperBound
+    }
+    /// So many rows are a flick or two.
+    private static let enough = 100
+
+    /// The computer is asked for it.
+    func awaits(until time: TimeInterval) {
+        waits = time
+        comesAnew = time + 0.6
+    }
+
+    /// What the program shows on a taller screen, or nil where the computer had none for it. False
+    /// where that is not what this text goes on with.
+    @discardableResult
+    func learn(_ rows: [DrawnRow]?) -> Bool {
+        waits = nil
+        guard claude, let rows else { return false }
+        if text.area == nil, !isHalf, !ReelText.fits(rows, text.grid) { return false }
+        tall = rows
+        return learns()
+    }
+
+    private func learns() -> Bool {
+        guard let tall else { return true }
+        let lesson = text.learn(tall)
+        if lesson != .later { self.tall = nil }
+        return lesson != .nothing
     }
 
     // MARK: The finger
@@ -357,7 +400,7 @@ final class ProgramScroll {
         guard grid === place else { return }
         before = fed &+ 1 &- next.fed
         grid = next
-        isAnew = true
+        if let comesAnew, now < comesAnew { self.comesAnew = nil } else { isAnew = true }
         outputChanged(now: now)
     }
 
@@ -521,6 +564,7 @@ final class ProgramScroll {
             }
             peak = max(peak, climbed)
         }
+        if tall != nil { _ = learns() }
         if went { (isNear, isAbove, span) = (false, true, CGFloat(lines) * 3) }
         if text.leapt != nil, misses || looksBack { span = min(span, sight) }
     }
@@ -559,6 +603,11 @@ final class ProgramScroll {
         } else if motion.phase == .held, pull > 0.5, !isThere || motion.wanted > end + 0.3 {
             stays = false
         }
+        if let waits, now < waits {
+            isStill = false
+            return true
+        }
+        waits = nil
         guard drive(terminal, now) else { return false }
         // A late answer moves nothing that is shown where the program never gave one. Where
         // nothing at all was heard since it was asked, it can be on its way yet: a finger that
@@ -571,10 +620,10 @@ final class ProgramScroll {
         let isDrawn = isWhole || now - heard >= Self.frame
         if isStill, isDrawn, !(answered || trusted) || !self.isSilent(now) || sinceAsked(now) >= 2.5 { return false }
         if let band = text.band {
-            // Some screens of rows on either side: they are come back over, and what a
-            // program shows after it leapt is found among them.
+            // Some screens of rows on either side, and all that a taller one had: they are come
+            // back over, and what a program shows after it leapt is found among them.
             let top = CGFloat(band.lowerBound) - motion.place
-            let more = CGFloat(band.count) * 20
+            let more = max(CGFloat(band.count) * 20, 600)
             text.keep(Int((top - more).rounded(.down)), Int((top + CGFloat(band.count) + more).rounded(.up)))
         }
         return true

@@ -20,6 +20,7 @@ import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Sleep
 import com.bgnresearch.moonship.bridge.Turn
+import com.bgnresearch.moonship.terminal.TerminalAbove
 import com.bgnresearch.moonship.terminal.TerminalHistory
 import com.bgnresearch.moonship.terminal.TerminalHistoryPosition
 import com.bgnresearch.moonship.terminal.TerminalKey
@@ -447,6 +448,17 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
             if (page != null && host.bridge === bridge && ready && ticket == generation &&
                 screen === target && !isPreview
             ) complete(TerminalPage(page.top, page.start, page.end, page.data)) else complete(null)
+        }
+    }
+
+    /** The screen that its program would have if it were so many [rows] tall, at the place where it stands: Claude Code alone, and not from an older computer. */
+    fun above(rows: Int, complete: (TerminalAbove?) -> Unit) {
+        val bridge = host.bridge
+        val ticket = generation
+        if (bridge == null || !bridge.active || !ready || held || asleep || isPreview || raw || screen == null) return complete(null)
+        bridge.above(id, rows) { above ->
+            val counts = host.bridge === bridge && ticket == generation && !isPreview
+            complete(above?.takeIf { counts && it.data.size <= 4 shl 20 }?.let { TerminalAbove(it.columns, it.rows, it.data) })
         }
     }
 

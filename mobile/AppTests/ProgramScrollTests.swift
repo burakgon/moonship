@@ -101,6 +101,8 @@ struct ProgramScrollTests {
         func draw() {}
         /// It says when a frame is whole.
         var says: Bool { true }
+        /// It drew its text from that row on, on a taller screen.
+        func drew(from top: Int) {}
 
         var grid: [Row] {
             let line = String(repeating: "─", count: 46)
@@ -180,6 +182,7 @@ struct ProgramScrollTests {
             return (top != target || words != nil ? next : came.first.map { max(next, $0.time) } ?? .infinity) + takes
         }
         override var due: Double { min(own, line) }
+        override func drew(from top: Int) { drawn = min(drawn, top) }
 
         override func draw() {
             let now = own
@@ -409,6 +412,22 @@ struct ProgramScrollTests {
             told(session.screen, place)
         }
 
+        /// What the program shows on a screen of so many rows: the end of its text, and over the
+        /// first of them the message that it belongs to.
+        func tall(_ rows: Int) -> [DrawnRow] {
+            let view = rows - 5
+            let top = max(0, program.count - view)
+            var grid = program.text[top..<program.count].map { Row($0) }
+            if top > 0, let asked = program.text[...top].lastIndex(where: { $0.hasPrefix("❯ ") }) {
+                grid[0] = Row(program.text[asked])
+            }
+            grid += Array(repeating: Row(""), count: view - grid.count) + program.grid.suffix(5)
+            program.drew(from: top)
+            let screen = Screen(46, UInt16(rows))
+            for piece in pieces(grid) { screen.feed(Data(piece.utf8)) }
+            return session.painter.rows(of: screen)
+        }
+
         /// Every notch is a report of its own: 64 is up, 65 down.
         static func notches(_ packet: Data) -> Int {
             let text = String(decoding: packet, as: UTF8.self)
@@ -531,11 +550,11 @@ struct ProgramScrollTests {
     /// of the program comes in two pieces, so many seconds `apart`. So often as `behind`
     /// says the phone does not come after one: nothing is sent to it for a while then,
     /// and after that the whole screen. It is over soon after the last finger was
-    /// `lifted`.
+    /// `lifted`. Where the computer tells what is `above` the screen it takes so long for that.
     private func drag(
         _ finger: Finger, then others: [Finger] = [], _ stage: Stage, trip: Double, cut: Double = 0,
         apart: ClosedRange<Double> = 0...0.012, behind: Double = 0, memory: ProgramScroll.Memory? = nil,
-        lifted: Double = 4.8
+        lifted: Double = 4.8, above: Double? = nil
     ) throws -> Seen {
         let (program, session) = (stage.program, stage.session)
         session.terminal.host?.latency = trip * 1000
@@ -559,6 +578,13 @@ struct ProgramScrollTests {
         var (down, up) = (0.0, Double?.none)
         var (most, heads) = (-Double.infinity, 0.0)
         var waited = 0.0
+        var told: (time: Double, rows: [DrawnRow])?
+        if let above, wheel.wantsAbove {
+            // The program stands meanwhile, and its own screen comes anew after it.
+            wheel.awaits(until: start + trip * 2 + 0.25)
+            told = (start + trip + above, stage.tall(400))
+            back.append((start + trip + above + 0.01, "", program.grid))
+        }
         while seen.seconds < (up ?? down + 5) + lifted + 0.2 {
             seen.seconds += 1.0 / 60
             let time = start + seen.seconds
@@ -589,6 +615,10 @@ struct ProgramScrollTests {
                         comes += apart.lowerBound + dice.next() * (apart.upperBound - apart.lowerBound)
                     }
                 }
+            }
+            if let ready = told, ready.time <= time {
+                wheel.learn(ready.rows)
+                told = nil
             }
             while let next = back.first, next.time <= time {
                 back.removeFirst()
@@ -686,6 +716,29 @@ struct ProgramScrollTests {
             #expect(second.wrong == 0, "\(second.wrong) of \(second.frames) frames: \(second.first)")
             #expect(second.late <= 3.01, "\(second.late)")
             for (a, b) in zip(first.packets, first.packets.dropFirst()) { #expect(b.time - a.time > 0.044) }
+        }
+    }
+
+    /// The computer tells what is above the screen all at once: however long the way to it is, the
+    /// text goes as far as a finger throws it, and waits for nothing after its first answers.
+    @Test(arguments: [0.012, 0.09, 0.3]) func whatIsAboveTheScreenWaitsForNoLine(trip: Double) throws {
+        let finger = Finger(name: "flung", speed: 160, seconds: 0.15, lets: true)
+        var next = finger
+        next.after = 0.25
+        for view in [19, 33] {
+            let stage = try Stage(Claude(Self.conversation(900, seed: 7), view: view))
+            defer { stage.session.fleet.shutdown() }
+            let first = try drag(finger, then: [next, next], stage, trip: trip, above: 0.05)
+            #expect(first.wrong == 0, "\(first.wrong) of \(first.frames) frames: \(first.first)")
+            #expect(first.anew == 0 && first.stood < 0.06, "\(first.stood)")
+            // Over the longest way the second one comes down before the first has any answer.
+            #expect(first.way > 150, "\(first.way)")
+            // Another finger finds them all, down to the end and up again.
+            var back = finger
+            (back.speed, back.after) = (-160, 0.25)
+            let second = try drag(back, then: [back, next, next], stage, trip: trip, memory: first.memory, above: 0.05)
+            #expect(second.wrong == 0, "\(second.wrong) of \(second.frames) frames: \(second.first)")
+            #expect(second.late < 0.05 && second.stood < 0.06, "\(second.late), \(second.stood)")
         }
     }
 

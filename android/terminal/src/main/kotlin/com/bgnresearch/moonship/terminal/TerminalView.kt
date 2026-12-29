@@ -45,7 +45,7 @@ class TerminalView @JvmOverloads constructor(
         callbacks.onInputRejected()
     }
     internal val pages = HistoryPages(this)
-    private val touch = TerminalTouch(this)
+    internal val touch = TerminalTouch(this)
     private val access = TerminalAccessibility(this)
     private val selectionUi = SelectionControls(this)
     private val caretBounds = RectF()
@@ -172,6 +172,7 @@ class TerminalView @JvmOverloads constructor(
             if (value == null) lastSize = null
             tellOfTaps()
             access.contentChanged()
+            lookAbove()
         }
 
     private var resizing = false
@@ -193,7 +194,10 @@ class TerminalView @JvmOverloads constructor(
             cancelInput()
             isFocusableInTouchMode = value && !previewOnly
             isFocusable = value && !previewOnly
-            if (value) pages.warm()
+            if (value) {
+                pages.warm()
+                lookAbove()
+            }
             access.contentChanged()
             invalidate()
         }
@@ -527,6 +531,7 @@ class TerminalView @JvmOverloads constructor(
                 if (moves) updateProjection()
                 touch.output()
                 lookBelow()
+                lookAbove()
                 forgetGone(source)
                 if (source.synchronizedDrawing || readingHistory) return
             }
@@ -608,6 +613,25 @@ class TerminalView @JvmOverloads constructor(
         val row = (if (touch.scrolls) touch.last else live.displayFrame?.pointsDown()) ?: return null
         return (height - grid.top - (row + 1) * grid.rowHeight).roundToInt().coerceAtLeast(0)
     }
+
+    /** What is above the screen of Claude Code, as the computer told it. */
+    internal val above = RowsAbove(this)
+
+    /** The rows above the screen of Claude Code are asked for before a finger wants them. */
+    private fun lookAbove() {
+        if (inputEnabled && !previewOnly && screen?.alternate == true && callbacks.showsClaudeCode()) above.look()
+    }
+
+    /**
+     * Whether what is above the screen of its program can be asked for: that shows it from where it stands, and stands where it stood only at the
+     * end of its text.
+     */
+    internal val standsAtEnd: Boolean
+        get() {
+            val live = screen?.takeUnless { it.isClosed || readingHistory } ?: return false
+            return acceptsPointer && programScrollEnabled && live.alternate && live.tracksMouse && !live.synchronizedDrawing &&
+                callbacks.showsClaudeCode() && live.displayFrame?.pointsDown() == null
+        }
 
     /** The program shows the end of its text: Claude Code goes there for Control and End, from wherever it is, and whatever stands in its field. */
     fun toEndOfText(): Boolean = submit(TerminalCommand.Keys(TerminalKey.END, TerminalKey.CTRL), consume = false)
@@ -800,6 +824,7 @@ class TerminalView @JvmOverloads constructor(
         removeCallbacks(step)
         removeCallbacks(giveUp)
         removeCallbacks(dropPictures)
+        above.forget()
         moving = false
         waiting = false
         stand.forget()
@@ -818,6 +843,7 @@ class TerminalView @JvmOverloads constructor(
             inputEnabled = false
             awaitingScreen = false
             if (screen != null) screen = null else discardState()
+            above.forget()
             callbacks = Unbound
             lastSize = null
             lastPosition = null

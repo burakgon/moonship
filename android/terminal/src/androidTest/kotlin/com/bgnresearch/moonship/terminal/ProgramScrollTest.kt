@@ -44,6 +44,12 @@ internal open class Pager(screen: TerminalScreen) : Events() {
         return super.onWrite(bytes, wheel)
     }
 
+    /** What it shows on a screen of so many [rows] at the end of its text. */
+    fun tall(rows: Int): TerminalAbove {
+        val text = List(rows - 2) { line("row ${LINES - (rows - 2) + it}", 40) }
+        return TerminalAbove(COLUMNS, rows, ("\u001b[H" + (listOf(line("title", 46)) + text + line("> ", 51)).joinToString("\r\n")).encodeToByteArray())
+    }
+
     fun show(row: Int) {
         top = row
         // As many colors as rows are seen of one drag.
@@ -406,6 +412,72 @@ class ProgramScrollTest {
             awaitFrames()
             assertEquals(pager.writes.drop(sent).toString(), 1, pager.writes.size - sent)
             assertTrue(pager.writes.last(), pager.writes.last().startsWith("\u001b[<0;"))
+        } finally {
+            onMain {
+                view.release()
+                screen.close()
+            }
+        }
+    }
+
+    /**
+     * What is above the screen of Claude Code is asked for as that has come to rest, and not once more while it shows the same. A finger goes there
+     * before any answer to its wheel comes.
+     */
+    @Test fun whatIsAboveTheScreenIsThereBeforeAFingerWantsIt() {
+        val asks = mutableListOf<(TerminalAbove?) -> Unit>()
+        lateinit var pager: Pager
+        lateinit var screen: TerminalScreen
+        lateinit var view: TerminalView
+        var y = 200f
+        fun asked(count: Int) {
+            val end = SystemClock.uptimeMillis() + 3000
+            while (asks.size < count && SystemClock.uptimeMillis() < end) SystemClock.sleep(20)
+            assertEquals(count, asks.size)
+        }
+        try {
+            onMain {
+                screen = TerminalScreen(COLUMNS, ROWS, initial = MODES)
+                pager = object : Pager(screen) {
+                    override fun showsClaudeCode() = true
+                    override fun onRequestAbove(rows: Int, complete: (TerminalAbove?) -> Unit) { asks += complete }
+                }
+                pager.turns = true
+                pager.show(LINES - VIEW)
+                view = terminalView(screen, pager)
+                view.fit(COLUMNS * view.painter.cellWidth, ROWS * view.painter.cellHeight)
+                pager.show(LINES - VIEW)
+            }
+            asked(1)
+            onMain {
+                assertNull(view.above.rows)
+                asks[0](pager.tall(120))
+                assertEquals(120, view.above.rows?.size)
+                pager.show(LINES - VIEW)
+            }
+            SystemClock.sleep(900)
+            asked(1)
+            onMain { view.event(MotionEvent.ACTION_DOWN, 200f, y) }
+            fun moves(answers: Boolean) {
+                onMain {
+                    y += 40f
+                    view.event(MotionEvent.ACTION_MOVE, 200f, y)
+                    if (answers) pager.answer()
+                }
+                awaitFrames(1)
+            }
+            repeat(4) { moves(answers = true) }
+            val there = pager.top
+            repeat(12) { moves(answers = false) }
+            onMain {
+                assertEquals(1, asks.size)
+                val scroll = checkNotNull(view.touch.shown)
+                val gone = (16 * 40f - ViewConfiguration.get(view.context).scaledTouchSlop) / view.painter.cellHeight
+                assertEquals("its program is at $there", gone.toDouble(), scroll.place, 1.5)
+                assertTrue("${scroll.place}", scroll.place > LINES - VIEW - there + 2)
+                for (row in 0..scroll.place.toInt() + 60) assertNotNull("$row", scroll.text[-row])
+                view.event(MotionEvent.ACTION_UP, 200f, y)
+            }
         } finally {
             onMain {
                 view.release()

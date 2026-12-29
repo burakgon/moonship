@@ -57,6 +57,7 @@ import com.bgnresearch.moonship.kit.TabChip
 import com.bgnresearch.moonship.kit.TabSign
 import com.bgnresearch.moonship.kit.TurningRing
 import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.terminal.TerminalAbove
 import com.bgnresearch.moonship.terminal.TerminalCallbacks
 import com.bgnresearch.moonship.terminal.TerminalDirection
 import com.bgnresearch.moonship.terminal.TerminalGesture
@@ -139,6 +140,7 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
 
     override fun showsClaudeCode() = session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude
     override fun latency() = host.health.latency?.let { it / 1000 }
+    override fun onRequestAbove(rows: Int, complete: (TerminalAbove?) -> Unit) = session.above(rows, complete)
 
     override fun preferHistoryForFingerPan(): Boolean {
         val facts = session.facts

@@ -8,6 +8,8 @@ sealed interface Reply {
     data class Exited(val status: Int) : Reply
     data class Attached(val columns: Int, val rows: Int, val length: Long) : Reply
     class Scroll(val top: Long, val start: Long, val end: Long, val data: ByteArray) : Reply
+    /** The rows of a taller screen of the same program, without what is linked and drawn in them. */
+    class Above(val columns: Int, val rows: Int, val data: ByteArray) : Reply
     data class Numbered(val first: Long) : Reply
     data class Layout(val sidebar: Sidebar) : Reply
     data class Info(val facts: Facts) : Reply
@@ -56,6 +58,13 @@ sealed interface Reply {
                     Moved(p, start)
                 }
                 22 -> Turns(List(count(limit = 64)) { turn() })
+                28 -> {
+                    val packed = int()
+                    val columns = packed ushr 16
+                    val rows = packed and 65535
+                    verify(columns in 1..1024 && rows in 1..512)
+                    Above(columns, rows, blob())
+                }
                 else -> throw LinkException(Failure.Invalid)
             }
         }

@@ -212,6 +212,51 @@ struct ReelTests {
         #expect(text.reach == 7...9)
     }
 
+    /// Claude Code shows more of its text where its screen has more rows: with them it is known as
+    /// if a finger had gone over it, and the program has measured it.
+    @Test func aTallerScreenTellsTheRowsAbove() {
+        /// Its screen at the end of the text, from that row on; the message that it belongs to
+        /// lies over the first one.
+        func tall(_ first: Int, blank: Int = 0) -> [ReelText<Int>.Row] {
+            var words = (first..<512).map { "row \($0)" } + ["", "prompt"]
+            words[0] = "the message"
+            for row in 0..<blank { words[row] = "" }
+            return rows(words, ground: blank > 0 ? [:] : [0: 5])
+        }
+        #expect(ReelText.fits(tall(100), page(500)))
+        #expect(!ReelText.fits(tall(100), page(40)) && !ReelText.fits(page(500), page(500)))
+        var text = ReelText(page(500), leaps: true)
+        // Which rows are text is only known once they went.
+        #expect(text.learn(tall(100)) == .later)
+        #expect(text.take(page(498), direction: 1, asked: true) == .moved(2))
+        #expect(text.reach == 0...2)
+        #expect(text.learn(tall(100)) == .above(498 - 101))
+        #expect(text.reach == 0...(500 - 101) && text.measured == 500 - 101)
+        for row in 101..<512 { #expect(text[row - 500]?.row.words == words(["row \(row)"])[0], "\(row)") }
+        #expect(text[100 - 500] == nil)
+        // It is found among them wherever it goes, and all of them stay.
+        text.keep(-700, 700)
+        #expect(text.take(page(300), direction: 1, asked: true) == .moved(198))
+        #expect(text.place == 200 && text.reach == 0...(500 - 101))
+        // One that is still at it has drawn the last rows alone.
+        text = ReelText(page(500), leaps: true)
+        _ = text.take(page(498), direction: 1, asked: true)
+        #expect(text.learn(tall(100, blank: 300)) == .above(498 - 400))
+        // The text has gone on since, and its last rows say something else.
+        text = ReelText(page(503), leaps: true)
+        _ = text.take(page(501), direction: 1, asked: true)
+        #expect(text.learn(tall(100)) == .above(501 - 101))
+        // Another text, or another part of it.
+        text = ReelText(page(700), leaps: true)
+        _ = text.take(page(698), direction: 1, asked: true)
+        #expect(text.learn(tall(100)) == .nothing && text.reach == 0...2)
+        // A short one begins there: blank rows stand between its end and the foot.
+        let short = rows((0..<30).map { "row \($0)" } + Array(repeating: "", count: 80) + ["", "prompt"])
+        text = ReelText(page(18), leaps: true)
+        _ = text.take(page(17), direction: 1, asked: true)
+        #expect(text.learn(short) == .above(17) && text.reach == 0...18)
+    }
+
     /// Rows that come again and again are no place that was seen.
     @Test func aTextIsOnlyFoundAgainWhereItsRowsTellOnePlace() {
         func table(_ top: Int) -> [ReelText<Int>.Row] {

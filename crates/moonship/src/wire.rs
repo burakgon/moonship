@@ -282,6 +282,11 @@ pub enum Request {
     /// The rows of a Terminal from row `top` on, as many as its screen
     /// has, history rows numbered as `vt::Screen::history_total` says.
     Scrollback { id: u32, top: u64 },
+    /// What the program in Terminal `id`, which scrolls by itself, would
+    /// show on a screen of `rows` rows: what is on its own, and what is above
+    /// that (0.54, `core::above`). Answered `Above`; or `Failed`, by one of
+    /// before too, and what is above comes as the wheel is turned.
+    Above { id: u32, rows: u16 },
     /// Where every Terminal sits.
     Layout,
     /// Make Terminal `id` a Pane on a side of `target`: 0 left, 1 right,
@@ -447,6 +452,9 @@ pub enum Reply {
     /// keeps, `start`, and the screen's first, `end`), as bytes that draw
     /// them on a fresh screen of the Terminal's size.
     Scrollback { top: u64, start: u64, end: u64, bytes: Vec<u8> },
+    /// The rows a program shows on a screen of this size, as bytes that draw
+    /// them on a fresh one.
+    Above { cols: u16, rows: u16, bytes: Vec<u8> },
     /// Follows `Attached`: the number the screen's first row has, as the
     /// history counts rows. Viewers that do not know it ignore it.
     Numbered { first: u64 },
@@ -684,6 +692,7 @@ impl Request {
     pub const NETWORK_TAG: u8 = 73;
     pub const VOICE_TAG: u8 = 75;
     pub const BROWSER_TAG: u8 = 76;
+    pub const ABOVE_TAG: u8 = 77;
     pub const HEAR_TAG: u8 = 140;
     pub const HEAR_SOUND_TAG: u8 = 141;
     pub const AROUND_TAG: u8 = 150;
@@ -769,6 +778,7 @@ impl Request {
             Request::Consult(call) => { call.write(w.tag(40)); &mut w }
             Request::Status => w.tag(10),
             Request::Scrollback { id, top } => w.tag(11).u32(*id).u64(*top),
+            Request::Above { id, rows } => w.tag(Self::ABOVE_TAG).u32(*id).u32(u32::from(*rows)),
             Request::Layout => w.tag(12),
             Request::Join { id, target, side } => w.tag(13).u32(*id).u32(*target).u32(*side),
             Request::Tab { id, at } => w.tag(14).u32(*id).u32(*at),
@@ -845,6 +855,7 @@ impl Request {
             Self::ATTACH_TAG => Request::Attach { id: r.u32()? },
             10 => Request::Status,
             11 => Request::Scrollback { id: r.u32()?, top: r.u64()? },
+            Self::ABOVE_TAG => Request::Above { id: r.u32()?, rows: u16::try_from(r.u32()?).ok()? },
             12 => Request::Layout,
             13 => Request::Join { id: r.u32()?, target: r.u32()?, side: r.u32()? },
             14 => Request::Tab { id: r.u32()?, at: r.u32()? },
@@ -998,6 +1009,7 @@ impl Reply {
                 &mut w
             }
             Reply::Scrollback { top, start, end, bytes } => w.tag(11).u64(*top).u64(*start).u64(*end).bytes(bytes),
+            Reply::Above { cols, rows, bytes } => w.tag(28).u32(u32::from(*cols) << 16 | u32::from(*rows)).bytes(bytes),
             Reply::Numbered { first } => w.tag(12).u64(*first),
             Reply::Sidebar(sidebar) => {
                 w.tag(13);
@@ -1088,6 +1100,10 @@ impl Reply {
                 Reply::Agents { agents }
             }
             11 => Reply::Scrollback { top: r.u64()?, start: r.u64()?, end: r.u64()?, bytes: r.bytes()?.to_vec() },
+            28 => {
+                let size = r.u32()?;
+                Reply::Above { cols: (size >> 16) as u16, rows: size as u16, bytes: r.bytes()?.to_vec() }
+            }
             12 => Reply::Numbered { first: r.u64()? },
             // What a newer Core adds at their end is left unread.
             13 => return Sidebar::read(&mut r).map(Box::new).map(Reply::Sidebar),

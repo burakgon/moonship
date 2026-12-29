@@ -226,6 +226,8 @@ impl Screen {
                 scrolled: 0,
                 history_total: 0,
                 history_epoch: 0,
+                wiped: false,
+                anew: 0,
                 clusters: Clusters::default(),
                 links: Links::default(),
                 cell_pixels: None,
@@ -691,6 +693,38 @@ impl Screen {
         }
         write_pen(&mut out, &g.links, &mut style, Style::DEFAULT);
         out
+    }
+
+    /// The rows of the screen shown, as bytes that draw them on a fresh one
+    /// of its size: what they say and how it looks, without the links, the
+    /// images and all else that a snapshot has.
+    pub fn drawn(&self) -> Vec<u8> {
+        let g = &self.grid;
+        let mut out = b"\x1b[?25l".to_vec();
+        let mut style = Style::DEFAULT;
+        let mut plain: Vec<Cell> = Vec::with_capacity(g.cols());
+        for (at, row) in g.cells.iter().enumerate() {
+            if row.iter().all(|cell| *cell == Cell::BLANK) {
+                continue;
+            }
+            plain.clear();
+            plain.extend(row.iter().map(|&cell| {
+                let mut cell = cell;
+                cell.style = cell.style.unlinked();
+                cell
+            }));
+            out.extend_from_slice(format!("\x1b[{};1H", at + 1).as_bytes());
+            g.write_row(&mut out, &plain, &mut style);
+        }
+        write_pen(&mut out, &g.links, &mut style, Style::DEFAULT);
+        out
+    }
+
+    /// How many frames the program drew with the whole screen erased first,
+    /// as one does that was told another size: counted as each ends (mode
+    /// 2026).
+    pub fn anew(&self) -> u64 {
+        self.grid.anew
     }
 
     /// Whether the visible cells from `from` to `to`, both included, as
@@ -1667,6 +1701,10 @@ struct Grid {
     /// Bumped whenever existing history rows are renumbered or cleared, so
     /// an incremental find knows to start over.
     history_epoch: u64,
+    /// Whether the frame the program is drawing (mode 2026) erased the whole
+    /// screen first, and how many whole ones did.
+    wiped: bool,
+    anew: u64,
 }
 
 /// Grapheme clusters too long to fit in a cell, which cells name by
@@ -2707,6 +2745,7 @@ impl Grid {
                             self.prompts.forget_from(self.history_total);
                         }
                         self.images.clear_shown(rows);
+                        self.wiped |= self.modes.synchronized;
                     }
                     _ => self.erase_line(how),
                 }
@@ -2786,7 +2825,12 @@ impl Grid {
             1004 => self.modes.focus_events = on,
             1007 => self.modes.alternate_scroll = on,
             2004 => self.modes.bracketed_paste = on,
-            2026 => self.modes.synchronized = on,
+            2026 => {
+                if !on && std::mem::take(&mut self.wiped) {
+                    self.anew += 1;
+                }
+                self.modes.synchronized = on;
+            }
             47 | 1047 | 1049 => match on {
                 true => self.enter_alternate(mode == 1049),
                 false => self.leave_alternate(mode == 1049),

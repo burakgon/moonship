@@ -394,7 +394,7 @@ class Request private constructor(
         else -> 20_000L
     }
     internal val blocksRecovery get() = when (tag) {
-        8, 11, 21, 39, 42, 64, 65, 130, 131, 132 -> false
+        8, 11, 21, 39, 42, 64, 65, 77, 130, 131, 132 -> false
         40 -> variant != 2 && variant != 11 && variant != 14
         62 -> directoryOperation == null
         // What only reads, and what is asked again with the key it was asked with.
@@ -444,6 +444,9 @@ class Request private constructor(
         internal fun resize(id: Int, size: GridSize) = command(8, id) { grid(size) }
         fun attach(id: Int) = command(9, id)
         fun scroll(id: Int, top: Long) = command(11, id) { long(top) }
+        /** What Claude Code would show on a screen of so many [rows], at the place where it stands (0.54): it keeps what is above its screen to
+         * itself. An older computer calls it malformed: see [Bridge.above]. */
+        internal fun above(id: Int, rows: Int) = command(77, id, rows)
         fun join(id: Int, other: Int, side: Side) = command(13, id, other, side.ordinal)
         fun tab(id: Int, at: Int) = command(14, id, at)
         fun move(id: Int, at: Int) = command(15, id, at)

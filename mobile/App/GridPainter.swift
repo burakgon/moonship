@@ -227,10 +227,14 @@ final class GridPainter {
                 context.setFillColor(fg.cgColor)
                 sprites.draw(mask, in: r, using: context)
             } else if !string.isEmpty && string != " " {
-                let line = layout(string, font: Int(run.attrs & 1) + Int((run.attrs & 4) >> 1))
+                let font = Int(run.attrs & 1) + Int((run.attrs & 4) >> 1)
                 context.setFillColor(fg.cgColor)
-                context.textPosition = CGPoint(x: r.minX, y: r.minY + baseline)
-                CTLineDraw(line, context)
+                if run.columns == 1, let sign = Self.asText(string) {
+                    draw(sign: layout(sign, font: font), in: r, using: context)
+                } else {
+                    context.textPosition = CGPoint(x: r.minX, y: r.minY + baseline)
+                    CTLineDraw(layout(string, font: font), context)
+                }
             }
             if run.underline != 0 {
                 context.setFillColor(color(run.underlineColor, fallback: fg).cgColor)
@@ -243,6 +247,31 @@ final class GridPainter {
                 if run.attrs & 128 != 0 { context.fill(CGRect(x: r.minX, y: r.minY, width: r.width, height: 1)) }
             }
         }
+    }
+
+    /// A sign that is text as long as nothing says otherwise, and could be an emoji: with the
+    /// character that asks for its text. The first font that iOS finds for “⏺” is the one of the
+    /// emoji, which are in color and two cells wide.
+    static func asText(_ string: String) -> String? {
+        let signs = string.unicodeScalars
+        guard let sign = signs.first, signs.count == 1, sign.value > 0x7F, sign.properties.isEmoji,
+            !sign.properties.isEmojiPresentation
+        else { return nil }
+        return string + "\u{FE0E}"
+    }
+
+    /// The font that has it need not be of the cells' width: a wider one is made smaller, about
+    /// the middle of a letter.
+    private func draw(sign line: CTLine, in cell: CGRect, using context: CGContext) {
+        let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+        let scale = width > cell.width * 1.1 ? cell.width / width : 1
+        let up = CTFontGetXHeight(fonts[0] as CTFont) / 2 * (1 - scale)
+        context.saveGState()
+        context.translateBy(x: cell.minX, y: cell.minY + baseline - up)
+        context.scaleBy(x: scale, y: scale)
+        context.textPosition = .zero
+        CTLineDraw(line, context)
+        context.restoreGState()
     }
 
     // MARK: Rows by themselves

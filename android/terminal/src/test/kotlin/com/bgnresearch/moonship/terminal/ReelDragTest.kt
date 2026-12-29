@@ -104,6 +104,28 @@ class ReelDragTest {
         check()
     }
 
+    /**
+     * The computer tells what is above the screen all at once: however long the way to it is, the text goes as far as a finger throws it, and waits
+     * for nothing after its first answers.
+     */
+    @Test fun whatIsAboveTheScreenWaitsForNoLine() {
+        val fling = Finger("flung 160 rows/s", 160.0, 0.15, flings = true)
+        val next = fling.copy(soon = 0.25)
+        for (view in listOf(33, 19)) for (trip in listOf(0.012, 0.09, 0.3)) for (fingers in listOf(
+            listOf(fling), listOf(fling, next, next),
+            // Down to its end, and up again.
+            listOf(fling, next, fling.copy(speed = -160.0), next.copy(speed = -160.0), next, next))) {
+            val all = Seen()
+            for (seed in 1..TEXTS) all.add(
+                ReelTrial(trip, fingers, seed * 77L, claude = true, stalls = 0.05, above = 0.05, limit = 12.0) { Claude(document(900, it), view) }.run())
+            val name = "${fingers.size} of them, $view rows, $trip s"
+            // It was up to eight seconds over the slowest way, with a few rows for each answer.
+            if (all.over > 1.8 + trip * 6) wrong += "$name: ${all.over} s until it stands"
+            note(name, all)
+        }
+        check()
+    }
+
     /** A question can leave the text a few rows. */
     @Test fun aFewRowsOfTextGoAsWell() {
         for (view in listOf(10, 8, 6, 5)) for (trip in listOf(0.012, 0.09)) for (finger in ReelTrial.FINGERS)

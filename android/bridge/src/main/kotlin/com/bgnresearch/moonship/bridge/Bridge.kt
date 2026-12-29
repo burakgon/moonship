@@ -101,6 +101,8 @@ class Bridge private constructor(
     private val receipts = Receipts()
     private var presentation: Int? = null
     private var supportsPresentation: Boolean? = null
+    /** The computer said that it knows no request for what is above a program's screen: it is an older one, and not asked again. */
+    private var lacksAbove = false
     private val sizes = mutableMapOf<Int, GridSize>()
     private val offers = ArrayDeque<Int>()
 
@@ -451,6 +453,19 @@ class Bridge private constructor(
             open(request, true, receive)
         } catch (error: LinkException) {
             receive(Result.failure(error))
+        }
+    }
+
+    /**
+     * The rows of the screen that Claude Code in that Terminal would have if it were so many [rows] tall. Null where the computer has no such, or
+     * knows no such request.
+     */
+    fun above(id: Int, rows: Int, receive: (Reply.Above?) -> Unit) {
+        if (!active || lacksAbove) return receive(null)
+        submit(Request.above(id, rows)) { result ->
+            val error = result.exceptionOrNull() as? LinkException
+            if (active && error != null && (error.failure == Failure.Ended || error.detail == "malformed request")) lacksAbove = true
+            receive(result.getOrNull() as? Reply.Above)
         }
     }
 

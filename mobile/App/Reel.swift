@@ -735,6 +735,75 @@ struct ReelText<Ink> {
         return isOne ? best?.place : nil
     }
 
+    /// What was learned of a taller screen of the program.
+    enum Lesson: Equatable {
+        /// Which rows of the grid are its text is not known yet, or not where that is.
+        case later
+        /// It shows nothing of what is known of the text.
+        case nothing
+        /// So many rows above those in sight are known with it.
+        case above(Int)
+    }
+
+    /// The rows that the program would show if its screen were that `tall`, as it was asked for
+    /// where it stood at the end of its text: those above the known ones are known now, too,
+    /// and the program has measured them. What stands below its text there is what stands
+    /// below it here.
+    mutating func learn(_ tall: [Row]) -> Lesson {
+        guard leaps, isle == nil, let area, let band, let seen else { return .later }
+        let own = area.lowerBound..<(tall.count - (grid.count - area.upperBound))
+        guard own.count > area.count,
+            let shift = Self.shift(of: tall, in: own, to: { seen.contains($0) ? rows[$0]?.row.words : nil }, seen)
+        else { return .nothing }
+        // A program that is still at it draws the last rows first. Over the very first one can lie
+        // the message that the text belongs to.
+        guard var first = own.first(where: { tall[$0].row.words != 0 }) else { return .nothing }
+        if first == own.lowerBound, tall[first].row.ground != 0 { first += 1 }
+        for row in first..<max(first, seen.lowerBound + shift) { rows[row - shift] = tall[row] }
+        self.seen = min(seen.lowerBound, first - shift)...seen.upperBound
+        oldest = min(oldest ?? first - shift, first - shift)
+        return .above(max(0, band.lowerBound - place - self.seen!.lowerBound))
+    }
+
+    /// Whether that taller screen shows the text of this grid, as far as can be told before it
+    /// is known which rows that is: what a program has below it are a few at the foot.
+    static func fits(_ tall: [Row], _ grid: [Row]) -> Bool {
+        guard tall.count > grid.count, grid.count >= 12 else { return false }
+        let rows = 1...(grid.count - max(6, grid.count / 4))
+        return shift(of: tall, in: tall.indices, to: { grid[$0].row.words }, rows) != nil
+    }
+
+    /// How much further down the known rows stand in that taller screen, if enough of them do, and
+    /// all in one place.
+    private static func shift(
+        of tall: [Row], in own: Range<Int>, to words: (Int) -> UInt64?, _ seen: ClosedRange<Int>
+    ) -> Int? {
+        var known = [UInt64: [Int]]()
+        for n in seen { if let words = words(n), words != 0 { known[words, default: []].append(n) } }
+        var votes = [Int: Int]()
+        for row in own { for n in known[tall[row].row.words] ?? [] { votes[row - n, default: 0] += 1 } }
+        var best: (shift: Int, score: Int)?
+        var isOne = true
+        for (shift, count) in votes where count >= 3 && count * 3 >= best?.score ?? 0 {
+            var (hits, misses, said) = (0, 0, Set<UInt64>())
+            for n in max(seen.lowerBound, own.lowerBound - shift)...min(seen.upperBound, own.upperBound - 1 - shift) {
+                guard let words = words(n) else { continue }
+                if words != tall[n + shift].row.words {
+                    misses += 1
+                } else if words != 0 {
+                    hits += 1
+                    said.insert(words)
+                }
+            }
+            // The last rows can have gone on since: the time that a command takes, and what it says.
+            let score = hits * 3 - misses
+            guard said.count >= 3, misses * 2 <= hits, score >= best?.score ?? 1 else { continue }
+            isOne = score != best?.score
+            best = (shift, score)
+        }
+        return isOne ? best?.shift : nil
+    }
+
     /// Whether enough rows are known of what a grid shows at that `place` to find it
     /// by them.
     private func knows(_ place: Int) -> Bool {

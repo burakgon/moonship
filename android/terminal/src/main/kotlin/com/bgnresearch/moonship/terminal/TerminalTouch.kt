@@ -144,17 +144,31 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             // Beside the text the wheel can be for something else.
             val row = hit.row.coerceIn(rows)
             val at = if (row == hit.row) hit else hit.copy(row = row, y = row * view.painter.cellHeight + view.painter.cellHeight / 2)
-            program?.resume(at) ?: scroll(screen, at)
+            program?.resume(at) ?: scroll(screen, at, up = pull.depth < 0)
             leads = true
         }
         program?.lead(-pull.pace * dt)
     }
 
     /** The program's text is scrolled from here on, and what is marked of it goes along. */
-    private fun scroll(screen: TerminalScreen, hit: GridHit) {
+    private fun scroll(screen: TerminalScreen, hit: GridHit, up: Boolean) {
         view.mark?.look()
-        program = ProgramScroll(view, screen, hit, memory).also { view.mark?.follow(it) }
+        program = ProgramScroll(view, screen, hit, memory).also {
+            view.mark?.follow(it)
+            asksAbove(it, screen, up)
+        }
         memory = null
+    }
+
+    /** The finger is about to go to older rows of the text of Claude Code: they are here, or on their way as soon as the computer has them. */
+    private fun asksAbove(scroll: ProgramScroll, screen: TerminalScreen, up: Boolean) {
+        val above = view.above
+        val known = above.rows
+        if (known != null && scroll.learn(known) && (above.isWhole || !scroll.wantsAbove)) return
+        // Where pictures stand on it, the screen that comes after is no more the same one.
+        if (!above.isAsking && !(up && scroll.wantsAbove && screen.frame.imageCount == 0) || !view.standsAtEnd) return
+        scroll.awaits(0.25 + min(0.5, (view.callbacks.latency() ?: 0.0) * 2))
+        above.ask { scroll.learn(it) }
     }
 
     fun onTouch(e: MotionEvent): Boolean {
@@ -367,7 +381,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         when {
             ownsWheel && screen.tracksMouse && hit != null && screen.columns * screen.rows <= 65536 -> {
                 mode = Mode.PROGRAM
-                program?.resume(hit) ?: scroll(screen, hit)
+                program?.resume(hit) ?: scroll(screen, hit, up = dy > 0)
             }
             ownsWheel && hit != null -> { mode = Mode.ALT; remainder = 0f }
             pages.begin() -> { mode = Mode.PAN; past = 0.0 }

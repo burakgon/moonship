@@ -71,6 +71,58 @@ class ReelTest {
         return rows(words + "" + "prompt", ground)
     }
 
+    /** What a taller screen of the program shows is known at once, as far up as that goes. */
+    @Test fun aTallerScreenTellsTheRowsAbove() {
+        /** The rows of a conversation from [top], and what is below it. */
+        fun view(top: Int) = rows((0 until 12).map { "row ${top + it}" } + "" + "prompt")
+        /** Its screen at the end of the text, from the [first] row on; the message that it belongs to lies over that one. */
+        fun tall(first: Int, blank: Int = 0): List<ReelText.Row<String>> {
+            val words = ((first until 512).map { "row $it" } + "" + "prompt").toMutableList()
+            words[0] = "the message"
+            for (row in 0 until blank) words[row] = ""
+            return rows(words, if (blank > 0) emptyMap() else mapOf(0 to 5L))
+        }
+        assertTrue(ReelText.fits(tall(100), view(500)))
+        assertFalse(ReelText.fits(tall(100), view(40)))
+        assertFalse(ReelText.fits(view(500), view(500)))
+        var text = ReelText(view(500), leaps = true)
+        // Which rows are text is only known once they went.
+        assertEquals(ReelText.Lesson.Later, text.learnAbove(tall(100)))
+        assertEquals(ReelText.Change.Moved(2), text.take(view(498), 1, asked = true))
+        assertEquals(0..2, text.reach)
+        assertEquals(ReelText.Lesson.Above(498 - 101), text.learnAbove(tall(100)))
+        assertEquals(0..500 - 101, text.reach)
+        assertEquals(500 - 101, text.measured)
+        for (row in 101 until 512) assertEquals("$row", mark("row $row"), text[row - 500]?.row?.words)
+        assertNull(text[100 - 500])
+        // It is found among them wherever it goes, and all of them stay.
+        text.keep(-700, 700)
+        assertEquals(ReelText.Change.Moved(198), text.take(view(300), 1, asked = true))
+        assertEquals(200, text.place)
+        assertEquals(0..500 - 101, text.reach)
+        // The next drag has them, too.
+        assertEquals(0..500 - 101, text.again(view(300)).reach)
+        // One that is still at it has drawn the last rows alone.
+        text = ReelText(view(500), leaps = true)
+        text.take(view(498), 1, asked = true)
+        assertEquals(ReelText.Lesson.Above(498 - 400), text.learnAbove(tall(100, blank = 300)))
+        // The text has gone on since.
+        text = ReelText(view(503), leaps = true)
+        text.take(view(501), 1, asked = true)
+        assertEquals(ReelText.Lesson.Above(501 - 101), text.learnAbove(tall(100)))
+        // Another part of it.
+        text = ReelText(view(700), leaps = true)
+        text.take(view(698), 1, asked = true)
+        assertEquals(ReelText.Lesson.None, text.learnAbove(tall(100)))
+        assertEquals(0..2, text.reach)
+        // A short one begins there: blank rows stand between its end and the foot.
+        val short = rows((0 until 30).map { "row $it" } + List(80) { "" } + "" + "prompt")
+        text = ReelText(view(18), leaps = true)
+        text.take(view(17), 1, asked = true)
+        assertEquals(ReelText.Lesson.Above(17), text.learnAbove(short))
+        assertEquals(0..18, text.reach)
+    }
+
     /**
      * What Claude Code writes before the finger's first answer is there has its text go to newer rows. What the finger took hold of stays
      * under it all the same.

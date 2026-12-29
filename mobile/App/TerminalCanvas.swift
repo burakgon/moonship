@@ -381,6 +381,8 @@ final class GridView: UIView {
     private var program: ProgramScroll?
     /// What the last drag over a program saw of its text.
     private var memory: ProgramScroll.Memory?
+    /// What is above its screen, as the computer told it.
+    private let above = RowsAbove()
     /// How fast the history went as a finger stopped it: a flick after it adds up.
     private var caught: (speed: CGFloat, time: CFTimeInterval)?
     private var clock: CADisplayLink?
@@ -520,11 +522,13 @@ final class GridView: UIView {
                 setNeedsDisplay()
             }
             lookBelow()
+            lookAbove()
         }
         if self.active != active {
             self.active = active
             if active { accessibilityTraits.insert(.selected) } else { accessibilityTraits.remove(.selected) }
             setNeedsDisplay()
+            if active { lookAbove() }
         }
         if painter?.theme != theme || painter?.type != type {
             painter = GridPainter(theme: theme, type: type, scale: scale)
@@ -563,6 +567,7 @@ final class GridView: UIView {
         marking = nil
         cancelGlide(settle: true)
         memory = nil
+        above.forget()
         terminal?.onAnew = nil
         historyRows.reset()
         surface.clear()
@@ -1173,6 +1178,43 @@ final class GridView: UIView {
         }
     }
 
+    /// The rows above the screen of Claude Code are asked for before a finger wants them.
+    private func lookAbove() {
+        guard let terminal, terminal.live?.alternate == true, AgentName.program(terminal.facts) == "claude" else { return }
+        above.look { [weak self] in
+            guard let self, active, acceptsWheel, program == nil, let painter, let terminal = self.terminal,
+                let screen = terminal.live, standsAtEnd(terminal, screen, painter)
+            else { return nil }
+            return (terminal, painter, screen)
+        }
+    }
+
+    /// Whether what is above the screen of its program can be asked for: that shows it from where it
+    /// stands, and stands where it stood only at the end of its text.
+    private func standsAtEnd(_ terminal: Terminal, _ screen: Screen, _ painter: GridPainter) -> Bool {
+        terminal.canType && !terminal.raw && !terminal.holds && !terminal.showingHistory && !terminal.asleep
+            && screen.alternate && screen.tracksMouse && !screen.synchronized
+            && AgentName.program(terminal.facts) == "claude" && painter.pointsDown(screen) == nil
+    }
+
+    /// The finger is about to go to older rows of that text: they are here, or on their way as
+    /// soon as the computer has them.
+    private func asksAbove(
+        for scroll: ProgramScroll, _ terminal: Terminal, _ screen: Screen, _ painter: GridPainter, up: Bool
+    ) {
+        if let known = above.rows(of: terminal, painter, columns: screen.columns), scroll.learn(known),
+            above.isWhole || !scroll.wantsAbove
+        {
+            return
+        }
+        // Where pictures stand on it, the screen that comes after is no more the same one.
+        guard above.isAsking || up && scroll.wantsAbove && screen.frame.imageCount == 0,
+            standsAtEnd(terminal, screen, painter)
+        else { return }
+        scroll.awaits(until: CACurrentMediaTime() + 0.25 + min(0.5, (terminal.host?.latency ?? 0) / 500))
+        above.ask(terminal, painter, columns: screen.columns) { [weak scroll] in scroll?.learn($0) }
+    }
+
     private func endOfText(_ terminal: Terminal) -> CGFloat? {
         guard terminal.canType, !terminal.holds, !terminal.showingHistory, let painter, let screen = terminal.live,
             screen.alternate, screen.tracksMouse, AgentName.program(terminal.facts) == "claude"
@@ -1340,6 +1382,7 @@ final class GridView: UIView {
                     memory: memory)
             {
                 scrolls(scroll, terminal)
+                asksAbove(for: scroll, terminal, screen, painter, up: pan.velocity(in: self).y > 0)
                 // What is marked beside that text stands still, and nothing else does.
                 if let mark = terminal.selection, let rows = scroll.rows {
                     let top = Int(clamping: screen.first)

@@ -44,6 +44,8 @@ internal class ReelTrial(
      * seen: it could be one that the program lays over it.
      */
     private val lenient: Boolean = false,
+    /** So many seconds the computer takes to tell what Claude Code would show on a screen of 400 rows, where it is asked for that. */
+    private val above: Double? = null,
     /** From which second on it is counted for how long the place of the text is not known. */
     private val counts: Double = 0.0,
     /** Is told every frame, every packet and every grid. */
@@ -83,6 +85,8 @@ internal class ReelTrial(
         /** Its first row on the screen, and how many are seen of it. */
         val top: Int
         val view: Int
+        /** What it shows on a screen of so many [rows], where that can be asked for. */
+        fun tall(rows: Int): List<Line> = grid()
         /** When it draws again. */
         val due: Double
         /** It tells when a frame is whole. */
@@ -308,7 +312,20 @@ internal class ReelTrial(
                 rows[view - 1] = Line(Kind.PILL, top + view - 1, under.take(8) + " Jump to bottom (ctrl+end) ↓ " + under.drop(37),
                     if (own == MESSAGE) MESSAGE else own * 10 + 9, middle = 9, points = own != MESSAGE)
             }
-            return rows + if (every == null || blends != null) FOOT else listOf(Line(Kind.FIXED, 0, "✻ Working… ($works s)")) + FOOT.drop(1)
+            return rows + foot
+        }
+
+        private val foot get() = if (every == null || blends != null) FOOT else listOf(Line(Kind.FIXED, 0, "✻ Working… ($works s)")) + FOOT.drop(1)
+
+        override fun tall(rows: Int): List<Line> {
+            val view = rows - foot.size
+            val from = maxOf(0, many - view)
+            // So far up it has measured its text now.
+            drawn = min(drawn, from)
+            val grid = MutableList(min(many, view)) { row(from + it) }
+            val asked = (from downTo 0).firstOrNull { row(it).text.startsWith("❯") }
+            if (from > 0 && asked != null && asked != from) grid[0] = Line(Kind.HEADER, asked, row(asked).text, MESSAGE)
+            return grid + List(view - grid.size) { Line(Kind.FIXED, -1, "") } + foot
         }
     }
 
@@ -579,8 +596,11 @@ internal class ReelTrial(
     /** What the drag before this one leaves to the next. */
     private var memory: ReelDrag.Memory<Line>? = null
 
-    /** What the program has drawn by then: a whole frame, or new rows above old ones. */
-    private class Packet(val at: Double, val grid: List<Line>, val isWhole: Boolean, val isAnew: Boolean = false)
+    /** When the computer was asked what is above the screen, and has it. */
+    private var tells = Double.POSITIVE_INFINITY
+
+    /** What the program has drawn by then: a whole frame, or new rows above old ones. Or what it showed on a taller screen. */
+    private class Packet(val at: Double, val grid: List<Line>, val isWhole: Boolean, val isAnew: Boolean = false, val isTall: Boolean = false)
 
     /** Until when the line stands still, if it does [at] this time. */
     private fun still(at: Double): Double {
@@ -614,7 +634,17 @@ internal class ReelTrial(
             val notch = up.firstOrNull()?.first ?: Double.POSITIVE_INFINITY
             val due = program.due
             val sent = if (isBehind) clear else Double.POSITIVE_INFINITY
-            if (min(min(notch, due), sent) > now) break
+            if (min(min(notch, due), min(sent, tells)) > now) break
+            if (tells <= min(min(notch, due), sent)) {
+                lastDown = still(maxOf(lastDown, tells + trip(stalls / 2)))
+                tells = Double.POSITIVE_INFINITY
+                down += Packet(lastDown, program.tall(400), isWhole = true, isTall = true)
+                // It had another size for that, and sends its own screen anew.
+                drawn = program.grid()
+                lastDown += 0.01
+                down += Packet(lastDown, drawn, isWhole = true, isAnew = true)
+                continue
+            }
             if (sent <= min(notch, due)) {
                 isBehind = false
                 anew++
@@ -640,6 +670,10 @@ internal class ReelTrial(
         while (true) {
             val packet = down.firstOrNull()?.takeIf { it.at <= now } ?: break
             down.removeFirst()
+            if (packet.isTall) {
+                drag?.learn(packet.grid.map { ReelText.Row(it.row, it) })
+                continue
+            }
             screen = packet.grid
             if (packet.isWhole) whole = screen
             port.draws = !packet.isWhole
@@ -668,6 +702,11 @@ internal class ReelTrial(
         leapt = (program as? Claude)?.leaps
         val drag = ReelDrag(port, touched, claude, friction, latency, memory, notch)
         begun = true
+        if (above != null && drag.wantsAbove) {
+            drag.awaits(now + 0.25 + min(0.5, latency * 2))
+            lastUp = still(maxOf(lastUp, now + trip(stalls)))
+            tells = lastUp + above
+        }
         var number = index
         var finger = fingers[number]
         var start = now

@@ -969,6 +969,40 @@ private let sharedFolder = #"""
     #expect(!links[0].allowsUpgrade)
 }
 
+/// What is above the screen of Claude Code: a computer that knows no such request is asked once.
+@Test @MainActor func whatIsAboveAScreenIsAskedOfAComputerThatHasIt() async throws {
+    #expect(try Request.above(5, 512).encode() == frame(Data([77, 5, 0, 0, 0, 0, 2, 0, 0])))
+    let rows = Data("\u{1b}[2;1Hrow".utf8)
+    let answer = Data([28, 0, 2, 37, 0, UInt8(rows.count), 0, 0, 0]) + rows
+    #expect(try Reply.decode(answer) == .above(37, 512, rows))
+    #expect(throws: BridgeFailure.malformed) { try Reply.decode(Data([28, 1, 2, 37, 0, 0, 0, 0, 0])) }
+
+    var sent = [Data]()
+    let bridge = Bridge(send: { sent.append($0) }, stop: {})
+    defer { bridge.close() }
+    try bridge.receive(hello)
+    // A stream that opens, and its first request behind both of their headers.
+    func asked() -> [UInt32] { sent.compactMap { $0.count > 22 && $0[0] == 1 && $0[22] == 77 ? UInt32($0[1]) : nil } }
+    func waits(_ count: Int) async throws {
+        for _ in 0..<150 where asked().count < count { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(asked().count == count)
+    }
+    let first = Task { await bridge.above(5, rows: 512) }
+    try await waits(1)
+    try bridge.receive(Packet.make(2, asked()[0], frame(answer)))
+    let got = await first.value
+    #expect(got?.columns == 37 && got?.rows == 512 && got?.bytes == rows)
+    // Where its program has none, it is asked again; where it knows no such request, it is not.
+    for (count, words) in [(2, "what is above comes as its wheel is turned"), (3, "malformed request")] {
+        let next = Task { await bridge.above(5, rows: 512) }
+        try await waits(count)
+        try bridge.receive(Packet.make(2, asked()[count - 1], frame(Data([4]) + frame(Data(words.utf8)))))
+        #expect(await next.value == nil)
+    }
+    #expect(await bridge.above(5, rows: 512) == nil)
+    #expect(asked().count == 3)
+}
+
 @Test @MainActor func onlyQuietForegroundLinksMayPrepareAnotherRoute() async throws {
     var started = Set<Int>()
     var cancelled = Set<Int>()
