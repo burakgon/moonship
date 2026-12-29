@@ -271,6 +271,7 @@ pub(crate) struct Talks {
     closed: bool,
     /// How much of an agent's work the chats show, as the settings say.
     steps: crate::settings::Steps,
+    hides: crate::settings::hides::Hides,
     /// Return makes a message wait its turn while the agent works, as the
     /// settings say.
     pub return_waits: bool,
@@ -385,7 +386,7 @@ impl Talks {
         let Part { mut talks, turning, fills, asks_left } = part;
         for talk in &mut talks {
             talk.moved(view);
-            talk.set_shows(self.steps);
+            talk.set_shows(self.steps, &self.hides);
         }
         let here = self.talks.get_mut();
         here.retain(|own| !talks.iter().any(|talk| talk.terminal == own.terminal && talk.route.same(&own.route)));
@@ -497,15 +498,16 @@ impl Talks {
         closed
     }
 
-    /// How much of an agent's work every chat shows, from now on; whether
-    /// that changed.
-    pub fn show_steps(&mut self, steps: crate::settings::Steps) -> bool {
-        if self.steps == steps {
+    /// How much of an agent's work every chat shows, from now on, and which
+    /// kinds of rows none does; whether that changed.
+    pub fn show_steps(&mut self, steps: crate::settings::Steps, hides: &crate::settings::hides::Hides) -> bool {
+        if self.steps == steps && self.hides == *hides {
             return false;
         }
         self.steps = steps;
+        self.hides.clone_from(hides);
         for talk in self.talks.get_mut() {
-            talk.set_shows(steps);
+            talk.set_shows(steps, hides);
         }
         true
     }
@@ -598,7 +600,7 @@ impl Talks {
                             talk.hand_over(composer::Composer::new(session.as_deref()));
                         }
                     }
-                    talk.set_shows(self.steps);
+                    talk.set_shows(self.steps, &self.hides);
                     if let Some((_, _, at)) = self.led.as_ref().filter(|(r, terminal, _)| r.same(route) && *terminal == id) {
                         talk.led_to(*at);
                     }
@@ -1151,7 +1153,7 @@ impl Talks {
                         // On a message its menu (`under::Message`), on a
                         // link, a file or a picture what can be done with
                         // that first.
-                        let item = talk.message_at(&frame, m.x, m.y);
+                        let item = talk.message_at(&frame, m.x, m.y).or_else(|| talk.hides_at(&frame, m.x, m.y));
                         let over = talk.hit(&frame, m.x, m.y).filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..) | Hit::Picture(..) | Hit::Load(_) | Hit::Act(Does::Pull(..) | Does::File(..) | Does::FileThere(..))));
                         if item.is_some() || over.is_some() {
                             talk.wants.push(Want::Message(talk.terminal, item, over));
@@ -1506,6 +1508,12 @@ impl Talks {
     /// its key for `picked`.
     pub fn picture_offers(&self, route: &Connection, terminal: u32, id: &str, n: usize) -> Vec<(&'static str, String)> {
         self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).map(|talk| talk.offers_of(id, n)).unwrap_or_default()
+    }
+
+    /// The kind of the row `id` that was right-clicked there, and what is
+    /// copied of it.
+    pub fn kind_of(&self, route: &Connection, terminal: u32, id: &str) -> Option<(crate::settings::hides::RowKind, Option<String>)> {
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route))?.kind_of(id)
     }
 
     /// What the menu of a message there offers of what it quotes.

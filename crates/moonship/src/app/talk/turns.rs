@@ -72,6 +72,17 @@ impl Talk {
         self.opened.rev += 1;
     }
 
+    /// Has the rows of hidden kinds of a turn stand there, or no more, and of
+    /// those that are shown as one with it.
+    pub(super) fn reveal(&mut self, turn: &str, shows: bool) {
+        let all = together(&self.conv, turn);
+        self.opened.revealed.retain(|turn| !all.contains(turn));
+        if shows {
+            self.opened.revealed.extend(all);
+        }
+        self.opened.rev += 1;
+    }
+
     /// Whether a turn stands open, or what followed a message sent into it.
     pub(super) fn stands_open(&self, turn: &str) -> bool {
         let all = together(&self.conv, turn);

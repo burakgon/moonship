@@ -5,11 +5,13 @@
 
 mod agents;
 pub mod changed;
+mod hidden;
 mod output;
 mod stretch;
 mod turn;
 
 pub use agents::{halts, is_agent, member, task};
+pub use hidden::kind_at;
 pub use output::{Tops, as_run, in_box, lacks, rows_of, said};
 pub use stretch::{Joined, lines_near, row_of};
 pub use turn::together;
@@ -821,6 +823,9 @@ pub enum Act {
     Again(Option<String>),
     /// The conversation this one is a copy of comes in front.
     First,
+    /// The steps of a turn that are of a kind that no chat shows, in sight
+    /// there, or no more (0.54).
+    Hidden(String),
 }
 
 #[derive(Debug, Clone)]
@@ -895,6 +900,13 @@ pub struct Opened {
     /// What can be done here about a turn that failed.
     pub helps: super::failure::Helps,
     pub shows: Steps,
+    /// The kinds of rows no chat shows, and the turns in which they stand all
+    /// the same (0.54).
+    pub hides: crate::settings::hides::Hides,
+    pub revealed: HashSet<String>,
+    /// Words of turns that show, though only the last answers do: what a find
+    /// or a press led to.
+    pub read: HashSet<String>,
     /// The conversation this one is a copy of, as it is called now.
     pub origin: Option<super::kin::Origin>,
     /// No line stands over a turn: what holds the conversation says how long
@@ -1404,10 +1416,28 @@ impl<'a> Builder<'a> {
     fn run_of(&mut self, inside: &[&'a Item], live: bool) {
         let opened = self.opened;
         let hides = opened.shows == Steps::HideWorked;
+        // Of a turn at work the line that says what it does is enough, with
+        // what asks for a hand, where only the last answers show.
+        if opened.shows == Steps::Answers && live {
+            let stays = |i: &Item| match i.kind.as_str() {
+                _ if refused(i) => true,
+                _ if i.inside.is_some() => false,
+                "user" | "note" => true,
+                "ask" => decided(i),
+                "text" => opened.read.contains(&i.id) || opened.waits(&i.id),
+                "step" => opened.steps.contains(&i.id),
+                "thought" => i.open() || opened.thoughts.contains(&i.id),
+                _ => false,
+            };
+            for item in inside.iter().copied().filter(|i| stays(i)).collect::<Vec<&'a Item>>() {
+                self.item(item, 0);
+            }
+            return;
+        }
         // Only what was said: no step, no thought, no plan; but a step the
         // person opened, from the strip of what goes on by itself, and what a
         // find leads to.
-        if opened.shows == Steps::Messages {
+        if opened.shows.said_only() {
             let known = |i: &Item| if i.kind == "step" { opened.steps.contains(&i.id) } else { i.kind == "thought" && opened.thoughts.contains(&i.id) };
             let shown = inside.iter().copied().filter(|i| refused(i) || i.inside.is_none() && (!is_step(i) && i.kind != "plan" || known(i)));
             for item in shown.collect::<Vec<&'a Item>>() {
@@ -1430,6 +1460,7 @@ impl<'a> Builder<'a> {
             "user" => item.str("state") != "waiting",
             _ => true,
         };
+        let (inside, hidden) = self.without_hidden(inside);
         let own = self.under_its_line(inside.iter().copied().filter(drawn));
         let last = own.iter().rposition(|item| item.inside.is_none()).map_or(0, |k| k + 1);
         let goes_on: Vec<bool> = own.iter().map(|item| self.goes_on(item)).collect();
@@ -1451,6 +1482,7 @@ impl<'a> Builder<'a> {
             self.item(own[k], 0);
             k += 1;
         }
+        self.say_hidden(&hidden);
     }
 
     /// The rows of a turn in their order, but what the person did not allow a
@@ -2082,7 +2114,7 @@ fn doing(item: &Item) -> bool {
 /// the person hides of the work has none there either, nor has a text or a
 /// plan with nothing in it.
 fn lies(item: &Item, opened: &Opened) -> bool {
-    let messages = opened.shows == Steps::Messages;
+    let messages = opened.shows.said_only();
     item.inside.is_none()
         && match item.kind.as_str() {
             "text" => !silent(item),

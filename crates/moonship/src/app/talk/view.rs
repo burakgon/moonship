@@ -593,6 +593,8 @@ pub struct Talk {
     pub(super) inner: bool,
     pub(super) into: Option<String>,
     pub(super) chosen_bar: super::chosen_bar::ChosenBar,
+    /// The row that was right-clicked last, and its kind.
+    kind_there: Option<(String, crate::settings::hides::RowKind)>,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -913,6 +915,7 @@ impl Talk {
             inner: false,
             into: None,
             chosen_bar: Default::default(),
+            kind_there: None,
         }
     }
 
@@ -948,12 +951,14 @@ impl Talk {
     }
 
     /// How much of the work it shows, as the settings say.
-    pub fn set_shows(&mut self, steps: crate::settings::Steps) {
+    pub fn set_shows(&mut self, steps: crate::settings::Steps, hides: &crate::settings::hides::Hides) {
         if let Some(side) = self.side_talk() {
-            side.set_shows(if steps == crate::settings::Steps::Messages { crate::settings::Steps::Everything } else { steps });
+            side.set_shows(if steps.said_only() { crate::settings::Steps::Everything } else { steps }, hides);
         }
-        if self.opened.shows != steps {
+        if self.opened.shows != steps || self.opened.hides != *hides {
             self.opened.shows = steps;
+            self.opened.hides.clone_from(hides);
+            self.opened.revealed.clear();
             self.opened.rev += 1;
         }
     }
@@ -1630,6 +1635,14 @@ impl Talk {
         if thought && self.opened.thoughts.insert(id.clone()) {
             self.opened.rev += 1;
         }
+        // One of a kind that is hidden shows with the others of its turn, and
+        // words that only the last ones stand for show themselves.
+        if let Some(turn) = turn.as_deref().filter(|_| self.conv.get(&outer).is_some_and(|outer| self.opened.hides_kind(outer).is_some())) {
+            self.reveal(turn, true);
+        }
+        if self.opened.shows == crate::settings::Steps::Answers && self.opened.read.insert(outer.clone()) {
+            self.opened.rev += 1;
+        }
         let Some(turn) = turn.filter(|_| self.row_for(width, &id).is_none()) else { return };
         self.open_turn(&turn);
         // The line that stands for it opens, and no other.
@@ -1918,6 +1931,32 @@ impl Talk {
         (matches!(row.body, Body::Bubble { .. } | Body::Text { .. } | Body::Foot { .. } | Body::Note { .. }) && !row.reports()).then(|| row.id.clone())
     }
 
+    /// The step a right click at a point is on, or the line under a turn,
+    /// where rows of its kind can be hidden from the chats (0.54).
+    pub fn hides_at(&mut self, frame: &Frame, x: f64, y: f64) -> Option<String> {
+        self.kind_there = None;
+        if !rect_has(frame.feed, x, y) {
+            return None;
+        }
+        let (height, _) = self.settle(frame);
+        let (at, across) = (y / frame.scale - self.origin(frame, height), (x - f64::from(frame.column.x)) / frame.scale);
+        let rows = &self.built.as_ref()?.1.rows;
+        let mut there = rows[rows.partition_point(|r| r.y + r.height < at)..].iter().take_while(|r| r.y <= at);
+        let (row, kind) = there.find_map(|row| {
+            let within = (row.x..=row.x + row.width).contains(&across);
+            Some((row, feed::kind_at(row, self.conv.get(&row.id)?).filter(|_| within)?))
+        })?;
+        self.kind_there = Some((row.id.clone(), kind));
+        Some(row.id.clone())
+    }
+
+    /// What is copied of the row that was right-clicked last, and its kind.
+    pub fn kind_of(&self, id: &str) -> Option<(crate::settings::hides::RowKind, Option<String>)> {
+        let (_, kind) = self.kind_there.as_ref().filter(|(there, _)| there == id)?;
+        let what = self.conv.get(id).filter(|item| item.kind == "step").map(|item| feed::copied(item).into_owned()).filter(|what| !what.trim().is_empty());
+        Some((*kind, what))
+    }
+
     /// Does what a press on `hit` does.
     pub fn press(&mut self, hit: &Hit) {
         // One that waits for an answer brings its card, where another stands
@@ -1954,6 +1993,10 @@ impl Talk {
                     return;
                 }
                 match act {
+                    Act::Hidden(turn) => {
+                        self.reveal(turn, !self.opened.revealed.contains(turn));
+                        self.hold_pressed(act);
+                    }
                     Act::Note(id, action) if self.helps_press(id, action) => {}
                     Act::File(turn, n) => self.press_changed(turn, *n),
                     Act::FileThere(turn, n) => super::takeback::changed(self, turn, *n),
@@ -4028,7 +4071,7 @@ mod tests {
         }
         let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("c"), true);
         begins(&mut talk, "e1", "0.0.1", "quiet");
-        talk.set_shows(crate::settings::Steps::Messages);
+        talk.set_shows(crate::settings::Steps::Messages, &Default::default());
         begins(&mut talk, "e2", env!("CARGO_PKG_VERSION"), "quiet");
         assert_eq!(talk.opened.shows, crate::settings::Steps::Messages);
     }

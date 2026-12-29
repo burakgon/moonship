@@ -219,7 +219,7 @@ impl<'a> Joined<'a> {
 /// Which of `rows` stands for item `id`: its own, or of an edit that of all
 /// edits of its file.
 pub fn row_of(rows: &[Row], conv: &Conversation, id: &str) -> Option<usize> {
-    rows.iter().position(|row| row.id == id && !matches!(row.part, 3 | 12 | 16)).or_else(|| {
+    rows.iter().position(|row| row.id == id && !matches!(row.part, 3 | 12 | 16 | hidden::PART)).or_else(|| {
         let (at, file) = (conv.index_of(id)?, edited(conv.get(id)?)?);
         let edits = |row: &Row| matches!(&row.body, Body::Step { what, .. } if row.part == 0 && what == file) && conv.index_of(&row.id).is_some_and(|first| first < at);
         rows.iter().rposition(edits)

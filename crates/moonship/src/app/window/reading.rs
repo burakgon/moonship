@@ -153,6 +153,14 @@ impl Viewer {
         for shows in crate::settings::Steps::ALL {
             steps.choose(shows.name(), shows == self.settings.steps, Offer::Setting("chat-steps", shows.word().into()));
         }
+        // The way back for what "Hide … in Chats" of a row took out of sight.
+        let hides = &self.settings.hides;
+        if hides.told().is_some() {
+            steps.rule();
+            for kind in hides.all() {
+                steps.add(format!("Show {} Again", kind.name()), Offer::Setting("chat-hides", hides.turned(kind).value()));
+            }
+        }
         menu.sub("Steps", steps);
         let mut width = Menu::new();
         for (name, wide) in crate::settings::CHAT_WIDTHS {

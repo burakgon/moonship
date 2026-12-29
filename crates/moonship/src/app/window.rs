@@ -1774,7 +1774,7 @@ impl Handler for Viewer {
         self.take_page_quote(view);
         self.take_rows_quote(view);
         if let Some(bar) = &mut self.bar {
-            let mut changed = self.talks.show_steps(self.settings.steps) | self.talks.sync(view, &self.connection, bar, wake);
+            let mut changed = self.talks.show_steps(self.settings.steps, &self.settings.hides) | self.talks.sync(view, &self.connection, bar, wake);
             for pane in &mut self.panes {
                 pane.talk = self.talks.covers(&self.connection, bar, pane.id);
                 let asleep = bar.sleeps(pane.id);

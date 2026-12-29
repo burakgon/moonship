@@ -247,7 +247,7 @@ impl Side {
         own.composer.elsewhere = None;
         own.line = Some(line);
         own.inner = true;
-        own.set_shows(if talk.opened.shows == Steps::Messages { Steps::Everything } else { talk.opened.shows });
+        own.set_shows(if talk.opened.shows.said_only() { Steps::Everything } else { talk.opened.shows }, &talk.opened.hides);
         own.opened.plain = true;
         own.opened.turns.insert(TURN.to_owned());
         own.looked_at(true);

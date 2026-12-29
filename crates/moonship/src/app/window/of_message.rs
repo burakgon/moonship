@@ -106,6 +106,13 @@ impl Viewer {
             }
             self.message_items(&mut menu, terminal, &message);
         }
+        if let Some((kind, what)) = item.and_then(|item| self.talks.kind_of(&self.connection, terminal, item)) {
+            if let Some(what) = what {
+                menu.add("Copy", Offer::Copy(what));
+            }
+            menu.rule();
+            menu.add(format!("Hide {} in Chats", kind.name()), Offer::Setting("chat-hides", self.settings.hides.turned(kind).value()));
+        }
         self.offer_at(view, menu, None);
     }
 

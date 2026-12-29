@@ -172,7 +172,7 @@ impl Talk {
     pub(super) fn stay(&mut self, other: bool) {
         let rising = std::mem::take(&mut self.place).rising;
         if other {
-            self.opened = feed::Opened { shows: self.opened.shows, ..Default::default() };
+            self.opened = feed::Opened { shows: self.opened.shows, hides: self.opened.hides.clone(), ..Default::default() };
             self.follow = true;
             return;
         }

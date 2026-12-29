@@ -9,6 +9,7 @@
 use super::super::pulls;
 use super::*;
 use crate::chat::js::J;
+use crate::settings::hides::RowKind;
 
 /// From how many letters on words that were said before an agent went on by
 /// itself are an answer, and stay in sight. Shorter ones said how things
@@ -203,7 +204,7 @@ impl<'a> Builder<'a> {
             // over: over what will fold then.
             let works = !last.inside.iter().all(|item| answers_alone(item) || item.open());
             let label = if self.asks() { Some("Waiting for you".to_owned()) } else { works.then(|| self.so_far(last.turn)).flatten() };
-            if let Some(label) = label.filter(|_| self.opened.shows != Steps::Messages) {
+            if let Some(label) = label.filter(|_| !self.opened.shows.said_only()) {
                 self.push(last.turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: false, warn: self.asks() }, None);
             }
         } else {
@@ -289,7 +290,8 @@ impl<'a> Builder<'a> {
         // the agent's own says what it has to say elsewhere.
         let empty = end == "done" && !on && !lacks && steps == 0 && own.iter().any(|item| item.kind == "user") && own.iter().all(|item| item.kind == "user" && !item.str("text").trim_start().starts_with('/') || item.kind == "thought" || item.kind == "text" && !says(item));
         let label = if empty { "No answer came".to_owned() } else { label };
-        let messages = known.shows == Steps::Messages;
+        let messages = known.shows.said_only();
+        let last_only = known.shows == Steps::Answers;
         // Folded: what the person said into it and the answer to that, its
         // last words, and what asks for a hand; where what worked is hidden,
         // what went wrong stays in sight too.
@@ -303,7 +305,7 @@ impl<'a> Builder<'a> {
         let shown = |k: usize, item: &Item| match item.kind.as_str() {
             "user" => true,
             "ask" => decided(item) || refused(item),
-            "text" => idle || keeps.contains(item.id.as_str()) || known.waits(&item.id),
+            "text" => idle && !last_only || keeps.contains(item.id.as_str()) || known.waits(&item.id) || last_only && known.read.contains(&item.id),
             "note" if is_why(item) => false,
             "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > words || matches!(item.str("of"), "cut" | "again") || idle && item.str("of") == "compact" || item.turn.is_none(),
             "step" => hides && went_wrong(item) && Some(k) < words,
@@ -451,10 +453,11 @@ impl<'a> Builder<'a> {
     fn came_to(&mut self, parts: &[Part<'a>], last: Option<&'a Item>, cut: bool) {
         // How far the line under the turn goes, and where it is.
         let mut line: Option<(f64, f64)> = None;
-        let ran = all_ran(parts).and_then(|(turn, ran)| Some((turn, ran::said(&ran)?)));
+        let ran = all_ran(parts).filter(|(_, ran)| !self.hides_ran(ran)).and_then(|(turn, ran)| Some((turn, ran::said(&ran)?)));
         let button = ran.as_ref().map(|(_, (_, words))| ran::button(words, self.width));
         let turns: Vec<&Item> = parts.iter().map(|part| part.turn).collect();
         match changed::files(&turns) {
+            _ if self.opened.hides.has(RowKind::Files) => {}
             Some(files) => {
                 let beside = button.as_ref().filter(|(_, _, height)| *height == LINE).map_or(0., |(_, wide, _)| BESIDE + wide);
                 self.files(&turns, &files, &mut line, beside);

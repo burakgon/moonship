@@ -764,7 +764,7 @@ impl Row {
             Row::Updates => "updates update version upgrade download install",
             Row::OpenAs => "chat terminal open as conversation agent",
             Row::ChatWidth => "chat width wide narrow column messages reading line length",
-            Row::Steps => "chat steps tools tool calls work hide show messages only collapse",
+            Row::Steps => "chat steps tools tool calls work hide show messages only last answers hidden kinds rows collapse",
             Row::SendWith => "send key return enter command control cmd ctrl newline new line",
             Row::Return => "return enter send queue wait turn steer while working busy",
             Row::AfterSending => "scroll to latest when sending follow end bottom stay keep place position message on top beginning of the answer",
@@ -848,7 +848,10 @@ impl Row {
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::ChatWidth => "How wide a chat's messages may be on a wide window.".into(),
             Row::Reads(what) => what.says()?.into(),
-            Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
+            Row::Steps => match settings.hides.told() {
+                Some(hidden) => format!("{} {hidden} The menu brings them back.", settings.steps.about()),
+                None => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
+            },
             Row::SendWith => send_with_line(settings.send_with).into(),
             Row::Return => return_line(settings.return_waits, settings.send_with == SendWith::Held),
             Row::AfterSending => after_sending_line(settings.after_sending).into(),
@@ -2076,7 +2079,10 @@ impl SettingsScreen {
                 .map(|(chat, title, value)| (title.to_owned(), chat == settings.chat, "agents-open-as", value.to_owned()))
                 .collect(),
             Part::PullTell => PULL_TELL.into_iter().map(|(value, name)| (name.to_owned(), value == settings.pull_tell, "pull-tell", value.to_owned())).collect(),
-            Part::Steps => settings::Steps::ALL.into_iter().map(|steps| (steps.name().to_owned(), steps == settings.steps, "chat-steps", steps.word().to_owned())).collect(),
+            Part::Steps => {
+                let ways = settings::Steps::ALL.into_iter().map(|steps| (steps.name().to_owned(), steps == settings.steps, "chat-steps", steps.word().to_owned()));
+                ways.chain(settings.hides.all().map(|kind| (format!("Show {} Again", kind.name()), false, "chat-hides", settings.hides.turned(kind).value()))).collect()
+            }
             Part::ChatWidth => settings::CHAT_WIDTHS.iter().map(|&(name, wide)| (chat_width_label(name).to_owned(), wide == settings.chat_width, "chat-width", name.to_owned())).collect(),
             Part::SendWith => SendWith::ALL.into_iter().map(|with| (send_with_label(with).to_owned(), with == settings.send_with, "send-with", with.word().to_owned())).collect(),
             Part::Return => [(false, "adds"), (true, "waits")]

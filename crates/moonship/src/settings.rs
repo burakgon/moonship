@@ -5,6 +5,7 @@
 
 pub mod card;
 mod chosen;
+pub mod hides;
 
 pub use chosen::{Choice, Chosen, Opens, Speaks};
 
@@ -56,12 +57,12 @@ impl Awake {
 }
 
 /// Every setting, by name.
-pub const NAMES: [&str; 83] = [
+pub const NAMES: [&str; 84] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "unchecked-deletions", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
     "voice", "voice-language", "voice-english", "voice-key", "voice-sends", "voice-silence", "voice-words",
-    "ring-limit", "chat-width", "chat-text-size", "send-with", "sidebar-rows", "about-card", "new-work-agent", "new-work-place",
+    "ring-limit", "chat-width", "chat-text-size", "send-with", "sidebar-rows", "about-card", "chat-hides", "new-work-agent", "new-work-place",
     "ring-renewed", "ring-resets", "renewed-when", "resets-when",
     // What the usage card and the bar say of a limit: what is left, or used (0.31).
     "usage-shows",
@@ -262,6 +263,8 @@ pub struct Settings {
     pub agent_updates: Mode,
     /// How much of an agent's work a chat shows.
     pub steps: Steps,
+    /// The kinds of rows that no chat shows.
+    pub hides: hides::Hides,
     /// Whether this computer looks at GitHub every two minutes for the
     /// pull requests of its open workspaces.
     pub pull_watch: bool,
@@ -356,6 +359,7 @@ impl Default for Settings {
             chat: false,
             agent_updates: Mode::Download,
             steps: Steps::Everything,
+            hides: hides::Hides::default(),
             pull_watch: true,
             pull_tell: "failures",
             writer: String::new(),
@@ -501,7 +505,7 @@ impl Settings {
                 self.agent_updates = Mode::of(value).ok_or_else(|| format!("agent-updates is install, check or off, not {value:?}"))?;
             }
             "chat-steps" => {
-                self.steps = Steps::ALL.into_iter().find(|steps| steps.word() == value).ok_or_else(|| format!("chat-steps is everything, hide-worked or messages-only, not {value:?}"))?;
+                self.steps = Steps::ALL.into_iter().find(|steps| steps.word() == value).ok_or_else(|| format!("chat-steps is everything, hide-worked, messages-only or last-answers, not {value:?}"))?;
             }
             "pull-tell" => {
                 self.pull_tell = match value {
@@ -599,6 +603,7 @@ impl Settings {
             name if let Some(choice) = Choice::named(name) => self.chosen.set(choice, value)?,
             "sidebar-rows" => self.sidebar_rows = sidebar_rows(value)?,
             "about-card" => self.about_card = card::Card::parse(value)?,
+            "chat-hides" => self.hides = hides::Hides::parse(value),
             "next-after-done" => {
                 self.next_after_done = match value {
                     "on" => true,
@@ -676,6 +681,7 @@ impl Settings {
             "unchecked-deletions" => self.refuses_unchecked = now.refuses_unchecked,
             "sidebar-rows" => self.sidebar_rows = now.sidebar_rows,
             "about-card" => self.about_card = now.about_card,
+            "chat-hides" => self.hides.clone_from(&now.hides),
             "next-after-done" => self.next_after_done = now.next_after_done,
             "chat-pages" => self.chat_pages = now.chat_pages,
             "window-picture" => self.window_picture = now.window_picture,
@@ -736,6 +742,9 @@ impl fmt::Display for Settings {
         if self.about_card != card::Card::default() {
             writeln!(f, "about-card = {}", self.about_card.value())?;
         }
+        if self.hides != hides::Hides::default() {
+            writeln!(f, "chat-hides = {}", self.hides.value())?;
+        }
         // As the rows: a file of before reads the same.
         if !self.next_after_done {
             writeln!(f, "next-after-done = off")?;
@@ -778,7 +787,8 @@ impl fmt::Display for Settings {
 }
 
 /// How much of an agent's work a chat shows: all of it, folded as it goes;
-/// only what failed and what needs the person; or only what was said.
+/// only what failed and what needs the person; only what was said; or of that
+/// only what each turn came to (0.54).
 /// Nothing a person must allow is ever left out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Steps {
@@ -786,10 +796,16 @@ pub enum Steps {
     Everything,
     HideWorked,
     Messages,
+    Answers,
 }
 
 impl Steps {
-    pub const ALL: [Steps; 3] = [Steps::Everything, Steps::HideWorked, Steps::Messages];
+    pub const ALL: [Steps; 4] = [Steps::Everything, Steps::HideWorked, Steps::Messages, Steps::Answers];
+
+    /// Whether only what was said shows, or less than that.
+    pub fn said_only(self) -> bool {
+        matches!(self, Steps::Messages | Steps::Answers)
+    }
 
     /// As the settings file says it.
     pub fn word(self) -> &'static str {
@@ -797,6 +813,7 @@ impl Steps {
             Steps::Everything => "everything",
             Steps::HideWorked => "hide-worked",
             Steps::Messages => "messages-only",
+            Steps::Answers => "last-answers",
         }
     }
 
@@ -806,6 +823,7 @@ impl Steps {
             Steps::Everything => "All Steps",
             Steps::HideWorked => "Hide What Worked",
             Steps::Messages => "Messages Only",
+            Steps::Answers => "Last Answers Only",
         }
     }
 
@@ -815,6 +833,7 @@ impl Steps {
             Steps::Everything => "Every step the agent takes, folded as it goes.",
             Steps::HideWorked => "Steps that went well fold into one line. What failed, runs or asks stays.",
             Steps::Messages => "Only what was asked and the answers.",
+            Steps::Answers => "Of each turn only its last answer. What runs, failed or asks stays.",
         }
     }
 }
