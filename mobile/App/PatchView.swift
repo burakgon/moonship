@@ -380,6 +380,7 @@ struct PatchView: View {
 
     private func read(_ book: ChangesBook) async {
         failure = nil
+        book.reads(for: terminal)
         do {
             let read = try await FileDiff.read(path, of: version, in: book, on: host)
             let notes = book.notes

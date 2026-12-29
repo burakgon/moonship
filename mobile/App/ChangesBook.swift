@@ -1161,6 +1161,12 @@ final class ChangesBook {
         self.computer = computer
     }
 
+    /// A page of one file, a turn or a commit is opened for `terminal`, from a chat maybe before Changes ever
+    /// was: without a Terminal to read for it would say that the computer is not connected.
+    func reads(for terminal: Terminal) {
+        if reader == nil { self.terminal = terminal }
+    }
+
     /// The page was opened: a message nobody wrote in is proposed anew.
     func open() {
         guard step == nil else { return }

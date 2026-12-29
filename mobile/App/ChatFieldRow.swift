@@ -20,6 +20,8 @@ struct ChatFieldRow: Layout {
     var named = false
     /// The end takes all of the line beside the front, and the words stand over both.
     var fills = false
+    /// The words have the whole width, and the controls a line of their own under them.
+    var over = false
     /// Between the parts side by side.
     var gap: CGFloat = 2
     /// The words' own margin over the controls, where they have the width.
@@ -36,13 +38,14 @@ struct ChatFieldRow: Layout {
         let front = parts[0].sizeThatFits(.unspecified)
         let end = parts[2].sizeThatFits(.unspecified)
         let controls = max(front.height, end.height)
-        if fills {
+        if fills || over {
             let across = max(40, width - 2 * inset)
             let most = parts[4].sizeThatFits(.unspecified).height
             let high = min(parts[3].sizeThatFits(ProposedViewSize(width: across, height: nil)).height, most)
+            let beside = width - front.width - gap
             return Plan(
                 under: true, front: front, words: CGSize(width: across, height: high),
-                end: CGSize(width: max(end.width, width - front.width - gap), height: end.height),
+                end: CGSize(width: fills ? max(end.width, beside) : min(end.width, beside), height: end.height),
                 whole: CGSize(width: width, height: high - lift + controls))
         }
         if named, !sparing {

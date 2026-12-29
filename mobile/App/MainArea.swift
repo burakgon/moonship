@@ -391,6 +391,9 @@ struct SessionMenu: View, Equatable {
                     .accessibilityIdentifier("workspace-pull")
             }
         }
+        if terminal.showsChatView, let account = ChatAccount(terminal.chatFeed(), on: host, in: terminal) {
+            Section { ChatAccountItem(account: account, feed: terminal.chatFeed()) }
+        }
         if terminal.showsChatView { ChatPutItems(host: host, id: terminal.id, say: fleet.sleepVoice(in: terminal)) }
         Section { TurnItem(host: host, terminal: terminal.id) }
         Section {

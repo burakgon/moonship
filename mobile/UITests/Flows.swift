@@ -7632,6 +7632,12 @@ final class Flows: XCTestCase {
         return XCTWaiter().wait(for: [said], timeout: timeout) == .completed
     }
 
+    /// It says these words and no others.
+    private func reads(_ element: XCUIElement, _ words: String) -> Bool {
+        let said = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", words), object: element)
+        return XCTWaiter().wait(for: [said], timeout: 5) == .completed
+    }
+
     /// An account in New Tab's menu: its agent's name, then its own and what its plan has left.
     private func account(_ words: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch
@@ -7972,6 +7978,43 @@ final class Flows: XCTestCase {
         }
     }
 
+    /// A finger on the empty field writes there, also where the agent proposes what to say next and beside
+    /// the words: only the arrow behind the proposal takes that.
+    func testATapInTheFieldWritesAlsoWhereANextMessageIsProposed() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture()
+        XCTAssertTrue(computer("echo run the tests > ~/guess; echo pro''posed", shows: "proposed"), app.debugDescription)
+        showList()
+        startChat("Hello there")
+        let field = element("chat-field")
+        let proposed = element("chat-proposed")
+        XCTAssertTrue(proposed.waitForExistence(timeout: 20), app.debugDescription)
+        capture("Proposed", fold: false)
+        // At its left, in its middle, just before the arrow, over the words, and between the controls under them.
+        let places: [(CGPoint, String)] = [
+            (CGPoint(x: field.frame.minX + 6, y: field.frame.midY), "a"),
+            (CGPoint(x: field.frame.midX, y: field.frame.midY), "b"),
+            (CGPoint(x: proposed.frame.minX - 8, y: field.frame.midY), "c"),
+            (CGPoint(x: field.frame.midX, y: field.frame.minY - 3), "d"),
+            (CGPoint(x: element("chat-attach").frame.maxX + 12, y: element("chat-attach").frame.midY), "e"),
+        ]
+        for (place, words) in places {
+            keyboardDown()
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.x, dy: place.y)).tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "\(words) \(place)")
+            app.typeText(words)
+            XCTAssertTrue(reads(field, words), "\(place) \(field.debugDescription)")
+            if words == "a" { capture("Written", fold: false) }
+            app.typeText(XCUIKeyboardKey.delete.rawValue)
+            XCTAssertTrue(proposed.waitForExistence(timeout: 5), "\(words) \(place)")
+        }
+        capture("Proposed, the keyboard up", fold: false)
+        proposed.tap()
+        XCTAssertTrue(reads(field, "run the tests"), field.debugDescription)
+    }
+
     /// Who answers names the profile a chat runs in; its menu changes the
     /// model, and the chat says the new one. "/model" opens the model with
     /// its effort and what the plan has left (MS_TEST_PROFILES=2).
@@ -7994,6 +8037,12 @@ final class Flows: XCTestCase {
         // The menu of who answers: the mode, the model, what it may do.
         keyboardDown()
         chip.tap()
+        // Which account answers and what its plan has left stand over them.
+        let account = menuButton("Claude Code · Work")
+        XCTAssertTrue(account.exists, app.debugDescription)
+        XCTAssertTrue(account.label.contains("5 hours 90% left"), account.debugDescription)
+        XCTAssertTrue(account.label.contains("Month 29% left"), account.debugDescription)
+        capture("Who answers, and its plan", fold: false)
         menuButton("Model").tap()
         menuButton("Haiku 5.5").tap()
         XCTAssertTrue(holds(chip, "Haiku 5.5"), chip.debugDescription)

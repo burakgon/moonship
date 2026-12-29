@@ -119,6 +119,23 @@ import Testing
         #expect(PlanLeft.share(24, .waiting).share == 0.24 && PlanLeft.share(0, .failed).share == 0)
     }
 
+    /// The menu of a chat says a line for each limit of its account's plan, and of more than three
+    /// those with the least left.
+    @Test func aChatsMenuSaysALineForEachLimitOfItsAccountsPlan() throws {
+        func read(_ windows: [String]) -> PlanReading? {
+            PlanReading(json: #"{"read":1,"plan":"Max","windows":[\#(windows.joined(separator: ","))],"show":0}"#)
+        }
+        let five = #"{"kind":"five_hours","scope":"","used":10,"resets":null}"#
+        let week = #"{"kind":"week","scope":"","used":19,"resets":null}"#
+        let fable = #"{"kind":"week","scope":"Fable","used":6,"resets":null}"#
+        let month = #"{"kind":"month","scope":"","used":71,"resets":null}"#
+        #expect(ChatAccount.words(read([five, week]), of: "claude", bundle: english) == "5 hours 90% left\nWeek 81% left")
+        #expect(
+            ChatAccount.words(read([five, week, fable, month]), of: "claude", bundle: try turkish)
+                == "5 saatlik %90 kaldı\nHaftalık %81 kaldı\nAylık %29 kaldı")
+        #expect(ChatAccount.words(nil, of: "claude", bundle: english) == nil)
+    }
+
     @Test func anAccountWithAProblemSaysItShortOrNothingAndOneAskedShowsTheTrack() throws {
         let tr = try turkish
         let out = PlanReading(json: #"{"read":1,"problem":"signed out","why":""}"#)

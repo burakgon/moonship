@@ -94,6 +94,7 @@ struct TurnPage: View {
                 failures[part] = nil
                 do {
                     let book = host.projects.changes(of: terminal, on: host, in: part.repository)
+                    book.reads(for: terminal)
                     read[part] = try await book.list(of: part.version)
                 } catch {
                     if Task.isCancelled { return }

@@ -258,6 +258,10 @@ struct ChatMenuItems: View {
 
     var body: some View {
         if about {
+            if let account = ChatAccount(feed, on: host, in: terminal) {
+                ChatAccountItem(account: account, feed: feed)
+                Divider()
+            }
             Button("About This Conversation", systemImage: "info.circle") { feed.sheet = .about }
                 .accessibilityIdentifier("chat-menu-about")
         }
@@ -320,6 +324,7 @@ struct ChatSheets: ViewModifier {
                         account: feed.account(on: host, in: terminal))
                 case .access: ChatAccessSheet(feed: feed)
                 case .shows: ChatShowsSheet(feed: feed)
+                case .usage: UsageSheet(host: host, name: fleet.computerName(host))
                 case .note: PlanNoteSheet(terminal: terminal, feed: feed)
                 case .ran(let turn): ChatRanSheet(feed: feed, turn: turn)
                 case .output(let step): ChatOutputSheet(feed: feed, step: step)

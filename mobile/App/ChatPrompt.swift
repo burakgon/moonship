@@ -92,32 +92,42 @@ struct ChatFieldLine: View {
 }
 
 /// What the agent's program proposes to say next, in the empty field in place of its hint and as dim,
-/// with the press that takes it.
+/// with the press that takes it. That press alone takes a finger: all else of it is the field's.
 struct ChatProposed: View {
     let words: String
     let take: () -> Void
 
+    /// The words alone, as the field's row is measured by them: two lines of them at most, and room for the arrow.
+    static func sized(_ words: String) -> some View {
+        Text(verbatim: words.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            .chatFont(size: ChatType.text).lineLimit(2).padding(.vertical, 11).padding(.trailing, Measure.target)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
-            Text(verbatim: words.split(whereSeparator: \.isWhitespace).joined(separator: " "))
-                .chatFont(size: ChatType.text).lineLimit(1).foregroundStyle(.placeholder)
-                .allowsHitTesting(false).accessibilityHidden(true)
-            Spacer(minLength: 0)
-            Button(action: take) {
-                Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .frame(width: Measure.target, height: Measure.target).contentShape(.rect)
+        Self.sized(words).foregroundStyle(.placeholder)
+            .allowsHitTesting(false).accessibilityHidden(true)
+            .overlay(alignment: .topTrailing) {
+                Button(action: take) {
+                    Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .frame(width: Measure.target, height: Measure.target).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Use This")).accessibilityValue(Text(verbatim: words))
+                .accessibilityIdentifier("chat-proposed")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Use This")).accessibilityValue(Text(verbatim: words))
-            .accessibilityIdentifier("chat-proposed")
-        }
-        .contentShape(.rect)
-        // A finger that goes over the words takes them, too.
-        .simultaneousGesture(
+    }
+}
+
+extension View {
+    /// A finger that goes over the field's words takes what is proposed there, too. It is the field's own:
+    /// laid over the field it kept every tap from it, and one could not write.
+    func takesOver(_ isOn: Bool, take: @escaping () -> Void) -> some View {
+        simultaneousGesture(
             DragGesture(minimumDistance: 24).onEnded { drag in
                 let way = drag.translation
                 if way.width > 48, abs(way.height) < 24 { take() }
-            })
+            }, isEnabled: isOn)
     }
 }

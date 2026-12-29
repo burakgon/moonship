@@ -291,7 +291,9 @@ struct CommitPage: View {
         .task(id: reading) {
             failure = nil
             do {
-                repo = try await host.projects.changes(of: terminal, on: host, in: repository).list(of: commit)
+                let book = host.projects.changes(of: terminal, on: host, in: repository)
+                book.reads(for: terminal)
+                repo = try await book.list(of: commit)
             } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
         // Reached anew after it could not be read: it is read by itself.

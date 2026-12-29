@@ -454,7 +454,7 @@ extension ChatSheet {
     var page: Bool {
         switch self {
         case .panel, .about: true
-        case .running, .continueWith, .elsewhere, .model, .access, .shows, .note: false
+        case .running, .continueWith, .elsewhere, .model, .access, .shows, .usage, .note: false
         case .ran, .output, .pasted, .choice, .form, .carry: false
         }
     }
@@ -639,6 +639,9 @@ struct ChatAboutPage: View {
             .accessibilityIdentifier("chat-panel-status")
         } else {
             fact("Agent", agent)
+        }
+        if let id = host.layout.profiles[terminal.id], let reading = host.plans[id], !reading.windows.isEmpty {
+            PlanMeters(reading: reading, agent: feed.program(on: host, in: terminal))
         }
         if let model = shown("model") {
             fact("Model", [model, shown("effort")].compactMap { $0 }.joined(separator: " · "))

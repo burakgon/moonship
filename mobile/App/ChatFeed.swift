@@ -1869,6 +1869,8 @@ enum ChatShows: String, CaseIterable, Identifiable {
 enum ChatSheet: Identifiable, Equatable {
     case panel(ChatPanel)
     case about, running, continueWith, access, shows, note
+    /// What the plans of its computer's accounts have left.
+    case usage
     /// Who else goes on with a conversation whose own agent cannot, and the models it can choose from.
     case elsewhere, model
     /// What ran in a turn, by its id, and all that one step printed, by its own.
@@ -1890,6 +1892,7 @@ enum ChatSheet: Identifiable, Equatable {
         case .carry(let ask): "carry-" + ask.id
         case .access: "access"
         case .shows: "shows"
+        case .usage: "usage"
         case .note: "note"
         case .about: "about"
         case .running: "running"
