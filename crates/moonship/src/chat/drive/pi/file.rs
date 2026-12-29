@@ -724,6 +724,27 @@ pub(super) fn file_in(dir: PathBuf, session: &str) -> Option<PathBuf> {
     std::fs::read_dir(all).ok()?.flatten().take(2000).filter_map(|d| std::fs::read_dir(d.path()).ok()).find_map(|files| files.flatten().take(20_000).map(|d| d.path()).find(|p| named(p)))
 }
 
+/// The model a conversation in `file` was worked with last, as Pi names one,
+/// and how hard it thought.
+pub(super) fn worked_with(file: &Path) -> [Option<String>; 2] {
+    let [mut model, mut level] = [None, None];
+    let Ok(text) = std::fs::read(file) else { return [model, level] };
+    let says = |line: &[u8], kind: &[u8]| line.windows(kind.len()).any(|part| part == kind);
+    for line in text.rsplit(|byte| *byte == b'\n') {
+        if model.is_some() && level.is_some() {
+            break;
+        }
+        let (of_model, of_level) = (model.is_none() && says(line, b"model_change"), level.is_none() && says(line, b"thinking_level_change"));
+        let Some(entry) = (of_model || of_level).then(|| row(line)).flatten() else { continue };
+        match entry.str("type") {
+            Some("model_change") if model.is_none() => model = entry.str("provider").zip(entry.str("modelId")).map(|(provider, model)| format!("{provider}/{model}")),
+            Some("thinking_level_change") if level.is_none() => level = entry.str("thinkingLevel").map(str::to_owned),
+            _ => {}
+        }
+    }
+    [model, level]
+}
+
 /// A line of the file, as what it says.
 pub(super) fn row(line: &[u8]) -> Option<J> {
     std::str::from_utf8(line).ok().and_then(J::parse_agent)
@@ -917,6 +938,21 @@ pub fn said_from(path: &Path, from: u64, folder: &str) -> Vec<J> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_conversation_says_which_model_it_was_worked_with_last() {
+        let file = std::env::temp_dir().join(format!("moonship-worked-{}.jsonl", std::process::id()));
+        let says = |rows: &[&str]| {
+            std::fs::write(&file, rows.join("\n")).unwrap();
+            worked_with(&file).map(Option::unwrap_or_default)
+        };
+        let (model, level) = (|name: &str| format!(r#"{{"type":"model_change","id":"a","provider":"stand","modelId":"{name}"}}"#), |level: &str| format!(r#"{{"type":"thinking_level_change","id":"b","thinkingLevel":"{level}"}}"#));
+        assert_eq!(says(&[]), ["", ""]);
+        assert_eq!(says(&[&model("neon"), &level("low"), r#"{"type":"message","message":{"role":"user","content":"a model_change, I said"}}"#, &model("argon"), &level("high"), "{ half"]), ["stand/argon", "high"]);
+        assert_eq!(says(&[&model("neon")]), ["stand/neon", ""]);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(worked_with(&file), [None, None]);
+    }
 
     #[test]
     fn a_sign_in_is_told_from_pis_own_words_and_any_text_is_read_without_a_fall() {

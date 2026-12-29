@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.bgnresearch.moonship.bridge.Conversation
 import java.io.File
 import java.util.Locale
 import org.json.JSONArray
@@ -123,8 +125,10 @@ internal class WorkRowsTest {
             tells(running("t", 1), step("s1", "t", "run").put("at", 2).put("what", "rm -rf x").put("why", "Allowed without asking, by $name."),
                 step("s2", "t", "tool").put("at", 3).put("why", "Allowed without asking, by $name."), step("s3", "t", "tool").put("at", 4), more = works)
         }
-        ui.onNodeWithTag("step-s3").assertHasNoClickAction()
+        // One with nothing to open can only be held, for no more of its kind to be shown: it is no button.
+        ui.onNodeWithTag("step-s3").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Role)).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         for (id in listOf("s1", "s2")) {
+            ui.onNodeWithTag("step-$id").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             assertFalse(there("step-why-$id"))
             ui.onNodeWithTag("step-$id").performClick()
             seen("step-why-$id")
@@ -203,6 +207,41 @@ internal class WorkRowsTest {
             for (words in listOf("Claude Code", "orbit", "Opus 5.6")) ui.onNodeWithTag("chat-beginning").assertTextContains(words, substring = true)
             assertEquals("$shown", emptyList<String>(), ui.cutIn("chat-beginning"))
         }
+    }
+
+    /** Under who is there stand the last conversations of that agent in that folder, as many as have a place: two of them at least, or none. */
+    @Test fun theLastConversationsOfItsAgentStandUnderWhoIsThere() {
+        val now = System.currentTimeMillis()
+        // Its name is one line, as in every list.
+        val long = "Mend the parser of the measurements, and say where it reads a line twice"
+        fun talk(id: String, title: String, agent: String = "claude", folder: String = "/orbit", terminal: Int? = null) = Conversation(agent, id, title, folder, now - 4 * 60_000, chat = true, terminal = terminal)
+        draw({ Nothing(old = true) }) {
+            tells(more = JSONObject().put("options", JSONArray("""[{"id":"model","value":"opus","shown":"Opus 5.6"}]""")))
+            talks(talk("a1", long), talk("b1", "Another agent's", agent = "codex"), talk("a2", "Name the ports"),
+                talk("a3", "Elsewhere", folder = "/notes"), talk("a4", "It is open", terminal = 3), talk("a5", "Why the lid gives way"))
+        }
+        seen("chat-resume")
+        for (id in listOf("b1", "a3", "a4")) assertFalse(id, there("resume-row-$id"))
+        for (language in listOf("en", "tr")) for (text in listOf(1f, 2f)) for (high in listOf(700, 500, 330, 250, 60)) {
+            main { shown = Shown(360.dp, high.dp, text, language) }
+            fun stands(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().any { it.layoutInfo.isPlaced }
+            val rows = listOf("a1", "a2", "a5").map { "resume-row-$it" }
+            val there = rows.takeWhile(::stands)
+            assertEquals("$shown", there, rows.filter(::stands))
+            assertTrue("$shown: $there", there.size != 1 && there.isNotEmpty() == stands("chat-resume"))
+            if (high == 700 && text == 1f) assertEquals("$shown", rows, there)
+            // Each under the one before, and all of it in the window.
+            val parts = (listOf("chat-beginning") + (if (there.isEmpty()) emptyList() else listOf("chat-resume") + there)).filter(::stands)
+            val places = parts.map(ui::whole)
+            for ((one, next) in places.zipWithNext()) assertTrue("$shown: $one over $next", one.bottom <= next.top + 1)
+            for (part in parts) assertEquals("$shown", emptyList<String>(), ui.cutIn(part) - long)
+        }
+        // As soon as something is written they are gone.
+        main { shown = Shown(360.dp, 700.dp) }
+        seen("chat-resume")
+        main { chat!!.room.write("Measure the lid") }
+        ui.waitUntil("they are gone", 5_000) { !there("chat-resume") }
+        seen("chat-beginning")
     }
 
     @Test fun aChatThatCannotBeHadSaysWhyInItsPlace() {

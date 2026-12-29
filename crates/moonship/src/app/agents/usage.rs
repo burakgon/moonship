@@ -640,6 +640,12 @@ impl Popover {
         }
     }
 
+    /// Whose account a block is, after its agent: its name, and who is signed
+    /// in there (0.55).
+    fn whose(&self, profile: &Profile) -> String {
+        [profile.name.as_str(), &self.connection().who(profile)].into_iter().filter(|said| !said.is_empty()).map(visible).collect::<Vec<_>>().join(" · ")
+    }
+
     /// What is said of an account of another computer that is signed in on
     /// this one too: what it has left is one plan's, told on both.
     fn same_plan(&self, id: &str) -> Option<String> {
@@ -708,8 +714,10 @@ impl Popover {
             let name_w = (Style::Title.wide(name) * scale).ceil() as i32;
             let room = who.x + who.width - plan_w - p.px(10.) - x;
             p.text(Rect { x, width: room.max(0), ..who }, name, Style::Title, Align::Start, c.label);
-            if !profile.name.is_empty() && name_w + p.px(9.) < room {
-                p.text(Rect { x: x + name_w + p.px(9.), width: room - name_w - p.px(9.), ..who }, &visible(&profile.name), Style::Quiet, Align::Start, c.secondary);
+            // Whose account it is, whatever it is called.
+            let whose = self.whose(profile);
+            if !whose.is_empty() && name_w + p.px(9.) < room {
+                p.text(Rect { x: x + name_w + p.px(9.), width: room - name_w - p.px(9.), ..who }, &whose, Style::Quiet, Align::Start, c.secondary);
             }
             let mut y = who.y + who.height + p.px(2.);
             for line in lines(usage, now) {

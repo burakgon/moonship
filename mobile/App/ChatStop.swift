@@ -28,8 +28,14 @@ extension ChatFeed {
         guard !stopTurns, acts() else { return }
         Tick.light()
         stopping.isAsked = true
+        var line: [String: Any] = endsAgent ? ["do": "stop", "hard": true] : ["do": "stop"]
+        line["take"] = takesWithStop()
         Task {
-            _ = try? await session.request(endsAgent ? ["do": "stop", "hard": true] : ["do": "stop"], again: false)
+            do {
+                given(try await session.request(line, again: false))
+            } catch ChatFailure.refused {
+                comingBack = []
+            } catch {}
             // The phase says so by then, or there was nothing to stop.
             try? await Task.sleep(for: Self.turning)
             stopping.isAsked = false

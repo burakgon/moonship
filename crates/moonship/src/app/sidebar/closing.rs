@@ -3,6 +3,8 @@
 //! everything as it will be without them, and as it was once they come back.
 use super::*;
 use crate::app::projects::Workspace;
+use crate::layout::Stands;
+use std::collections::BTreeMap;
 
 /// The Terminals closed here that the Core still tells of.
 #[derive(Default)]
@@ -37,12 +39,13 @@ impl Closing {
     /// What the Core told without them. What comes in front of one that is
     /// in front here is told by what is in front here: the Core may not have
     /// heard of that yet.
-    pub fn leave_out<'a>(&self, told: &'a Sidebar, front: Option<u32>) -> Cow<'a, Sidebar> {
+    /// `stands` tells where the workspaces are.
+    pub fn leave_out<'a>(&self, told: &'a Sidebar, front: Option<u32>, stands: &BTreeMap<String, Stands>) -> Cow<'a, Sidebar> {
         if self.ids.is_empty() {
             return Cow::Borrowed(told);
         }
         let focus = front.filter(|id| self.ids.contains(id)).or(told.focus);
-        Cow::Owned(Sidebar { focus, ..told.clone() }.without(&self.ids))
+        Cow::Owned(Sidebar { focus, ..told.clone() }.without(&self.ids, stands))
     }
 
     /// How many of them are among what was told.
@@ -255,7 +258,7 @@ mod tests {
         // Closed for good, it is one its Core does not know.
         bar.conceal(&[5]);
         take(&mut bar);
-        lock(&bar.told).sidebar = before.without(&[5]);
+        lock(&bar.told).sidebar = before.without(&[5], &BTreeMap::new());
         take(&mut bar);
         assert!(!bar.closes(5) && !bar.sidebar.contains(5));
     }

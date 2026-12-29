@@ -393,6 +393,7 @@ impl Viewer {
             Button::Add | Button::More | Button::PageMenu(_) | Button::PageErrors(_) => return,
             Button::PageSound(_) | Button::PageSend(_) | Button::PageDone(_) => return self.press_page_mark(view, button),
             Button::PageReach(_) => return self.reach_again(view),
+            Button::PageFill(key) | Button::PageBack(key) => return self.fill_window(view, key),
             Button::Run => return self.run_button(view),
             Button::OpenIn => return self.open_in_button(view),
             Button::OwnName | Button::Actions | Button::Editors | Button::Folded => return,
@@ -464,6 +465,10 @@ impl Viewer {
     /// Where there is no room for it beside the card, it comes over it and
     /// goes again. Only the other is a choice to remember.
     pub(super) fn toggle_panel(&mut self, view: View) {
+        // Beside a page that fills the window it comes back with the rest.
+        if self.unfill(view) && self.bar.as_ref().is_some_and(|bar| bar.panel().is_some()) {
+            return;
+        }
         let Some(bar) = &mut self.bar else { return };
         if bar.panel_fits() {
             let open = bar.panel().is_none();

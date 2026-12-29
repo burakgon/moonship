@@ -84,6 +84,63 @@ fn a_page_from_the_plus_is_a_tab_in_front_and_closing_it_brings_back_the_termina
     until(|| done(&mut app).contains(&format!("close {number}")));
 }
 
+/// One press has a page fill the window, and the same brings back all that
+/// stood around it: the list, the panel, and the Terminal it stands beside. So
+/// do its keys, its menu, and another tab in front.
+#[test]
+fn a_page_fills_the_window_with_one_press_and_the_same_brings_all_back() {
+    let host = Client::new();
+    let mut app = two(&host);
+    app.ask("page agent 1 http://localhost:5173/docs");
+    until(|| pages(&mut app).len() == 1);
+    let (key, number, place) = pages(&mut app).remove(0);
+    assert_eq!(place, "beside 1 |");
+    app.click(&format!("header {key}"));
+    see(&mut app, &format!("\nbrowser-focus {number}\n"));
+    app.still();
+    let pane = |app: &mut App| rect_of(&app.scene(), &format!("browser-pane {number} "));
+    let around = |app: &mut App| {
+        let scene = app.scene();
+        (scene.contains("\nworkspace local.Orbit "), scene.contains("\npanel right "), scene.contains("\npane 1 "))
+    };
+    let (before, stood) = (pane(&mut app), around(&mut app));
+    assert_eq!((stood.0, stood.2), (true, true), "{}", app.scene());
+    let fills = |app: &mut App| {
+        until(|| app.scene().contains(&format!("\nbutton {key}.page-back ")));
+        assert_eq!(around(app), (false, false, false), "{}", app.scene());
+        let [x, _, width, _] = pane(app);
+        assert!(x < 40 && width > 3100, "{:?}: {}", pane(app), app.scene());
+    };
+    let back = |app: &mut App| {
+        until(|| app.scene().contains(&format!("\nbutton {key}.page-fill ")));
+        assert_eq!((pane(app), around(app)), (before, stood), "{}", app.scene());
+    };
+    app.click(&format!("button {key}.page-fill"));
+    fills(&mut app);
+    app.click(&format!("button {key}.page-back"));
+    back(&mut app);
+    app.ask("command 40"); // Zoom Pane
+    fills(&mut app);
+    app.menu_from(&format!("button {key}.page-menu"));
+    assert!(ticked(&mut app).contains(&"Fill the Window".to_owned()), "{:?}", ticked(&mut app));
+    app.choose("Fill the Window");
+    back(&mut app);
+    app.menu_from(&format!("button {key}.page-menu"));
+    app.choose("Fill the Window");
+    fills(&mut app);
+    // The key of the list brings it back at once, where it was hidden for this.
+    app.ask("command 26"); // Toggle Sidebar
+    back(&mut app);
+    app.click(&format!("button {key}.page-fill"));
+    fills(&mut app);
+    app.click("tab 2");
+    see(&mut app, "\npane 2 ");
+    assert!(app.scene().contains("\nworkspace local.Orbit "), "{}", app.scene());
+    app.click("tab 1");
+    until(|| app.scene().contains(&format!("\nbrowser-pane {number} ")));
+    assert_eq!(around(&mut app), stood, "{}", app.scene());
+}
+
 #[test]
 fn a_link_opens_beside_its_terminal_and_an_agents_page_beside_its_own_without_the_keys() {
     let host = Client::new();
@@ -337,6 +394,7 @@ fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can(
             "Find in Page…",
             "Reload Without Cache",
             "Mute Page",
+            "Fill the Window",
             "Developer Tools",
             "Put Beside Terminal",
             "Full Size",

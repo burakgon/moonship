@@ -50,19 +50,22 @@ internal fun ChatRoom.copied(item: ChatItem): Boolean {
     return items.any { it.kind == "note" && it.id.startsWith("from-") && it.at > item.at }
 }
 
-/** Whether a person's message can be gone back to: at once ([rests]), or once the agent is done. */
+/** Whether a person's message can be gone back to: at once ([goesBackNow]), or once the agent is done. */
 internal fun ChatRoom.editable(item: ChatItem): Boolean = state?.let { goesBackTo(item, items, it, follows) } == true && !copied(item)
 
 /** Nothing runs, and nothing is asked. */
 internal val ChatState.rests get() = !working && asks.isEmpty()
 
-/** Whether [chat] goes back to before [item], one of [items], while it [rests]: it began a turn that went to the agent. To its own program one that the agent's
- * record brought has no key, and is no place it goes back to; in the agent's own Terminal one that was typed there is as good. What was said before another
- * conversation began is not in the one the agent has. */
+/** A conversation goes back while its agent [rests], and where the chat stops that first also while it works (0.55). */
+internal val ChatState.goesBackNow get() = rests || "anytime" in can
+
+/** Whether [chat] goes back to before [item], one of [items], once it can ([goesBackNow]): any that the agent has read, where its program says so (0.55), else one that began a turn. One
+ * it has not read is taken back in another way ([ChatUnread]). To an older program one that the agent's record brought has no key, and is no place it goes back to; in the agent's own
+ * Terminal one that was typed there is as good. What was said before another conversation began is not in the one the agent has. */
 internal fun goesBackTo(item: ChatItem, items: List<ChatItem>, chat: ChatState, follows: Boolean): Boolean {
-    if (item.kind != "user" || item.turn != null || item.state !in setOf("sent", "unsure")) return false
+    if (item.kind != "user" || item.unread || item.turn != null && "midturn" !in chat.can || item.state !in setOf("sent", "unsure")) return false
     if (items.any { it.at > item.at && it.begins }) return false
-    return if ("back" in chat.can) chat.going == null else "rewind" in chat.can && !follows && item.json.optString("key").isNotEmpty()
+    return if ("back" in chat.can) chat.going == null else "rewind" in chat.can && !follows && ("typed" in chat.can || item.json.optString("key").isNotEmpty())
 }
 
 /** Why the files stay as they are: in [words] of the app, with the [name] of a repository and what the computer [told] of it where there are any, or in the
@@ -88,6 +91,7 @@ internal fun ChatRoom.filesStay(item: ChatItem, others: Collection<ChatRoom> = h
 
 /** The same of a conversation of [items] in [folder], by what else [works] in a folder now. */
 internal fun filesStay(items: List<ChatItem>, item: ChatItem, folder: String, git: Boolean?, works: (folder: String) -> Boolean): Stays? {
+    if (item.turn != null) return Stays(R.string.rewind_midway)
     val all = items.filesBack(item, folder)
     val back = all.filter { it.stays == null }
     // Of several repositories one that goes back is what another may be at work in; those that stay hold nothing up.
@@ -143,22 +147,22 @@ internal class ChatBack(private val line: ChatLine, private val scope: Coroutine
     /** It did not, and why. */
     private val refused: (String) -> Unit) {
     /** The chat gives the same answer to the same [key]. */
-    private class Asked(val message: String, val files: Boolean, val all: Boolean, val key: String)
+    private class Asked(val message: String, val files: Boolean, val all: Boolean, val stop: Boolean, val key: String)
 
     /** What was asked, until it is answered. */
     private var asked: Asked? = null
     private var asking: Job? = null
     val waits: Boolean get() = asked != null
 
-    /** [all]: the files of every repository, or of none. */
-    fun go(message: String, files: Boolean, all: Boolean = false) {
-        if (asked == null && line.ready) ask(Asked(message, files, all, UUID.randomUUID().toString()))
+    /** [all]: the files of every repository, or of none. [stop]: the agent is stopped for it. */
+    fun go(message: String, files: Boolean, all: Boolean = false, stop: Boolean = false) {
+        if (asked == null && line.ready) ask(Asked(message, files, all, stop, UUID.randomUUID().toString()))
     }
 
     private fun ask(one: Asked, again: Boolean = false) {
         asked = one
         asking = scope.launch {
-            val answer = try { line.rewind(one.message, one.files, one.key, one.all) }
+            val answer = try { line.rewind(one.message, one.files, one.key, one.all, one.stop) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (refusal: ChatRefusal) {
                     if (!again) refused(refusal.words)
@@ -206,8 +210,9 @@ internal fun RewindQuestion(room: ChatRoom) {
         if (stay == null) add(Answer(t(R.string.rewind_files), "rewind-files", enabled = ready) { room.rewind(item, files = true) })
     }
     val there = room.goesBackThere
+    val works = t(R.string.rewind_stops, room.agentName()).takeIf { room.state?.rests == false }
     AskBeside(t(R.string.rewind_title), answers, { room.rewinding = null }, tag = "rewind",
-        lines = listOf(t(if (there) R.string.there_rewind_line else R.string.rewind_line, messageName(item)),
+        lines = listOfNotNull(works, t(if (there) R.string.there_rewind_line else R.string.rewind_line, messageName(item)),
             stay?.said() ?: listOfNotNull(whereFilesGoBack(goes)?.let { said(it) },
                 if (there) t(R.string.there_rewind_files_line) else whatGoesBack(goes)?.let { said(it) } ?: t(R.string.rewind_files_line)).joinToString(" ")))
 }
@@ -224,11 +229,11 @@ internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss:
         group(said, quiet = true) {
             item(t(R.string.copy), G.Copy, "said-copy") { FieldOver.copy(context, message, room.host) }
             if (room.editable(message)) {
-                val rests = room.state?.rests == true
-                item(t(R.string.rewind_edit), G.Pencil, "said-edit", note = if (rests) null else t(R.string.rewind_when_done, agent), enabled = rests && room.ready) {
+                val now = room.state?.goesBackNow == true
+                item(t(R.string.rewind_edit), G.Pencil, "said-edit", note = if (now) null else t(R.string.rewind_when_done, agent), enabled = now && room.ready) {
                     room.askToGoBack(message)
                 }
-            }
+            } else if (room.unread.comesBack(message)) item(t(R.string.queue_edit), G.Pencil, "said-take-up", enabled = !room.unread.asks(message)) { room.unread.takeUp(message) }
         }
         group {
             if (repeat != null && room.repeats(message)) item(t(R.string.task_repeat), G.RotateCcwClock, "said-repeat") { repeat() }

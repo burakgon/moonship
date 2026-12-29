@@ -207,7 +207,7 @@ private val MARK = 20.dp
 
 /** Which account answers, and what its plan has left: a press shows when each part of it begins anew. */
 internal fun MenuGroup.accountRow(account: ChatAccount, press: () -> Unit) =
-    item(account.profile.title, G.Gauge, "chat-account", account.left, mark = if (account.low) ({ AccessDot("edits") }) else null, onClick = press)
+    item(account.title, G.Gauge, "chat-account", account.left, mark = if (account.low) ({ AccessDot("edits") }) else null, onClick = press)
 
 /** What the mark's menu holds: the model, how hard it thinks and what else the agent has to choose. What cannot be chosen now says why. */
 private fun MenuRows.whoRows(room: ChatRoom, chat: ChatState, gone: Boolean, full: Int?, locale: Locale, said: (String) -> String, opens: (FootPage) -> Unit) {

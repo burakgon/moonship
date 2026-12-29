@@ -69,8 +69,11 @@ fn an_open_conversation_is_read_where_it_stands_and_takes_a_message_by_its_name(
     let terminal = integer(&host.ok(&["projects", "resume", "claude", ONE, "chat"]), "terminal");
     let name = format!("claude:{}", &ONE[..8]);
     let read = || String::from_utf8_lossy(&host.run(&["chat", "read", &name]).stdout).into_owned();
-    until(|| read().lines().next().is_some_and(|over| over.ends_with(&format!(" · Claude Code · {orbit} · open in Terminal {terminal}"))));
-    assert!(read().contains("\n› Which backoff for the bridge?\n") && read().contains("\nDone.\n"), "{}", read());
+    // Its Terminal is told of a moment before its chat has what was said.
+    until(|| {
+        let read = read();
+        read.lines().next().is_some_and(|over| over.ends_with(&format!(" · Claude Code · {orbit} · open in Terminal {terminal}"))) && ["\n› Which backoff for the bridge?\n", "\nDone.\n"].iter().all(|said| read.contains(said))
+    });
     // Its Terminal is there a moment before its chat takes a message.
     let mut said = String::new();
     until(|| {
@@ -79,7 +82,10 @@ fn an_open_conversation_is_read_where_it_stands_and_takes_a_message_by_its_name(
         !said.ends_with("there is no chat in 1")
     });
     assert_eq!(said, "You said: and the upload?");
-    assert!(read().contains("\n› and the upload?\n") && read().contains("\nYou said: and the upload?\n"), "{}", read());
+    until(|| {
+        let read = read();
+        read.contains("\n› and the upload?\n") && read.contains("\nYou said: and the upload?\n")
+    });
     // An agent reads it as well, and it is told what was said in it alone.
     let said = host.0.join("said");
     let line = format!("{} chat read {name} --json > '{}' 2>&1; echo done >> '{1}'; exec cat", super::list::inside(&host), said.display());

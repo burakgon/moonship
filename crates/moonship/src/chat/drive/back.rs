@@ -51,6 +51,10 @@ pub(crate) struct Record {
     uuid: String,
     parent: Option<String>,
     assistant: bool,
+    /// It is a message that Claude Code read while it worked, and the id it was
+    /// sent with, where it was: its record has another.
+    midway: bool,
+    read: Option<String>,
 }
 
 /// The records of Claude Code's transcript of `session` on the main line
@@ -72,21 +76,28 @@ pub(crate) fn parse(bytes: &[u8]) -> Vec<Record> {
         }
         let Some(uuid) = record.str("uuid") else { continue };
         let parent = record.str("parentUuid").or_else(|| record.str("logicalParentUuid")).map(str::to_owned);
-        all.push(Record { uuid: uuid.to_owned(), parent, assistant: record.str("type") == Some("assistant") });
+        let read = record.get("attachment").filter(|attachment| attachment.str("type") == Some("queued_command"));
+        all.push(Record { uuid: uuid.to_owned(), parent, assistant: record.str("type") == Some("assistant"), midway: read.is_some(), read: read.and_then(|attachment| attachment.str("source_uuid")).map(str::to_owned) });
     }
     all
 }
 
 /// The record to go on from so as to be just before message `uuid` of
-/// `session`: the nearest answer above it. `Some(None)`: nothing came
-/// before it. None: the transcript has no such message.
+/// `session`: the nearest answer above it, or, before one that was read
+/// while it worked, the very record above it, as what a tool gave there is
+/// Claude's still. `Some(None)`: nothing came before it. None: the transcript
+/// has no such message.
 pub fn claude_before(session: &str, uuid: &str) -> Option<Option<String>> {
-    above(&records(None, session)?, uuid)
+    let records = records(None, session)?;
+    match records.iter().find(|record| record.midway && (record.read.as_deref() == Some(uuid) || record.uuid == uuid)) {
+        Some(midway) => Some(midway.parent.clone()),
+        None => above(&records, uuid),
+    }
 }
 
 fn above(records: &[Record], uuid: &str) -> Option<Option<String>> {
     let by: std::collections::HashMap<&str, &Record> = records.iter().map(|r| (r.uuid.as_str(), r)).collect();
-    let mut at = by.get(uuid)?.parent.as_deref();
+    let mut at = by.get(uuid).copied().or_else(|| records.iter().find(|record| record.read.as_deref() == Some(uuid)))?.parent.as_deref();
     for _ in 0..records.len() {
         let Some(record) = at.and_then(|id| by.get(id)) else { return Some(None) };
         if record.assistant {
@@ -150,7 +161,7 @@ mod tests {
     use super::*;
 
     fn record(uuid: &str, parent: Option<&str>, assistant: bool) -> Record {
-        Record { uuid: uuid.into(), parent: parent.map(str::to_owned), assistant }
+        Record { uuid: uuid.into(), parent: parent.map(str::to_owned), assistant, midway: false, read: None }
     }
 
     #[test]
@@ -168,5 +179,21 @@ mod tests {
         assert_eq!(above(&records, "u2"), Some(Some("a2".into())));
         assert_eq!(above(&records, "u1"), Some(None));
         assert_eq!(above(&records, "nobody"), None);
+    }
+
+    #[test]
+    fn a_message_read_while_claude_worked_is_found_by_the_id_it_was_sent_with() {
+        let line = |uuid: &str, parent: &str, more: &str| format!(r#"{{"parentUuid":"{parent}","isSidechain":false,"uuid":"{uuid}",{more}}}"#);
+        let lines = [
+            line("u1", "", r#""type":"user""#),
+            line("a1", "u1", r#""type":"assistant""#),
+            line("r1", "a1", r#""type":"user","sourceToolAssistantUUID":"a1""#),
+            line("q1", "r1", r#""type":"attachment","attachment":{"type":"queued_command","prompt":"and this","source_uuid":"s1"}"#),
+            line("a2", "q1", r#""type":"assistant""#),
+        ];
+        let records = parse(lines.join("\n").as_bytes());
+        // A copy that goes on after an answer ends with the one above it.
+        assert_eq!((above(&records, "s1"), above(&records, "q1")), (Some(Some("a1".into())), Some(Some("a1".into()))));
+        assert_eq!(records.iter().filter_map(|record| record.read.as_deref()).collect::<Vec<_>>(), ["s1"]);
     }
 }

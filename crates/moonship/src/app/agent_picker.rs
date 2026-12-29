@@ -25,6 +25,9 @@
 //!   the plan has left and Open. What is opened comes back as `Outcome::Open`,
 //!   which the window starts through its opening job; a Terminal, a
 //!   resumed conversation and a browser as their commands.
+//!   For work without a project (⇧⌘N) `Viewer::open_loose_picker(view)`
+//!   opens the same near the top of the main area, with a Terminal and the
+//!   profiles alone: what is chosen comes back as `Outcome::Loose`.
 //! - **fixed**, from the model chip of a chat that runs:
 //!   `Viewer::hold_agent_picker(view, id, chip)` opens it above the chip,
 //!   with the models and efforts the chat itself offers (`Held`, read anew
@@ -337,6 +340,8 @@ pub enum Outcome {
     Another(Option<Chosen>),
     /// A profile to open in a new tab of the workspace in front.
     Open(Start),
+    /// Without a project: such a start, or none for a Terminal alone.
+    Loose(Option<Start>),
     /// An agent of a computer of before profiles, as it always started.
     Agent(Agent),
     /// A Terminal, a resumed conversation, a browser.
@@ -544,6 +549,9 @@ const HELD_HIGH: f64 = 182.;
 const MORE: f64 = 36.;
 /// The air between the card and the edges it keeps to.
 const AIR: f64 = 8.;
+/// How far under the top of the main area it stands where it hangs from no
+/// button: past the strip.
+const LOOSE_TOP: f64 = 56.;
 /// A value with what is said of it under its name: the name's line with
 /// the air above and under it, and each line said.
 const OPTION_TWO: f64 = 31.;
@@ -757,6 +765,9 @@ pub struct AgentPicker {
     /// The agent and profile of the chat it continues (0.30): its own
     /// profile is left out, its agent's others come after every other.
     own: Option<(crate::agents::Agent, Option<String>)>,
+    /// Opened for work without a project (0.55): it hangs from no button, and
+    /// offers a Terminal and the profiles.
+    loose: bool,
     hover: Option<Part>,
     /// The profiles as the computer tells them now: asked as it opens.
     asked: Option<mpsc::Receiver<Option<Vec<Profile>>>>,
@@ -877,6 +888,27 @@ impl AgentPicker {
         self
     }
 
+    /// The same for work without a project.
+    pub fn without_project(mut self) -> Self {
+        self.loose = true;
+        self
+    }
+
+    pub fn loose(&self) -> bool {
+        self.loose
+    }
+
+    /// What it hangs from: for work without a project a place of its own, in
+    /// the middle of the main area near its top, as Search has it.
+    fn hangs(&self, size: (usize, usize), scale: f64) -> Rect {
+        if !self.loose {
+            return self.under;
+        }
+        let px = |n: f64| (n * scale).round() as i32;
+        let area = self.area(size);
+        Rect { x: area.x + (area.width - px(SLIM)) / 2, y: area.y + px(LOOSE_TOP), width: px(SLIM), height: 0 }
+    }
+
     /// Wide over `offers`, as tests of other parts draw it.
     #[cfg(test)]
     pub fn lab(connection: Connection, offers: Offers) -> Self {
@@ -920,6 +952,7 @@ impl AgentPicker {
             form_chosen: false,
             continues: false,
             own: None,
+            loose: false,
             hover: None,
             asked: None,
             moved: None,
@@ -964,7 +997,7 @@ impl AgentPicker {
     /// Opened under the "+", it hangs from it where the strip has it now:
     /// a tab's title that changes its width moves it.
     pub fn follow(&mut self, plus: Option<Rect>) {
-        if let (Use::Open { .. }, Some(plus)) = (self.use_, plus) {
+        if let (Use::Open { .. }, Some(plus)) = (self.use_, plus.filter(|_| !self.loose)) {
             self.under = plus;
         }
     }
@@ -1240,6 +1273,15 @@ impl AgentPicker {
         !self.accounts().is_empty()
     }
 
+    /// Whose account a profile's row is, after its agent: its own name; of
+    /// several of one agent, that without a name by who is signed in there.
+    fn whose(&self, profile: &Profile) -> String {
+        if profile.name.is_empty() && !profile.is_one_of_several(self.offers.profiles.as_deref().unwrap_or_default()) {
+            return String::new();
+        }
+        super::text_field::visible(profile.whose(&self.connection.who(profile)))
+    }
+
     /// What a profile's row says of its plan: used up, until when and what
     /// starts in its place, where it is; else what it has left.
     fn left(&self, profile: &Profile) -> Left {
@@ -1278,6 +1320,9 @@ impl AgentPicker {
     fn others(&self) -> Vec<Row> {
         if self.continues {
             return Vec::new();
+        }
+        if self.loose {
+            return vec![Row::Shell];
         }
         [(Row::Shell, true), (Row::Resume, self.offers.resume), (Row::Browser, self.offers.browser)].into_iter().filter(|(_, offered)| *offered).map(|(row, _)| row).collect()
     }
@@ -1605,12 +1650,24 @@ impl AgentPicker {
     /// Opens the row highlighted, with what the columns say.
     fn open_at(&mut self) -> Outcome {
         match self.at {
+            Row::Shell if self.loose => Outcome::Loose(None),
             Row::Shell => Outcome::Command(Command::NewTerminal),
             Row::Resume => Outcome::Command(Command::ResumeConversation),
             Row::Browser => Outcome::Command(Command::BrowserTab),
+            Row::Agent(agent) if self.loose => {
+                let chat = self.chat && self.offers.chats(agent);
+                let word = if chat { format!("chat:{}", agent.chat_name()) } else { agent.name().to_owned() };
+                Outcome::Loose(Some(Start { profile: agent.name().to_owned(), title: agent.title().to_owned(), argv: vec![word] }))
+            }
             Row::Agent(agent) => Outcome::Agent(agent),
-            Row::Account(_) => self.start().map_or(Outcome::Stay, Outcome::Open),
+            Row::Account(_) => self.start().map_or(Outcome::Stay, |start| self.opened(start)),
         }
+    }
+
+    /// Where a start goes: a tab of the workspace in front, or work without a
+    /// project.
+    fn opened(&self, start: Start) -> Outcome {
+        if self.loose { Outcome::Loose(Some(start)) } else { Outcome::Open(start) }
     }
 
     /// The start of the account highlighted: as a chat where agents open
@@ -1628,7 +1685,7 @@ impl AgentPicker {
         self.go_to(row);
         let Some(profile) = self.account(row) else { return Outcome::Stay };
         let chat = self.as_chat(profile);
-        Outcome::Open(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, &profile.model, &profile.effort) })
+        self.opened(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, &profile.model, &profile.effort) })
     }
 
     /// The main area it keeps to: the window's whole before it is told.
@@ -1649,8 +1706,9 @@ impl AgentPicker {
         let px = |n: f64| (n * scale).round() as i32;
         let (high, air) = (size.1 as i32, px(AIR));
         // Under it six points down; over it six points up, eight over a chip.
-        let under_top = self.under.y + self.under.height + px(6.);
-        let over_bottom = self.under.y - px(if self.use_ == Use::Fixed { 8. } else { 6. });
+        let from = self.hangs(size, scale);
+        let under_top = from.y + from.height + px(6.);
+        let over_bottom = from.y - px(if self.use_ == Use::Fixed { 8. } else { 6. });
         let under = (high - air - under_top, true);
         let over = (over_bottom - air, false);
         let sides = if self.use_ == Use::Fixed { [over, under] } else { [under, over] };
@@ -1705,7 +1763,7 @@ impl AgentPicker {
         // Under the line over a chat's field, flush with the right of its
         // Continue button, over the field.
         let x = if opens && width <= area.width - 2 * air {
-            self.under.x.min(area.x + area.width - air - width).max(area.x + air)
+            self.hangs(size, scale).x.min(area.x + area.width - air - width).max(area.x + air)
         } else if self.carried().is_some() {
             self.under.x + self.under.width - width
         } else {
@@ -2614,7 +2672,8 @@ impl AgentPicker {
         // The head: what is looked for.
         p.sized(Rect { x: layout.card.x + p.px(14.), width: p.px(16.), ..layout.head }, Icon::Search, 16., c.tertiary);
         if self.find.value.is_empty() && self.find.composing.is_empty() {
-            p.text(layout.field, if self.continues { "Continue with…" } else { "Search agents and models" }, Style::Cell, Align::Start, c.tertiary);
+            let says = if self.continues { "Continue with…" } else if self.loose { "Open without a project…" } else { "Search agents and models" };
+            p.text(layout.field, says, Style::Cell, Align::Start, c.tertiary);
         }
         let caret = self.find.paint_in(Style::Cell, &mut p, theme, layout.field, true, "");
         p.fill(Rect { y: layout.head.y + layout.head.height - rule, height: rule, ..layout.head }, 0., c.rule);
@@ -2893,8 +2952,8 @@ impl AgentPicker {
         };
         marks::tile_of(p, tile, glyph_of, (fade(face), fade(glyph)));
         let (name, own) = match row {
-            Row::Account(at) => self.profile(at).map(|profile| (profile.agent.title().to_owned(), profile.name.as_str())).unwrap_or_default(),
-            row => (self.name_of(row), ""),
+            Row::Account(at) => self.profile(at).map(|profile| (profile.agent.title().to_owned(), self.whose(profile))).unwrap_or_default(),
+            row => (self.name_of(row), String::new()),
         };
         let mut end = r.x + r.width - p.px(8.);
         if let Some(go) = self.go_rect(row, r, p.scale) {
@@ -2904,7 +2963,7 @@ impl AgentPicker {
         // What the start of the row needs for the agent, its mark and its
         // own name: what it has left gives way to it.
         let colour = self.account(row).and_then(|profile| profile.colour).is_some();
-        let own_wide = if own.is_empty() { 0. } else { 6. + Style::Quiet.wide(own) };
+        let own_wide = if own.is_empty() { 0. } else { 6. + Style::Quiet.wide(&own) };
         let keep = p.px(8. + 20. + 9. + Style::Quiet.wide(&name) + if colour { 6. + new_tab::MARK } else { 0. } + own_wide + 8. + 8.);
         let keys = self.keys_of(row);
         let end = if keys.is_empty() { self.draw_left(p, theme, Rect { width: end - r.x + p.px(8.), ..r }, &left, keep) } else { draw_key(p, theme, r, end, &keys, ground) };
@@ -2919,7 +2978,7 @@ impl AgentPicker {
             at = new_tab::mark(p, at, r, hue, theme);
         }
         if !own.is_empty() && end - p.px(8.) - at > p.px(12.) {
-            p.text(Rect { x: at, width: end - p.px(8.) - at, ..r }, own, Style::Quiet, Align::Start, fade(c.secondary));
+            p.text(Rect { x: at, width: end - p.px(8.) - at, ..r }, &own, Style::Quiet, Align::Start, fade(c.secondary));
         }
     }
 
@@ -3085,7 +3144,7 @@ impl AgentPicker {
             Use::Open { wide: true } => "open wide",
             Use::Fixed => "fixed",
         };
-        let mut out = format!("agent-picker {use_} {} {}{}\n", layout.card, self.connection.name(), if layout.stacked { " stacked" } else { "" });
+        let mut out = format!("agent-picker {use_} {} {}{}{}\n", layout.card, self.connection.name(), if layout.stacked { " stacked" } else { "" }, if self.loose { " without-project" } else { "" });
         if self.settling() {
             out.push_str("picker-settling\n");
         }
@@ -3140,6 +3199,9 @@ impl AgentPicker {
                 }
                 if let Some(profile) = self.account(row) {
                     out += &format!("picker-left {at} {}\n", left_state(&self.left(profile)));
+                    if profile.name.is_empty() && !self.whose(profile).is_empty() {
+                        out += &format!("picker-whose {at} {}\n", self.whose(profile));
+                    }
                 }
             }
             if let (Some(r), Some(missing)) = (layout.missing.filter(|r| layout.seen(*r)), self.missing()) {
@@ -3244,6 +3306,8 @@ impl AgentPicker {
     /// "+", and Resume a Conversation….
     fn command_of(&self, row: Row) -> Option<Command> {
         match row {
+            // The second press of its keys opens one.
+            Row::Shell if self.loose => Some(Command::NewHomeTerminal),
             Row::Shell if self.opens() => Some(Command::NewTerminal),
             Row::Resume => Some(Command::ResumeConversation),
             _ => None,
@@ -3763,6 +3827,8 @@ mod tests {
         };
         let mut picker = AgentPicker::new(Connection::default(), Offers::default(), Use::Fixed, Rect { x: 300, y: 500, width: 200, height: 40 });
         picker.column = Column::Model;
+        // In the order the chat tells them: other tests took some.
+        picker.used = Default::default();
         *picker.held.get_mut() = Some(told(has, models));
         (picker, told)
     }

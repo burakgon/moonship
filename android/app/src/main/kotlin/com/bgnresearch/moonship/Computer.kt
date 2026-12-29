@@ -13,6 +13,7 @@ import androidx.core.content.edit
 import com.bgnresearch.moonship.bridge.Bridge
 import com.bgnresearch.moonship.bridge.BytePipe
 import com.bgnresearch.moonship.bridge.Capability
+import com.bgnresearch.moonship.bridge.Greeting
 import com.bgnresearch.moonship.bridge.RemoteFiles
 import com.bgnresearch.moonship.bridge.Credential
 import com.bgnresearch.moonship.bridge.Direct
@@ -27,6 +28,7 @@ import com.bgnresearch.moonship.bridge.SSH
 import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.bridge.Turn
 import com.bgnresearch.moonship.bridge.UpdateEntry
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.bridge.installedAgents
 import java.io.Closeable
 import kotlin.random.Random
@@ -889,6 +891,13 @@ internal class Computer(
         // its time by the computer's, so the difference is kept.
         if (layout.clock != 0L) clockAhead = steady.ahead(layout.clock, System.currentTimeMillis() / 1000)
         val before = sidebar
+        // By the rows as they were: they know what stood beside what is gone now. After a new start of the computer its numbers are others'.
+        val there = layout.ordered.toSet()
+        val gone = selected?.takeIf { it !in there && it in before.ordered && heardOf == profile.greeting }
+        heardOf = profile.greeting
+        val rows = projects.listing
+        val next = gone?.let { rows.comesAfter(it, before, there) }
+        val emptied = gone?.takeIf { opening == null }?.let(rows::workspace)?.takeIf { it.id.isNotEmpty() && !it.temp && rows.beside(gone, before.ordered).orEmpty().none(there::contains) }
         sidebar = layout.byClock(layout.clock - clockAhead)
         looked.keep(sidebar.unseen)
         for ((id, room) in rooms) if (room.keeper == profile.greeting) sidebar.talks[id]?.let(room::goesOn)
@@ -908,7 +917,7 @@ internal class Computer(
         for (id in ids) if (id !in sessions) sessions[id] = Session(this, id)
         if (selected !in ids) {
             if (selected != null) opening = null
-            selected = sidebar.focus?.takeIf { it in ids } ?: layout.ordered.firstOrNull()
+            selected = next ?: sidebar.focus?.takeIf { it in ids } ?: layout.ordered.firstOrNull()
             if (online) saveSelection()
         }
         selectedSession?.let { it.talk.listed(comes = it !== known, it.id in sidebar.talks, talksAsChats) }
@@ -923,7 +932,13 @@ internal class Computer(
         // A chat has its name at once, or, where the computer was started anew, once its program is there again.
         for (id in ids) if (first || sidebar.named(id) != before.named(id)) sayUnsent(id)
         if (first) tellLost()
+        if (emptied != null) onEmptied?.invoke(emptied)
     }
+
+    /** Whose layout was taken last: a computer that was started anew gives the numbers of its Terminals again, to others. */
+    private var heardOf: Greeting? = null
+    /** The last session of this project closed, which was in front. */
+    var onEmptied: ((WorkspaceInfo) -> Unit)? = null
 
     /** The updates it keeps, as it answered just now: its list says the same a moment later. */
     fun keeps(updates: List<UpdateEntry>) { sidebar = sidebar.copy(updates = updates) }

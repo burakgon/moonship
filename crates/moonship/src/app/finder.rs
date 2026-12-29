@@ -2173,7 +2173,7 @@ fn aliases(command: Command) -> &'static str {
         Command::ImportCookies => "browser cookies chrome safari firefox arc brave edge sign in session bring import çerez aktar oturum",
         Command::PrivateBrowser => "incognito private browser page window gizli",
         Command::OpenInNewWindow | Command::OpenInMainWindow | Command::CloseWindow | Command::MainWindow => "detach pop out second screen monitor ayrı pencere ikinci ekran taşı",
-        Command::NewHomeTerminal => "temp temporary quick shell ~ scratch throwaway no project geçici hızlı ev klasörü projesiz",
+        Command::NewHomeTerminal => "temp temporary quick shell terminal home folder ~ scratch throwaway no project agent chat geçici hızlı ev klasörü projesiz",
         Command::NewWorkWithoutProject => "no project loose temp temporary scratch home folder another folder agent chat question projesiz geçici",
         Command::Sleep | Command::SleepQuiet => "asleep idle memory free ram pause suspend agent uyku uyut uykuya al bellek boşalt",
         Command::CopyTerminalNumber => "copy pane tab id @ ask agent clipboard numara kopyala",

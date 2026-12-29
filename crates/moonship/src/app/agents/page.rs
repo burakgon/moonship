@@ -3958,7 +3958,7 @@ mod tests {
         let section = &page.sections[0];
         let (connection, profiles) = (section.connection.clone(), section.profiles.clone().unwrap_or_default());
         let mut chips = Foot::default();
-        chips.tell("local", foot::plans(&profiles, |id| connection.reading(id)));
+        chips.tell("local", foot::plans(&profiles, |id| connection.reading(id), |_| String::new()));
         chips.tell_front(Some(("claude@work".into(), false)));
         chips.lay_out((2720, 1700), 2., None);
         let place = super::super::usage::Place { computer: "local".into(), title: "This Mac".into(), connection: connection.clone(), profiles: Some(profiles.clone()), online: true };

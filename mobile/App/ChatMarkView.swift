@@ -282,7 +282,7 @@ final class ChatMarkView: UIView, UITextInput, UIGestureRecognizerDelegate, UITe
     ) -> UIMenu? {
         let share = UIAction(title: String(localized: "Share…")) { [weak self] _ in self?.share() }
         let quote = quotes().map { quote in
-            UIAction(title: String(localized: "Quote")) { [weak self] _ in
+            UIAction(title: String(localized: "Add to Chat")) { [weak self] _ in
                 guard let self, let from = marks.range?.first.key.row else { return }
                 let words = marks.copied
                 clear()

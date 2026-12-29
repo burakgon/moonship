@@ -1,11 +1,12 @@
 //! The small bar at words chosen in a conversation with the pointer (0.53):
-//! Quote puts them into the message, Ask on the Side takes them into a
+//! Add to Chat quotes them in the message, Ask on the Side takes them into a
 //! question beside the chat, and Copy copies them. It comes once the button
 //! was let go a moment ago, over the words and never on those under them,
-//! and is away while the conversation scrolls. The keys and the menus have
-//! the same: this is for a hand that is on the pointer.
+//! and is away while the conversation scrolls. A right click on the words has
+//! the same as a menu, with their keys: that takes the bar's place, as only
+//! one of them stands at a time (0.55).
 
-use super::view::{Frame, Hit, Point, Talk, Want, laid_of, text_left, text_top, x_at};
+use super::view::{Frame, Hit, Point, Talk, Want, text_left, text_top, words_in, x_at};
 use crate::app::{
     card::{self, Paint},
     glyphs::Style,
@@ -36,9 +37,18 @@ pub enum Does {
 impl Does {
     fn name(self) -> &'static str {
         match self {
-            Does::Quote => "Quote",
+            Does::Quote => "Add to Chat",
             Does::Aside => "Ask on the Side",
             Does::Copy => "Copy",
+        }
+    }
+
+    /// What its row of the menu is told by.
+    fn key(self) -> &'static str {
+        match self {
+            Does::Quote => "@add-to-chat",
+            Does::Aside => "@aside",
+            Does::Copy => "@copy",
         }
     }
 
@@ -129,9 +139,35 @@ impl Talk {
             let px = |v: f64| (v * frame.scale).round() as i32;
             Rect { x: frame.column.x + px(row.x + x), y: px(origin + row.y + y), width: px(width), height: px(height) }
         };
-        let Some(line) = laid_of(row).and_then(|laid| laid.lines.get(point.line)) else { return Some(at(0., 0., row.width, row.height)) };
+        let Some(line) = words_in(row).and_then(|laid| laid.lines.get(point.line)) else { return Some(at(0., 0., row.width, row.height)) };
         let (left, right) = (x_at(line, from), x_at(line, to));
         Some(at(text_left(row) + left, (text_top(row) + line.y).min(row.height), (right - left).max(0.), line.height))
+    }
+
+    /// Whether a right click at a point is about the words chosen: on them, or
+    /// beside them where nothing else is meant.
+    pub(super) fn about_chosen(&mut self, frame: &Frame, hit: Option<&Hit>, y: f64) -> bool {
+        let Some((a, b)) = self.selection.clone().filter(|(a, b)| a != b) else { return false };
+        let (a, b) = if a <= b { (a, b) } else { (b, a) };
+        match hit {
+            Some(Hit::Text(point)) => a <= *point && *point <= b,
+            Some(Hit::Chosen(_)) => true,
+            Some(_) => false,
+            None => {
+                let (height, _) = self.settle(frame);
+                let origin = self.origin(frame, height);
+                let line = |point: &Point| self.chosen_line_at(frame, origin, point, (0, usize::MAX));
+                line(&a).zip(line(&b)).is_some_and(|(first, last)| y >= f64::from(first.y) && y < f64::from(last.y + last.height))
+            }
+        }
+    }
+
+    /// The menu of the words chosen: what the bar has, which it stands for from
+    /// then on.
+    pub(super) fn chosen_menu(&mut self) -> Vec<(String, bool, String)> {
+        let lines = self.chosen_offers().into_iter().map(|does| (String::new(), false, does.key().to_owned())).collect();
+        self.chosen_bar = ChosenBar::default();
+        lines
     }
 
     /// Where it and its buttons stand, while it shows.
@@ -221,6 +257,53 @@ mod tests {
         assert_eq!(stands(feed, line(110, -90, 20), line(110, 0, 20), size), None);
     }
 
+    /// The box under a command that was opened is text like an answer: words of
+    /// it are chosen, by the letter and by the word, and go to the clipboard.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_a_command_ran_and_printed_is_chosen_where_it_stands() {
+        use crate::app::talk::feed::Body;
+        use crate::app::talk::stops::tests::drawn::{with, with_items};
+        let printed = "219 [\\u0027_id\\u0027]\\nsee https://example.com/orbit/README.md for the setup";
+        let mut talk = with_items(&format!(r#"{{"id":"u","kind":"user","at":1,"state":"sent","text":"Look"}},{{"id":"t","kind":"turn","at":2,"began":1000}},{{"id":"s","kind":"step","turn":"t","at":3,"verb":"run","title":"Ran","what":"cat notes.md\necho","out":"{printed}","state":"done","exit":0}}"#));
+        talk.press(&Hit::Act(crate::app::talk::feed::Act::Step("s".into())));
+        let at = |talk: &mut Talk, words: &str, char: usize| {
+            with(talk, |talk, frame| {
+                let (height, _) = talk.settle(frame);
+                let origin = talk.origin(frame, height);
+                let (k, row) = talk.built.as_ref().unwrap().1.rows.iter().enumerate().find(|(_, row)| matches!(row.body, Body::Box { .. })).expect("a box");
+                let laid = words_in(row).unwrap();
+                let line = laid.lines.iter().find(|line| crate::app::talk::feed::line_text(line).contains(words)).unwrap_or_else(|| panic!("{words}: {laid:?}"));
+                let from = crate::app::talk::feed::line_text(line).find(words).unwrap() + char;
+                let x = f64::from(frame.column.x) + (row.x + text_left(row) + line.x + x_at(line, from) + 0.5) * frame.scale;
+                let y = (origin + row.y + text_top(row) + line.y + line.height / 2.) * frame.scale;
+                let hit = talk.hit(frame, x, y);
+                assert!(matches!(&hit, Some(Hit::Text(point)) if point.row == k), "{words}: {hit:?}");
+                (hit, x, y)
+            })
+        };
+        // From a letter of the command to one of what it printed.
+        let (from, ..) = at(&mut talk, "notes.md", 0);
+        let (to, x, y) = at(&mut talk, "_id", 3);
+        talk.mouse_down(from, false, 1);
+        assert!(with(&mut talk, |talk, frame| talk.mouse_drag(frame, x, y)));
+        talk.mouse_up(to);
+        assert_eq!(talk.copied().unwrap().text, "notes.md\necho\n219 ['_id");
+        // The second click takes the word there, the third its line.
+        let (hit, ..) = at(&mut talk, "README", 2);
+        talk.mouse_down(hit.clone(), false, 2);
+        talk.mouse_up(hit.clone());
+        assert!(talk.copied().unwrap().text.ends_with("README.md"), "{:?}", talk.copied().unwrap().text);
+        talk.mouse_down(hit.clone(), false, 3);
+        talk.mouse_up(hit.clone());
+        assert_eq!(talk.copied().unwrap().text, "see https://example.com/orbit/README.md for the setup");
+        // A right click on them is about them; a press beside lets go.
+        assert!(with(&mut talk, |talk, frame| talk.about_chosen(frame, hit.as_ref(), y)));
+        talk.mouse_down(hit.clone(), false, 1);
+        talk.mouse_up(hit);
+        assert!(talk.copied().is_none());
+    }
+
     /// A chat can be made by itself on Linux alone.
     #[cfg(target_os = "linux")]
     #[test]
@@ -242,11 +325,18 @@ mod tests {
         talk.chosen_bar.since = Instant::now().checked_sub(COMES);
         assert!(talk.chosen_comes() && !talk.chosen_comes());
         let bar = said(&mut talk);
-        assert!(bar.contains(" Quote\n") && bar.ends_with(" Copy\n"), "{bar}");
+        assert!(bar.contains(" Add to Chat\n") && bar.ends_with(" Copy\n"), "{bar}");
         talk.wants.clear();
         talk.chosen_does(Does::Quote);
         assert!(matches!(talk.wants[..], [Want::Command(_, Command::AddToChat)]));
         assert_eq!(said(&mut talk), "");
+        // A right click on them has the same as a menu, in the bar's place.
+        talk.chosen_rests();
+        talk.chosen_bar.shows = true;
+        let menu: Vec<String> = talk.chosen_menu().into_iter().map(|(_, _, key)| key).collect();
+        assert_eq!((menu.first().map(String::as_str), menu.last().map(String::as_str)), (Some("@add-to-chat"), Some("@copy")));
+        assert_eq!(said(&mut talk), "");
+        assert!(!talk.chosen_comes());
         // Words no longer chosen take it along.
         talk.chosen_rests();
         talk.selection = None;

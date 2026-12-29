@@ -34,6 +34,26 @@ class WorkspaceListTest {
         assertEquals(all.size, colours.values.toSet().size)
     }
 
+    /** What comes in front as a session closes: never another project's while its own has one. */
+    @Test fun whatComesAfterASessionThatClosed() {
+        val listing = ProjectListing(listOf(row("main", "orbit", "/orbit", "orbit", terminals = listOf(1, 4)), row("tests", "orbit", "/orbit", "Tests", terminals = listOf(2)),
+            row("bench", "orbit", "/orbit", "Bench", folder = "/orbit-bench", branch = "ms/bench", terminals = listOf(5)),
+            row("notes", "notes", "/notes", "notes", terminals = listOf(3))))
+        val before = Sidebar(listOf(Pane.Terminal(1), Pane.Terminal(3), Pane.Terminal(2), Pane.Split(true, listOf(Pane.Terminal(4), Pane.Terminal(6)), listOf(1, 1)), Pane.Terminal(5)),
+            parents = mapOf(6 to 1))
+        fun after(front: Int, vararg gone: Int) = listing.comesAfter(front, before, before.ordered.toSet() - front - gone.toSet())
+        assertEquals("the next of its strip, over the other project's between them", 2, after(1))
+        assertEquals("the one after it, where both are as near", 4, after(2))
+        assertEquals("the other pane of its Split", 6, after(4))
+        assertEquals("the one that opened it, where its Split is gone with it", 1, after(6, 4))
+        assertEquals("the last goes back to the one before", 2, after(4, 6))
+        assertEquals("work in a folder of its own: the nearest of the project", 4, after(5))
+        assertEquals("then what is apart from it", 5, after(1, 2, 4, 6))
+        // The project has nothing left: no other one's comes for it.
+        assertNull(after(3))
+        assertNull(after(1, 2, 4, 5, 6))
+    }
+
     @Test fun aFolderThatWasTypedLeadsToTheRowItBecame() {
         val shop = row("1", "shop", "/home/sam/shop", "shop")
         val inner = row("2", "shop", "/home/sam/work/shop", "shop")

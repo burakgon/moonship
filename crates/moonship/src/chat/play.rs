@@ -281,9 +281,9 @@ impl Driver for Player {
         true
     }
 
-    fn go_back(&mut self, _back: &Back) -> Result<(), String> {
+    fn go_back(&mut self, _back: &Back) -> Result<J, String> {
         self.skipping = false;
-        Ok(())
+        Ok(J::Null)
     }
 
     fn undo_back(&mut self, _was: &J) -> Result<(), String> {

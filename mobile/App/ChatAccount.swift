@@ -3,15 +3,17 @@ import SwiftUI
 
 /// Which account a chat answers with, and what is left of its plan, in the two menus of a chat.
 struct ChatAccount: Equatable {
-    /// "Claude Code · Work".
+    /// "Claude Code · Work"; the agent as it is installed has no name, and says who is signed in:
+    /// "Claude Code · kim@example.com" (0.55).
     let title: String
     /// A line for each limit, or why nothing is known of it; nil where its agent tells none.
     let left: String?
     let isLow: Bool
 
     @MainActor init(_ profile: AgentProfile, on host: Computer) {
-        title = profile.title
         let reading = host.plans[profile.id]
+        let who = profile.account.isEmpty ? reading?.who ?? "" : ""
+        title = who.isEmpty ? profile.title : "\(profile.title) · \(who)"
         isLow = reading?.shown.map { $0.left < 25 } ?? false
         left = ProfileWords.usedUp(host, profile) ?? Self.words(reading, of: profile.agent)
     }

@@ -143,7 +143,13 @@ final class Terminal: Identifiable {
     // Older computers don't report the launch workspace. Remember the
     // first folder for the lifetime of this terminal, including reconnects.
     var firstFolder = ""
-    private(set) var historyPosition: ScrollbackPosition?
+    private(set) var historyPosition: ScrollbackPosition? {
+        didSet { if let historyPosition, let live { placed = (historyPosition, live.columns) } }
+    }
+    /// The place that was read back here last, and how wide its rows were.
+    @ObservationIgnored private var placed: (position: ScrollbackPosition, columns: UInt16)?
+    /// That place waits for the screen in this phone's size, which is on its way.
+    @ObservationIgnored private var placeWaits = false
     var historyTop: UInt64? { historyPosition?.top }
     @ObservationIgnored private(set) var scrollGeneration: UInt64 = 0
     @ObservationIgnored private(set) var inputGeneration: UInt64 = 0
@@ -218,9 +224,19 @@ final class Terminal: Identifiable {
     var openChat: ChatFeed? { chat }
     func chatFeed() -> ChatFeed {
         if let chat { return chat }
-        let feed = ChatFeed(terminal: id, home: host?.id)
+        let feed = newFeed()
         feed.goOn(with: conversation)
         chat = feed
+        return feed
+    }
+    /// Until its chat says in which form it goes on, it is taken for a chat, and the Terminal has no size here. What
+    /// is in sight changes by itself with that word, and so whether it has one.
+    private func newFeed() -> ChatFeed {
+        let feed = ChatFeed(terminal: id, home: host?.id)
+        feed.onForm = { [weak self] in
+            guard let self, let host, host.visible.contains(id) else { return }
+            host.reconcile()
+        }
         return feed
     }
     /// A followed conversation that ended leaves its feed: one begun anew in
@@ -228,7 +244,7 @@ final class Terminal: Identifiable {
     func forgetEndedChat() {
         guard let ended = chat, ended.gone || ended.state?.phase == "ended" else { return }
         ended.end()
-        let feed = ChatFeed(terminal: id, home: host?.id)
+        let feed = newFeed()
         feed.writing = ended.writing
         feed.fieldNote = ended.fieldNote
         feed.goOn(with: conversation)
@@ -389,15 +405,33 @@ final class Terminal: Identifiable {
     /// Somebody looks at it. What fitted before stays for a moment at the
     /// most, once there is something that goes on.
     private func looks() {
-        guard holds, ready, patience == nil, !unseen, host?.canInteract == true else { return }
+        guard holds || placeWaits, ready, patience == nil, !unseen, host?.canInteract == true else { return }
         patience = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled, let self else { return }
             patience = nil
             turn.gaveUp()
             fitting.show()
+            if placeWaits { readsOn() }
             redraw()
         }
+    }
+
+    /// The place that was read back here is asked for again, in the screen that stands now.
+    private func readsOn() {
+        placeWaits = false
+        guard !previewOnly, let top = historyTop ?? evictedTop else { return pages.warm(self) }
+        scroll(to: row(of: top))
+    }
+
+    /// Where the place whose first row was `top` is now. In the width that it was read in it is that row; in another its
+    /// lines were laid anew, and it is as far down among them as it was.
+    private func row(of top: UInt64) -> UInt64 {
+        guard let live, let placed, placed.position.top == top, placed.columns != live.columns,
+            let all = ScrollbackPosition(
+                start: min(placed.position.start, live.first), top: live.first, end: live.first)
+        else { return top }
+        return all.row(at: placed.position.fraction)
     }
 
     private func looksAway() {
@@ -804,7 +838,9 @@ final class Terminal: Identifiable {
         let fitted = live.map { turn.owns($0.columns, $0.rows) } == true
         let fits = raw || next.map { turn.came($0.columns, $0.rows) } == true
         let waits = turn.asked || unseen && live != nil || selectedUntil.map { $0 > .now } == true
-        fitting.came(after: live, fitted: fitted, fits: fits, waits: waits && !readingHistory)
+        // A page that is read back stays in sight by itself; of one that went with its screen there is nothing yet.
+        fitting.came(after: live, fitted: fitted, fits: fits, waits: waits && (!readingHistory || history == nil))
+        placeWaits = !fits && turn.asked && !previewOnly && (historyTop ?? evictedTop) != nil
         // Of a program's own text its view knows (`GridView`).
         if let mark = selection, mark.text == .printed, live.flatMap({ next?.keeps(mark, of: $0) }) != true {
             selection = nil
@@ -816,7 +852,7 @@ final class Terminal: Identifiable {
         if takesTaps != mouse { takesTaps = mouse }
         next = nil
         ready = true
-        if holds {
+        if holds || placeWaits {
             looks()
         } else {
             patience?.cancel()
@@ -836,7 +872,7 @@ final class Terminal: Identifiable {
         }
         host?.receivedGrid(id)
         if evictedTop != nil, live?.alternate == true { bottom() }
-        if !previewOnly, let top = historyTop ?? evictedTop { scroll(to: top) } else { pages.warm(self) }
+        if !placeWaits { readsOn() }
         redraw()
     }
 
@@ -869,11 +905,17 @@ final class Terminal: Identifiable {
         return live.first - min(live.first, raw ? live.start : firstKnown)
     }
 
+    /// The rows that are read back here are those of this phone's size. Where another viewer has it, or got it back as
+    /// this one was left, they were laid anew already: whoever comes to it has it in the size of their screen at once.
+    private var rowsStand: Bool {
+        raw || turn.given != nil && live.map { turn.owns($0.columns, $0.rows) } != false
+    }
+
     // Reflow at a new width would invalidate absolute history and prompt
     // rows. After the keyboard closes, a taller grid at the same width
     // can keep the first visible row and fill the newly available space.
     private func deferResize(_ size: GridSize) -> Bool {
-        guard readingHistory else { return false }
+        guard readingHistory, rowsStand else { return false }
         guard let live, !live.alternate, !pages.active, showingHistory, wantedTop == nil, inFlightTop == nil
         else { return true }
         return size.columns != live.columns || size.rows <= live.rows
@@ -891,8 +933,9 @@ final class Terminal: Identifiable {
     private var glides: ContinuousClock.Instant?
     func slides() { glides = .now + .seconds(1) }
 
-    /// Its view has this size now.
+    /// Its view has this size now. Only a view in sight says so: one that nobody was told of yet is.
     func fit(_ value: GridSize) {
+        if previewOnly || covered { host?.place(self) }
         guard !previewOnly, !covered else { return }
         if grid != value { grid = value }
         tellSize()
@@ -1019,7 +1062,8 @@ final class Terminal: Identifiable {
     /// A finger or a key is on it: whoever had it, it is this phone's now. Once
     /// for each screen that comes.
     func reclaimSize() {
-        guard !previewOnly, !covered, !raw, !readingHistory, !turn.claimed, live != nil, host?.canInteract == true
+        guard !previewOnly, !covered, !raw, !(readingHistory && rowsStand), !turn.claimed, live != nil,
+            host?.canInteract == true
         else { return }
         comes()
     }
@@ -1412,7 +1456,7 @@ final class Terminal: Identifiable {
     // At most one history request travels at a time, however fast the flick.
     private func scroll(to top: UInt64) {
         wantedTop = top
-        guard scrolling == nil, let host, host.online, !raw else { return }
+        guard scrolling == nil, let host, host.canInteract, !raw else { return }
         scrolling = Task { [weak self, weak host] in
             guard let self, let host else { return }
             defer {

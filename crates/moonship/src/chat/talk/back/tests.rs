@@ -10,6 +10,9 @@ fn went_back() -> Files {
 struct Back {
     went: Vec<String>,
     undone: usize,
+    /// It goes back to any message, and which of them it has to take out.
+    midway: bool,
+    said: Vec<String>,
 }
 
 impl Driver for Back {
@@ -37,9 +40,16 @@ impl Driver for Back {
     fn can_go_back(&self) -> bool {
         true
     }
-    fn go_back(&mut self, back: &super::Back) -> Result<(), String> {
+    fn go_back(&mut self, back: &super::Back) -> Result<J, String> {
         self.went.push(format!("{} after {}", back.message.str("key").unwrap_or_default(), back.previous.as_deref().unwrap_or("nothing")));
-        Ok(())
+        self.said = back.said.iter().filter_map(|said| said.str("id").map(str::to_owned)).collect();
+        Ok(J::obj().with("within", 7.0))
+    }
+    fn goes_into_turns(&self) -> bool {
+        self.midway
+    }
+    fn knows_typed(&self) -> bool {
+        self.midway
     }
     fn undo_back(&mut self, _was: &J) -> Result<(), String> {
         self.undone += 1;
@@ -104,6 +114,50 @@ fn going_back_takes_the_rest_away_until_an_undo_brings_each_item_back_as_it_was_
     assert_eq!(ids(&talk), ["u1", "t1", "r1", "u2", "t2", "s2", "r2", "u3", "t3", "r3"]);
     assert!(talk.rewound().is_none());
     assert!(talk.undo_back(&mut driver, None).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One that was sent while the agent worked, and one typed in its Terminal.
+#[test]
+fn it_goes_back_to_any_message_of_the_persons_and_what_was_done_before_that_was_read_stays() {
+    let (mut talk, dir) = lab("midway");
+    let mut driver = Back { midway: true, ..Back::default() };
+    for item in [
+        r#"{"id":"u4","kind":"user","text":"Four","state":"sent","by":"Terminal"}"#,
+        r#"{"id":"t4","kind":"turn","began":4}"#,
+        r#"{"id":"s4","kind":"step","verb":"run","state":"done","turn":"t4"}"#,
+        r#"{"id":"u5","kind":"user","text":"Five","state":"sent","key":"k5","turn":"t4","unread":true}"#,
+        r#"{"id":"s5","kind":"step","verb":"run","state":"done","turn":"t4"}"#,
+        r#"{"id":"u6","kind":"user","text":"Six","state":"sent","key":"k6","turn":"t4","unread":true}"#,
+    ] {
+        talk.put(J::parse(item).unwrap());
+    }
+    talk.put(J::parse(r#"{"id":"u5-task","kind":"note","text":"From the phone","turn":"t4"}"#).unwrap());
+    let why = |back: Result<super::Back, crate::chat::drive::open::Refusal>| back.unwrap_err().why;
+    assert_eq!(why(talk.back_to("u5", &driver)), "It works now: stop it first.");
+    assert_eq!(why(talk.back_point("u5", &driver, true)), "The agent has not read that message yet: take it back instead.");
+    // Read after the second step, though it was sent before that ran.
+    for id in ["u5", "u6"] {
+        talk.waits_there(id, false);
+    }
+    talk.put(J::parse(r#"{"id":"r4","kind":"text","text":"Fourth.","turn":"t4"}"#).unwrap());
+    talk.put(J::parse(r#"{"id":"t4","kind":"turn","began":4,"end":"done","checkpoint":{"before":"cc","after":"dd"}}"#).unwrap());
+    assert_eq!(talk.item("u5").unwrap().str(READ), Some("s5"));
+    let back = talk.back_to("u5", &driver).unwrap();
+    assert_eq!((back.previous.as_deref(), back.turn.as_deref()), (Some("t4"), None));
+    assert!(back.files(true).unwrap_err().contains("how the files were just then was not kept"));
+    talk.go_back(back, None, &mut driver).unwrap();
+    assert_eq!((driver.said.join(" "), ids(&talk)[10..14].join(" ")), ("u5 u6".to_owned(), "u4 t4 s4 s5".to_owned()));
+    assert!(["u5", "u6", "r4", "u5-task"].iter().all(|id| talk.item(id).is_none()));
+    assert_eq!(talk.rewound().and_then(|rewound| rewound.get("was")?.get("kept")?.num("within")), Some(7.0));
+    talk.undo_back(&mut driver, None).unwrap();
+    assert_eq!(ids(&talk)[10..].join(" "), "u4 t4 s4 u5 s5 u6 u5-task r4");
+    // Typed there, where the agent knows it by its own name of it.
+    driver.midway = false;
+    assert_eq!(why(talk.back_to("u4", &driver)), "That message did not go to the agent.");
+    assert_eq!(why(talk.back_to("u5", &driver)), "Go back to the message that began that turn.");
+    driver.midway = true;
+    talk.back_to("u4", &driver).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

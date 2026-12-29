@@ -548,6 +548,33 @@ fn refused(host: &Host, root: &Path, change: &[&str]) -> String {
     said.trim_end().strip_prefix("moonship: ").unwrap_or(&said).to_owned()
 }
 
+/// Until 0.55 New Project's list of one's repositories on GitHub had the name
+/// of this file: every program but the Core took the project for one of a
+/// single repository, and each start of the Core told of damage that was none.
+#[test]
+fn the_list_of_github_takes_nothing_from_a_project_and_is_told_as_no_damage() {
+    let host = Host::new();
+    let (web, server) = (repository(&host, "web", "main"), repository(&host, "server", "main"));
+    add(&host, &web);
+    Kept { projects: vec![(&web, vec![(id(0xa1), &server, 0)])], works: vec![] }.keep(&host);
+    let two = of(&host, &web, &[]);
+    assert!(two.contains(server.to_str().unwrap()), "{two}");
+    let kept = std::fs::read(file(&host)).unwrap();
+    host.install("bin/gh", "#!/bin/sh\ncase \"$*\" in \"config get user\"*) echo ada;; *user/repos*) echo '[{\"name\":\"ada/orbit\",\"private\":true,\"about\":\"\",\"pushed\":\"\"}]';; *) exit 1;; esac\n");
+    assert!(host.ok(&["projects", "repositories", "--all"]).contains("ada/orbit"));
+    let github = host.0.join("state/restore.projects.github");
+    assert!(github.exists() && std::fs::read(file(&host)).unwrap() == kept);
+    // As a Moonship of before left it, and what that put aside.
+    host.ok(&["shutdown"]);
+    std::fs::copy(&github, file(&host).with_extension("repositories.aside-1")).unwrap();
+    std::fs::rename(&github, file(&host)).unwrap();
+    host.ok(&["projects", "list"]);
+    assert_eq!(of(&host, &web, &[]), two);
+    assert!(!host.ok(&["list", "notifications", "--json"]).contains("damaged"));
+    let left: Vec<_> = std::fs::read_dir(host.0.join("state")).unwrap().flatten().filter(|file| file.file_name().to_string_lossy().contains(".aside-")).collect();
+    assert!(std::fs::read(file(&host)).unwrap() == kept && left.is_empty(), "{left:?}");
+}
+
 #[test]
 fn repositories_one_level_down_are_found_and_a_ninth_only_offers_them() {
     let host = Host::new();

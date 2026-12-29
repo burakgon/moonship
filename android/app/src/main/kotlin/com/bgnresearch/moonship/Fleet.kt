@@ -23,6 +23,7 @@ import com.bgnresearch.moonship.bridge.Credential
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Tailnet
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.kit.Notices
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
@@ -305,6 +306,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         value.onAttention = { alert(value, it) }
         value.near = { name -> saved.firstOrNull { it.interactive && it.profile.name == name } }
         value.neighbours.onHeard = { answer, wishes, name -> network.heard(value, answer, wishes, name) }
+        value.onEmptied = { emptied(value, it) }
         saved.add(value)
         list.watch(value)
         updates.watch(value)

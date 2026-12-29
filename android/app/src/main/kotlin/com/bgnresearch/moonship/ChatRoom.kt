@@ -343,7 +343,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** What it waits for is stopped, where no turn runs that a stop would be for. */
     fun halt() { host.scope.launch { try { line.stop(false) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} } }
 
-    val stops = ChatStop(line, host.scope)
+    /** What comes back from the agent that it has not processed. */
+    val unread = ChatUnread(line, writing, host.scope)
+    val stops = ChatStop(line, host.scope, unread)
     fun stop() { if (stops.stop()) writing.feels(Felt.Heard) }
 
     fun go() {
@@ -467,6 +469,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
             tells.forget()
             onward.forget()
             back.forget()
+            unread.forget()
             linked.forget()
         }
         hello = line.hello
@@ -511,6 +514,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         if (over) asks.end()
         if (change.ready) {
             missed = 0
+            unread.ready()
             stops.ready()
             back.ready()
         }
@@ -785,6 +789,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     /** The messages that wait, in their order. */
     val waiting: List<ChatItem> get() = state?.queue.orEmpty().mapNotNull { id -> items.firstOrNull { it.id == id && it.kind == "user" } }
+
+    /** Nothing was said in it yet: it tells at most what was made for it. */
+    val untouched: Boolean get() = ready && items.all { it.tellsPlace } && waiting.isEmpty()
     /** The agent sleeps, or is on its way back from there: what waits goes once it is awake. */
     val sleeps by derivedStateOf { items.any { it.kind == "note" && it.id == ASLEEP } }
 
@@ -873,8 +880,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** Back to before [item]: what came since goes, its words come into the field; the files too where [files]. */
     fun rewind(item: ChatItem, files: Boolean) {
         problem = null
-        // In every repository or in none: the question named them.
-        back.go(item.id, files, all = items.filesBack(item, hello?.folder.orEmpty()).size > 1)
+        // In every repository or in none: the question named them. It said, too, that whatever the agent does is stopped for it.
+        back.go(item.id, files, all = items.filesBack(item, hello?.folder.orEmpty()).size > 1, stop = "anytime" in state?.can.orEmpty())
     }
 
     /** The file that the agent in the Terminal gets before it can go back there, while that is asked about. */
@@ -927,7 +934,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
  * runs then and nobody stops it. From the press until the turn had its time to end no second one goes: in a Terminal it would be another Esc, which means
  * something else there. */
 @Stable
-internal class ChatStop(private val line: ChatLine, private val scope: CoroutineScope) {
+internal class ChatStop(private val line: ChatLine, private val scope: CoroutineScope, private val unread: ChatUnread? = null) {
     /** It was asked for, and the chat has not said yet what came of that. */
     private var asked by mutableStateOf(false)
     /** The time is over in which a turn ends after a stop. */
@@ -954,7 +961,10 @@ internal class ChatStop(private val line: ChatLine, private val scope: Coroutine
         asking?.cancel()
         if (!line.ready) return
         asking = scope.launch {
-            try { line.stop(ends(chat), again = true) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
+            try { line.stop(ends(chat), again = true, take = unread?.withStop()).let { unread?.given(it) } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: ChatRefusal) { unread?.stays() }
+            catch (_: Exception) {}
             turn = null
             // The chat tells by then what came of it, or there was nothing to stop.
             delay(Turned.WHILE)

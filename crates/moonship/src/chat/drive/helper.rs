@@ -9,7 +9,7 @@
 //! client, or once the Helper is closed.
 
 use super::watch::{CLOSED, OUT_OF_REACH, SLOWEST, Told, Unmet, Watch};
-use super::{Driver, ELSEWHERE, Event, Message};
+use super::{Driver, ELSEWHERE, Event, Message, Withdrawn};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::consult::{self, Call, State, Turn, clean};
@@ -525,12 +525,12 @@ impl Driver for Helper {
         Ok(false)
     }
 
-    fn withdraw(&mut self, id: &str) -> bool {
-        let Some(at) = self.out.iter().position(|out| out.id == id && !out.asked) else { return false };
+    fn withdraw(&mut self, id: &str) -> Withdrawn {
+        let Some(at) = self.out.iter().position(|out| out.id == id && !out.asked) else { return Withdrawn::No };
         if let Some(out) = self.out.remove(at) {
             self.mine.remove(&out.key);
         }
-        true
+        Withdrawn::Done
     }
 
     fn take_back(&mut self, id: &str) -> Result<(), String> {

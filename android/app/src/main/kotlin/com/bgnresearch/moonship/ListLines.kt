@@ -796,14 +796,16 @@ private fun Folded(words: String, open: Boolean, lit: Boolean) = Row(verticalAli
 }
 
 /** A conversation the search found that has no row: its title over whose it is and where, on which computer [on] where the list has several, and whether it is open or runs
- * elsewhere, or how long ago it was used. On its project's own page, where no [project] is named, it has one line. A press goes on with it, and does what is to be done [first]. */
+ * elsewhere, or how long ago it was used. On its project's own page, where no [project] is named, it has one line. A press goes on with it, and does what is to be done [first]; [instead] is the empty
+ * chat whose place it takes. */
 @Composable
-internal fun TalkLine(page: ListPage, host: Computer, talk: Conversation, project: String?, on: String? = null, first: () -> Unit = {}, refused: (ResumeNote) -> Unit) {
+internal fun TalkLine(page: ListPage, host: Computer, talk: Conversation, project: String?, on: String? = null, first: () -> Unit = {}, instead: Session? = null,
+    refused: (ResumeNote) -> Unit) {
     val title = visibleText(talk.title)
     // Where all of it went on since is what one asks first.
     val went = talk.wentOn?.let { t(if (it.computer) R.string.talk_goes_on_computer else R.string.talk_goes_on_account, visibleText(it.to)) }
     val about = listOfNotNull(went, talk.label, project?.let(::visibleText), on).joinToString(" · ")
-    TalkFrame(page, host, talk, "resume-row-${talk.id}", title, about, two = project != null, first, refused) { laid -> RowName(title, 0, if (talk.elsewhere) ink.muted else ink.text, laid) }
+    TalkFrame(page, host, talk, "resume-row-${talk.id}", title, about, two = project != null, first, instead, refused) { laid -> RowName(title, 0, if (talk.elsewhere) ink.muted else ink.text, laid) }
 }
 
 /** A message in which words were found, the [at]th of its conversation: its line with the words underlined, and under it whose it is and in which conversation,
@@ -822,7 +824,7 @@ internal fun SaidLine(page: ListPage, host: Computer, talk: Conversation, said: 
  * [room] is over and under the words of one whose name may take several lines. */
 @Composable
 private fun TalkFrame(page: ListPage, host: Computer, talk: Conversation, tag: String, told: String, about: String, two: Boolean, first: () -> Unit = {},
-    refused: (ResumeNote) -> Unit, room: Dp = 0.dp, name: @Composable (laid: (TextLayoutResult) -> Unit) -> Unit) {
+    instead: Session? = null, refused: (ResumeNote) -> Unit, room: Dp = 0.dp, name: @Composable (laid: (TextLayoutResult) -> Unit) -> Unit) {
     val book = host.conversations
     val opening = book.opening
     val mine = opening != null && opening.agent == talk.agent && opening.id == talk.id
@@ -834,7 +836,7 @@ private fun TalkFrame(page: ListPage, host: Computer, talk: Conversation, tag: S
     val ways = talk.offers
     fun go(chat: Boolean? = null) {
         first()
-        book.press(page.fleet, talk, chat, refused)
+        book.press(page.fleet, talk, chat, instead, refused)
     }
     val age = @Composable { if (!mine) Text(since, color = if (talk.terminal != null) Brand.word else ink.quiet, style = ListType.age, maxLines = 1, softWrap = false) }
     RowFrame(page, "talk/" + host.id + "/" + talk.agent + "/" + tag, tag, listOf(told, about, spoken).joinToString(", "),

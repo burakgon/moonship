@@ -257,7 +257,7 @@ impl Bar {
         let (here, mut gone): (Vec<_>, Vec<_>) = open.partition(|&id| id == front || self.has_here(id) == Some(true));
         let workspaces = here.iter().filter_map(|&id| Some((id, self.workspace_id(id)?.to_owned()))).collect();
         gone.extend(here.into_iter().filter(|&id| !now.contains(id)));
-        Sidebar { focus: Some(front), workspaces, ..self.sidebar.clone() }.without(&gone).focus
+        Sidebar { focus: Some(front), workspaces, ..self.sidebar.clone() }.without(&gone, &self.projects.stands()).focus
     }
 
     /// What one looks at here is to be in front for the Core too, where that

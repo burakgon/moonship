@@ -1525,7 +1525,9 @@ fn words_put_aside_for_a_going_back_that_is_refused_come_back_into_the_field() {
         r#""text":"It is faster."}]}"#,
         r#""text":"It is faster."},{"id":"i4","kind":"user","text":"Then the cache","files":[],"state":"sent"},{"id":"i5","kind":"turn","began":-4000,"ms":2000,"end":"done"},{"id":"i6","kind":"text","turn":"i5","text":"Cached."}]}"#,
     );
-    assert!(script.contains("Cached."));
+    // It is told that one without a key can be gone back to as well.
+    let script = script.replace(r#""rewind"]"#, r#""rewind","typed"]"#);
+    assert!(script.contains("Cached.") && script.contains(r#""typed""#));
     let id = play(&host, &script);
     let mut app = open(&host);
     app.ask("focus in");

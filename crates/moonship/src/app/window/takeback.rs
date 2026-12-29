@@ -149,6 +149,9 @@ impl Viewer {
         // One button and a box to tick (0.30), as T3 Code and Orca ask it.
         let too = if edit.there { ", in its Terminal too" } else { "" };
         let mut lines = vec![(Tone::Plain, format!("{message} returns to the field to be edited and sent again, and the conversation goes back to before it{too}. Undo brings it all back."))];
+        if let Some(agent) = &edit.stops {
+            lines.push((Tone::Plain, format!("{agent} is at work: it is stopped first.")));
+        }
         if let Err(why) = &edit.files {
             lines.push((Tone::Plain, why.clone()));
         }

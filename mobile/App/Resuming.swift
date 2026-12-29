@@ -90,6 +90,24 @@ struct ResumeRows {
         let places = ConversationPlaces(projects: places.projects, front: root)
         return Array(all.lazy.filter { $0.terminal == nil && !$0.running && places.inFront($0.folder) }.prefix(most))
     }
+
+    /// Those that `agent` can go on with in `folder` in the place of a chat in
+    /// which nothing was said yet (0.55), newest first: none that is open, runs
+    /// elsewhere or went on as another since. `whole`: what is under that
+    /// folder is of it too, as in a project's.
+    static func instead(
+        _ all: [Conversation], of agent: String, in folder: String, whole: Bool, most: Int = 6
+    ) -> [Conversation] {
+        let agent = ChatStart.agent(agent)
+        guard folder.hasPrefix("/"), !agent.isEmpty else { return [] }
+        let under = folder.hasSuffix("/") ? folder : folder + "/"
+        return Array(
+            all.lazy.filter { talk in
+                talk.chat && talk.terminal == nil && !talk.running && talk.wentOn == nil
+                    && ChatStart.agent(talk.agent) == agent
+                    && (SourceFile.same(talk.folder, folder) || whole && talk.folder.hasPrefix(under))
+            }.prefix(most))
+    }
 }
 
 /// What a press on a conversation does.
@@ -259,9 +277,12 @@ extension Computer {
 extension Fleet {
     /// Goes on with a conversation: in the tab that has it, or in a new tab in
     /// its folder, shown as a new workspace is; one that runs elsewhere starts
-    /// nothing. `refused` says why not, and the list is read again.
+    /// nothing. `refused` says why not, and the list is read again. `instead`
+    /// is a chat in which nothing was said: it closes once the other is there,
+    /// unless something was written in it meanwhile.
     func resume(
-        _ talk: Conversation, on host: Computer, chat: Bool? = nil, refused: @escaping (String) -> Void
+        _ talk: Conversation, on host: Computer, chat: Bool? = nil, insteadOf untouched: Terminal? = nil,
+        refused: @escaping (String) -> Void
     ) {
         switch ResumePress(talk, chat: chat, shown: { host.terminals[$0] != nil }) {
         case .show(let terminal):
@@ -282,6 +303,12 @@ extension Fleet {
                         host.conversations.read(on: host)
                         throw error
                     }
+                },
+                opened: { _ in
+                    guard let untouched, host.terminals[untouched.id] === untouched, !untouched.holdsWords,
+                        untouched.openChat?.isUntouched == true
+                    else { return }
+                    host.perform(.close(untouched.id, []))
                 })
         }
     }

@@ -1550,6 +1550,7 @@ final class Computer: Identifiable {
             || (changedRows && update.projectsRevision == 0)
         // What was in view: a tab that comes into view takes its form then.
         let inView = Set(group?.ids ?? [])
+        let before = layout
         if layout != update { layout = update }
         if newLink { clockAhead.begin() }
         let offset = clockAhead.take(update.clock, at: .now)
@@ -1585,7 +1586,10 @@ final class Computer: Identifiable {
         }
         chatsGoOn()
         if selected == nil || !ids.contains(selected ?? 0) {
-            selected = update.focus.flatMap { ids.contains($0) ? $0 : nil } ?? order.first
+            // The projects' rows are still those of before: they know what stood beside it.
+            selected =
+                front.flatMap { comes(after: $0, before: before, there: ids) }
+                ?? update.focus.flatMap { ids.contains($0) ? $0 : nil } ?? order.first
             saveSelection()
         }
         if !gone.isEmpty { onLeave?(gone, front) }
@@ -1793,7 +1797,7 @@ final class Computer: Identifiable {
     /// An editor or transcript in a terminal's place can keep the current
     /// snapshot, but has no input responder or cell grid to claim the desktop
     /// size. Nor has a chat.
-    private func place(_ terminal: Terminal) {
+    func place(_ terminal: Terminal) {
         terminal.setPreviewOnly(activeDocument != nil || terminal.showingChat)
         terminal.cover(terminal.showsChatView && !terminal.isFinding)
     }

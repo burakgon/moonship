@@ -203,7 +203,8 @@ fn what_is_written_while_a_repository_is_cloned_waits_and_goes_as_one_once_its_f
     assert!(read.contains(r#"You said: Read the README\n\nThen run all the tests\n\nAnd tell me what you think"#), "{read}");
     // Once, in the folder, in the row of the project.
     let log = fs::read_to_string(host.0.join("claude.log")).unwrap();
-    assert_eq!(log.lines().filter(|line| line.starts_with("argv ")).count(), 1, "{log}");
+    // What it is asked for its models alone is no start of it.
+    assert_eq!(log.lines().filter(|line| line.starts_with("argv ") && !line.contains("--no-session")).count(), 1, "{log}");
     assert!(coming(&host).is_empty());
     let list = host.ok(&["projects", "list"]);
     assert!(list.contains(&format!(r#""id":"{id}""#)) && list.contains(r#""project":"gum""#), "{list}");

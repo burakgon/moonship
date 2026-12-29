@@ -386,6 +386,11 @@ impl Screen {
         self.grid.images.images()
     }
 
+    /// About how many bytes of a snapshot are images.
+    pub fn images_written(&self) -> usize {
+        self.grid.images.written() + self.grid.underneath.as_deref().map_or(0, |main| main.images.written())
+    }
+
     /// Where images are put on the screen shown, in the order they are
     /// drawn; a place's row may be above the top.
     pub fn placements(&self) -> Vec<Placed<'_>> {

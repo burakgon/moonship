@@ -31,6 +31,7 @@ mod turning;
 mod switching;
 pub(super) use switching::environment_of;
 mod stands;
+mod stops;
 mod wrote;
 
 /// The longest line either side may send.
@@ -417,7 +418,7 @@ impl Host {
             let stays = self.driver.over() && self.taking.writes();
             // What ran in the last turn waits for its files, a while at most.
             let ran = self.talk.ran_owed().then(|| Instant::now() + Duration::from_millis(500));
-            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("turning", self.turning.wake()), ("carrying", self.carrying.wake()), ("switching", self.switching.wake()), ("crossing", self.crossing.wake()), ("soon", soon), ("later", later), ("ran", ran), ("weighs", self.weighs.wake(self.clients.len())), ("place", self.place.wake(self.clients.len()))];
+            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("stops", self.taking.stops.as_ref().map(stops::Stops::wake)), ("turning", self.turning.wake()), ("carrying", self.carrying.wake()), ("switching", self.switching.wake()), ("crossing", self.crossing.wake()), ("soon", soon), ("later", later), ("ran", ran), ("weighs", self.weighs.wake(self.clients.len())), ("place", self.place.wake(self.clients.len()))];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let passed = timeout.is_some_and(|t| t.is_zero());
@@ -803,9 +804,14 @@ impl Host {
             self.talk.take_unsent_anew();
         }
         self.heard();
+        // What was not processed goes back to whoever stopped it.
+        if self.talk.gives_back(self.driver.as_mut()) {
+            self.take_in();
+        }
         // The turns that began and ended in what it told go to the
         // checkpoints' thread first, each with what was kept for it.
         self.checkpoints();
+        self.goes_back_stopped();
         // One that the turn's end let go goes once its files are kept, as
         // one sent while nothing ran (0.29): kept after what came before.
         if !self.driver.blocked() {

@@ -12,7 +12,7 @@ use super::file;
 use crate::chat::drive::back::Fork;
 use crate::chat::journal;
 use crate::chat::js::J;
-use crate::chat::talk::{self, Copied};
+use crate::chat::talk::{self, Back, Copied};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
@@ -30,13 +30,14 @@ const BEFORE: f64 = 60_000.0;
 const SOONER: f64 = 1_000.0;
 
 /// A row of a conversation's file: the place of the one it follows, whether
-/// it is a message of the person's or Moonship's own (`Moved`), when it was
-/// written, and where its line is.
+/// it is a message of the person's, and with which words, or Moonship's own
+/// (`Moved`), when it was written, and where its line is.
 #[derive(Debug)]
 struct Row {
     id: String,
     follows: Option<usize>,
     asks: bool,
+    words: String,
     ours: bool,
     when: f64,
     line: (u64, usize),
@@ -69,10 +70,11 @@ impl Rows {
                 None => rows.all.len().checked_sub(1),
             };
             let asks = entry.str("type") == Some("message") && entry.get("message").and_then(|message| message.str("role")) == Some("user");
+            let words = entry.get("message").filter(|_| asks).map(|message| plain(&file::words(message.get("content")))).unwrap_or_default();
             let ours = entry.str("type") == Some("custom") && entry.str("customType") == Some("moonship");
             let when = entry.str("timestamp").and_then(super::super::claude::iso_ms).unwrap_or(0.0);
             rows.places.insert(id.clone(), rows.all.len());
-            rows.all.push(Row { id, follows, asks, ours, when, line });
+            rows.all.push(Row { id, follows, asks, words, ours, when, line });
         });
         rows
     }
@@ -155,16 +157,50 @@ impl Rows {
         let its = |&at: &usize| (from..=self.all[last].when).contains(&self.all[at].when);
         self.way(last).into_iter().rev().take_while(its).filter(|&at| self.all[at].asks).last()
     }
+
+    /// The message `id` of the chat's that was said into the turn which
+    /// `copied` ends with (0.55): in the order Pi read them, each by its words.
+    /// Behind those Pi may have more, of the files that went with it.
+    fn said_into(&self, copied: &Copied, id: &str) -> Option<usize> {
+        let began = self.began(copied)?;
+        let way = self.way(self.written_in(copied)?);
+        let from = way.iter().position(|&at| at == began)? + 1;
+        let mut rows = way[from..].iter().copied().filter(|&at| self.all[at].asks);
+        let said = copied.items.iter().filter(|item| item.str("kind") == Some("user") && item.str("turn") == Some(copied.turn.as_str()));
+        for item in said {
+            let words = plain(item.str("text").unwrap_or_default());
+            let row = rows.clone().find(|&at| self.all[at].words.starts_with(&words));
+            if item.str("id") == Some(id) {
+                return row;
+            }
+            // One that Pi has no row of was not read.
+            if let Some(row) = row {
+                rows.find(|&at| at == row);
+            }
+        }
+        None
+    }
 }
 
-/// The message that began `turn` of chat `chat`, by its name in Pi's file of
-/// `session`, the conversation the chat goes on in.
-pub fn message(chat: &str, session: &str, turn: Option<&str>) -> Result<String, String> {
-    let copied = talk::up_to(chat, turn.ok_or(NO_MESSAGE)?)?;
+/// Words as two programs write them alike.
+fn plain(words: &str) -> String {
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The message that chat `chat` goes `back` to, by its name in Pi's file of
+/// `session`, the conversation the chat goes on in: the one that began its
+/// turn, or one that was said into it.
+pub fn message(chat: &str, session: &str, back: &Back) -> Result<String, String> {
+    let id = back.message.str("id").unwrap_or_default();
+    let into = back.message.str("turn").is_some();
+    let turn = if into { &back.previous } else { &back.turn };
+    let copied = talk::up_to(chat, turn.as_deref().ok_or(NO_MESSAGE)?)?;
     // One Pi has yet to make its copy of is what waits for that.
     let path = waiting(chat).or_else(|| file_for(&copied.head, session));
     let rows = path.and_then(|path| File::open(path).ok()).map(|mut file| Rows::read(&mut file)).unwrap_or_default();
-    rows.began(&copied).map(|at| rows.all[at].id.clone()).ok_or_else(|| NO_MESSAGE.into())
+    let named = rows.named(id).filter(|&at| rows.all[at].asks);
+    let found = named.or_else(|| if into { rows.said_into(&copied, id) } else { rows.began(&copied) });
+    found.map(|at| rows.all[at].id.clone()).ok_or_else(|| NO_MESSAGE.into())
 }
 
 /// Pi's file of conversation `session`, by what the chat with `head` knows:
@@ -491,6 +527,15 @@ mod tests {
         // On the way the chat shows: what was gone back from is none of it.
         rows.extend([row("u5", "m1", 15_005, "user:other"), row("a5", "u5", 16_000, "said:Other.")]);
         assert_eq!(began(&rows, &journal(&[own(1, 1_000, Some(2_001)), own(2, 15_000, Some(1_005))]), "i2t").as_deref(), Some("u5"));
+        // One said into a turn is the first of those left whose words it has:
+        // behind them Pi may write more, and another program sent one too.
+        let mut into = journal(&[own(1, 1_000, Some(2_001)), own(2, 9_000, Some(3_010))]);
+        let words = |id: &str, at: u32, text: &str| format!(r#"{{"id":"{id}","kind":"user","at":{at},"turn":"i2t","text":"{text}","key":"{id}","state":"sent"}}"#);
+        into.extend([words("m1", 23, "and this"), words("m2", 24, "never read"), words("m3", 25, "and  this")]);
+        let more = [row("u2", "", 9_004, "user:two"), row("p1", "u2", 9_100, "user:from an extension"), row("p2", "p1", 9_200, r"user:and this\n[picture]"), row("a2", "p2", 9_300, "said:Hm."), row("p3", "a2", 9_400, "user:and this"), row("a3", "p3", 12_000, "said:Two.")];
+        let read = Rows::read(&mut more.join("\n").as_bytes());
+        let copied = talk::copied(into.join("\n").as_bytes(), "i2t").unwrap();
+        assert_eq!(["m1", "m2", "m3", "i2"].map(|id| read.said_into(&copied, id).map(|at| read.all[at].id.as_str())), [Some("p2"), None, Some("p3"), None]);
         // Typed in its Terminal. What Pi said by itself has no message.
         assert_eq!(began(&rows, &journal(&[there(1, "u1", "a1"), there(2, "u2", "a2")]), "t-u2").as_deref(), Some("u2"));
         assert_eq!(began(&rows, &journal(&[there(1, "a1", "a1")]), "t-a1"), None);

@@ -57,3 +57,19 @@ A shell has no conversation to take along: its folder becomes a project at once,
 - **A small card over the chat**: room for a name, and none for where it goes, what stays and what stops.
 - **By itself**, as soon as a folder is made: an agent makes many folders, and only a person knows which one is their work.
 - **This page, with the conversation on the card** (chosen).
+
+## Addendum, 2026-12-29 (0.55): what is open in one folder stands in one strip
+
+Work begun with words in a project's own folder is a row of its own, and it had tabs of its own, too. In the list that is right: each of these conversations is something else that the person does there. Over the work it was not. Someone with four conversations in one project, two of them begun on this page and two with "+", saw a strip of one tab, one of two and another of one, and took them for windows that had lost each other.
+
+- **The strip has everything that is open in the folder of what is in front**, however each was begun, in the order of the window's tabs: the same strip from each of them. A worktree has a folder of its own, and so a strip of its own. What is in no project stands alone.
+- **The next and the previous tab go by that strip**, and a tab can be dragged past any other in it. The list stays as it is: what is dragged keeps its row.
+- **"+" opens beside what is in front**, in its piece of work, as before.
+- **What closes gives way to what stood beside it**: the one it was split with or the one that opened it, then the nearest in the strip, then the nearest in the project, and never a conversation of another project.
+- **With the last one of a project closed this page comes**, in that project. It came by itself, so as long as nothing was done on it, it makes way for whatever is brought in front from elsewhere, and Undo brings the closed one back.
+
+### Considered options
+
+- **One row for the folder again, with all of it as its tabs**: the words that name a piece of work would go out of the list, and with them the way to find it.
+- **A strip for each piece of work, with the others named beside it**: two kinds of tabs in one line, to say that they are apart, which nobody had asked.
+- **One strip for one folder, a row for each piece of work** (chosen).

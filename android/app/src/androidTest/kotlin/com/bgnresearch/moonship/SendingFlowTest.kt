@@ -162,6 +162,33 @@ internal class SendingFlowTest {
         assertTrue(stage.chat.heard("send").isEmpty())
     }
 
+    /** ↑ in the empty field takes up what the agent has not read, and Esc brings all of it back as the agent stops: as at the prompt of its own program. */
+    @Test fun whatTheAgentHasNotReadComesBackWithAnArrowAndWithEsc() {
+        opens("queue", "steer", "stop", "draft", "unsend", "recall")
+        val (first, second) = "Look at the lid" to "And at the pin"
+        fun said(id: String, at: Int, text: String) = JSONObject().put("id", id).put("kind", "user").put("at", at).put("turn", "t").put("text", text).put("state", "sent").put("unread", true).put("key", "k-$id")
+        fun works() = stage.main {
+            stage.chat.tells(JSONObject().put("id", "t").put("kind", "turn").put("at", 1).put("began", 1), said("u2", 2, first), said("u3", 3, second), more = ChatStage.phase("working"))
+        }
+        works()
+        stage.main {
+            stage.chat.knows["drop"] = { request -> stage.chat.gone(request.getString("id")); JSONObject().put("text", second) }
+            stage.chat.knows["stop"] = { stage.chat.gone("u2"); stage.chat.gone("u3"); JSONObject().put("text", "$first\n\n$second") }
+        }
+        stage.seen("unread-edit-u3")
+        stage.shows("unread-messages")
+        field.performClick()
+        field.performKeyInput { pressKey(Key.DirectionUp) }
+        ui.waitUntil("the last of them is in the field", 5_000) { stage.room.draft == second }
+        assertEquals("u3", stage.chat.heard("drop").single().getString("id"))
+        assertTrue("the other waits", stage.there("unread-u2"))
+        stage.main { stage.room.type("") }
+        works()
+        field.performKeyInput { pressKey(Key.Escape) }
+        ui.waitUntil("both are in the field", 5_000) { stage.room.draft == "$first\n\n$second" }
+        assertEquals("all", stage.chat.heard("stop").single().getString("take"))
+    }
+
     @Test fun aFileThatCouldNotBeReadIsReadOnceMoreAtAPress() {
         opens()
         var tries = 0

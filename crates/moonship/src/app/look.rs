@@ -18,7 +18,43 @@ use super::{
     theme::{Rgb, Rgba, Theme, scale},
     windows::Each,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+
+/// One that floats over the window as it is drawn: where it is in sight, and
+/// how round its corners are, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Floats {
+    pub at: Rect,
+    pub round: i32,
+}
+
+thread_local! {
+    /// What floats of the frame that is drawn, from where that was asked for.
+    static FLOATS: RefCell<Option<Vec<Floats>>> = const { RefCell::new(None) };
+}
+
+/// Notes what floats from here to the end of the frame. A page of the browser
+/// is a view of its own over the window's, on both platforms: what the window
+/// draws there is seen only where the page is cut out for it.
+pub fn note_floats() {
+    FLOATS.set(Some(Vec::new()));
+}
+
+/// What was noted since, and no more is.
+pub fn floats() -> Vec<Floats> {
+    FLOATS.take().unwrap_or_default()
+}
+
+fn floats_at(p: &Paint<'_, '_>, r: Rect, radius: f64) {
+    FLOATS.with_borrow_mut(|floats| {
+        let Some(floats) = floats else { return };
+        let clip = p.marks.iter().rev().find_map(|mark| if let Mark::Clip(to) = mark { Some(*to) } else { None }).flatten();
+        let at = clip.map_or(r, |clip| r.within(clip));
+        if at.width > 0 && at.height > 0 {
+            floats.push(Floats { at, round: if at == r { p.px(radius) } else { 0 } });
+        }
+    });
+}
 
 /// What floats, by the corners it has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +178,7 @@ pub fn shadow(p: &mut Paint<'_, '_>, r: Rect, radius: f64, theme: &Theme) {
 pub fn surface(p: &mut Paint<'_, '_>, r: Rect, radius: f64, face: Rgb, cast: bool, theme: &Theme) {
     if cast {
         shadow(p, r, radius, theme);
+        floats_at(p, r, radius);
     }
     p.fill(r, radius, tint(face, 0xff));
     edge(p, r, radius, theme.edge());

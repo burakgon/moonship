@@ -475,6 +475,7 @@ impl Talk {
         self.dock = dock;
         self.ring_field(self.dock.card, p, t);
         self.dock_hits = hits;
+        self.paint_to_resume(frame, p, t, foot);
         // Stop where Send was: a second press there right after is not meant
         // for it (`not_meant`).
         let has = |press: &Press| self.dock_hits.iter().any(|(hit, _)| hit == press);
@@ -631,6 +632,8 @@ impl Talk {
                 Press::Shorten => "shorten".to_owned(),
                 Press::Access => "access".to_owned(),
                 Press::Parked => "parked".to_owned(),
+                Press::Resume(n) => format!("resume-{n}"),
+                Press::AllToResume => "resume-all".to_owned(),
                 Press::Sleep => "sleep".to_owned(),
                 Press::Says => "says".to_owned(),
                 Press::EndGoal => "end-goal".to_owned(),
@@ -659,7 +662,10 @@ impl Talk {
                     // The model chip's effort, and who holds the chat with
                     // what its plan has left, where the window knows it.
                     if *press == Press::Model && let Some(held) = &self.held_by {
-                        let account = if held.account.is_empty() { String::new() } else { format!(" · {}", held.account) };
+                        let account = match held.who().account {
+                            "" => String::new(),
+                            account => format!(" · {account}"),
+                        };
                         let left = held.left.map_or_else(|| "-".to_owned(), |(left, tone)| format!("{left}% {}", format!("{tone:?}").to_lowercase()));
                         let effort = self.level_shown().map_or_else(|| shown("effort"), |(level, _)| level.to_owned());
                         said = format!("{said} | {effort} | {}{account} | {left}", held.agent.title());
@@ -677,6 +683,7 @@ impl Talk {
                 Press::Offer => self.offer().map(super::notices::offered).unwrap_or_default().to_owned(),
                 Press::Reach => self.away.as_ref().and_then(|(_, button)| *button).unwrap_or_default().to_owned(),
                 Press::Parked => self.composer.parked.to_string(),
+                Press::Resume(n) => self.to_resume_says(*n),
                 Press::End => self.unheard().map(|(_, button)| button).unwrap_or_default().to_owned(),
                 Press::BringBack => self.put_away.as_ref().map(|(_, button)| *button).unwrap_or_default().to_owned(),
                 _ => String::new(),
@@ -776,7 +783,7 @@ impl Talk {
                 // One that waited where the agent is and was taken back
                 // goes into the field.
                 if let (None, Some(back)) = (&error, request.get("back")) {
-                    self.take_back(back);
+                    self.back_in_the_field(back);
                 }
                 // The one taken back to change had gone to the agent first:
                 // it is not sent again from the field.
@@ -821,6 +828,9 @@ impl Talk {
                 } else {
                     // A new conversation has another name in a Terminal.
                     self.answered_there(answer);
+                    if request.str("do") == Some("stop") {
+                        self.given_back(answer);
+                    }
                 }
                 true
             }
@@ -1378,9 +1388,42 @@ impl Talk {
         (self.can("instead") && matches!(last.str("state"), "failed" | "unsure")).then(|| last.id.clone())
     }
 
+    /// Stops the agent. What it has not processed comes back, as with Esc in
+    /// its own program (0.55): into an empty field also the message it had
+    /// only begun to think about.
     pub fn stop(&mut self) {
-        let hard = self.can("hard");
-        self.ask(J::obj().with("do", "stop").with("hard", hard));
+        let mut request = J::obj().with("do", "stop").with("hard", self.can("hard"));
+        if self.can("recall") {
+            let free = self.composer.empty() && self.composer.editing.is_none();
+            request.set("take", if free { "all" } else { "unread" });
+        }
+        self.ask(request);
+    }
+
+    /// The last message that waits to be read where the agent is, which gives
+    /// it back.
+    fn last_unread(&self) -> Option<&super::model::Item> {
+        self.conv.items.iter().rfind(|item| super::below::comes_back(&self.conv, item))
+    }
+
+    /// The last message that waits, in the queue or with the agent, is taken
+    /// up into the empty field to be changed, as in an agent's own program
+    /// (0.55). Whether there was one.
+    fn takes_up_last(&mut self) -> bool {
+        let queued = self.last_editable().and_then(|id| self.conv.get(&id)).map(|item| (item.at, item.id.clone()));
+        let unread = self.last_unread().map(|item| (item.at, item.id.clone()));
+        match (queued, unread) {
+            (Some((_, id)), None) => self.edit_queued(&id),
+            (Some((at, id)), Some((read, _))) if at >= read => self.edit_queued(&id),
+            (_, Some((_, id))) => self.dont_send(&id),
+            (None, None) => return false,
+        }
+        true
+    }
+
+    /// Whether message `id` is the one that comes up so.
+    pub fn comes_up(&self, id: &str) -> bool {
+        self.last_editable().as_deref() == Some(id)
     }
 
     /// What the person said in this chat, newest first, then in its
@@ -1436,7 +1479,7 @@ impl Talk {
             self.composer.warning = Some("Send or put back the one being edited first.".into());
             return;
         }
-        if self.pressed_twice(id) {
+        if self.pressed_twice(id) || self.asked_about(id, &["drop"]) {
             return;
         }
         let Some(item) = self.conv.get(id) else { return };
@@ -1445,24 +1488,14 @@ impl Talk {
         self.allow_again(edits);
     }
 
-    /// Words taken back, before what stands in the field: nothing of
-    /// either is lost.
-    fn take_back(&mut self, back: &J) {
-        let draft = self.composer.draft();
-        let text: Vec<&str> = [back.str("text").unwrap_or_default(), draft.str("text").unwrap_or_default()].into_iter().map(str::trim_end).filter(|t| !t.trim().is_empty()).collect();
-        let files: Vec<J> = back.arr("files").iter().chain(draft.arr("files")).cloned().collect();
-        let mut merged = J::obj().with("text", text.join("\n\n")).with("files", J::Arr(files));
-        let quotes: Vec<J> = back.arr("quotes").iter().chain(draft.arr("quotes")).cloned().collect();
-        if !quotes.is_empty() {
-            merged.set("quotes", J::Arr(quotes));
+    /// What the agent had not processed as it was stopped, if anything, before
+    /// what stands in the field by now.
+    fn given_back(&mut self, answer: &J) {
+        let files = chips::files_told(answer);
+        let text = answer.str("text").unwrap_or_default();
+        if !text.trim().is_empty() || !files.is_empty() {
+            self.back_in_the_field(&placed::apart(&J::obj().with("text", text).with("files", J::Arr(files))));
         }
-        if let Some(anew) = draft.get("anew") {
-            merged.set("anew", anew.clone());
-        }
-        self.composer.take(&merged);
-        self.no_answer();
-        self.restore_files();
-        self.composer.keep();
     }
 
     /// What a Helper may do goes with each message: one taken up again has
@@ -1492,14 +1525,14 @@ impl Talk {
 
     /// Whether Option with an arrow is the field's, for what waits: the one
     /// being changed goes up or down the queue, and in an empty field ⌥↑
-    /// takes the last up to be changed, or the last said where that was not
-    /// sent. Else it goes from one of the
+    /// takes the last up to be changed, as ↑ alone does, or the last said
+    /// where that was not sent. Else it goes from one of the
     /// person's messages to the next, or moves the caret among words.
     pub fn moves_what_waits(&self, up: bool) -> bool {
         match &self.composer.editing {
             _ if self.question_shown() => false,
             Some(editing) => (editing.id.is_none() || editing.stays().is_some()) && !self.helper(),
-            None => up && self.composer.menu.is_none() && self.composer.empty() && (self.last_editable().is_some() || self.last_unsent().is_some()),
+            None => up && self.composer.menu.is_none() && self.composer.empty() && (self.last_editable().is_some() || self.last_unread().is_some() || self.last_unsent().is_some()),
         }
     }
 
@@ -1682,6 +1715,9 @@ impl Talk {
         if allows && !self.question_shown() && self.panel_key(view, key) {
             return true;
         }
+        if self.resume_key(key) {
+            return true;
+        }
         // The agent's keys for its modes, thinking, background and to-dos
         // (0.29, parity).
         if super::panels::key(self, key) {
@@ -1780,9 +1816,9 @@ impl Talk {
                         }
                     } else if let Some(editing) = &mut self.composer.editing {
                         editing.place = if key.code == UP { editing.place.saturating_sub(1) } else { (editing.place + 1).min(count) };
-                    } else if let Some(id) = self.last_editable() {
-                        self.edit_queued(&id);
-                    } else if let Some(id) = self.last_unsent() {
+                    } else if !self.takes_up_last()
+                        && let Some(id) = self.last_unsent()
+                    {
                         self.dont_send(&id);
                     }
                     self.composer.keep();
@@ -1793,6 +1829,11 @@ impl Talk {
                     if let Some(menu) = &mut self.composer.menu {
                         let n = menu.items.len().max(1);
                         menu.chosen = if older { (menu.chosen + n - 1) % n } else { (menu.chosen + 1) % n };
+                        return true;
+                    }
+                    // What waits comes before what was said.
+                    if older && self.composer.recall.is_none() && self.composer.editing.is_none() && self.composer.empty() && self.takes_up_last() {
+                        self.composer.keep();
                         return true;
                     }
                     // In what was brought back, the caret goes to its first
@@ -2587,6 +2628,8 @@ impl Talk {
                 }
             }
             Press::Parked => self.show_parked(),
+            Press::Resume(n) => self.resumes(n),
+            Press::AllToResume => self.wants.push(Want::Slash(self.terminal, "/resume".into(), String::new())),
             // What is being said goes along.
             Press::Send if self.words_first(super::said::Asked::Send) => {}
             Press::Other if self.words_first(super::said::Asked::Other) => {}
@@ -3114,6 +3157,83 @@ mod tests {
         assert!(talk.fresh(600.) && !talk.fresh(100.));
         hears(&mut talk, &[r#"{"n":4,"set":[{"id":"i1","kind":"user","at":1,"text":"Fix the login","state":"sent"}]}"#.into()]);
         assert!(!talk.fresh(600.));
+    }
+
+    /// Esc takes back what the agent has not processed: into an empty field
+    /// also the message it only began to think about. It stands before what
+    /// was written until then.
+    #[test]
+    fn what_a_stop_gives_back_stands_in_the_field_before_what_is_written_there() {
+        for (written, take, stands) in [("", "all", "Fix the login\n\nand the docs"), ("meanwhile", "unread", "Fix the login\n\nand the docs\n\nmeanwhile")] {
+            let mut talk = chat();
+            hears(&mut talk, &[r#"{"state":{"phase":"working","can":["recall"]}}"#.into()]);
+            talk.composer.set(written);
+            talk.stop();
+            let (key, asked) = talk.asked.last().unwrap().clone();
+            assert_eq!(asked.str("take"), Some(take));
+            hears(&mut talk, &[format!(r#"{{"re":"{key}","text":"Fix the login\n\nand the docs","files":[]}}"#)]);
+            assert_eq!(talk.composer.text(), stands);
+        }
+        // Of a waiting message that is changed there nothing is lost either.
+        let mut talk = chat();
+        waits(&mut talk);
+        hears(&mut talk, &[r#"{"state":{"can":["recall","change","queue"]}}"#.into()]);
+        talk.edit_queued("w1");
+        talk.stop();
+        let (key, asked) = talk.asked.last().unwrap().clone();
+        assert_eq!(asked.str("take"), Some("unread"));
+        hears(&mut talk, &[format!(r#"{{"re":"{key}","text":"and the docs","files":[]}}"#)]);
+        assert_eq!(talk.composer.text(), "List the open issues");
+        talk.put_back();
+        assert_eq!(talk.composer.text(), "and the docs");
+        // Nothing came back; and an older program is asked for nothing.
+        for can in [r#""recall""#, ""] {
+            let mut talk = chat();
+            hears(&mut talk, &[format!(r#"{{"state":{{"phase":"working","can":[{can}]}}}}"#)]);
+            talk.stop();
+            let (key, asked) = talk.asked.last().unwrap().clone();
+            assert_eq!(asked.get("take").is_some(), !can.is_empty());
+            hears(&mut talk, &[format!(r#"{{"re":"{key}"}}"#)]);
+            assert!(talk.composer.empty() && talk.composer.warning.is_none());
+        }
+    }
+
+    /// ↑ in an empty field takes back the last message that waits, to be
+    /// changed: from the agent, which has not read it, and from the queue.
+    #[test]
+    fn up_takes_back_the_last_message_that_waits() {
+        let unread = |at: u32| format!(r#"{{"set":[{{"id":"i1","kind":"user","at":1,"key":"k1","text":"Fix the login","state":"sent"}},{{"id":"i2","kind":"turn","at":2}},{{"id":"i3","kind":"user","at":{at},"key":"k3","turn":"i2","text":"and the docs","state":"sent","unread":true}}]}}"#);
+        let mut talk = chat();
+        hears(&mut talk, &[unread(3), r#"{"state":{"phase":"working","can":["unsend"]}}"#.into()]);
+        assert!(talk.moves_what_waits(true) && talk.takes_up_last());
+        assert_eq!(told(&talk), [r#"{"do":"drop","id":"i3","back":{"text":"and the docs","files":[]}}"#]);
+        // It is asked for once, and is in the field as it is there.
+        talk.pressed_below = None;
+        assert!(talk.takes_up_last() && talk.asked.len() == 1 && talk.composer.empty());
+        let key = talk.asked[0].0.clone();
+        hears(&mut talk, &[r#"{"gone":["i3"]}"#.into(), format!(r#"{{"re":"{key}","text":"and the docs","files":[]}}"#)]);
+        assert_eq!(talk.composer.text(), "and the docs");
+        assert!(!talk.takes_up_last());
+        // The agent had read it by then.
+        let mut talk = chat();
+        hears(&mut talk, &[unread(3), r#"{"state":{"phase":"working","can":["unsend"]}}"#.into()]);
+        talk.takes_up_last();
+        let key = talk.asked[0].0.clone();
+        hears(&mut talk, &[format!(r#"{{"re":"{key}","error":"Claude Code has it already, so it cannot be taken back."}}"#)]);
+        assert_eq!((talk.composer.empty(), talk.composer.warning.as_deref()), (true, Some("Claude Code has it already, so it cannot be taken back.")));
+        // Of the two that wait the one said last, wherever that is.
+        for (at, asked) in [(0, "change"), (9, "drop")] {
+            let mut talk = chat();
+            waits(&mut talk);
+            hears(&mut talk, &[unread(at), r#"{"state":{"phase":"working","can":["unsend","change","queue"],"queue":["w1","w2"]}}"#.into()]);
+            assert!(talk.takes_up_last());
+            assert_eq!(talk.asked.last().unwrap().1.str("do"), Some(asked));
+        }
+        // Where none does, or an older program cannot give it back, ↑ is for
+        // what was said.
+        let mut talk = chat();
+        hears(&mut talk, &[unread(3), r#"{"state":{"phase":"working"}}"#.into()]);
+        assert!(!talk.takes_up_last() && !talk.moves_what_waits(true) && talk.recall(true));
     }
 
     /// Each request that depends on the folder says which one the person saw.

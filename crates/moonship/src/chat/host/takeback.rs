@@ -49,6 +49,8 @@ pub(super) struct Taking {
     /// Core.
     pub(super) there: Option<There>,
     pub(super) later: Option<Later>,
+    /// The agent is stopped for a going back.
+    pub(super) stops: Option<super::stops::Stops>,
     /// Answers to send once what they changed was told.
     pub(super) due: Vec<(RawFd, String)>,
     answers: VecDeque<(String, String)>,
@@ -132,6 +134,10 @@ impl Taking {
     /// Whether what goes on was asked with `key`: whoever asks with it now is
     /// answered once it is over.
     fn again(&mut self, key: &str, fd: RawFd) -> bool {
+        if let Some(stops) = self.stops.as_mut().filter(|stops| stops.key == key) {
+            stops.fd = fd;
+            return true;
+        }
         let asked = |later: &Later| later.key == key || matches!(&later.what, Pending::Mend { key: first, .. } if first == key);
         self.later.as_mut().filter(|later| asked(later)).map(|later| later.fd = fd).is_some()
     }
@@ -140,6 +146,9 @@ impl Taking {
     pub(super) fn left(&mut self, fd: RawFd) {
         if let Some(later) = self.later.as_mut().filter(|later| later.fd == fd) {
             later.fd = -1;
+        }
+        if let Some(stops) = self.stops.as_mut().filter(|stops| stops.fd == fd) {
+            stops.fd = -1;
         }
     }
 
@@ -246,7 +255,7 @@ impl Host {
         let undo_note = what == "act" && value.str("action") == Some("undo") && value.str("id").is_some_and(|id| self.talk.is_back_note(id));
         // In a Terminal a message waits for what the conversation becomes;
         // a choice is made in it once that is there.
-        let waits = self.busy() && matches!((what, there), ("send", false) | ("option" | "compact", true));
+        let waits = self.busy() && matches!((what, there), ("send", false) | ("option" | "compact", true)) || self.taking.stops.is_some() && what == "send";
         if !matches!(what, "rewind" | "undo") && !undo_note && !waits && !anew && !(what == "clear" && self.driver.opens()) {
             return None;
         }
@@ -264,7 +273,7 @@ impl Host {
             return Some(None);
         }
         if self.busy() {
-            return error(if there { open::CHANGES } else { "A moment: the files are being taken back." });
+            return error(if there || self.taking.stops.is_some() { open::CHANGES } else { "A moment: the files are being taken back." });
         }
         if who.inside {
             return error(if anew || what == "clear" { BY_A_PERSON } else { "Moonship cannot tell a person from a program inside a Terminal, so nothing there can take a conversation back. Take it back in a window or on a phone." });
@@ -272,7 +281,11 @@ impl Host {
         if there && value.str("for").is_some_and(|session| !self.driver.serves(session)) {
             return error(crate::chat::drive::ELSEWHERE);
         }
+        // It works, and the client says that it may be stopped for this
+        // (0.55); a question that no turn asks is answered first.
+        let stops = what == "rewind" && value.flag("stop") && self.talk.is_still(self.driver.as_ref()).is_err_and(|why| self.talk.can_be_stopped() || why == open::works());
         let result = match (what, there) {
+            ("rewind", _) if stops => self.stops_first(fd, &key, value).map(|()| None),
             ("rewind", true) => self.back_there(fd, &key, value.str("id").unwrap_or_default(), value.flag("files"), value.flag("all")).map(|()| None),
             ("clear", _) => self.new_there(fd, &key).map(|()| None),
             ("send", true) => self.anew_there(fd, &key, who, value).map(|()| None),
@@ -290,7 +303,7 @@ impl Host {
     /// Whether the files are being taken back, or the agent's own program is
     /// asked for another conversation.
     pub(super) fn busy(&self) -> bool {
-        self.taking.busy() || self.opens.busy()
+        self.taking.busy() || self.opens.busy() || self.taking.stops.is_some()
     }
 
     /// Whether a copy of this conversation can begin after item `at`.
@@ -307,7 +320,7 @@ impl Host {
     /// unless another agent works in the folder now. With `"all":true` those
     /// of every repository of the project; else, as a client asks that shows
     /// one, those of the first alone.
-    fn rewind(&mut self, fd: RawFd, key: &str, value: &J) -> Result<Option<J>, Refusal> {
+    pub(super) fn rewind(&mut self, fd: RawFd, key: &str, value: &J) -> Result<Option<J>, Refusal> {
         let id = value.str("id").unwrap_or_default();
         let back = self.talk.back_to(id, self.driver.as_ref())?;
         if value.flag("files") {
@@ -834,8 +847,8 @@ mod tests {
         fn can_go_back(&self) -> bool {
             true
         }
-        fn go_back(&mut self, back: &Back) -> Result<(), String> {
-            self.goes(format!("back to before {}", back.message.str("text").unwrap()))
+        fn go_back(&mut self, back: &Back) -> Result<J, String> {
+            self.goes(format!("back to before {}", back.message.str("text").unwrap())).map(|()| J::Null)
         }
         fn undo_back(&mut self, _was: &J) -> Result<(), String> {
             self.goes("undone".into())
@@ -853,7 +866,13 @@ mod tests {
         fn answer(&mut self, _ask: &J, _answer: &J) -> Result<bool, String> {
             Ok(false)
         }
-        fn stop(&mut self, _hard: bool) -> Result<(), String> {
+        fn stop(&mut self, hard: bool) -> Result<(), String> {
+            let mut agent = self.0.borrow_mut();
+            agent.had.push(if hard { "ended" } else { "stop" }.to_owned());
+            if hard {
+                agent.works = false;
+                agent.events.push(Event::Ended("stopped"));
+            }
             Ok(())
         }
         fn option(&mut self, _id: &str, _value: &J) -> Result<(), String> {
@@ -901,6 +920,7 @@ mod tests {
             chat.ask(J::obj().with("do", "stop"));
         }
         chat.ends(how);
+        chat.there.0.borrow_mut().had.truncate(1);
         assert_eq!((chat.had(), chat.state_of(&waits).0.as_str()), (vec!["Change it".to_owned()], "waiting"));
         (chat, first, waits)
     }
@@ -961,6 +981,52 @@ mod tests {
         let why = chat.answer(&key).unwrap().str("error").unwrap().to_owned();
         assert!(why.starts_with("server could not be taken back: ") && why.ends_with(" Nothing was changed."), "{why}");
         assert_eq!((both(&web, &server), chat.had().len(), chat.undoes()), ([TURNED, TURNED].map(str::to_owned), 1, false));
+    }
+
+    /// At work it is stopped first, and goes back once it rests: the files as
+    /// well, to where the turn that is stopped found them.
+    #[test]
+    fn it_is_stopped_first_where_it_works_and_goes_back_once_it_rests() {
+        for how in ["stops", "ended", "never"] {
+            let lab = Lab::new(&format!("own-stops-{how}"));
+            let head = J::obj().with("agent", "claude").with("name", "Claude Code").with("folder", lab.dir.to_str().unwrap()).with("session", "one");
+            let mut chat = begun(head, Own::default(), &lab.dir.with_extension("sock"));
+            let key = chat.ask(send("Change it"));
+            chat.files_done();
+            lab.write("src/a.rs", TURNED);
+            let first = chat.answer(&key).unwrap().str("id").unwrap().to_owned();
+            // One that does not say so is told that it works.
+            let plain = chat.ask(rewind(&first).with("files", true));
+            assert!(chat.answer(&plain).unwrap().str("error").is_some(), "{how}");
+            let unknown = chat.ask(rewind("nobody").with("stop", true));
+            assert!(chat.answer(&unknown).unwrap().str("error").is_some(), "{how}");
+            assert_eq!(chat.had(), ["Change it"], "nothing is stopped for what cannot be");
+            let key = chat.ask(rewind(&first).with("files", true).with("stop", true));
+            assert!(chat.answer(&key).is_none() && lab.read("src/a.rs").as_deref() == Some(TURNED), "{how}");
+            // Meanwhile nothing goes to it.
+            let late = chat.ask(send("Too early"));
+            assert!(chat.answer(&late).unwrap().str("error").is_some(), "{how}");
+            if how == "never" {
+                chat.there.0.borrow_mut().works = true;
+                let stops = chat.host.taking.stops.as_mut().unwrap();
+                stops.ends_now();
+                chat.host.settle();
+                assert_eq!(chat.answer(&key).unwrap().str("error"), Some("Claude Code did not stop, so nothing was changed."));
+                assert_eq!(lab.read("src/a.rs").as_deref(), Some(TURNED));
+                continue;
+            }
+            if how == "stops" {
+                chat.ends("stopped");
+            } else {
+                chat.host.taking.stops.as_mut().unwrap().hard_now();
+                chat.host.settle();
+                chat.host.settle();
+            }
+            chat.files_done();
+            assert_eq!(chat.answer(&key).unwrap().str("text"), Some("Change it"), "{how}");
+            let had = if how == "stops" { vec!["Change it", "stop", WENT] } else { vec!["Change it", "stop", "ended", WENT] };
+            assert_eq!((chat.had(), lab.read("src/a.rs").as_deref()), (had.into_iter().map(str::to_owned).collect(), Some(BEFORE)), "{how}");
+        }
     }
 
     #[test]

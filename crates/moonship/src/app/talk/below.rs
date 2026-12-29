@@ -21,6 +21,17 @@ const APART: f64 = 18.;
 pub const UNREAD: &str = "Waiting to be read";
 const STOPPED: &str = "Not read before you stopped it.";
 
+/// Whether message `item`, which the agent has and has not read, comes back
+/// from it to be changed (0.55).
+pub fn comes_back(c: &Conversation, item: &Item) -> bool {
+    waits_there(c, item) && crate::chat::sender(&item.j).is_none() && c.state.arr("can").iter().any(|can| can.as_str() == Some("unsend"))
+}
+
+/// As its turn was stopped the agent let go of it.
+fn waits_there(c: &Conversation, item: &Item) -> bool {
+    item.kind == "user" && item.j.flag("unread") && item.turn.as_deref().and_then(|turn| c.get(turn)).is_none_or(|turn| turn.str("end") != "stopped")
+}
+
 /// Leads to the scheduled task that sent a message.
 pub const TASK: &str = "open-task";
 
@@ -57,12 +68,8 @@ impl Below {
                 let terminal = c.state.flag("follows").then(|| (Act::Note(id(), super::view::TERMINAL.into()), "Show Terminal"));
                 Below { of: "held", why: why.and_then(laid), buttons: terminal.into_iter().chain([(Act::DontSend(id()), "Don’t Send")]).collect(), ..plain }
             }
-            // As its turn was stopped the agent let go of it, else it goes
-            // on to it once the turn is over.
-            _ if item.j.flag("unread") => {
-                let stopped = item.turn.as_deref().and_then(|turn| c.get(turn)).is_some_and(|turn| turn.str("end") == "stopped");
-                Below { of: "unread", why: laid(if stopped { STOPPED } else { UNREAD }), ..plain }
-            }
+            _ if comes_back(c, item) => Below { of: "unread", says: Some((UNREAD, false)), buttons: vec![(Act::DontSend(id()), "Edit")], ..plain },
+            _ if item.j.flag("unread") => Below { of: "unread", why: laid(if waits_there(c, item) { UNREAD } else { STOPPED }), ..plain },
             // One a scheduled task sent leads to it (0.53).
             "sent" if item.j.get("task").and_then(|task| task.str("id")).is_some() => Below { of: "task", buttons: vec![(Act::Note(id(), TASK.into()), "Open Task")], ..plain },
             _ => return None,
@@ -135,13 +142,19 @@ mod tests {
     /// its turn was stopped it was let go of.
     #[test]
     fn a_message_that_waits_to_be_read_says_so_and_so_does_one_that_never_was() {
-        let says = |end: &str, unread: &str| {
+        let says = |can: &str, end: &str, unread: &str| {
             let mut c = Conversation::default();
-            c.apply(&J::parse(&format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1{end}}},{{"id":"u","kind":"user","turn":"t","at":2,"text":"And the reader","state":"sent"{unread}}}]}}"#)).unwrap());
+            c.apply(&J::parse(&format!(r#"{{"n":1,"state":{{"can":[{can}]}},"set":[{{"id":"t","kind":"turn","at":1{end}}},{{"id":"u","kind":"user","turn":"t","at":2,"text":"And the reader","state":"sent"{unread}}}]}}"#)).unwrap());
             Below::of(&c, c.get("u").unwrap(), 400., 600.).map(|below| (below.words(), below.buttons.len()))
         };
-        assert_eq!(says("", r#","unread":true"#), Some((UNREAD.to_owned(), 0)));
-        assert_eq!(says(r#","end":"stopped""#, r#","unread":true"#), Some((STOPPED.to_owned(), 0)));
-        assert_eq!(says(r#","end":"stopped""#, ""), None);
+        assert_eq!(says("", "", r#","unread":true"#), Some((UNREAD.to_owned(), 0)));
+        assert_eq!(says("", r#","end":"stopped""#, r#","unread":true"#), Some((STOPPED.to_owned(), 0)));
+        assert_eq!(says("", r#","end":"stopped""#, ""), None);
+        // An agent that gives it back has it changed; not what another agent
+        // said to it.
+        let unsend = r#""unsend""#;
+        assert_eq!(says(unsend, "", r#","unread":true"#), Some((UNREAD.to_owned(), 1)));
+        assert_eq!(says(unsend, r#","end":"stopped""#, r#","unread":true"#), Some((STOPPED.to_owned(), 0)));
+        assert_eq!(says(unsend, "", r#","unread":true,"by":"Codex""#).map(|(_, buttons)| buttons), Some(0));
     }
 }

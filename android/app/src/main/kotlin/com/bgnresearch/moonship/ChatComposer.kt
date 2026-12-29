@@ -279,7 +279,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
 
     /** What a keyboard's keys do in the field: Return says it, with Ctrl or ⌘ after the turn, with Shift it begins a line. In an empty field
      * Return is for the card over it: it answers a question, and with Ctrl or ⌘ it allows; ← and → go to the question before, and on again. → and Tab
-     * take what the agent proposes, as in its own prompt. ↑ in an empty field brings back what was said last. Esc closes the list over the field,
+     * take what the agent proposes, as in its own prompt. ↑ in an empty field takes up the last message that waits, to be changed, and where none does brings back what was said last. Esc closes the list over the field,
      * takes the field back from all of the height, leaves a message that is being changed, folds a question to a line and opens it, and in an empty field stops the agent; before all that it throws away what is being said, and calls off
      * what waits for its files to go. */
     fun key(event: KeyEvent): Boolean {
@@ -295,6 +295,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
             }
             Key.DirectionUp -> {
                 if (writing.draft.isNotEmpty() || writing.editing != null) return false
+                if (held || room.unread.takeUpLast()) return true
                 room.items.lastOrNull { it.kind == "user" && it.text.isNotBlank() }?.let { room.type(it.text) }
             }
             Key.DirectionLeft, Key.DirectionRight -> {

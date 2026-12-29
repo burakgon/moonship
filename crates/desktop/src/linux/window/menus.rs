@@ -52,7 +52,7 @@ pub(super) const F11: &str = "\u{f70e}";
 const FULL_SCREEN: &str = "Enter Full Screen";
 
 /// Commands opened most often stay on the first page.
-const HEAD: &[&[&str]] = &[&["New Work…", "New Work without a Project…", "New Terminal in Home Folder", "New Tab", "Split Right", "Split Down"], &["Search…", "Command Palette…", "Open Folder…"]];
+const HEAD: &[&[&str]] = &[&["New Work…", "New Work without a Project…", "New Tab without a Project…", "New Tab", "Split Right", "Split Down"], &["Search…", "Command Palette…", "Open Folder…"]];
 
 /// The pages the first one leads to, each a group of related commands.
 const PAGES: &[(&str, &[&[&str]])] = &[
@@ -1206,7 +1206,7 @@ pub(super) mod sample {
             &[
                 Do("New Work…", 81, "n", COMMAND),
                 Do("New Work without a Project…", 350, "n", COMMAND | OPTION),
-                Do("New Terminal in Home Folder", 344, "n", COMMAND | SHIFT),
+                Do("New Tab without a Project…", 344, "n", COMMAND | SHIFT),
                 Do("New Tab", 2, "t", COMMAND),
                 Do("Split Right", 19, "d", COMMAND),
                 Do("Split Down", 20, "d", COMMAND | SHIFT),
@@ -1369,7 +1369,7 @@ mod tests {
         assert_eq!(
             first,
             [
-                vec!["New Work…", "New Work without a Project…", "New Terminal in Home Folder", "New Tab", "Split Right", "Split Down"],
+                vec!["New Work…", "New Work without a Project…", "New Tab without a Project…", "New Tab", "Split Right", "Split Down"],
                 vec!["Search…", "Command Palette…", "Open Folder…"],
                 vec!["Workspace >", "Agent >", "Edit >", "View >", "Go >", "Panes >", "Browser >"],
                 vec!["Computers and Phones…", "Agents…", "Settings…", "Keyboard Shortcuts…", "Check for Updates…"],

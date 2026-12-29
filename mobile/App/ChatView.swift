@@ -77,7 +77,7 @@ struct ChatView: View {
                 .overlay {
                     if let problem = feed.problem {
                         ContentUnavailableView(problem, systemImage: "bubble.left.and.exclamationmark.bubble.right")
-                    } else if feed.outbox.isEmpty && feed.items.allSatisfy(\.tellsPlace) {
+                    } else if feed.isUntouched {
                         if feed.ready {
                             ChatBeginning(host: host, terminal: terminal, feed: feed)
                         } else if feed.items.isEmpty {
@@ -678,14 +678,37 @@ struct ChatRowView: View {
     }
 }
 
+extension ChatFeed {
+    /// Nothing was said in it yet: it tells at most what was made for it.
+    var isUntouched: Bool { outbox.isEmpty && items.allSatisfy(\.tellsPlace) }
+}
+
 /// A conversation nothing was said in yet: who answers, where it works and
-/// with which model, in the middle of the room; as much of it as fits.
+/// with which model, in the middle of the room, and under that the last
+/// conversations of its agent there (0.55), as long as nothing is written:
+/// one that is gone on with takes the place of this one. As much of it as
+/// fits.
 private struct ChatBeginning: View {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
+    @Environment(Fleet.self) private var fleet
     /// Room for two lines of a note, and what stands around them.
     @ScaledMetric(relativeTo: .subheadline) private var note: CGFloat = 64
+    @State private var pressed: String?
+    @State private var refusal: String?
+
+    /// Those to go on with instead. A helper's chat and one whose folder is
+    /// on its way have none.
+    private var recent: [Conversation] {
+        guard host.resumes, host.canInteract, feed.ready, !terminal.holdsWords, feed.state?.clone == nil,
+            feed.asked == nil, host.layout.parents[terminal.id] == nil
+        else { return [] }
+        let row = host.projects.row(for: terminal.id)
+        return ResumeRows.instead(
+            host.conversations.rows ?? [], of: feed.hello?.agent ?? "",
+            in: feed.hello?.folder ?? terminal.workspaceFolder, whole: row?.workspace != nil)
+    }
 
     private var agent: String {
         host.facts[terminal.id].flatMap(AgentName.maker)?.program ?? ChatStart.agent(feed.hello?.agent ?? "")
@@ -705,11 +728,22 @@ private struct ChatBeginning: View {
     }
 
     var body: some View {
+        let recent = recent
         ViewThatFits(in: .vertical) {
-            VStack(spacing: 14) {
-                AgentTile(agent: agent, size: 52)
-                words
+            if !recent.isEmpty {
+                VStack(spacing: 22) {
+                    whole
+                    rows(recent)
+                }
+                // Two of them at least, or none.
+                ForEach([4, 3, 2].filter { $0 < recent.count }, id: \.self) { most in
+                    VStack(spacing: 18) {
+                        words
+                        rows(Array(recent.prefix(most)))
+                    }
+                }
             }
+            whole
             words
             Color.clear
         }
@@ -717,9 +751,22 @@ private struct ChatBeginning: View {
         // What was made for the chat is said at the foot, and never under it.
         .padding(.vertical, CGFloat(feed.items.count) * note)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("chat-beginning")
+        .task(id: host.connectionID) { host.conversations.freshen(on: host) }
+        .alert(
+            "The conversation was not resumed",
+            isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: refusal ?? "")
+        }
+    }
+
+    private var whole: some View {
+        VStack(spacing: 14) {
+            AgentTile(agent: agent, size: 52).allowsHitTesting(false).accessibilityHidden(true)
+            words
+        }
     }
 
     private var words: some View {
@@ -729,6 +776,45 @@ private struct ChatBeginning: View {
             if let model { Text(verbatim: model).font(.subheadline).foregroundStyle(Ink.secondary) }
         }
         .lineLimit(1).multilineTextAlignment(.center)
+        // A press beside the rows is the conversation's.
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat-beginning")
+    }
+
+    private func rows(_ talks: [Conversation]) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Recent").foregroundStyle(Ink.secondary).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 12)
+                Button("Show All") { fleet.panel = .resume(host.id) }
+                    .foregroundStyle(Ink.secondary).frame(minHeight: Measure.target).contentShape(.rect)
+                    .accessibilityHint(Text("Resume a Conversation"))
+                    .accessibilityIdentifier("chat-resume-all")
+            }
+            .font(.subheadline.weight(.semibold)).buttonStyle(.plain).lineLimit(1)
+            ForEach(talks, id: \.key) { row($0) }
+        }
+        .frame(maxWidth: 520)
+    }
+
+    private func row(_ talk: Conversation) -> some View {
+        let opening = host.workspaceOpening != nil
+        let press = { (chat: Bool?) in
+            guard host.workspaceOpening == nil else { return }
+            pressed = talk.key
+            fleet.resume(talk, on: host, chat: chat, insteadOf: terminal) { refusal = $0 }
+        }
+        return Button {
+            press(nil)
+        } label: {
+            ConversationRow(talk: talk, opening: opening && pressed == talk.key)
+                .padding(.vertical, 8).frame(minHeight: Measure.target)
+        }
+        .buttonStyle(.plain).allowsHitTesting(!opening)
+        .modifier(ResumeInTerminal(talk: talk) { press(false) })
+        .accessibilityHint(Text("Goes on with this conversation"))
+        .accessibilityIdentifier("chat-resume")
     }
 }
 
@@ -1231,10 +1317,24 @@ struct ChatBubble: View {
                 .font(.footnote)
                 .frame(maxWidth: widest, alignment: .trailing)
             } else if let unread {
-                Text(unread).font(.footnote).foregroundStyle(Ink.secondary).multilineTextAlignment(.trailing)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: widest, alignment: .trailing)
-                    .accessibilityIdentifier("chat-unread")
+                HStack(spacing: 14) {
+                    Text(unread).foregroundStyle(Ink.secondary).multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("chat-unread")
+                    if feed.comesBackUnread(item) {
+                        // It leaves the agent, which has not read it, and is in the field to be changed.
+                        let asked = feed.takingUp.contains(item.id)
+                        Button {
+                            feed.takeUp(item)
+                        } label: {
+                            Text("Edit").fontWeight(.semibold).fixedSize().frame(minHeight: 32).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(asked ? Ink.tertiary : Brand.blue).disabled(asked)
+                        .accessibilityIdentifier("chat-unread-edit")
+                    }
+                }
+                .font(.footnote)
+                .frame(maxWidth: widest, alignment: .trailing)
             } else if item.state == "sending" {
                 Text("Sending…").font(.footnote).foregroundStyle(Ink.secondary)
             } else if item.state == "unsure" || item.state == "failed" || item.state == "waiting" && feed.over {

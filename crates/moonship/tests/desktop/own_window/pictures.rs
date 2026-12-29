@@ -61,7 +61,7 @@ fn pictures_of_windows_of_their_own() {
     terminal_in(&pair.there, "Lantern", "Far shell");
     let nova = terminal_in(host, "Nova", "Notes");
     let mut app = main_window(host, &nova);
-    app.ask("command 344");
+    crate::desktop::temp::terminal_in_home(&mut app);
     until(|| app.scene().contains("\ntemp local.Home "));
     let list = host.ok(&["projects", "list"]);
     let temp = list.split(r#"{"id":""#).find(|row| row.contains(r#","temp":true"#)).and_then(|row| row.split('"').next()).unwrap();

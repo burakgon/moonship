@@ -325,8 +325,8 @@ impl Driver for Quiet {
     fn can_go_back(&self) -> bool {
         true
     }
-    fn go_back(&mut self, _back: &Back) -> Result<(), String> {
-        Ok(())
+    fn go_back(&mut self, _back: &Back) -> Result<J, String> {
+        Ok(J::Null)
     }
     fn undo_back(&mut self, _was: &J) -> Result<(), String> {
         Ok(())

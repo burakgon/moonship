@@ -16,6 +16,7 @@
 //! it there and then: that is taken back first, and waits in the chat again.
 
 use super::{Claude, Event};
+use crate::chat::drive::Withdrawn;
 use crate::chat::js::J;
 use std::time::{Duration, Instant};
 
@@ -40,6 +41,8 @@ pub(super) struct Steered {
     /// The messages that no result of a tool has it read: commands of its
     /// own, by their uuids.
     alone: Vec<String>,
+    /// Those the person wants back, by the request, each with its item.
+    back: Vec<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -222,9 +225,9 @@ impl Claude {
 
     /// The turn is over, or its program: nothing stands in front any more.
     pub(super) fn steered_ends(&mut self, why: &str) {
-        let Steered { moves, mut alone, .. } = std::mem::take(&mut self.steered);
+        let Steered { moves, mut alone, back, .. } = std::mem::take(&mut self.steered);
         alone.retain(|uuid| self.sent.contains_key(uuid));
-        self.steered.alone = alone;
+        (self.steered.alone, self.steered.back) = (alone, back);
         self.told_of(moves, Err(why));
     }
 
@@ -234,6 +237,43 @@ impl Claude {
         for uuid in self.unread().rev().cloned().collect::<Vec<_>>() {
             self.control("cancel_async_message", J::obj().with("message_uuid", uuid));
         }
+    }
+
+    /// The person wants the message back that stands as `item`, sent into the
+    /// turn that runs (0.55): Claude Code is asked for it, where it has not read
+    /// it.
+    pub(super) fn asks_for_one_back(&mut self, item: &str) -> Withdrawn {
+        let is = |uuid: &&String| self.sent.get(*uuid).is_some_and(|(id, _)| id == item);
+        let Some(uuid) = self.unread().find(is).cloned() else { return Withdrawn::No };
+        // Not given to it yet, as it starts or waits for its servers.
+        if let Some(at) = self.held.iter().position(|line| line.starts_with(r#"{"type":"user""#) && line.contains(&uuid)) {
+            self.held.remove(at);
+            self.sent.remove(&uuid);
+            self.ours.retain(|ours| *ours != uuid);
+            self.steered.alone.retain(|alone| *alone != uuid);
+            self.ran_comes_back(&uuid);
+            return Withdrawn::Done;
+        }
+        self.control("cancel_async_message", J::obj().with("message_uuid", uuid));
+        self.steered.back.push((format!("m{}", self.requests), item.to_owned()));
+        Withdrawn::Asked
+    }
+
+    /// Whether `response` says whether it is to be had. Where it is, its
+    /// lifecycle tells that it came back.
+    pub(super) fn heard_of_one_back(&mut self, response: &J) -> bool {
+        let id = response.str("request_id");
+        let Some(at) = self.steered.back.iter().position(|(asked, _)| Some(asked.as_str()) == id) else { return false };
+        let (_, item) = self.steered.back.remove(at);
+        if !response.get("response").is_some_and(|answer| answer.flag("cancelled")) {
+            self.events.push(Event::Kept(item));
+        }
+        true
+    }
+
+    /// Its program is gone: whatever it was asked for is not given back.
+    pub(super) fn none_comes_back(&mut self) {
+        self.events.extend(std::mem::take(&mut self.steered.back).into_iter().map(|(_, item)| Event::Kept(item)));
     }
 
     pub(super) fn steered_wake(&self) -> Option<Instant> {

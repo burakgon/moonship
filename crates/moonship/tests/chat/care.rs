@@ -301,6 +301,16 @@ fn once_quiet_after_an_update_the_program_renews_itself_in_place_from_its_journa
     assert!(alive(&program));
     let ps = Command::new("ps").args(["-o", "command=", "-p", &program]).output().unwrap();
     assert!(String::from_utf8_lossy(&ps.stdout).contains("chat --open"), "{ps:?}");
+    // The agent of before and its guard left, and were collected.
+    let dead = || {
+        let ps = Command::new("ps").args(["-axo", "ppid=,stat="]).output().unwrap();
+        String::from_utf8_lossy(&ps.stdout).lines().filter(|line| line.split_whitespace().collect::<Vec<_>>().as_slice() == [program.as_str(), "Z"]).count()
+    };
+    std::thread::sleep(Duration::from_secs(1));
+    while dead() > 0 {
+        assert!(Instant::now() < deadline, "{} that ended are left", dead());
+        std::thread::sleep(Duration::from_millis(100));
+    }
     drop(client);
 }
 

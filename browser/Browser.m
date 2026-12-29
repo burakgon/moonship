@@ -13,6 +13,7 @@
 #include "include/capi/cef_load_handler_capi.h"
 #include "include/capi/cef_download_handler_capi.h"
 #include <Carbon/Carbon.h>
+#import <QuartzCore/QuartzCore.h>
 #include <dlfcn.h>
 #include <stdatomic.h>
 #include <sys/socket.h>
@@ -26,6 +27,14 @@ static void (*notifyPane)(void *, unsigned, unsigned);
 static BOOL testing, isolatedProfile, started, quitting;
 // The window a tab is dragged in, if any.
 static __weak NSView *dragging;
+// What each window drew over its pages, as x, y, width, height and round in
+// points from its top left, and the windows with a menu open. A page is a
+// window of its own above them, which would hide both.
+static NSMapTable<NSView *, NSArray<NSArray<NSNumber *> *> *> *drawnOver;
+static NSHashTable<NSView *> *menuOpen;
+// The window's view that took a press through a page, until the button is let
+// go, and the one the pointer is on through a page.
+static __weak NSView *pressedThrough, *hoveredThrough;
 static NSMutableArray<Page *> *pages;
 static Page *selected;
 static NSTimeInterval activated;
@@ -285,6 +294,99 @@ static NSMenuItem *menuItemFor(NSMenu *menu, NSString *key, NSEventModifierFlags
   return nil;
 }
 
+// What is cut out of a page: what its window drew over it, in points from
+// the page's own top left.
+static NSArray<NSArray<NSNumber *> *> *cutsOf(Page *page) {
+  NSMutableArray *cuts = [NSMutableArray array];
+  NSRect whole = NSMakeRect(0, 0, NSWidth(page.frame), NSHeight(page.frame));
+  for (NSArray<NSNumber *> *over in page.home ? [drawnOver objectForKey:page.home] : nil) {
+    NSRect r = NSMakeRect(over[0].doubleValue - NSMinX(page.frame), over[1].doubleValue - NSMinY(page.frame),
+                          over[2].doubleValue, over[3].doubleValue);
+    if (NSIntersectsRect(whole, r))
+      [cuts addObject:@[ @(NSMinX(r)), @(NSMinY(r)), @(NSWidth(r)), @(NSHeight(r)), over[4] ]];
+  }
+  return cuts;
+}
+// Gives the window's view what the pointer did in a page's window.
+static void passThrough(NSEvent *event, NSView *home) {
+  BOOL moved = event.type == NSEventTypeMouseMoved;
+  NSPoint screen = [event.window convertPointToScreen:event.locationInWindow];
+  NSEvent *passed = [NSEvent mouseEventWithType:event.type
+                                       location:[home.window convertPointFromScreen:screen]
+                                  modifierFlags:event.modifierFlags
+                                      timestamp:event.timestamp
+                                   windowNumber:home.window.windowNumber
+                                        context:nil
+                                    eventNumber:0
+                                     clickCount:moved ? 0 : event.clickCount
+                                       pressure:moved ? 0 : event.pressure];
+  switch (event.type) {
+    case NSEventTypeLeftMouseDown: [home mouseDown:passed]; break;
+    case NSEventTypeLeftMouseUp: [home mouseUp:passed]; break;
+    case NSEventTypeLeftMouseDragged: [home mouseDragged:passed]; break;
+    case NSEventTypeRightMouseDown: [home rightMouseDown:passed]; break;
+    case NSEventTypeRightMouseUp: [home rightMouseUp:passed]; break;
+    case NSEventTypeRightMouseDragged: [home rightMouseDragged:passed]; break;
+    case NSEventTypeOtherMouseDown: [home otherMouseDown:passed]; break;
+    case NSEventTypeOtherMouseUp: [home otherMouseUp:passed]; break;
+    case NSEventTypeOtherMouseDragged: [home otherMouseDragged:passed]; break;
+    default: [home mouseMoved:passed]; break;
+  }
+}
+// Whether what the pointer did in a page's window was for what our window
+// drew over it there, and went to that.
+static BOOL tookThrough(NSEvent *event) {
+  BOOL down = NO, up = NO, dragged = NO, moved = NO;
+  switch (event.type) {
+    case NSEventTypeLeftMouseDown:
+    case NSEventTypeRightMouseDown:
+    case NSEventTypeOtherMouseDown: down = YES; break;
+    case NSEventTypeLeftMouseUp:
+    case NSEventTypeRightMouseUp:
+    case NSEventTypeOtherMouseUp: up = YES; break;
+    case NSEventTypeLeftMouseDragged:
+    case NSEventTypeRightMouseDragged:
+    case NSEventTypeOtherMouseDragged: dragged = YES; break;
+    case NSEventTypeMouseMoved: moved = YES; break;
+    default: return NO;
+  }
+  NSView *pressed = pressedThrough, *hovered = hoveredThrough;
+  if (pressed && event.window && (up || dragged)) {
+    if (up)
+      pressedThrough = nil;
+    passThrough(event, pressed);
+    return YES;
+  }
+  if (!(down || moved) || !event.window || (!drawnOver.count && !hovered))
+    return NO;
+  Page *page = nil;
+  for (Page *p in pages)
+    if (p.nativeWindow == event.window)
+      page = p;
+  BOOL over = NO;
+  if (page.home.window) {
+    NSPoint at = event.locationInWindow;
+    at.y = NSHeight(event.window.frame) - at.y;
+    for (NSArray<NSNumber *> *cut in cutsOf(page))
+      over |= NSPointInRect(at, NSMakeRect(cut[0].doubleValue, cut[1].doubleValue, cut[2].doubleValue,
+                                           cut[3].doubleValue));
+  }
+  // The pointer went on from there: the window hears where it is now.
+  if (moved && hovered && !(over && page.home == hovered)) {
+    hoveredThrough = nil;
+    if (hovered.window)
+      passThrough(event, hovered);
+  }
+  if (!over)
+    return NO;
+  if (down)
+    pressedThrough = page.home;
+  else
+    hoveredThrough = page.home;
+  passThrough(event, page.home);
+  return YES;
+}
+
 // A page's context menu is an AppKit NSMenu. Its tracking loop
 // consumes events before sendEvent: until the closing animation ends.
 static __weak NSMenu *contextMenu;
@@ -318,6 +420,8 @@ static __weak NSMenu *contextMenu;
   // Only explicit --control gestures belong to a private test window.
   // Physical mouse motion may otherwise interrupt a scripted drag.
   if (testing && event.type == NSEventTypeMouseMoved && homeIn(event.window))
+    return;
+  if (tookThrough(event))
     return;
   BOOL press = event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
                event.type == NSEventTypeOtherMouseDown;
@@ -1086,9 +1190,12 @@ static void detach(Page *page) {
 }
 // Native child windows normally cover the Metal drag preview. Keep each
 // view attached during a drag so its state and mouse tracking survive.
+// A menu of the window's has every press while it is open, also one over a
+// page: that puts it away.
 static void updateDrag(Page *page) {
   BOOL dragged = dragging && dragging == page.home;
-  page.nativeWindow.ignoresMouseEvents = testing || dragged;
+  BOOL menu = page.home && [menuOpen containsObject:page.home];
+  page.nativeWindow.ignoresMouseEvents = testing || dragged || menu;
   page.nativeWindow.alphaValue = testing ? 0 : dragged ? 0.15 : 1;
 }
 static void present(Page *page) {
@@ -1200,6 +1307,35 @@ static void applyLayout(NSView *home, NSString *arg) {
   }
   fitBrowser();
 }
+// What a window drew over its pages, "over MENU x,y,width,height,round …" in
+// points from its top left, and whether a menu of its is open. All of it at
+// once: what it does not name is over none any more.
+static void applyOver(NSView *home, NSArray<NSString *> *tokens) {
+  if (!drawnOver) {
+    drawnOver = [NSMapTable weakToStrongObjectsMapTable];
+    menuOpen = [NSHashTable weakObjectsHashTable];
+  }
+  NSMutableArray *overs = [NSMutableArray array];
+  for (NSUInteger i = 2; i < tokens.count; i++) {
+    double x, y, w, h, round = 0;
+    if (sscanf(tokens[i].UTF8String, "%lf,%lf,%lf,%lf,%lf", &x, &y, &w, &h, &round) >= 4 && w > 0 && h > 0)
+      [overs addObject:@[ @(x), @(y), @(w), @(h), @(round) ]];
+  }
+  if (overs.count)
+    [drawnOver setObject:overs forKey:home];
+  else
+    [drawnOver removeObjectForKey:home];
+  if (tokens.count > 1 && tokens[1].intValue)
+    [menuOpen addObject:home];
+  else
+    [menuOpen removeObject:home];
+  for (Page *page in pages)
+    if (page.home == home && page.nativeWindow.parentWindow) {
+      updateDrag(page);
+      if (!testing)
+        roundCorners(page);
+    }
+}
 // A page goes to another window as it is, which shows it with its next
 // layout. Chromium's own window only hangs on another one. Until then it is
 // out of sight, but not hidden for a second, so that what plays in it plays on.
@@ -1220,21 +1356,50 @@ static void take(Page *page, NSView *home) {
   page.home = home;
   page.placed = NO;
 }
-// Rounds the page where it meets the card's corners, as the card is.
+// Rounds the page where it meets the card's corners, as the card is, and cuts
+// out of it what its window drew over it.
 static void roundCorners(Page *page) {
   NSView *view = page.nativeWindow.contentView;
   unsigned round = page.corners;
+  NSArray<NSArray<NSNumber *> *> *cuts = cutsOf(page);
   view.wantsLayer = YES;
   // A flipped layer has its least y at the top.
   BOOL flipped = view.layer.geometryFlipped || view.isFlipped;
   CACornerMask left = flipped ? kCALayerMinXMaxYCorner : kCALayerMinXMinYCorner;
   CACornerMask right = flipped ? kCALayerMaxXMaxYCorner : kCALayerMaxXMinYCorner;
   CACornerMask mask = ((round & 1) ? left : 0) | ((round & 2) ? right : 0);
-  page.nativeWindow.opaque = !round;
-  page.nativeWindow.backgroundColor = round ? NSColor.clearColor : NSColor.windowBackgroundColor;
+  BOOL clear = round || cuts.count;
+  page.nativeWindow.opaque = !clear;
+  page.nativeWindow.backgroundColor = clear ? NSColor.clearColor : NSColor.windowBackgroundColor;
+  // At once: a menu is over the page as it opens, and does not come up in it.
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
   view.layer.cornerRadius = round ? 12 : 0;
   view.layer.maskedCorners = mask;
   view.layer.masksToBounds = round != 0;
+  if (cuts.count) {
+    CGRect whole = CGRectMake(0, 0, NSWidth(page.frame), NSHeight(page.frame));
+    CGPathRef left = CGPathCreateWithRect(whole, NULL);
+    for (NSArray<NSNumber *> *cut in cuts) {
+      CGFloat w = cut[2].doubleValue, h = cut[3].doubleValue, y = cut[1].doubleValue;
+      CGFloat r = MAX(0, MIN(cut[4].doubleValue, MIN(w, h) / 2));
+      CGRect at = CGRectMake(cut[0].doubleValue, flipped ? y : NSHeight(page.frame) - y - h, w, h);
+      CGPathRef hole = CGPathCreateWithRoundedRect(at, r, r, NULL);
+      CGPathRef less = CGPathCreateCopyBySubtractingPath(left, hole, false);
+      CGPathRelease(hole);
+      CGPathRelease(left);
+      left = less;
+    }
+    CAShapeLayer *shape = [view.layer.mask isKindOfClass:CAShapeLayer.class] ? (CAShapeLayer *)view.layer.mask : [CAShapeLayer layer];
+    shape.frame = whole;
+    shape.path = left;
+    CGPathRelease(left);
+    if (view.layer.mask != shape)
+      view.layer.mask = shape;
+  } else if (view.layer.mask) {
+    view.layer.mask = nil;
+  }
+  [CATransaction commit];
 }
 void updateBrowserActivity(Page *page) {
   page.reportedRecording = page.capture.recording;
@@ -1795,6 +1960,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     [homes removeObject:home];
     if (dragging == home)
       dragging = nil;
+    [drawnOver removeObjectForKey:home];
+    [menuOpen removeObject:home];
     for (Page *page in pages.copy)
       if (page.home == home)
         take(page, homes.firstObject);
@@ -1987,6 +2154,10 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     focusTerminal(home);
     return "ok";
   }
+  if ([op isEqual:@"over"]) {
+    applyOver(home, tokens);
+    return "ok";
+  }
   if ([op isEqual:@"drag-on"] || [op isEqual:@"drag-off"]) {
     dragging = [op isEqual:@"drag-on"] ? home : nil;
     for (Page *p in pages)
@@ -2175,6 +2346,10 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     @"feedback" : @(page.capture.feedback != nil),
     @"failure" : page.capture.failure ?: @"",
     @"dragging" : @(dragging != nil),
+    // What is cut out of it for what the window drew over it, and whether a
+    // menu of the window's has the presses.
+    @"cuts" : page ? cutsOf(page) : @[],
+    @"menuOpen" : @(home && [menuOpen containsObject:home]),
     @"clicked" : @(clicked),
     @"firstMouse" : @([home acceptsFirstMouse:nil]),
     @"terminalResponder" : @(home.window.firstResponder == home),

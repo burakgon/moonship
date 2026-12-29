@@ -184,6 +184,9 @@ impl Core {
     /// Tells once of files of the projects that were damaged, whatever the
     /// settings say of failures: nothing else says why some are gone.
     pub(super) fn tell_mended(&mut self) {
+        if self.projects.take_well() {
+            self.list.notices.take_back(crate::projects::DAMAGED);
+        }
         if let Some(new) = self.projects.take_mended() {
             eprintln!("moonship: {}. {}", new.title, new.body);
             self.list.notices.post(new, String::new(), false, seconds());

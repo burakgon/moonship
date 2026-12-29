@@ -62,6 +62,28 @@ impl Viewer {
         self.forget_pointer(view);
     }
 
+    /// Opens the picker of work without a project, on the computer in front:
+    /// what stands in its home folder can be a Terminal or an agent, as a new
+    /// tab can. Only the main window has such work.
+    pub(super) fn open_loose_picker(&mut self, view: View) {
+        if !self.main() {
+            return self.have_main(view, true, |main, view| main.open_loose_picker(view));
+        }
+        view.request_frame();
+        self.picker_closed();
+        let connection = self.connection.clone();
+        let offers = self.offers_of(&connection);
+        let Some(bar) = &self.bar else { return };
+        // On the profile of all projects: it is in none.
+        let (on, area) = (bar.projects.usual_in(""), bar.main_area());
+        self.finding = None;
+        let picker = AgentPicker::open(view, connection, offers, Rect::default(), on.as_deref(), self.settings.chat).without_project();
+        picker.keep_within(area);
+        self.agent_picker = Some(picker);
+        self.pressed = None;
+        self.forget_pointer(view);
+    }
+
     /// Opens the picker in *fixed* above the model chip `chip` of the chat
     /// of `id` in front, with the models and efforts it offers; nothing
     /// where it lets neither be changed.
@@ -95,7 +117,8 @@ impl Viewer {
             None if asking => None,
             None => Some(&[]),
         };
-        Held::of(id, &state, agent, profile.map(|profile| profile.name.clone()).unwrap_or_default(), profile.map(|profile| profile.id.clone()), start)
+        let account = profile.map(|profile| crate::app::text_field::visible(profile.whose(&self.connection.who(profile)))).unwrap_or_default();
+        Held::of(id, &state, agent, account, profile.map(|profile| profile.id.clone()), start)
     }
 
     /// The agent of the chat of `id`, where the window knows it.
@@ -222,8 +245,14 @@ impl Viewer {
                     return true;
                 }
                 // New Tab… puts away the picker it opened.
-                Some(Command::NewTabCard) if matches!(picker.use_, Use::Open { .. }) => {
+                Some(Command::NewTabCard) if matches!(picker.use_, Use::Open { .. }) && !picker.loose() => {
                     self.close_agent_picker(view);
+                    return true;
+                }
+                // The keys that open it for work without a project, pressed
+                // again, open a Terminal there, as its row says.
+                Some(Command::NewHomeTerminal) if picker.loose() => {
+                    self.of_agent_picker(view, Outcome::Loose(None));
                     return true;
                 }
                 // A history is never emptied out of sight.
@@ -270,6 +299,7 @@ impl Viewer {
             Outcome::Chosen(chosen) => self.agent_chosen(view, &chosen),
             Outcome::Another(chosen) => self.page_adds(view, chosen.as_ref()),
             Outcome::Open(start) => self.start_from_picker(view, start),
+            Outcome::Loose(start) => self.start_loose(view, start),
             Outcome::Agent(agent) => {
                 let form = self.agent_picker.as_ref().and_then(AgentPicker::form_chosen);
                 self.close_agent_picker(view);
@@ -324,9 +354,23 @@ impl Viewer {
         }
     }
 
+    /// Starts what was chosen for work without a project in the home folder of
+    /// the computer in front: a Terminal, or a profile as it would start in a
+    /// tab, with the fallback of one whose plan is used up.
+    fn start_loose(&mut self, view: View, start: Option<Start>) {
+        let connection = self.connection.clone();
+        let start = start.map(|start| self.fall_back(&connection, start));
+        let form = self.agent_picker.as_ref().and_then(AgentPicker::form_chosen).filter(|_| start.is_some());
+        self.keep_open_as(view, form);
+        self.close_agent_picker(view);
+        self.page_gives_way(view);
+        self.set_aside();
+        self.open_loose_as(view, "~".into(), start);
+    }
+
     /// The "+" stays lit while the picker it opens stands under it.
     pub(super) fn agent_picker_lit(&self) -> Option<Button> {
-        self.agent_picker.as_ref().filter(|picker| matches!(picker.use_, Use::Open { .. })).map(|_| Button::Add)
+        self.agent_picker.as_ref().filter(|picker| matches!(picker.use_, Use::Open { .. }) && !picker.loose()).map(|_| Button::Add)
     }
 
     pub(super) fn draw_agent_picker(&self, view: View, over: &mut Vec<Mark<'_>>) {

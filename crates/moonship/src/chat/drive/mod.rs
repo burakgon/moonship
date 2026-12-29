@@ -24,6 +24,7 @@ pub mod joins;
 pub mod dialect;
 pub mod live;
 pub mod nested;
+mod offers;
 pub mod open;
 pub mod pi;
 pub mod prompt;
@@ -542,6 +543,9 @@ pub enum Event {
     Begins { id: String, again: bool },
     /// The agent will never read it: back to the head of the queue.
     Unread(String),
+    /// It was asked for the message back (`Driver::withdraw`), and has read it
+    /// or is about to: it stays where it is (0.55).
+    Kept(String),
     /// What the sub-agent of step `step` is at, where what it does is told in
     /// no items of this chat (0.48): its own steps under way, the newest
     /// first, each with when it `began`, else what it did last, and when that
@@ -617,6 +621,20 @@ pub struct Message<'a> {
     /// The person wrote it, not a program, a scheduled task or a part of
     /// Moonship.
     pub person: bool,
+}
+
+/// What became of a message that is to be taken back from the agent, which has
+/// not read it (0.55).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Withdrawn {
+    /// It is not to be had any more.
+    No,
+    /// It cannot be, for this reason, a whole sentence for the person.
+    Not(&'static str),
+    /// It is taken back: nothing of it had been written.
+    Done,
+    /// The agent is asked for it.
+    Asked,
 }
 
 /// Why what a person said or chose isn't taken where a conversation goes on
@@ -756,10 +774,12 @@ pub trait Driver {
     /// next message.
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String>;
     fn stop(&mut self, hard: bool) -> Result<(), String>;
-    /// Takes back message `id` it was given, which waits and of which
-    /// nothing was written yet: whether it did.
-    fn withdraw(&mut self, _id: &str) -> bool {
-        false
+    /// Takes back message `id` it was given, which it has not read: at once
+    /// where nothing of it was written yet, else it asks the agent for it.
+    /// Then `Event::Unread` says that it came back, and `Event::Kept` that it
+    /// did not.
+    fn withdraw(&mut self, _id: &str) -> Withdrawn {
+        Withdrawn::No
     }
     fn option(&mut self, id: &str, value: &J) -> Result<(), String>;
     fn act(&mut self, item: &J, action: &str) -> Result<(), String>;
@@ -900,15 +920,26 @@ pub trait Driver {
     fn knows_typed(&self) -> bool {
         false
     }
-    /// Goes back to before the message of `back`, one of the person's that
-    /// began a turn: what came since is no longer the agent's, and the next
-    /// message goes on from there. What the agent had stays its own, for an
-    /// undo.
-    fn go_back(&mut self, _back: &Back) -> Result<(), String> {
+    /// Whether it can go back to a message that was sent into a turn too
+    /// (0.55): what was done in that turn before it stays.
+    fn goes_into_turns(&self) -> bool {
+        false
+    }
+    /// Whether nothing but work in the background keeps it busy: it can go
+    /// back meanwhile (0.55).
+    fn only_behind(&self) -> bool {
+        false
+    }
+    /// Goes back to before the message of `back`, one of the person's: what
+    /// came since is no longer the agent's, and the next message goes on from
+    /// there. What the agent had stays its own, for an undo: the answer is
+    /// what that needs beside the head as it was, `kept`.
+    fn go_back(&mut self, _back: &Back) -> Result<J, String> {
         Err("This agent cannot go back in a conversation.".into())
     }
     /// Undoes `go_back` before a message went: `was` holds the head's
-    /// `session`, `begun`, `fork` and `before` as they were.
+    /// `session`, `begun`, `fork` and `before` as they were, and what that
+    /// `kept`.
     fn undo_back(&mut self, _was: &J) -> Result<(), String> {
         Err("This agent cannot go back in a conversation.".into())
     }

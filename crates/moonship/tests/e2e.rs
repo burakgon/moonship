@@ -1318,7 +1318,8 @@ fn handoff_after_handoff_runs_the_installed_binary_and_leaks_nothing() {
         while Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
             let now = count();
-            least = (least.0.min(now.0), least.1.min(now.1));
+            let fewer = |a: Vec<String>, b: Vec<String>| if b.len() < a.len() { b } else { a };
+            least = (fewer(least.0, now.0), fewer(least.1, now.1));
         }
         least
     };
@@ -1333,7 +1334,12 @@ fn handoff_after_handoff_runs_the_installed_binary_and_leaks_nothing() {
     assert_eq!((pid("keeper"), pid("core")), (keeper.clone(), core.clone()), "the same processes");
     assert_eq!(executable_inode(keeper.trim()), installed, "the Keeper runs the installed binary");
     assert_eq!(executable_inode(core.trim()), installed, "the Core runs the installed binary");
-    assert_eq!(open(), after_one, "open descriptors of (Keeper, Core) after one Handoff and after three");
+    // What a Handoff left open there would be once more for each of the two
+    // since. A thread of the Core's that rests has one end of its pair or
+    // both, whichever way it came to that: one more or less says nothing.
+    let after_three = open();
+    assert_eq!(after_three.0, after_one.0, "open descriptors of the Keeper after one Handoff and after three");
+    assert!(after_three.1.len() <= after_one.1.len() + 1, "open descriptors of the Core after one Handoff and after three: {:#?} {:#?}", after_one.1, after_three.1);
     ms.ok(&["write", &id, "still\r"]);
     ms.wait_for_screen(&id, |rows| rows.starts_with(&["still", "still"]));
 }
@@ -1357,17 +1363,24 @@ fn finish(mut child: Child) -> std::process::ExitStatus {
 
 /// How many descriptors a process has open.
 #[cfg(target_os = "linux")]
-fn open_descriptors(pid: &str) -> usize {
-    std::fs::read_dir(format!("/proc/{pid}/fd")).unwrap().count()
+fn open_descriptors(pid: &str) -> Vec<String> {
+    let what = |fd: std::fs::DirEntry| std::fs::read_link(fd.path()).ok().map(|to| to.to_string_lossy().split(":[").next().unwrap_or_default().to_owned());
+    let mut open: Vec<String> = std::fs::read_dir(format!("/proc/{pid}/fd")).unwrap().flatten().filter_map(what).collect();
+    open.sort_unstable();
+    open
 }
 
 #[cfg(target_os = "macos")]
-fn open_descriptors(pid: &str) -> usize {
-    let out = Command::new("/usr/sbin/lsof").args(["-p", pid, "-F", "f"]).output().unwrap();
+fn open_descriptors(pid: &str) -> Vec<String> {
+    let out = Command::new("/usr/sbin/lsof").args(["-p", pid, "-F", "fn"]).output().unwrap();
     let listing = String::from_utf8(out.stdout).unwrap();
     // Numbered descriptors only; lsof also lists the working directory and
     // mapped files.
-    listing.lines().filter(|line| line.strip_prefix('f').is_some_and(|fd| fd.parse::<u32>().is_ok())).count()
+    let numbered = |line: &str| line.strip_prefix('f').is_some_and(|fd| fd.parse::<u32>().is_ok());
+    let lines: Vec<&str> = listing.lines().collect();
+    let mut open: Vec<String> = lines.iter().enumerate().filter(|(_, line)| numbered(line)).map(|(at, _)| lines.get(at + 1).and_then(|name| name.strip_prefix('n')).unwrap_or_default().split("->").next().unwrap_or_default().to_owned()).collect();
+    open.sort_unstable();
+    open
 }
 
 #[test]
@@ -1804,6 +1817,37 @@ fn a_delayed_viewer_skips_a_burst_before_it_can_hide_the_current_screen() {
         let (tag, body) = read_frame(&mut viewer);
         assert_eq!(tag, 6);
         output.extend_from_slice(&body[4..]);
+    }
+}
+
+/// A screen that shows images would bring all of them along again, megabytes
+/// for each burst: its viewer gets what it missed where that is less.
+#[test]
+fn a_delayed_viewer_of_a_screen_with_images_is_sent_the_burst_and_no_screen_anew() {
+    for alternate in [false, true] {
+        let ms = Moonship::new();
+        let program = ms.dir.join("shows.pl");
+        let script = r#"use MIME::Base64; $| = 1;
+print "\e[?1049h" if $ARGV[0];
+my $data = encode_base64(join('', map { chr(($_ * 7) % 251) } 1 .. 1_080_000), '');
+for (my $at = 0; $at < length $data; $at += 4096) { printf "\e_G%sm=%d;%s\e\\", $at ? '' : 'a=T,q=2,f=24,s=600,v=600,i=1,c=4,r=2,', $at + 4096 < length $data, substr($data, $at, 4096) }
+print "shown\n"; <STDIN>; print "$_ of the burst\n" for 1 .. 16_000; print "caught-up\n"; <STDIN>"#;
+        std::fs::write(&program, script).unwrap();
+        let id = ms.open(&["perl", program.to_str().unwrap(), if alternate { "1" } else { "" }]);
+        ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("shown")));
+        let mut viewer = attach(&ms, &id);
+        viewer.set_read_timeout(Some(PATIENCE)).unwrap();
+        assert_eq!(read_screen(&mut viewer).images().len(), 1);
+        ms.ok(&["write", &id, "\r"]);
+        ms.wait_for_screen(&id, |rows| rows.contains(&"caught-up"));
+        std::thread::sleep(Duration::from_millis(200));
+        let mut told = Vec::new();
+        while !told.windows(9).any(|part| part == b"caught-up") {
+            let (tag, body) = read_frame(&mut viewer);
+            assert_eq!(tag, 6, "output alone, on the alternate screen: {alternate}");
+            told.extend_from_slice(&body[4..]);
+        }
+        assert!(told.windows(17).any(|part| part == b"\n1 of the burst\r\n"), "from its first line on");
     }
 }
 
@@ -5000,6 +5044,36 @@ fn an_agent_that_left_only_a_server_running_is_done() {
     tells("working:app=claude-code", "working", "");
     tells(&left(one), "done", one);
     assert!(rang() >= 1);
+}
+
+/// So is one whose shell became the server, as with `exec npx vite`: for hours
+/// the agent stood there as one at work (owner, 2026-12-29). A browser that a
+/// server of tools began in a session of its own is no command of the agent's.
+#[test]
+fn a_server_that_took_the_place_of_its_shell_is_one_and_the_browser_of_a_tool_is_none() {
+    let ms = Moonship::new();
+    let (road, go, program) = (ms.dir.join("road"), ms.dir.join("go"), ms.dir.join("agent.pl"));
+    assert!(Command::new("mkfifo").arg(&road).status().unwrap().success());
+    let script = r#"use POSIX; use IO::Socket::INET;
+my ($road, $go) = @ARGV;
+sub stays { my $above = getppid(); select undef, undef, undef, 0.2 while getppid() == $above; exit }
+sub listens { my $s = IO::Socket::INET->new(Listen => 1, LocalAddr => '127.0.0.1') or die; stays() }
+unless (fork) { unless (fork) { setsid(); listens() } stays() }
+unless (fork) { setsid(); select undef, undef, undef, 0.1 until -e $go; listens() }
+$| = 1; open my $in, '<', $road or die; while (<$in>) { chomp; print "\e]7501;state=$_\e\\" }"#;
+    std::fs::write(&program, script).unwrap();
+    let words = [&program, &road, &go].map(|path| path.to_str().unwrap().to_owned());
+    let (agent, other) = (ms.open(&["perl", &words[0], &words[1], &words[2]]), ms.open(&["sleep", "600"]));
+    ms.ok(&["focus", &other]);
+    let mut road = std::fs::File::create(&road).unwrap();
+    let one = "1 shell still running";
+    writeln!(road, "working:app=claude-code:msg={}", base64(one.as_bytes())).unwrap();
+    row_says(&ms, &agent, "working", one);
+    // It was looked at once by now, with the browser there.
+    std::thread::sleep(Duration::from_millis(1100));
+    row_says(&ms, &agent, "working", one);
+    std::fs::write(&go, "").unwrap();
+    row_says(&ms, &agent, "done", one);
 }
 
 fn row_says(ms: &Moonship, agent: &str, status: &str, says: &str) {

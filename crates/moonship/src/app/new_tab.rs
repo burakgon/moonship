@@ -81,6 +81,20 @@ impl Profile {
         if self.name.is_empty() { self.agent.title() } else { &self.name }
     }
 
+    /// Whose account it is, as it is said beside its agent: the name it was
+    /// given, else `who`, the address that is signed in there (0.55). The
+    /// agent as it is installed has no name, and whose it was could be read
+    /// nowhere but in its settings.
+    pub fn whose<'a>(&'a self, who: &'a str) -> &'a str {
+        if self.name.is_empty() { who } else { &self.name }
+    }
+
+    /// Whether `profiles` has another account of its agent, which it has to be
+    /// told from.
+    pub fn is_one_of_several(&self, profiles: &[Profile]) -> bool {
+        profiles.iter().any(|other| other.agent == self.agent && other.id != self.id)
+    }
+
     /// Sets its model and effort from this window: the words that tell its
     /// computer. Both are told, also one that the list has so already: that
     /// may have been read between two words told before, one of them taken

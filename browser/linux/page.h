@@ -273,6 +273,18 @@ void setPageCursor(const P &page);
 void setPageTooltip(const P &page);
 void setPaneColor(double r, double g, double b);
 void paneColor(double &r, double &g, double &b);
+// What a window drew over its pages, in points from its top left: each place
+// as x, y, width, height and round. It is cut out of them, as they lie over
+// the window's own view; and while a menu of its is open, every press goes
+// through them to it.
+struct Cut {
+  double x = 0, y = 0, width = 0, height = 0, round = 0;
+};
+void setPanesOver(GtkWidget *overlay, bool menu, const std::vector<Cut> &cuts);
+void forgetOver(GtkWidget *overlay);
+// What is cut out of a page, from its own top left; whether a menu is open.
+std::vector<Cut> cutsOf(const P &page);
+bool menuOver(GtkWidget *overlay);
 // The window a tab is dragged in, if any.
 void setPanesDragging(GtkWidget *overlay);
 GtkWidget *panesDragging();

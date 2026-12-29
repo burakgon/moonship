@@ -12,10 +12,26 @@ import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Side
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import com.bgnresearch.moonship.bridge.Sidebar
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** What comes in front once [front] has closed, of what is still [there], by the tabs as they stood [before]: the other pane of its Split, or the tab that opened it
+ * as a helper; then the nearest tab of its strip, and then the nearest of its project. The next one before the last, as they move up. */
+internal fun ProjectListing.comesAfter(front: Int, before: Sidebar, there: Set<Int>): Int? {
+    before.rows.firstOrNull { front in it.ids }?.ids?.firstOrNull { it in there }?.let { return it }
+    before.parents[front]?.takeIf { it in there }?.let { return it }
+    val order = before.ordered
+    for (tabs in listOfNotNull(strip(front, order), beside(front, order))) {
+        val at = tabs.indexOf(front)
+        if (at < 0) continue
+        tabs.withIndex().filter { it.value in there }.minWithOrNull(compareBy({ abs(it.index - at) }, { -it.index }))?.let { return it.value }
+    }
+    return null
+}
 
 /** One computer's saved workspaces. The live Sidebar owns order, split membership
  * and focus. A directory response can never create or replace a Session. */
@@ -161,11 +177,12 @@ internal class WorkspaceLibrary(private val host: Computer) {
         firsts(listing.workspaces.filter { it.id.isNotEmpty() }, listing.temps, ordered, parents) { id -> host.facts[id]?.let(Tab::isAgent) == true }
     }
     val active get() = host.selected?.let(listing::workspace)
-    val tabs get() = if (host.profile.isBridge) active?.terminals ?: listOfNotNull(host.selected) else host.sidebar.ordered
+    /** The tabs of the strip: what is open in the folder of the one in front, whatever each was begun as. */
+    val tabs: List<Int> get() = if (host.profile.isBridge) host.selected?.let { listing.strip(it, layout.first) ?: listOf(it) }.orEmpty() else host.sidebar.ordered
     val documents by derivedStateOf {
         val workspace = active
-        workspace?.terminals.orEmpty().flatMap { id -> host.sessions[id]?.documents.orEmpty() }
-            .filter { tab -> if (tab.repository == null) tab.root == workspace?.folder else tab.repository.isOf(workspace) }
+        if (workspace == null) emptyList() else tabs.flatMap { id -> host.sessions[id]?.documents.orEmpty() }
+            .filter { tab -> if (tab.repository == null) tab.root == workspace.folder else tab.repository.isOf(workspace) }
     }
 
     fun matchingTabs(row: WorkspaceInfo, query: String) =

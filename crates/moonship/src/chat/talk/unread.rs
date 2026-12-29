@@ -9,6 +9,11 @@ const UNREAD: &str = "unread";
 /// this program alone.
 pub const WAITED: &str = "waited";
 
+/// Whether message `item` waits to be read where the agent is.
+pub(super) fn is(item: &J) -> bool {
+    item.flag(UNREAD)
+}
+
 /// `item` without the mark: it is read, or goes another way now.
 pub(super) fn read_by_now(mut item: J) -> J {
     item.remove(UNREAD);
@@ -16,6 +21,29 @@ pub(super) fn read_by_now(mut item: J) -> J {
 }
 
 impl Talk {
+    /// What was said since the last turn began and may not be read yet: it
+    /// waits where the agent is, or is on its way there. The first first.
+    pub(super) fn not_read_yet(&self) -> Vec<String> {
+        let since = self.entries.iter().rev().take_while(|entry| entry.kind != "turn").filter(|entry| entry.kind == "user");
+        let goes = |item: &J| is(item) || matches!(item.str("state"), Some("sending" | "sent"));
+        let mut ones: Vec<String> = since.filter(|entry| self.item(&entry.id).is_some_and(|item| goes(&item))).map(|entry| entry.id.clone()).collect();
+        ones.reverse();
+        ones
+    }
+
+    /// The items `ids` go, turns among them. What was said into one of those
+    /// and was not read is in no conversation of the agent's: it does not go
+    /// with that.
+    pub(super) fn outlives(&mut self, ids: &[String]) {
+        let into = |entry: &&super::Entry| entry.kind == "user" && !ids.contains(&entry.id) && entry.turn.as_ref().is_some_and(|turn| ids.contains(turn));
+        let unread = |item: &J| is(item) || matches!(item.str("state"), Some("waiting" | "sending" | "failed"));
+        let stay: Vec<J> = self.entries.iter().filter(into).filter_map(|entry| self.item(&entry.id)).filter(unread).collect();
+        for mut item in stay {
+            item.remove("turn");
+            self.put(item);
+        }
+    }
+
     /// Whether the message `id` waits to be read where the agent is.
     pub(super) fn waits_there(&mut self, id: &str, waits: bool) {
         let Some(item) = self.item(id).filter(|item| item.str("kind") == Some("user") && item.flag(UNREAD) != waits) else { return };

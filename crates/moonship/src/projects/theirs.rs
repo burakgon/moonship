@@ -19,6 +19,11 @@ const FOUND: usize = 20;
 const NO_GH: &str = "Install GitHub CLI (gh) on this computer to see your repositories.";
 const SIGN_IN: &str = "Sign in to GitHub with gh auth login on this computer to see your repositories.";
 const UNREAD: &str = "GitHub’s answer did not read.";
+/// What the file of the whole list is called beside Restore's (0.55). Before,
+/// it had the name of the one that says which repositories a project has.
+pub(super) const NAME: &str = ".projects.github";
+/// The most of it that is read.
+pub(super) const MOST: usize = 4 << 20;
 /// Of each what a list shows.
 const EACH: &str = r#"{name: .full_name, private: .private, about: (.description // ""), pushed: (.pushed_at // "")}"#;
 
@@ -55,9 +60,13 @@ pub(super) fn newest() -> Result<String, String> {
 
 /// Where the whole list is kept meanwhile.
 fn kept() -> Option<PathBuf> {
-    let mut name = crate::restore::path()?.into_os_string();
-    name.push(".projects.repositories");
-    Some(name.into())
+    super::begin::beside(NAME)
+}
+
+/// Whether `bytes` are such a list as it is kept.
+pub(super) fn is(bytes: &[u8]) -> bool {
+    let list = std::str::from_utf8(bytes).ok().and_then(J::parse);
+    list.is_some_and(|list| list.num("at").is_some() && list.str("login").is_some() && matches!(list.get("repositories"), Some(J::Arr(_))))
 }
 
 fn now() -> u64 {
@@ -76,7 +85,7 @@ fn login() -> String {
 pub(super) fn all() -> Result<String, String> {
     let login = login();
     let read = || {
-        let bytes = super::catalog::read_private(&kept()?, 4 << 20).ok()??;
+        let bytes = super::catalog::read_private(&kept()?, MOST).ok()??;
         let list = J::parse(std::str::from_utf8(&bytes).ok()?)?;
         let fresh = list.num("at").is_some_and(|at| now().abs_diff(at as u64) < KEPT) && list.str("login") == Some(login.as_str());
         fresh.then(|| list.arr("repositories").to_vec())

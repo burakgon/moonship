@@ -96,6 +96,7 @@ mod phones;
 mod hands;
 mod temp;
 mod arriving;
+mod to_resume;
 mod turning;
 mod unfit;
 mod drawn;
@@ -659,6 +660,7 @@ fn open(
         projects_page: None,
         usage_popover: None,
         awake_card: None,
+        filled: false,
         comparing: None,
         kept_one: Vec::new(),
         desk: Default::default(),
@@ -696,6 +698,7 @@ fn open(
         changes: None,
         shipping: Default::default(),
         starting: Default::default(),
+        to_resume: Default::default(),
         repositories: Default::default(),
         given: Default::default(),
         copying: None,
@@ -1420,6 +1423,8 @@ pub(super) struct Viewer {
     usage_popover: Option<super::agents::usage::Popover>,
     /// The keep-awake card over the cup (0.31).
     awake_card: Option<awake_card::Awaking>,
+    /// A page fills the window, as the last event left it.
+    filled: bool,
     /// What several agents made of one task, beside each other, and those
     /// their computers were told to keep.
     comparing: Option<abreast::Comparing>,
@@ -1483,6 +1488,7 @@ pub(super) struct Viewer {
     changes: Option<Changes>,
     shipping: super::shipping::Shipping,
     starting: starting::Starting,
+    to_resume: to_resume::ToResume,
     /// What was asked about the Git repositories of a project.
     repositories: repositories::Repositories,
     given: given::Given,
@@ -1804,6 +1810,8 @@ impl Handler for Viewer {
         self.takeback_answered(view);
         // What a chat's turn or command changed shows in Changes (0.29).
         self.chats_ended(view);
+        // What an untouched chat can go on with instead (0.55).
+        self.tend_to_resume(view);
         // What the plans have left comes with a wake, and so do the
         // profiles; another computer comes in front with a press.
         if wake || focus || shown || self.foot_of.as_deref().is_some_and(|computer| computer != self.connection.name()) {
@@ -1817,6 +1825,7 @@ impl Handler for Viewer {
         }
         self.tend_page_lists(view);
         self.settle_allowing(view);
+        self.tend_filled(view);
         let (covered, card) = (self.pages_covered(view), self.allowing_place());
         if let Some(bar) = &mut self.bar {
             bar.browsers.sync(view, covered, card, self.glyphs.scale, bar.dragging());
@@ -1845,6 +1854,7 @@ impl Viewer {
         self.starting.writing()
             || self.tool_in_front()
             || self.middle_open()
+            || self.comparing.is_some()
             || self.bar.as_ref().is_some_and(|bar| bar.file_replaces_terminal() || bar.over_card())
             // Minimized, or closed while others are open, it shows none: a
             // page has a window of its own on a Mac, which would come on the
@@ -1878,7 +1888,7 @@ impl Viewer {
         let (plans, ids) = {
             let profiles = bar.projects.profiles.as_deref().filter(|_| bar.foot.on && bar.projects.ready).unwrap_or_default();
             let ids: Vec<String> = profiles.iter().map(|profile| profile.id.clone()).collect();
-            (super::foot::plans(profiles, |id| self.connection.reading(id)), ids)
+            (super::foot::plans(profiles, |id| self.connection.reading(id), |profile| self.connection.who(profile)), ids)
         };
         let changed = bar.tell_foot(computer, plans);
         if bar.tell_foot_updates(super::agents::offered(&sections), super::agents::goes(&sections).or(stuck)) || changed {
@@ -2348,6 +2358,11 @@ impl Viewer {
                 super::talk::Want::Aloud(asks) => self.aloud_asked(view, asks),
                 super::talk::Want::Carried(ask) => self.carried_asks(view, ask),
                 super::talk::Want::OtherAgent(ask) => self.other_agent_asks(view, ask),
+                super::talk::Want::Resume(id, conversation) => self.resume_in_place(view, id, *conversation),
+                super::talk::Want::ResumeMenu(conversation, row) => {
+                    let route = self.connection.clone();
+                    self.resume_menu(view, route, *conversation, row);
+                }
                 super::talk::Want::Command(_, Command::AddToChat) => self.add_to_chat(view),
                 super::talk::Want::Command(id, command) => self.takeback_for(view, id, command),
                 super::talk::Want::PressPage(spot) => self.press_drawn(view, spot),
@@ -2680,7 +2695,7 @@ impl Viewer {
                         Command::PairPhone => self.pair_phone(view),
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::NewWorkWithoutProject => self.new_work_of_none(view),
-                        Command::NewHomeTerminal => self.open_loose(view, "~".into()),
+                        Command::NewHomeTerminal => self.open_loose_picker(view),
                         Command::OpenFolder => self.ask_folder(view, "local", begins::For::Work),
                         Command::AddRepository => self.add_repository_in_front(view),
                         Command::Projects => self.open_projects(view, super::projects_page::Pick::All, None),
@@ -3520,6 +3535,10 @@ impl Viewer {
         if self.main() {
             self.hear(view);
         }
+        self.page_lets_by(view);
+        if let Some(project) = self.bar.as_mut().and_then(Bar::take_emptied).filter(|_| !self.has_dialog() && !self.opening()) {
+            self.project_emptied(view, &project);
+        }
     }
 
     /// Whether the App's window is both the key window and on screen.
@@ -3883,16 +3902,27 @@ impl Viewer {
             bar.peek(!bar.peeking());
             return view.request_frame();
         }
+        // Beside a page that fills the window it comes back with the rest.
+        if self.unfill(view) && self.bar.as_ref().is_some_and(|bar| !bar.hidden()) {
+            return;
+        }
+        let Some(bar) = &mut self.bar else { return };
         let hidden = !bar.hidden();
         bar.hide(hidden);
         if !self.control && self.main() {
             native::remember(SIDEBAR_HIDDEN, hidden);
         }
-        if let Err(reason) = view.retitle(Command::ToggleSidebar as isize, if hidden { SHOW_SIDEBAR } else { HIDE_SIDEBAR }) {
-            eprintln!("moonship: {reason}");
-        }
+        self.name_sidebar(view);
         self.place();
         view.request_frame();
+    }
+
+    /// What the menu says it does with the Sidebar.
+    fn name_sidebar(&self, view: View) {
+        let away = self.bar.as_ref().is_some_and(|bar| bar.hidden() || bar.fills().is_some());
+        if let Err(reason) = view.retitle(Command::ToggleSidebar as isize, if away { SHOW_SIDEBAR } else { HIDE_SIDEBAR }) {
+            eprintln!("moonship: {reason}");
+        }
     }
 
     /// Keeps how wide the Sidebar is for the next launch, or forgets it, for
@@ -4150,6 +4180,10 @@ impl Viewer {
     /// Zooms the focused Pane of a Split to fill the Main area, or puts it
     /// back.
     fn zoom_pane(&mut self, view: View) {
+        // A page fills the window, alone in its tab as well.
+        if let Some(key) = self.bar.as_ref().and_then(|bar| bar.browsers.selection()) {
+            return self.fill_window(view, key);
+        }
         if self.bar.as_mut().is_some_and(Bar::toggle_zoom) {
             self.show(view);
         }
@@ -4740,6 +4774,10 @@ impl Viewer {
             }
             over.extend(bar.over(&self.theme));
             framed = over.len();
+            // What floats from here on lies over a page that stands there.
+            if bar.browsers.in_sight() {
+                super::look::note_floats();
+            }
             if !hidden {
                 self.talks.draw_cards_over(&self.connection, bar, &self.theme, &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
             }
@@ -4903,6 +4941,8 @@ impl Viewer {
         }
         self.draw_recents(&mut over);
         self.draw_floating(view, &mut over);
+        // Beside these a press closes them, on a page as well.
+        let closes = self.floating.menu.is_some() || self.usage_popover.is_some() || self.awake_card.is_some() || self.bell_open();
         if let Some(bar) = &self.bar {
             bar.cover_frame(&over[framed..]);
         }
@@ -4925,6 +4965,11 @@ impl Viewer {
             &over,
         );
         drop((views, marks, over));
+        let floats = super::look::floats();
+        let scale = self.glyphs.scale;
+        if let Some(bar) = &mut self.bar {
+            bar.browsers.cut_out(view, &floats, closes, scale);
+        }
         if let (Some(shown), Some(live), true) = (&mut self.signing_in, signing.as_deref_mut(), signs) {
             live.changed = false;
             shown.drawn(live);

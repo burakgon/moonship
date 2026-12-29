@@ -122,7 +122,7 @@ impl Tops {
 /// command shows, or more of what it printed; or the path is copied of the
 /// file its agent keeps all of that in.
 pub fn in_box(row: &Row, y: f64) -> Option<Act> {
-    let Body::Box { lines, more, out } = &row.body else { return None };
+    let Body::Box { lines, more, out, .. } = &row.body else { return None };
     let tops = Tops::of(lines, more.is_some(), *out);
     let on = |top: f64| (top..top + printed::row()).contains(&y);
     if more.is_some() && on(tops.more) {
@@ -154,6 +154,8 @@ struct Made {
     side: Option<Side>,
     /// Whether a press on what it says is left out brings that.
     brings: bool,
+    /// Its words, to be chosen.
+    laid: Rc<Laid>,
 }
 
 /// What it was made of: the change its item had, how wide and large its words
@@ -217,7 +219,8 @@ fn made(item: &Item, width: f64, ran: Option<&str>, whole: bool, fit: usize, pri
     } else if silent(item) {
         lines.push(note("No output.".into(), NOTHING));
     }
-    Made { lines: lines.into(), more, side, brings }
+    let laid = in_box::words_of(&lines, &Tops::of(&lines, more.is_some(), side), item.j.num("cut").unwrap_or(0.) as usize);
+    Made { lines: lines.into(), more, side, brings, laid: Rc::new(laid) }
 }
 
 /// The rows of what a step printed that are in sight, and how many of its
@@ -263,10 +266,10 @@ impl<'a> Builder<'a> {
         let (width, whole) = (room - 26., self.opened.whole.contains(&item.id));
         let fit = self.opened.out.get(&item.id).copied().unwrap_or(FIT);
         let of = Of { rev: item.rev, width: (width * 4.).round() as i64, size: Size::now(), fit, ran: ran.is_some(), whole, prints };
-        let Made { lines, more, side, brings } = self.kept(item, 1, of, || made(item, width, ran, whole, fit, prints));
+        let Made { lines, more, side, brings, laid } = self.kept(item, 1, of, || made(item, width, ran, whole, fit, prints));
         let height = 20. + Tops::of(&lines, more.is_some(), side).gap + printed::row() * (lines.len() + usize::from(more.is_some())) as f64;
         self.y += 5.;
-        self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, out: side }, brings.then(|| Act::Out(item.id.clone())));
+        self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, out: side, laid }, brings.then(|| Act::Out(item.id.clone())));
         self.y += 7.;
     }
 
@@ -275,7 +278,7 @@ impl<'a> Builder<'a> {
         let of = Of { rev: item.rev, width: (width * 4.).round() as i64, size: Size::now(), fit: LIVE, ran: false, whole: false, prints: true };
         let last = || {
             let rows = rows_of(item.str("out"), width);
-            Made { lines: shown(&rows[rows.len().saturating_sub(LIVE)..]).into(), more: None, side: None, brings: false }
+            Made { lines: shown(&rows[rows.len().saturating_sub(LIVE)..]).into(), more: None, side: None, brings: false, laid: Rc::default() }
         };
         self.kept(item, 8, of, last).lines
     }

@@ -192,7 +192,9 @@ private struct UsageRows: View {
                         }
                     }
                 } header: {
-                    AccountTitle(profile: profile, plan: host.plans[profile.id]?.plan ?? "", computer: name)
+                    AccountTitle(
+                        profile: profile, who: host.plans[profile.id]?.who ?? "",
+                        plan: host.plans[profile.id]?.plan ?? "", computer: name)
                         .accessibilityIdentifier("usage-" + profile.id)
                 } footer: {
                     if profile.id == shown.last?.id { foot(shown, profiles) }
@@ -270,6 +272,8 @@ private struct UsageRows: View {
 /// with its plan, and where it is, if that is not said by the page.
 private struct AccountTitle: View {
     let profile: AgentProfile
+    /// Who is signed in there, whatever the account is called.
+    let who: String
     let plan: String
     let computer: String?
     @ScaledMetric(relativeTo: .subheadline) private var mark: CGFloat = 15
@@ -304,7 +308,7 @@ private struct AccountTitle: View {
     }
 
     @ViewBuilder private var facts: some View {
-        let words = [profile.account, plan].filter { !$0.isEmpty }.joined(separator: " · ")
+        let words = [profile.account, who, plan].filter { !$0.isEmpty }.joined(separator: " · ")
         if !words.isEmpty { Text(verbatim: words) }
     }
 

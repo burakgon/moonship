@@ -27,6 +27,8 @@ struct PlanReading: Equatable {
     /// When the computer read it, by its own clock, in seconds since 1970.
     var read: UInt64?
     var plan = ""
+    /// Who is signed in there, by the address, where the agent's program told it.
+    var who = ""
     var windows: [PlanWindow] = []
     /// The window to show beside a start of the profile.
     var show: Int?
@@ -45,6 +47,7 @@ struct PlanReading: Equatable {
         }
         guard let windows = object["windows"] as? [Any] else { return nil }
         plan = object["plan"] as? String ?? ""
+        who = String((object["account"] as? String ?? "").prefix(128))
         self.windows = windows.compactMap { item in
             guard let window = item as? [String: Any], let used = (window["used"] as? NSNumber)?.doubleValue,
                 used.isFinite

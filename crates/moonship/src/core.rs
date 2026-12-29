@@ -66,7 +66,9 @@ const RESUME_BELOW: usize = 256 << 10;
 
 /// A viewer owed more than this is sent nothing more until it has caught
 /// up; then it is sent the screen afresh. Whoever only looks never makes a
-/// program wait.
+/// program wait. Of a screen that shows images it is owed as much as those
+/// take: that screen would bring all of them along, megabytes for each draw of
+/// a Claude Code that shows some (0.55).
 const VIEWER_BEHIND: usize = 48 << 10;
 
 /// What a program draws on the alternate screen is a picture, which leaves no
@@ -202,9 +204,9 @@ impl Peer {
     }
 
     /// Whether what a program draws is late for it, and more than the screen
-    /// that would take its place.
-    fn late(&mut self) -> bool {
-        self.waits() && self.outbox.len() > self.screens + self.screen
+    /// that would take its place, with `images` bytes of images.
+    fn late(&mut self, images: usize) -> bool {
+        self.waits() && self.outbox.len() > self.screens + self.screen.max(images)
     }
 
     fn waits(&mut self) -> bool {
@@ -220,8 +222,8 @@ impl Peer {
         self.waited.is_some_and(|at| at.elapsed() < SLOW_FOR)
     }
 
-    fn behind(&self) -> bool {
-        self.outbox.len() > self.screens + VIEWER_BEHIND
+    fn behind(&self, images: usize) -> bool {
+        self.outbox.len() > self.screens + VIEWER_BEHIND.max(images)
     }
 
     fn queue_output(&mut self, bytes: &[u8]) {
@@ -2830,12 +2832,13 @@ impl Core {
         let watchers = t.watchers.clone();
         let viewers: Vec<RawFd> = t.viewers.iter().filter(|fd| !t.stale.contains(fd)).copied().collect();
         let draws = t.screen.modes().alt_screen;
+        let images = if viewers.is_empty() { 0 } else { t.screen.images_written() };
         if !viewers.is_empty() || !watchers.is_empty() {
             for fd in viewers {
                 if let Some(client) = self.clients.get_mut(&fd) {
                     for piece in display.chunks(VIEWER_PIECE) {
                         client.queue_output(piece);
-                        if client.behind() || draws && client.late() {
+                        if client.behind(images) || draws && client.late(images) {
                             // Mark it before flush: a reader can catch up
                             // immediately and needs the rest of this burst.
                             if let Some(t) = self.terminals.get_mut(&id) {
@@ -3190,6 +3193,7 @@ impl Core {
             self.send(fd, &Reply::Failed { reason: format!("terminal {id} was closed") });
         }
         if self.layout.workspaces.contains_key(&id) { self.projects.changed(); }
+        self.layout.stands = self.projects.stands_of(self.layout.workspaces.values());
         self.layout.remove(id);
         self.forget_turned(id);
         self.leave_empty();
@@ -3814,18 +3818,27 @@ struct Left {
 }
 
 /// How many of the commands under process `top` serve others on a port, `most`
-/// at most. Each is in a shell with a session of its own, as an agent begins
-/// it; a server of tools that the agent has for itself is in none.
+/// at most. Each has a session of its own, as an agent begins it: a shell, or
+/// what that made of itself, as with `exec npx vite` (0.55), right under the
+/// agent. A server of tools that the agent has for itself has none, and what
+/// such a one begins so, as a browser, is no shell and not the agent's.
 fn served(top: Pid, most: usize) -> usize {
-    let (mut found, mut seen, mut next) = (std::collections::HashSet::new(), std::collections::HashSet::new(), vec![(top, None)]);
-    while let Some((pid, command)) = next.pop() {
+    /// Where a process stands: before the agent, as the shell it was typed in
+    /// and the program of a chat; right under it; or further below.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Stands {
+        Before,
+        Under,
+        Below,
+    }
+    let (mut found, mut seen, mut next) = (std::collections::HashSet::new(), std::collections::HashSet::new(), vec![(top, None, Stands::Before)]);
+    while let Some((pid, command, stands)) = next.pop() {
         if pid <= 0 || !seen.insert(pid) || seen.len() > 2_000 {
             continue;
         }
-        let command = command.or_else(|| {
-            let shell = pid != top && sys::session(pid) == Some(pid) && sys::process(pid).is_some_and(|process| SHELLS.contains(&process.name.trim_start_matches('-')));
-            shell.then_some(pid)
-        });
+        let name = sys::process(pid).map(|process| process.name).unwrap_or_default();
+        let shell = SHELLS.contains(&name.trim_start_matches('-'));
+        let command = command.or_else(|| (pid != top && (shell || stands == Stands::Under) && sys::session(pid) == Some(pid)).then_some(pid));
         if let Some(command) = command
             && !found.contains(&command)
             && sys::listens(pid)
@@ -3835,7 +3848,12 @@ fn served(top: Pid, most: usize) -> usize {
                 break;
             }
         }
-        next.extend(sys::children(pid).into_iter().map(|child| (child, command)));
+        let under = match stands {
+            Stands::Before if shell || name.starts_with("moonship") => Stands::Before,
+            Stands::Before => Stands::Under,
+            _ => Stands::Below,
+        };
+        next.extend(sys::children(pid).into_iter().map(|child| (child, command, under)));
     }
     found.len()
 }

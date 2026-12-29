@@ -134,6 +134,8 @@ pub(super) enum Offer {
     Page(u32, &'static str),
     PageTab(u32),
     PageBeside(u32),
+    /// It fills the window, or goes back to its place.
+    PageFill(u32),
     /// A value of an option of the chat in a Terminal.
     Talk(u32, String, String),
     /// What a ⋯ of the Agents card does to a profile of a computer there.
@@ -1261,7 +1263,7 @@ impl Viewer {
         let opens = matches!(
             &offer,
             Offer::Shell(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Rename(_) | Offer::Beside(..)
-                | Offer::PageTab(_) | Offer::PageBeside(_)
+                | Offer::PageTab(_) | Offer::PageBeside(_) | Offer::PageFill(_)
         );
         if opens {
             // And of a page, with New Work among them unless it is what
@@ -1406,7 +1408,7 @@ impl Viewer {
                     card.choose_network(at);
                 }
             }
-            offer @ (Offer::Page(..) | Offer::PageTab(_) | Offer::PageBeside(_)) => self.page_offer(view, offer),
+            offer @ (Offer::Page(..) | Offer::PageTab(_) | Offer::PageBeside(_) | Offer::PageFill(_)) => self.page_offer(view, offer),
             Offer::Browser(what) => self.browser_offer(view, what),
             Offer::Mcp(what) => self.mcp_offer(view, what),
             Offer::Close(id) => self.close(view, id),

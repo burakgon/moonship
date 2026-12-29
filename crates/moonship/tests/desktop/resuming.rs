@@ -172,6 +172,64 @@ fn a_conversation_is_found_from_the_plus_the_file_menu_and_search_and_goes_on_wh
     assert_eq!(started(&host.0).lines().count(), 2, "{}", started(&host.0));
 }
 
+/// Under the field of a chat in which nothing was said yet stand the
+/// conversations of its agent in that folder, the newest first. They go as
+/// soon as something is written, and are there again with an empty field; ↓
+/// and Return go on with one, and so does a press, in place of the empty chat.
+#[test]
+fn a_new_chat_offers_the_old_conversations_of_its_agent_under_its_field() {
+    let host = Client::new();
+    let (orbit, ..) = made_up(&host);
+    claude_conversation(&host.0, &orbit, HELD, "Sort the list", "List sorting", now() - 31 * MINUTE);
+    let mut app = window(&host);
+    let rows = |app: &mut App| -> Vec<String> {
+        let scene = app.scene();
+        scene.lines().filter_map(|line| line.strip_prefix("talk-dock resume-")).filter(|line| !line.starts_with("all ")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect()
+    };
+    let new_chat = |app: &mut App| {
+        until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
+        app.pick("Claude Code");
+        until(|| rows(app).len() == 2);
+    };
+    new_chat(&mut app);
+    // Codex's of this folder is another agent's, Atlas's of another folder.
+    assert_eq!(rows(&mut app), ["claude | Flaky bridge test | 12m", "claude | List sorting | 31m"]);
+    let tabs = |app: &mut App| super::pages::tabs(app).0;
+    let before = tabs(&mut app);
+    app.ask("commit h");
+    until(|| rows(&mut app).is_empty());
+    send_key(&mut app, 0x33, 0); // Delete
+    until(|| rows(&mut app).len() == 2);
+    // By the keys: the second of them.
+    send_key(&mut app, DOWN, 0);
+    until(|| rows(&mut app)[0].ends_with(" | lit"));
+    send_key(&mut app, DOWN, 0);
+    until(|| rows(&mut app)[1].ends_with(" | lit"));
+    send_key(&mut app, RETURN, 0);
+    until(|| open_in(&host, HELD).is_some());
+    let chat = open_in(&host, HELD).unwrap();
+    until(|| app.scene().contains(&format!("\ntalk-composer {chat} ")) && tabs(&mut app).len() == before.len());
+    assert!(rows(&mut app).is_empty(), "one that something was said in offers none: {}", app.scene());
+    // By a press; the one that is open is no longer among them.
+    app.ask("resize 1280 860");
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
+    app.pick("Claude Code");
+    until(|| rows(&mut app) == ["claude | Flaky bridge test | 12m"]);
+    app.click("talk-dock resume-0");
+    until(|| open_in(&host, ONE).is_some());
+    until(|| tabs(&mut app).len() == before.len() + 1);
+    // Closed, it is one to go on with for the next empty chat at once.
+    host.ok(&["close", &open_in(&host, ONE).unwrap()]);
+    until(|| tabs(&mut app).len() == before.len());
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
+    app.pick("Claude Code");
+    until(|| rows(&mut app).len() == 1);
+    assert!(rows(&mut app)[0].starts_with("claude | Flaky bridge test | "), "{:?}", rows(&mut app));
+    // All of them are behind the word at the end of their heading.
+    app.click("talk-dock resume-all");
+    see(&mut app, "\nsearch conversations ");
+}
+
 #[test]
 fn the_list_to_resume_from_is_as_tall_as_its_conversations_and_its_top_stays() {
     let host = Client::new();

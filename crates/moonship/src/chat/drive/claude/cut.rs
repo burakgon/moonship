@@ -29,6 +29,9 @@ enum Is {
 struct Row<'a> {
     line: &'a str,
     uuid: String,
+    /// Of a message that was read while Claude worked: the id it was sent
+    /// with.
+    read: Option<String>,
     is: Is,
     parent: Option<String>,
     /// Of an answer: the message it is a part of.
@@ -52,24 +55,64 @@ pub fn before(file: &Path, message: &str, session: &str) -> io::Result<Option<Pa
     copy(file, &rows, above, session, name.as_deref())
 }
 
-/// The same with record `last` as the end of it, where the conversation was
-/// compacted; none where it was not.
-pub fn compacted(file: &Path, last: &str, session: &str) -> io::Result<Option<PathBuf>> {
+/// Copies the conversation as it stood while the transcript `file` was `size`
+/// bytes long, and what Claude Code had yet to write down of it then, into one
+/// of the conversation `session`: it was gone back in since (`rewinds`), which
+/// the program says in a line of its own, and what went stays in the file.
+pub fn as_it_stood(file: &Path, size: u64, session: &str) -> io::Result<Option<PathBuf>> {
     let bytes = std::fs::read(file)?;
-    let boundary = |line: &str| line.contains("compact_boundary") && json::parse_lenient(line).is_some_and(|record| record.get("subtype").and_then(Value::as_str) == Some("compact_boundary"));
-    if !lines(&bytes).any(boundary) {
+    let last = stood(&bytes, size).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "nothing was said in it"))?;
+    let (rows, name) = up_to(&bytes, &last)?;
+    copy(file, &rows, Some(last), session, name.as_deref())
+}
+
+/// The record that the conversation ended with then.
+fn stood(bytes: &[u8], size: u64) -> Option<String> {
+    let (mut last, mut at) = (None, 0);
+    for line in bytes.split_inclusive(|b| *b == b'\n') {
+        let since = at >= size;
+        at += line.len() as u64;
+        let Ok(line) = std::str::from_utf8(line) else { continue };
+        let Some(record) = json::parse_lenient(line) else { continue };
+        let is = |name: &str| record.get(name).is_some_and(|value| &line[value.start..value.end] == "true");
+        let text = |name: &str| record.get(name).and_then(Value::as_str).map(str::to_owned);
+        // The line that says so names the record it goes on from, none from
+        // its beginning.
+        if is("rewound") && text("type").as_deref() == Some("last-prompt") {
+            if since {
+                break;
+            }
+            last = text("leafUuid");
+        } else if !is("isSidechain") {
+            last = text("uuid").or(last);
+        }
+    }
+    last
+}
+
+/// The same with record `last` as the end of it, where Claude Code makes no
+/// such copy itself: where the conversation was compacted, or `last` is no
+/// answer, but what a tool gave before a message that was read midway. None
+/// where it does.
+pub fn up_to_it(file: &Path, last: &str, session: &str) -> io::Result<Option<PathBuf>> {
+    let bytes = std::fs::read(file)?;
+    let is = |line: &str, key: &str, value: &str| line.contains(value) && json::parse_lenient(line).is_some_and(|record| record.get(key).and_then(Value::as_str) == Some(value));
+    let answer = |line: &str| is(line, "uuid", last) && is(line, "type", "assistant");
+    if !lines(&bytes).any(|line| is(line, "subtype", "compact_boundary")) && lines(&bytes).any(answer) {
         return Ok(None);
     }
     let (rows, name) = up_to(&bytes, last)?;
-    copy(file, &rows, Some(last.to_owned()), session, name.as_deref())
+    let last = rows.last().map(|row| row.uuid.clone());
+    copy(file, &rows, last, session, name.as_deref())
 }
 
 fn lines(bytes: &[u8]) -> impl Iterator<Item = &str> {
     bytes.split(|b| *b == b'\n').filter_map(|line| std::str::from_utf8(line).ok()).filter(|line| !line.trim().is_empty())
 }
 
-/// The records of a transcript up to and with record `last`, and the name
-/// the conversation was given, which may stand after it.
+/// The records of a transcript up to and with record `last`, or the message
+/// that was sent with that id, and the name the conversation was given, which
+/// may stand after it.
 fn up_to<'a>(bytes: &'a [u8], last: &str) -> io::Result<(Vec<Row<'a>>, Option<String>)> {
     let (mut rows, mut found, mut name) = (Vec::new(), false, None);
     for line in lines(bytes) {
@@ -81,7 +124,7 @@ fn up_to<'a>(bytes: &'a [u8], last: &str) -> io::Result<(Vec<Row<'a>>, Option<St
             continue;
         }
         let Some(row) = row(line, &record) else { continue };
-        found = row.uuid == last;
+        found = row.uuid == last || row.read.as_deref() == Some(last);
         rows.push(row);
     }
     if !found {
@@ -161,9 +204,11 @@ fn row<'a>(line: &'a str, record: &Value) -> Option<Row<'a>> {
         _ => Is::Other,
     };
     let message = record.get("message");
+    let queued = record.get("attachment").filter(|attachment| attachment.get("type").and_then(Value::as_str) == Some("queued_command"));
     Some(Row {
         line,
         uuid,
+        read: queued.and_then(|attachment| attachment.get("source_uuid")).and_then(Value::as_str).map(str::to_owned),
         is,
         parent: text("parentUuid").or_else(|| text("logicalParentUuid")).map(str::to_owned),
         message: message.filter(|_| is == Is::Assistant).and_then(|m| m.get("id")).and_then(Value::as_str).map(str::to_owned),
@@ -315,18 +360,71 @@ mod tests {
         assert_eq!(kept.cut("u2"), ["u1", "a1"]);
         // The same up to and with an answer, on either side of it.
         let ends = |last: &str| {
-            let copy = compacted(&kept.file(), last, NEW).unwrap().unwrap();
+            let copy = up_to_it(&kept.file(), last, NEW).unwrap().unwrap();
             let text = std::fs::read_to_string(&copy).unwrap();
             std::fs::remove_file(copy).unwrap();
             text.lines().map(|line| J::parse(line).unwrap().str("uuid").unwrap().to_owned()).collect::<Vec<_>>()
         };
         assert_eq!(ends("a3"), ["u1", "a1", "u2", "a2", "c1", "c2", "u3", "a3"]);
         assert_eq!(ends("a1"), ["u1", "a1"]);
-        assert!(compacted(&kept.file(), "a9", NEW).is_err());
+        assert!(up_to_it(&kept.file(), "a9", NEW).is_err());
         // Claude Code copies one that was not compacted itself, also where
         // someone only speaks of it.
         let plain = Kept::new("not-compacted", &[says("u1", "", "what is compact_boundary?"), answers("a1", "u1", "msg_1")]);
-        assert_eq!(compacted(&plain.file(), "a1", NEW).unwrap(), None);
+        assert_eq!(up_to_it(&plain.file(), "a1", NEW).unwrap(), None);
+    }
+
+    /// What was sent while Claude worked is an attachment there, with an id of
+    /// its own beside the one it was sent with; what the tool before it gave
+    /// stays.
+    #[test]
+    fn a_copy_ends_before_a_message_that_was_read_while_claude_worked() {
+        let lines = [
+            says("u1", "", "one"),
+            answers("a1", "u1", "msg_1"),
+            gives("r1", "a1", "a1"),
+            record("attachment", "q1", "r1", r#","attachment":{"type":"queued_command","prompt":"and this","source_uuid":"s1"}"#),
+            answers("a2", "q1", "msg_2"),
+        ];
+        let kept = Kept::new("midway", &lines);
+        for name in ["s1", "q1"] {
+            assert_eq!(kept.cut(name), ["u1", "a1", "r1"]);
+        }
+        // Claude Code ends a copy of its own with an answer alone.
+        let copy = up_to_it(&kept.file(), "r1", NEW).unwrap().unwrap();
+        let text = std::fs::read_to_string(&copy).unwrap();
+        std::fs::remove_file(copy).unwrap();
+        assert_eq!(text.lines().map(|line| J::parse(line).unwrap().str("uuid").unwrap().to_owned()).collect::<Vec<_>>(), ["u1", "a1", "r1"]);
+        assert_eq!(up_to_it(&kept.file(), "a1", NEW).unwrap(), None);
+    }
+
+    /// Gone back in inside the program that runs, the file keeps what went, and
+    /// says that it did: an undo has all of it, also what was written down a
+    /// moment later than the size of the file was looked at.
+    #[test]
+    fn a_conversation_that_was_gone_back_in_is_copied_as_it_stood_before_that() {
+        let went = |last: &str, cut: &str| format!(r#"{{"type":"last-prompt","lastPrompt":"two","leafUuid":{last},"explicit":true,"rewound":true,"cutUuid":"{cut}","sessionId":"{OLD}"}}"#);
+        let plain = |last: &str| format!(r#"{{"type":"last-prompt","lastPrompt":"one","leafUuid":"{last}","sessionId":"{OLD}"}}"#);
+        let mut lines = vec![says("u1", "", "one"), answers("a1", "u1", "msg_1"), plain("a1"), says("u2", "a1", "two"), answers("a2", "u2", "msg_2"), says("u3", "a2", "three")];
+        let size = |lines: &[String]| lines.iter().map(|line| line.len() as u64 + 1).sum::<u64>();
+        let before = size(&lines);
+        // Written down late, then the two messages went, the last one first.
+        lines.extend([answers("a3", "u3", "msg_3"), went("\"a2\"", "u3"), went("\"a1\"", "u2")]);
+        let ends = |lines: &[String], size: u64| {
+            let kept = Kept::new("stood", lines);
+            let copy = as_it_stood(&kept.file(), size, NEW).unwrap().unwrap();
+            let text = std::fs::read_to_string(copy).unwrap();
+            text.lines().map(|line| J::parse(line).unwrap().str("uuid").unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(ends(&lines, before), ["u1", "a1", "u2", "a2", "u3", "a3"]);
+        // Gone back in again, before anything was said: as it stood after the
+        // first time; and once something was, with that.
+        let after = size(&lines);
+        assert_eq!(ends(&lines, after), ["u1", "a1"]);
+        lines.extend([says("u4", "a1", "four"), answers("a4", "u4", "msg_4")]);
+        let later = size(&lines);
+        lines.push(went("null", "u1"));
+        assert_eq!(ends(&lines, later), ["u1", "a1", "u4", "a4"]);
     }
 
     #[test]

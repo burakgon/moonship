@@ -206,6 +206,15 @@ extension Fleet {
                 facts.gone = .init(computer: host.id, id: id, beside: host.selected)
             }
         }
+        // With the last session of its project closed there is that project's page, and not another
+        // project's session that nobody asked for. What was asked for meanwhile comes in front of it.
+        guard let front, gone.contains(where: { $0.id == front }), facts.clone(at: front, on: host.id) == nil,
+            current === host, showsDetail, !opensSession, let root = host.projects.row(for: front)?.workspace?.root,
+            !host.projects.leaving.contains(root), !host.projects.opens(in: root, among: Set(host.terminals.keys)),
+            let item = host.projects.group(of: root)?.primary, !item.isArchived
+        else { return }
+        openPage(of: item, on: host)
+        startDraft.back = .list
     }
 }
 

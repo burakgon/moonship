@@ -217,7 +217,7 @@ impl Follow {
         let folder = crate::sys::variable(self.told.pid, "CLAUDE_CONFIG_DIR").filter(|folder| !folder.is_empty()).map(PathBuf::from);
         let (tell, told) = channel();
         let asks = move || {
-            let _ = tell.send(crate::models::of_claude(folder.as_deref()));
+            let _ = tell.send(crate::models::of_claude(None, folder.as_deref()));
         };
         if std::thread::Builder::new().name("chat-models".into()).spawn(asks).is_ok() {
             self.chosen.asked = Some(told);

@@ -378,6 +378,11 @@ impl Images {
         images
     }
 
+    /// About how many bytes a snapshot writes their data in.
+    pub fn written(&self) -> usize {
+        self.images.values().map(|image| image.data.len().div_ceil(3) * 4).sum()
+    }
+
     fn tick(&mut self) -> u64 {
         self.clock += 1;
         self.clock

@@ -255,7 +255,7 @@ fn a_folder_without_a_project_comes_back_with_its_last_tab() {
         app.menu_of(&row);
         app.choose("Close");
     };
-    app.ask("command 344");
+    super::temp::terminal_in_home(&mut app);
     until(|| temp(&mut app) && app.scene().contains("\npane 3 "));
     let listed = host.ok(&["projects", "list"]);
     app.ask("command 7");
@@ -277,6 +277,49 @@ fn a_folder_without_a_project_comes_back_with_its_last_tab() {
     until(|| !temp(&mut app));
     until(|| host.ok(&["projects", "list"]) == saved);
     assert!(!lives(&host, "3") && !lives(&host, "4"));
+}
+
+/// Once the last session of a project closed its own page is there for what
+/// comes next, not what is open in another project. Undo has the session back
+/// in front; and as the page came by itself, what is brought in front from
+/// elsewhere is shown instead of it, but not once something is written there.
+#[test]
+fn the_last_tab_of_a_project_leads_to_the_projects_own_page() {
+    let host = Client::new();
+    let mut app = window(&host);
+    let (docs, notes) = (terminal_in(&host, "Atlas", "Docs"), terminal_in(&host, "Atlas", "Notes"));
+    host.ok(&["focus", "1"]);
+    until(|| app.row("local.Atlas").is_some() && tabs(&mut app) == (vec!["1".into(), "2".into()], "1".into()));
+    app.ask("command 7");
+    until(|| tabs(&mut app) == (vec!["2".into()], "2".into()));
+    assert_eq!(page_of(&mut app), None);
+    app.ask("command 7");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit"));
+    assert!(!app.scene().contains("\npane-keys ") && app.row("local.Orbit").is_some_and(|row| row.front), "{}", app.scene());
+    app.ask("command 60");
+    until(|| page_of(&mut app).is_none() && app.scene().contains("\npane 2 "));
+    app.ask("command 7");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit"));
+    // The computer has one of Atlas in front by now; the other is asked for.
+    let brings = |app: &mut App| {
+        until(|| host.ok(&["layout"]).lines().any(|line| line == format!("focus {docs}") || line == format!("focus {notes}")));
+        let other = if host.ok(&["layout"]).ends_with(&format!("focus {docs}\n")) { &notes } else { &docs };
+        host.ok(&["focus", other]);
+        until(|| host.ok(&["layout"]).ends_with(&format!("focus {other}\n")));
+        (format!("\npane {other} "), app.scene())
+    };
+    let (pane, _) = brings(&mut app);
+    until(|| page_of(&mut app).is_none() && app.scene().contains(&pane));
+    // The same again, with words on the page.
+    let last = shell(&host, "Third");
+    host.ok(&["focus", &last]);
+    see(&mut app, &format!("\npane {last} "));
+    app.ask("command 7");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit"));
+    app.ask("commit Sort the list");
+    brings(&mut app);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(page_of(&mut app).as_deref(), Some("Orbit"), "{}", app.scene());
 }
 
 /// Quitting ends what was closed at once, and leaves the rest running.

@@ -21,6 +21,9 @@ final class ChatFeed {
     /// The messages a note over them says who sent (0.29).
     private(set) var named: Set<String> = []
     private(set) var state: ChatState?
+    /// Told as it goes on in its agent's own program, or as a chat again: another view of its Terminal is in sight then.
+    @ObservationIgnored var onForm: (() -> Void)?
+    @ObservationIgnored private var form: String?
     /// What stands over the field: the list of what the agent does, and what works by itself.
     private(set) var todos: ChatTodoList?
     private(set) var byItself = ChatByItself()
@@ -125,6 +128,10 @@ final class ChatFeed {
     @ObservationIgnored var rewound: ChatShared?
     /// The message it was to go back to as the line broke (`wentBack`).
     @ObservationIgnored var goingBack: ChatItem?
+    /// Messages that a stop or a press asked for back, while nothing was heard of it (0.55), and
+    /// those a press asked for that has no answer yet.
+    @ObservationIgnored var comingBack: [ChatItem] = []
+    var takingUp = Set<String>()
     /// A sheet of the chat the phone opens: a panel, the card about it,
     /// what runs, another agent to go on with.
     var sheet: ChatSheet?
@@ -701,6 +708,7 @@ final class ChatFeed {
             looked = PlansLooked()
             taken = ChatTaken()
             goingBack = nil
+            comingBack = []
             leftOff.forget()
             fetched.end()
             plays.end()
@@ -719,6 +727,10 @@ final class ChatFeed {
         if going != nil || session.state?["going"]?.string != nil { changed = .now }
         if let queue = state?.queue, !queue.isEmpty, queue != session.state?.queue { queueMoved = .now }
         state = keeping.isCopy && !session.ready ? session.state?.atRest : session.state
+        if form != state?.form {
+            form = state?.form
+            onForm?()
+        }
         let phase = state?.phase ?? ""
         if phase != self.phase { self.phase = phase }
         // One that went, or that is changed in the field, is closed when it is there again.

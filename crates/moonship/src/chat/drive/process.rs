@@ -63,6 +63,20 @@ thread_local! {
     static GUARDS: std::cell::RefCell<Vec<Child>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Guards that have not begun yet.
     static LATE: std::cell::RefCell<Vec<Late>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// What the program before this one in its process had started, and since
+    /// when this one runs.
+    static BEFORE: std::cell::RefCell<(Vec<sys::Pid>, Option<Instant>)> = const { std::cell::RefCell::new((Vec::new(), None)) };
+}
+
+/// How long after its start this program wakes for those.
+const LEAVES: Duration = Duration::from_secs(30);
+
+/// This program begins, maybe in the place of the one before an update
+/// (`exec`), whose agent and guard are its children now: they leave with that
+/// one, and nobody else collects them. Before it starts any of its own.
+pub fn takes_over() {
+    let children = sys::children(std::process::id() as sys::Pid);
+    BEFORE.with(|before| *before.borrow_mut() = (children, Some(Instant::now())));
 }
 
 /// A guard that has not begun yet. After an update that takes a second and
@@ -128,6 +142,7 @@ pub fn reap(now: Instant) {
         });
     });
     GUARDS.with(|g| g.borrow_mut().retain_mut(|guard| !matches!(guard.try_wait(), Ok(Some(_)))));
+    BEFORE.with(|before| before.borrow_mut().0.retain(|&pid| !sys::collected(pid)));
     LATE.with(|l| l.borrow_mut().retain_mut(|late| late.goes_on(now)));
 }
 
@@ -137,7 +152,11 @@ pub fn wake() -> Option<Instant> {
     let leaving = LEAVING.with(|l| l.borrow().iter().map(|l| if l.killed { now + Duration::from_millis(10) } else { l.until.min(now + Duration::from_millis(20)) }).min());
     let guards = GUARDS.with(|g| (!g.borrow().is_empty()).then(|| now + Duration::from_millis(200)));
     let late = LATE.with(|l| l.borrow().iter().map(|late| late.next).min());
-    [leaving, guards, late].into_iter().flatten().min()
+    let before = BEFORE.with(|before| {
+        let (left, since) = &*before.borrow();
+        since.filter(|since| !left.is_empty() && since.elapsed() < LEAVES).map(|_| now + Duration::from_millis(200))
+    });
+    [leaving, guards, late, before].into_iter().flatten().min()
 }
 
 #[derive(Debug)]

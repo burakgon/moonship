@@ -225,6 +225,7 @@ impl Viewer {
         if let Some(card) = &mut self.starting.card {
             card.conversation_gone(route, conversation);
         }
+        self.talks.conversation_gone(route, conversation);
     }
 }
 

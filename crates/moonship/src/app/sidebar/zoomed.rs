@@ -34,7 +34,8 @@ impl Bar {
     /// The Pane zoomed, and the line over it, unless a document or the page
     /// new work is written on stands over both.
     pub(super) fn zoom_line(&self) -> Option<(u32, Rect)> {
-        Some((self.zoomed_pane().filter(|_| self.new_work.is_none() && !self.file_replaces_terminal())?, self.zoom_line))
+        // One that fills the window has the way back in the strip.
+        Some((self.zoomed_pane().filter(|_| self.filled.is_none() && self.new_work.is_none() && !self.file_replaces_terminal())?, self.zoom_line))
     }
 
     /// Ends the zoom once another is in front, or its split is another; and
@@ -45,7 +46,7 @@ impl Bar {
         {
             self.zoomed = None;
         }
-        if self.zoomed.is_some() {
+        if self.zoomed.is_some() && self.filled.is_none() {
             let height = self.px(size::HEADER).min(area.height);
             self.zoom_line = Rect { height, ..*area };
             (area.y, area.height) = (area.y + height, area.height - height);

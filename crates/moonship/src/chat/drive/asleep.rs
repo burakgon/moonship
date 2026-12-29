@@ -11,7 +11,7 @@ use super::live::Runs;
 use super::nested::All;
 use super::side::{self, Lies};
 use super::watch::{EVERY, SLOWEST, Told, Watch, worked};
-use super::{Back, Driver, Event, Message, Recorder, open, pi, prompt};
+use super::{Back, Driver, Event, Message, Recorder, Withdrawn, open, pi, prompt};
 use crate::asleep::{ASKS, NOT_KEPT, TALK_NOT_WOKEN, TALK_WAKING};
 use crate::chat::holds::servers::Given;
 use crate::chat::js::J;
@@ -669,8 +669,8 @@ impl Driver for Asleep {
         self.inner_mut()?.begins()
     }
 
-    fn withdraw(&mut self, id: &str) -> bool {
-        self.inner_mut().is_some_and(|inner| inner.withdraw(id))
+    fn withdraw(&mut self, id: &str) -> Withdrawn {
+        self.inner_mut().map_or(Withdrawn::No, |inner| inner.withdraw(id))
     }
 
     fn commands(&mut self) -> J {
@@ -774,7 +774,15 @@ impl Driver for Asleep {
         self.inner().is_some_and(|inner| inner.knows_typed())
     }
 
-    fn go_back(&mut self, back: &Back) -> Result<(), String> {
+    fn goes_into_turns(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.goes_into_turns())
+    }
+
+    fn only_behind(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.only_behind())
+    }
+
+    fn go_back(&mut self, back: &Back) -> Result<J, String> {
         self.inner_mut().map_or_else(|| Err(WAKE_FIRST.into()), |inner| inner.go_back(back))
     }
 

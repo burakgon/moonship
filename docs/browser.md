@@ -72,6 +72,12 @@ Drag a page by the line over it back into the strip to give it a tab again.
 One page stands beside a Terminal at a time: another one that goes there
 takes its place, and the earlier page becomes the tab right after.
 
+**A page over the whole window.** Press the button with the two arrows in the strip,
+or at the end of the page's line where it stands beside a Terminal, or ⇧⌘↩: the
+list, the panel and the Terminal beside it make way, and the page has all of the
+window under its tabs. The same press brings them back, and so do ⌘B, the panel's
+key and another tab in front. **Fill the Window** in the page's **…** does it too.
+
 A page belongs to the workspace you opened it in, and goes with it into [a
 window of its own](projects.md#open-it-in-a-window-of-its-own) and back as it is:
 what you typed in it stays, and nothing loads again. It stays until you close
@@ -97,6 +103,7 @@ line while it stands beside a Terminal:
 | Profile | The browser profile the page is in. Another one opens the page again at its address there, where it stood. On macOS. |
 | Developer Tools ⌥⌘I | Chromium's tools for the page. |
 | Open in Default Browser | The address, in your own browser. |
+| Fill the Window ⇧⌘↩ | [The page over the whole window](#tabs-and-the-page-beside-a-terminal), and back. |
 | Put Beside Terminal, Move to Its Own Tab | Where the page stands. |
 
 Stop Recording, Review Capture… and Stop Sharing Capture are there while

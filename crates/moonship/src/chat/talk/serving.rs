@@ -61,6 +61,8 @@ struct Asked<'a> {
     arguments: &'a dyn Fn(Pid) -> Vec<String>,
     variable: &'a dyn Fn(Pid, &str) -> Option<String>,
     folder: &'a dyn Fn(Pid) -> Option<String>,
+    /// Whether it has a session of its own, as an agent begins a command.
+    leads: &'a dyn Fn(Pid) -> bool,
 }
 
 /// Those of the processes that listen which are `whose`, the newest first.
@@ -82,6 +84,8 @@ fn servers(listen: &[(Pid, u16)], whose: &Whose, asked: &Asked) -> Vec<Server> {
             chain.push((last.parent, above));
         }
         let shell = |process: &Process| SHELLS.contains(&process.name.trim_start_matches('-'));
+        // Or what the shell made of itself, as with `exec npx vite` (0.55).
+        let begun = |(at, process): &(Pid, Process)| shell(process) || (asked.leads)(*at);
         let under = chain.last().is_some_and(|(_, top)| top.parent == whose.root);
         let runs = |(at, process): &(Pid, Process)| if shell(process) { step_of(&(asked.arguments)(*at), whose) } else { None };
         if under && whose.starts {
@@ -89,22 +93,26 @@ fn servers(listen: &[(Pid, u16)], whose: &Whose, asked: &Asked) -> Vec<Server> {
             // guards the agent, and the agent under that. An agent that is
             // begun by another program has the shell with the command.
             let agent = chain.iter().rposition(|(_, process)| !process.name.starts_with("moonship"));
-            let below = agent.and_then(|agent| agent.checked_sub(1)).filter(|below| shell(&chain[*below].1));
+            let below = agent.and_then(|agent| agent.checked_sub(1)).filter(|below| begun(&chain[*below]));
             let Some(top) = below.or_else(|| chain.iter().rposition(|one| runs(one).is_some())) else { continue };
             chain.truncate(top + 1);
         }
         let top = chain.last().unwrap();
         // A command of an agent's runs in a shell; a server of tools of its own
         // does not, and is none of the conversation's.
-        if under && !shell(&top.1) {
+        if under && !begun(top) {
             continue;
         }
         if !under && !stays(&chain, whose, asked) {
             continue;
         }
-        let step = if under { runs(top) } else { None };
+        let step = match under {
+            true if shell(&top.1) => runs(top),
+            true => step_become(&(asked.arguments)(top.0), whose),
+            false => None,
+        };
         // What took it up as its command ended is none of it.
-        let of_it = |at: Pid| if under { at != top.0 } else { marked(at, whose, asked) };
+        let of_it = |at: Pid| under || marked(at, whose, asked);
         let ends = chain.iter().filter(|(at, process)| *at == pid || of_it(*at) && !shell(process)).map(|(at, process)| (*at, process.started));
         let name = called(&own.name, &(asked.arguments)(pid));
         all.push((own.started, Server { port, name, left: !under, step: step.cloned(), ends: ends.collect() }));
@@ -117,6 +125,14 @@ fn servers(listen: &[(Pid, u16)], whose: &Whose, asked: &Asked) -> Vec<Server> {
 fn step_of<'w>(arguments: &[String], whose: &'w Whose) -> Option<&'w String> {
     let line = arguments.join(" ");
     whose.steps.iter().find(|(_, command)| !command.is_empty() && line.contains(command.as_str())).map(|(id, _)| id)
+}
+
+/// The step whose command made this program of its shell: by what it was given,
+/// as `npx` calls itself `npm exec`.
+fn step_become<'w>(arguments: &[String], whose: &'w Whose) -> Option<&'w String> {
+    let line = arguments.join(" ");
+    let given = |command: &str| command.rsplit_once("exec ").and_then(|(_, became)| became.trim().split_once(' ')).is_some_and(|(_, given)| line.ends_with(given.trim()));
+    whose.steps.iter().find(|(_, command)| given(command)).map(|(id, _)| id)
 }
 
 /// Whether what the agent does not run any more was started by a command of
@@ -225,7 +241,8 @@ impl Talk {
         let look = move || {
             let listen = crate::bridge::preview::ports().unwrap_or_default();
             let variable = |pid: Pid, name: &str| sys::variable(pid, name).and_then(|value| value.into_string().ok());
-            let _ = tell.send(servers(&listen, &whose, &Asked { process: &sys::process, arguments: &sys::arguments, variable: &variable, folder: &sys::folder }));
+            let leads = |pid: Pid| sys::session(pid) == Some(pid);
+            let _ = tell.send(servers(&listen, &whose, &Asked { process: &sys::process, arguments: &sys::arguments, variable: &variable, folder: &sys::folder, leads: &leads }));
         };
         if std::thread::Builder::new().name("chat-servers".into()).spawn(look).is_ok() {
             self.serving.looking = Some(looking);
@@ -299,6 +316,11 @@ mod tests {
     }
 
     fn found_under(root: Pid, starts: bool, rows: &[Row], listen: &[(Pid, u16)]) -> Vec<Server> {
+        found_of(root, starts, &[], rows, listen)
+    }
+
+    /// The same, where `leads` have a session of their own.
+    fn found_of(root: Pid, starts: bool, leads: &[Pid], rows: &[Row], listen: &[(Pid, u16)]) -> Vec<Server> {
         let all: HashMap<Pid, &Row> = rows.iter().map(|row| (row.0, row)).collect();
         let process = |pid: Pid| {
             all.get(&pid).map(|row| Process { name: row.1.into(), parent: row.2, foreground: 0, started: 1000 + pid as u64, tty: None, group: pid, stopped: false })
@@ -306,8 +328,9 @@ mod tests {
         let arguments = |pid: Pid| all.get(&pid).map(|row| row.3.split('|').map(str::to_owned).collect()).unwrap_or_default();
         let variable = |pid: Pid, name: &str| all.get(&pid).and_then(|row| row.4).map(|(terminal, session)| if name == SESSION { session } else { terminal }).map(str::to_owned);
         let folder = |pid: Pid| all.get(&pid).map(|row| row.5.to_owned());
-        let whose = Whose { root, starts, terminal: "7".into(), session: "s1".into(), folder: "/work/orbit".into(), since: 1000, steps: vec![("c1".into(), "npm run dev".into())] };
-        servers(listen, &whose, &Asked { process: &process, arguments: &arguments, variable: &variable, folder: &folder })
+        let steps = vec![("c1".into(), "npm run dev".into()), ("c2".into(), "cd web && exec npx vite preview --port 4173".into())];
+        let whose = Whose { root, starts, terminal: "7".into(), session: "s1".into(), folder: "/work/orbit".into(), since: 1000, steps };
+        servers(listen, &whose, &Asked { process: &process, arguments: &arguments, variable: &variable, folder: &folder, leads: &|pid| leads.contains(&pid) })
     }
 
     const HERE: &str = "/work/orbit/web";
@@ -368,6 +391,27 @@ mod tests {
         let found = found_under(5, true, &rows, &[(22, 5173), (30, 4000), (33, 4001), (43, 5174)]);
         let told: Vec<_> = found.iter().map(|server| (server.port, server.step.as_deref(), server.ends.clone())).collect();
         assert_eq!(told, [(5174, Some("c1"), vec![(43, 1043)]), (5173, Some("c1"), vec![(22, 1022), (21, 1021)])]);
+    }
+
+    /// A command that puts its program in the place of its shell is one all the
+    /// same, and is ended whole. What a server of tools begins in a session of
+    /// its own, as a browser, is none.
+    #[test]
+    fn so_is_one_whose_shell_became_it() {
+        let rows: Vec<Row> = vec![
+            (5, "moonship", 1, "moonship|chat", None, HERE),
+            (10, "claude", 5, "claude|-p", None, HERE),
+            (20, "node", 10, "npm|exec|vite|preview|--port|4173", None, HERE),
+            (21, "sh", 20, "sh|-c|vite preview --port 4173", None, HERE),
+            (22, "node", 21, "node|/work/orbit/node_modules/.bin/vite|preview", None, HERE),
+            (30, "node", 10, "node|tools.js", None, HERE),
+            (31, "Chrome", 30, "Chrome|--remote-debugging-port=0", None, HERE),
+        ];
+        for (root, starts) in [(5, true), (10, false)] {
+            let found = found_of(root, starts, &[5, 20, 31], &rows, &[(22, 4173), (31, 4001)]);
+            let told: Vec<_> = found.iter().map(|server| (server.port, server.name.as_str(), server.step.as_deref(), server.ends.clone())).collect();
+            assert_eq!(told, [(4173, "vite", Some("c2"), vec![(22, 1022), (20, 1020)])], "{starts}");
+        }
     }
 
     #[test]

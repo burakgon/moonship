@@ -308,7 +308,7 @@ fn in_line(text: &str, query: &str, before: usize, pieces: &[Option<Piece<'_>>],
 /// The matches in the rows of a box, as far as those show them: of what a
 /// step ran and what that printed, or of what was asked for.
 fn in_box(row: &Row, item: &Item, Matches { at, more }: Matches<'_>) -> Vec<Lit> {
-    let Body::Box { lines, more: left, out } = &row.body else { return vec![] };
+    let Body::Box { lines, more: left, out, .. } = &row.body else { return vec![] };
     let tops = feed::Tops::of(lines, left.is_some(), *out);
     // Where in the item's words what it ran begins, and what that printed.
     let (ran, came) = if item.kind == "step" { (begins(item).len() + 1, line_and_ran(item).len() + 1) } else { (0, 0) };
@@ -765,7 +765,7 @@ pub(super) mod tests {
                                 assert!(lit.table.is_some() || x + wide <= row.width + 20., "{query} in {} at {width}: {lit:?} of {}", item.id, row.width);
                             }
                             // In a box the very letters are lit.
-                            if let Body::Box { lines, more, out } = &row.body {
+                            if let Body::Box { lines, more, out, .. } = &row.body {
                                 let (tops, cell) = (feed::Tops::of(lines, more.is_some(), *out), wide(Style::Printed, "0"));
                                 let letters = |[x, y, wide, _]: &[f64; 4]| {
                                     let line = &lines[(0..lines.len()).find(|k| tops.line(*k) == *y).unwrap()].text;

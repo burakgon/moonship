@@ -30,6 +30,7 @@ mod order;
 mod others;
 pub mod parts;
 pub use parts::Goes;
+mod filled;
 mod page_marks;
 mod pages_there;
 mod pulls;
@@ -107,6 +108,9 @@ pub enum Button {
     Close(u32),
     /// What else can be done with a page, by its row key.
     PageMenu(u32),
+    /// A page fills the window, or what stands around it comes back.
+    PageFill(u32),
+    PageBack(u32),
     /// The conversation of the Pane in front as a chat, or in its Terminal.
     Form(bool),
     /// The folder its agent made becomes the project it goes on in; and it
@@ -153,6 +157,8 @@ impl Button {
             // "…" of a page beside them.
             Button::More => Icon::Down,
             Button::PageMenu(_) => Icon::More,
+            Button::PageFill(_) => Icon::Larger,
+            Button::PageBack(_) => Icon::Smaller,
             Button::Form(true) => Icon::Chat,
             Button::Form(false) => Icon::Prompt,
             Button::Panel | Button::Section(_) => Icon::Panel,
@@ -185,6 +191,8 @@ impl Button {
             Button::Section(panel) => panel.name().into(),
             Button::Close(id) => format!("{id}.close"),
             Button::PageMenu(id) => format!("{id}.page-menu"),
+            Button::PageFill(id) => format!("{id}.page-fill"),
+            Button::PageBack(id) => format!("{id}.page-back"),
             Button::Form(true) => "show-chat".into(),
             Button::Form(false) => "show-terminal".into(),
             Button::Turn => "turn".into(),
@@ -226,6 +234,8 @@ impl Button {
             Button::Section(panel) => return panel.tip(),
             Button::Close(_) => return hint("Close", Command::CloseTerminal).into(),
             Button::PageMenu(_) => "Point at an element, mark up, record, sizes and tools",
+            Button::PageFill(_) => return hint("Fill the window with this page", Command::ZoomPane).into(),
+            Button::PageBack(_) => return hint("Show again what stands around this page", Command::ZoomPane).into(),
             Button::Form(true) => return hint("Show the conversation as a chat", Command::SwitchForm).into(),
             Button::Form(false) => return hint("Show the agent in its terminal", Command::SwitchForm).into(),
             Button::NewWorkspace => "Start a task in a folder of its own",
@@ -670,12 +680,17 @@ pub struct Bar {
     left_on: HashMap<String, u32>,
     /// What is in front and its workspace, as far as that is known.
     in_front: Option<(u32, String)>,
+    /// The project whose last session closed while it was in front, by its
+    /// folder, until the window shows its page.
+    emptied: Option<String>,
     shown: Vec<Shown>,
     dividers: Vec<Divider>,
     /// The Pane zoomed to fill the Main area, and the Split's Terminals when
     /// it was zoomed: App state alone, cleared when focus or that Split
     /// changes.
     zoomed: Option<(u32, Vec<u32>)>,
+    /// The page that fills the window, while it is in front.
+    filled: Option<filled::Filled>,
     /// The line over it, while one is; and whether what is under the line
     /// says its name already, as the head of a chat does.
     zoom_line: Rect,
@@ -805,9 +820,11 @@ impl Bar {
             lost: None,
             left_on: HashMap::new(),
             in_front: None,
+            emptied: None,
             shown: Vec::new(),
             dividers: Vec::new(),
             zoomed: None,
+            filled: None,
             zoom_line: Rect::default(),
             zoom_named: Cell::new(false),
             size: (0, 0),
@@ -956,11 +973,17 @@ impl Bar {
 
     /// Whether the list stands beside the card, and whether it shows at all.
     fn beside(&self) -> bool {
-        !self.hidden && !self.narrow()
+        !self.list_away() && !self.narrow()
     }
 
     fn listed(&self) -> bool {
-        if self.narrow() { self.peeking } else { !self.hidden }
+        if self.narrow() { self.peeking } else { !self.list_away() }
+    }
+
+    /// Whether the list is out of sight: as the person wants it, or while a
+    /// page fills the window.
+    fn list_away(&self) -> bool {
+        self.hidden || self.filled.is_some()
     }
 
     /// Whether a pixel of the window is the list's.
@@ -1130,14 +1153,7 @@ impl Bar {
             .or_else(|| self.unzoom_button().filter(|(rect, _)| rect.contains(x, y)).map(|_| Button::Unzoom))
             .or_else(|| self.panes_in_sight().iter().find_map(|shown| self.pane_close(shown).filter(|r| r.contains(x, y)).map(|_| Button::Close(shown.id))))
             .or_else(|| {
-                self.pages_in_sight().iter().find_map(|slot| {
-                    let (more, close) = self.page_buttons(slot.header()?);
-                    if more.contains(x, y) {
-                        Some(Button::PageMenu(slot.key))
-                    } else {
-                        close.contains(x, y).then_some(Button::Close(slot.key))
-                    }
-                })
+                self.pages_in_sight().iter().find_map(|slot| found(&self.page_buttons(slot.key, slot.header()?)))
             })
     }
 
@@ -1145,14 +1161,7 @@ impl Bar {
     /// strip.
     pub fn button_rect(&self, button: Button) -> Option<Rect> {
         self.place_of(button).or_else(|| self.page_mark_rect(button)).or_else(|| {
-            self.browsers.slots.iter().find_map(|slot| {
-                let (more, close) = self.page_buttons(slot.header()?);
-                match button {
-                    Button::PageMenu(key) if key == slot.key => Some(more),
-                    Button::Close(key) if key == slot.key => Some(close),
-                    _ => None,
-                }
-            })
+            self.browsers.slots.iter().find_map(|slot| self.page_buttons(slot.key, slot.header()?).into_iter().find(|(found, _)| *found == button).map(|(_, rect)| rect))
         })
     }
 
@@ -1504,7 +1513,7 @@ impl Bar {
         // A page stands beside a Terminal, never beside another page.
         let page = self.browsers.page(drag.id).is_some();
         self.drop_on_pane(drag.id, (x, y)).filter(|drop| {
-            matches!(*drop, Drop::Pane { target, .. } if self.same_workspace(drag.id, target) && !(page && self.browsers.page(target).is_some()) && !self.is_elsewhere(drag.id))
+            matches!(*drop, Drop::Pane { target, .. } if self.in_one_strip(drag.id, target) && !(page && self.browsers.page(target).is_some()) && !self.is_elsewhere(drag.id))
         })
     }
 
@@ -1534,13 +1543,14 @@ impl Bar {
             }
         }
         self.closing.follow(&told.sidebar);
-        let now = self.closing.leave_out(&told.sidebar, self.focus);
+        let now = self.closing.leave_out(&told.sidebar, self.focus, &self.projects.stands());
         let before = self.focus();
         let (next, handed_on) = (self.next_here(&now), self.handed_on(&now));
         // A listing may know already that the Terminal in front closed: its
         // workspace is the one it was in.
         let was = |id| self.in_front.as_ref().filter(|(of, _)| *of == id).and_then(|(_, ws)| self.projects.find(ws)).map(|ws| ws.id.as_str());
         let front = self.selection().and_then(|id| self.workspace_id(id).or_else(|| was(id))).map(str::to_owned);
+        let was_in = front.as_deref().and_then(|ws| self.projects.find(ws)).filter(|ws| !ws.temp).map(|ws| ws.root.clone());
         let following = now.focus != before
             && before.is_some_and(|id| now.contains(id))
             && now.focus.is_some_and(|id| self.sidebar.contains(id) && self.asked_for(id).is_none());
@@ -1575,7 +1585,8 @@ impl Bar {
         self.number_matching_panes();
         // The Core may coalesce a focus and a close into one report.
         // A vanished choice must not swallow the return to its opener.
-        if self.focus.is_some_and(|id| !self.sidebar.contains(id)) {
+        let went = self.focus.is_some_and(|id| !self.sidebar.contains(id));
+        if went {
             self.asked.retain(|&(id, _)| self.sidebar.contains(id));
             self.focus = next;
         }
@@ -1609,17 +1620,22 @@ impl Bar {
         if moved && self.browsers.selection().is_some_and(|key| self.browsers.host(key) != self.focus()) {
             self.browsers.active = None;
         }
-        // The last Terminal of the workspace in front went: its pages are
-        // its tabs now, and the one used last comes in front.
-        if let Some(ws) = front
+        // The last Terminal of the strip in front went: the pages are its
+        // tabs now, and the one used last comes in front.
+        let strip: Vec<String> = front.iter().flat_map(|ws| self.strip_of(ws)).map(str::to_owned).collect();
+        let of_it = |id: Option<&str>| id.is_some_and(|id| strip.iter().any(|ws| ws == id));
+        if !strip.is_empty()
             && self.browsers.active.is_none()
             // One whose workspace is not known yet may be its new Terminal.
-            && self.focus().is_none_or(|id| self.workspace_id(id).is_some_and(|other| other != ws))
-            && !self.terminal_in(&ws)
-            && let Some(key) = self.browsers.last_used(|key| self.workspace_id(key) == Some(ws.as_str()))
+            && self.focus().is_none_or(|id| self.workspace_id(id).is_some_and(|other| !of_it(Some(other))))
+            && !strip.iter().any(|ws| self.terminal_in(ws))
+            && let Some(key) = self.browsers.last_used(|key| of_it(self.workspace_id(key)))
             && let Some(page) = self.browsers.page(key)
         {
             self.browsers.show(page);
+        }
+        if went {
+            self.emptied = was_in.filter(|root| self.new_work.is_none() && self.emptied_of(root));
         }
         if self.drag.is_some_and(|d| !self.sidebar.contains(d.id) && self.browsers.page(d.id).is_none()) {
             self.drag = None;
@@ -1633,6 +1649,21 @@ impl Bar {
             Update::Refresh
         };
         Some((update, snapshot))
+    }
+
+    /// Whether nothing of a project is open any more, in no window, and it is
+    /// not on its way out itself: what comes next there is its own page, not
+    /// what is open in another project.
+    fn emptied_of(&self, root: &str) -> bool {
+        let of = |ws: &super::projects::Workspace| !ws.temp && ws.root == root;
+        let stays = self.projects.main(root).is_some_and(|ws| !self.leaving.contains(&ws.id));
+        stays && !matches!(self.holds, Holds::Workspace(_)) && !self.ids().into_iter().any(|id| self.workspace_id(id).and_then(|ws| self.projects.find(ws)).is_some_and(of))
+    }
+
+    /// The project whose page is to come in front, as its last session
+    /// closed: told once.
+    pub fn take_emptied(&mut self) -> Option<String> {
+        self.emptied.take()
     }
 
     /// The Terminal keys go to: of those in this window the one last looked
@@ -1821,7 +1852,7 @@ impl Bar {
     /// The page used last in the workspace in front.
     pub fn last_page(&self) -> Option<u32> {
         let front = self.selection()?;
-        let key = self.browsers.last_used(|key| self.same_workspace(front, key))?;
+        let key = self.browsers.last_used(|key| self.in_one_strip(front, key))?;
         self.browsers.page(key)
     }
 
@@ -1925,8 +1956,8 @@ impl Bar {
 
     /// The Terminal a page of the workspace would stand beside.
     pub fn terminal_for(&self, key: u32) -> Option<u32> {
-        let focus = self.focus().filter(|&id| self.same_workspace(id, key));
-        let opener = self.browsers.opener(key).filter(|&id| self.sidebar.contains(id) && self.same_workspace(id, key));
+        let focus = self.focus().filter(|&id| self.in_one_strip(id, key));
+        let opener = self.browsers.opener(key).filter(|&id| self.sidebar.contains(id) && self.in_one_strip(id, key));
         focus.or(opener).or_else(|| {
             let ws = self.workspace_id(key)?;
             self.projects.workspaces.iter().find(|w| w.id == ws).and_then(|w| self.workspace_terminal(w))
@@ -2040,14 +2071,14 @@ impl Bar {
             return;
         }
         (self.front_at, self.left_unread) = (None, None);
-        if let Some(old) = self.selection().filter(|&old| !self.same_workspace(old, key)) {
+        if let Some(old) = self.selection().filter(|&old| !self.in_one_strip(old, key)) {
             self.leave(old);
         }
         let id = if let Some(page) = self.browsers.page(key) {
             self.browsers.show(page);
             // A page of another workspace brings that workspace in front: its
             // Terminal keys went to last, if it has one.
-            let elsewhere = self.focus().is_none_or(|id| !self.same_workspace(id, key));
+            let elsewhere = self.focus().is_none_or(|id| !self.in_one_strip(id, key));
             let terminal = self.browsers.host(key).or_else(|| if elsewhere { self.terminal_for(key) } else { self.focus() });
             let Some(id) = terminal else {
                 self.open_drawer_of(key);
@@ -2217,6 +2248,7 @@ impl Bar {
     /// Lays out the Main area: the focused tab's Panes divided as its shares
     /// say, the zoomed Pane alone, or the Helper in front.
     fn lay_out_main(&mut self) {
+        self.settle_filled();
         let scale = self.scale;
         let px = |points: f64| (points * scale).round() as i32;
         let mut area = self.panes_area();
@@ -2277,6 +2309,7 @@ impl Bar {
         }
         (self.size, self.scale) = (size, scale);
         self.measured = false;
+        self.settle_filled();
         self.peeking &= self.narrow();
         self.panel_peeking &= !self.panel_fits();
         if let Some(id) = self.focus() {
@@ -2913,22 +2946,24 @@ impl Bar {
         names.join(", ")
     }
 
-    /// Where the line over a page beside a Terminal has its menu and its
-    /// cross.
-    fn page_buttons(&self, line: Rect) -> (Rect, Rect) {
+    /// Where the line over a page beside a Terminal has the button that fills
+    /// the window with it, its menu and its cross, from left to right.
+    fn page_buttons(&self, key: u32, line: Rect) -> [(Button, Rect); 3] {
         let side = self.px(20.);
         let close = Rect { x: line.x + line.width - side - self.px(6.), y: line.y + (line.height - side) / 2, width: side, height: side };
-        (Rect { x: close.x - side - self.px(2.), ..close }, close)
+        let before = |r: Rect| Rect { x: r.x - side - self.px(2.), ..r };
+        [(self.fill_button(key), before(before(close))), (Button::PageMenu(key), before(close)), (Button::Close(key), close)]
     }
 
     /// The line over a page beside a Terminal: what it is, who works with
     /// it, its menu and its cross.
     fn page_line_marks<'a>(&'a self, key: u32, line: Rect, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
-        let (more, close) = self.page_buttons(line);
+        let buttons = self.page_buttons(key, line);
+        let first = buttons[0].1.x;
         self.page_icon(key, Rect { x: line.x + self.px(12.), width: self.px(13.), ..line }, 13., theme, marks);
         let front = self.selection() == Some(key);
         let x = line.x + self.px(32.);
-        let end = self.draw_page_marks(key, line, more.x - self.px(4.), theme, marks).min(more.x - self.px(6.));
+        let end = self.draw_page_marks(key, line, first - self.px(4.), theme, marks).min(first - self.px(6.));
         let ink = if front { theme.chrome.label } else { theme.chrome.secondary };
         let who = self.page_agents(key);
         let wide = self.wide(Style::Helper, &self.name(key));
@@ -2938,8 +2973,9 @@ impl Bar {
             let at = x + wide + self.px(6.);
             p.text(Rect { x: at, width: end - at, ..line }, &who, Style::Helper, Align::Start, theme.chrome.tertiary);
         }
-        self.button_mark(Button::PageMenu(key), more, 14., theme, marks);
-        self.button_mark(Button::Close(key), close, 13., theme, marks);
+        for (button, at) in buttons {
+            self.button_mark(button, at, if button == Button::PageMenu(key) { 14. } else { 13. }, theme, marks);
+        }
     }
 
     /// Where a name is written while it is changed: in its row, on its tab or
@@ -3110,9 +3146,9 @@ impl Bar {
             let _ = writeln!(text, "browser-pane {} {}{}", slot.page, slot.page_rect(), if self.browsers.covered { " covered" } else { "" });
             if let Some(line) = slot.header() {
                 let _ = writeln!(text, "header {} {line}", slot.key);
-                let (more, close) = self.page_buttons(line);
-                let _ = writeln!(text, "button {}.page-menu {more}", slot.key);
-                let _ = writeln!(text, "button {}.close {close}", slot.key);
+                for (button, at) in self.page_buttons(slot.key, line) {
+                    let _ = writeln!(text, "button {} {at}", button.name());
+                }
             }
             if slot.line > 0 && !slot.zoom {
                 let _ = writeln!(text, "browser-divider {} {}", slot.page, slot.divider);
@@ -3583,13 +3619,13 @@ mod tests {
         bar.lay_out((1800, 900), 1.0);
         assert_eq!((bar.selection(), bar.tab_order()), (Some(orbit), vec![1, 2, orbit]));
         assert_eq!(bar.last_page(), Some(700));
-        assert!(bar.same_workspace(orbit, 1) && bar.same_workspace(atlas, 3));
+        assert!(bar.in_one_strip(orbit, 1) && bar.in_one_strip(atlas, 3));
         // It stays where it was opened when its Terminal closes.
         bar.sidebar.rows.remove(0);
         bar.projects.workspaces[0].terminals.retain(|&id| id != 1);
         bar.projects.index();
         bar.lay_out((1800, 900), 1.0);
-        assert!(bar.same_workspace(orbit, 2));
+        assert!(bar.in_one_strip(orbit, 2));
     }
 
     #[test]
@@ -3610,7 +3646,7 @@ mod tests {
         }
         bar.projects.index();
         bar.lay_out((1800, 900), 1.0);
-        assert!(bar.same_workspace(page, 2));
+        assert!(bar.in_one_strip(page, 2));
         assert_eq!(bar.page_to_resume("read-orbit"), Some(page));
         bar.look_at(2);
         assert_eq!(bar.tab_order(), [2, page]);

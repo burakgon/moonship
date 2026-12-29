@@ -385,6 +385,50 @@ def check_moves(ask, run, page, other, type_z):
     print("A page went to another window and came back as it was", flush=True)
 
 
+def check_over(ask, state, run, page):
+    """What the window shows over a page is cut out of it where it stands, and
+    the page stays in sight: the menu of its own "…", and the editors' over
+    the strip. With one press it has the whole window, and is back with the
+    next."""
+    def scene():
+        return ask("describe").replace("\\n", "\n")
+
+    def width():
+        return run("eval", page, "innerWidth")
+
+    def over():
+        # Every press is the window's then, also one on the page.
+        def told():
+            now = state()
+            return now["cuts"] and now["menuOpen"] and now
+        now = retry(told)
+        assert now["visible"] and now["page"] == int(page), now
+        # Each in part over the page, from its own top left.
+        w, h = map(float, now["size"].split("x")) if "x" in now["size"] else (width(), 1e9)
+        for x, y, wide, high, _ in now["cuts"]:
+            assert x < w and y < h and x + wide > 0 and y + high > 0, now
+
+    def none():
+        retry(lambda: not state()["cuts"] and not state()["menuOpen"])
+
+    run("show", page)
+    retry(lambda: state()["page"] == int(page) and state()["attached"])
+    none()
+    here = width()
+    for button in (r"\S*page-menu", r"actions\.editors"):
+        x, y, w, h = map(int, retry(lambda: re.search(rf"^button {button} (\d+) (\d+) (\d+) (\d+)", scene(), re.M)).groups())
+        ask(f"click {x + w // 2} {y + h // 2}")
+        over()
+        ask("key down 35 0 1b 1b 1b")
+        none()
+    ask("command 40")
+    retry(lambda: width() > here)
+    assert ".page-back " in scene(), scene()
+    ask("command 40")
+    retry(lambda: width() == here)
+    print("Menus stood over a page, and it filled the window and came back", flush=True)
+
+
 def check_away(ask, run, page, other, folder):
     """Minimized, or closed while another window is open, the main one shows
     no page: neither the one it had in front, whose recording ends, nor one an
@@ -1544,6 +1588,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
                 assert done["clicked"], what
 
         check_moves(ask, run, moving, tab, type_z)
+        check_over(ask, state, run, moving)
         beside = home / "Beside"
         beside.mkdir()
         subprocess.check_output([cli, "open", "--", "cat"], env=env, cwd=beside, timeout=12)

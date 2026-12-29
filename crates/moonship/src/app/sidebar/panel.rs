@@ -86,7 +86,7 @@ impl Bar {
             let left = self.panel_room() + self.px(CARD) - panel.width;
             left - 2 * self.px(size::MAIN_X) >= self.px(TERMINAL)
         });
-        (open && self.panel_fits()).then_some(panel)
+        (open && self.filled.is_none() && self.panel_fits()).then_some(panel)
     }
 
     /// In a window too narrow for both, the panel lies over the card while

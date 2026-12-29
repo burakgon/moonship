@@ -193,7 +193,9 @@ struct RemovalQuestion: ViewModifier {
     private func remove(_ plan: ProjectRemoval) {
         asked = false
         let chats = plan.tabs.compactMap { host.terminals[$0]?.conversation }
+        host.projects.leaving.insert(plan.root)
         Task {
+            defer { host.projects.leaving.remove(plan.root) }
             let answer = await host.projectAnswer(["remove", plan.root] + [plan.key].compactMap { $0 })
             host.projects.refresh(on: host)
             switch answer {

@@ -22,7 +22,7 @@ use crate::chat::drive::follow::said_with;
 use crate::chat::drive::join::{AGAIN, AWAY, Elsewhere, JOIN, NEWEST, Outbox, Reads, ask_there, only_there, there};
 use crate::chat::drive::socket::Socket;
 use crate::chat::drive::watch::{Told, Watch};
-use crate::chat::drive::{Driver, Event, Message, open};
+use crate::chat::drive::{Driver, Event, Message, Withdrawn, open};
 use crate::chat::failed::{self, Limit};
 use crate::chat::form;
 use crate::chat::js::{self, J};
@@ -1420,6 +1420,11 @@ impl Joined {
         }
         self.behind(Some(&id));
         self.open.retain(|_, open| open.item.flag("behind"));
+        // What was sent into it and not read goes with it (`clear_pending`,
+        // `tasks/mod.rs`).
+        if how == "stopped" {
+            self.events.extend(self.out.forgotten());
+        }
         let by_plan = crate::usage::codex::stopped_by_plan(&turn);
         if by_plan {
             // Its plan stops this turn: the chat may go on at the reset.
@@ -1893,8 +1898,9 @@ impl Joined {
         // A chat's own goes on in its Terminal at any time, a turn and all.
         let own = self.own_ref().is_some();
         if own {
-            can.push(J::from("terminal"));
+            can.extend(["terminal", "typed"].map(J::from));
         }
+        can.push(J::from("unsend"));
         can.extend([if own { "rewind" } else { open::BACK }, "fork", "side"].map(J::from));
         // What its panels ask of Codex's server (0.29).
         can.extend(["mcp", "shell", "review"].map(J::from));
@@ -2042,7 +2048,15 @@ impl Driver for Joined {
         self.own_ref().is_some_and(|own| !own.beside)
     }
 
-    fn go_back(&mut self, back: &Back) -> Result<(), String> {
+    fn knows_typed(&self) -> bool {
+        true
+    }
+
+    fn withdraw(&mut self, id: &str) -> Withdrawn {
+        self.out.withdraw(id, Withdrawn::Not("Codex has it already and gives it back only when it is stopped: press Stop."))
+    }
+
+    fn go_back(&mut self, back: &Back) -> Result<J, String> {
         if self.active || self.turn.is_some() {
             return Err("Codex is working: stop it first.".into());
         }
@@ -2061,7 +2075,7 @@ impl Driver for Joined {
         self.events.push(Event::Head(J::obj().with("fork", fork.json())));
         self.fork = Some(fork);
         self.tell_state();
-        Ok(())
+        Ok(J::Null)
     }
 
     fn undo_back(&mut self, was: &J) -> Result<(), String> {

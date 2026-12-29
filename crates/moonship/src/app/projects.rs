@@ -101,6 +101,13 @@ impl Workspace {
         !self.temp && !self.main() && self.folder == self.root
     }
 
+    /// Whether `other` stands in the same folder of the same project. What is
+    /// open in one folder are the tabs of one strip, whatever each was begun
+    /// as. A folder without a project stands alone.
+    pub fn stands_with(&self, other: &Workspace) -> bool {
+        self.id == other.id || !self.temp && !other.temp && self.root == other.root && self.folder == other.folder
+    }
+
     /// A checkout beside the project's own folder, with its own branch; of
     /// several repositories a folder with a checkout of each.
     pub fn linked(&self) -> bool {
@@ -754,6 +761,12 @@ impl Projects {
     /// first checkout Moonship knew of it.
     pub fn main(&self, root: &str) -> Option<&Workspace> {
         self.saved().filter(|ws| ws.root == root).min_by_key(|ws| (!ws.main(), ws.added))
+    }
+
+    /// Where every saved workspace stands, for what comes in front as a tab
+    /// closes.
+    pub fn stands(&self) -> std::collections::BTreeMap<String, crate::layout::Stands> {
+        self.saved().map(|ws| (ws.id.clone(), crate::layout::Stands { folder: ws.folder.clone(), project: ws.root.clone() })).collect()
     }
 
     /// The folder a project is in now that is not in this one any more, but

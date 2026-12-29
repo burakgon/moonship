@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -108,11 +109,11 @@ internal class TakebackTest {
         assertFalse(there("said-edit"))
         tap("said-copy")
         gone("said-copy")
-        // Nor to any while it works.
+        // While it works one says that it can be gone back to once that is done.
         main { chat.tells(more = working) }
         tap("said-u1")
-        seen("said-copy")
-        assertFalse(there("said-edit"))
+        seen("said-edit")
+        ui.onNodeWithTag("said-edit").assertIsNotEnabled()
     }
 
     @Test fun anAnswerOffersTheWaysOnThatItsAgentHas() {
@@ -216,6 +217,51 @@ internal class TakebackTest {
         assertTrue(chat.heard("rewind").single().let { it.getString("id") == "u1" && it.getBoolean("files") })
         ui.waitUntil("its words are in the field", 5_000) { chat.room.draft == "$FIRST\n\nAnd one more thing" }
         assertNull(chat.room.problem)
+    }
+
+    /** While it works a message can be gone back to where its chat stops it first: one that was typed in its own program, and one sent into the turn, whose files nobody kept just then. */
+    @Test fun whileItWorksItIsStoppedForTheMessageThatIsGoneBackTo() {
+        draw("rewind", "anytime", "typed", "midturn") { talked(); tells(said("u3", 7, "And the tests too").put("turn", "t2"), more = working) }
+        tap("said-u2")
+        tap("said-edit")
+        says(text(R.string.rewind_stops, "Claude Code"))
+        tap("rewind-cancel")
+        gone("rewind-keep")
+        tap("said-u3")
+        tap("said-edit")
+        says(text(R.string.rewind_stops, "Claude Code"))
+        says(text(R.string.rewind_midway))
+        assertFalse(there("rewind-files"))
+        answer("rewind-keep")
+        ui.waitUntil("its words are in the field", 5_000) { chat.room.draft == "And the tests too" }
+        assertTrue(chat.heard("rewind").single().let { it.getString("id") == "u3" && it.getBoolean("stop") && !it.has("files") })
+        assertEquals(6, left().size)
+    }
+
+    /** What its agent has not read yet comes back by itself: nothing of the conversation goes for it. */
+    @Test fun oneThatWaitsToBeReadComesBackIntoTheField() {
+        val why = "The agent has it already, so it cannot be taken back."
+        draw("rewind", "anytime", "midturn", "unsend") {
+            talked()
+            tells(said("u3", 7, "And the tests too").put("turn", "t2").put("unread", true), more = working)
+            refuses["drop"] = why
+        }
+        tap("said-u3")
+        seen("said-take-up")
+        assertFalse(there("said-edit"))
+        tap("said-take-up")
+        ui.waitUntil("it says why it stays", 5_000) { chat.room.problem == why }
+        assertTrue(there("unread-u3") && chat.room.draft.isEmpty())
+        assertTrue("nothing is cut", ui.cutIn("unread-edit-u3").isEmpty())
+        main {
+            chat.refuses.clear()
+            chat.knows["drop"] = { request -> chat.gone(request.getString("id")); JSONObject().put("text", "And the tests too") }
+        }
+        tap("unread-edit-u3")
+        ui.waitUntil("its words are in the field", 5_000) { chat.room.draft == "And the tests too" }
+        assertEquals(listOf("u3", "u3"), chat.heard("drop").map { it.getString("id") })
+        assertNull(chat.room.problem)
+        assertFalse(there("unread-u3"))
     }
 
     @Test fun whereNoFilesWereKeptItSaysSoAndLeavesThem() {

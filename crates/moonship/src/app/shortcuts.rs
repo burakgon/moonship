@@ -372,7 +372,7 @@ const GHOSTTY_TOO: [(&str, Command); 3] =
 
 /// What commands were called before, for the keys a person gave them then.
 /// New Work does what Add Project did.
-const BEFORE: [(&str, Command); 2] = [("new_temp_project", Command::NewHomeTerminal), ("add_project", Command::NewWorkspace)];
+const BEFORE: [(&str, Command); 3] = [("new_temp_project", Command::NewHomeTerminal), ("new_terminal_in_home_folder", Command::NewHomeTerminal), ("add_project", Command::NewWorkspace)];
 
 /// An action's name made plain for looking up: its amounts, which Moonship
 /// does not take, left out.
@@ -1302,7 +1302,7 @@ mod tests {
     #[test]
     fn the_keys_given_to_a_command_under_its_name_of_before_are_still_its_own() {
         let k = Chord { key: "k".into(), held: COMMAND | SHIFT };
-        for (command, names) in [(Command::NewWorkspace, ["new_work", "new_workspace", "add_project"]), (Command::NewHomeTerminal, ["new_terminal_in_home_folder", "new_home_terminal", "new_temp_project"])] {
+        for (command, names) in [(Command::NewWorkspace, ["new_work", "new_workspace", "add_project"]), (Command::NewHomeTerminal, ["new_tab_without_a_project", "new_terminal_in_home_folder", "new_temp_project"])] {
             for name in names {
                 assert_eq!(named(name), Some(command), "{name}");
                 let lines = vec![format!("super+shift+k={name}")];

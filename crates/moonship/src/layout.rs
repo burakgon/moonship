@@ -297,6 +297,9 @@ pub struct Layout {
     folders: BTreeMap<u32, String>,
     /// Unlike folders, membership is fixed at launch and shared by Helpers.
     pub workspaces: BTreeMap<u32, String>,
+    /// Where those stand, as whoever knows it said before one closes: kept
+    /// nowhere.
+    pub stands: BTreeMap<String, Stands>,
     /// Each Terminal's secret, which the programs in it sign their reports
     /// of how to resume them with: kept for every Core that comes after,
     /// and never on disk.
@@ -331,6 +334,14 @@ pub struct Layout {
     pub consultations: crate::consult::Book,
     pub questions: crate::questions::Open,
     pub launches: crate::launch::Recent,
+}
+
+/// Where a workspace stands: its folder, and that of its project; "" where
+/// it is in none. What is open in one folder are the tabs of one strip.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stands {
+    pub folder: String,
+    pub project: String,
 }
 
 /// What goes on in an Agent, as far as it matters since when. One that is
@@ -1124,16 +1135,23 @@ impl Layout {
     }
 
     /// Stay in the Split or a surviving Helper branch first. For a lone
-    /// Tab, prefer a nearby Tab in the same Workspace. Ties go forward.
+    /// Tab, prefer the nearest of its strip, then of its project. Ties go
+    /// forward.
     fn neighbor(&self, id: u32) -> Option<u32> {
+        let far = |t: u32, workspace: Option<&String>| {
+            let Some(of) = workspace else { return 0 };
+            let Some(other) = self.workspaces.get(&t) else { return 2 };
+            match (self.stands.get(of), self.stands.get(other)) {
+                _ if of == other => 0,
+                (Some(a), Some(b)) if !a.project.is_empty() && a.project == b.project => u8::from(a.folder != b.folder),
+                _ => 2,
+            }
+        };
         let near = |list: Vec<u32>, workspace: Option<&String>| {
             let at = list.iter().position(|&t| t == id)?;
             list.into_iter().enumerate()
                 .filter(|(_, t)| *t != id)
-                .min_by_key(|(i, t)| {
-                    let elsewhere = workspace.is_some() && self.workspaces.get(t) != workspace;
-                    (elsewhere, i.abs_diff(at), *i < at)
-                })
+                .min_by_key(|(i, t)| (far(*t, workspace), i.abs_diff(at), *i < at))
                 .map(|(_, t)| t)
         };
         let split = self.rows.iter().find(|row| row.contains(id) && !matches!(row, Node::Terminal(_)));
@@ -1874,8 +1892,9 @@ impl Sidebar {
     /// left takes their room, and what comes in front of one that is looked
     /// at does. A window shows this while it can still take the close back.
     /// Which chats and conversations there are is left as it was: those of
-    /// the Terminals that close go on until then.
-    pub fn without(&self, closed: &[u32]) -> Sidebar {
+    /// the Terminals that close go on until then. `stands` tells where the
+    /// workspaces are.
+    pub fn without(&self, closed: &[u32], stands: &BTreeMap<String, Stands>) -> Sidebar {
         let mut layout = Layout {
             rows: self.rows.clone(),
             pinned: self.pinned.iter().copied().collect(),
@@ -1883,6 +1902,7 @@ impl Sidebar {
             helpers: self.helpers.clone(),
             focus: self.focus,
             workspaces: self.workspaces.iter().cloned().collect(),
+            stands: stands.clone(),
             ..Layout::default()
         };
         for &id in closed {
@@ -2240,10 +2260,10 @@ mod tests {
             let before = layout.sidebar();
             let mut after = Layout { rows: layout.rows.clone(), pinned: layout.pinned.clone(), helpers: layout.helpers.clone(), focus: layout.focus, ..Layout::default() };
             closed.iter().filter(|id| before.contains(**id)).for_each(|&id| after.remove(id));
-            assert_eq!(before.without(&closed), after.sidebar(), "{front} in front, {closed:?} closed");
+            assert_eq!(before.without(&closed, &BTreeMap::new()), after.sidebar(), "{front} in front, {closed:?} closed");
         }
         // What there was before is told again once nothing closes any more.
-        assert_eq!(layout.sidebar().without(&[]), layout.sidebar());
+        assert_eq!(layout.sidebar().without(&[], &BTreeMap::new()), layout.sidebar());
     }
 
     #[test]

@@ -1,7 +1,7 @@
-//! The strip along the top of the card: the tabs of the workspace in front.
-//! A tab shows one Terminal, browser page or Helper, or the Panes of a
-//! Split, a page beside a Terminal among them; open files and the review of
-//! changes come after them.
+//! The strip along the top of the card: the tabs of the workspace in front,
+//! and of all others in its folder. A tab shows one Terminal, browser page or
+//! Helper, or the Panes of a Split, a page beside a Terminal among them; open
+//! files and the review of changes come after them.
 use super::*;
 use std::fmt::Write as _;
 
@@ -68,9 +68,17 @@ fn fit(ideal: &[i32], available: i32) -> Vec<i32> {
 }
 
 impl Bar {
-    /// The tabs of the workspace in front: each with its Panes, a Helper
-    /// right after the one that opened it while it has something to tell.
-    /// Those that are done come apart.
+    /// The workspaces of this window whose tabs stand in one strip with those
+    /// of `id`: work begun in a folder is beside what else goes on there, and
+    /// in the list its conversations are equals.
+    pub(super) fn strip_of<'a>(&'a self, id: &'a str) -> Vec<&'a str> {
+        let Some(ws) = self.projects.workspaces.iter().find(|ws| ws.id == id) else { return vec![id] };
+        self.projects.workspaces.iter().filter(|other| other.id == id || ws.stands_with(other) && self.here(&other.id)).map(|other| other.id.as_str()).collect()
+    }
+
+    /// The tabs of the folder in front: each with its Panes, a Helper right
+    /// after the one that opened it while it has something to tell. Those
+    /// that are done come apart.
     pub(super) fn workspace_tabs(&self) -> (Vec<Vec<u32>>, Vec<u32>) {
         let (mut tabs, mut done) = (Vec::new(), Vec::new());
         // Beside the page new work is written on stand its project's.
@@ -80,11 +88,12 @@ impl Bar {
             Some(page) => page.of.as_deref().filter(|of| self.here(of)),
             None => root.and_then(|root| self.workspace_id(root)),
         };
+        let there = workspace.map(|id| self.strip_of(id));
         for (_, ids) in self.groups() {
             // Until the listing names its workspace, a new Terminal's tab
             // stands alone.
-            let here = match workspace {
-                Some(_) => ids.iter().any(|&id| self.workspace_id(id) == workspace),
+            let here = match &there {
+                Some(there) => ids.iter().any(|&id| self.workspace_id(id).is_some_and(|ws| there.contains(&ws))),
                 None => root.is_some_and(|root| ids.contains(&root)),
             };
             if !here {
@@ -116,8 +125,9 @@ impl Bar {
         self.workspace_tabs().0.iter().map(|ids| self.tab_choice(ids)).collect()
     }
 
-    pub fn same_workspace(&self, a: u32, b: u32) -> bool {
-        matches!((self.workspace_id(a), self.workspace_id(b)), (Some(a), Some(b)) if a == b)
+    /// Whether two Terminals, Helpers or pages stand in one strip.
+    pub fn in_one_strip(&self, a: u32, b: u32) -> bool {
+        matches!((self.workspace_id(a), self.workspace_id(b)), (Some(a), Some(b)) if a == b || self.strip_of(a).contains(&b))
     }
 
     pub(super) fn strip(&self) -> Rect {
@@ -240,6 +250,15 @@ impl Bar {
         {
             end -= side;
             strip.actions.push((Button::PageMenu(key), square(end)));
+            end -= px(GAP);
+        }
+        // Before it what fills the window with the page, and leads back,
+        // where a tab still has its room.
+        if let Some(key) = self.page_alone()
+            && end - x - 2 * (side + px(GAP)) - kept >= one_tab.min(px(LEAST + GAP) + more)
+        {
+            end -= side;
+            strip.actions.push((self.fill_button(key), square(end)));
             end -= px(GAP);
         }
         // What opens another stays in reach, however many there are, and so
@@ -497,11 +516,14 @@ impl Bar {
                 let title = self.tab_title(&item.tab);
                 // The profile it runs in, where the title does not say it.
                 let profile = self.profile_title(ids[0]).or_else(|| self.page_profile_name(ids[0])).filter(|profile| !title.contains(profile)).unwrap_or_default();
+                // And whose account that is: one without a name is told by
+                // nothing else (0.55).
+                let who = self.profile_of(ids[0]).map(|profile| super::super::text_field::visible(self.foot.who(profile))).unwrap_or_default();
                 let asleep = self.speaks(ids).and_then(|id| self.asleep_since(id)).or_else(|| self.page_there_tip(ids[0])).unwrap_or_default();
-                if folder.is_empty() && profile.is_empty() && asleep.is_empty() {
+                if folder.is_empty() && profile.is_empty() && who.is_empty() && asleep.is_empty() {
                     return Some(title);
                 }
-                Some(Cow::Owned([title.as_ref(), profile, &folder, &asleep].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ")))
+                Some(Cow::Owned([title.as_ref(), profile, &who, &folder, &asleep].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ")))
             }
             Tab::File(_) => self.document_tip(x, y).map(Cow::Borrowed),
         }
@@ -803,6 +825,33 @@ mod tests {
         // Awake again it says nothing of it, whatever was told before.
         bar.facts.insert(1, agent(1, "idle", 0));
         assert_eq!(tip(&bar), "Fix the login · /code/orbit");
+    }
+
+    /// Work begun in the project's own folder is a row of its own and stands in
+    /// the strip of that folder; a branch in another folder has its own strip,
+    /// and what is in no project stands alone.
+    #[test]
+    fn what_is_open_in_one_folder_of_a_project_stands_in_one_strip() {
+        let mut bar = orbit();
+        for (id, folder, temp, terminals) in [("colours", "/code/orbit", false, vec![3, 4]), ("branch", "/code/orbit-fix", false, vec![5]), ("temp", "/code/orbit", true, vec![6])] {
+            bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
+            let of = bar.projects.workspaces[0].clone();
+            bar.projects.workspaces.push(Workspace { id: id.into(), added: bar.projects.workspaces.len(), folder: folder.into(), name: id.into(), own: false, temp, terminals, ..of });
+        }
+        bar.projects.index();
+        let strip = |bar: &mut Bar, id: u32| {
+            bar.look_at(id);
+            bar.workspace_tabs().0
+        };
+        let one = [vec![1], vec![2], vec![3], vec![4]];
+        for id in 1..=4 {
+            assert_eq!(strip(&mut bar, id), one, "{id}");
+        }
+        assert_eq!((strip(&mut bar, 5), strip(&mut bar, 6), strip(&mut bar, 9)), (vec![vec![5]], vec![vec![6]], vec![vec![9]]));
+        assert!(bar.in_one_strip(1, 4) && bar.in_one_strip(4, 2) && !bar.in_one_strip(1, 5) && !bar.in_one_strip(6, 1) && !bar.in_one_strip(1, 9));
+        // As the window has them, not by which work was begun first.
+        bar.sidebar.rows.rotate_right(4);
+        assert_eq!(strip(&mut bar, 1), [vec![3], vec![4], vec![1], vec![2]]);
     }
 
     #[test]

@@ -6,8 +6,9 @@ use crate::made_up::{agent, claude};
 
 /// Claude Code as the window asks it what its plan has left: `USED` of its
 /// week, as the profile's environment says, and a line in `plans-asked`
-/// each time it is asked. Asked its version, it says it. Started, it says
-/// in `plans-started` with which `USED` and which words.
+/// each time it is asked, and `WHO` is signed in there. Asked its version, it
+/// says it. Started, it says in `plans-started` with which `USED` and which
+/// words.
 const PLAN: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo '2.1.352 (Claude Code)'; exit 0; }
 # Run in a Terminal, as a session: an agent at rest, asked nothing.
@@ -17,7 +18,7 @@ echo "${USED-none}" >> "$HOME/plans-asked"
 resets=$(/bin/date -u -v+2d '+%Y-%m-%dT06:00:00+00:00' 2>/dev/null || /bin/date -u -d '+2 days' '+%Y-%m-%dT06:00:00+00:00')
 while IFS= read -r line; do
   case $line in
-    *'"initialize"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"account":{"email":"someone@example.com","subscriptionType":"max","tokenSource":"claude.ai","apiProvider":"firstParty"}}}}' ;;
+    *'"initialize"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"account":{"email":"'"${WHO-someone@example.com}"'","subscriptionType":"max","tokenSource":"claude.ai","apiProvider":"firstParty"}}}}' ;;
     *'"get_usage"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":null,"limits":[{"kind":"weekly_all","group":"weekly","percent":'"$USED"',"resets_at":"'"$resets"'","scope":null,"is_active":true},{"kind":"weekly_scoped","group":"weekly","percent":41,"resets_at":"'"$resets"'","scope":{"model":{"display_name":"Opus"}},"is_active":false}]}}}}' ;;
   esac
 done
@@ -160,7 +161,7 @@ fn the_bar_shows_the_account_of_the_session_in_front_and_a_press_opens_the_card_
     assert_eq!(card[1] + card[3], foot[1] - 12, "{scene}");
     // Under the pointer: the account, its plan, each limit whole.
     let tip = tip_of(&mut app, at);
-    assert!(tip.starts_with("Claude Code · Low · Max\nWeek 12% left · resets ") && tip.ends_with("\nPress for every account"), "{tip}");
+    assert!(tip.starts_with("Claude Code · Low · Max\nsomeone@example.com\nWeek 12% left · resets ") && tip.ends_with("\nPress for every account"), "{tip}");
     // A press opens the card, the account in front lit; another session in
     // front, the bar follows it at once.
     app.click("foot-account local.claude@low");
@@ -172,6 +173,32 @@ fn the_bar_shows_the_account_of_the_session_in_front_and_a_press_opens_the_card_
     // Used up: the limit that holds it back alone, and who can work.
     until(|| limits(&mut app).first().is_some_and(|(_, _, words)| words.starts_with("plain Week used up")));
     assert!(app.scene().contains("\nfoot-can-work local.claude@work "), "{}", app.scene());
+}
+
+#[test]
+fn an_account_without_a_name_says_who_is_signed_in_wherever_it_has_to_be_told_from_another() {
+    let host = Client::new();
+    // Claude Code as it is installed, signed in as somebody, beside Work.
+    let own = format!("[claude]\nprogram = {}\nenvironment = USED=30 WHO=kim@example.com\n\n", host.0.join("plan").display());
+    computer(&host, &(own + &plan(&host, "work", "Work", 19)));
+    started(&host, "claude");
+    let mut app = window(&host, true);
+    until(|| account(&mut app).is_some_and(|(id, _, words)| id == "local.claude" && words == "kim@example.com") && limits(&mut app).len() == 2);
+    // Under the pointer at its tab.
+    let front = app.scene().lines().find_map(|line| line.strip_prefix("tab ").filter(|tab| tab.contains(" front"))).map(|tab| tab.split(' ').next().unwrap().to_owned()).unwrap();
+    let tab = rect_of(&app.scene(), &format!("tab {front} "));
+    let tip = tip_of(&mut app, tab);
+    assert!(tip.contains(" · kim@example.com"), "{tip}");
+    // Among the accounts that "+" offers, and those whose plans are read.
+    until(|| app.new_tab().iter().any(|row| row.starts_with("Claude Code") && !row.contains("Work")));
+    assert!(app.scene().lines().any(|line| line.starts_with("picker-whose ") && line.ends_with(" kim@example.com")), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nagent-picker "));
+    // One with a name goes by that, and says under the pointer whose it is.
+    started(&host, "claude@work");
+    until(|| account(&mut app).is_some_and(|(id, _, words)| id == "local.claude@work" && words == "Work"));
+    let (_, at, _) = account(&mut app).unwrap();
+    assert!(tip_of(&mut app, at).starts_with("Claude Code · Work · Max\nsomeone@example.com\n"));
 }
 
 #[test]

@@ -6,12 +6,14 @@
 mod agents;
 pub mod changed;
 mod hidden;
+mod in_box;
 mod output;
 mod stretch;
 mod turn;
 
 pub use agents::{halts, is_agent, member, task};
 pub use hidden::kind_at;
+pub use in_box::{LEFT as IN_BOX, carried, chosen as chosen_of};
 pub use output::{Tops, as_run, in_box, lacks, rows_of, said};
 pub use stretch::{Joined, lines_near, row_of};
 pub use turn::together;
@@ -67,8 +69,9 @@ pub enum Body {
     Step { icon: Icon, ink: Ink, verb: String, told: bool, what: String, letters: Style, right: Vec<(String, Ink)>, depth: usize, opens: bool, open: bool, spins: bool, stop: bool, talks: bool },
     /// What an opened step shows: lines in a box.
     /// `out` is what a step printed, by the side of it that shows, which can
-    /// be copied whole; `more` says what is left out of it there.
-    Box { lines: Rc<[BoxLine]>, more: Option<String>, out: Option<Side> },
+    /// be copied whole; `more` says what is left out of it there. `laid` has
+    /// its words, to be chosen.
+    Box { lines: Rc<[BoxLine]>, more: Option<String>, out: Option<Side>, laid: Rc<Laid> },
     /// What an edit changed; `more` brings what is not there of it.
     Change { laid: Rc<Laid>, more: Option<String> },
     /// A thought opened, or streaming.
@@ -1794,7 +1797,8 @@ impl<'a> Builder<'a> {
                     let lines: Rc<[BoxLine]> = code_lines(&text::as_is(whole), room).into();
                     let height = 20. + lines.len() as f64 * printed::row();
                     self.y += 5.;
-                    self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more: None, out: None }, None);
+                    let laid = Rc::new(in_box::words_of(&lines, &Tops::of(&lines, false, None), 0));
+                    self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more: None, out: None, laid }, None);
                     self.y += 7.;
                 }
             }
@@ -2051,7 +2055,8 @@ impl<'a> Builder<'a> {
             let lines = self.last_printed(item, width - indent - 51.);
             let height = 20. + lines.len() as f64 * printed::row();
             self.y += 4.;
-            self.push(item, 8, Kind::Box, height, indent + 25., width - indent - 25., Body::Box { lines, more: None, out: None }, Some(Act::Step(item.id.clone())));
+            // It is a button, which opens all of it.
+            self.push(item, 8, Kind::Box, height, indent + 25., width - indent - 25., Body::Box { lines, more: None, out: None, laid: Rc::default() }, Some(Act::Step(item.id.clone())));
             self.y += 6.;
         }
         // What it looked at is in sight, opened or not.
@@ -2307,7 +2312,7 @@ pub fn words(row: &Row) -> String {
             }
             s.trim().to_owned()
         }
-        Body::Box { lines, more, out } => {
+        Body::Box { lines, more, out, .. } => {
             let lines = lines.iter().map(|l| l.text.clone());
             let (over, under) = if *out == Some(Side::End) { (more.clone(), None) } else { (None, more.clone().filter(|_| out.is_some())) };
             over.into_iter().chain(lines).chain(under).collect::<Vec<_>>().join("\n")
@@ -2720,7 +2725,7 @@ mod tests {
     fn what_can_be_done_with_a_message_stays_in_the_column_however_long_it_is() {
         let shown = |words: &str, width: f64| {
             let mut c = conversation(&[&DONE.replacen(r#""text":"Go""#, &format!(r#""text":"{words}""#), 1)]);
-            c.apply(&J::parse(r#"{"n":2,"state":{"can":["rewind"]}}"#).unwrap());
+            c.apply(&J::parse(r#"{"n":2,"state":{"can":["rewind","typed"]}}"#).unwrap());
             let built = build(&c, &mut Cache::default(), &Opened::default(), width, 0.);
             let row = built.rows.iter().find(|row| matches!(row.body, Body::Bubble { .. })).unwrap();
             let Body::Bubble { actions, .. } = &row.body else { unreachable!() };

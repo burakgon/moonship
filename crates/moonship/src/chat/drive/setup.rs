@@ -604,7 +604,7 @@ impl Driver for Setup {
         self.inner.stop(hard)
     }
 
-    fn withdraw(&mut self, id: &str) -> bool {
+    fn withdraw(&mut self, id: &str) -> super::Withdrawn {
         self.inner.withdraw(id)
     }
 
@@ -735,7 +735,15 @@ impl Driver for Setup {
         self.inner.knows_typed()
     }
 
-    fn go_back(&mut self, back: &super::Back) -> Result<(), String> {
+    fn goes_into_turns(&self) -> bool {
+        self.inner.goes_into_turns()
+    }
+
+    fn only_behind(&self) -> bool {
+        self.inner.only_behind()
+    }
+
+    fn go_back(&mut self, back: &super::Back) -> Result<J, String> {
         self.inner.go_back(back)
     }
 

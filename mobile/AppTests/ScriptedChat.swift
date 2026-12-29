@@ -172,7 +172,8 @@ import Testing
             let instead = line["instead"] as? String
             if let instead, !notSent(instead) { return [refusal(key, "It was sent again already, or dismissed.")] }
             told = [sent(line, key)] + (instead.map { [gone($0)] } ?? [])
-        case "drop" where notSent(line["id"] as? String): told = [gone(line["id"] as? String ?? "")]
+        case "drop" where notSent(line["id"] as? String) || unread(line["id"] as? String):
+            told = [gone(line["id"] as? String ?? "")]
         case "drop", "edit":
             guard let id = line["id"] as? String, let at = queue.firstIndex(of: id) else {
                 let there = items.contains { $0["id"] as? String == line["id"] as? String }
@@ -261,6 +262,11 @@ import Testing
     /// Whether that is a message that was not sent, or that may have arrived.
     private func notSent(_ id: String?) -> Bool {
         items.contains { $0["id"] as? String == id && ["failed", "unsure"].contains($0["state"] as? String) }
+    }
+
+    /// Whether the agent has that message, and has not read it.
+    private func unread(_ id: String?) -> Bool {
+        items.contains { $0["id"] as? String == id && $0["unread"] as? Bool == true }
     }
 
     private func tell(_ id: String, _ change: (inout [String: Any]) -> Void) -> String {

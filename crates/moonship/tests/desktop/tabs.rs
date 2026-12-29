@@ -71,6 +71,45 @@ fn the_strip_has_the_tabs_of_the_workspace_in_front_and_its_row_comes_back_to_th
     }
 }
 
+/// What is open in a project's own folder stands in one strip, whatever it was
+/// begun as: work begun there with words has a row of its own in the list, and
+/// stood alone in a strip of one tab.
+#[test]
+fn what_is_open_in_one_folder_is_one_strip_whatever_it_was_begun_as() {
+    let host = Client::new();
+    let mut app = four(&host);
+    let list = host.ok(&["projects", "list"]);
+    let orbit = list.split(r#"{"id":""#).find(|row| row.contains(r#""project":"Orbit""#)).and_then(|row| row.split('"').next()).unwrap().to_owned();
+    let share = |name: &str| {
+        let reply = host.ok(&["projects", "share", &orbit, name]);
+        reply.split(r#""terminal":"#).nth(1).unwrap().chars().take_while(char::is_ascii_digit).collect::<String>()
+    };
+    let (one, two) = (share("Pick the colours"), share("Read the log"));
+    host.ok(&["focus", "1"]);
+    let all = ["1", "2", "3", &one, &two];
+    until(|| strip(&mut app) == all && panes(&mut app) == ["1"]);
+    // Each has its row, and from every one of them the strip is the same.
+    app.click("workspace local.Read_the_log");
+    until(|| panes(&mut app) == [two.as_str()]);
+    assert_eq!(strip(&mut app), all);
+    app.click(&format!("tab {one}"));
+    until(|| panes(&mut app) == [one.as_str()]);
+    assert_eq!(strip(&mut app), all);
+    // ⌃Tab goes round all of them.
+    for next in [two.as_str(), "1"] {
+        app.ask("key down 30 40000 09 09 09");
+        until(|| panes(&mut app) == [next]);
+    }
+    // One closed, its neighbour in the strip comes in front.
+    app.click(&format!("tab {two}"));
+    until(|| panes(&mut app) == [two.as_str()]);
+    app.ask("command 7");
+    until(|| strip(&mut app) == all[..4] && panes(&mut app) == [one.as_str()]);
+    // Another project has a strip of its own.
+    app.click("workspace local.Atlas");
+    until(|| strip(&mut app) == ["4"]);
+}
+
 #[test]
 fn the_keys_for_tabs_go_round_the_workspace_in_front_alone() {
     let host = Client::new();

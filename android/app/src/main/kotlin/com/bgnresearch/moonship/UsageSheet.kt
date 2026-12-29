@@ -118,6 +118,9 @@ private fun Block(host: Computer, profile: AgentProfile, lines: List<LimitLine>,
             FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(profile.program.label, color = ink.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 if (profile.account.isNotEmpty()) Text(profile.account, color = ink.muted, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Whose it is, whatever it is called.
+                val who = reading?.who.orEmpty()
+                if (who.isNotEmpty()) Text(visibleText(who), color = ink.muted, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val plan = reading?.plan.orEmpty()
             if (plan.isNotEmpty()) Text(plan, color = ink.quiet, fontSize = 14.sp, maxLines = 1)

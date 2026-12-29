@@ -64,10 +64,11 @@ pub struct Live {
     /// During recovery the previous program may no longer be running.
     /// Don't accept any input until the replacement screen is complete.
     recovering: bool,
-    /// What was last seen whole, and the number of the connection it came
-    /// by, while the screen that replaces it is on its way: shown until that
-    /// is complete where its connection breaks, or broke before.
-    last: Option<(u64, vt::Screen)>,
+    /// Whether its screen came whole, once. From then on that is what is
+    /// shown, and what its program asked for is known.
+    stands: bool,
+    /// The screen that is to take its place, while it is on its way.
+    coming: Option<Coming>,
     /// The window no longer shows it: its thread stops.
     detached: bool,
     /// The stream its thread reads now, to end when it is no longer shown:
@@ -97,24 +98,47 @@ pub struct Live {
     version: u64,
 }
 
+/// A screen the Core sends in place of the one there is: after a resize, or
+/// to a window that fell behind. It tells its rows first, then its pictures,
+/// which can be tens of megabytes, and only then what its program asked for:
+/// until it is whole nothing may go by it, neither what is drawn nor whose
+/// the wheel is. A window that fell behind under a fast wheel took it for one
+/// of a program that leaves the wheel to the history, and stayed there.
+struct Coming {
+    screen: vt::Screen,
+    /// The number of its first row.
+    first: u64,
+    /// The connection it comes by.
+    connection: u64,
+}
+
 impl Live {
-    // Input belongs only to the subscription that supplied the screen.
+    /// Whether part of its screen is still on its way.
     pub fn incomplete(&self) -> bool { self.owed > 0 }
 
     /// Whether there is nothing to show yet, not even what was seen last.
     pub fn blank(&self) -> bool {
-        self.incomplete() && !self.keeps()
+        self.incomplete() && !self.stands
     }
 
-    /// Whether its connection broke, and what was seen last stays in sight.
-    fn keeps(&self) -> bool {
-        self.last.is_some() && self.stream.is_none() || self.recovering && (self.last.is_some() || self.screens > 0)
+    /// Whether the screen on its way has another size than the one there is.
+    /// Not where the way it comes by broke: nobody knows for how long.
+    fn turns(&self) -> bool {
+        let way = self.stream.is_some() && !self.recovering;
+        way && self.coming.as_ref().is_some_and(|coming| coming.screen.size() != self.screen.size())
     }
 
-    /// The screen to show, and the connection it came by.
-    fn seen(&self) -> (u64, &vt::Screen) {
-        let last = self.last.as_ref().filter(|_| self.keeps());
-        last.map_or((self.screen_connection, &self.screen), |(by, screen)| (*by, screen))
+    /// The screen that was on its way is whole: it takes the place of the one
+    /// there was.
+    fn turn(&mut self) {
+        self.stands = true;
+        let Some(coming) = self.coming.take() else { return };
+        self.screens += 1;
+        if coming.screen.size().0 != self.screen.size().0 {
+            self.reflowed += 1;
+            self.kept = 0;
+        }
+        (self.screen, self.first, self.screen_connection) = (coming.screen, coming.first, coming.connection);
     }
 
     pub fn subscription(&self) -> Option<Subscription> {
@@ -123,7 +147,7 @@ impl Live {
     }
 
     pub fn accepting(&self) -> Option<Subscription> {
-        self.subscription().filter(|_| self.owed == 0)
+        self.subscription().filter(|_| !self.blank())
     }
 
     /// Whether the way to it is interrupted: what is typed is for nobody
@@ -660,7 +684,8 @@ fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: s
         connections,
         screen_connection: connections,
         recovering: false,
-        last: None,
+        stands: false,
+        coming: None,
         detached: false,
         stream: stream.try_clone().ok(),
         first: 0,
@@ -760,49 +785,57 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
         };
         let len = frame.len();
         if let Some(bytes) = Reply::output(frame) {
-            let epoch = live.screen.history_epoch();
-            live.screen.feed(bytes);
-            if live.screen.history_epoch() != epoch {
-                live.kept = live.top();
-            }
+            let live = &mut *live;
+            let into = live.coming.as_mut().map_or(&mut live.screen, |coming| &mut coming.screen);
+            let epoch = into.history_epoch();
+            into.feed(bytes);
+            let cleared = into.history_epoch() != epoch;
             // Answers to the program's queries come from the Core,
             // never from here; the clipboard it sets, from here: this
             // person's, whichever computer it runs on.
-            for event in live.screen.take_events() {
+            for event in into.take_events() {
                 if let vt::Event::Clipboard(text) = event {
                     live.clipboard = Some(text);
                     copied = true;
                 }
             }
+            if cleared && live.coming.is_none() {
+                live.kept = live.top();
+            }
             live.owed = live.owed.saturating_sub(bytes.len() as u64);
         } else {
             match Reply::decode(frame) {
                 // The Core starts over: after a resize, or when this fell
-                // behind.
+                // behind. What there is stays until all of that is here.
                 Some(Reply::Attached { cols, rows, len }) => {
-                    let seen = live.owed == 0 || live.keeps();
-                    live.screens += 1;
-                    if live.screen.size().0 != cols {
-                        live.reflowed += 1;
-                        live.kept = 0;
+                    live.stands |= live.owed == 0;
+                    live.coming = Some(Coming { screen: screen(cols, rows), first: 0, connection: live.connections });
+                    live.owed = len;
+                    // The first is shown as nothing until it is whole.
+                    if !live.stands {
+                        live.turn();
+                        live.stands = false;
                     }
-                    let before = std::mem::replace(&mut live.screen, screen(cols, rows));
-                    if seen && live.last.is_none() {
-                        live.last = Some((live.screen_connection, before));
-                    }
-                    live.screen_connection = live.connections;
-                    (live.owed, live.first) = (len, 0);
                     anew = true;
                 }
-                Some(Reply::Numbered { first }) => live.first = first,
+                Some(Reply::Numbered { first }) => {
+                    let live = &mut *live;
+                    *live.coming.as_mut().map_or(&mut live.first, |coming| &mut coming.first) = first;
+                }
                 Some(Reply::Done) => (live.done, live.ended) = (true, true),
                 Some(Reply::Failed { .. }) => live.done = true,
                 _ => {}
             }
         }
         inbox.consume_frame(len);
-        live.changed = true;
-        live.version += 1;
+        if live.owed == 0 {
+            live.turn();
+        }
+        // What is still on its way changes nothing of what there is.
+        if live.coming.is_none() {
+            live.changed = true;
+            live.version += 1;
+        }
     }
     // The window is woken as the screen becomes whole and changed; what
     // comes while a frame waits for the display is drawn with that frame.
@@ -810,9 +843,6 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
     // and for what is copied, which waits for no frame: a covered window has
     // none, and the person is about to paste in the one that covers it.
     let done = live.done;
-    if live.owed == 0 {
-        live.last = None;
-    }
     if !was_ready && live.owed == 0 {
         live.recovering = false;
         live.connection.screen_ready(true);
@@ -1307,22 +1337,31 @@ impl Pane {
     /// the program is not in the middle of a synchronized frame. Asks for
     /// another frame while it waits for one. A chat over it waits for none
     /// of this: it is drawn while the program is halfway through its own.
+    ///
+    /// While another screen is on its way in place of what there is, that
+    /// stays, and the rest of the window goes on: many pictures or a narrow
+    /// line take seconds. Only one of another size, as after a resize, is
+    /// waited for a moment, so that nothing jumps.
     pub fn ready(&mut self, live: &Live, view: View) -> bool {
+        self.ready_with(live, || view.request_frame())
+    }
+
+    fn ready_with(&mut self, live: &Live, request_frame: impl FnOnce()) -> bool {
         if self.covered {
             self.synchronized = None;
             return true;
         }
-        if live.owed > 0 {
+        if live.blank() {
             // The reader wakes the window once the rest has come.
-            return live.keeps();
+            return false;
         }
-        self.synchronized = match (live.screen.modes().synchronized, self.synchronized) {
+        self.synchronized = match (live.screen.modes().synchronized || live.turns(), self.synchronized) {
             (true, None) => Some(Instant::now()),
             (true, since) => since,
             (false, _) => None,
         };
         if self.synchronized.is_some_and(|since| since.elapsed() < SYNC_TIMEOUT) {
-            view.request_frame();
+            request_frame();
             return false;
         }
         true
@@ -1342,8 +1381,7 @@ impl Pane {
         // The images of the history shown are the screen's, which keeps
         // them above its top.
         let first = self.back.as_ref().map_or(0, |back| back.top as i64 - live.top() as i64);
-        let (connection, last) = live.seen();
-        let pictures = (last, first);
+        let (connection, pictures) = (live.screen_connection, (&live.screen, first));
         // What an input method composes goes to the find bar while it is open.
         let composing = if self.finding.is_some() || self.copying() { ("", 0) } else { composing };
         let found = self.found_cells(live);
@@ -1432,7 +1470,7 @@ impl Pane {
     /// The screen shown: the history if it is scrolled back, else the
     /// screen. What is selected and what links lead to are read from it.
     fn shown<'a>(&'a self, live: &'a Live) -> &'a vt::Screen {
-        self.back.as_ref().map_or(live.seen().1, |back| &back.screen)
+        self.back.as_ref().map_or(&live.screen, |back| &back.screen)
     }
 
     /// Which rows are shown, and the number of the first.
@@ -1824,19 +1862,31 @@ impl Pane {
     }
 
     /// Steps of the wheel for the program, a line each: a trackpad's points
-    /// are counted in lines of the cells' height.
+    /// are counted in lines of the cells' height. What is in sight is what
+    /// moves: the history where that is shown, whatever the program asks for.
     pub fn scroll(&mut self, view: View, scroll: window::Scroll) {
-        let modes = lock(&self.live).screen.modes();
+        if let Some(rows) = self.scroll_with(scroll, || view.request_frame()) {
+            self.copy_scroll(view, rows);
+        }
+    }
+
+    /// The same; how many rows copy mode is to go down, while it is on.
+    fn scroll_with(&mut self, scroll: window::Scroll, request_frame: impl Fn()) -> Option<i64> {
+        let modes = {
+            let live = lock(&self.live);
+            if live.blank() {
+                return None;
+            }
+            live.screen.modes()
+        };
         let lines = |delta: f64| if scroll.precise { delta * self.scale / self.cell.1 as f64 } else { delta };
         self.scrolled = (self.scrolled.0 + lines(scroll.dy), self.scrolled.1 + lines(scroll.dx));
         let (down, across) = (self.scrolled.0.trunc(), self.scrolled.1.trunc());
         self.scrolled = (self.scrolled.0 - down, self.scrolled.1 - across);
         if self.copying() {
-            if down != 0.0 {
-                self.copy_scroll(view, -down as i64);
-            }
-            return;
+            return (down != 0.0).then_some(-down as i64);
         }
+        let back = self.back.is_some();
         let (col, row, x, y) = self.mouse_position(scroll.x, scroll.y);
         // Positive toward the top and the left of what is scrolled.
         let steps = [
@@ -1848,17 +1898,18 @@ impl Pane {
             if count == 0 {
                 continue;
             }
-            match modes.mouse(event).filter(|_| !self.asleep) {
+            match modes.mouse(event).filter(|_| !self.asleep && !back) {
                 Some(bytes) => (0..count).for_each(|_| self.report(bytes.clone())),
                 // The main screen's history scrolls instead.
-                None if !modes.alt_screen && matches!(wheel, vt::Wheel::Up | vt::Wheel::Down) => {
+                None if (back || !modes.alt_screen) && matches!(wheel, vt::Wheel::Up | vt::Wheel::Down) => {
                     let rows = count as i64 * if wheel == vt::Wheel::Up { 1 } else { -1 };
-                    self.scroll_back(view, rows);
-                    self.bring_out_scroller(view);
+                    self.scroll_back_with(rows, &request_frame);
+                    self.bring_out_scroller_with(&request_frame);
                 }
                 None => {}
             }
         }
+        None
     }
 
     /// The scroll bar's thumb while it is out: while the wheel moves the
@@ -1906,8 +1957,12 @@ impl Pane {
 
     /// Brings the scroll bar out, or keeps it out, for a moment more.
     fn bring_out_scroller(&mut self, view: View) {
+        self.bring_out_scroller_with(|| view.request_frame());
+    }
+
+    fn bring_out_scroller_with(&mut self, request_frame: impl FnOnce()) {
         self.scroller = Some(Instant::now() + SCROLLER_SHOWN);
-        view.request_frame();
+        request_frame();
     }
 
     /// Takes what the mouse does to the scroll bar, as macOS's overlay one:
@@ -1986,12 +2041,16 @@ impl Pane {
     /// Shows the history `rows` rows further back (forward if negative),
     /// back to the screen at the end.
     fn scroll_back(&mut self, view: View, rows: i64) {
+        self.scroll_back_with(rows, || view.request_frame());
+    }
+
+    fn scroll_back_with(&mut self, rows: i64, request_frame: impl FnOnce()) {
         let top = lock(&self.live).top();
         let from = self.wanted.unwrap_or(top);
         let start = self.back.as_ref().map_or(0, |back| back.start);
         let to = from.saturating_add_signed(-rows).max(start);
         if to >= top {
-            self.leave_history(view);
+            self.leave_history_with(request_frame);
         } else if Some(to) != self.wanted {
             self.want(to);
         }
@@ -2001,7 +2060,7 @@ impl Pane {
     /// while that takes the whole screen for itself.
     pub(super) fn row(&self) -> Option<u64> {
         let live = lock(&self.live);
-        (!live.incomplete() && !live.screen.modes().alt_screen).then(|| live.top() + live.screen.cursor().row as u64)
+        (!live.blank() && !live.screen.modes().alt_screen).then(|| live.top() + live.screen.cursor().row as u64)
     }
 
     pub(super) fn reading_position(&self) -> Option<u64> {
@@ -2016,7 +2075,7 @@ impl Pane {
         let Some(row) = self.restore_top else { return };
         let version = {
             let live = lock(&self.live);
-            if live.incomplete() {
+            if live.blank() {
                 return;
             }
             self.restore_top = None;
@@ -2068,7 +2127,7 @@ impl Pane {
             } else {
                 None
             };
-            (origin, live.screen.modes(), live.owed == 0)
+            (origin, live.screen.modes(), !live.blank())
         };
         if !self.pending.is_empty() && self.waiting_on != origin {
             self.pending.clear();
@@ -2133,7 +2192,7 @@ impl Pane {
         let (subscription, modes, ready) = {
             let live = lock(&self.live);
             let Some(key) = live.subscription() else { return PasteResult::Gone };
-            (key, live.screen.modes(), !live.incomplete())
+            (key, live.screen.modes(), !live.blank())
         };
         if approved.is_none() && (!ready || !modes.bracketed_paste) {
             return PasteResult::Review(subscription, inputs);
@@ -2159,7 +2218,7 @@ impl Pane {
                 self.keyboard = Default::default();
                 return;
             }
-            if live.owed > 0 {
+            if live.blank() {
                 return;
             }
             live.screen.modes()
@@ -2240,7 +2299,8 @@ mod tests {
             connections: 1,
             screen_connection: 1,
             recovering: false,
-            last: None,
+            stands: false,
+            coming: None,
             detached: false,
             stream: None,
             first: 0,
@@ -2342,10 +2402,14 @@ mod tests {
             assert!(matches!(origin, Some(Asker::Input(live, key)) if key == active && Arc::ptr_eq(&live, &pane.live)));
         }
         assert!(rx.try_recv().is_err());
-        // A resize on the same stream must not invalidate already encoded bytes.
-        lock(&pane.live).owed = 12;
+        // A resize on the same stream must not invalidate already encoded
+        // bytes, and holds nothing up: what the program asked for is known.
+        inbox.push(&Reply::Attached { cols: 30, rows: 5, len: 12 }.encode());
+        take(&mut inbox, &pane.live, || {});
         assert_eq!(lock(&pane.live).subscription(), Some(active));
-        assert!(lock(&pane.live).accepting().is_none());
+        assert_eq!(lock(&pane.live).accepting(), Some(active));
+        pane.key(window::Key { kind: Some(window::KeyKind::Down), code: 0x7e, ..Default::default() });
+        assert_eq!(rx.try_recv().unwrap().0, Request::Write { id: 42, bytes: b"\x1bOA".to_vec() });
     }
 
     #[test]
@@ -2473,9 +2537,117 @@ mod tests {
         assert_eq!(shared.version, 1);
     }
 
+    /// A program that takes the wheel, as Claude Code does over the whole
+    /// screen, in a Terminal with a history of a shell's. While its screen
+    /// comes anew, which tells last what the program asked for, the wheel is
+    /// still the program's: taken for the history's it left the window there,
+    /// and nothing the program drew was seen until its tab was chosen anew.
+    #[test]
+    fn the_wheel_is_the_programs_while_its_screen_comes_anew() {
+        let live = test_live(0, false);
+        let (send, asked) = mpsc::channel();
+        let mut pane = Pane::new(7, live.clone(), send, (10, 20), 1.0);
+        pane.room = (200, 100);
+        let mut inbox = Queue::default();
+        let output = |bytes: &[u8]| Reply::Output { bytes: bytes.to_vec() }.encode();
+        let up = || window::Scroll { dx: 0.0, dy: 2.0, precise: false, x: 5.0, y: 5.0, modifiers: 0 };
+        let wheel = |pane: &mut Pane| {
+            assert_eq!(pane.scroll_with(up(), || ()), None);
+            std::iter::from_fn(|| asked.try_recv().ok()).map(|(request, _)| request).collect::<Vec<_>>()
+        };
+        let told = || Vec::from([(); 2].map(|()| Request::Write { id: 7, bytes: b"\x1b[<64;1;1M".to_vec() }));
+        let screen = b"a shell's row\x1b[?1049h\x1b[?1000h\x1b[?1006hone";
+        inbox.push(&Reply::Attached { cols: 20, rows: 5, len: screen.len() as u64 }.encode());
+        inbox.push(&Reply::Numbered { first: 300 }.encode());
+        inbox.push(&output(screen));
+        take(&mut inbox, &live, || {});
+        assert_eq!(wheel(&mut pane), told());
+        // The window fell behind: the screen comes anew, a piece at a time.
+        inbox.push(&Reply::Attached { cols: 20, rows: 5, len: screen.len() as u64 }.encode());
+        take(&mut inbox, &live, || {});
+        assert_eq!(wheel(&mut pane), told());
+        inbox.push(&Reply::Numbered { first: 300 }.encode());
+        inbox.push(&output(&screen[..5]));
+        take(&mut inbox, &live, || {});
+        let half = || {
+            let live = lock(&live);
+            (live.incomplete(), live.screen.rows()[0].trim().to_owned())
+        };
+        assert_eq!((half(), wheel(&mut pane)), ((true, "one".to_owned()), told()));
+        inbox.push(&output(&screen[5..]));
+        take(&mut inbox, &live, || {});
+        assert_eq!((half(), wheel(&mut pane), pane.wanted), ((false, "one".to_owned()), told(), None));
+    }
+
+    /// Where a page of the history is in sight, as a find shows one behind a
+    /// program that takes the wheel, that moves the page, and at its end the
+    /// program's screen is back. Before there is a screen it moves nothing.
+    #[test]
+    fn the_wheel_moves_the_history_where_that_is_in_sight() {
+        let live = test_live(5, false);
+        let (send, asked) = mpsc::channel();
+        let mut pane = Pane::new(7, live.clone(), send, (10, 20), 1.0);
+        pane.room = (200, 100);
+        let turn = |dy: f64| window::Scroll { dx: 0.0, dy, precise: false, x: 5.0, y: 5.0, modifiers: 0 };
+        pane.scroll_with(turn(2.0), || ());
+        assert!(asked.try_recv().is_err());
+        {
+            let mut live = lock(&live);
+            live.screen.feed(b"\x1b[?1049h\x1b[?1000h\x1b[?1006hone");
+            (live.owed, live.first) = (0, 40);
+        }
+        pane.want(20);
+        asked.try_recv().unwrap();
+        assert!(pane.take_page(Viewport { top: 20, start: 0, bytes: b"History".to_vec() }, 40, (20, 5), 0));
+        pane.scroll_with(turn(3.0), || ());
+        assert_eq!(asked.try_recv().unwrap().0, Request::Scrollback { id: 7, top: 17 });
+        pane.scroll_with(turn(-30.0), || ());
+        assert!(asked.try_recv().is_err() && pane.back.is_none() && pane.wanted.is_none());
+        pane.scroll_with(turn(-1.0), || ());
+        assert_eq!(asked.try_recv().unwrap().0, Request::Write { id: 7, bytes: b"\x1b[<65;1;1M".to_vec() });
+    }
+
+    /// What there is stays in sight while another screen is on its way in its
+    /// place, and the window goes on: one of the same size is not waited for,
+    /// one of another size for a moment, unless the way it comes by broke.
+    #[test]
+    fn a_screen_on_its_way_holds_the_window_up_for_a_moment_at_most() {
+        let live = test_live(5, false);
+        lock(&live).stream = Some(UnixStream::pair().unwrap().0);
+        let mut pane = Pane::new(7, live.clone(), mpsc::channel().0, (10, 20), 1.0);
+        let mut inbox = Queue::default();
+        let mut comes = |reply: Reply| {
+            inbox.push(&reply.encode());
+            take(&mut inbox, &live, || ());
+        };
+        let ready = |pane: &mut Pane| {
+            let mut again = false;
+            (pane.ready_with(&lock(&live), || again = true), again)
+        };
+        let shown = || {
+            let live = lock(&live);
+            (live.screen.size(), live.screen.all_text())
+        };
+        // Nothing yet: the reader wakes the window.
+        assert_eq!(ready(&mut pane), (false, false));
+        comes(Reply::Output { bytes: b"hello".to_vec() });
+        assert_eq!(ready(&mut pane), (true, false));
+        comes(Reply::Attached { cols: 20, rows: 5, len: 5 });
+        assert_eq!(ready(&mut pane), (true, false));
+        comes(Reply::Attached { cols: 30, rows: 5, len: 5 });
+        assert_eq!(ready(&mut pane), (false, true));
+        pane.synchronized = Some(Instant::now() - SYNC_TIMEOUT);
+        assert_eq!(ready(&mut pane), (true, false));
+        pane.synchronized = None;
+        lock(&live).stream = None;
+        assert_eq!((ready(&mut pane), shown()), ((true, false), ((20, 5), "hello".to_owned())));
+        comes(Reply::Output { bytes: b"again".to_vec() });
+        assert_eq!((ready(&mut pane), shown()), ((true, false), ((30, 5), "again".to_owned())));
+    }
+
     /// The computer goes away while a screen is on its way anew, as after a
     /// resize: what was seen last stays in sight, and nothing of the half
-    /// that came. Until it breaks, that half is waited for.
+    /// that came.
     #[test]
     fn a_screen_cut_off_on_its_way_leaves_in_sight_what_was_seen_last() {
         let live = test_live(5, false);
@@ -2488,15 +2660,15 @@ mod tests {
         let output = |bytes: &[u8]| Reply::Output { bytes: bytes.to_vec() };
         comes(&[output(b"hello")]);
         assert!(!lock(&live).blank());
+        let seen = |live: &Shared| {
+            let live = lock(live);
+            (live.blank(), live.screen_connection, live.screen.all_text())
+        };
         comes(&[Reply::Attached { cols: 30, rows: 5, len: 5 }, output(b"ag")]);
-        assert!(lock(&live).blank());
+        assert_eq!(seen(&live), (false, 1, "hello".to_owned()));
         // What the thread that reads does as the stream ends.
         lock(&live).stream = None;
-        {
-            let live = lock(&live);
-            assert!(!live.blank());
-            assert_eq!((live.seen().0, live.seen().1.all_text()), (1, "hello".to_owned()));
-        }
+        assert_eq!(seen(&live), (false, 1, "hello".to_owned()));
         // It is back, and sends the screen from its beginning.
         {
             let mut live = lock(&live);
@@ -2504,10 +2676,9 @@ mod tests {
             (live.connections, live.owed, live.recovering) = (2, u64::MAX, true);
         }
         comes(&[Reply::Attached { cols: 30, rows: 5, len: 5 }, output(b"ag")]);
-        assert_eq!(lock(&live).seen().1.all_text(), "hello");
+        assert_eq!(seen(&live), (false, 1, "hello".to_owned()));
         comes(&[output(b"ain")]);
-        let live = lock(&live);
-        assert_eq!((live.seen().0, live.seen().1.all_text(), live.blank(), live.last.is_none()), (2, "again".to_owned(), false, true));
+        assert_eq!((seen(&live), lock(&live).coming.is_none()), ((false, 2, "again".to_owned()), true));
     }
 
     #[test]
@@ -2541,23 +2712,29 @@ mod tests {
             assert_eq!(shared.version, 4);
         }
 
-        // Attached resets screen, owed and first; at another width, its lines
-        // are broken anew.
+        // Attached owes another screen: what there is stays, and is no newer,
+        // until that is whole. At another width, its lines are broken anew.
         inbox.push(&Reply::Attached { cols: 10, rows: 3, len: 7 }.encode());
         assert!(!take(&mut inbox, &live, || wakes += 1));
         assert_eq!(wakes, 2);
-        {
+        let there = |owed: u64| {
             let shared = lock(&live);
-            assert_eq!(shared.screen.size(), (10, 3));
-            assert_eq!(shared.owed, 7);
-            assert_eq!(shared.first, 0);
-            assert_eq!(shared.reflowed, 1);
-        }
-
-        // Output reduces owed without underflowing.
+            assert_eq!((shared.owed, shared.screen.size(), shared.screen.all_text().as_str()), (owed, (20, 5), "hello!ok"));
+            assert_eq!((shared.first, shared.reflowed, shared.screens, shared.version), (42, 0, 0, 4));
+        };
+        there(7);
         inbox.push(&Reply::Output { bytes: b"abc".to_vec() }.encode());
         assert!(!take(&mut inbox, &live, || wakes += 1));
-        assert_eq!(lock(&live).owed, 4);
+        there(4);
+
+        // More than it owes is what came after it, without underflowing.
+        inbox.push(&Reply::Output { bytes: b"defghi".to_vec() }.encode());
+        assert!(!take(&mut inbox, &live, || wakes += 1));
+        {
+            let shared = lock(&live);
+            assert_eq!((shared.owed, shared.screen.size(), shared.screen.all_text().as_str()), (0, (10, 3), "abcdefghi"));
+            assert_eq!((shared.first, shared.reflowed, shared.screens, shared.version), (0, 1, 1, 5));
+        }
 
         // Done and Failed mark the pane done.
         inbox.push(&Reply::Done.encode());

@@ -57,6 +57,7 @@ pub use others::{Adds, Among, Joins, Other, named};
 mod page;
 mod place;
 pub use page::Room;
+pub mod recent;
 mod rows;
 mod several;
 mod turn;

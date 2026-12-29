@@ -864,6 +864,16 @@ pub fn collect(pid: Pid) -> Option<c_int> {
     }
 }
 
+/// Whether child `pid` has ended, which collects it, or is no child of this
+/// process: one that runs is not waited for.
+pub fn collected(pid: Pid) -> bool {
+    const WNOHANG: c_int = 1;
+    let mut status = 0;
+    // SAFETY: `status` is a valid place for waitpid to write.
+    let r = unsafe { waitpid(pid, &mut status, WNOHANG) };
+    r == pid || r == -1 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted
+}
+
 /// Closes every descriptor above 2 this process inherited, but those in
 /// `keep`. A daemon must not hold its parent's files for the rest of its
 /// life (a pipe kept open never reaches end of file), nor pass them on to

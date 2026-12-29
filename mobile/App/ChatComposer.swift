@@ -600,9 +600,12 @@ struct ChatComposer<Over: View>: View {
             // Held down it goes once.
             if !isHeld { enter() }
         case .upArrow:
-            guard text.isEmpty, feed.editing == nil,
-                let said = feed.items.last(where: { $0.kind == "user" && $0.sender == nil && !$0.blank })
-            else { return .ignored }
+            guard text.isEmpty, feed.editing == nil else { return .ignored }
+            // One that waits comes back to be changed, before what was said.
+            if !isHeld, feed.takeUpLast() { return .handled }
+            guard let said = feed.items.last(where: { $0.kind == "user" && $0.sender == nil && !$0.blank }) else {
+                return .ignored
+            }
             feed.write(said.text)
             goesOnWith()
         case .tab, .rightArrow, .space:

@@ -6,6 +6,7 @@
 
 mod asking;
 mod awaited;
+mod before;
 pub mod cut;
 mod forms;
 mod guess;
@@ -16,6 +17,7 @@ mod nears;
 mod parity;
 mod prints;
 pub(super) mod questions;
+mod rewinds;
 pub(super) mod says;
 mod servers;
 mod starting;
@@ -29,7 +31,7 @@ pub(super) use questions::{answered_card, choice_id};
 
 use super::process::Process;
 use super::side::{self, Lies};
-use super::{Driver, Event, Message, plan_text};
+use super::{Driver, Event, Message, Withdrawn, plan_text};
 use crate::agents::folders::{self, Folders};
 use crate::chat::failed::{self, Failed, Kind, Limit};
 use crate::chat::js::{self, J};
@@ -251,6 +253,8 @@ pub struct Claude {
     asking: asking::Asking,
     /// What makes way for a message sent into its turn.
     steered: steered::Steered,
+    /// What it is asked as the conversation goes back.
+    rewinds: rewinds::Rewinds,
     /// What it guesses the person says next.
     guess: guess::Guess,
     starting: starting::Starting,
@@ -260,6 +264,8 @@ pub struct Claude {
     switches: switches::Switches,
     /// The goal it works for, and whether its answer comes.
     awaited: awaited::Awaited,
+    /// What it offers before its program runs.
+    before: before::Before,
     /// The pages that MCP servers asked to be opened.
     pages: Vec<forms::Page>,
     /// What the chat's panels asked and what they show (0.29).
@@ -355,11 +361,13 @@ impl Claude {
             called: String::new(),
             asking: Default::default(),
             steered: Default::default(),
+            rewinds: Default::default(),
             guess: Default::default(),
             starting: Default::default(),
             woken: false,
             switches: Default::default(),
             awaited: Default::default(),
+            before: Default::default(),
             pages: Vec::new(),
             parity: Default::default(),
             told: Default::default(),
@@ -378,12 +386,6 @@ impl Claude {
         self.begun = begun;
     }
 
-    /// Opened again, its program begins with the next message only: what it
-    /// can is the same in every chat, and told before.
-    pub fn opened(&mut self) {
-        self.events.push(Event::State(J::obj().with("can", Self::can())));
-    }
-
     /// The conversation has begun at Claude's: kept in the journal's head.
     /// A copy it began as is made by now.
     fn taken(&mut self) {
@@ -399,15 +401,16 @@ impl Claude {
 
     /// Whether the copy of conversation `from` up to record `at` is there to
     /// be opened. Claude Code's own copy of a conversation that was compacted
-    /// is another conversation than the one that is shown: such a one is
-    /// written here, as for its program in a Terminal.
+    /// is another conversation than the one that is shown, and it makes none
+    /// that ends in the middle of a turn: such a one is written here, as for
+    /// its program in a Terminal.
     fn copied(&mut self, from: &str, at: &str) -> Result<bool, String> {
         let Some(file) = transcript(from) else { return Ok(false) };
         // Written before, and no message went yet.
         if transcript(&self.session).is_some() {
             return Ok(true);
         }
-        match cut::compacted(&file, at, &self.session) {
+        match cut::up_to_it(&file, at, &self.session) {
             Ok(copy) => {
                 self.copy = copy.map(|file| (file.clone(), std::fs::metadata(file).map_or(0, |meta| meta.len())));
                 Ok(self.copy.is_some())
@@ -447,7 +450,7 @@ impl Claude {
     /// What every chat with Claude can do.
     pub fn can() -> J {
         // From 0.29 also: begin anew, and what its panels ask (`asked`).
-        J::Arr(["images", "steer", "queue", "compact", "stop", "rewind", "fork", "side", "clear", "goal", "mcp", "context", "shell", "background", "thinking"].map(J::from).to_vec())
+        J::Arr(["images", "steer", "queue", "compact", "stop", "rewind", "fork", "side", "clear", "goal", "mcp", "context", "shell", "background", "thinking", "midturn", "typed", "unsend"].map(J::from).to_vec())
     }
 
     /// Whether it runs or may start, for what is asked of it beside a message.
@@ -697,6 +700,9 @@ impl Claude {
         if self.heard_for_panel(&response) || self.heard_of_servers(&response) || self.heard_of_asking(&response) || self.heard_of_moving(&response) || self.heard_of_switches(&response) || self.heard_of_mode(&response) {
             return;
         }
+        if self.heard_of_going_back(&response) || self.heard_of_one_back(&response) {
+            return;
+        }
         if response.str("request_id") != Some("initialize") {
             return;
         }
@@ -704,6 +710,7 @@ impl Claude {
         self.booted = None;
         let answer = response.get("response").cloned().unwrap_or_default();
         self.models = answer.arr("models").to_vec();
+        self.tells_its_models();
         self.name_model();
         self.commands = answer.arr("commands").to_vec();
         self.told_of_itself(&answer);
@@ -771,13 +778,13 @@ impl Claude {
     /// The mode it is in, or begins in with the next message.
     fn mode_now(&self) -> String {
         let is = Some(&self.current_mode).filter(|mode| !mode.is_empty());
-        is.or(self.mode.as_ref()).or(self.begins.as_ref()).map_or_else(|| "default".into(), Clone::clone)
+        is.or(self.mode.as_ref()).or(self.begins.as_ref()).or(self.before.mode.as_ref()).map_or_else(|| "default".into(), Clone::clone)
     }
 
     /// The mode it goes back to once a plan is agreed: the one before, else
     /// the one it would have begun in.
     fn after_plan(&self) -> String {
-        let one = [&self.before_plan, &self.mode, &self.begins].into_iter().flatten().find(|mode| !mode.is_empty() && *mode != "plan");
+        let one = [&self.before_plan, &self.mode, &self.begins, &self.before.mode].into_iter().flatten().find(|mode| !mode.is_empty() && *mode != "plan");
         one.map_or_else(|| "default".into(), Clone::clone)
     }
 
@@ -802,19 +809,31 @@ impl Claude {
 
     /// The model, its effort and the mode, as Claude lists them.
     fn options(&self) -> J {
-        let model = self.model.clone().unwrap_or_else(|| "default".into());
-        let found = self.models.iter().find(|m| m.str("value") == Some(model.as_str()));
+        let chosen = self.model.as_deref().unwrap_or("default");
+        let listed = |key: &str| self.models.iter().find(|m| m.str(key) == Some(chosen));
+        // By its whole name, too, as it was told before its program ran.
+        let found = listed("value").or_else(|| listed("resolvedModel"));
+        let value = found.and_then(|m| m.str("value")).unwrap_or(chosen);
         // The name of the model that answers: the one Claude said, else
         // the one its default stands for ("Opus 5.5 · For complex work").
         let shown = match (&self.model, &self.answering) {
             (None, Some(id)) => self.model_name(id),
             (None, None) => found
                 .and_then(|m| m.str("description").and_then(default_named).map(str::to_owned).or_else(|| m.str("resolvedModel").map(|id| self.model_name(id))))
-                .unwrap_or_else(|| found.map_or_else(|| model.clone(), listed_name)),
-            (Some(_), _) => found.map_or_else(|| model.clone(), listed_name),
+                .unwrap_or_else(|| found.map_or_else(|| "Default".to_owned(), listed_name)),
+            (Some(id), _) => found.filter(|_| value != "default" || id == "default").map_or_else(|| self.model_name(id), listed_name),
         };
-        let mut options = vec![model_option(&model, &shown, &self.models)];
+        let mut options = vec![model_option(value, &shown, &self.models)];
         options.extend(effort_option(found, self.effort.as_deref().unwrap_or_default(), self.switches.level.as_deref()));
+        if let Some(why) = self.no_models() {
+            // How hard it thinks is said, and chosen with the model.
+            let level = self.effort.as_deref().or(self.switches.level.as_deref()).filter(|level| !level.is_empty());
+            options.extend(level.map(|level| J::obj().with("id", "effort").with("name", "Effort").with("value", level).with("shown", crate::models::effort_label(level)).with("choices", J::Arr(Vec::new()))));
+            for option in &mut options {
+                option.set("locked", true);
+                option.set("why", why);
+            }
+        }
         options.push(mode_option(&self.mode_now(), found, Some(&self.after_plan()), None));
         // Whether it thinks before it answers (0.29): on, as Claude Code
         // begins, until it is turned off.
@@ -964,6 +983,7 @@ impl Claude {
                 // Never read: it goes back to the head of the queue.
                 let item = item.clone();
                 self.sent.remove(uuid);
+                self.ours.retain(|ours| ours != uuid);
                 self.ran_comes_back(uuid);
                 self.events.push(Event::Unread(item));
             }
@@ -1871,6 +1891,7 @@ impl Claude {
         self.panels_lost();
         self.asking_lost();
         self.steered_ends("Claude Code stopped before it answered.");
+        self.none_comes_back();
         self.stop_behind();
         // Whether Claude got as far as reading what it was given.
         let was_ready = self.ready;
@@ -1982,6 +2003,7 @@ impl Driver for Claude {
         self.is_seen(count > 0);
         if count > 0 {
             self.goal_of_before();
+            self.asks_before();
         }
     }
 
@@ -2010,7 +2032,7 @@ impl Driver for Claude {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
         let boot = self.booted.map(|at| at + BOOT);
         let tail = self.behind.values().any(|b| b.output.is_some()).then(|| self.tailed.map_or_else(Instant::now, |at| at + TAILED));
-        closed.into_iter().chain(boot).chain(tail).chain(self.live.wake()).chain(self.shell_wake()).chain(self.servers_wake()).chain(self.asking_wake()).chain(self.steered_wake()).chain(self.silence_wake()).chain(self.starts_wake()).min()
+        closed.into_iter().chain(boot).chain(tail).chain(self.live.wake()).chain(self.shell_wake()).chain(self.servers_wake()).chain(self.asking_wake()).chain(self.steered_wake()).chain(self.silence_wake()).chain(self.starts_wake()).chain(self.before_wake()).min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -2032,6 +2054,7 @@ impl Driver for Claude {
         self.steered_tick(now);
         self.silence_tick(now);
         self.starts_tick(now);
+        self.before_tick();
     }
 
     fn events(&mut self) -> Vec<Event> {
@@ -2413,21 +2436,48 @@ impl Driver for Claude {
         true
     }
 
+    fn withdraw(&mut self, id: &str) -> Withdrawn {
+        self.asks_for_one_back(id)
+    }
+
     fn can_go_back(&self) -> bool {
         true
     }
 
-    fn go_back(&mut self, back: &Back) -> Result<(), String> {
-        let key = back.message.str("key").unwrap_or_default();
+    fn knows_typed(&self) -> bool {
+        true
+    }
+
+    fn goes_into_turns(&self) -> bool {
+        true
+    }
+
+    fn only_behind(&self) -> bool {
+        !self.working && (self.process.is_none() || self.ready)
+    }
+
+    fn go_back(&mut self, back: &Back) -> Result<J, String> {
         if self.working {
             return Err("Claude Code is working: stop it first.".into());
         }
+        const NO_RECORD_OF_IT: &str = "Claude Code has no record of that message on this computer, so it cannot go back to it.";
+        let kept = match self.goes_back_within(back) {
+            Ok(kept) => {
+                self.guesses_no_more();
+                return Ok(kept);
+            }
+            // Nobody asked for what works in the background to end with its
+            // program.
+            Err(None) if back.silent && self.background => return Err("Something works in the background.".into()),
+            Err(kept) => kept.unwrap_or_default(),
+        };
+        let message = rewinds::known_as(&back.message).ok_or(NO_RECORD_OF_IT)?;
         // A copy not made yet is cut in the conversation it copies.
         let source = match &self.fork {
             Some(fork) if !self.begun => fork.from.clone(),
             _ => self.session.clone(),
         };
-        let at = super::back::claude_before(&source, &uuid_of(key)).ok_or("Claude Code has no record of that message on this computer, so it cannot go back to it.")?;
+        let at = super::back::claude_before(&source, &message).ok_or(NO_RECORD_OF_IT)?;
         // The next message starts Claude anew, as a copy up to there under
         // an id of its own: the conversation it had stays whole.
         self.rest();
@@ -2444,7 +2494,7 @@ impl Driver for Claude {
         self.events.push(Event::Chosen("begun", "no".into()));
         self.events.push(Event::Head(J::obj().with("fork", fork.json())));
         self.fork = Some(fork);
-        Ok(())
+        Ok(kept)
     }
 
     fn undo_back(&mut self, was: &J) -> Result<(), String> {
@@ -2452,6 +2502,9 @@ impl Driver for Claude {
             return Err("Claude Code is working: stop it first.".into());
         }
         let session = was.str("session").filter(|s| crate::resume::uuid(s)).ok_or("The conversation before is not known.")?;
+        if let Some(undone) = self.undoes_within(was) {
+            return undone;
+        }
         self.rest();
         self.guesses_no_more();
         self.leaves_copy();

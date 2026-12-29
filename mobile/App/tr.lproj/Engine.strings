@@ -2858,3 +2858,17 @@
 "The chat is not there any more." = "Sohbet artık orada yok.";
 "That is another account of %@: use “Continue as” in the menu for it." = "Bu, başka bir %@ hesabı: bunun için menüdeki “Şu Hesapla Sürdür” satırını kullanın.";
 "This agent is not told by its profile what it may do." = "Bu ajanın neler yapabileceği profilinde seçilmiyor.";
+"Claude Code tells its models once it runs: send a message." = "Claude Code modellerini çalışınca söyler: bir mesaj gönderin.";
+"Codex has it already and gives it back only when it is stopped: press Stop." = "Mesaj Codex’e ulaştı; Codex onu yalnızca durdurulunca geri verir: Durdur’a basın.";
+"It was sent while the agent worked, and how the files were just then was not kept." = "Ajan çalışırken gönderildi, dosyaların o andaki hâli tutulmadı.";
+"Something is typed in the Terminal’s own prompt. Take the message back there with ↑." = "Terminal’in kendi satırında yazılmış bir şey var. Mesajı orada ↑ ile geri alın.";
+"Take it back in the Terminal: press Alt+↑ there." = "Terminal’de geri alın: orada Alt+↑ tuşlarına basın.";
+"Take it back in the Terminal: press ↑ there." = "Terminal’de geri alın: orada ↑ tuşuna basın.";
+"The agent has not read that message yet: take it back instead." = "Ajan o mesajı henüz okumadı: bunun yerine onu geri alın.";
+"What was typed in the Terminal waits with it. Take it back there with ↑." = "Terminal’de yazılanlar onunla birlikte bekliyor. Orada ↑ ile geri alın.";
+"Claude Code has no record of that conversation on this computer." = "Claude Code’un bu bilgisayarda o konuşmaya ait kaydı yok.";
+"Nothing was said in that conversation." = "O konuşmada bir şey söylenmemiş.";
+"Something works in the background." = "Arka planda bir şey çalışıyor.";
+"%@ did not stop, so nothing was changed." = "%@ durmadı, bu yüzden hiçbir şey değiştirilmedi.";
+"%@ did not give it back." = "%@ onu geri vermedi.";
+"%@ has it already, so it cannot be taken back." = "%@ onu aldı bile, bu yüzden geri alınamaz.";

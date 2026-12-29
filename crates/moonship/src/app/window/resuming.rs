@@ -69,7 +69,14 @@ impl Viewer {
         if chat {
             args.push("chat".into());
         }
-        self.resume_by(view, route, args, conversation.title, chat)
+        // A chat in front that holds nothing gives it its place.
+        let instead_of = self.gives_its_place(&conversation.folder);
+        self.goes_on(&conversation);
+        let asked = self.resume_by(view, route, args, conversation.title, chat);
+        if let Some(empty) = instead_of.filter(|_| asked) {
+            self.opening_instead_of(empty, false);
+        }
+        asked
     }
 
     /// Asks its computer to go on with a conversation as `args` say, and goes

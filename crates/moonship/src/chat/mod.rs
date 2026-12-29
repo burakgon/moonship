@@ -610,6 +610,7 @@ fn as_it_is_now(env: &[std::ffi::CString]) -> Result<(), String> {
 
 /// The program of a chat's Terminal.
 fn program(start: Start) -> Result<(), String> {
+    drive::process::takes_over();
     let waits = match &start {
         Start::Begin(key) => Some(place::waiting(key).ok_or("That start is not there any more.")?),
         _ => None,
@@ -763,6 +764,8 @@ fn program(start: Start) -> Result<(), String> {
                     acp.knows(&talk.head);
                     if begins {
                         said(acp.start());
+                    } else {
+                        acp.opens_again();
                     }
                     Box::new(acp)
                 }
@@ -855,6 +858,11 @@ fn program(start: Start) -> Result<(), String> {
                 talk.import(drive::pi::said(&session, &folder));
             }
             first = new.message.filter(|m| !m.trim().is_empty());
+            // One from a Terminal begins with the next message: what there is to
+            // choose is told before.
+            if first.is_none() && new.after.is_some() {
+                pi.opened();
+            }
             // A new chat asks Pi what it offers at once; no turn runs.
             if first.is_none()
                 && setups.is_empty()
@@ -986,6 +994,11 @@ fn program(start: Start) -> Result<(), String> {
                 talk.import(drive::claude::said_since(&said, None, &folder));
             }
             first = new.message.filter(|m| !m.trim().is_empty());
+            // One that goes on begins with the next message: what there is to
+            // choose is told before.
+            if new.resume.is_some() && first.is_none() {
+                claude.opened();
+            }
             // A new chat asks Claude what it offers at once; no turn runs.
             // Its first words, if any, start it instead, once they are in
             // the journal.

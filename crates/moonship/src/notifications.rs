@@ -354,6 +354,17 @@ impl Notices {
         self.held.retain(|held| !list.iter().any(|notice| notice.number == *held && which(notice)));
     }
 
+    /// Takes back what was told with `key`, which was not so.
+    pub fn take_back(&mut self, key: &str) {
+        let before = self.list.len();
+        self.list.retain(|notice| notice.key != key);
+        if self.list.len() != before {
+            let list = &self.list;
+            self.held.retain(|held| list.iter().any(|notice| notice.number == *held));
+            self.changed();
+        }
+    }
+
     /// Lets the entries of programs whose Terminal is `gone` be replaced by
     /// none: a Terminal that gets the number later is another's.
     pub fn forget_programs(&mut self, gone: impl Fn(u32) -> bool) {

@@ -284,6 +284,30 @@ internal class SessionTopTest : Tour() {
         assertFalse(exists(chip(shell)))
     }
 
+    /** Where nothing of a project is open any more its page comes, for what is next in it, and no session of another. */
+    @Test fun theLastTabOfAProjectLeadsToItsPage() {
+        begin()
+        open("notes")
+        val here = computer()
+        val project = ui.runOnUiThread<WorkspaceInfo> { here.projects.active!! }
+        assertEquals(project.folder, project.root)
+        while (true) {
+            val rest = ui.runOnUiThread<List<Int>> { here.projects.listing.workspaces.filter { it.root == project.root }.flatMap { it.terminals } }
+            if (rest.isEmpty()) break
+            val id = ui.runOnUiThread<Int> { here.selected!! }
+            assertTrue("what comes is of the same project", id in rest)
+            choose("tab-close")
+            ui.waitUntil(12_000) { exists("undo-close-$id") || exists("confirm-action") }
+            if (exists("confirm-action")) tap("confirm-action")
+            wait("undo-close-$id")
+            main { here.finishClose() }
+            waitFor("it is gone") { id !in here.sessions && here.projects.listing.workspaces.none { id in it.terminals } }
+        }
+        waitFor("the page of its project") { (fleet.panel as? NewWork)?.draft?.source?.root == project.root }
+        wait("new-workspace-task")
+        assertTrue("it is no keyboard's yet", ui.runOnUiThread<Boolean> { fleet.starts.isEmpty() })
+    }
+
     @Test fun aTabWithHelpersSaysWhoTheyAreAndTakesThemAlongUnlessTheyAreKept() {
         begin()
         val here = computer()

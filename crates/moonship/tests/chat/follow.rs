@@ -94,7 +94,7 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     let first = first.join("\n");
     assert!(first.contains(r#""text":"begun in the terminal","files":[],"state":"sent","by":"Terminal""#), "{first}");
     assert!(first.contains(r#""text":"Terminal answer to: begun in the terminal""#) && first.contains(r#""end":"done""#), "{first}");
-    assert!(but_options(&first).contains(r#""can":["images","queue","steer","fork","side","back","clear","compact","goal","anew","move","change","together","draft","media","task","secrets","instead","fork-check","status","kin","brief","export","save-plan","memory","servers","agents","rules","name","agent","account","computer"]"#) && first.contains(r#""follows":true"#), "{first}");
+    assert!(but_options(&first).contains(r#""can":["images","queue","steer","fork","side","back","clear","compact","goal","midturn","anew","move","change","together","draft","media","anytime","recall","task","secrets","instead","fork-check","status","kin","brief","export","save-plan","memory","servers","agents","rules","name","agent","account","computer"]"#) && first.contains(r#""follows":true"#), "{first}");
     let folder = field(first.lines().next().unwrap(), "folder").unwrap();
     // What is said there comes as it is written.
     let typed = Instant::now();
@@ -109,7 +109,7 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     say(&ms, &id, "append step", "appended", 1);
     let working = client.until(|l| l.contains(r#""phase":"working""#) && l.contains("Running sleep 30")).join("\n");
     assert!(working.contains(r#""verb":"run","title":"Running","what":"sleep 30 && echo late","state":"doing""#), "{working}");
-    assert!(but_options(&working).contains(r#""can":["images","queue","steer","fork","side","back","clear","compact","goal","stop","anew","move","change","together","draft","media","task","secrets","instead","fork-check","status","kin","brief","export","save-plan","memory","servers","agents","rules","name","agent","account","computer"]"#), "{working}");
+    assert!(but_options(&working).contains(r#""can":["images","queue","steer","fork","side","back","clear","compact","goal","midturn","stop","anew","move","change","together","draft","media","anytime","recall","task","secrets","instead","fork-check","status","kin","brief","export","save-plan","memory","servers","agents","rules","name","agent","account","computer"]"#), "{working}");
     assert!(working.contains(r#""shown":"Haiku 5.5""#), "{working}");
     // The transcript doesn't say how much its model takes: nothing is told
     // of it before Claude has compacted by itself.
@@ -1654,7 +1654,7 @@ fn the_terminal_s_status_says_whether_it_works_with_or_without_a_turn_written_do
     // moment after Return.
     say(&ms, &id, "status working", "told", 1);
     let working = client.until(|l| l.contains(r#""state":{"phase":"working""#)).pop().unwrap();
-    assert!(but_options(&working).contains(r#""stop","anew","move","change","together","draft","media","task","secrets","instead","fork-check","status","kin","brief","export","save-plan","memory","servers","agents","rules","name","agent","account","computer"]"#), "{working}");
+    assert!(but_options(&working).contains(r#""stop","anew","move","change","together","draft","media","anytime","recall","task","secrets","instead","fork-check","status","kin","brief","export","save-plan","memory","servers","agents","rules","name","agent","account","computer"]"#), "{working}");
     let stop = client.ask(r#"{"do":"stop"}"#);
     assert!(stop.contains(r#""ok":true"#), "{stop}");
     client.until(|l| l.contains(r#""state":{"phase":"quiet""#));

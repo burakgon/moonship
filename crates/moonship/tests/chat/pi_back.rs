@@ -68,7 +68,7 @@ fn again(ms: &Moonship, hello: &str) -> (Client, String) {
 fn a_chat_with_pi_goes_back_to_before_a_message_and_undo_has_all_of_it_again() {
     let (ms, id, mut client, hello) = chat(&ALL);
     let state = page_state(&ms, &id);
-    assert!(state.contains(r#""can":["images","steer","queue","compact","stop","rewind","fork","side","clear","shell""#), "{state}");
+    assert!(state.contains(r#""can":["images","steer","queue","compact","stop","rewind","midturn","typed","unsend","fork","side","clear","shell""#), "{state}");
     let was = file_of(&ms, &hello);
     let told = goes_back(&mut client, "two");
     assert!(told.contains("Went back to before “two”. The files stay as they are.") && told.contains(r#""action":{"id":"undo","name":"Undo"}"#), "{told}");

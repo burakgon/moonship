@@ -12,6 +12,7 @@ use super::{
     new_tab::{self, Profile, Told, Tone},
     renderer::{Align, Mark},
     sidebar::Rect,
+    text_field::visible,
     theme::Theme,
 };
 use crate::agents::Agent;
@@ -64,6 +65,10 @@ pub struct Plan {
     /// as it is installed.
     pub title: String,
     pub name: String,
+    /// Who is signed in there, by the address, where its agent told it; and
+    /// whether its computer has another account of the same agent (0.55).
+    pub who: String,
+    several: bool,
     /// What is left of the window its row on the start card shows, in whole
     /// percent, and its tone there.
     pub left: f32,
@@ -77,6 +82,12 @@ impl Plan {
     pub fn called(&self) -> &str {
         if self.name.is_empty() { self.agent.title() } else { &self.name }
     }
+
+    /// Whose it is, as the bar says it after the agent: its own name; of
+    /// several accounts one without a name by who is signed in there.
+    fn whose(&self) -> &str {
+        if self.name.is_empty() && self.several { &self.who } else { &self.name }
+    }
 }
 
 /// The profiles each first of a reading, in their order: one that shares
@@ -89,12 +100,12 @@ pub fn readings(profiles: &[Profile]) -> impl Iterator<Item = &Profile> {
 /// The chips of a computer's profiles, in their order: one for each
 /// reading that has a window to show, named by the profile it is first
 /// of. One that is signed out, or whose reading is a problem, has none.
-pub fn plans(profiles: &[Profile], reading: impl Fn(&str) -> Option<Told>) -> Vec<Plan> {
+pub fn plans(profiles: &[Profile], reading: impl Fn(&str) -> Option<Told>, who: impl Fn(&Profile) -> String) -> Vec<Plan> {
     readings(profiles)
         .filter_map(|profile| {
             let told = reading(&profile.id)?;
             let (left, tone) = new_tab::left_of(new_tab::shown_window(&told)?);
-            Some(Plan { id: profile.id.clone(), agent: profile.agent, title: profile.title.clone(), name: profile.name.clone(), left, tone, told })
+            Some(Plan { id: profile.id.clone(), agent: profile.agent, title: profile.title.clone(), name: profile.name.clone(), who: who(profile), several: profile.is_one_of_several(profiles), left, tone, told })
         })
         .collect()
 }
@@ -332,6 +343,13 @@ impl Foot {
         std::mem::replace(&mut self.front, front.clone()) != front
     }
 
+    /// Who is signed in where `profile` of the computer in front runs, by the
+    /// address, as its plan or the one it shares told it; nothing where that
+    /// is not known.
+    pub fn who(&self, profile: &Profile) -> &str {
+        self.plans.iter().find(|plan| plan.id == profile.id || plan.id == profile.usage_of).map_or("", |plan| &plan.who)
+    }
+
     /// The plan of the account in front, by its place among the plans.
     pub fn front_plan(&self) -> Option<usize> {
         let (id, _) = self.front.as_ref()?;
@@ -461,10 +479,10 @@ impl Foot {
         }
     }
 
-    /// What the account in front is called in the bar: its agent, and the
-    /// name of its profile where it has one.
+    /// What the account in front is called in the bar: its agent, and whose
+    /// it is.
     fn account_words(plan: &Plan) -> (&'static str, &str) {
-        (plan.agent.title(), plan.name.as_str())
+        (plan.agent.title(), plan.whose())
     }
 
     /// How wide a limit is, as much of it as `room` lets show.
@@ -650,8 +668,7 @@ impl Foot {
         match piece {
             Piece::Plan(at) => {
                 let plan = self.plans.get(at)?;
-                let (agent, name) = Self::account_words(plan);
-                let mut head = [agent, name, plan.plan_name()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+                let mut head = [plan.agent.title(), &plan.name, plan.plan_name()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
                 // What the bar had no room to say.
                 if self.laid.new_work.is_none() && self.front.as_ref().is_some_and(|(_, new)| *new) {
                     head = format!("{NEW_WORK} {head}");
@@ -666,7 +683,9 @@ impl Foot {
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
-                Some(format!("{head}\n{limits}\nPress for every account"))
+                // Whose it is, whatever it is called.
+                let who = if plan.who.is_empty() { String::new() } else { format!("{}\n", visible(&plan.who)) };
+                Some(format!("{head}\n{who}{limits}\nPress for every account"))
             }
             Piece::CanWork(at) => Some(format!("Ask whether to go on with {}", self.plans.get(at)?.title)),
             Piece::ResetEnds => {
@@ -844,7 +863,8 @@ impl Foot {
         if let (Some(front), Some(r)) = (self.front_plan(), laid.account) {
             let plan = &self.plans[front];
             let new_work = if laid.new_work.is_some() { " new-work" } else { "" };
-            let _ = writeln!(out, "foot-account {}.{} {r}{new_work} {}", self.computer, plan.id, plan.called());
+            let whose = if plan.whose().is_empty() { plan.called() } else { plan.whose() };
+            let _ = writeln!(out, "foot-account {}.{} {r}{new_work} {whose}", self.computer, plan.id);
             let room = match laid.room {
                 Room::All => "all",
                 Room::NoReset => "no-reset",
@@ -1189,17 +1209,56 @@ mod tests {
         assert_eq!(until(now - 20, now), "1m");
     }
 
+    /// Of whom nobody told who is signed in.
+    fn nobody(_: &Profile) -> String {
+        String::new()
+    }
+
+    #[test]
+    fn an_account_without_a_name_is_told_from_the_others_by_who_is_signed_in_there() {
+        let reading = |_: &str| Some(left(&[(Kind::Week, "", 40.)], Some(0)));
+        let who = |profile: &Profile| if profile.name.is_empty() { "kim@example.com" } else { "alex@example.com" }.to_owned();
+        let several = [profile("claude", Agent::Claude, ""), profile("claude@work", Agent::Claude, "Work"), profile("codex", Agent::Codex, "")];
+        let mut foot = Foot::default();
+        foot.tell("local", plans(&several, reading, who));
+        // The one with no name of its own: in the bar, and under the pointer.
+        foot.tell_front(Some(("claude".into(), false)));
+        foot.lay_out((1400, 800), 1., None);
+        let mut said = String::new();
+        foot.describe(&mut said);
+        assert!(said.lines().any(|line| line.starts_with("foot-account local.claude ") && line.ends_with(" kim@example.com")), "{said}");
+        assert!(foot.tip(Piece::Plan(0)).unwrap().starts_with("Claude Code · Max\nkim@example.com\nWeek "), "{:?}", foot.tip(Piece::Plan(0)));
+        assert_eq!(foot.who(&several[0]), "kim@example.com");
+        // One with a name keeps it, and says under the pointer whose it is.
+        foot.tell_front(Some(("claude@work".into(), false)));
+        foot.lay_out((1400, 800), 1., None);
+        let mut said = String::new();
+        foot.describe(&mut said);
+        assert!(said.lines().any(|line| line.starts_with("foot-account local.claude@work ") && line.ends_with(" Work")), "{said}");
+        assert!(foot.tip(Piece::Plan(1)).unwrap().starts_with("Claude Code · Work · Max\nalex@example.com\nWeek "));
+        // The only one of its agent has none to be told from: the bar names
+        // the agent alone.
+        foot.tell_front(Some(("codex".into(), false)));
+        foot.lay_out((1400, 800), 1., None);
+        let mut said = String::new();
+        foot.describe(&mut said);
+        assert!(said.lines().any(|line| line.starts_with("foot-account local.codex ") && line.ends_with(" Codex")), "{said}");
+        // One that shares the reading of another is signed in as that is.
+        let shares = Profile { usage_of: "claude".into(), ..profile("claude@nightly", Agent::Claude, "Nightly") };
+        assert_eq!(foot.who(&shares), "kim@example.com");
+    }
+
     #[test]
     fn a_reading_two_profiles_share_is_one_plan_named_by_the_profile_it_is_first_of() {
         let of = |id: &str, name: &str, usage_of: &str| Profile { usage_of: usage_of.into(), ..profile(id, Agent::Claude, name) };
         let profiles = [of("claude", "", "claude"), of("claude@work", "Work", "claude@work"), of("claude@nightly", "Nightly", "claude@work"), of("claude@spare", "Spare", "claude")];
         let reading = |_: &str| Some(left(&[(Kind::Week, "", 40.)], Some(0)));
         let ids = |plans: Vec<Plan>| plans.into_iter().map(|plan| plan.id).collect::<Vec<_>>();
-        assert_eq!(ids(plans(&profiles, reading)), ["claude", "claude@work"]);
+        assert_eq!(ids(plans(&profiles, reading, nobody)), ["claude", "claude@work"]);
         // A computer of before tells no reading's first: each is its own,
         // as is one whose first is not among those told.
         let before = [of("claude", "", ""), of("claude@work", "Work", ""), of("claude@nightly", "Nightly", "claude@gone")];
-        assert_eq!(ids(plans(&before, reading)).len(), 3);
+        assert_eq!(ids(plans(&before, reading, nobody)).len(), 3);
     }
 
     #[test]
@@ -1207,7 +1266,7 @@ mod tests {
         let mut foot = Foot::default();
         let profiles = [profile("claude", Agent::Claude, ""), profile("claude@third", Agent::Claude, "third")];
         let reading = |id: &str| Some(if id == "claude" { left(&[(Kind::Week, "", 100.), (Kind::Week, "Fable", 82.)], Some(0)) } else { left(&[(Kind::FiveHours, "", 62.), (Kind::Week, "", 30.), (Kind::Week, "Fable", 95.)], Some(1)) });
-        foot.tell("local", plans(&profiles, reading));
+        foot.tell("local", plans(&profiles, reading, nobody));
         // Nothing in front: nothing of any account.
         foot.lay_out((1400, 800), 1., Some(284));
         assert!(foot.laid().account.is_none() && foot.laid().limits.is_empty());
@@ -1247,7 +1306,7 @@ mod tests {
     #[test]
     fn the_servers_and_kept_awake_stand_at_the_bars_end_and_say_whose_they_are() {
         let mut foot = Foot::default();
-        foot.tell("local", plans(&[profile("claude", Agent::Claude, "")], |_| Some(left(&[(Kind::Week, "", 40.)], Some(0)))));
+        foot.tell("local", plans(&[profile("claude", Agent::Claude, "")], |_| Some(left(&[(Kind::Week, "", 40.)], Some(0))), nobody));
         foot.tell_front(Some(("claude".into(), true)));
         assert!(foot.tell_end(Some(vec![("Vite", 5173), ("Python", 8000)]), Some((Cup::Held, true))));
         assert!(!foot.tell_end(None, Some((Cup::Held, true))));
@@ -1295,7 +1354,7 @@ mod tests {
             for awake in [Some((Cup::Held, true)), Some((Cup::Allowed, true)), None] {
                 for (updates, servers) in [(1, 0), (12, 3), (0, 1), (0, 0)] {
                     let mut foot = Foot::default();
-                    foot.tell("local", plans(&profiles, reading));
+                    foot.tell("local", plans(&profiles, reading, nobody));
                     foot.tell_front(Some((front.into(), new)));
                     foot.tell_end(Some(vec![("Vite", 5173); servers]), awake);
                     foot.tell_updates(here(&vec!["Codex 0.178.0 → 0.179.0"; updates]));
@@ -1342,7 +1401,7 @@ mod tests {
         }
         // Without its words the bar still says what new work starts with.
         let mut foot = Foot::default();
-        foot.tell("local", plans(&profiles, reading));
+        foot.tell("local", plans(&profiles, reading, nobody));
         foot.tell_front(Some(("claude".into(), true)));
         foot.lay_out((1400, 800), 1., None);
         assert!(foot.tip(Piece::Plan(0)).unwrap().starts_with("Claude Code · Max\n"));

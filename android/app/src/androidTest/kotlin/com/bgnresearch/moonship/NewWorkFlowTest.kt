@@ -6,7 +6,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.bgnresearch.moonship.bridge.ProjectDirectory
@@ -80,8 +82,19 @@ internal class NewWorkFlowTest : Tour() {
         assertNotEquals(project.id, work.id)
         waitFor("what was said", 60_000) { here.selected?.let(here::chat)?.items?.any { it.kind == "user" && it.text == "Say hello" } == true }
         assertNull(ui.runOnUiThread { fleet.newWork })
-        // Of the two rows with this folder "+" opens in the one that is in front.
+        // What is open in one folder are the tabs of one strip, whatever each was begun as.
         val tabs = ui.runOnUiThread { here.projects.listing.workspaces.first { it.id == project.id }.terminals }
+        assertTrue(tabs.isNotEmpty())
+        val strip = ui.runOnUiThread<List<Int>> { here.projects.tabs }
+        assertEquals((tabs + work.terminals).toSet(), strip.toSet())
+        for (id in strip) {
+            node("workspace-tabs").performScrollToNode(hasTestTag("workspace-tab-$id"))
+            node("workspace-tab-$id").assertIsDisplayed()
+        }
+        main { here.select(tabs.first()) }
+        assertEquals("in the same order from each of them", strip, ui.runOnUiThread<List<Int>> { here.projects.tabs })
+        main { here.select(work.terminals.first()) }
+        // Of the two rows with this folder "+" opens in the one that is in front.
         press("workspace-new-tab")
         go("launch-shell")
         waitFor("a second tab in its row", 30_000) { here.projects.listing.workspaces.first { it.id == work.id }.terminals.size == 2 && here.projects.active?.id == work.id }

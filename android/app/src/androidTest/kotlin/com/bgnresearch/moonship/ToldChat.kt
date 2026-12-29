@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -59,6 +60,7 @@ import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.kit.breaksWord
 import java.util.Locale
 import java.util.UUID
@@ -126,9 +128,11 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     /** The conversations its computer keeps, as one told them that was asked. */
     @Suppress("UNCHECKED_CAST")
     fun talks(vararg rows: Conversation) {
+        host.projects.take(ProjectListing(emptyList(), conversations = true))
         fun <T : Any> of(name: String) = ConversationBook::class.java.getDeclaredField("$name\$delegate").apply { isAccessible = true }.get(host.conversations) as T
         of<MutableState<List<Conversation>?>>("told").value = rows.toList()
         of<MutableLongState>("link").longValue = host.connectionId
+        ConversationBook::class.java.getDeclaredField("readAt").apply { isAccessible = true }.setLong(host.conversations, SystemClock.elapsedRealtime())
     }
     /** Which part of the conversation it tells by itself, as its next line begins with it. */
     fun tellsPart(part: JSONObject) { hello.put("part", part) }
@@ -376,9 +380,9 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     @Composable
     fun Waits() = LazyColumn(Modifier.fillMaxWidth().background(chatGround()).padding(horizontal = 18.dp), reverseLayout = true) { waits(room, room.waitRows(3)) }
 
-    /** What stands in the place of a conversation in which there is nothing. */
+    /** What stands in the place of a conversation in which there is nothing; [old]: with those of its agent that can be gone on with instead. */
     @Composable
-    fun Nothing() = Box(Modifier.fillMaxSize().background(chatGround())) { NothingSaid(room, session) }
+    fun Nothing(old: Boolean = false) = Box(Modifier.fillMaxSize().background(chatGround())) { NothingSaid(room, session, fleet = fleet.takeIf { old }) }
 
     private companion object {
         const val TERMINAL = 7

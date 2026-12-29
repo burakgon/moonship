@@ -361,7 +361,7 @@ impl Viewer {
             // From a page back to its Terminal; else to the page used last
             // here, or a new one.
             Command::Browser if bar.browsers.active.is_some() => {
-                if let Some(id) = bar.focus().filter(|&id| bar.same_workspace(id, here)) {
+                if let Some(id) = bar.focus().filter(|&id| bar.in_one_strip(id, here)) {
                     self.look_at(view, id);
                 }
             }
@@ -399,6 +399,39 @@ impl Viewer {
             }
             _ => {}
         }
+    }
+
+    /// A page of the strip or of a split fills the window, or what stands
+    /// around it comes back.
+    pub(super) fn fill_window(&mut self, view: View, key: u32) {
+        if self.bar.as_ref().is_some_and(|bar| bar.selection() != Some(key)) {
+            self.look_at(view, key);
+        }
+        if self.bar.as_mut().is_some_and(|bar| bar.fill(key)) {
+            self.show(view);
+        }
+    }
+
+    /// The list and the panel come back beside a page that filled the window.
+    /// Whether one did.
+    pub(super) fn unfill(&mut self, view: View) -> bool {
+        let filled = self.bar.as_mut().is_some_and(Bar::unfill);
+        if filled {
+            self.show(view);
+        }
+        filled
+    }
+
+    /// A page fills the window since the last event, or does no more, as where
+    /// another came in front: everything has its place anew.
+    pub(super) fn tend_filled(&mut self, view: View) {
+        let fills = self.bar.as_ref().is_some_and(|bar| bar.fills().is_some());
+        if std::mem::replace(&mut self.filled, fills) == fills {
+            return;
+        }
+        self.name_sidebar(view);
+        self.place();
+        view.request_frame();
     }
 
     /// Shows the page a workspace of this computer comes back to, if any.
@@ -455,8 +488,13 @@ impl Viewer {
         // What finds in it, loads it again and plays it.
         self.browser_page_items(view, menu, page, key);
         menu.rule();
-        // How it shows: its size and its profile, each a menu of its own
-        // with what holds at its end, and its tools.
+        // How it shows: whether it fills the window, its size and its
+        // profile, each a menu of its own with what holds at its end, and its
+        // tools.
+        if let Some(bar) = self.bar.as_ref().filter(|bar| bar.selection() == Some(key) || bar.browsers.slots.iter().any(|slot| slot.key == key)) {
+            menu.choose("Fill the Window", bar.fills() == Some(key), Offer::PageFill(key));
+            menu.key(&crate::app::shortcuts::label(Command::ZoomPane));
+        }
         let sizes = [("fit", "Full Size"), ("phone", "Phone Size"), ("tablet", "Tablet Size")];
         let size = if holds("phone") { "phone" } else if holds("tablet") { "tablet" } else { "fit" };
         let mut sub = Menu::new();
@@ -531,6 +569,7 @@ impl Viewer {
                 self.look_at(view, key);
             }
             Offer::PageBeside(key) if self.bar.as_mut().and_then(|bar| bar.page_beside(key)).is_some() => self.look_at(view, key),
+            Offer::PageFill(key) => self.fill_window(view, key),
             _ => {}
         }
     }

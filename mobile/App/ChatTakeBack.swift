@@ -22,22 +22,29 @@ extension ChatFeed {
                 || item.text.hasPrefix("A new conversation begins here: "))
     }
 
-    /// A message the conversation can go back to now: nothing runs, nothing is asked.
-    func editable(_ item: ChatItem) -> Bool {
-        !busy && (state?.asks ?? []).isEmpty && isPlaceToGoBack(item)
-    }
+    /// The chat's program says that it can do this.
+    func can(_ word: String) -> Bool { state?.can.contains(word) == true }
 
-    /// One that it can go back to once its agent rests: it began a turn in the conversation the
-    /// agent is in. None before its computer has told all that is new: more may have been said since.
+    /// Nothing runs, and nothing is asked.
+    var isStill: Bool { !busy && (state?.asks ?? []).isEmpty }
+
+    /// A message the conversation can go back to now: where its agent is stopped for it first
+    /// (0.55) also while that works.
+    func editable(_ item: ChatItem) -> Bool { (isStill || can("anytime")) && isPlaceToGoBack(item) }
+
+    /// One that it can go back to once its agent rests: any that this one has, where its program
+    /// says so (0.55), else one that began a turn. One the agent has not read is taken back in
+    /// another way. None before its computer has told all that is new: more may have been said since.
     func isPlaceToGoBack(_ item: ChatItem) -> Bool {
-        guard ready, item.kind == "user", item.turn == nil, ["sent", "unsure"].contains(item.state ?? ""), !copied(item),
+        guard ready, item.kind == "user", item.turn == nil || can("midturn"), item["unread"]?.bool != true,
+            ["sent", "unsure"].contains(item.state ?? ""), !copied(item),
             !items.contains(where: { $0.at > item.at && Self.begins($0) })
         else { return false }
         // In the agent's own Terminal one that was typed there is as good.
         if goesBackThere { return going == nil }
-        // Only a message that went from a client has a key: one the agent's
-        // own transcript brought is no place the program goes back to.
-        return state?.can.contains("rewind") == true && item["key"]?.string?.isEmpty == false
+        // A message that went from a client has a key: one that the agent's own transcript brought
+        // an older program cannot go back to.
+        return can("rewind") && (can("typed") || item["key"]?.string?.isEmpty == false)
     }
 
     /// The last message that can be gone back to, whose button stands in sight.
@@ -60,6 +67,12 @@ extension ChatFeed {
 
     /// Why the files cannot be taken back with the message, or nil where they can.
     func filesStay(_ item: ChatItem, others: [ChatFeed]) -> String? {
+        if item.turn != nil {
+            return String(
+                localized:
+                    "The files stay as they are: this was sent while the agent worked, and how they were just then was not kept."
+            )
+        }
         func bare(_ folder: String?) -> String {
             (folder ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         }
@@ -113,6 +126,8 @@ extension ChatFeed {
     func rewind(_ item: ChatItem, files: Bool) {
         guard acts() else { return }
         var line: [String: Any] = ["do": "rewind", "id": item.id]
+        // Whatever it does by now: the question said that it is stopped.
+        if can("anytime") { line["stop"] = true }
         if files {
             line["files"] = true
             // In every repository or in none: the question named them.
@@ -136,9 +151,87 @@ extension ChatFeed {
         }
     }
 
+    // MARK: What the agent has not processed
+
+    /// Whether a message that the agent has and has not read comes back from it to be changed (0.55):
+    /// one of the person's own, until its turn was stopped.
+    func comesBackUnread(_ item: ChatItem) -> Bool {
+        guard ready, can("unsend"), item.kind == "user", item["unread"]?.bool == true, item.sender == nil,
+            item["in"]?.string == nil
+        else { return false }
+        return !items.contains { $0.kind == "turn" && $0.id == item.turn && $0["end"]?.string == "stopped" }
+    }
+
+    /// That one into the field, once the agent let go of it; else why not, over the field.
+    func takeUp(_ item: ChatItem) {
+        guard acts(), !takingUp.contains(item.id) else { return }
+        problemWithSend = nil
+        takingUp.insert(item.id)
+        comingBack = [item]
+        Task {
+            defer { takingUp.remove(item.id) }
+            do {
+                given(try await session.request(["do": "drop", "id": item.id], again: false), of: item)
+            } catch ChatFailure.refused(let why) {
+                comingBack = []
+                problemWithSend = why
+            } catch {}
+        }
+    }
+
+    /// The last message that waits, in the queue or with the agent, which ↑ in the empty field takes
+    /// up to be changed, as an agent's own program does (0.55).
+    @discardableResult func takeUpLast() -> Bool {
+        guard editing == nil, ready else { return false }
+        let queued = queued.last { $0.sender == nil && $0.changing == nil && $0.awaits.isEmpty }
+        let unread = items.last(where: comesBackUnread)
+        switch (queued, unread) {
+        case (let one?, nil): change(one)
+        case (let one?, let read?) where one.at >= read.at: change(one)
+        case (_, let read?): takeUp(read)
+        case (nil, nil): return false
+        }
+        return true
+    }
+
+    /// What a stop is asked for beside itself: what the agent has not processed comes back, as with
+    /// Esc in its own program (0.55), into an empty field also the message that it had only begun to
+    /// think about.
+    func takesWithStop() -> String? {
+        guard can("recall") else { return nil }
+        let free = editing == nil && draft.isEmpty && attached.isEmpty && reading == 0 && extras.empty
+        // Should the line break before the answer, their words are here still.
+        let last = items.last { $0.kind == "user" && $0.sender == nil && $0["in"]?.string == nil }?.id
+        comingBack = items.filter { $0["unread"]?.bool == true && $0.sender == nil || free && $0.id == last }
+        return free ? "all" : "unread"
+    }
+
+    /// The words that came back with an answer, before what stands in the field: nothing where the
+    /// agent had processed all of them.
+    func given(_ answer: [String: ChatValue], of item: ChatItem? = nil) {
+        comingBack = []
+        goOn(by: answer)
+        let files = answer["files"]?.array ?? item?["files"]?.array ?? []
+        let words = answer["text"]?.string ?? item?.text ?? ""
+        guard !words.isEmpty || !files.isEmpty else { return }
+        giveBack(ChatShared(words, ChatDraftExtras(files: files)))
+        goesOn = true
+    }
+
+    /// The line broke before such an answer. Those that are in the conversation no more as that is
+    /// told anew were let go: their words are nowhere but here.
+    private func cameBack() {
+        let gone = comingBack.filter { one in !items.contains { $0.id == one.id } }
+        comingBack = []
+        for one in gone.reversed() {
+            giveBack(ChatShared(one.text, ChatDraftExtras(files: one["files"]?.array ?? [])))
+        }
+    }
+
     /// The line broke before the answer to a going back. Where it was done after all, its message is in the
     /// conversation no more as that is told anew, and its words are nowhere but here: they go into the field.
     func wentBack() {
+        cameBack()
         guard let item = goingBack else { return }
         goingBack = nil
         guard !items.contains(where: { $0.id == item.id }),
@@ -250,6 +343,7 @@ struct ChatRewindQuestion: ViewModifier {
                             localized:
                                 "Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are."
                         ))
+            let works = feed.isStill ? "" : String(localized: "\(feed.agentName) is at work: it is stopped first.") + "\n\n"
             let goes =
                 there
                 ? String(
@@ -260,7 +354,7 @@ struct ChatRewindQuestion: ViewModifier {
                     localized:
                         "\(message) returns to the field to be edited and sent again, and the conversation goes back to before it. Undo brings it all back."
                 )
-            Text(verbatim: goes + "\n\n" + files)
+            Text(verbatim: works + goes + "\n\n" + files)
         }
     }
 }

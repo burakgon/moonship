@@ -207,7 +207,7 @@ fn without_a_project(app: &mut App) -> bool {
 fn new_work_out_of_the_home_folder_is_without_a_project() {
     let host = Client::new();
     let mut app = orbit(&host);
-    app.ask("command 344"); // New Terminal in Home Folder
+    super::temp::terminal_in_home(&mut app);
     let temp = |app: &mut App| app.scene().lines().find(|line| line.starts_with("temp local.")).map(str::to_owned);
     until(|| temp(&mut app).is_some_and(|row| row.contains(" front 2 | ")));
     app.ask("command 81");

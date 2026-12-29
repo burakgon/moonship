@@ -463,7 +463,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     if (room.loadingOlder) item("older") { Older() }
                 } }
                 PinchSays(pinching, Modifier.align(Alignment.Center))
-                if (room.items.all { it.tellsPlace } && waits.isEmpty() && cloning == null) NothingSaid(room, session, list)
+                if (room.items.all { it.tellsPlace } && waits.isEmpty() && cloning == null) NothingSaid(room, session, list, state.fleet)
                 // Not over the one line a phone held sideways keeps while one writes.
                 if (!stand.follows && !atEnd && !nearEnd && rows.isNotEmpty() && !crowdedWhileWriting())
                     ToEnd(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp), new = stand.unseen) {
@@ -574,7 +574,7 @@ private fun Modifier.ends(ground: Color, length: Dp) = drawWithContent {
 /** The place of a conversation in which there is nothing: why it cannot be had, that it is being read, or who is there to be talked to. That its computer
  * is away its foot says. */
 @Composable
-internal fun NothingSaid(room: ChatRoom, session: Session, list: LazyListState? = null) {
+internal fun NothingSaid(room: ChatRoom, session: Session, list: LazyListState? = null, fleet: Fleet? = null) {
     val refused = room.refused
     // What was made for it is said at the foot of the list, and never under this.
     val told by remember(list) { derivedStateOf { list?.layoutInfo?.visibleItemsInfo.orEmpty().sumOf { it.size } } }
@@ -582,36 +582,8 @@ internal fun NothingSaid(room: ChatRoom, session: Session, list: LazyListState? 
         refused != null && room.outer != null -> HelperUnread(room, refused)
         room.outer != null -> if (room.ready || !room.host.online) Unit else PlaceState(PlaceState.Reading, "", tag = "chat-place", failed = "", empty = PlaceWords(""))
         refused != null -> PlaceState(PlaceState.Failed, "", tag = "chat-place", failed = said(refused), empty = PlaceWords(""))
-        room.ready -> Beginning(room, session, if (told > 0) with(LocalDensity.current) { told.toDp() } + ENDS else 0.dp)
+        room.ready -> ChatBeginning(room, session, fleet, if (told > 0) with(LocalDensity.current) { told.toDp() } + ENDS else 0.dp)
         room.host.online && room.items.isEmpty() -> PlaceState(PlaceState.Reading, "", tag = "chat-place", failed = "", empty = PlaceWords(""))
-    }
-}
-
-/** A conversation nothing was said in yet: who answers, where it works and with which model, in the middle of the room; as much of it as has a place there. */
-@Composable
-private fun Beginning(room: ChatRoom, session: Session, above: Dp) {
-    val host = room.host
-    val workspace = host.projects.listing.workspace(session.id)
-    val folder = room.line.folder?.ifEmpty { null } ?: session.workspaceFolder
-    val place = listOf(workspace?.project?.ifEmpty { null } ?: folder.trimEnd('/').substringAfterLast('/'), workspace?.on.orEmpty()).filter { it.isNotEmpty() }
-    val model = modelWords(room.state)
-    Layout(listOf({ AgentTile(ChatStart.agent(host.facts[room.terminal], room.hello?.agent), 52.dp) }, {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(room.agentName(), color = ink.text, style = Type.title, textAlign = TextAlign.Center)
-            if (place.isNotEmpty()) NameText(visibleText(place.joinToString(" · ")), color = ink.muted, style = Type.row, align = TextAlign.Center)
-            if (model.isNotEmpty()) Text(model, color = ink.muted, style = Type.row, textAlign = TextAlign.Center)
-        }
-    }), Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = above).semantics(mergeDescendants = true) {}.testTag("chat-beginning")) { (tiles, words), constraints ->
-        val own = Constraints(maxWidth = constraints.maxWidth)
-        val who = words.first().measure(own)
-        val tile = tiles.first().measure(own)
-        val high = constraints.maxHeight
-        val all = tile.height + 14.dp.roundToPx() + who.height
-        layout(constraints.maxWidth, high) {
-            val top = (high - if (all <= high) all else who.height) / 2
-            if (all <= high) tile.placeRelative((constraints.maxWidth - tile.width) / 2, top)
-            if (top >= 0) who.placeRelative((constraints.maxWidth - who.width) / 2, if (all <= high) top + all - who.height else top)
-        }
     }
 }
 
@@ -716,8 +688,15 @@ private fun Said(room: ChatRoom, fleet: Fleet, item: ChatItem, spot: ChatSpot?, 
             // The agent has it and has not read it (0.48). As its turn was stopped it let go of it.
             item.json.opt("unread") == true -> {
                 val stopped = remember(room.items, item.turn) { room.items.any { it.id == item.turn && it.json.optString("end") == "stopped" } }
-                Text(t(if (stopped) R.string.chat_unread_stopped else R.string.chat_unread), Modifier.padding(top = 4.dp).fillMaxWidth(.84f).testTag("unread-${item.id}"),
-                    color = ink.muted, style = Type.second, textAlign = TextAlign.End)
+                val words = @Composable { modifier: Modifier ->
+                    Text(t(if (stopped) R.string.chat_unread_stopped else R.string.chat_unread), modifier.testTag("unread-${item.id}"), color = ink.muted, style = Type.second, textAlign = TextAlign.End)
+                }
+                // Until it is read it can be taken back and changed (0.55).
+                if (!room.unread.comesBack(item)) words(Modifier.padding(top = 4.dp).fillMaxWidth(.84f))
+                else FlowRow(Modifier.fillMaxWidth(.84f), Arrangement.spacedBy(12.dp, Alignment.End), itemVerticalAlignment = Alignment.CenterVertically) {
+                    words(Modifier)
+                    WordButton(t(R.string.queue_edit), "unread-edit-${item.id}", enabled = !room.unread.asks(item)) { room.unread.takeUp(item) }
+                }
             }
         }
     }

@@ -138,6 +138,9 @@ import Testing
 
     @Test func anAccountWithAProblemSaysItShortOrNothingAndOneAskedShowsTheTrack() throws {
         let tr = try turkish
+        // Who is signed in there, where the computer tells it.
+        #expect(PlanReading(json: #"{"read":1,"plan":"Max","windows":[],"account":"kim@example.com"}"#)?.who == "kim@example.com")
+        #expect(PlanReading(json: #"{"read":1,"plan":"Max","windows":[]}"#)?.who == "")
         let out = PlanReading(json: #"{"read":1,"problem":"signed out","why":""}"#)
         #expect(PlanLeft.of(out, agent: "claude", asking: false, bundle: english) == .words("Not signed in"))
         #expect(PlanLeft.of(out, agent: "agy", asking: true, bundle: tr) == .words("Giriş yapılmadı"))

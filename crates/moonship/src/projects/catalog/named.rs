@@ -2,7 +2,7 @@
 //! work it is wherever that is listed. The first words of a task, which name a
 //! workspace where nobody did, only stand in until its conversation has a
 //! title of its own.
-use super::super::names::first_line;
+use super::super::names::{first_line, unquoted};
 use super::*;
 use crate::review::workspaces::slug;
 
@@ -58,6 +58,21 @@ impl Data {
         };
         self.given = told().unwrap_or_else(|| self.workspaces.iter().filter(|w| looks_given(w)).map(|w| w.id.clone()).collect());
         self.keep_given();
+        self.unquote();
+    }
+
+    /// Until 0.55 a name that the words of a task made had also a quote that
+    /// opens in it and closes in what was cut off. Not where another has the
+    /// name without it.
+    fn unquote(&mut self) {
+        for at in 0..self.workspaces.len() {
+            let w = &self.workspaces[at];
+            let title = unquoted(&w.title);
+            let used = || self.workspaces.iter().any(|other| other.folder == w.folder && other.title.to_lowercase() == title.to_lowercase());
+            if title != w.title && !title.is_empty() && !self.given.contains(&w.id) && !used() {
+                self.workspaces[at].title = title;
+            }
+        }
     }
 }
 
@@ -117,6 +132,14 @@ mod tests {
         // Without a task there is nothing it could have come from.
         assert!(!from_task("Add offline reading to notes", None));
         assert!(from_task("Task", Some("...")));
+    }
+
+    #[test]
+    fn a_quote_that_never_closes_leaves_the_names_that_nobody_gave() {
+        let mut data = Data { workspaces: vec![beside('a', "/work/orbit", "\"Fix the login of"), beside('b', "/work/orbit", "\"Mine"), beside('c', "/work/orbit", "\"Two"), beside('d', "/work/orbit", "Two")], ..Data::default() };
+        data.give(&"b".repeat(32));
+        data.unquote();
+        assert_eq!(data.workspaces.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["Fix the login of", "\"Mine", "\"Two", "Two"]);
     }
 
     #[test]

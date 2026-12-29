@@ -101,7 +101,7 @@ extension Fleet {
                 terminal.jumpPrompt(forward: true)
             }
         }
-        let order = host.projects.row(for: terminal.id)?.terminals ?? host.layout.ordered
+        let order = host.tabOrder
         for (i, id) in order.prefix(9).enumerated() {
             bind("Terminal \(i + 1)", String(i + 1)) { host.selectFromKeyboard(id) }
         }

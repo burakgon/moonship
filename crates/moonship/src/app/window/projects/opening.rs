@@ -124,8 +124,8 @@ pub(in super::super) struct Opening {
     /// The workspace it opens in, where the window names it, and what keeps
     /// a new Terminal in front taken for it there until its number comes.
     into: Option<(String, Arc<()>)>,
-    /// The ended run of an action that this one takes the place of: its tab
-    /// goes once this one is there.
+    /// The ended run of an action that this one takes the place of, or the
+    /// chat in which nothing was said: its tab goes once this one is there.
     instead_of: Option<u32>,
     /// A run was closed for it: where the focus went with that is nobody's
     /// choice.
@@ -1260,7 +1260,8 @@ impl Viewer {
                         self.opening_failed(view, "Could not select new terminal.");
                         return;
                     }
-                    if let Some(run) = job.instead_of.take() {
+                    // A chat somebody wrote in meanwhile stays.
+                    if let Some(run) = job.instead_of.take().filter(|&run| run != id && !self.talks.touched(&job.route, run)) {
                         let _ = self.requests.send((Request::Close { id: run, helpers: false }, None));
                     }
                     id

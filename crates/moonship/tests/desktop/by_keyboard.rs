@@ -59,7 +59,7 @@ fn a_key_goes_round_the_parts_of_the_window_and_each_is_as_it_was_left() {
     // each where it was.
     assert_eq!(round(&mut app, false), link);
     assert_eq!(round(&mut app, false), "");
-    assert!(app.scene().contains(&caret), "{}", app.scene());
+    see(&mut app, &caret);
     assert_eq!(round(&mut app, false), "");
     see(&mut app, "\nfiles tree-keys ");
     until(|| !app.scene().contains(&caret));

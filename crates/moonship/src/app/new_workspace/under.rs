@@ -7,7 +7,6 @@ use super::*;
 use crate::app::{
     conversations::Conversation,
     look as the,
-    menus::Command,
     new_work::{
         Do, Kind, On, above,
         find::{Within, open_key},
@@ -19,26 +18,16 @@ use crate::app::{
     theme::scale as size,
 };
 
-/// The conversations: what parts them from the card, their heading, and
-/// each one's row; three at most, and four of what was found.
-const GAP: f64 = 18.;
-const HEAD: f64 = 24.;
-const ROW: f64 = 34.;
+/// Three conversations at most, and four of what was found.
 const RECENT_MOST: usize = 3;
 const FOUND_MOST: usize = 4;
 /// The line of the two ways beside a new project.
 const HAVE_GAP: f64 = 20.;
 const HAVE: f64 = 24.;
 const LINK_PAD: f64 = 7.;
-/// A row's tile, and how round a row and a tile are.
+/// A row's tile, and how round that is.
 const TILE: f64 = 20.;
-const ROUND: f64 = 9.;
 const TILE_ROUND: f64 = 6.;
-
-/// What the heading's link says, with the keys of Resume a Conversation.
-pub(super) fn all() -> String {
-    crate::app::shortcuts::hint("All Conversations", Command::ResumeConversation).replace(['(', ')'], "")
-}
 
 /// How long ago an agent last worked somewhere, as a person says it.
 pub(super) fn ago(now: u64, then: u64) -> String {
@@ -168,7 +157,7 @@ impl NewWorkspace {
         let what = self.what(world, room);
         let have = matches!(what, What::Have(_));
         let count = if have { usize::from(what.count() > 0) } else { what.count() };
-        (count, move |n: usize| if n == 0 { 0. } else if have { HAVE_GAP + HAVE } else { GAP + HEAD + n as f64 * ROW })
+        (count, move |n: usize| if n == 0 { 0. } else if have { HAVE_GAP + HAVE } else { recent::GAP + recent::HEAD + n as f64 * recent::ROW })
     }
 
     /// Lays it out under `foot`, with as many rows as have room.
@@ -199,9 +188,9 @@ impl NewWorkspace {
             What::Lines(_, _, lines) => lines.truncate(shown),
             What::Have(_) => {}
         }
-        let heading = Rect { x: column.x + px(4.), y: foot + px(GAP), width: column.width - px(8.), height: px(HEAD) };
+        let heading = Rect { x: column.x + px(4.), y: foot + px(recent::GAP), width: column.width - px(8.), height: px(recent::HEAD) };
         let (says, aside) = match &what {
-            What::Recent(_) => ("Recent", all()),
+            What::Recent(_) => (recent::SAYS, recent::all()),
             What::Lines(says, aside, _) => (*says, (*aside).to_owned()),
             What::Have(_) => ("", String::new()),
         };
@@ -209,7 +198,7 @@ impl NewWorkspace {
         // The heading stays whole, and what is beside it only where it has
         // room.
         let aside = (!aside.is_empty() && aside_wide + wide(Style::Tab, says) + px(12.) <= heading.width).then(|| (Rect { x: heading.x + heading.width - aside_wide, width: aside_wide, ..heading }, aside));
-        let rows = (0..what.count()).map(|n| Rect { x: column.x, y: heading.y + px(HEAD + ROW * n as f64), width: column.width, height: px(ROW) }).collect();
+        let rows = (0..what.count()).map(|n| Rect { x: column.x, y: heading.y + px(recent::HEAD + recent::ROW * n as f64), width: column.width, height: px(recent::ROW) }).collect();
         Some(Under { heading: Some((heading, says)), aside, rows, what })
     }
 
@@ -255,10 +244,10 @@ impl NewWorkspace {
         for (n, r) in under.rows.iter().enumerate() {
             let part = if matches!(under.what, What::Recent(_)) { Part::Resume(n) } else { Part::Under(n) };
             if self.hover == Some(part) {
-                p.fill(*r, ROUND, theme.over());
+                p.fill(*r, recent::ROUND, theme.over());
             }
             if keys && self.focus == part {
-                the::ring(p, *r, ROUND, theme);
+                the::ring(p, *r, recent::ROUND, theme);
             }
             let right = r.x + r.width - p.px(4.);
             let end = |p: &mut Paint<'_, '_>, words: &str, style: Style| {
@@ -269,10 +258,7 @@ impl NewWorkspace {
             match &under.what {
                 What::Recent(rows) => {
                     let Some(conversation) = rows.get(n) else { continue };
-                    p.sized(Rect { x: r.x + p.px(4.), width: p.px(16.), ..*r }, Icon::agent(&conversation.agent), 15., c.secondary);
-                    let to = end(p, &when(world.bar(&self.aim.at), conversation, now), Style::Entry);
-                    let x = r.x + p.px(4. + 16. + 11.);
-                    p.text(Rect { x, width: to - x, ..*r }, &visible(&conversation.title), Style::Quiet, Align::Start, c.label);
+                    recent::row(p, theme, *r, conversation, &recent::when(world.bar(&self.aim.at), conversation, now, None), false);
                 }
                 What::Lines(_, _, lines) => {
                     let Some(line) = lines.get(n) else { continue };
@@ -313,7 +299,7 @@ impl NewWorkspace {
                     let _ = writeln!(out, "new-recent-all page {r} {says}");
                 }
                 for (n, (row, conversation)) in under.rows.iter().zip(rows).enumerate() {
-                    let _ = writeln!(out, "new-recent {n} {row} {} | {} | {}", conversation.agent, visible(&conversation.title), when(world.bar(&self.aim.at), conversation, now));
+                    let _ = writeln!(out, "new-recent {n} {row} {} | {} | {}", conversation.agent, visible(&conversation.title), recent::when(world.bar(&self.aim.at), conversation, now, None));
                     // The one under the pointer is lit: a press resumes it.
                     if self.hover == Some(Part::Resume(n)) {
                         let _ = writeln!(out, "new-recent-lit {n} {row}");
@@ -358,21 +344,6 @@ impl Under {
 
 const HAVE_SAYS: &str = "Have it already?";
 const FOUND: &str = if cfg!(target_os = "macos") { "Found on This Mac" } else { "Found on This Computer" };
-
-/// When a conversation was last used, as the Resume card says it, after
-/// the account that keeps it where another one does.
-fn when(bar: &Bar, conversation: &Conversation, now: u64) -> String {
-    let age = match (conversation.terminal, conversation.elsewhere()) {
-        (Some(_), _) => "Open".to_owned(),
-        (None, true) => "Running".to_owned(),
-        (None, false) => crate::app::shipping::age(now, conversation.used / 1000),
-    };
-    let profile = bar.projects.profiles.iter().flatten().find(|profile| !conversation.profile.is_empty() && profile.id == conversation.profile);
-    match profile.map(|profile| if profile.name.is_empty() { profile.title.as_str() } else { profile.name.as_str() }) {
-        Some(account) => format!("{account} · {age}"),
-        None => age,
-    }
-}
 
 #[cfg(test)]
 mod tests {

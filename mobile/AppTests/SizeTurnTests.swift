@@ -1,10 +1,10 @@
-import MoonshipBridge
 import OSLog
 import SwiftUI
 import Testing
 import UIKit
 
 @testable import Moonship
+@testable import MoonshipBridge
 
 private func size(_ columns: UInt16, _ rows: UInt16, ground: UInt32 = 0x111111) -> GridSize {
     GridSize(columns: columns, rows: rows, cellWidth: 24, cellHeight: 45, colors: [0xe5e5e5, ground, 0xbababa])
@@ -244,6 +244,12 @@ private enum Word: Equatable {
         func write(_ data: Data) { frames.withLock { $0.append(data) } }
         func close() { stream.continuation.finish() }
 
+        /// How often it was asked just that.
+        func asked(_ request: Request) -> Int {
+            guard let words = try? request.encode() else { return 0 }
+            return frames.withLock { $0 }.count { $0.count > words.count && $0.suffix(words.count) == words }
+        }
+
         var said: [Word] {
             let known: [(Word, Data?)] =
                 ([folded, open, desk] + besideThePanel).flatMap { size in
@@ -305,6 +311,15 @@ private enum Word: Equatable {
         }
 
         func screen(_ size: GridSize) { terminal.ingest(.attached(size.columns, size.rows, 0)) }
+
+        /// Somebody read some rows back in it. The first one that is seen.
+        func readsBack() throws -> UInt64 {
+            terminal.ingest(.output(Data((0..<120).map { "row \($0)\r\n" }.joined().utf8)))
+            try #require(terminal.beginPan())
+            _ = terminal.pages.move(-18, on: terminal)
+            terminal.finishPan()
+            return try #require(terminal.historyTop)
+        }
 
         /// It stands in this phone's size.
         func settles() {
@@ -422,11 +437,7 @@ private enum Word: Equatable {
         let stand = try await Stand()
         defer { stand.ends() }
         stand.settles()
-        stand.terminal.ingest(.output(Data((0..<120).map { "row \($0)\r\n" }.joined().utf8)))
-        try #require(stand.terminal.beginPan())
-        _ = stand.terminal.pages.move(-18, on: stand.terminal)
-        stand.terminal.finishPan()
-        try #require(stand.terminal.showingHistory)
+        _ = try stand.readsBack()
         _ = stand.news()
         stand.host.active(false)
         #expect(!stand.news().contains(.back))
@@ -435,6 +446,106 @@ private enum Word: Equatable {
         // At its end again it is claimed.
         stand.terminal.bottom()
         #expect(stand.news().contains(.claim(49)))
+    }
+
+    /// Whoever left it while they read some rows back found it in the window's size as they opened it again, in letters
+    /// too small to read, until they had gone to its end.
+    @Test func whatWasReadBackComesInThisPhonesSizeToo() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        stand.settles()
+        let top = try stand.readsBack()
+        stand.host.select(2)
+        stand.host.select(1)
+        #expect(stand.news() == [.back, .claim(49), .view])
+        #expect(stand.terminal.historyTop == top)
+        // The window's comes first, and its rows are asked for in the one that fits.
+        stand.screen(desk)
+        #expect(stand.wire.asked(.scroll(1, top)) == 0)
+        stand.terminal.ingest(.attached(49, 40, 0))
+        stand.terminal.ingest(.numbered(81))
+        try await stand.until { stand.wire.asked(.scroll(1, top)) == 1 }
+        #expect(stand.news().isEmpty)
+    }
+
+    /// And so did who was away for a moment while somebody worked at the computer.
+    @Test func whatIsReadBackIsTakenBackFromAnother() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        stand.settles()
+        _ = try stand.readsBack()
+        stand.host.active(false)
+        _ = stand.news()
+        stand.screen(desk)
+        stand.host.active(true)
+        #expect(stand.news() == [.ping, .claim(49)])
+    }
+
+    /// Nor does a finger have to go to its end first.
+    @Test func aFingerOnWhatIsReadBackTakesItFromAnother() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        stand.settles()
+        _ = try stand.readsBack()
+        _ = stand.news()
+        stand.screen(desk)
+        #expect(stand.terminal.showingHistory)
+        stand.terminal.reclaimSize()
+        #expect(stand.news() == [.claim(49)])
+        // In its own size nothing is taken from under who reads.
+        stand.screen(folded)
+        stand.terminal.reclaimSize()
+        #expect(stand.news().isEmpty)
+    }
+
+    /// Until its chat says in which form it goes on, a session is taken for a chat, which has no size here. One that
+    /// went on in its agent's own program stood in the window's size as it was opened, until something else changed.
+    @Test func aChatThatGoesOnInItsTerminalHasItsSizeWithThatWord() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        let chat = "chat-" + UUID().uuidString
+        stand.host.layout.chats[1] = chat
+        stand.host.reconcile()
+        #expect(stand.terminal.covered && stand.terminal.showsChatView)
+        stand.screen(desk)
+        _ = stand.news()
+        func says(_ form: String) throws {
+            for told in [
+                #"{"hello":1,"epoch":"e","chat":"\#(chat)"}"#, #"{"n":0,"state":{"phase":"quiet","form":"\#(form)"}}"#,
+            ] {
+                let line = try JSONDecoder().decode([String: ChatValue].self, from: Data(told.utf8))
+                stand.terminal.chatFeed().session.apply(line)
+            }
+        }
+        try says("terminal")
+        #expect(!stand.terminal.covered && !stand.terminal.showsChatView)
+        // Its view comes for the chat's, and measures itself.
+        stand.terminal.fit(folded)
+        #expect(stand.news() == [.claim(49)])
+        stand.screen(folded)
+        #expect(stand.terminal.shown === stand.terminal.live && stand.terminal.live?.columns == 49)
+        // As a chat again it has none: who looks at it at the computer has it back.
+        try says("chat")
+        #expect(stand.terminal.covered && stand.news() == [.back])
+    }
+
+    @Test func aViewThatMeasuresItselfIsInSightWhateverWasTold() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        stand.settles()
+        for chat in [true, false] {
+            if chat { stand.terminal.cover(true) } else { stand.terminal.setPreviewOnly(true) }
+            #expect(stand.news() == [.back])
+            stand.terminal.fit(folded)
+            #expect(!stand.terminal.covered && !stand.terminal.previewOnly && stand.news() == [.claim(49)])
+            stand.screen(folded)
+        }
+        // Where a chat does stand in its place it has none.
+        stand.host.layout.talks[1] = "one"
+        stand.host.showTalk(1, as: .chat)
+        _ = stand.news()
+        stand.terminal.fit(open)
+        #expect(stand.terminal.covered && stand.news().isEmpty)
     }
 
     /// The line over the keys says what is in the way of typing, and takes three rows. Who

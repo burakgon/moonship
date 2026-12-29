@@ -99,10 +99,16 @@ pub struct Back {
     /// first of the turns that go began, among those it is told in; or why
     /// that is not known.
     pub ways: Vec<Goes>,
-    /// The turn before it, if one was.
+    /// The turn before it, if one was; of one that was sent into a turn, that.
     pub previous: Option<String>,
-    /// It and all that came after it.
+    /// It and all that came after it: after it was read, where that was in the
+    /// middle of a turn.
     pub gone: Vec<String>,
+    /// The messages among them that the agent has, the first first (0.55).
+    pub said: Vec<J>,
+    /// Nobody asked for it, as it takes a message back that nothing was done
+    /// for: nothing of it is told, nor undone.
+    pub silent: bool,
 }
 
 impl Back {
@@ -119,12 +125,18 @@ impl Back {
                 (_, None) => {}
             }
         }
-        if ways.is_empty() { Err(NO_FILES.into()) } else { Ok((ways, stay)) }
+        let midway = self.ways.iter().any(|goes| goes.to.as_ref().is_err_and(|why| why == MIDWAY));
+        if ways.is_empty() { Err(if midway { MIDWAY } else { NO_FILES }.into()) } else { Ok((ways, stay)) }
     }
 }
 
 /// Why no files go back with a turn.
 pub const NO_FILES: &str = "This turn has no checkpoint of its files.";
+/// Why none do with a message that was sent into one.
+const MIDWAY: &str = "It was sent while the agent worked, and how the files were just then was not kept.";
+/// What a message sent into a turn has once it was read (0.55): the last item
+/// of what the agent had done by then, which going back to it leaves.
+pub const READ: &str = "readAfter";
 
 impl Talk {
     /// Turns that began or ended since the last call.
@@ -134,6 +146,9 @@ impl Talk {
 
     /// The members of a `turn` item a driver's own `set` leaves out, kept.
     pub(super) fn carry(&self, mut item: J) -> J {
+        if item.str("kind") == Some("user") {
+            return self.read_after(item);
+        }
         if item.str("kind") != Some("turn") {
             return item;
         }
@@ -175,37 +190,76 @@ impl Talk {
         self.put(item);
     }
 
-    /// The going back to before message `id` is, if it can be: only while
-    /// nothing runs, nothing asks and the chat has the conversation, and
-    /// only to a message that began a turn. In a conversation that goes on
-    /// in its Terminal, also to one typed there.
-    pub fn back_to(&self, id: &str, driver: &dyn Driver) -> Result<Back, Refusal> {
+    /// A message sent into a turn, with the last of what the agent had done
+    /// there as it read it: marked as that is told, by the driver or here.
+    fn read_after(&self, item: J) -> J {
+        if item.str("turn").is_none() || item.get(READ).is_some() || super::unread::is(&item) {
+            return item;
+        }
+        let Some(old) = item.str("id").and_then(|id| self.item(id)) else { return item };
+        let read = match old.str(READ) {
+            Some(read) => Some(read.to_owned()),
+            None if super::unread::is(&old) => {
+                // Who sent another message is none of what was done.
+                let mark = |entry: &&Entry| entry.kind == "note" && entry.id.strip_suffix("-task").is_some_and(|id| self.ids.contains_key(id));
+                let done = |entry: &&Entry| entry.kind != "user" && !mark(entry) && (entry.turn.is_some() || entry.kind == "turn");
+                self.entries.iter().rev().find(done).map(|entry| entry.id.clone())
+            }
+            None => None,
+        };
+        read.into_iter().fold(item, |item, read| item.with(READ, read))
+    }
+
+    /// Whether the agent goes back in its conversation here at all, whatever
+    /// message is pressed.
+    pub fn may_go_back(&self, driver: &dyn Driver) -> Result<(), Refusal> {
         let there = driver.follows();
         if there && !driver.opens() || !there && !driver.can_go_back() {
             return Err("This agent cannot go back in a conversation.".into());
         }
-        if there {
-            // Known before any message is pressed, and so for every one.
-            if let Some(refusal) = self.told.get(open::BACK).and_then(Refusal::told) {
-                return Err(refusal);
-            }
+        self.told.get(open::BACK).filter(|_| there).and_then(Refusal::told).map_or(Ok(()), Err)
+    }
+
+    /// Whether nothing runs and nothing asks, as going back needs it. What
+    /// works in the background of an agent that goes back beside it is not in
+    /// the way.
+    pub fn is_still(&self, driver: &dyn Driver) -> Result<(), Refusal> {
+        if driver.follows() {
             self.at_rest()?;
         }
         // One whose files are being kept is as good as sent.
-        if self.running.is_some() || self.gated.is_some() || driver.busy() {
+        if self.running.is_some() || self.gated.is_some() || driver.busy() && !driver.only_behind() {
             return Err(open::works());
         }
-        if !self.asks().is_empty() {
-            return Err(open::asks());
-        }
+        if self.asks().is_empty() { Ok(()) } else { Err(open::asks()) }
+    }
+
+    /// The going back to before message `id` is, if it can be: only while
+    /// nothing runs, nothing asks and the chat has the conversation. In a
+    /// conversation that goes on in its Terminal, also to one typed there.
+    pub fn back_to(&self, id: &str, driver: &dyn Driver) -> Result<Back, Refusal> {
+        self.may_go_back(driver)?;
+        self.is_still(driver)?;
+        self.back_point(id, driver, false)
+    }
+
+    /// The same, whatever runs: `soon`, as that is stopped first, also to one
+    /// the agent has not said to have.
+    pub fn back_point(&self, id: &str, driver: &dyn Driver, soon: bool) -> Result<Back, Refusal> {
+        let there = driver.follows();
         if self.in_terminal() {
             return Err("It goes on in the Terminal now: bring the chat back first.".into());
         }
         let message = self.item(id).filter(|i| i.str("kind") == Some("user")).ok_or("There is no such message.")?;
-        if message.get("turn").is_some() {
+        let midway = message.str("turn").map(str::to_owned);
+        if midway.is_some() && !driver.goes_into_turns() {
             return Err("Go back to the message that began that turn.".into());
         }
-        if !matches!(message.str("state"), Some("sent" | "unsure")) || message.str("key").is_none() && !there && !driver.knows_typed() {
+        if super::unread::is(&message) {
+            return Err("The agent has not read that message yet: take it back instead.".into());
+        }
+        let went = matches!(message.str("state"), Some("sent" | "unsure")) || soon && message.str("state") == Some("sending");
+        if !went || message.str("key").is_none() && !there && !driver.knows_typed() {
             return Err("That message did not go to the agent.".into());
         }
         let at = message.num("at").unwrap_or(f64::MAX);
@@ -220,12 +274,29 @@ impl Talk {
         // One that waits stays; so does one that was not sent, where nothing
         // but the agent's own record brings back what goes.
         let stays = |e: &Entry| e.kind == "user" && self.item(&e.id).is_some_and(|item| item.str("state") == Some("waiting") || there && item.str("state") == Some("failed"));
-        let gone: Vec<String> = self.entries.iter().filter(|e| e.at >= at && !stays(e)).map(|e| e.id.clone()).collect();
-        // The turn it began: the first after it.
-        let turn = self.entries.iter().find(|e| e.at > at && e.kind == "turn").map(|e| e.id.clone());
-        let previous = self.entries.iter().rev().find(|e| e.at < at && e.at >= self.since && e.kind == "turn").map(|e| e.id.clone());
-        let ways = self.ways_back(&gone);
-        Ok(Back { message, turn, ways, previous, gone })
+        let Some(within) = midway else {
+            let gone: Vec<String> = self.entries.iter().filter(|e| e.at >= at && !stays(e)).map(|e| e.id.clone()).collect();
+            // The turn it began: the first after it.
+            let turn = self.entries.iter().find(|e| e.at > at && e.kind == "turn").map(|e| e.id.clone());
+            let previous = self.entries.iter().rev().find(|e| e.at < at && e.at >= self.since && e.kind == "turn").map(|e| e.id.clone());
+            let (ways, said) = (self.ways_back(&gone), self.said_among(&gone));
+            return Ok(Back { message, turn, ways, previous, gone, said, silent: false });
+        };
+        // What the agent did before it read it stays, as it does with the
+        // agent: the messages since go, with what is said of them, and all
+        // that was done after that.
+        let goes = |e: &&Entry| e.kind == "user" && e.at >= at && !stays(e);
+        let notes: Vec<String> = self.entries.iter().filter(goes).flat_map(|e| [mark_of(&e.id), format!("bypath-{}", e.id)]).collect();
+        let read = message.str(READ).and_then(|read| self.ids.get(read)).map_or(at, |&k| self.entries[k].at.max(at));
+        let gone: Vec<String> = self.entries.iter().filter(|e| goes(e) || notes.contains(&e.id) || e.kind != "user" && e.at > read).map(|e| e.id.clone()).collect();
+        let said = self.said_among(&gone);
+        Ok(Back { message, turn: None, ways: vec![Goes { place: None, to: Err(MIDWAY.into()), works: Vec::new() }], previous: Some(within), gone, said, silent: false })
+    }
+
+    /// The messages among `gone` that the agent has, or may have.
+    fn said_among(&self, gone: &[String]) -> Vec<J> {
+        let entries = gone.iter().filter_map(|id| self.ids.get(id).map(|&k| &self.entries[k])).filter(|entry| entry.kind == "user");
+        entries.filter_map(|entry| self.item(&entry.id)).filter(|item| matches!(item.str("state"), Some("sent" | "unsure"))).collect()
     }
 
     /// What the files of each repository go back to as the turns among `gone`
@@ -275,12 +346,15 @@ impl Talk {
     /// did, where it was asked. The message's words and files are the
     /// answer, for the field.
     pub fn go_back(&mut self, back: Back, files: Option<Files>, driver: &mut dyn Driver) -> Result<J, String> {
-        let was = J::obj()
+        let mut was = J::obj()
             .with("session", self.head.get("session").cloned().unwrap_or(J::Null))
             .with("begun", self.head.get("begun").cloned().unwrap_or(J::Null))
             .with("fork", self.head.get("fork").cloned().unwrap_or(J::Null))
             .with("before", self.head.get("before").cloned().unwrap_or(J::Null));
-        driver.go_back(&back)?;
+        let kept = driver.go_back(&back)?;
+        if kept != J::Null {
+            was.set("kept", kept);
+        }
         // Where each is in the journal, for an undo: what is not written
         // as it is now is written first.
         self.flush_growth();
@@ -303,6 +377,7 @@ impl Talk {
             .with("items", J::Arr(places.iter().map(|(id, (at, len))| J::Arr(vec![J::from(id.as_str()), J::from(*at as f64), J::from(f64::from(*len))])).collect()))
             .with("was", was);
         self.set_head("rewound", record);
+        self.goes_first = true;
         Ok(J::obj().with("text", back.message.str("text").unwrap_or_default()).with("files", J::Arr(back.message.arr("files").to_vec())))
     }
 

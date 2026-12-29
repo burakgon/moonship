@@ -7,6 +7,7 @@
 //! that another window shows: they are quiet tabs here, and come over with a
 //! press.
 use super::browser_profiles::{DEFAULT, PRIVATE};
+use super::look::Floats;
 use super::shown::{Row, There};
 use super::sidebar::Rect;
 use crate::layout::Side;
@@ -177,6 +178,8 @@ pub struct Browsers {
     /// Something lies over them: none is drawn.
     pub covered: bool,
     sent: Vec<Slot>,
+    /// What the browser was told last that the window draws over them.
+    over: String,
     scale: f64,
     dragging: bool,
     /// Something of them is other than the Core of their computer was told.
@@ -903,6 +906,33 @@ impl Browsers {
         turned
     }
 
+    /// Whether the window shows any page now.
+    pub fn in_sight(&self) -> bool {
+        !self.sent.is_empty()
+    }
+
+    /// Tells the browser what the window drew over the pages it shows, as a
+    /// menu that reaches into one: that is cut out of it, else the page would
+    /// hide it, and a press there is the window's. While a menu is open every
+    /// press on a page is, which closes it.
+    pub fn cut_out(&mut self, view: View, floats: &[Floats], menu: bool, scale: f64) {
+        let over = self.over_them(floats, menu, scale);
+        // Nor is a browser asked that shows nothing yet.
+        if self.over != over && !(self.over.is_empty() && over == "over 0") && view.browser(&over).is_ok() {
+            self.over = over;
+        }
+    }
+
+    fn over_them(&self, floats: &[Floats], menu: bool, scale: f64) -> String {
+        let shown = self.in_sight();
+        let mut over = format!("over {}", u8::from(menu && shown));
+        let pt = |n: i32| (f64::from(n) / scale * 100.).round() / 100.;
+        for Floats { at, round } in floats.iter().filter(|float| shown && self.sent.iter().any(|slot| slot.met_by(float.at))) {
+            let _ = write!(over, " {},{},{},{},{}", pt(at.x), pt(at.y), pt(at.width), pt(at.height), pt(*round));
+        }
+        over
+    }
+
     /// Whether a page stands where `r` is.
     pub fn meets(&self, r: Rect) -> bool {
         self.slots.iter().any(|slot| slot.met_by(r))
@@ -1052,6 +1082,21 @@ mod tests {
         let low = slot(rect(200, 330, 1000, 200));
         assert!(!low.met_by(card));
         assert_eq!(slot(rect(200, 40, 1000, 200)).under(card, 2.).page_rect().height, 0);
+    }
+
+    /// What the window drew over a page is cut out of it: told in points, only
+    /// what is over one, and that every press is the window's while a menu is
+    /// open.
+    #[test]
+    fn what_stands_over_a_page_is_told_to_the_browser_in_points() {
+        let rect = |x, y, width, height| Rect { x, y, width, height };
+        let slot = |frame: Rect| Slot { page: 700, key: 1, side: Side::Right, frame, line: 0, divider: Rect::default(), zoom: false, corners: 0, parent: frame, notice: 0 };
+        let mut browsers = pages(&[700]);
+        let (menu, beside) = (Floats { at: rect(900, 60, 401, 300), round: 20 }, Floats { at: rect(10, 60, 100, 300), round: 0 });
+        assert_eq!(browsers.over_them(&[menu], true, 2.), "over 0", "no page is in sight");
+        browsers.sent = vec![slot(rect(200, 40, 1000, 800))];
+        assert_eq!(browsers.over_them(&[beside, menu], true, 2.), "over 1 450,30,200.5,150,10");
+        assert_eq!(browsers.over_them(&[beside], false, 2.), "over 0");
     }
 
     /// The pages of two workspaces of one project have the same title: the

@@ -97,6 +97,10 @@ pub(super) struct Starting {
     /// back before something was.
     pub(super) auto: bool,
     declined: bool,
+    /// The page came by itself as the last session of its project closed,
+    /// over this Terminal: as long as nothing was done on it, what is brought
+    /// in front from elsewhere is shown instead.
+    over: Option<u32>,
     pub(super) watched: Option<super::begins::Watched>,
     /// What the page that is asked for is to have on it, once it is there.
     pub(super) brings: Option<(Instant, super::linked::Bringing)>,
@@ -546,7 +550,7 @@ impl Viewer {
         }
         card.tell_kept(self.starting.drafts.says());
         self.starting.card = Some(card.signing_in(self.starting.signing.as_deref()));
-        self.starting.auto = false;
+        (self.starting.auto, self.starting.over) = (false, None);
         self.pressed = None;
         self.lay_page(view, there);
         self.ask_places(view, true);
@@ -657,9 +661,36 @@ impl Viewer {
         }
     }
 
+    /// The last session of a project closed here: its page is there for what
+    /// comes next, where a press on the project leads to as well.
+    pub(super) fn project_emptied(&mut self, view: View, project: &str) {
+        let Some(bar) = &self.bar else { return };
+        let (nothing, front) = (bar.nothing(), bar.focus());
+        self.new_workspace_of(view, project);
+        if self.starting.card.is_some() {
+            // With nothing else open either it is there for want of anything
+            // to show, as in a window that begins with nothing.
+            (self.starting.auto, self.starting.over) = (nothing, front.filter(|_| !nothing));
+        }
+    }
+
+    /// What is brought in front from elsewhere takes the place of a page that
+    /// came by itself, as long as nothing was done on it.
+    pub(super) fn page_lets_by(&mut self, view: View) {
+        let Some(bar) = &self.bar else { return };
+        let Some(over) = self.starting.over.filter(|_| self.starting.card.is_some()) else { return };
+        let front = bar.focus();
+        if !bar.ids().contains(&over) {
+            // The one under it closed too.
+            (self.starting.auto, self.starting.over) = (bar.nothing(), front);
+        } else if front.is_some_and(|front| front != over) {
+            self.put_card_away(view);
+        }
+    }
+
     /// Puts the card away. What is on it is there again the next time.
     pub(super) fn put_card_away(&mut self, view: View) {
-        self.starting.back = None;
+        (self.starting.back, self.starting.over) = (None, None);
         if self.starting.card.is_some() {
             self.close_page_picker(view);
         }
@@ -765,7 +796,15 @@ impl Viewer {
     pub(super) fn starting_input(&mut self, view: View, event: &Event) -> bool {
         let of = |starting: &Starting| starting.card.as_ref().and_then(|card| Some(card.source.as_ref()?.root.clone()));
         let before = of(&self.starting);
+        let does = match event {
+            Event::Mouse(mouse) => mouse.kind == MouseKind::Down,
+            Event::Key(_) | Event::Text(_) | Event::Marked { .. } | Event::Paste(_) | Event::Picture(_) | Event::Drop { .. } | Event::Files(_) | Event::Folder(_) => true,
+            _ => false,
+        };
         let taken = self.starting_event(view, event);
+        if does && taken {
+            self.starting.over = None;
+        }
         self.starting.keep();
         self.go_with_page(view);
         // The project chosen on it may have a window of its own.
@@ -895,7 +934,7 @@ impl Viewer {
                     // They come over the page, which is there again after.
                     Some(
                         Command::Settings | Command::Shortcuts | Command::Agents | Command::Projects | Command::Computers | Command::GoToTerminal
-                        | Command::Commands | Command::DevelopmentServers | Command::ResumeConversation,
+                        | Command::Commands | Command::DevelopmentServers | Command::ResumeConversation | Command::NewHomeTerminal,
                     ) => {
                         self.starting.folders = None;
                         return false;

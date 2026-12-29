@@ -24,7 +24,7 @@ pub struct Pulled {
 /// How many rows of what was printed `row` shows, where it is such a box and
 /// can have more or fewer of them.
 fn printed_in(row: &Row) -> Option<usize> {
-    let Body::Box { lines, more, out: Some(_) } = &row.body else { return None };
+    let Body::Box { lines, more, out: Some(_), .. } = &row.body else { return None };
     let rows = lines.iter().filter(|line| line.sign != feed::RAN && line.sign != feed::CUT && line.sign != feed::CUT_SHORT).count();
     (row.part == 1 && (rows > LEAST || more.is_some())).then_some(rows)
 }

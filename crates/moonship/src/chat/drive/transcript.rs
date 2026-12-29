@@ -13,7 +13,7 @@ use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
 use crate::chat::ran::{ENDED, HERE, PART, TAME};
 use crate::chat::visuals::apps::Call;
-use crate::chat::talk::{ACCESS, AHEAD_OF, RECORD, WAITED, now::WROTE, width};
+use crate::chat::talk::{ACCESS, AHEAD_OF, READ, RECORD, WAITED, now::WROTE, width};
 use std::collections::HashMap;
 
 mod called;
@@ -142,6 +142,9 @@ pub struct Transcript {
     /// What the person typed while Claude worked, told already, until
     /// Claude takes it.
     queued: Vec<Queued>,
+    /// It is all taken back from the chat (0.55): what a client sent waits
+    /// there again.
+    pub recalls: bool,
     /// What Claude took into the turn that ran: its pictures come after.
     absorbed: Vec<Queued>,
     /// What waited and was told as never read.
@@ -167,6 +170,13 @@ pub struct Transcript {
     now: usize,
     after: HashMap<u64, usize>,
     made: HashMap<String, usize>,
+    /// The lines read, which each record is of them by its id, and at which of
+    /// them each item was made: where the conversation was gone back in by its
+    /// own program (`rewound`), all goes that was made since the record it goes
+    /// on from, also within a turn.
+    lines: usize,
+    rows: HashMap<u64, usize>,
+    made_at: HashMap<String, usize>,
     /// The file Claude keeps the conversation's plan in, once it plans.
     pub plan: Option<std::path::PathBuf>,
     /// The ids of the plans it asked to start on.
@@ -227,6 +237,9 @@ const TORN: &str = "A part of this conversation could not be read.";
 const OUR_MOD: &str = "moonship: ";
 /// How a line begins that says that a command began.
 const STARTED: &[u8] = b"{\"type\":\"call-started\"";
+/// And one that names the last message, which may say that the conversation was
+/// gone back in.
+const WENT_BACK: &[u8] = b"{\"type\":\"last-prompt\"";
 
 /// Why a message that Claude Code had taken was never read: what waits in it
 /// goes with its process, and one that goes on with the conversation knows
@@ -421,8 +434,12 @@ impl Transcript {
 
     /// One line of the transcript.
     pub fn line(&mut self, line: &[u8]) {
+        self.lines += 1;
         if !Self::wanted(line, self.side) {
             self.called.line(line);
+            if line.starts_with(WENT_BACK) {
+                return self.went_back(line);
+            }
             if !self.lean && line.starts_with(STARTED) {
                 self.starts(line);
             }
@@ -468,13 +485,52 @@ impl Transcript {
                 if let Some(first) = first {
                     item.set(AHEAD_OF, first);
                 }
+                self.made_at.insert(id.clone(), self.lines);
                 self.made.insert(id, after);
             }
         }
         if let Some(uuid) = record.str("uuid") {
             self.after.insert(mark(uuid.as_bytes()), after);
+            self.rows.insert(mark(uuid.as_bytes()), self.lines);
         }
         self.tell_flow();
+    }
+
+    /// A line that names the last message, as each prompt leaves one. Where the
+    /// conversation was gone back in inside the program that has it (0.55), it
+    /// says so, and the record it goes on from: what came after that is not in it
+    /// any more, though it stands in the file.
+    fn went_back(&mut self, line: &[u8]) {
+        let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse_agent).filter(|record| record.flag("rewound")) else { return };
+        let (row, from) = match record.str("leafUuid").map(|leaf| mark(leaf.as_bytes())) {
+            Some(leaf) => match (self.rows.get(&leaf), self.after.get(&leaf)) {
+                (Some(row), Some(from)) => (*row, *from),
+                // Of what this reader has not read.
+                _ => return,
+            },
+            None => (0, 0),
+        };
+        let gone = self.made.keys().filter(|id| self.made_at.get(*id).is_none_or(|at| *at > row) && (from == 0 || self.made[*id] >= from)).cloned().collect();
+        self.goes_from_here(gone);
+        self.now = from;
+    }
+
+    /// The items `gone` are not in the conversation any more.
+    fn goes_from_here(&mut self, mut gone: Vec<String>) {
+        if gone.is_empty() {
+            return;
+        }
+        gone.sort_unstable();
+        let is = |id: &str| gone.binary_search_by(|one| one.as_str().cmp(id)).is_ok();
+        self.made.retain(|id, _| !is(id));
+        self.made_at.retain(|id, _| !is(id));
+        self.turn.take_if(|turn| is(&turn.id));
+        self.ended.take_if(|(_, turn)| is(turn));
+        self.steps.retain(|id, _| !is(id));
+        for queued in [&mut self.queued, &mut self.absorbed, &mut self.lost] {
+            queued.retain(|queued| queued.ours || !queued.item.str("id").is_some_and(is));
+        }
+        self.events.push(Event::Gone(gone));
     }
 
     /// A command began that Claude called.
@@ -525,6 +581,7 @@ impl Transcript {
         };
         // Its own comes behind what it holds.
         if let Some(uuid) = line.windows(OWN.len()).rposition(|w| w == OWN).and_then(|at| line.get(at + OWN.len()..)?.get(..LONG)) {
+            self.rows.insert(mark(uuid), self.lines);
             let known = self.after.entry(mark(uuid)).or_insert(after);
             if !self.copied {
                 *known = after;
@@ -548,17 +605,8 @@ impl Transcript {
     fn next(&mut self, record: &J) {
         let from = self.comes_after(record);
         if from < self.now {
-            let mut gone: Vec<String> = self.made.iter().filter(|(_, after)| **after > from).map(|(id, _)| id.clone()).collect();
-            gone.sort_unstable();
-            self.made.retain(|_, after| *after <= from);
-            let is = |id: &str| gone.binary_search_by(|one| one.as_str().cmp(id)).is_ok();
-            self.turn.take_if(|turn| is(&turn.id));
-            self.ended.take_if(|(_, turn)| is(turn));
-            self.steps.retain(|id, _| !is(id));
-            for queued in [&mut self.queued, &mut self.absorbed, &mut self.lost] {
-                queued.retain(|queued| queued.ours || !queued.item.str("id").is_some_and(is));
-            }
-            self.events.push(Event::Gone(gone));
+            let gone = self.made.iter().filter(|(_, after)| **after > from).map(|(id, _)| id.clone()).collect();
+            self.goes_from_here(gone);
         }
         self.messages += 1;
         self.now = self.messages;
@@ -1571,6 +1619,13 @@ impl Transcript {
         !self.queued.is_empty()
     }
 
+    /// Whether message `id`, a client's, waits in the queue there, and with
+    /// nothing beside it that was typed in the Terminal: none where it does not
+    /// wait.
+    pub fn waits_alone(&self, id: &str) -> Option<bool> {
+        self.queued.iter().any(|queued| queued.ours && queued.item.str("id") == Some(id)).then(|| self.queued.iter().all(|queued| queued.ours))
+    }
+
     /// What was typed before `began` and waits still was never read, and says
     /// so: the process that it waited in has ended.
     pub fn unread(&mut self, began: f64) {
@@ -1624,11 +1679,22 @@ impl Transcript {
                 }
             }
             // Up in the Terminal takes all that waits back into its prompt:
-            // what is sent from there is another message.
+            // what is sent from there is another message. Taken back from the
+            // chat, a client's waits there again, the last told first.
             Some("popAll") => {
-                let back: Vec<String> = std::mem::take(&mut self.queued).iter().filter_map(|queued| queued.item.str("id")).map(str::to_owned).collect();
-                self.ours.retain(|ours| !back.iter().any(|id| ours.item.str("id") == Some(id)));
-                self.events.push(Event::Gone(back));
+                let recalled = std::mem::take(&mut self.recalls);
+                let (back, gone): (Vec<Queued>, Vec<Queued>) = std::mem::take(&mut self.queued).into_iter().partition(|queued| recalled && queued.ours);
+                let ids = |all: &[Queued]| all.iter().filter_map(|queued| queued.item.str("id").map(str::to_owned)).collect::<Vec<_>>();
+                let (back, gone) = (ids(&back), ids(&gone));
+                let stays = |id: &str| !back.iter().chain(&gone).any(|one| one == id);
+                self.ours.retain(|ours| ours.item.str("id").is_none_or(stays));
+                // Nothing came of the message before with them.
+                self.made.retain(|id, _| stays(id));
+                self.made_at.retain(|id, _| stays(id));
+                self.events.extend(back.into_iter().rev().map(Event::Unread));
+                if !gone.is_empty() {
+                    self.events.push(Event::Gone(gone));
+                }
             }
             // Taken into the turn that runs.
             Some("remove") => {
@@ -1755,8 +1821,12 @@ impl Ended {
                     let id = item.str("id").unwrap_or_default().to_owned();
                     match self.at.get(&id) {
                         // It came about when it was told first; a message,
-                        // when it was read.
+                        // when it was read, after what Claude had done by then.
                         Some(&i) => {
+                            let into = |other: &&J| other.str("kind").is_some_and(|kind| kind == "turn" || kind != "user" && other.str("turn").is_some());
+                            let read = self.items[i].flag("unread") && !item.flag("unread") && item.str("turn").is_some();
+                            let read = read.then(|| self.items.iter().rev().find(into)).flatten().and_then(|last| last.str("id").map(str::to_owned));
+                            let item = read.into_iter().fold(item, |item, last| item.with(READ, last));
                             let when = [WHEN, WROTE].iter().find_map(|key| self.items[i].num(key)).filter(|when| *when > 0.0 && item.get(WHEN).is_none() && item.str("kind") != Some("user"));
                             self.items[i] = when.map(|when| item.clone().with(WHEN, when)).unwrap_or(item);
                         }
@@ -2515,7 +2585,10 @@ mod tests {
                 item.text()
             };
             assert_eq!(item("i1"), r#"{"id":"i1","kind":"user","text":"From the chat","key":"k-i1","state":"sent"}"#);
-            assert_eq!(item("i4"), format!(r#"{{"id":"i4","kind":"user","text":"Sent as it worked","key":"k-i4","state":"sent","turn":"t-{}"}}"#, id(1)));
+            // Where it was sent before the step was done, it says what it was
+            // read after; in the copy it stands behind that.
+            let read = if lines.len() == whole.len() { r#","readAfter":"toolu_1""# } else { "" };
+            assert_eq!(item("i4"), format!(r#"{{"id":"i4","kind":"user","text":"Sent as it worked","key":"k-i4","state":"sent","turn":"t-{}"{read}}}"#, id(1)));
             assert_eq!(items.iter().filter(|item| item.str("text") == Some("Typed as it worked")).count(), 1);
         }
     }

@@ -183,7 +183,8 @@ fn a_chat_that_began_with_a_setup_has_a_change_too() {
         quiet(&mut client);
     }
     let said = log(&ms, "pi");
-    let given: Vec<bool> = said.lines().filter(|line| line.starts_with("argv ")).map(|line| line.contains("--extension")).collect();
+    // Nor is it one of the conversation that is asked for its models alone.
+    let given: Vec<bool> = said.lines().filter(|line| line.starts_with("argv ") && !line.contains("--no-session")).map(|line| line.contains("--extension")).collect();
     assert_eq!(given, [false, true, false], "{said}");
 }
 

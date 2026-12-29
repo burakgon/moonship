@@ -2,7 +2,7 @@
 //! whichever agent it is: how long things may take, what a person says on
 //! its way there, and the card for what only the Terminal can answer.
 
-use crate::chat::drive::Event;
+use crate::chat::drive::{Event, Withdrawn};
 use crate::chat::js::J;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -121,6 +121,30 @@ impl<T: Clone> Outbox<T> {
         let mut waiting: Vec<(Instant, String)> = self.0.iter().filter(|(_, out)| out.way == Way::Waits).map(|(uuid, out)| (out.since, uuid.clone())).collect();
         waiting.sort_by_key(|(since, _)| std::cmp::Reverse(*since));
         waiting.iter().filter_map(|(_, uuid)| self.0.remove(uuid)).map(|out| Event::Unread(out.id())).collect()
+    }
+
+    /// Takes one out again that still waits, by the id the chat knows it by:
+    /// the server never heard of it. One that it has comes back only with a
+    /// stop, where at all: `has` says so.
+    pub fn withdraw(&mut self, id: &str, has: Withdrawn) -> Withdrawn {
+        let found = self.0.iter().find(|(_, out)| out.id() == id).map(|(uuid, out)| (uuid.clone(), out.way));
+        match found {
+            Some((uuid, Way::Waits)) => {
+                self.0.remove(&uuid);
+                Withdrawn::Done
+            }
+            Some((_, Way::Given | Way::Taken)) => has,
+            _ => Withdrawn::No,
+        }
+    }
+
+    /// A turn was stopped whose agent forgets what it was given and had not
+    /// read: that is in no conversation, and waits in the chat again. The last
+    /// first, each before the one that came after it.
+    pub fn forgotten(&mut self) -> Vec<Event> {
+        let mut unread: Vec<(Instant, String)> = self.0.iter().filter(|(_, out)| out.way == Way::Taken).map(|(uuid, out)| (out.since, uuid.clone())).collect();
+        unread.sort_by_key(|(since, _)| std::cmp::Reverse(*since));
+        unread.iter().filter_map(|(_, uuid)| self.0.remove(uuid)).map(|out| Event::Unread(out.id())).collect()
     }
 
     /// Those that go now, while no turn runs or also while one does.

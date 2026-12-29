@@ -5,7 +5,7 @@
 //! older items are read from the journal when asked for.
 
 use super::drive::follow::{WITH, said_with};
-use super::drive::{Driver, ELSEWHERE, Event, Message};
+use super::drive::{Driver, ELSEWHERE, Event, Message, Withdrawn};
 use super::journal::{self, Journal, Seen};
 use super::js::{self, J};
 use super::pictures::{self, Shelf};
@@ -26,7 +26,7 @@ mod carry_on;
 mod cold;
 mod carried;
 mod find;
-pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, NO_FILES, RAN, RECORD, Stay, anew, begins, up_to};
+pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, NO_FILES, RAN, READ, RECORD, Stay, anew, begins, up_to};
 pub use ran::width;
 #[cfg(test)]
 pub(crate) use back::copied;
@@ -62,6 +62,7 @@ pub use secret::{LONGEST, STANDS};
 mod shown;
 mod sight;
 mod stands;
+mod stopped;
 mod subagents;
 mod switched;
 mod tasks;
@@ -353,6 +354,11 @@ pub struct Talk {
     stop_holds: bool,
     /// Who asked for it first.
     stopper: Option<Who>,
+    /// The words that are to come back from the agent.
+    returns: stopped::Returns,
+    /// The person has the words back that were said first, before what waits
+    /// (0.55): what they send next goes before that, too.
+    goes_first: bool,
     /// What works in the background, and what became of it where the agent's
     /// program is gone.
     lost: lost::Lost,
@@ -641,6 +647,8 @@ impl Talk {
             stuck: false,
             stop_holds: false,
             stopper: None,
+            returns: Default::default(),
+            goes_first: false,
             lost: lost::Lost::default(),
             carries: None,
             helps: Vec::new(),
@@ -742,6 +750,7 @@ impl Talk {
                 }
             }
         }
+        talk.joins.rests = talk.rewound().is_some();
         talk.going_kept();
         if let Some(by) = spent {
             let _ = talk.spend_draft(&by, false);
@@ -1014,9 +1023,13 @@ impl Talk {
         turn.item.as_ref()?.str("end").map(str::to_owned)
     }
 
-    /// How many commands the agent began in the background go on. Those of its
-    /// sub-agents are theirs.
+    /// How many commands the agent began in the background go on, which it waits
+    /// for: none once its person went back to before a message, or stopped it
+    /// and has the words again (0.55). Those of its sub-agents are theirs.
     pub fn left_running(&self) -> usize {
+        if self.joins.rests {
+            return 0;
+        }
         let left = |item: &J| item.str("verb") == Some("run") && item.flag("background") && item.str("state") == Some("doing") && item.str("by") != Some("you") && item.get("in").is_none();
         self.now.at_work().filter_map(|step| self.memory(step)).filter(|step| left(step)).count()
     }
@@ -1752,7 +1765,7 @@ impl Talk {
 
     /// Whether a waiting message would go now. The files are kept first.
     pub fn next_goes(&self, driver: &dyn Driver) -> bool {
-        self.due().is_some() && !driver.blocked()
+        self.due().is_some() && !driver.blocked() && !self.takes_back()
     }
 
     /// An agent that sleeps is woken for a message that nothing else keeps
@@ -1983,7 +1996,10 @@ impl Talk {
                 }
             }
             Event::Prints { step, text, before } => self.prints(&step, &text, before),
-            Event::Gone(ids) => self.remove(&ids),
+            Event::Gone(ids) => {
+                self.outlives(&ids);
+                self.remove(&ids);
+            }
             Event::Sent(id) => {
                 self.came_after_all(&id);
                 self.went_with(&id);
@@ -2008,6 +2024,8 @@ impl Talk {
             Event::Begins { .. } => {}
             Event::Inside { step, own, last } => self.is_inside(&step, own, last),
             Event::Agent { step, more } => self.learns_of(&step, more),
+            Event::Unread(id) if self.came_back(&id) => {}
+            Event::Kept(id) => self.kept_it(&id),
             Event::Unread(id) => {
                 let first = self.queue().first().and_then(|q| self.entries.get(self.ids[q]).map(|e| e.at));
                 if let Some(mut item) = self.memory(&id).cloned() {
@@ -2132,6 +2150,8 @@ impl Talk {
             return all;
         }
         self.reindex();
+        // One that was over went, by whichever way: its person went back.
+        self.joins.rests |= gone.iter().any(|entry| entry.kind == "turn" && entry.item.as_ref().is_none_or(|turn| turn.get("end").is_some()));
         let edited = self.edited.len();
         self.edited.retain(|edited| !all.contains(edited.id()));
         self.edited_since |= self.edited.len() < edited;
@@ -2233,7 +2253,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.cold.wake()).chain(self.serving_wake()).chain(self.tasks_wake()).chain(self.idles).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake());
+        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.cold.wake()).chain(self.serving_wake()).chain(self.tasks_wake()).chain(self.idles).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake()).chain(self.returns_wake());
         own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).chain(self.pages_wake()).chain(self.kin_wake()).min()
     }
 
@@ -2369,6 +2389,14 @@ impl Talk {
         }
         can.push(J::from("draft"));
         can.push(J::from("media"));
+        // It goes back while the agent works, which is stopped first, and a
+        // Stop gives back what was not processed (0.55).
+        if can.iter().any(|c| matches!(c.as_str(), Some("rewind" | super::drive::open::BACK))) {
+            can.push(J::from("anytime"));
+        }
+        if !self.helper {
+            can.push(J::from("recall"));
+        }
         if !self.helper {
             can.push(J::from("task"));
         }
@@ -2704,6 +2732,13 @@ impl Talk {
                 "goal" => Err("This agent takes no goal here.".into()),
                 // A scheduled run that stops its own turn at its time limit
                 // leaves the queue to go on, as an ended turn does.
+                // One of a person's gives back what was not processed.
+                "stop" if !who.inside && !self.helper && !request.flag("goOn") && matches!(request.str("take"), Some("all" | "unread")) => {
+                    match self.stop_and_take(who, &key, request, request.str("take") == Some("all"), driver) {
+                        Some(stopped) => stopped,
+                        None => return String::new(),
+                    }
+                }
                 "stop" => {
                     let stopped = self.stop(request.flag("hard"), request.flag("goOn"), driver);
                     if stopped.is_ok() && self.stopping.is_some() {
@@ -2765,7 +2800,10 @@ impl Talk {
                 "edit" | "move" | "now" | "change" if self.helper => Err("A message that waits for a Helper can only be taken back.".into()),
                 "change" => self.change(who, request),
                 "edit" => self.edit(who, request),
-                "drop" => self.drop_queued(request, driver),
+                "drop" => match self.drop_queued(&key, request, driver) {
+                    Some(result) => result,
+                    None => return String::new(),
+                },
                 "move" => self.move_queued(request),
                 "now" => self.send_now(request, driver),
                 "draft" => self.draft(who, request),
@@ -3044,6 +3082,8 @@ impl Talk {
         // a scheduled task's words are not the person's either; and one that
         // goes back to its place is no new one.
         let new_word = !who.inside && !who.at_reset() && !of_task && request.num("place").is_none();
+        // But for one that was said before all that waits, and changed.
+        let first = new_word && std::mem::take(&mut self.goes_first);
         if new_word {
             // So does one while the stop is on its way, for what that has
             // yet to take back.
@@ -3051,7 +3091,7 @@ impl Talk {
         }
         if self.held.as_deref() == Some(PAUSED) && new_word {
             self.held = None;
-            if self.running.is_none() && waiting && !self.holds() {
+            if self.running.is_none() && waiting && !first && !self.holds() {
                 item.set("state", "waiting");
                 self.put(item);
                 self.next(driver);
@@ -3673,29 +3713,37 @@ impl Talk {
         Ok(J::obj())
     }
 
-    fn drop_queued(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
-        // One given to the agent already and waiting there, as for an agent
-        // stopped in its shell, goes back if nothing of it was written.
+    /// Takes a message back that waits, was not sent, or that the agent has
+    /// and has not read (0.55): that one is asked for it, and the answer comes
+    /// as it says (none).
+    fn drop_queued(&mut self, key: &str, request: &J, driver: &mut dyn Driver) -> Option<Result<J, String>> {
         let id = request.str("id").unwrap_or_default();
         if self.not_sent(id).is_some() {
-            self.put_away(id);
-            return Ok(J::obj());
+            return Some(Ok(self.takes_out(id).unwrap_or_else(J::obj)));
         }
-        let given = self.memory(id).filter(|i| i.str("kind") == Some("user") && i.str("state") == Some("sending")).cloned();
-        let item = match given {
-            Some(item) if driver.withdraw(id) => item,
-            _ => self.waiting(request)?,
-        };
-        if self.helper && item.str("state") == Some("waiting") && !self.for_another(id) {
-            driver.take_back(id)?;
+        let given = self.item(id).filter(|i| i.str("kind") == Some("user") && (i.str("state") == Some("sending") || unread::is(i)));
+        // Its files are being kept: it has not gone.
+        let kept = self.gated.take_if(|gated| gated.str("id") == Some(id)).is_some();
+        match given.map(|item| if kept { (item, Withdrawn::Done) } else { (item, driver.withdraw(id)) }) {
+            Some((_, Withdrawn::Done)) => return Some(Ok(self.takes_out(id).unwrap_or_else(J::obj))),
+            Some((_, Withdrawn::Asked)) => {
+                self.wants_back(id, key);
+                return None;
+            }
+            Some((item, Withdrawn::No)) if unread::is(&item) => return Some(Err(self.has_it())),
+            Some((_, Withdrawn::Not(why))) => return Some(Err(why.to_owned())),
+            _ => {}
         }
-        if let Some(key) = item.str("key") {
-            self.sends.remove(key);
+        if let Err(why) = self.waiting(request) {
+            return Some(Err(why));
         }
-        self.remove(&[item.str("id").unwrap_or_default().to_owned()]);
-        self.chosen_anew(item.str("id").unwrap_or_default());
-        self.hold_ends();
-        Ok(J::obj())
+        if self.helper
+            && !self.for_another(id)
+            && let Err(why) = driver.take_back(id)
+        {
+            return Some(Err(why));
+        }
+        Some(Ok(self.takes_out(id).unwrap_or_else(J::obj)))
     }
 
     fn waiting(&self, request: &J) -> Result<J, String> {

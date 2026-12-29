@@ -100,8 +100,10 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   line for the shell (`! ls`), stays where it is, and nothing is typed over it. While a command runs that it left in the
   background it goes on reporting `working`, with "1 shell still running" for words. Its turn is over all the same for
   the chat and the files. In the list it works, as it says, and rings once all of it is over (0.53.1; from 0.50.1 to
-  0.53.0 it was `done` there). Where nothing is left but servers, commands that listen on a port, it is `done`. A chat
-  of Moonship's own reports the same words. A helper of its own that still works is work ("1 agent still running"). A Claude
+  0.53.0 it was `done` there). Where nothing is left but servers, commands that listen on a port, it is `done`, also where
+  the shell of one became the server (`exec npx vite`, 0.55). A chat
+  of Moonship's own reports the same words, but once its person went back to before a message, or stopped it and has the
+  words again: until the next turn it is `done` then, and no turn `waits` for a command (0.55). A helper of its own that still works is work ("1 agent still running"). A Claude
   Code of before 2.1.336 does not go back, nor does a session in the background: which one it shows the program in the
   Terminal alone knows.
   The mod is a folder of Moonship's, `<state>/claude-mod`, put there once the person said yes. The Core names it, after
@@ -583,7 +585,8 @@ the first it holds, and lets what is older than that and nothing needs pass by: 
     {"n":818,"grow":{"id":"i32","from":0,"out":"…"}}          the same for a command's output
     {"n":819,"gone":["q2"]}               no longer part of the conversation, a turn with all that came in it: a message that
                                           waited and was taken back, or what came since where the Terminal goes on from
-                                          an earlier message (0.22)
+                                          an earlier message (0.22). What was said into such a turn and not read is part
+                                          of none, and stays (0.55)
     {"n":820,"state":STATE}               whole, each time it changes
     {"n":821,"draft":{"text","at","by","after"?,"quotes"?:[QUOTE],"files"?:[FILE],"anew"?:true}}   what stands in the field, as a
                                           client last wrote it (0.29); `at` and `by` say when and who, `after` the number
@@ -676,6 +679,11 @@ STATE:
                                           same chat" below; "task" (0.54): it takes `task` for one of `tasks`; "media"
                                           (0.54): it gives the films and sounds of `media`; "repositories" (0.54): the
                                           work has more than one, and it says what it changed in each;
+                                          what the agent did nothing for yet comes back to its person, as in its own
+                                          program (0.55): "recall": `stop` takes `take`; "unsend": `drop` takes one that
+                                          is `unread`; and going back, `rewind` below, reaches every message:
+                                          "anytime": also while it works, "midturn": also one sent into a turn, and
+                                          "typed": in a chat of its own also one that was typed in its Terminal;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
                                           its Terminal at any time and comes back, a turn and all (Codex, 0.23);
                                           without it a client stops a turn first. What is sent while the form is
@@ -910,7 +918,9 @@ program's clock. One read back from a record that does not say has none.
             what an agent has not read, as Claude Code and Pi let it, and behind it what waits here until the files are
             kept: it is `waiting` again, at the head of the queue, which is `held`, "Paused since you stopped it." What
             is said while the stop is on its way goes after that, once the turn is over, and lifts the pause as any new
-            message does.
+            message does. To a client that asks for it with the stop (`take`, 0.55) those words come back instead, and
+            one alone comes back at any time with `drop`: a client has Edit under each that waits so where `can` has
+            "unsend", and ↑ in its empty field takes up the last of these and of the queue.
             `"unseen":3` (0.49) on one that waits: so many characters nobody sees, as a copied text may hold to give an
             agent orders, were left out of it; once it goes, a note says so under it.
             `"media":[{"n","file","name","type","play","bytes","ms"?,"w"?,"h"?}]` (0.54): the films and sounds it went
@@ -1514,7 +1524,17 @@ start of its program. After a restart of the computer it is kept only where it l
 A plan that was agreed to goes back to the mode before it, and in a chat that began in the plan's to its profile's:
 Claude Code itself goes back to asking. A new conversation in the same Codex chat goes on with the access in force.
 Codex and Antigravity are told a mode where the chat is their own; a conversation a Terminal shows keeps what it was
-started with.
+started with. Where the profile of a Claude Code says none, the person's own settings of it do (`permissions.defaultMode`,
+0.55), those of a project only where they let it do less.
+
+Opening a chat starts no agent, and taking one up from a Terminal or finding an old conversation again does not: the next
+message does, with what is chosen by then. What there is to choose is told before that (0.55). What the agent said last of
+its models, how hard each can think and what it may do is kept for each account
+(`<state>/chats/offers/AGENT-ACCOUNT.json`: what it offers, and nothing of a conversation), and is the state's `options` at
+once. Where nothing is kept, or it is older than an hour, Claude Code and Pi are asked as soon as a client looks: by a
+process of their own that has no conversation, writes none down and starts no MCP server, for ten seconds at most. Until
+it answers the option "model" is `locked` with a `why`, "Asking Claude Code for its models…", or, where it says nothing,
+"Claude Code tells its models once it runs: send a message." What the agent says as it begins holds over all of this.
 
 ### Going on in another folder
 
@@ -2154,7 +2174,26 @@ are refused: a client that lets a person change what waits takes it back with `d
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
                                                                      "hard", and "stop" with "hard":true ends the process,
                                                                      which in a Terminal comes back (0.52);
-                                                                     `now` says so in words from then on (0.49)
+                                                                     `now` says so in words from then on (0.49).
+                                                                     `"take":"unread"|"all"` (0.55, where `can` has
+                                                                     "recall"), from a person's client: what the agent had
+                                                                     not processed as it was stopped is the answer, and
+                                                                     stands in the conversation no more, nor in the
+                                                                     agent's: → {"re","ok":true,"text","files"}, several
+                                                                     with an empty line between, for the field, before
+                                                                     what stands there. That is each message it had not
+                                                                     read, and with "all", which a client says whose field
+                                                                     is empty, the one that began the turn too, where
+                                                                     nothing but thoughts came of it: as Esc has it at the
+                                                                     agent's own prompt. Without either, or where it had
+                                                                     read them, there is no `text`. Answered once the turn
+                                                                     is over, 10 seconds at most. Where the client is gone
+                                                                     by then the words wait in the queue. In a Terminal it
+                                                                     goes for what is on its way there, too, sent in that
+                                                                     moment: it is out of the prompt, or of the queue,
+                                                                     before Esc is pressed. Antigravity keeps
+                                                                     what it was given for its next turn: it gives back
+                                                                     only the message that began one
     {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did
          `words` go with the answer where the agent takes them there, as with Claude Code's "no"; else they are the
          person's next message, sent as any other. Nothing said is dropped.
@@ -2235,7 +2274,16 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      any more."; and (0.48) one that is `failed` or
                                                                      `unsure`, which goes from the chat with the notes on
                                                                      it. An `unsure` one that proves to have arrived is
-                                                                     there again, `sent`
+                                                                     there again, `sent`; and (0.55, where `can` has
+                                                                     "unsend") one that is `unread`: the agent is asked for
+                                                                     it, and its words are the answer, `text` and `files`,
+                                                                     for the field. Refused where it is too late, "Claude
+                                                                     Code has it already, so it cannot be taken back.",
+                                                                     with Codex, which gives what its server has only as it
+                                                                     is stopped ("Codex has it already and gives it back
+                                                                     only when it is stopped: press Stop."), and in a
+                                                                     Terminal where only its own keys do it ("Take it back
+                                                                     in the Terminal: press ↑ there.")
     {"key","do":"change","id":"i44","by":"iPhone"} {"do":"change","id":"i44","end":true}   (0.50, where `can` has "change")
                                                                      somebody edits it, for all to see: nothing of the
                                                                      queue goes until `edit` or `drop` of it, or `end`,
@@ -2582,6 +2630,28 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      since or between them stays and is named, and so
                                                                      does what changed in one whose files are not all
                                                                      known
+                                                                     Since 0.55 it reaches as far as the agent's own
+                                                                     program does. One without a `key`, typed in the
+                                                                     Terminal while the chat had that form, where `can` has
+                                                                     "typed". One sent into a turn (it has a `turn`), where
+                                                                     `can` has "midturn": what the agent did before it stays,
+                                                                     and so do the files, always, as nobody kept how they
+                                                                     were just then; with `files` it is refused. And with
+                                                                     `"stop":true`, where `can` has "anytime", also while it
+                                                                     works or asks: it is stopped first, as Stop does it,
+                                                                     in a chat of its own its program ended where it has
+                                                                     not stopped after 3 seconds, and the conversation goes
+                                                                     back once it rests; "Claude Code did not stop, so
+                                                                     nothing was changed." after 10. A client asks before,
+                                                                     and says so there. One that is `unread` is taken back
+                                                                     with `drop`, and none goes back over the beginning of
+                                                                     another conversation. A Claude Code that runs goes back
+                                                                     within its program and keeps its session, and with it
+                                                                     what works in the background but for what the messages
+                                                                     that go began, which is stopped; one of before that does
+                                                                     not know how, one that cannot, behind a compaction, and
+                                                                     one that does not run begin again from the record before
+                                                                     the message, as they did
     {"key","do":"undo"}                                              the last going back, while no message was sent
                                                                      since, nor one that waited went (also the note's
                                                                      `undo`); its files only

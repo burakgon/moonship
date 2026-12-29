@@ -1280,6 +1280,23 @@ sub of_itself {
     out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => $says } });
     return 1;
 }
+# The person's messages that stand in its record, the first first, each by its uuid with the record before it.
+sub persons {
+    my (@stand, $before);
+    open my $t, '<', $file or return;
+    while (my $line = <$t>) {
+        my $row = eval { $json->decode($line) } or next;
+        if ($row->{rewound}) {
+            pop @stand while @stand && $stand[-1][0] ne $row->{cutUuid};
+            $before = @stand ? (pop @stand)->[1] : undef;
+            next;
+        }
+        next unless $row->{uuid};
+        push @stand, [$row->{uuid}, $before] if $row->{type} eq 'user';
+        $before = $row->{uuid};
+    }
+    return @stand;
+}
 # Asks the host, and waits for its answer, keeping what else comes.
 my $asked = 0;
 sub ask {
@@ -1404,7 +1421,8 @@ sub turn {
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'started', common() });
     system_('init', cwd => $ENV{PWD} // '', model => 'claude-haiku-5-5', permissionMode => $mode, plugins => [map { { name => m{([^/]+)/*$} ? $1 : $_, path => $_ } } split /:/, $ENV{CLAUDE_CODE_PLUGIN_DIRS} // '']);
     out({ type => 'user', message => { role => 'user', content => $in->{message}{content} }, parent_tool_use_id => undef, uuid => $uuid, isReplay => JSON::PP::true, session_id => $session });
-    my $msg = 'msg_' . $messages;
+    # No two of its programs give one name to their messages, as those of 2.1.358.
+    my $msg = 'msg_' . (-e "$ENV{HOME}/goes-back" ? "$$-" : '') . $messages;
     # The files it writes, each `PATH WORDS`, a comma between two.
     if ($text =~ /^writes (.+)$/) {
         for (split /, /, $1) {
@@ -1587,6 +1605,23 @@ sub turn {
         my $answer = ask(tool_name => 'ExitPlanMode', display_name => 'ExitPlanMode', input => { plan => "1. Measure\n2. Compare" }, tool_use_id => 'toolu_p', permission_suggestions => [{ type => 'setMode', mode => 'acceptEdits', destination => 'session' }]);
         stream_text("${msg}b", 0, 'text', 'Plan: ' . ($answer->{behavior} // ''));
         return finish($uuid);
+    }
+    if ($word eq 'ponder') {
+        # It thinks until it is stopped, and has said nothing yet.
+        begin_message($msg);
+        out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_start', index => 0, content_block => { type => 'thinking', thinking => '' } }, common() });
+        out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_delta', index => 0, delta => { type => 'thinking_delta', thinking => 'Hm' } }, common() });
+        while (defined(my $next = take())) {
+            next unless ($next->{type} // '') eq 'control_request' && $next->{request}{subtype} eq 'interrupt';
+            logged('request', 'interrupt');
+            out({ type => 'control_response', response => { subtype => 'success', request_id => $next->{request_id}, response => { still_queued => [] } } });
+            out({ type => 'user', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user]' }] }, parent_tool_use_id => undef, common() });
+            out({ type => 'result', subtype => 'error_during_execution', is_error => JSON::PP::true, stop_reason => undef, terminal_reason => 'aborted_streaming', common() });
+            out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'cancelled', idle => JSON::PP::true, common() });
+            state('idle');
+            return;
+        }
+        exit 0;
     }
     if ($word eq 'wait') {
         begin_message($msg);
@@ -1907,6 +1942,19 @@ while (defined(my $in = take())) {
             calls($name) if !$no && -e $file;
             out({ type => 'control_response', response => { request_id => $in->{request_id}, $no ? (subtype => 'error', error => 'ENOSPC: no space left on device, write') : (subtype => 'success', response => {}) } });
             system_('session_title_changed', title => $name) unless $no;
+        } elsif ($sub eq 'rewind_conversation' && -e "$ENV{HOME}/goes-back") {
+            # As 2.1.358: it takes the last message of the person's alone out of the conversation, with all that came
+            # after, and says so in its record, where the rows stay.
+            my $target = $in->{request}{target_message_uuid} // '';
+            my @stand = persons();
+            my $says = { rewound => JSON::PP::false, reason => (grep { $_->[0] eq $target } @stand) ? 'stale_target' : 'target_not_found', error => 'not the last message' };
+            if (@stand && $stand[-1][0] eq $target) {
+                open my $t, '>>', $file;
+                print $t $json->encode({ type => 'last-prompt', leafUuid => $stand[-1][1], explicit => JSON::PP::true, rewound => JSON::PP::true, cutUuid => $target, sessionId => $session }), "\n";
+                close $t;
+                $says = { rewound => JSON::PP::true, targetMessageUuid => $target };
+            }
+            out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => $says } });
         } elsif ($sub eq 'mcp_set_servers' && open my $how, '<', "$ENV{HOME}/servers") {
             # How it takes the servers it is told: after `slow N` seconds, in which it reads nothing and those named
             # after that do not answer, not at all, with the words after `refuse`, or by an end of its own, `fall`.

@@ -129,7 +129,7 @@ impl Bar {
     /// The lines over pages that stand beside Terminals, or over the one
     /// zoomed, and where each page's marks stop on its own.
     fn page_lines(&self) -> Vec<(u32, Rect, i32)> {
-        let beside = self.pages_in_sight().iter().filter_map(|slot| slot.header().map(|line| (slot.key, line, self.page_buttons(line).0.x - self.px(4.))));
+        let beside = self.pages_in_sight().iter().filter_map(|slot| slot.header().map(|line| (slot.key, line, self.page_buttons(slot.key, line)[0].1.x - self.px(4.))));
         let zoomed = self.zoomed_page().and_then(|key| Some((key, self.zoom_line()?.1, self.unzoom_button()?.0.x - self.px(8.))));
         beside.chain(zoomed).collect()
     }

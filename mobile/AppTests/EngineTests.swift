@@ -1527,22 +1527,43 @@ struct EngineTests {
         }
     }
 
-    @Test func anEvictedReadingRowDefersReflowUntilInputCancelsTheReload() async throws {
+    /// The computer had it back while it was left, and laid its lines anew: they are laid for this phone once more, and
+    /// what was read is as far down among them as it was.
+    @Test func anEvictedReadingRowComesBackInThisPhonesSize() async throws {
         let f = try await ViewerFixture(sample())
         defer { f.finish() }
         try await f.evictReadingPane()
         let cover = GridSize(columns: 45, rows: 27, cellWidth: 24, cellHeight: 45, colors: [0, 1, 2])
         f.terminal.grid = cover
-        f.returnToPane()
-        let stream = try await f.readingRequest()
         let claim = try Request.present(1, cover, claim: true).encode()
-        #expect(!f.pipe.sent.contains { $0.suffix(claim.count) == claim })
-        #expect(f.terminal.send(Data("x".utf8)))
+        f.returnToPane()
         #expect(f.pipe.sent.contains { $0.suffix(claim.count) == claim })
-        f.page(stream)
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(try f.requests(.scroll(1, 79)).isEmpty)
+        f.terminal.ingest(.attached(45, 27, 4))
+        f.terminal.ingest(.numbered(180))
+        f.terminal.ingest(.output(Data("live".utf8)))
+        // It was row 79 of 97.
+        let stream = try await f.readingRequest(at: 147)
+        // Input goes to its end, whatever comes of that yet.
+        #expect(f.terminal.send(Data("x".utf8)))
+        f.page(stream, top: 147)
         try await Task.sleep(for: .milliseconds(40))
         #expect(!f.terminal.showingHistory)
         #expect(f.terminal.visible?.text.hasPrefix("live") == true)
+    }
+
+    /// Its size may never come, as from a computer that keeps another viewer's: what was read is found in that one then.
+    @Test func anEvictedReadingRowDoesNotWaitForEverForThisPhonesSize() async throws {
+        let f = try await ViewerFixture(sample())
+        defer { f.finish() }
+        try await f.evictReadingPane()
+        f.terminal.grid = GridSize(columns: 45, rows: 27, cellWidth: 24, cellHeight: 45, colors: [0, 1, 2])
+        f.returnToPane()
+        let stream = try await f.readingRequest()
+        f.page(stream)
+        try await f.until { f.terminal.historyTop == 79 }
+        #expect(f.terminal.visible?.text.hasPrefix("row 79") == true)
     }
 
     @Test func anEarlyReconnectScreenWaitsForTheSidebarBeforeReloadingHistory() async throws {

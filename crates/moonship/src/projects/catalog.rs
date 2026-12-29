@@ -26,6 +26,8 @@ const VERSION: u8 = 1;
 /// Of the file beside the catalog, and of names in a private reply.
 const NAMES: u8 = 1;
 const MAX_BYTES: usize = 1 << 20;
+/// What a notification of damaged files is told by.
+pub(crate) const DAMAGED: &str = "projects damaged";
 const MAX_WORKSPACES: usize = 1024;
 pub(crate) const FULL: &str = "Projects is full. Forget a closed workspace first.";
 pub(super) const STORAGE: &str = "Cannot save Projects. Check your Moonship state folder.";
@@ -927,6 +929,8 @@ pub(crate) struct Catalog {
     /// What the person is to be told of files that were damaged
     /// ([`mend::mend`]).
     mended: Option<crate::notifications::New>,
+    /// It was told so and was not ([`mend::clear_theirs`]).
+    well: bool,
     data: Data,
     /// The order a person once gave `data` by hand. None where they never
     /// did, and where its file does not read, which is left as it is.
@@ -1090,6 +1094,7 @@ impl Catalog {
         let mut seed = [0; 8];
         let _ = crate::sys::random(&mut seed);
         let revision = u64::from_le_bytes(seed).max(1);
+        let well = path.as_deref().is_some_and(mend::clear_theirs);
         let (path, mended, mut unread) = match path.map(|path| mend::mend(&path).map(|told| (path, told))) {
             Some(Ok((path, told))) => (Some(path), told, None),
             Some(Err(file)) => (None, None, Some(file)),
@@ -1131,6 +1136,7 @@ impl Catalog {
             path,
             unread,
             mended,
+            well,
             data,
             order,
             temps,
@@ -1164,6 +1170,11 @@ impl Catalog {
     /// What was damaged as this Core read it, told once.
     pub fn take_mended(&mut self) -> Option<crate::notifications::New> {
         self.mended.take()
+    }
+
+    /// Whether what an earlier version told of damage is to be taken back.
+    pub fn take_well(&mut self) -> bool {
+        std::mem::take(&mut self.well)
     }
 
     /// Takes the rows out that stand in another repository of a work: that
@@ -1243,6 +1254,20 @@ impl Catalog {
     /// "" where it is of none, and nothing while nobody has seen it yet.
     pub fn root(&self, id: &str) -> Option<&str> {
         self.data.workspaces.iter().find(|w| w.id == id).map_or(Some(""), |w| self.known(w))
+    }
+
+    /// Where rows stand, as far as it is known without a look at the disk:
+    /// one without a project stands alone.
+    pub fn stands_of<'a>(&self, ids: impl Iterator<Item = &'a String>) -> BTreeMap<String, crate::layout::Stands> {
+        let mut stands = BTreeMap::new();
+        for id in ids {
+            if !stands.contains_key(id)
+                && let Some(w) = self.data.workspaces.iter().find(|w| w.id == *id)
+            {
+                stands.insert(id.clone(), crate::layout::Stands { folder: w.folder.clone(), project: self.known(w).unwrap_or_default().to_owned() });
+            }
+        }
+        stands
     }
 
     /// Whether a saved row is of the project at `root`, or may be; what is

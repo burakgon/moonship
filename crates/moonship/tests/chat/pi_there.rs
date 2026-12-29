@@ -181,7 +181,7 @@ fn a_pi_in_its_terminal_goes_back_to_before_a_message_and_undo_has_all_of_it_aga
     let ms = lab(true);
     let id = pi(&ms, &THREE);
     let (mut client, first) = chat(&ms, &id);
-    assert!(first.contains(r#""back","fork","side","clear","compact""#), "{first}");
+    assert!(first.contains(r#""back","midturn","fork","side","clear","compact""#), "{first}");
     let (lines, answer) = back(&mut client, &message(&first, "two"));
     assert!(answer.contains(r#""ok":true"#) && answer.contains(r#""text":"two""#) && answer.contains(&format!(r#""session":"{FIRST}""#)), "{answer}");
     let lines = lines.join("\n");

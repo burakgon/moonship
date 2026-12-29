@@ -390,6 +390,8 @@ pub struct Talk {
     /// Whether something is being said into it now.
     pub(super) saying: bool,
     pub(super) said: super::said::Said,
+    /// The conversations to go on with instead, while nothing was said here.
+    pub(super) to_resume: super::to_resume::ToResume,
     /// Where the person is in the card the agent asks with, and what of
     /// it can be pressed.
     pub(super) asking: Option<super::asking::Asking>,
@@ -769,6 +771,11 @@ pub enum Want {
     /// A command of the menus, for the chat of a Terminal and the words that
     /// are chosen in it (0.53).
     Command(u32, Command),
+    /// Another conversation of its computer goes on in the place of the chat
+    /// of a Terminal, in which nothing was said; and what a right click on
+    /// one offers, beside its row (0.55).
+    Resume(u32, Box<crate::app::conversations::Conversation>),
+    ResumeMenu(Box<crate::app::conversations::Conversation>, Rect),
 }
 
 impl Talk {
@@ -888,6 +895,7 @@ impl Talk {
             held_by: None,
             saying: false,
             said: Default::default(),
+            to_resume: Default::default(),
             keys: 0,
             opened_at: Instant::now(),
             ready: None,
@@ -1385,6 +1393,10 @@ impl Talk {
             }
             let (_, was) = before.iter_mut().find(|(row, _)| *row == point.row)?;
             let (row, now) = built.rows.iter_mut().enumerate().skip(from).find(|(_, now)| now.id == was.id && now.part == was.part)?;
+            if let (Body::Box { laid: was, .. }, Body::Box { laid: now, .. }) = (&was.body, &now.body) {
+                let (line, char) = if std::rc::Rc::ptr_eq(was, now) { (point.line, point.char) } else { feed::carried(was, now, (point.line, point.char))? };
+                return Some(Point { row, line, char });
+            }
             let same = match (feed::laid_slot(&mut was.body), feed::laid_slot(&mut now.body)) {
                 (Some(was), Some(now)) => std::rc::Rc::ptr_eq(was, now),
                 _ => true,
@@ -2228,7 +2240,7 @@ impl Talk {
 
     /// What a press at `point` takes at once.
     pub(super) fn taken(&self, point: &Point, grain: Grain) -> (Point, Point) {
-        let laid = self.built.as_ref().and_then(|(_, built)| built.rows.get(point.row)).and_then(laid_of);
+        let laid = self.built.as_ref().and_then(|(_, built)| built.rows.get(point.row)).and_then(words_in);
         laid.map_or_else(|| (point.clone(), point.clone()), |laid| taken_in(laid, point, grain))
     }
 
@@ -2264,7 +2276,7 @@ impl Talk {
         let (px, py) = (x / frame.scale - f64::from(frame.column.x) / frame.scale, y / frame.scale - origin);
         let rows = &self.built.as_ref()?.1.rows;
         let k = rows.partition_point(|r| r.y + r.height < py).min(rows.len().checked_sub(1)?);
-        let has_text = |k: &usize| rows.get(*k).and_then(laid_of).is_some();
+        let has_text = |k: &usize| rows.get(*k).and_then(words_in).is_some();
         let (k, past) = if has_text(&k) {
             (k, None)
         } else if k > began {
@@ -2274,7 +2286,7 @@ impl Talk {
         };
         let row = rows.get(k)?;
         let (rx, ry) = past.map_or((px - row.x - text_left(row), py - row.y - text_top(row)), |past| (past, past));
-        Some(place(laid_of(row)?, k, rx, ry, self.pans_of(row)))
+        Some(place(words_in(row)?, k, rx, ry, self.pans_of(row)))
     }
 
     /// The selection, copied as it was written: the source of what it
@@ -2295,6 +2307,11 @@ impl Talk {
             let written = |i: &&super::model::Item| matches!(row.body, Body::Text { .. } | Body::Bubble { .. }) || matches!(row.body, Body::Thought { .. }) && i.kind == "thought";
             let source = item.filter(written).map(feed::written);
             let mut has_look = false;
+            if let Some(words) = feed::chosen_of(row, from, to) {
+                read.extend(rich::plainly(&words, true));
+                out.push(words);
+                continue;
+            }
             match (laid_of(row), source) {
                 (Some(laid), _) if matches!(row.body, Body::Change { .. }) => {
                     let diff = item.map_or("", |item| item.str("diff"));
@@ -2331,7 +2348,7 @@ impl Talk {
             }
             // What is between two answers goes with them as it reads.
             if !has_look && let Some(words) = out.last() {
-                read.extend(rich::plainly(words, matches!(row.body, Body::Change { .. } | Body::Box { .. })));
+                read.extend(rich::plainly(words, matches!(row.body, Body::Change { .. })));
             }
         }
         let text = out.join("\n\n");
@@ -2347,7 +2364,7 @@ impl Talk {
         let mut chosen = String::new();
         'rows: for k in a.row..=b.row {
             self.materialize(k);
-            let lines = self.built.as_ref()?.1.rows.get(k).and_then(laid_of).map_or(&[][..], |laid| &laid.lines);
+            let lines = self.built.as_ref()?.1.rows.get(k).and_then(words_in).map_or(&[][..], |laid| &laid.lines);
             for (n, line) in lines.iter().enumerate().filter(|(n, _)| (a.row, a.line) <= (k, *n) && (k, *n) <= (b.row, b.line)) {
                 match line.goes_on {
                     Some(blanks) => chosen.extend(std::iter::repeat_n(' ', blanks)),
@@ -2367,7 +2384,7 @@ impl Talk {
     pub fn select_all(&mut self) {
         let Some((_, built)) = &self.built else { return };
         let last = built.rows.len().saturating_sub(1);
-        let end = built.rows.last().and_then(laid_of).map_or(Point { row: last, line: 0, char: usize::MAX }, |laid| {
+        let end = built.rows.last().and_then(words_in).map_or(Point { row: last, line: 0, char: usize::MAX }, |laid| {
             let line = laid.lines.len().saturating_sub(1);
             Point { row: last, line, char: laid.lines.last().map_or(0, |l| feed::line_text(l).chars().count()) }
         });
@@ -2838,9 +2855,19 @@ pub(super) fn laid_of(row: &Row) -> Option<&text::Laid> {
     }
 }
 
+/// The words of a row that are chosen by the letter: its text, and those in
+/// the box under a step.
+pub(super) fn words_in(row: &Row) -> Option<&text::Laid> {
+    match &row.body {
+        Body::Box { laid, .. } => Some(&**laid).filter(|laid| !laid.lines.is_empty()),
+        _ => laid_of(row),
+    }
+}
+
 /// Where a row's text starts in it, in points.
 pub(super) fn text_left(row: &Row) -> f64 {
     match &row.body {
+        Body::Box { .. } => feed::IN_BOX,
         Body::Bubble { .. } => 14.,
         Body::Note { tone, .. } if tone != "plain" => 24.,
         Body::Given { .. } => feed::GIVEN_LEFT,
@@ -3251,7 +3278,8 @@ pub(super) fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Optio
         return Some(grip);
     }
     if matches!(row.body, Body::Box { .. }) && row.part == 1 {
-        return feed::in_box(row, y).map(Hit::Act);
+        let words = || words_in(row).map(|laid| Hit::Text(place(laid, k, x - text_left(row), y - text_top(row), pans)));
+        return feed::in_box(row, y).map(Hit::Act).or_else(words);
     }
     // Others stand on the same line.
     if matches!(row.body, Body::Summary { .. } | Body::Named { .. } | Body::Becomes { .. } | Body::Ran { .. } | Body::From { .. }) && !(0.0..=row.width).contains(&x) {
@@ -3525,10 +3553,11 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             p.marks.push(Mark::Clip(Some(clip)));
             copies(p);
         }
-        Body::Box { lines, more, out } => {
+        Body::Box { lines, more, out, laid } => {
             let r = Rect { x, y, width: w, height: h };
             p.fill(r, 11., tint(c.label, printed::BOX));
             light(p);
+            selected(laid, k, selection, p, t, x + px(feed::IN_BOX), y, scale);
             let tops = feed::Tops::of(lines, more.is_some(), *out);
             let at = |top: f64| Rect { x: r.x + px(13.), y: r.y + px(top), width: r.width - px(26.), height: px(printed::row()) };
             let says = |p: &mut Paint<'_, '_>, top: f64, words: &str, act: Option<fn(String) -> Act>| {

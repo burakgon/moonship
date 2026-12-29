@@ -281,7 +281,7 @@ pub static PLACES: [Place; 37] = [
             row(&[k(RETURN, COMMAND)], "Send").when("in a block of code").ctrl().return_sends(),
             row(&TABS, "Set an item or a line of code in, or out").when("in a list or a block of code"),
             row(&[ESC], "Close the menu, keep a message that waits for its files, put back the one being edited or the one brought back"),
-            row(&[ESC], "Stop the agent; what is written stays").when("while it works"),
+            row(&[ESC], "Stop the agent; what is written stays, and what it has not read yet comes back").when("while it works"),
             row(&[k(TAB, SHIFT)], "Go to the next of what the agent may do: Ask Before Edits, Accept Edits, Plan First, Auto").when("where the agent has them"),
             row(&ARROWS, "Bring back a message sent before, or after").when("on the field's first or last line"),
             row(&[k("s", COMMAND)], "Put the draft aside in the project's list").ctrl(),
@@ -325,7 +325,7 @@ pub static PLACES: [Place; 37] = [
         source: Source::Copied("app/talk/writing.rs (key)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Send the first waiting message now").when("with nothing written, while the agent works").ctrl(),
-            row(&[k(UP, OPTION)], "Bring up the last waiting message to edit it").when("with the field empty"),
+            row(&[k(UP, 0), k(UP, OPTION)], "Take back the last message that waits, to edit it").when("with the field empty"),
             row(&[k(UP, OPTION), k(DOWN, OPTION)], "Move the one being edited up or down the queue").when("while one is edited"),
         ],
     },

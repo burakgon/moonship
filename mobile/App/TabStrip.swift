@@ -13,12 +13,37 @@ extension Computer {
         !agent.isEmpty && (projects.catalog?.chatAgents ?? []).contains(AgentName.chatName(agent))
     }
 
-    /// The tabs of the workspace in front: its Terminals in the computer's
-    /// order, in a folder of no project as well. A wide screen keeps a Split's
-    /// panes together under one tab.
+    /// The tabs beside the one in front: the Terminals open in its folder in
+    /// the computer's order, in a folder of no project as well. The keys go
+    /// round the same. A wide screen keeps a Split's panes together under one
+    /// tab.
     var tabOrder: [TerminalID] {
         guard let selected, !comes(in: selected) else { return selected.map { [$0] } ?? layout.ordered }
-        return (projects.row(for: selected) ?? projects.loose(for: selected))?.terminals ?? layout.ordered
+        return projects.strip(with: selected, in: layout.ordered) ?? layout.ordered
+    }
+
+    /// What comes in front once `front` has closed, of what is still `there`,
+    /// by the tabs as they stood `before`: the other pane of its Split, or who
+    /// opened it as a helper; then the nearest tab of its strip, and then the
+    /// nearest of its project. The next one before the last, as they move up.
+    func comes(after front: TerminalID, before: Sidebar, there: Set<TerminalID>) -> TerminalID? {
+        if let pane = before.rows.first(where: { $0.ids.contains(front) })?.ids.first(where: there.contains) {
+            return pane
+        }
+        if let opener = before.parents[front], there.contains(opener) { return opener }
+        let order = before.ordered
+        let whole = projects.row(for: front)?.workspace.map { item in
+            Set(projects.group(of: item.root)?.workspaces.flatMap(\.terminals) ?? [])
+        }
+        for tabs in [projects.strip(with: front, in: order), whole.map { order.filter($0.contains) }] {
+            guard let tabs, let at = tabs.firstIndex(of: front) else { continue }
+            let nearest = tabs.enumerated().filter { there.contains($1) }.min { one, other in
+                let (near, far) = (abs(one.offset - at), abs(other.offset - at))
+                return near == far ? one.offset > other.offset : near < far
+            }
+            if let nearest { return nearest.element }
+        }
+        return nil
     }
 
     /// Whether what begins in that Terminal waits for its project, which is
@@ -136,9 +161,9 @@ struct TabStrip: View {
 
     /// The numbers of the first nine, in the order that the keys go by; none while no ⌘ is held.
     private var numbers: [TerminalID: Int] {
-        guard fleet.numbersTabs, let id = host.selected else { return [:] }
-        let order = host.projects.row(for: id)?.terminals ?? host.layout.ordered
-        return Dictionary(order.prefix(9).enumerated().map { ($1, $0 + 1) }, uniquingKeysWith: { one, _ in one })
+        guard fleet.numbersTabs, host.selected != nil else { return [:] }
+        return Dictionary(
+            host.tabOrder.prefix(9).enumerated().map { ($1, $0 + 1) }, uniquingKeysWith: { one, _ in one })
     }
 
     private var chips: [TabChips<Chip>.Item] {

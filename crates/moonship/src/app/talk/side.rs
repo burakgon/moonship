@@ -830,10 +830,11 @@ impl Talk {
                 match m.kind {
                     MouseKind::Moved => return Some(Took { down: false, draws: self.side_pointed(view, &frame, (m.x, m.y), on) }),
                     MouseKind::Down if m.second() => {
-                        if side.talk.selection.is_some() {
-                            let lines = vec![(String::new(), false, "@copy".to_owned()), (String::new(), false, "@add-to-chat".to_owned())];
+                        let hit = side.talk.hit(&frame, m.x, m.y);
+                        if side.talk.about_chosen(&frame, hit.as_ref(), m.y) {
+                            let lines = side.talk.chosen_menu();
                             self.wants.push(Want::Pick(self.terminal, lines, None));
-                        } else if let Some(hit) = side.talk.hit(&frame, m.x, m.y).filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..))) {
+                        } else if let Some(hit) = hit.filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..))) {
                             self.wants.push(Want::Message(self.terminal, None, Some(hit)));
                         }
                     }

@@ -188,6 +188,22 @@ class ProjectListing(
     /** The workspace a Terminal is open in; or where that is in no project its folder, which has no id among the [workspaces]. */
     fun workspace(terminal: Int): WorkspaceInfo? = membership[terminal]
 
+    /** The tabs that stand in one strip with [terminal], in the [order] of the computer's: all that is open in the same folder of its project, whatever each was
+     * begun as (0.55). Work in a folder of its own has a strip of its own, and so has a folder of no project. None where nothing here holds the Terminal. */
+    fun strip(terminal: Int, order: List<Int>): List<Int>? {
+        val here = workspace(terminal) ?: return null
+        if (here.id.isEmpty() || here.temp) return here.terminals
+        val beside = projects[here.root].orEmpty().filter { it.folder == here.folder && it.id.isNotEmpty() && !it.temp }.flatMapTo(HashSet()) { it.terminals }
+        return order.filter { it in beside }
+    }
+
+    /** All that is open in the project of [terminal], in the [order] of the computer's; none for one of no project. */
+    fun beside(terminal: Int, order: List<Int>): List<Int>? {
+        val here = workspace(terminal)?.takeIf { it.id.isNotEmpty() && !it.temp } ?: return null
+        val all = projects[here.root].orEmpty().flatMapTo(HashSet()) { it.terminals }
+        return order.filter { it in all }
+    }
+
     /** What asks for [words] in a new tab of [workspace]. Its row names it: new work in a project's own folder shares that folder with the
      * project, and by the folder alone the tab opened in the first row that has it. A computer of before that knows a workspace by its folder,
      * and one of before profiles looks for an agent outside its PATH only where it is asked by folder. */

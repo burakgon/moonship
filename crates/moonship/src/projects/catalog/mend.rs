@@ -7,6 +7,7 @@
 //!
 //! A file that is whole and does not read is of another version, or somebody
 //! else's work: it stays as it is, and is named.
+use super::super::theirs;
 use super::super::tools::tilde;
 use super::*;
 use crate::notifications::{Kind, New};
@@ -16,6 +17,7 @@ use crate::notifications::{Kind, New};
 const FILES: [&str; 5] = ["", ".names", ".order", ".repositories", ".ports"];
 const LIST: usize = 0;
 const NAMES: usize = 1;
+const REPOSITORIES: usize = 3;
 
 enum Found {
     Missing,
@@ -38,7 +40,7 @@ fn reads(n: usize, bytes: &[u8]) -> bool {
         LIST => Data::default().decode(bytes).is_some(),
         NAMES => Data::default().decode_names(bytes).is_some(),
         2 => Order::decode(bytes).is_some(),
-        3 => Kept::decode(bytes).is_some(),
+        REPOSITORIES => Kept::decode(bytes).is_some(),
         _ => super::super::ports::reads(bytes),
     }
 }
@@ -47,6 +49,31 @@ fn reads(n: usize, bytes: &[u8]) -> bool {
 fn agree(list: &[u8], names: &[u8]) -> bool {
     let mut data = Data::default();
     (list.is_empty() || data.decode(list).is_some()) && data.decode_names(names).is_some()
+}
+
+/// From 0.50 to 0.54 the list of the person's repositories on GitHub was kept
+/// under the name of the file that says which repositories a project has. Each
+/// Core that began then took that for one a power cut had damaged, put it aside
+/// and told so. The list goes from there, and from what was put aside, and the
+/// file is again as it was flushed last. Whether there was any of it: then
+/// nothing was damaged.
+pub(super) fn clear_theirs(list: &Path) -> bool {
+    let path = beside(list, FILES[REPOSITORIES]);
+    let is = |path: &Path| read_private(path, theirs::MOST).ok().flatten().is_some_and(|bytes| theirs::is(&bytes));
+    let mut any = false;
+    if is(&path) {
+        any = true;
+        let flushed = read_private(&beside(&path, restore::FLUSHED), MAX_BYTES).ok().flatten().filter(|bytes| reads(REPOSITORIES, bytes));
+        if let Err(e) = begin(REPOSITORIES, &path, flushed.as_deref()) {
+            eprintln!("moonship: the repositories of the projects are not put right: {e}");
+        }
+    }
+    let aside = path.file_name().map(|name| format!("{}.aside-", name.to_string_lossy())).unwrap_or_default();
+    let files = list.parent().and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten();
+    for file in files.filter(|file| file.file_name().to_string_lossy().starts_with(&aside)).map(|file| file.path()).filter(|file| is(file)) {
+        any |= std::fs::remove_file(file).is_ok();
+    }
+    any
 }
 
 /// Has the files of the list at `list` read, and on the disk for sure. What to
@@ -135,7 +162,7 @@ pub(super) fn mend(list: &Path) -> Result<Option<New>, PathBuf> {
 fn holds(n: usize, bytes: &[u8]) -> bool {
     match n {
         2 => Order::decode(bytes).is_some_and(|order| order.rows().next().is_some()),
-        3 => Kept::decode(bytes).is_some_and(|kept| kept != Kept::default()),
+        REPOSITORIES => Kept::decode(bytes).is_some_and(|kept| kept != Kept::default()),
         _ => super::super::ports::gives(bytes),
     }
 }
@@ -188,8 +215,9 @@ fn says(paths: &[PathBuf], instead: &BTreeMap<usize, Option<Vec<u8>>>, ending: &
         body += " Add your projects again: their folders are as they were.";
     }
     body += &format!(" The files as they were are kept there, with names that end in {ending}.");
-    New::new(Kind::Failed, title).body(body).key("projects damaged")
+    New::new(Kind::Failed, title).body(body).key(DAMAGED)
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -248,6 +276,35 @@ mod tests {
         let catalog = opened(lab);
         assert!(catalog.mended.is_none() && ids(&catalog) == ['a', 'b', 'c'], "{:?}", catalog.mended);
         assert_eq!((catalog.ports.tens().len(), catalog.order.iter().flat_map(Order::rows).count(), *catalog.repositories.kept() != Kept::default()), (1, 3, true));
+    }
+
+    /// What the versions before 0.55 kept there, of their own: the person's list
+    /// of GitHub, which took the place of the file as New Project was looked at.
+    #[test]
+    fn the_list_of_github_that_an_earlier_version_kept_in_its_place_is_no_damage() {
+        assert!(FILES.iter().all(|file| format!(".projects{file}") != theirs::NAME));
+        let lab = of_a_person("mend-github");
+        let own = held(&lab, ".repositories");
+        let list = br#"{"at":1798560000,"login":"ada","repositories":[{"name":"ada/orbit","private":true,"about":"","pushed":"2026-12-28T10:00:00Z"}]}"#;
+        assert!(theirs::is(list) && !theirs::is(own.as_deref().unwrap()) && !theirs::is(br#"{"repositories":[]}"#) && !theirs::is(b""));
+        for file in [".repositories", ".repositories.aside-1", ".repositories.aside-3"] {
+            private(&at(&lab, file), list);
+        }
+        // What was truly damaged once stays for whoever wants it.
+        private(&at(&lab, ".repositories.aside-2"), &own.as_deref().unwrap()[..9]);
+        let mut catalog = opened(&lab);
+        assert!(catalog.take_well() && !catalog.take_well() && catalog.mended.is_none(), "{:?}", catalog.mended);
+        drop(catalog);
+        assert_eq!((held(&lab, ".repositories"), asides(&lab), held(&lab, ".repositories.aside-2").map(|left| left.len())), (own, 1, Some(9)));
+        is_as_it_was(&lab);
+        assert!(!opened(&lab).take_well());
+        // Where no project has several there is no such file.
+        std::fs::remove_file(at(&lab, ".repositories.flushed")).unwrap();
+        private(&at(&lab, ".repositories"), list);
+        let mut catalog = opened(&lab);
+        assert!(catalog.take_well() && catalog.mended.is_none() && *catalog.repositories.kept() == Kept::default());
+        assert!(held(&lab, ".repositories").is_none() && !at(&lab, ".repositories.flushed").exists());
+        std::fs::remove_dir_all(lab).unwrap();
     }
 
     #[test]

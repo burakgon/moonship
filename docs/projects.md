@@ -144,10 +144,13 @@ press it for another one. There are two places: **Home Folder**, with your own f
 **Another Folder…**. **New Work** from a conversation without a project stays in
 that one’s folder.
 
-**⇧⌘N** on a Mac or **Ctrl+Alt+N** on Linux opens a shell in your home folder at
-once, without a page, whatever is in front and wherever new Terminals start; with
-another computer in front, in the home folder there. For one in another folder,
-choose **New Terminal Here** in the menu of that folder in Files.
+**⇧⌘N** on a Mac or **Ctrl+Alt+N** on Linux asks for less: without a page, a menu
+like that of the **+** beside the tabs offers a terminal and each of your agents,
+and what you choose opens in your home folder at once, whatever is in front and
+wherever new Terminals start; with another computer in front, in the home folder
+there. **Terminal** stands first, so that the key and Return open a shell. For
+one in another folder, choose **New Terminal Here** in the menu of that folder in
+Files.
 
 It has what a workspace has: tabs, splits, agents, chats, Files and Changes.
 What you begin in the same folder is one more tab there. Where the folder is
@@ -651,6 +654,14 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
   back to the tab you used last there. With none open they open its page.
 - The **+** beside the tabs opens a terminal, an agent or the browser in the
   same workspace, in its folder, wherever a shell has gone since.
+- The tabs over the work are all that is open in its folder, however each was
+  begun: work started with words, which has a row of its own in the list, and
+  what you opened with the **+** stand in one strip. A workspace with a folder of
+  its own has its own tabs. When you close one, what stood beside it comes, never
+  the conversation of another project. With the last one of a project closed its
+  [page](#start-a-workspace) comes, for what is next there. As long as you do
+  nothing on it, it makes way for whatever you open elsewhere, and **Undo** brings
+  the tab back.
 - **Close** in the menu of a conversation's row closes it, as the cross of its
   tab does. **Close** and **Rename…** are there for what is on another computer
   too, and leave you where you are. A tab you close can come back for eight
@@ -851,6 +862,12 @@ conversation at those words.
 A computer that is not connected, or that cannot list its own, is named beside
 the tabs. One that takes long has its own after all others, under its name,
 until you type.
+
+Under the field of a new chat stand the last conversations its agent had in that
+folder, as long as you have written nothing. Press one, or go down to it with **↓**
+and press Return, and it goes on in the place of the empty chat. **All
+Conversations** beside them opens the whole list. The phones have them in the
+middle of an empty chat.
 
 - **Return** resumes it on its computer, which comes in front, in its own
   folder, in a new tab of the workspace there.
@@ -1542,6 +1559,9 @@ has several, and is not there until a repository is added or found. An
 earlier Moonship leaves it alone, takes such a workspace for a folder of
 yours and deletes nothing of it; one of another version is left as it
 is, and each project goes on with one repository.
+`restore.projects.github` holds your list of repositories on GitHub as it
+was asked for last, for ten minutes; before 0.55 it was kept under the name
+above, and the next start took that file for damaged.
 `restore.projects.abreast` holds which workspaces were made for one task, by
 their folders, the commit they begin at and the one you kept, and forgets
 them with the last of those folders. `restore.setup` holds

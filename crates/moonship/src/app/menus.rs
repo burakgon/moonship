@@ -702,7 +702,7 @@ pub const APP: [Menu; 7] = [
         items: &[
             Do("New Work…", Command::NewWorkspace as isize, "n", COMMAND),
             Do("New Work without a Project…", Command::NewWorkWithoutProject as isize, "n", COMMAND | OPTION),
-            Do("New Terminal in Home Folder", Command::NewHomeTerminal as isize, "n", COMMAND | SHIFT),
+            Do("New Tab without a Project…", Command::NewHomeTerminal as isize, "n", COMMAND | SHIFT),
             Do("New Tab…", Command::NewTabCard as isize, "t", CONTROL | COMMAND),
             Do("New Tab", Command::NewTerminal as isize, "t", COMMAND),
             Do("Resume a Conversation…", Command::ResumeConversation as isize, "y", COMMAND),

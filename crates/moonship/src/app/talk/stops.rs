@@ -147,7 +147,7 @@ pub(super) fn spots(row: &Row, pans: &[f64]) -> Vec<Spot> {
                 tried(at, point, &name);
             }
         }
-        Body::Box { lines, more, out } => {
+        Body::Box { lines, more, out, .. } => {
             let tops = feed::Tops::of(lines, more.is_some(), *out);
             let line = |top: f64| [13., top, row.width - 26., 18.];
             let mut all: Vec<([f64; 4], &str)> = lines.iter().enumerate().filter(|(_, line)| line.sign != 0).map(|(k, own)| (line(tops.line(k)), own.text.as_str())).collect();

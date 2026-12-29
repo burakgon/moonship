@@ -2,6 +2,7 @@
 //! once, and the menu of a folder that has shells alone, with its end.
 use super::menu::{Menu, Offer};
 use super::*;
+use crate::app::agent_picker::Start;
 use crate::app::projects::{self, Workspace};
 use crate::app::sidebar::Holds;
 use crate::rows::Row;
@@ -26,14 +27,26 @@ impl Viewer {
     /// answers; a refusal is said where a folder that could not be opened is,
     /// and nothing else happens.
     pub(super) fn open_loose(&mut self, view: View, folder: String) {
+        self.open_loose_as(view, folder, None);
+    }
+
+    /// The same with an agent in it, as `start` says, where one is given.
+    pub(super) fn open_loose_as(&mut self, view: View, folder: String, start: Option<Start>) {
         if !self.main() {
-            return self.have_main(view, true, move |main, view| main.open_loose(view, folder));
+            return self.have_main(view, true, move |main, view| main.open_loose_as(view, folder, start));
         }
         let route = self.connection.clone();
-        let tx = self.begin_opening(view, "terminal".into(), false);
+        let (title, argv) = start.map_or_else(|| ("terminal".to_owned(), vec![]), |start| (start.title, start.argv));
+        let tx = self.begin_opening(view, title, false);
+        self.opening_chat(argv.first().is_some_and(|word| word.starts_with("chat:")));
         let waker = view.waker();
         let asked = std::thread::Builder::new().name("open-loose".into()).spawn(move || {
-            let answer = opened(projects::request(&route, &["temp", &folder]), || projects::older(&route));
+            let mut args = vec!["temp", &folder];
+            if !argv.is_empty() {
+                args.push("--agent");
+                args.extend(argv.iter().map(String::as_str));
+            }
+            let answer = opened(projects::request(&route, &args), || projects::older(&route));
             if tx.send(answer).is_ok() {
                 waker.wake();
             }

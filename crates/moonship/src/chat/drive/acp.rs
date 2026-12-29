@@ -22,7 +22,7 @@ mod took;
 mod voice;
 
 use super::process::Process;
-use super::{Driver, Event, Message, dialect};
+use super::{Driver, Event, Message, dialect, offers};
 use crate::agents::Agent;
 use crate::agents::folders::{self, Folders};
 use crate::chat::failed::{self, Failed, Kind, Limit};
@@ -67,6 +67,10 @@ pub struct Acp {
     /// Qwen's questions asked as a permission, by card: each its words and
     /// its choices' labels.
     asked_questions: HashMap<String, Vec<(String, Vec<String>)>>,
+    /// What it offers is of before its program: that has not said it yet; and
+    /// the models asked for where it never told any.
+    before: bool,
+    asks_for: offers::Asks,
     models: J,
     modes: J,
     /// The mode the agent itself said it is in, and the change asked of it
@@ -156,6 +160,8 @@ impl Acp {
             asks: HashMap::new(),
             total: false,
             asked_questions: HashMap::new(),
+            before: false,
+            asks_for: Default::default(),
             models: J::Null,
             modes: J::Null,
             said_mode: None,
@@ -223,6 +229,50 @@ impl Acp {
 
     fn title(&self) -> &'static str {
         self.who.title()
+    }
+
+    /// Opened again, its program begins with the next message only: what it can
+    /// and what there is to choose are told as it told them last.
+    pub fn opens_again(&mut self) {
+        if let Some((told, young)) = offers::had(self.who) {
+            let said = |key: &str| told.get(key).cloned().unwrap_or_default();
+            (self.models, self.modes, self.config) = (said("models"), said("modes"), told.arr("config").to_vec());
+            self.images = !matches!(told.get("images"), Some(J::Bool(false)));
+            // It begins as its profile has it.
+            if let Some(mode) = self.begins_in() {
+                self.modes.set("currentModeId", mode);
+            }
+            if young {
+                self.asks_for.need_not();
+            }
+        }
+        self.before = true;
+        self.events.push(Event::State(J::obj().with("can", self.can()).with("options", self.options())));
+    }
+
+    /// Somebody looks at a chat whose program begins with the next message: the
+    /// models of one that never told any are asked for.
+    fn asks_before(&mut self) {
+        if !self.before || !self.models.arr("availableModels").is_empty() || !self.config.is_empty() {
+            return;
+        }
+        let Some(program) = crate::profiles::program(self.who) else { return self.asks_for.need_not() };
+        let name = self.who.name();
+        self.asks_for.ask(move || crate::models::raw_of(name, &program));
+    }
+
+    fn told_before(&mut self) {
+        let Some(models) = self.asks_for.told().filter(|models| self.before && !models.is_empty()) else { return };
+        self.models = J::obj().with("availableModels", J::Arr(models));
+        self.events.push(Event::State(J::obj().with("options", self.options())));
+    }
+
+    /// What it told of itself is kept for the next chat, by what it begins with.
+    fn keeps_its_offers(&self) {
+        let told = [("models", &self.models), ("modes", &self.modes)].into_iter().filter(|(_, told)| **told != J::Null).fold(J::obj(), |all, (key, told)| all.with(key, told.clone()));
+        if !told.members().is_empty() || !self.config.is_empty() {
+            offers::says(self.who, told.with("config", J::Arr(self.config.clone())).with("images", self.images));
+        }
     }
 
     pub fn start(&mut self) -> Result<(), String> {
@@ -557,6 +607,11 @@ impl Acp {
                     self.session = session.to_owned();
                     self.events.push(Event::Session(self.session.clone()));
                 }
+                // What it told before holds no more.
+                if std::mem::take(&mut self.before) {
+                    (self.models, self.modes, self.config) = (J::Null, J::Null, Vec::new());
+                    self.asks_for.need_not();
+                }
                 if let Some(models) = result.get("models") {
                     self.models = models.clone();
                 }
@@ -567,6 +622,7 @@ impl Acp {
                 if let Some(J::Arr(config)) = result.get("configOptions") {
                     self.config.clone_from(config);
                 }
+                self.keeps_its_offers();
                 self.ready = true;
                 self.choose_all();
                 self.events.push(Event::State(J::obj().with("phase", J::Null).with("options", self.options()).with("can", self.can())));
@@ -1119,10 +1175,17 @@ impl Driver for Acp {
 
     fn wake(&self) -> Option<Instant> {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
-        closed.into_iter().chain(self.booted.map(|at| at + BOOT)).chain(self.own_over()).chain(self.servers_wake()).min()
+        closed.into_iter().chain(self.booted.map(|at| at + BOOT)).chain(self.own_over()).chain(self.servers_wake()).chain(self.asks_for.wake()).min()
+    }
+
+    fn clients(&mut self, count: usize) {
+        if count > 0 {
+            self.asks_before();
+        }
     }
 
     fn tick(&mut self, now: Instant) {
+        self.told_before();
         if self.process.as_mut().is_some_and(Process::gone) {
             self.lost();
         } else if self.booted.is_some_and(|at| now >= at + BOOT) {
@@ -1346,6 +1409,36 @@ mod tests {
         // Its model from its newer options, in groups.
         let options = a.options();
         assert_eq!(options.as_arr().first().and_then(|o| o.str("value")), Some("a"));
+    }
+
+    #[test]
+    fn a_chat_offers_what_its_agent_told_last_before_that_runs() {
+        offers::tests::kept_for("acp-before");
+        let offered = |acp: &mut Acp| {
+            let told = acp.events().into_iter().rev().find_map(|event| if let Event::State(state) = event { state.get("options").cloned() } else { None });
+            told.unwrap_or_default().as_arr().iter().map(|option| format!("{} {} of {}", option.str("id").unwrap(), option.str("value").unwrap(), option.arr("choices").len())).collect::<Vec<_>>()
+        };
+        let session = |current: &str| format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"sessionId":"s-1","models":{{"availableModels":[{{"modelId":"neon-low","name":"Neon (Low)"}},{{"modelId":"neon-high","name":"Neon (High)"}}],"currentModelId":"{current}"}},"modes":{{"currentModeId":"default","availableModes":[{{"id":"default","name":"Default"}},{{"id":"accept-edits","name":"Accept edits"}},{{"id":"yolo","name":"All"}}]}}}}}}"#);
+        let mut first = acp("agy");
+        first.opens_again();
+        assert_eq!(offered(&mut first), [""; 0]);
+        first.pending.insert(1, "session");
+        first.line(&session("neon-low"));
+        assert_eq!(offered(&mut first), ["model neon-low of 2", "mode default of 3"]);
+        let mut next = acp("agy");
+        next.begins = Some("full");
+        next.opens_again();
+        // As its profile has it begin.
+        assert_eq!(offered(&mut next), ["model neon-low of 2", "mode yolo of 3"]);
+        next.clients(1);
+        assert!(!next.asks_for.runs());
+        next.option("model", &"neon-high".into()).unwrap();
+        next.option("mode", &"accept-edits".into()).unwrap();
+        assert_eq!(offered(&mut next), ["model neon-high of 2", "mode accept-edits of 3"]);
+        // What it says as it begins holds.
+        next.pending.insert(1, "session");
+        next.line(r#"{"jsonrpc":"2.0","id":1,"result":{"sessionId":"s-2"}}"#);
+        assert_eq!(offered(&mut next), [""; 0]);
     }
 
     /// Its chat has no Terminal to go to: a press that leads there would do

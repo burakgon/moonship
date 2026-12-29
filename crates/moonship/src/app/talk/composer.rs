@@ -1087,6 +1087,10 @@ pub enum Press {
     Access,
     /// The drafts put aside in the project.
     Parked,
+    /// A conversation to go on with in the place of this untouched chat, by
+    /// its row under the field; and all of them (0.55).
+    Resume(usize),
+    AllToResume,
     /// Put to Sleep, beside how much memory its agent uses; and what the agent
     /// says of itself, whole or as one line.
     Sleep,
@@ -1152,7 +1156,11 @@ pub fn low(left: Option<(f32, crate::app::marks::Tone)>) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeldBy {
     pub agent: crate::agents::Agent,
+    /// Whose account it is, by its name or by who is signed in there.
     pub account: String,
+    /// It is the only one of its agent, and has no name: its chip has nothing
+    /// to tell apart, and says so nowhere (0.55).
+    pub alone: bool,
     pub left: Option<(f32, crate::app::marks::Tone)>,
     /// What it has left in words, as every place says it: `19% left ·
     /// resets 18:44`; under the pointer at the chip's dot.
@@ -1161,7 +1169,7 @@ pub struct HeldBy {
 
 impl HeldBy {
     pub fn who(&self) -> Who<'_> {
-        Who { agent: self.agent, account: &self.account, left: self.left }
+        Who { agent: self.agent, account: if self.alone { "" } else { &self.account }, left: self.left }
     }
 }
 

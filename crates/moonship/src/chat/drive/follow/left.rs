@@ -87,7 +87,7 @@ impl Follow {
         if self.left.at.is_none_or(|at| now < at) {
             return;
         }
-        if !self.out.is_empty() || self.chosen.busy() || self.going.is_some() || self.listed() {
+        if !self.out.is_empty() || self.chosen.busy() || self.going.is_some() || self.recalls.holds() || self.listed() {
             return self.look_at_prompt(now);
         }
         self.left.at = None;
@@ -171,6 +171,9 @@ impl Follow {
     /// What the mod was asked with `n` it answered so: whether that was about
     /// its prompt.
     pub(super) fn prompt_said(&mut self, n: u64, said: &Result<J, String>) -> bool {
+        if self.recall_said(n, said) {
+            return true;
+        }
         let text = said.as_ref().ok().and_then(|said| said.str("text"));
         if self.left.asked.take_if(|asked| *asked == n).is_some() {
             if let Some(text) = text {
@@ -191,6 +194,7 @@ impl Follow {
     /// The mod, the Terminal or this program ends: nobody hears any more
     /// whether words went out of the prompt.
     pub(super) fn none_taken(&mut self) {
+        self.recalled();
         self.left.asked = None;
         for (_, key) in std::mem::take(&mut self.left.takes) {
             self.events.push(Event::Answer(key, Err(CHANGED.into())));

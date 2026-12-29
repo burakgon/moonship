@@ -386,10 +386,34 @@ mod tests {
         assert_eq!(reader.taken_back("Go on"), Some(true));
         assert_eq!(items(&mut reader)[0].str("why"), Some(STOPPED));
         reader.line(person("u3", "null", 4.0, r#""Go on, please""#).as_bytes());
-        assert_eq!(came_of(&mut reader)[1..], ["user u-u3 Go on, please", "turn begins"]);
+        assert_eq!(came_of(&mut reader), ["user u-u3 Go on, please", "turn begins"]);
         // Claude answered: the same words are typed once more.
         reader.line(claude("a1", TEXT, "null").as_bytes());
         assert_eq!(reader.taken_back("Go on, please"), None);
+    }
+
+    /// What was said into it meanwhile came of it as little, once that is out
+    /// of the queue again: a client's, and one typed there.
+    #[test]
+    fn a_message_goes_back_into_the_prompt_after_those_that_waited_behind_it() {
+        let queue = |operation: &str, words: &str, second: u32| format!(r#"{{"type":"queue-operation","operation":"{operation}","timestamp":"2026-12-26T19:00:{second:02}.000Z","content":"{words}"}}"#);
+        for recalls in [true, false] {
+            let mut reader = Transcript::new("/tmp/orbit");
+            let sent = |id: &str, words: &str| J::obj().with("id", id).with("kind", "user").with("text", words);
+            reader.expect("Go on", Vec::new(), sent("i1", "Go on"));
+            reader.line(person("u1", "null", 2.0, r#""Go on""#).as_bytes());
+            if recalls {
+                reader.expect("And the docs", Vec::new(), sent("i2", "And the docs"));
+            }
+            reader.line(queue("enqueue", "And the docs", 3).as_bytes());
+            reader.take();
+            assert_eq!(reader.taken_back("Go on"), None, "it waits behind it");
+            reader.recalls = recalls;
+            reader.line(queue("popAll", "And the docs", 4).as_bytes());
+            assert_eq!(reader.take().contains(&Event::Unread("i2".into())), recalls);
+            assert_eq!(reader.taken_back("Go on"), Some(true), "{recalls}");
+            assert_eq!(items(&mut reader)[0].str("why"), Some(STOPPED));
+        }
     }
 
     /// A goal is Claude Code's own command and begins a turn; another that

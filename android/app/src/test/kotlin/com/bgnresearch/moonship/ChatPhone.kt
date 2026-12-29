@@ -43,6 +43,9 @@ internal class ChatPhone(scope: CoroutineScope, files: File, val store: KeptWord
     val linked = ChatLinked(line, scope)
     /** What the program in its Terminal is had to show. */
     val there = ChatThere(line, keep, writing, scope, LULL)
+    /** What the agent has not processed, and Stop, which brings it back. */
+    val unread = ChatUnread(line, writing, scope)
+    val stops = ChatStop(line, scope, unread)
     private val back = ChatBack(line, scope, { there.answered(it); writing.rewound(it.optString("text"), emptyList()) }) { refused += it }
     fun goesBack(message: String) = back.go(message, files = false)
     /** The computer names [chat] for the Terminal: whether this one goes on with it. */
@@ -55,13 +58,18 @@ internal class ChatPhone(scope: CoroutineScope, files: File, val store: KeptWord
             taken.told()
             asks.told(change)
             there.told()
-            if (change.ready) back.ready()
+            if (change.ready) {
+                unread.ready()
+                stops.ready()
+                back.ready()
+            }
             // Nothing that is told of a conversation that is over brings back what it asked.
             if (line.state?.phase == "ended") asks.end()
         }
         line.onEnd = {
             asks.rest()
             there.lost()
+            stops.lost()
             back.lost()
         }
     }

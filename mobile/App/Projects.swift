@@ -39,6 +39,9 @@ final class Projects {
     /// How much of each of them is there, in percent, by its id: asked for
     /// while its row is in sight.
     private(set) var arrived = [String: Int]()
+    /// The folders of projects that are being taken out of the list: with
+    /// their last tab closed there is no page of them to go to.
+    @ObservationIgnored var leaving = Set<String>()
     /// The profile new work starts with, by the folder of its project and by ""
     /// that of every project that chose none: known in the same way.
     private(set) var usual = [String: String]()
@@ -633,6 +636,26 @@ final class Projects {
     func row(for terminal: TerminalID?) -> Row? {
         guard let terminal else { return nil }
         return groups.lazy.flatMap(\.workspaces).first { $0.terminals.contains(terminal) }
+    }
+
+    /// The tabs of one strip, in the `order` of the computer's: all that is
+    /// open in the folder of this Terminal's workspace, whatever each was begun
+    /// as. Work in a folder of its own has its own strip, and so has a folder
+    /// in no project; nothing where no row holds the Terminal.
+    func strip(with terminal: TerminalID, in order: [TerminalID]) -> [TerminalID]? {
+        guard let row = row(for: terminal) else { return loose(for: terminal)?.terminals }
+        guard let item = row.workspace else { return row.terminals }
+        let members = Set(
+            groups.lazy.flatMap(\.workspaces).filter { other in
+                guard let its = other.workspace else { return false }
+                return its.root.utf8.elementsEqual(item.root.utf8) && its.folder.utf8.elementsEqual(item.folder.utf8)
+            }.flatMap(\.terminals))
+        return order.filter(members.contains)
+    }
+
+    /// Whether something of this project is open among `there`.
+    func opens(in root: String, among there: Set<TerminalID>) -> Bool {
+        groups.first { $0.id == Data(root.utf8) }?.workspaces.contains { !there.isDisjoint(with: $0.terminals) } == true
     }
 
     func preferred(in row: Row) -> TerminalID? {

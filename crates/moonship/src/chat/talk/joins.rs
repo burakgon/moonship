@@ -35,6 +35,10 @@ pub(super) struct Joins {
     waits: Option<String>,
     over: Option<Instant>,
     began: bool,
+    /// The person went back since the last turn, or had what they said again
+    /// as they stopped it: the next word is theirs, whatever a command does
+    /// that was left running.
+    pub rests: bool,
 }
 
 impl Joins {
@@ -65,7 +69,7 @@ impl Talk {
         let Some((above, why)) = self.above_turn(place) else { return item };
         let step = match &why {
             Some(why) => why.str("step").map(str::to_owned),
-            None => self.came_back(),
+            None => self.work_back(),
         };
         if why.is_none()
             && let Some(step) = &step
@@ -122,7 +126,7 @@ impl Talk {
     /// The step of the work that came back, of an agent which goes on by
     /// itself and does not say why: what it was not told of yet, the newest
     /// first.
-    fn came_back(&self) -> Option<String> {
+    fn work_back(&self) -> Option<String> {
         // Of these a message may be known only after the turn it began.
         if self.told.flag("follows") || matches!(self.head.str("agent"), Some("codex" | "antigravity" | "pi")) {
             return None;
@@ -191,6 +195,7 @@ impl Talk {
                 if was.is_none() {
                     self.joins.back.clear();
                     self.joins.began = true;
+                    self.joins.rests = false;
                 }
                 // What all of them come to is another then.
                 let over = |turn: &J| turn.num("ms").filter(|_| turn.get("end").is_some());
@@ -291,8 +296,9 @@ impl Talk {
             match step.str("verb") {
                 Some("agent") if its => agents += 1,
                 // A server left running is no word to come, nor is what looks
-                // anew at every change.
-                Some("run") if its && ran::ends_by_itself(step, folder) => commands += 1,
+                // anew at every change; and none is waited for by one whose
+                // person went back (0.55).
+                Some("run") if its && !self.joins.rests && ran::ends_by_itself(step, folder) => commands += 1,
                 _ => {}
             }
         }
@@ -456,6 +462,40 @@ mod tests {
         t.take_out();
         assert_eq!(told(&t, "t1"), r#"whole {"turns":3,"ms":67000,"steps":5,"failed":2} · keeps []"#);
         assert_eq!(told(&t, "t3"), r#"joins "t1" · keeps ["wt3"]"#);
+    }
+
+    /// The next word is theirs then, whatever a command does that was left
+    /// running. Agents that work are at work still.
+    #[test]
+    fn no_command_is_waited_for_once_the_person_went_back_until_the_next_turn() {
+        let mut t = runs("rests");
+        work(&mut t, "t1", "s1", "run", "cargo test", "doing", 0);
+        ends(&mut t, "t1", "The tests run.", 9000);
+        let waits = |t: &Tried| (t.left_running(), told(t, "t1").contains(WAITS));
+        assert_eq!(waits(&t), (1, true));
+        // Something was typed that began no turn after all.
+        t.put(request(r#"{"id":"typed-1","kind":"user","text":"/status","state":"sent","when":1010000}"#));
+        begins(&mut t, "t-1", 1_010_000);
+        t.remove(&["typed-1".into(), "t-1".into()]);
+        t.take_out();
+        assert_eq!(waits(&t), (1, true));
+        // They wrote, stopped it, and went back to before that.
+        let writes = |t: &mut Tried, end: &str| {
+            t.put(request(r#"{"id":"u2","kind":"user","text":"And the phone?","state":"sent","when":1020000}"#));
+            begins(t, "t2", 1_020_000);
+            t.put(request(&format!(r#"{{"id":"t2","kind":"turn","began":1020000,"end":"{end}","ms":7000}}"#)));
+            t.take_out();
+        };
+        writes(&mut t, "stopped");
+        t.remove(&["u2".into(), "t2".into()]);
+        t.take_out();
+        assert_eq!(waits(&t), (0, false));
+        work(&mut t, "t1", "a1", "agent", "Survey", "doing", 0);
+        t.take_out();
+        assert!(told(&t, "t1").starts_with(r#"waits {"agents":1,"since""#), "{}", told(&t, "t1"));
+        // What they say next has the agent wait again, as ever.
+        writes(&mut t, "done");
+        assert_eq!(waits(&t), (1, false));
     }
 
     /// Such are left running all day: the turn is over.

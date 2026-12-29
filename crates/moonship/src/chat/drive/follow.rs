@@ -20,7 +20,7 @@ use super::goal;
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
 use super::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
-use super::{Driver, ELSEWHERE, Event, Message, closed};
+use super::{Driver, ELSEWHERE, Event, Message, Withdrawn, closed};
 use crate::chat::js::{J, now_ms};
 use crate::chat::talk::now::WROTE;
 use std::collections::VecDeque;
@@ -40,6 +40,7 @@ mod left;
 pub mod line;
 mod measured;
 mod raced;
+mod recalls;
 mod rests;
 mod retried;
 pub mod sends;
@@ -220,8 +221,10 @@ pub struct Follow {
     measured: measured::Measured,
     /// Which try at an answer it is, where it asks again.
     retried: retried::Retried,
-    /// What stands in its prompt and was not sent.
+    /// What stands in its prompt and was not sent; and what waits in its
+    /// queue and is taken back.
     left: left::Left,
+    recalls: recalls::Recalls,
     /// The version of this Claude Code, where it says, when it began, in
     /// microseconds since 1970, and whether it runs in the background, where
     /// another program shows it in the Terminal.
@@ -248,6 +251,7 @@ impl Follow {
             measured: measured::Measured::default(),
             retried: retried::Retried::default(),
             left: left::Left::default(),
+            recalls: recalls::Recalls::default(),
             told,
             served: Vec::new(),
             path: None,
@@ -806,10 +810,10 @@ impl Follow {
     /// meanwhile waits behind the Terminal's gate, and goes on once the prompt
     /// has let the message go: among its words it would be sent with them.
     fn typing(&mut self, now: Instant) {
-        let Some(out) = self.out.front() else { return };
-        if now < out.at {
-            return;
+        if self.out.front().is_some_and(|out| now >= out.at) {
+            self.never_goes(now);
         }
+        let Some(out) = self.out.front().filter(|out| now >= out.at) else { return };
         let began = Instant::now();
         let (step, until) = (out.step, out.until);
         // What waits for Claude Code to be in front again goes only while
@@ -858,7 +862,7 @@ impl Follow {
         // Terminal in front is asked as the gate is shut, before the screen
         // is judged, and a message not typed yet waits for it as one refused
         // as it is typed does.
-        if step == Step::Waits && (self.chosen.busy() || self.going.is_some()) {
+        if step == Step::Waits && (self.chosen.busy() || self.going.is_some() || self.recalls.holds()) {
             self.out[0].at = now + STEP;
             return;
         }
@@ -1045,6 +1049,10 @@ impl Follow {
         }
         if self.line.can("mcp") {
             can.push(J::from("mcp"));
+        }
+        can.push(J::from("midturn"));
+        if self.line.can("prompt") {
+            can.push(J::from("unsend"));
         }
         if self.works() {
             can.push(J::from("stop"));
@@ -1353,7 +1361,7 @@ impl Driver for Follow {
         let left = self.left.wake().filter(|_| self.chosen.seen());
         let line = self.line.wake().filter(|_| self.chosen.seen());
         let going = self.going.as_ref().map(shows::Going::wake);
-        [Some(self.watch.wake()), typing, self.chosen.wake(), going, left, line, self.back_at(), self.retries_wake(), self.hard.wake(), self.live.wake(), self.servers_wake()].into_iter().flatten().min()
+        [Some(self.watch.wake()), typing, self.chosen.wake(), going, left, line, self.recalls.wake(), self.back_at(), self.retries_wake(), self.hard.wake(), self.live.wake(), self.servers_wake()].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1364,6 +1372,7 @@ impl Driver for Follow {
         self.comes(now);
         self.showing(now);
         self.changing(now);
+        self.recalling(now);
         self.typing(now);
         self.back_again(now);
         self.stopping_hard(now);
@@ -1454,14 +1463,19 @@ impl Driver for Follow {
     }
 
     /// A message not typed yet at all goes back: none of its words, nor a
-    /// Ctrl-S for what stood in the prompt, was written.
-    fn withdraw(&mut self, id: &str) -> bool {
-        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && matches!(out.step, Step::Waits | Step::Looks) && !out.fill.done) else { return false };
+    /// Ctrl-S for what stood in the prompt, was written. One on its way comes
+    /// back from there, and one that waits to be read out of the queue.
+    fn withdraw(&mut self, id: &str) -> Withdrawn {
+        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && matches!(out.step, Step::Waits | Step::Looks) && !out.fill.done) else { return self.takes_back(id) };
         if at == 0 {
             self.next_out(Instant::now());
         } else {
             self.out.remove(at);
         }
+        Withdrawn::Done
+    }
+
+    fn goes_into_turns(&self) -> bool {
         true
     }
 
@@ -1471,6 +1485,12 @@ impl Driver for Follow {
     fn stop(&mut self, hard: bool) -> Result<(), String> {
         if hard {
             return self.stops_hard(Instant::now());
+        }
+        // Words of the chat's on their way through the prompt, or being taken
+        // out of the queue: it goes in once they are gone, as it would stop
+        // nothing among them, and with a queue only send that.
+        if self.esc_waits() {
+            return Ok(());
         }
         // It stopped already: nothing to press.
         if !self.works() {
@@ -1687,8 +1707,8 @@ mod tests {
 /// test's own: whatever ends it, it never asks for a time it has served.
 #[cfg(test)]
 mod turns {
-    use super::super::Driver;
     use super::super::watch::{CLOSED, OUT_OF_REACH, SLOWEST, Told, Watch};
+    use super::super::{Driver, Withdrawn};
     use super::{Event, Follow, J, Out, Step, now_ms};
     use crate::wire::{Reply, Request};
     use std::os::unix::net::UnixStream;
@@ -1712,8 +1732,13 @@ mod turns {
     /// A follower whose Core answers as `core` says, with nobody there
     /// since `start`.
     fn follower(core: &Arc<Mutex<Core>>, start: Instant) -> Follow {
+        typed_in(core, start, None)
+    }
+
+    /// The same, whose keys the Core takes into `keys`, where there is that.
+    fn typed_in(core: &Arc<Mutex<Core>>, start: Instant, keys: Option<&Arc<Mutex<Vec<u8>>>>) -> Follow {
         let (ours, mut theirs) = UnixStream::pair().unwrap();
-        let core = Arc::clone(core);
+        let (core, keys) = (Arc::clone(core), keys.cloned());
         std::thread::spawn(move || {
             while let Ok(frame) = crate::wire::receive(&mut theirs, crate::wire::MAX_FRAME) {
                 let reply = match (*core.lock().unwrap(), Request::decode(&frame)) {
@@ -1725,6 +1750,10 @@ mod turns {
                             _ => Told { pid: 0, ..told(crate::asleep::TALK_ASLEEP) },
                         };
                         Reply::Talk { session: told.session, folder: told.folder, pid: told.pid, status: told.status, kind: told.kind, message: told.message, reports: told.reports, agent: told.agent, keys: told.keys }
+                    }
+                    (Core::Tells(_), Some(Request::WriteFor { bytes, .. })) if keys.is_some() => {
+                        keys.iter().for_each(|keys| keys.lock().unwrap().extend(&bytes));
+                        Reply::Done
                     }
                     _ => Reply::Failed { reason: "Not in this test.".into() },
                 };
@@ -1850,6 +1879,49 @@ mod turns {
         assert!(follow.over() && *end.last().unwrap() - last <= SLOWEST * 2, "{:?}", end.last().map(|e| *e - last));
         let failed = failed(&follow.events());
         assert_eq!(failed, [("the words of m1".to_owned(), CLOSED.to_owned()), ("the words of m2".to_owned(), CLOSED.to_owned())]);
+    }
+
+    /// Among words in the prompt Esc stops nothing, and it would send what
+    /// stands in the queue: it waits for what is being typed, which goes out of
+    /// the prompt again before Return where it was taken back.
+    #[test]
+    fn a_stop_waits_for_the_words_in_the_prompt_and_for_those_that_are_taken_back() {
+        let begin = || {
+            let (core, keys) = (Arc::new(Mutex::new(Core::Tells("working"))), Arc::default());
+            let start = Instant::now();
+            let mut follow = typed_in(&core, start, Some(&keys));
+            follow.told = told("working");
+            for id in ["m1", "m2"] {
+                waits(&mut follow, id, start);
+            }
+            (follow, keys, start)
+        };
+        let pressed = |keys: &Arc<Mutex<Vec<u8>>>| keys.lock().unwrap().clone();
+        let back = |follow: &mut Follow| -> Vec<Event> { follow.events().into_iter().filter(|event| matches!(event, Event::Unread(_) | Event::Kept(_) | Event::Unsure(_))).collect() };
+        let run = |follow: &mut Follow, start: Instant, times: std::ops::Range<u64>| times.step_by(10).for_each(|ms| follow.tick(start + Duration::from_millis(ms)));
+        // The mod wrote the first there, and Return was not pressed yet.
+        let (mut follow, keys, start) = begin();
+        (follow.out[0].step, follow.out[0].fill.done) = (Step::Pastes, true);
+        assert_eq!(follow.withdraw("m2"), Withdrawn::Done, "nothing of it was typed");
+        assert_eq!(follow.withdraw("m1"), Withdrawn::Asked);
+        follow.stop(false).unwrap();
+        assert_eq!(pressed(&keys), b"");
+        run(&mut follow, start, 0..500);
+        assert_eq!((back(&mut follow), follow.out.len(), pressed(&keys)), (vec![Event::Unread("m1".into())], 0, b"\x1b".to_vec()));
+        // Pasted, it goes, and is looked for in the queue: it was read, or is
+        // never heard of. Then Esc, and what waited behind it not before.
+        let (mut follow, keys, start) = begin();
+        let (words, files, item) = (follow.out[0].words.clone(), follow.out[0].paths(), follow.out[0].item());
+        follow.reader.expect(&words, files, item);
+        (follow.out[0].step, follow.out[0].until) = (Step::Lands, start + Duration::from_millis(300));
+        assert_eq!(follow.withdraw("m1"), Withdrawn::Asked);
+        follow.stop(false).unwrap();
+        run(&mut follow, start, 0..250);
+        assert!(back(&mut follow).is_empty() && pressed(&keys).is_empty(), "it is on its way");
+        run(&mut follow, start, 300..1700);
+        assert_eq!((follow.out.front().map(|out| out.step), pressed(&keys)), (Some(Step::Waits), Vec::new()));
+        run(&mut follow, start, 1700..2100);
+        assert_eq!((back(&mut follow).last(), pressed(&keys)), (Some(&Event::Kept("m1".into())), b"\x1b".to_vec()));
     }
 
     #[test]

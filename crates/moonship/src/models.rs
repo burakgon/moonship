@@ -332,6 +332,11 @@ const CLAUDE: &str = "{\"type\":\"control_request\",\"request_id\":\"models\",\"
 /// The program of `agent`, as it is asked for its models, and what it is
 /// told then.
 fn asker(agent: &str) -> Option<(std::process::Command, &'static str)> {
+    asker_by(agent, &directory::program(agent)?)
+}
+
+/// The same with `program`, as a profile may have one of its own.
+fn asker_by(agent: &str, program: &std::path::Path) -> Option<(std::process::Command, &'static str)> {
     let (args, input): (&[&str], _) = match agent {
         "codex" => (&["app-server", "--listen", "stdio://"], CODEX),
         "claude" => (
@@ -355,7 +360,7 @@ fn asker(agent: &str) -> Option<(std::process::Command, &'static str)> {
         "pi" => (&["--no-extensions", "--no-skills", "--no-mcp", "--no-session", "--mode", "rpc"], "{\"type\":\"get_available_models\"}\n"),
         _ => return None,
     };
-    let mut cmd = agents::command(&directory::program(agent)?);
+    let mut cmd = agents::command(program);
     cmd.args(args)
         .current_dir("/")
         .env("PWD", "/")
@@ -375,40 +380,86 @@ const ASKED: Duration = Duration::from_secs(10);
 /// The models Claude Code lists for the account in `folder`, its
 /// CLAUDE_CONFIG_DIR where it has one, each row as it tells a program of
 /// them; kept for an hour, as every reader of a conversation in a Terminal
-/// asks. Blocks for up to ten seconds.
-pub fn of_claude(folder: Option<&std::path::Path>) -> Vec<J> {
+/// asks. `program` is the one that a profile says, where it is not the one
+/// that is found. Blocks for up to ten seconds.
+pub fn of_claude(program: Option<&std::path::Path>, folder: Option<&std::path::Path>) -> Vec<J> {
     use crate::versions;
-    let program = directory::program("claude").and_then(|program| std::fs::canonicalize(program).ok());
-    let asked = format!("{}\n{}", folder.unwrap_or(std::path::Path::new("")).display(), program.as_deref().map(versions::stamp).unwrap_or_default());
+    let program = program.map(std::path::Path::to_owned).or_else(|| directory::program("claude"));
+    let real = program.as_deref().and_then(|program| std::fs::canonicalize(program).ok());
+    let asked = format!("{}\n{}", folder.unwrap_or(std::path::Path::new("")).display(), real.as_deref().map(versions::stamp).unwrap_or_default());
     let file = versions::kept(&crate::runtime::Runtime::locate()).map(|kept| kept.join(format!("m{:016x}", versions::number(&asked))));
     let young = |read: u64, told: &str| !told.is_empty() && versions::now().saturating_sub(read) < 3600;
-    let (_, told) = versions::keep(file.as_deref(), false, ASKED, young, |_| claude_rows(folder).unwrap_or_default());
+    let (_, told) = versions::keep(file.as_deref(), false, ASKED, young, |_| program.as_deref().and_then(|program| claude_rows(program, folder)).unwrap_or_default());
     J::parse(&told).map(|rows| rows.as_arr().to_vec()).unwrap_or_default()
 }
 
+/// Of what Claude Code tells of its models as a program of it begins, what is
+/// kept of each that has a name: what a chat offers.
+pub fn kept_of_claude(rows: &[J]) -> Vec<J> {
+    const SAID: [&str; 7] = ["value", "resolvedModel", "displayName", "description", "supportedEffortLevels", "supportsAutoMode", "supportsFastMode"];
+    rows.iter().take(LIMIT).map(|row| only(row, &SAID)).filter(|row| ["value", "displayName"].iter().all(|key| row.str(key).is_some_and(|said| !said.is_empty()))).collect()
+}
+
+/// `row` with nothing but what it says of `keys`.
+fn only(row: &J, keys: &[&'static str]) -> J {
+    keys.iter().filter_map(|key| Some((*key, row.get(key)?.clone()))).fold(J::obj(), |all, (key, value)| all.with(key, value))
+}
+
+/// The same of Pi's, as its `get_available_models` tells each.
+pub fn kept_of_pi(rows: &[J]) -> Vec<J> {
+    const SAID: [&str; 6] = ["provider", "id", "name", "input", "reasoning", "thinkingLevelMap"];
+    rows.iter().take(LIMIT).map(|row| only(row, &SAID)).filter(|row| ["provider", "id"].iter().all(|key| row.str(key).is_some_and(|said| !said.is_empty()))).collect()
+}
+
+/// Pi's models as it tells a chat of them, or those of an agent that lists
+/// them by a command of its own as ACP has them (`modelId` and `name`), for a
+/// chat with it that has none to offer. `program` is what a profile runs.
+/// Blocks for up to ten seconds.
+pub fn raw_of(agent: &str, program: &std::path::Path) -> Vec<J> {
+    let Some((cmd, input)) = asker_by(agent, program) else { return Vec::new() };
+    let rows = match agent {
+        "pi" => answer(cmd, input, |mut lines| lines.find_map(|line| Some(kept_of_pi(J::parse_agent(&line).filter(|told| told.str("command") == Some("get_available_models"))?.get("data")?.arr("models"))))),
+        directory::ANTIGRAVITY => {
+            let row = |line: String| line.trim().split_once('\t').map(|(id, name)| J::obj().with("modelId", id.trim()).with("name", name.trim()));
+            answer(cmd, input, move |lines| Some(lines.filter_map(row).filter(|row| ["modelId", "name"].iter().all(|key| row.str(key).is_some_and(|said| !said.is_empty()))).take(LIMIT).collect()))
+        }
+        _ => None,
+    };
+    rows.unwrap_or_default()
+}
+
+/// What `reads` takes from the lines that `cmd` prints as it is told `input`:
+/// its program is ended then, or after ten seconds. It may end as nobody
+/// speaks to it any more, so its input stays open till then.
+fn answer<T: Send + 'static>(mut cmd: std::process::Command, input: &'static str, reads: impl FnOnce(Box<dyn Iterator<Item = String>>) -> Option<T> + Send + 'static) -> Option<T> {
+    let mut child = cmd.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let (stdin, output) = (child.stdin.take(), child.stdout.take()?);
+    let (tell, told) = mpsc::channel();
+    std::thread::spawn(move || {
+        let stdin = stdin.filter(|_| !input.is_empty()).map(|mut stdin| {
+            let _ = stdin.write_all(input.as_bytes());
+            stdin
+        });
+        let _ = tell.send(reads(Box::new(BufReader::new(output.take(2 << 20)).lines().map_while(Result::ok))));
+        drop(stdin);
+    });
+    let told = told.recv_timeout(ASKED).ok().flatten();
+    let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
+    let _ = child.wait();
+    told
+}
+
 /// Those rows, as text.
-fn claude_rows(folder: Option<&std::path::Path>) -> Option<String> {
-    let (mut cmd, input) = asker("claude")?;
+fn claude_rows(program: &std::path::Path, folder: Option<&std::path::Path>) -> Option<String> {
+    let (mut cmd, input) = asker_by("claude", program)?;
     // Named, even the usual folder is another account's to Claude Code.
     match folder {
         Some(folder) => cmd.env("CLAUDE_CONFIG_DIR", folder),
         None => cmd.env_remove("CLAUDE_CONFIG_DIR"),
     };
-    let mut child = cmd.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-    let (stdin, output) = (child.stdin.take(), child.stdout.take()?);
-    let (tell, told) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = stdin.map(|mut stdin| stdin.write_all(input.as_bytes()));
-        let rows = |line: String| Some(J::parse_agent(&line)?.get("response")?.get("response")?.get("models")?.clone());
-        let _ = tell.send(BufReader::new(output.take(2 << 20)).lines().map_while(Result::ok).find_map(rows));
-    });
-    let rows = told.recv_timeout(ASKED).ok().flatten();
-    let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
-    let _ = child.wait();
     // Of what it told of itself nothing else is kept.
-    const SAID: [&str; 6] = ["value", "resolvedModel", "displayName", "description", "supportedEffortLevels", "supportsAutoMode"];
-    let named = |row: &J| Some(SAID.iter().filter_map(|key| Some((*key, row.get(key)?.clone()))).fold(J::obj(), |all, (key, value)| all.with(key, value))).filter(|row| row.str("value").is_some_and(|v| !v.is_empty()) && row.str("displayName").is_some_and(|n| !n.is_empty()));
-    Some(J::Arr(rows?.as_arr().iter().take(LIMIT).filter_map(named).collect()).text())
+    let rows = answer(cmd, input, |mut lines| lines.find_map(|line| Some(kept_of_claude(J::parse_agent(&line)?.get("response")?.get("response")?.get("models")?.as_arr()))))?;
+    Some(J::Arr(rows).text())
 }
 
 fn probe(agent: &str) -> Option<Catalog> {

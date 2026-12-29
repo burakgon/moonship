@@ -30,13 +30,24 @@ fn close(app: &mut App) {
     until(|| temp_row(app).is_none());
 }
 
-/// Presses New Terminal in Home Folder in Search, which finds it by "temp"
-/// too.
+/// New Tab without a Project… by its key: the menu of the plus, for the home
+/// folder. The key once more opens a Terminal there.
+#[track_caller]
+pub(super) fn terminal_in_home(app: &mut App) {
+    app.ask("command 344");
+    see(app, " without-project\n");
+    app.ask("command 344");
+    until(|| !app.scene().contains("\nagent-picker "));
+}
+
+/// The same found in Search, by "temp" too, and its row for a Terminal.
 fn by_search(app: &mut App) {
     app.ask("command 57"); // Commands
     see(app, "\nsearch commands ");
     app.ask("commit temp");
-    app.pick("New Terminal in Home Folder");
+    app.pick("New Tab without a Project…");
+    see(app, " without-project\n");
+    app.pick("Terminal");
 }
 
 /// One key always does the same: whatever is in front, and wherever new
@@ -74,7 +85,7 @@ fn a_terminal_opens_in_the_home_whatever_is_in_front() {
         if front == "a page" {
             by_search(&mut app);
         } else {
-            app.ask("command 344");
+            terminal_in_home(&mut app);
         }
         until(|| temp_row(&mut app).is_some_and(|row| row.contains(" front ")));
         let row = temp_row(&mut app).unwrap();
@@ -84,6 +95,43 @@ fn a_terminal_opens_in_the_home_whatever_is_in_front() {
         assert_terminal_folder(&host, &terminal, "");
         close(&mut app);
     }
+}
+
+/// Not always a Terminal: an agent begins without a project from the same menu
+/// as in one, as a chat or in its Terminal, and in the home folder. Put away,
+/// it opened nothing.
+#[test]
+fn an_agent_begins_without_a_project_from_the_menu_of_the_plus() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    install_in(&host, "claude", "#!/bin/sh\nexec \"$HOME/.local/bin/claude\" \"$@\"\n");
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/settings"), "agents-open-as = chat\n").unwrap();
+    terminal_in(&host, "Orbit", "Console");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\npane 1 ");
+    let before = host.ok(&["layout"]);
+    app.ask("command 344");
+    see(&mut app, " without-project\n");
+    until(|| app.picks().iter().any(|row| row.trim_start_matches('*').starts_with("Claude Code")));
+    // Nothing of the project in front is in it: that is another menu.
+    assert!(app.picks().iter().any(|row| row.trim_start_matches('*').split(" | ").next() == Some("Terminal")), "{:?}", app.picks());
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nagent-picker "));
+    assert_eq!(host.ok(&["layout"]), before);
+    app.ask("command 344");
+    see(&mut app, " without-project\n");
+    app.pick("Claude Code");
+    // A conversation, so it has a row of its own under No Project.
+    until(|| app.scene().lines().any(|line| line.starts_with("agent local.2 ") && line.contains(" front ")));
+    see(&mut app, "\ntalk-composer 2 ");
+    assert!(host.ok(&["layout"]).contains("\nchat 2 "), "{}", host.ok(&["layout"]));
+    // The plus in the strip is that of the folder in front, as ever.
+    app.click("workspace local.Orbit");
+    see(&mut app, "\npane 1 ");
+    app.new_tab();
+    assert!(app.scene().contains("\nagent-picker open ") && !app.scene().contains(" without-project\n"), "{}", app.scene());
 }
 
 /// With another computer in front it is the home there.
@@ -113,7 +161,7 @@ fn changes_offers_no_repository_in_the_home() {
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, " Make It a Git Repository\n");
-    app.ask("command 344");
+    terminal_in_home(&mut app);
     see(&mut app, " This folder is not a Git repository.\n");
     assert!(!app.scene().contains("\nship then "), "{}", app.scene());
 }
@@ -129,7 +177,7 @@ fn changes_says_what_it_leaves_out_of_a_home_that_is_a_repository() {
     git(&["init", "-q", "-b", "main"]);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    app.ask("command 344");
+    terminal_in_home(&mut app);
     see(&mut app, " New files in your home folder are not listed until you add them to Git in Terminal.\n");
     assert!(!app.scene().contains("\nship-file "), "{}", app.scene());
     std::fs::write(host.0.join(".zshrc"), "one\n").unwrap();
@@ -177,7 +225,7 @@ fn a_terminal_without_a_project_has_a_row_of_its_own_until_its_last_tab_closes()
     let before = host.ok(&["projects", "list"]);
     // A shell in the home, in front itself, as a row of the drawer with what
     // is in no project. The project there stays as it is.
-    app.ask("command 344");
+    terminal_in_home(&mut app);
     until(|| temp_row(&mut app).is_some_and(|row| row.contains(" front 2 | ")));
     let row = temp_row(&mut app).unwrap();
     assert!(row.starts_with("temp local.Home ") && tip(&mut app, "temp local.Home").lines().any(|line| line == "Home · ~"), "{}", app.scene());

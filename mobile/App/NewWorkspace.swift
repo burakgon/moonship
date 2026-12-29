@@ -1882,7 +1882,7 @@ extension Fleet {
 
     /// A session was asked for, and nothing was done on the page since: it is
     /// what comes in front next.
-    private var opensSession: Bool { computers.contains { $0.workspaceOpening != nil && !$0.opensBehind } }
+    var opensSession: Bool { computers.contains { $0.workspaceOpening != nil && !$0.opensBehind } }
 
     /// The page in front. The words of a start that failed are read first:
     /// the keyboard stays down for them.

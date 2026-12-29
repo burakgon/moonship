@@ -252,7 +252,8 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
                 }
                 set(item)
             }
-            "drop" -> {
+            // The agent lets go of one that it has not read (0.55): what it was comes with the answer.
+            "drop" -> if (items[request.getString("id")]?.optBoolean("unread") == true) takesBack(listOf(request.getString("id")), answer) else {
                 val id = request.getString("id").takeIf { items[it]?.optString("state") in setOf("failed", "unsure") } ?: waitingItem(request).getString("id")
                 if (items.remove(id)?.has("changing") == true) held = null
                 queue -= id
@@ -286,6 +287,10 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
             "stop" -> {
                 phase = stopped
                 tellState()
+                // What the agent has not read comes with the answer, and for an empty field the last message as well where it did nothing about that yet (0.55).
+                val own = items.values.filter { it.optString("kind") == "user" && it.optString("state") != "waiting" }
+                val last = own.lastOrNull()?.takeIf { one -> request.optString("take") == "all" && items.values.dropWhile { it !== one }.drop(1).all { it.optString("kind") in setOf("turn", "thought") } }
+                if (request.has("take")) takesBack(own.filter { it.optBoolean("unread") || it === last }.map { it.getString("id") }, answer)
             }
             "now" -> {
                 val id = waitingItem(request).getString("id")
@@ -294,6 +299,14 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
                 tellState()
             }
         }
+    }
+
+    /** These leave the conversation, and the [answer] has what they said and the files they came with. */
+    private fun takesBack(ids: List<String>, answer: JSONObject) {
+        if (ids.isEmpty()) return
+        val back = ids.map(items::getValue)
+        leaves(ids)
+        answer.put("text", back.joinToString("\n\n") { it.optString("text") }).put("files", JSONArray(back.flatMap { it.optJSONArray("files").list() }))
     }
 
     private fun JSONArray?.list(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }

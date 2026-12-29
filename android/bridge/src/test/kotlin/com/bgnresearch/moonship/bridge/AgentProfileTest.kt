@@ -76,6 +76,10 @@ class AgentProfileTest {
         assertNull(PlanReading.of("""{"plan":"","windows":[]}""")!!.read)
         assertNull(PlanReading.of("""{"read":"soon","plan":"","windows":[]}""")!!.read)
         assertNull(PlanReading.of("""{"read":1.5,"plan":"","windows":[]}""")!!.read)
+        // Who is signed in there, where the computer tells it.
+        assertEquals("", reading.who)
+        assertEquals("kim@example.com", PlanReading.of("""{"read":1,"plan":"Max","account":"kim@example.com","windows":[]}""")!!.who)
+        assertEquals("", PlanReading.of("""{"read":1,"plan":"Max","account":7,"windows":[]}""")!!.who)
     }
 
     @Test fun aReadingThatCannotBeHadLeavesTheLastOneStanding() {

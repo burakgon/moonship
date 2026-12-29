@@ -951,6 +951,8 @@
 "Another chat works in this folder now: the files can be taken back once it stops." = "Şu an bu klasörde başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.";
 "The files cannot be taken back: no checkpoint of them was kept when it was sent. A checkpoint needs the folder to be in a Git repository." = "Dosyalar geri alınamaz: gönderildiğinde dosyaların kontrol noktası tutulmadı. Kontrol noktası için klasörün bir Git deposunda olması gerekir.";
 "Edit from here?" = "Buradan düzenlensin mi?";
+"The files stay as they are: this was sent while the agent worked, and how they were just then was not kept." = "Dosyalar olduğu gibi kalır: bu, ajan çalışırken gönderildi ve dosyaların o andaki hâli tutulmadı.";
+"%@ is at work: it is stopped first." = "%@ çalışıyor: önce durdurulur.";
 "Keep the Files" = "Dosyaları Koru";
 "Take the Files Back Too" = "Dosyaları da Geri Al";
 "The message" = "Mesaj";
@@ -2672,7 +2674,7 @@
 "The Rest Is in Changes" = "Gerisi Değişiklikler’de";
 "Added" = "Eklendi";
 "Removed" = "Çıkarıldı";
-"Quote" = "Alıntıla";
+"Add to Chat" = "Sohbete Ekle";
 "Yesterday %@" = "Dün %@";
 "Copy Table" = "Tabloyu Kopyala";
 "Copy as Markdown" = "Markdown Olarak Kopyala";

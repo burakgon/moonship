@@ -106,7 +106,7 @@
     <string name="chat_copy_markdown">Markdown Olarak Kopyala</string>
     <string name="chat_copy_csv">CSV Olarak Kopyala</string>
     <string name="chat_copy_sheet">Elektronik Tablo İçin Kopyala</string>
-    <string name="chat_quote">Alıntıla</string>
+    <string name="chat_quote">Sohbete Ekle</string>
     <string name="chat_reply">Yanıtla</string>
     <string name="chat_yesterday">Dün %1$s</string>
     <string name="chat_as_of">%1$s itibarıyla</string>

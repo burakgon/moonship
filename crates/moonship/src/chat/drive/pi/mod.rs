@@ -26,7 +26,7 @@ mod line;
 
 use super::back::Fork;
 use super::process::Process;
-use super::{Driver, Event, Message};
+use super::{Driver, Event, Message, Withdrawn, offers};
 use crate::agents::Agent;
 use crate::agents::folders::Folders;
 use crate::chat::failed::Failed;
@@ -141,6 +141,15 @@ struct Asked {
     key: String,
 }
 
+/// A message given into a turn that Pi has not read yet: its item, its words
+/// as Pi was told them, and what it was given with, as it is given again.
+#[derive(Debug, Clone)]
+struct Given {
+    item: String,
+    words: String,
+    command: J,
+}
+
 #[derive(Debug)]
 pub struct Pi {
     chat: String,
@@ -180,9 +189,10 @@ pub struct Pi {
     why: Option<Failed>,
     /// The message that began the turn, until Pi took it.
     first: Option<String>,
-    /// Messages given while it worked that it has not read yet, in order:
-    /// their items and words.
-    given: VecDeque<(String, String)>,
+    /// Messages given while it worked that it has not read yet, in order.
+    given: VecDeque<Given>,
+    /// Those of them that are asked back: the others go to it again.
+    back_asked: Vec<String>,
     /// Of those, the item each request of Pi's carries.
     steers: HashMap<String, String>,
     /// Pi has yet to tell the turn's own message back: the next one it
@@ -209,7 +219,9 @@ pub struct Pi {
     /// A command of the person's (`!` or `!!` in Pi's prompt) that runs:
     /// the id of Pi's `bash` and its step.
     bash: Option<(String, J)>,
-    /// What it offers: models, levels of thinking, commands.
+    /// What it offers: models, levels of thinking, commands; and the models
+    /// asked for where it does not run.
+    asks_for: offers::Asks,
     models: Vec<J>,
     levels: Vec<String>,
     commands: Vec<J>,
@@ -259,6 +271,7 @@ impl Pi {
             why: None,
             first: None,
             given: VecDeque::new(),
+            back_asked: Vec::new(),
             steers: HashMap::new(),
             opening: false,
             parts: HashMap::new(),
@@ -271,6 +284,7 @@ impl Pi {
             allowed: HashSet::new(),
             own: 0,
             bash: None,
+            asks_for: Default::default(),
             models: Vec::new(),
             levels: Vec::new(),
             commands: Vec::new(),
@@ -292,10 +306,47 @@ impl Pi {
         self.had.knows(head);
     }
 
-    /// Opened again, Pi begins with the next message only: what it can is told
-    /// before.
+    /// Opened again, or taken up, Pi begins with the next message only: what it
+    /// can is told before, and what there is to choose as it was told last.
     pub fn opened(&mut self) {
-        self.events.push(Event::State(J::obj().with("can", self.can())));
+        if let Some((told, young)) = offers::had(Agent::Pi) {
+            self.models = told.arr("models").to_vec();
+            if young && !self.models.is_empty() {
+                self.asks_for.need_not();
+            }
+        }
+        // It goes on as it was, where nothing else was chosen.
+        let [model, level] = file::file_of(&self.session, &self.folder).map(|file| file::worked_with(&file)).unwrap_or_default();
+        self.current = self.model.clone().or(model);
+        self.thinking = self.effort.clone().or(level);
+        self.levels_of_before();
+        self.events.push(Event::State(J::obj().with("can", self.can()).with("options", self.options())));
+    }
+
+    /// How hard the model can think that it goes on with, by Pi's own list of
+    /// them: Pi says it itself once it runs.
+    fn levels_of_before(&mut self) {
+        let now = self.model_now().cloned();
+        let model = now.and_then(|row| crate::models::of_pi(&J::obj().with("models", J::Arr(vec![row]))).pop());
+        self.levels = model.map(|model| model.efforts).unwrap_or_default();
+    }
+
+    /// Somebody looks at a chat whose Pi begins with the next message: models
+    /// that are none, or of long ago, are asked for.
+    fn asks_before(&mut self) {
+        if self.process.is_some() || !self.models.is_empty() && !self.asks_for.may_tell() {
+            return;
+        }
+        let Some(program) = crate::profiles::program(Agent::Pi) else { return self.asks_for.need_not() };
+        self.asks_for.ask(move || crate::models::raw_of(Agent::Pi.name(), &program));
+    }
+
+    fn told_before(&mut self) {
+        let Some(models) = self.asks_for.told().filter(|models| !models.is_empty() && self.process.is_none()) else { return };
+        offers::says(Agent::Pi, J::obj().with("models", J::Arr(models.clone())));
+        self.models = models;
+        self.levels_of_before();
+        self.events.push(Event::State(J::obj().with("can", self.can()).with("options", self.options())));
     }
 
     /// Starts Pi only once process `pid`, the Terminal's, is gone.
@@ -398,6 +449,13 @@ impl Pi {
         id
     }
 
+    /// Gives it a message into the turn that runs.
+    fn steers(&mut self, given: Given) {
+        let id = self.call(given.command.clone(), "steer", false);
+        self.steers.insert(id, given.item.clone());
+        self.given.push_back(given);
+    }
+
     fn say(&mut self, line: J) {
         if let Some(p) = self.process.as_mut() {
             p.say(&line.text());
@@ -436,7 +494,7 @@ impl Pi {
     }
 
     fn can(&self) -> J {
-        let mut can = ["steer", "queue", "compact", "stop", "rewind", "fork", "side", "clear", "shell"].map(J::from).to_vec();
+        let mut can = ["steer", "queue", "compact", "stop", "rewind", "midturn", "typed", "unsend", "fork", "side", "clear", "shell"].map(J::from).to_vec();
         // Pictures go where its model takes them.
         if self.model_now().is_none_or(takes_pictures) {
             can.insert(0, J::from("images"));
@@ -542,6 +600,11 @@ impl Pi {
             }
             "models" if ok => {
                 self.models = data.arr("models").iter().take(400).cloned().collect();
+                self.asks_for.need_not();
+                let kept = crate::models::kept_of_pi(&self.models);
+                if !kept.is_empty() {
+                    offers::says(Agent::Pi, J::obj().with("models", J::Arr(kept)));
+                }
                 self.events.push(Event::State(J::obj().with("options", self.options()).with("can", self.can())));
             }
             "levels" if ok => {
@@ -619,23 +682,36 @@ impl Pi {
                 let item = self.steers.remove(id);
                 if let Some(item) = item {
                     if !ok {
-                        self.given.retain(|(given, _)| *given != item);
+                        self.given.retain(|given| given.item != item);
                         self.events.push(Event::NotSent(item));
-                    } else if self.given.iter().any(|(given, _)| *given == item) {
+                    } else if self.given.iter().any(|given| given.item == item) {
                         self.events.push(Event::Waits(item, true));
                     }
                 }
             }
             // What waited in its queue comes back to the chat's.
-            "clear" if ok => {
+            "clear" => {
                 let back: Vec<String> = data.arr("steering").iter().chain(data.arr("followUp").iter()).filter_map(J::as_str).map(str::to_owned).collect();
+                let asked = std::mem::take(&mut self.back_asked);
+                // One asked for alone: the others are given again, but where a
+                // stop has it all come back.
+                let alone = !asked.is_empty() && !self.stopping;
+                let mut again = Vec::new();
                 for words in back {
-                    if let Some(at) = self.given.iter().position(|(_, w)| w.trim() == words.trim())
-                        && let Some((item, _)) = self.given.remove(at)
-                    {
-                        self.events.push(Event::Unread(item));
+                    let Some(given) = self.given.iter().position(|given| given.words.trim() == words.trim()).and_then(|at| self.given.remove(at)) else { continue };
+                    if alone && !asked.contains(&given.item) {
+                        again.push(given);
+                    } else {
+                        self.events.push(Event::Unread(given.item));
                     }
                 }
+                // One that did not come back was read just now, or is about
+                // to be; one that was told so needs no word more.
+                let kept: Vec<String> = asked.into_iter().filter(|id| self.given.iter().any(|given| given.item == *id)).collect();
+                for given in again {
+                    self.steers(given);
+                }
+                self.events.extend(kept.into_iter().map(Event::Kept));
             }
             "compact" => {
                 self.compacting = false;
@@ -678,7 +754,7 @@ impl Pi {
         self.held.clear();
         // Nor in what it does by itself, where that is why.
         (self.working, self.compacting) = (false, false);
-        for item in self.first.take().into_iter().chain(std::mem::take(&mut self.given).into_iter().map(|(item, _)| item)) {
+        for item in self.first.take().into_iter().chain(std::mem::take(&mut self.given).into_iter().map(|given| given.item)) {
             self.events.push(Event::NotSent(item));
         }
         self.finish("failed");
@@ -743,9 +819,9 @@ impl Pi {
                     Some("user") if self.opening => self.opening = false,
                     Some("user") => {
                         let words = file::words(message.get("content"));
-                        let at = self.given.iter().position(|(_, w)| w.trim() == words.trim()).or((!self.given.is_empty()).then_some(0));
-                        if let Some((item, _)) = at.and_then(|at| self.given.remove(at)) {
-                            self.events.push(Event::Sent(item));
+                        let at = self.given.iter().position(|given| given.words.trim() == words.trim()).or((!self.given.is_empty()).then_some(0));
+                        if let Some(given) = at.and_then(|at| self.given.remove(at)) {
+                            self.events.push(Event::Sent(given.item));
                         }
                     }
                     Some("assistant") => {
@@ -1129,8 +1205,8 @@ impl Pi {
             self.events.push(Event::Set(asked.card.with("state", "gone")));
         }
         // What it was given and did not read stays unsure.
-        for (item, _) in std::mem::take(&mut self.given) {
-            self.events.push(Event::Unsure(item));
+        for given in std::mem::take(&mut self.given) {
+            self.events.push(Event::Unsure(given.item));
         }
         if let Some(why) = self.why.take().filter(|_| how == "failed") {
             self.notes += 1;
@@ -1217,16 +1293,42 @@ impl Driver for Pi {
         true
     }
 
-    fn go_back(&mut self, back: &Back) -> Result<(), String> {
+    fn goes_into_turns(&self) -> bool {
+        true
+    }
+
+    /// It is asked for all that waits in its queue: the others are given to
+    /// it again.
+    fn withdraw(&mut self, id: &str) -> Withdrawn {
+        let Some(at) = self.given.iter().position(|given| given.item == id).filter(|_| self.process.is_some()) else { return Withdrawn::No };
+        // Held until Pi is ready, it never went.
+        let held = self.steers.iter().find(|(_, item)| *item == id).map(|(request, _)| request.clone());
+        if let Some(line) = held.as_deref().and_then(|request| self.held.iter().position(|line| line.str("id") == Some(request))) {
+            self.held.remove(line);
+            self.given.remove(at);
+            held.iter().for_each(|request| {
+                self.pending.remove(request);
+                self.steers.remove(request);
+            });
+            return Withdrawn::Done;
+        }
+        if self.back_asked.is_empty() {
+            self.call(J::obj().with("type", "clear_queue"), "clear", true);
+        }
+        self.back_asked.push(id.to_owned());
+        Withdrawn::Asked
+    }
+
+    fn go_back(&mut self, back: &Back) -> Result<J, String> {
         if self.busy() {
             return Err("Pi is working: stop it first.".into());
         }
-        let row = copy::message(&self.chat, &self.session, back.turn.as_deref())?;
+        let row = copy::message(&self.chat, &self.session, back)?;
         // One at rest goes: the next is started with what goes back.
         self.rest();
         self.events.push(Event::Head(J::obj().with("before", row.as_str())));
         self.back = Some(row);
-        Ok(())
+        Ok(J::Null)
     }
 
     fn undo_back(&mut self, was: &J) -> Result<(), String> {
@@ -1336,10 +1438,17 @@ impl Driver for Pi {
     fn wake(&self) -> Option<Instant> {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
         let asks = self.asks.values().filter_map(|a| a.until).min();
-        [closed, self.booted.map(|at| at + BOOT), asks].into_iter().flatten().min()
+        [closed, self.booted.map(|at| at + BOOT), asks, self.asks_for.wake()].into_iter().flatten().min()
+    }
+
+    fn clients(&mut self, count: usize) {
+        if count > 0 {
+            self.asks_before();
+        }
     }
 
     fn tick(&mut self, now: Instant) {
+        self.told_before();
         if self.process.as_mut().is_some_and(Process::gone) {
             self.lost();
         } else if self.booted.is_some_and(|at| now >= at + BOOT) {
@@ -1378,9 +1487,7 @@ impl Driver for Pi {
         // Into the turn that runs: read at its next step.
         if self.turn {
             command.set("streamingBehavior", "steer");
-            let id = self.call(command, "steer", false);
-            self.steers.insert(id, message.id.to_owned());
-            self.given.push_back((message.id.to_owned(), text));
+            self.steers(Given { item: message.id.to_owned(), words: text, command });
             return Ok(false);
         }
         self.call(command, "prompt", false);
@@ -1525,6 +1632,16 @@ impl Driver for Pi {
             }
             _ => return Err("It has no such option.".into()),
         }
+        // Pi says it itself where it runs; else it begins with that.
+        if self.process.is_none() {
+            if id == "model" {
+                self.current.clone_from(&self.model);
+                self.levels_of_before();
+            } else {
+                self.thinking.clone_from(&self.effort);
+            }
+            self.events.push(Event::State(J::obj().with("can", self.can()).with("options", self.options())));
+        }
         Ok(())
     }
 
@@ -1624,6 +1741,35 @@ mod tests {
         assert!(items.iter().any(|i| i.str("tone") == Some("warn") && i.str("text") == Some("Saved")));
     }
 
+    #[test]
+    fn a_chat_offers_the_models_that_pi_told_last_before_pi_runs() {
+        offers::tests::kept_for("pi-before");
+        let offered = |pi: &mut Pi| {
+            let told = pi.events().into_iter().rev().find_map(|event| if let Event::State(state) = event { state.get("options").cloned() } else { None });
+            told.unwrap_or_default().as_arr().iter().map(|option| (option.str("value").unwrap().to_owned(), option.arr("choices").iter().filter_map(|choice| choice.str("id").map(str::to_owned)).collect::<Vec<_>>())).collect::<Vec<_>>()
+        };
+        let mut first = pi();
+        first.opened();
+        assert_eq!(offered(&mut first), []);
+        first.pending.insert("m1".into(), "models");
+        first.line(r#"{"type":"response","id":"m1","command":"get_available_models","success":true,"data":{"models":[{"provider":"stand","id":"neon","name":"Neon","reasoning":true,"input":["text"],"cost":{"input":1}},{"provider":"stand","id":"argon","name":"Argon","reasoning":true,"thinkingLevelMap":{"off":null,"xhigh":"x"},"input":["text","image"]}]}}"#);
+        let mut next = pi();
+        (next.model, next.effort) = (Some("stand/argon".into()), Some("high".into()));
+        next.opened();
+        let models = vec!["stand/neon".to_owned(), "stand/argon".to_owned()];
+        let levels = |all: &[&str]| all.iter().map(|level| (*level).to_owned()).collect::<Vec<_>>();
+        assert_eq!(offered(&mut next), [("stand/argon".to_owned(), models.clone()), ("high".to_owned(), levels(&["minimal", "low", "medium", "high", "xhigh"]))]);
+        // Nobody need ask for what was told just now.
+        next.clients(1);
+        assert!(!next.asks_for.runs());
+        // Another model has other levels, and holds for the Pi that begins.
+        next.option("model", &"stand/neon".into()).unwrap();
+        assert_eq!(offered(&mut next), [("stand/neon".to_owned(), models.clone()), ("high".to_owned(), levels(&["off", "minimal", "low", "medium", "high"]))]);
+        next.option("effort", &"low".into()).unwrap();
+        assert_eq!(offered(&mut next)[1].0, "low");
+        assert_eq!((next.model.as_deref(), next.effort.as_deref()), (Some("stand/neon"), Some("low")));
+    }
+
     /// What one of Claude's models says between its steps comes as thinking
     /// here too.
     #[test]
@@ -1686,8 +1832,8 @@ mod tests {
         p.first = Some("i1".into());
         p.pending.insert("m1".into(), "prompt");
         p.line(r#"{"type":"response","id":"m1","command":"prompt","success":true,"data":{"disposition":"started"}}"#);
-        p.given.push_back(("i2".into(), "also this".into()));
-        p.given.push_back(("i3".into(), "and this".into()));
+        p.given.push_back(gives("i2", "also this"));
+        p.given.push_back(gives("i3", "and this"));
         p.line(r#"{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"also this"}]}}"#);
         p.pending.insert("m2".into(), "clear");
         p.stopping = true;
@@ -1706,6 +1852,44 @@ mod tests {
             .collect();
         assert_eq!(told, ["sent i1", "sent i2", "unread i3", "ended stopped"]);
         assert!(!p.turn && p.given.is_empty());
+    }
+
+    fn gives(item: &str, words: &str) -> Given {
+        Given { item: item.into(), words: words.into(), command: J::obj().with("type", "prompt").with("message", words).with("streamingBehavior", "steer") }
+    }
+
+    /// One alone is asked back: Pi gives all that waits in its queue, and has
+    /// the others again.
+    #[test]
+    fn a_message_pi_has_not_read_comes_back_alone() {
+        let mut p = pi();
+        (p.ready, p.turn) = (true, true);
+        p.given.extend([gives("i1", "one"), gives("i2", "two"), gives("i3", "three")]);
+        p.pending.insert("m9".into(), "clear");
+        p.back_asked = vec!["i2".into(), "i1".into()];
+        // One was read just before.
+        p.line(r#"{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"one"}]}}"#);
+        p.line(r#"{"type":"response","id":"m9","command":"clear_queue","success":true,"data":{"steering":["two","three"],"followUp":[]}}"#);
+        let told: Vec<String> = p.events().iter().filter_map(|event| match event {
+            Event::Sent(id) => Some(format!("sent {id}")),
+            Event::Unread(id) => Some(format!("unread {id}")),
+            Event::Kept(id) => Some(format!("kept {id}")),
+            _ => None,
+        }).collect();
+        assert_eq!(told, ["sent i1", "unread i2"]);
+        assert_eq!(p.given.iter().map(|given| given.item.as_str()).collect::<Vec<_>>(), ["i3"]);
+        assert_eq!(p.steers.values().collect::<Vec<_>>(), ["i3"], "given again");
+        // It answers that it has none of what is asked for.
+        p.back_asked = vec!["i3".into()];
+        p.pending.insert("m10".into(), "clear");
+        p.line(r#"{"type":"response","id":"m10","command":"clear_queue","success":true,"data":{"steering":[],"followUp":[]}}"#);
+        assert!(matches!(&p.events()[..], [Event::Kept(id)] if id == "i3"));
+        // Not ready yet, Pi never heard of it.
+        (p.ready, p.given, p.steers) = (false, VecDeque::new(), HashMap::new());
+        p.steers(gives("i4", "four"));
+        p.process = Some(Process::start(std::process::Command::new("cat"), "test").unwrap());
+        assert_eq!((p.withdraw("i4"), p.withdraw("i4")), (Withdrawn::Done, Withdrawn::No));
+        assert!(p.held.is_empty() && p.given.is_empty() && p.steers.is_empty());
     }
 
     /// What failed while no turn ran is none of the next one's reasons.

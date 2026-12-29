@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
@@ -56,6 +57,20 @@ class ResumingTest {
         assertEquals(listOf("Flaky bridge test on Linux", "Rename the socket"), titles(resting(told, listing, orbit)))
         assertEquals(listOf("Smaller previews"), titles(resting(told, listing, atlas)))
         assertEquals(20, resting(List(30) { talk("Talk $it", "claude", "/w/atlas", it * minute) }, listing, atlas).size)
+    }
+
+    /** Under the field of a chat in which nothing was said yet stand those of its agent, of where it works. */
+    @Test fun anUntouchedChatOffersThoseOfItsAgentInItsFolder() {
+        fun offered(agent: AgentProgram?, folder: String, whole: Boolean = true) = titles(instead(told, agent, folder, whole))
+        assertEquals(listOf("Flaky bridge test on Linux"), offered(AgentProgram.Claude, "/w/orbit"))
+        assertEquals("of a folder in it, too", listOf("Rename the socket"), offered(AgentProgram.Codex, "/w/orbit"))
+        assertEquals("a folder of no project is that one alone", emptyList<String>(), offered(AgentProgram.Codex, "/w/orbit", whole = false))
+        assertEquals("one that runs elsewhere is not begun twice", emptyList<String>(), offered(AgentProgram.Claude, "/w/atlas"))
+        assertEquals("one that is open has its tab", emptyList<String>(), offered(AgentProgram.Claude, "/w/.worktrees/flaky"))
+        assertEquals("what goes on in its Terminal alone takes no chat's place", emptyList<String>(), offered(AgentProgram.Antigravity, "/w/atlas"))
+        assertEquals(emptyList<String>(), offered(null, "/w/orbit"))
+        assertEquals(emptyList<String>(), offered(AgentProgram.Claude, ""))
+        assertEquals(6, instead(List(30) { talk("Talk $it", "claude", "/w/atlas", it * minute) }, AgentProgram.Claude, "/w/atlas", true).size)
     }
 
     @Test fun anotherProjectIsNamedByTheWorkspaceItIsInElseByItsFolder() {

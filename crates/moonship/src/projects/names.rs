@@ -38,6 +38,7 @@ pub(crate) fn first_line(task: &str) -> String {
             break;
         }
     }
+    let mut title = unquoted(&title);
     title.truncate(title.trim_end_matches(LEADS).len());
     if ends(title.rsplit(' ').next().unwrap_or_default()) {
         title.truncate(title.trim_end_matches('.').len());
@@ -111,6 +112,21 @@ fn opened(text: &str) -> Option<usize> {
     open.first().copied()
 }
 
+/// `title` without a quote that opens in it and closes only in what was cut
+/// off, if at all: `"Fix the login, then` begins no quote for a reader.
+pub(super) fn unquoted(title: &str) -> String {
+    const PAIRS: [(char, char); 4] = [('\u{201c}', '\u{201d}'), ('\u{201e}', '\u{201c}'), ('\u{ab}', '\u{bb}'), ('\u{2018}', '\u{2019}')];
+    let begins = |at: usize| title[..at].chars().next_back().is_none_or(|before| before.is_whitespace() || matches!(before, '(' | '[' | '{'));
+    let straight = |mark: char| title.match_indices(mark).map(|(at, _)| at).rfind(|&at| begins(at)).filter(|_| title.matches(mark).count() % 2 == 1);
+    // One is a closing one in another language's pair.
+    let curly = |(open, close): (char, char)| title.rfind(open).filter(|&at| begins(at) && !title[at + open.len_utf8()..].contains(close));
+    // An apostrophe stands inside of a word.
+    let single = || title.starts_with('\'').then_some(0).filter(|_| title.matches('\'').count() == 1);
+    let Some(at) = straight('"').or_else(|| straight('`')).or_else(|| PAIRS.into_iter().find_map(curly)).or_else(single) else { return title.to_owned() };
+    let mark = title[at..].chars().next().map_or(0, char::len_utf8);
+    format!("{}{}", &title[..at], title[at + mark..].trim_start()).trim().to_owned()
+}
+
 /// Whether a word only leads on to the next one.
 fn leads_on(word: &str) -> bool {
     const WORDS: [&str; 26] = [
@@ -151,6 +167,16 @@ fn a_task_names_its_workspace_by_what_is_to_be_done() {
         ("Why does [login.rs, lines 12 to 30] panic?", "Why does login.rs panic?"),
         ("[wip] Read [a.md](b.md), [log.txt (2)]", "[wip] Read [a.md](b.md), log.txt (2)"),
         ("[Pasted text.txt]", "Task"),
+        // A quote that closes in what was cut off, or never, opens none.
+        ("\"Fix the login of orbit and of the notes, then tell me what it was\" is what they wrote", "Fix the login of orbit"),
+        ("Say \"hello\" twice", "Say \"hello\" twice"),
+        ("Why does \"moon", "Why does moon"),
+        ("“Şimdi haritayı düzelt", "Şimdi haritayı düzelt"),
+        ("Rename „alt“ to „neu“", "Rename „alt“ to „neu“"),
+        ("'Fix it", "Fix it"),
+        ("Don't stop at the moon's edge", "Don't stop at the moon's edge"),
+        ("Make it 5\" wide", "Make it 5\" wide"),
+        ("\"", "Task"),
     ] {
         assert_eq!(first_line(task), name, "{task}");
     }

@@ -58,6 +58,7 @@ impl Viewer {
                 // What the Edit menu has, of what is chosen here.
                 "@copy" => menu.copy(),
                 "@add-to-chat" => menu.keyed("Add to Chat", Offer::Command(Command::AddToChat), Command::AddToChat),
+                "@aside" => menu.keyed("Ask on the Side", Offer::Command(Command::AskOnTheSide), Command::AskOnTheSide),
                 _ if title.is_empty() => menu.rule(),
                 // A choice that needs saying says what it does under its name.
                 _ => {

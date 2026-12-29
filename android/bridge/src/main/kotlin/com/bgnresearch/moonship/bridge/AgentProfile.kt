@@ -106,6 +106,8 @@ data class PlanReading(
     val problem: Problem? = null,
     /** When the computer read it, by its own clock, in seconds since 1970; none where it does not say. */
     val read: Long? = null,
+    /** Who is signed in there, by the address, where the agent's program told it. */
+    val who: String = "",
 ) {
     /** Signed out; an agent that tells no limits (Pi and OpenCode run on a key of their own); or any other. */
     enum class Problem { SignedOut, Unsupported, Other }
@@ -146,7 +148,7 @@ data class PlanReading(
             }
             // `show` counts the windows as the computer wrote them: one left out here moves it.
             val show = (json.opt("show") as? Number)?.takeIf { it is Int || it is Long }?.toInt()?.takeIf { it in windows.indices && windows.size == rows.length() }
-            return PlanReading((json.opt("plan") as? String).orEmpty().take(128), windows, show, read = read)
+            return PlanReading((json.opt("plan") as? String).orEmpty().take(128), windows, show, read = read, who = (json.opt("account") as? String).orEmpty().take(128))
         }
 
         /** What stands after a new reading: one that failed leaves the last one with windows standing; signing out is news. */

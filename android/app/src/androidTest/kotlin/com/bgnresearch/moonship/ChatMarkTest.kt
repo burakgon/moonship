@@ -109,7 +109,7 @@ internal class ChatMarkTest {
         // What is marked goes into the field as a quote, and is marked no more.
         finger.hold(place("two", "two of 14"))
         finger.up()
-        press("Quote")
+        press("Add to Chat")
         ui.waitUntil(5_000) { !isMarked() }
         assertEquals(listOf("Claude Code" to "two"), ui.runOnUiThread { chat.room.writing.quotes.map { it.getString("from") to it.getString("text") } })
     }

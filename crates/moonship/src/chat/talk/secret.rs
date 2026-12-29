@@ -269,6 +269,7 @@ impl Talk {
             card.waits.retain(|waits| !keys.contains(waits));
         }
         self.pages_left(keys);
+        self.takers_left(keys);
     }
 
     /// Closes each card that is over: withdrawn with its turn, its time

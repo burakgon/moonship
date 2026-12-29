@@ -40,6 +40,8 @@ class ChatItem internal constructor(val json: JSONObject, val text: String, val 
     val tellsPlace: Boolean get() = kind == "note" && json.opt("of") in PLACES
     /** Of a question whether an agent may work in a folder: which folder that is and what is told of it (0.50). */
     val trust: ChatTrust? get() = if (kind == "ask") ChatTrust.of(json) else null
+    /** Of a message of the person's: the agent has it, and has not read it yet (0.48). */
+    val unread: Boolean get() = kind == "user" && json.opt("unread") == true
     /** Whether it is not over: a question waits for its answer, a message for its turn, or a step goes on. What stands over the composer tells of these. */
     val unsettled: Boolean get() = kind == "ask" && state == "open" || kind == "user" && state == "waiting" || kind == "step" && state == "doing"
     /** Whether more of it may come: words that are written, a thought, or a step at work. */
@@ -593,8 +595,10 @@ class ChatLine(
     suspend fun send(text: String, files: List<String> = emptyList(), now: Boolean = true, key: String? = null, kept: List<JSONObject> = emptyList()) =
         ask(JSONObject().put("do", "send").put("text", text).put("files", JSONArray(files).apply { kept.forEach { put(it) } })
             .put("when", if (now) "now" else "after").here().apply { if (key != null) put("key", key) })
-    /** [again]: whoever says it looks after what becomes of it where the connection is lost meanwhile. */
-    suspend fun stop(hard: Boolean = false, again: Boolean = false) = JSONObject().put("do", "stop").apply { if (hard) put("hard", true) }.let { if (again) ask(it) else press(it) }
+    /** [again]: whoever says it looks after what becomes of it where the connection is lost meanwhile. [take]: what its agent has not processed comes back with the answer, and not into the
+     * queue (0.55): "unread", what it has not read; "all", where the field is empty, also the message that it had only begun to think about. */
+    suspend fun stop(hard: Boolean = false, again: Boolean = false, take: String? = null) =
+        JSONObject().put("do", "stop").apply { if (hard) put("hard", true) }.putOpt("take", take).let { if (again) ask(it) else press(it) }
     /** [copy]: of the files that a clone lacks, those to bring along with the yes (0.50): the chat then [ChatState.wants] them. */
     suspend fun answer(ask: String, choice: String, words: String? = null, copy: List<String> = emptyList()) =
         ask(JSONObject().put("do", "answer").put("ask", ask).put("choice", choice).here().apply {
@@ -650,6 +654,7 @@ class ChatLine(
     /** The chats and Terminals of its account begin with [access] from now on (0.54). */
     suspend fun begins(access: String) = press(JSONObject().put("do", "begins").put("access", access))
     suspend fun edit(id: String, text: String) = ask(JSONObject().put("do", "edit").put("id", id).put("text", text))
+    /** A message that waits is taken out, or one that was not sent; and where the chat [ChatState.can] "unsend", one that waits to be read is taken back from the agent, whose answer has its words and files (0.55). */
     suspend fun drop(id: String) = ask(JSONObject().put("do", "drop").put("id", id))
     suspend fun go() = press(JSONObject().put("do", "go"))
     /** An agent that sleeps is woken also by the next connection. */
@@ -675,8 +680,9 @@ class ChatLine(
             if (keys.isNotEmpty()) put("secrets", JSONArray(keys.map { (name, tail) -> JSONObject().put("name", name).put("tail", tail) }))
         }, again = false)
     /** Back to before a message that began a turn (0.29): its words and files come back, for the field; asked again with the same [key], once more.
-     * [all]: the files go back in every repository that the turns after it tell of, or in none. */
-    suspend fun rewind(id: String, files: Boolean, key: String? = null, all: Boolean = false) = ask(JSONObject().put("do", "rewind").put("id", id).apply {
+     * [all]: the files go back in every repository that the turns after it tell of, or in none. [stop]: whatever it does then is stopped first (0.55). */
+    suspend fun rewind(id: String, files: Boolean, key: String? = null, all: Boolean = false, stop: Boolean = false) = ask(JSONObject().put("do", "rewind").put("id", id).apply {
+        if (stop) put("stop", true)
         if (files) put("files", true)
         if (files && all) put("all", true)
         if (key != null) put("key", key)

@@ -41,7 +41,7 @@ fn a_chat_that_went_in_the_middle_of_its_setup_says_it_may_have_run_and_runs_it_
         lines.extend(client.until(|l| l.contains(r#""setup":{"doing""#)));
     }
     let state = lines.iter().rev().find(|l| l.contains(r#""setup":{"doing""#)).unwrap();
-    assert!(state.contains(r#""can":["stop","move","change","together","draft","media","task","secrets","instead","status","kin","brief","export","save-plan","memory","agents","rules"]"#), "{state}");
+    assert!(state.contains(r#""can":["stop","move","change","together","draft","media","recall","task","secrets","instead","status","kin","brief","export","save-plan","memory","agents","rules"]"#), "{state}");
     installing(&mut client, &lines);
     let deadline = patience();
     while process("sleep 6087").is_none() {

@@ -326,7 +326,7 @@ impl Viewer {
                 let front = self.bar.as_ref().and_then(Bar::page_in_front);
                 let behind = self.bar.as_ref().filter(|_| front.is_none()).and_then(|bar| {
                     let focus = bar.focus()?;
-                    bar.browsers.last_used(|key| bar.same_workspace(focus, key))
+                    bar.browsers.last_used(|key| bar.in_one_strip(focus, key))
                 });
                 if let Some(key) = behind {
                     self.look_at(view, key);

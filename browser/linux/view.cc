@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <set>
 
 #include "include/capi/cef_context_menu_handler_capi.h"
 #include "include/capi/cef_dialog_handler_capi.h"
@@ -18,6 +19,8 @@ namespace {
 struct Hooks {
   std::function<void(int, int)> allocate;
   std::function<void(GtkSnapshot *, int, int)> draw;
+  // What is left out of it and of all in it.
+  std::function<std::vector<Cut>()> cuts;
   std::function<bool(double, double)> contains;
 };
 struct Area {
@@ -45,12 +48,31 @@ void areaAllocate(GtkWidget *widget, int width, int height, int) {
 }
 void areaSnapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
   Hooks *hooks = ((Area *)widget)->hooks;
+  std::vector<Cut> cuts;
+  if (hooks && hooks->cuts)
+    cuts = hooks->cuts();
+  if (!cuts.empty()) {
+    // The mask first, which holds what is not drawn, then the rest.
+    gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_INVERTED_ALPHA);
+    for (auto &cut : cuts) {
+      GdkRGBA black = {0, 0, 0, 1};
+      graphene_rect_t at = GRAPHENE_RECT_INIT((float)cut.x, (float)cut.y, (float)cut.width, (float)cut.height);
+      GskRoundedRect round;
+      gsk_rounded_rect_init_from_rect(&round, &at, (float)MIN(cut.round, MIN(cut.width, cut.height) / 2));
+      gtk_snapshot_push_rounded_clip(snapshot, &round);
+      gtk_snapshot_append_color(snapshot, &black, &at);
+      gtk_snapshot_pop(snapshot);
+    }
+    gtk_snapshot_pop(snapshot);
+  }
   if (hooks && hooks->draw)
     hooks->draw(snapshot, gtk_widget_get_width(widget), gtk_widget_get_height(widget));
   for (GtkWidget *child = gtk_widget_get_first_child(widget); child;
        child = gtk_widget_get_next_sibling(child))
     if (!GTK_IS_NATIVE(child))
       gtk_widget_snapshot_child(widget, child, snapshot);
+  if (!cuts.empty())
+    gtk_snapshot_pop(snapshot);
 }
 gboolean areaContains(GtkWidget *widget, double x, double y) {
   Hooks *hooks = ((Area *)widget)->hooks;
@@ -118,6 +140,36 @@ struct Pane {
 std::map<unsigned, Pane *> panes;
 double stripColor[3] = {0.11, 0.11, 0.12};
 GtkWidget *dragging;
+// What each window drew over its pages, and those with a menu open.
+std::map<GtkWidget *, std::vector<Cut>> drawnOver;
+std::set<GtkWidget *> menus;
+// Whether a pane is drawn and pressed as it is while nothing is dragged.
+void settlePane(Pane *pane) {
+  bool dragged = dragging == pane->overlay;
+  gtk_widget_set_opacity(pane->root, dragged ? 0.15 : 1);
+  gtk_widget_set_can_target(pane->root, !dragged && !menus.count(pane->overlay));
+}
+std::vector<Cut> cutsIn(const Pane *pane) {
+  std::vector<Cut> cuts;
+  auto over = drawnOver.find(pane->overlay);
+  if (over == drawnOver.end())
+    return cuts;
+  for (Cut cut : over->second) {
+    cut.x -= pane->frame.x;
+    cut.y -= pane->frame.y;
+    if (cut.x < pane->frame.width && cut.y < pane->frame.height && cut.x + cut.width > 0 && cut.y + cut.height > 0)
+      cuts.push_back(cut);
+  }
+  return cuts;
+}
+// Whether what the window drew over a pane is at a point of it: the pointer
+// is the window's there.
+bool cutAt(const Pane *pane, double x, double y) {
+  for (auto &cut : cutsIn(pane))
+    if (x >= cut.x && y >= cut.y && x < cut.x + cut.width && y < cut.y + cut.height)
+      return true;
+  return false;
+}
 GtkCssProvider *style;
 
 Pane *paneFor(unsigned number) {
@@ -1427,6 +1479,7 @@ Pane *makePane(unsigned number, GtkWidget *overlay) {
 
   // The root is never a target itself.
   root->contains = [](double, double) { return false; };
+  root->cuts = [pane] { return cutsIn(pane); };
   root->allocate = [pane](int width, int height) {
     int top = MIN(height, (int)kToolbar);
     GtkAllocation bar = {0, 0, width, top};
@@ -1450,7 +1503,11 @@ Pane *makePane(unsigned number, GtkWidget *overlay) {
     drawChrome(pane, snapshot, width, height);
   };
   chrome->contains = [pane](double x, double y) {
-    return pane->page && x >= 0 && y >= 0 && x < pane->frame.width && y < (double)kToolbar;
+    return pane->page && x >= 0 && y >= 0 && x < pane->frame.width && y < (double)kToolbar && !cutAt(pane, x, y);
+  };
+  web->contains = [pane](double x, double y) {
+    return x >= 0 && y >= 0 && x < gtk_widget_get_width(pane->web) && y < gtk_widget_get_height(pane->web) &&
+           !cutAt(pane, x, y + double(kToolbar));
   };
   web->draw = [pane](GtkSnapshot *snapshot, int width, int height) {
     drawWeb(pane, snapshot, width, height);
@@ -1590,9 +1647,7 @@ void showPane(const P &page, const GdkRectangle &frame, unsigned corners) {
   syncToolbar(page);
   setPageCursor(page);
   setPageTooltip(page);
-  bool dragged = dragging == pane->overlay;
-  gtk_widget_set_opacity(pane->root, dragged ? 0.15 : 1);
-  gtk_widget_set_can_target(pane->root, !dragged);
+  settlePane(pane);
   if (!gtk_widget_get_visible(pane->root))
     gtk_widget_set_visible(pane->root, TRUE);
   if (moved) {
@@ -1749,13 +1804,34 @@ void paneColor(double &r, double &g, double &b) {
 void setPanesDragging(GtkWidget *overlay) {
   dragging = overlay;
   for (auto &entry : panes)
-    if (entry.second->root) {
-      bool dragged = dragging == entry.second->overlay;
-      gtk_widget_set_opacity(entry.second->root, dragged ? 0.15 : 1);
-      gtk_widget_set_can_target(entry.second->root, !dragged);
-    }
+    if (entry.second->root)
+      settlePane(entry.second);
 }
 GtkWidget *panesDragging() { return dragging; }
+void setPanesOver(GtkWidget *overlay, bool menu, const std::vector<Cut> &cuts) {
+  if (cuts.empty())
+    drawnOver.erase(overlay);
+  else
+    drawnOver[overlay] = cuts;
+  if (menu)
+    menus.insert(overlay);
+  else
+    menus.erase(overlay);
+  for (auto &entry : panes)
+    if (entry.second->root && entry.second->overlay == overlay) {
+      settlePane(entry.second);
+      gtk_widget_queue_draw(entry.second->root);
+    }
+}
+void forgetOver(GtkWidget *overlay) {
+  drawnOver.erase(overlay);
+  menus.erase(overlay);
+}
+std::vector<Cut> cutsOf(const P &page) {
+  Pane *pane = paneOf(page);
+  return pane ? cutsIn(pane) : std::vector<Cut>();
+}
+bool menuOver(GtkWidget *overlay) { return menus.count(overlay) != 0; }
 
 // ---- Sheets and menus ---------------------------------------------------
 

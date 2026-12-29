@@ -115,6 +115,15 @@ internal fun Fleet.openProject(host: Computer, item: WorkspaceInfo, asked: Boole
     present(draft(host, host.projects.listing.primary(item.root) ?: item), keyboard = asked, host)
 }
 
+/** The last session of [item]'s project closed on [host], where it was in front: that project's page is there now, and not another project's session that nobody asked
+ * for (0.55). Its Back leads to the list. */
+internal fun Fleet.emptied(host: Computer, item: WorkspaceInfo) {
+    if (!inFront(host)) return
+    val project = host.projects.listing.primary(item.root)?.takeIf { !it.archived } ?: return
+    leave()
+    openProject(host, project)
+}
+
 /** The page with the folder chosen that the work [item] has, for a row with no tab to go to: none is opened unasked. */
 internal fun Fleet.openFolder(host: Computer, item: WorkspaceInfo) {
     if (locked || host !in saved) return

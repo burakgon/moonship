@@ -352,6 +352,7 @@ static void unbind(GtkWidget *overlay) {
   overlays.erase(std::remove(overlays.begin(), overlays.end(), overlay), overlays.end());
   if (panesDragging() == overlay)
     setPanesDragging(nullptr);
+  forgetOver(overlay);
   std::vector<P> all = pages;
   for (auto &page : all)
     if (page->overlay == overlay)
@@ -2258,6 +2259,25 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     setPanesDragging(op == "drag-on" ? overlay : nullptr);
     return "ok";
   }
+  // What the window drew over its pages, "over MENU x,y,width,height,round …"
+  // in points from its top left, and whether a menu of its is open. All of it
+  // at once: what it does not name is over none any more.
+  if (op == "over") {
+    std::vector<Cut> cuts;
+    for (size_t i = 2; i < tokens.size(); i++) {
+      gchar **parts = g_strsplit(tokens[i].c_str(), ",", -1);
+      if (g_strv_length(parts) >= 4) {
+        auto number = [&](guint at) { return at < g_strv_length(parts) ? g_ascii_strtod(parts[at], nullptr) : 0.0; };
+        Cut cut;
+        cut.x = number(0), cut.y = number(1), cut.width = number(2), cut.height = number(3), cut.round = number(4);
+        if (cut.width > 0 && cut.height > 0)
+          cuts.push_back(cut);
+      }
+      g_strfreev(parts);
+    }
+    setPanesOver(overlay, tokens.size() > 1 && tokens[1] == "1", cuts);
+    return "ok";
+  }
   if (op == "title") {
     actionResult = page ? tabName(page) : "New Page";
     return actionResult.c_str();
@@ -2436,6 +2456,17 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   state.set("feedback", shown && captureShared(shown));
   state.set("failure", shown ? captureFailure(shown) : "");
   state.set("dragging", panesDragging() != nullptr);
+  // What is cut out of it for what the window drew over it, and whether a
+  // menu of the window's has the presses.
+  Json cuts = Json::array();
+  for (auto &cut : shown ? cutsOf(shown) : std::vector<Cut>()) {
+    Json one = Json::array();
+    for (double part : {cut.x, cut.y, cut.width, cut.height, cut.round})
+      one.push(part);
+    cuts.push(one);
+  }
+  state.set("cuts", cuts);
+  state.set("menuOpen", menuOver(overlay));
   state.set("clicked", clicked);
   state.set("terminalResponder", terminalFocused(overlay));
   state.set("started", started);

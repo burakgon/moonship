@@ -40,6 +40,7 @@ mod pi_copies;
 mod pi_there;
 mod pictures;
 mod ran;
+mod returns;
 mod review;
 mod second;
 mod secret;
@@ -311,6 +312,11 @@ impl Client {
             if [r#""state":"waiting""#, r#""state":"sending""#].iter().any(|state| told.contains(state)) {
                 self.under_way.push(id.to_owned());
             }
+        }
+        // One that was taken back is on its way no more.
+        if let Some((_, gone)) = line.split_once(r#""gone":["#) {
+            let gone = gone.split(']').next().unwrap();
+            self.under_way.retain(|one| !gone.contains(&format!("\"{one}\"")));
         }
         line.trim_end().to_owned()
     }

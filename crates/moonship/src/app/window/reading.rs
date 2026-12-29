@@ -95,6 +95,11 @@ impl Viewer {
             _ => String::new(),
         };
         menu.add(profile.title.clone(), Offer::TalkDo(id, super::menu::TalkDo::Plans));
+        // Whose it is, whatever it is called (0.55).
+        let who = self.connection.who(profile);
+        if !who.is_empty() {
+            menu.line(&crate::app::text_field::visible(&who));
+        }
         if !left.is_empty() {
             menu.line(&left);
         }

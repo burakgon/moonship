@@ -7,11 +7,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.ProjectListing
+import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
@@ -56,6 +58,14 @@ internal fun resting(rows: List<Conversation>, listing: ProjectListing, project:
     val belongs = Belongs.of(listing, project)
     return rows.filter { it.terminal == null && !it.elsewhere && belongs.here(it.folder) }.take(20)
 }
+
+/** Those that [agent] can go on with in [folder] in the place of a chat in which nothing was said yet (0.55), newest first: none that is open, runs elsewhere or went on
+ * as another since. [whole]: what is under that folder is of it too, as in a project's. */
+internal fun instead(rows: List<Conversation>, agent: AgentProgram?, folder: String, whole: Boolean, most: Int = 6): List<Conversation> =
+    if (agent == null || !folder.startsWith('/')) emptyList()
+    else rows.filter {
+        it.chat && it.terminal == null && !it.elsewhere && it.wentOn == null && ChatStart.agent(null, it.agent) == agent && (it.folder == folder || whole && it.folder.within(folder))
+    }.take(most)
 
 /** At the foot of the list: a few that match what is typed there, newest first. */
 internal fun inSearch(rows: List<Conversation>, listing: ProjectListing, typed: String): List<Conversation> =
@@ -190,8 +200,9 @@ internal class ConversationBook(private val host: Computer) {
         if (rows == null || SystemClock.elapsedRealtime() - readAt >= 60_000) read(quiet = true)
     }
 
-    /** What a press does, wherever the row is: [refused] tells why it did not go on, and the list is read again. */
-    fun press(fleet: Fleet, row: Conversation, chat: Boolean? = null, refused: (ResumeNote) -> Unit) {
+    /** What a press does, wherever the row is: [refused] tells why it did not go on, and the list is read again. [instead] is the chat in which nothing was said yet
+     * whose place it takes. */
+    fun press(fleet: Fleet, row: Conversation, chat: Boolean? = null, instead: Session? = null, refused: (ResumeNote) -> Unit) {
         if (opening != null || !able) return
         when (val step = row.press({ host.sessions[it]?.closing == false }, chat)) {
             is Press.Show -> fleet.show(host, step.terminal)
@@ -199,14 +210,14 @@ internal class ConversationBook(private val host: Computer) {
                 refused(ResumeNote.Said(RUNNING))
                 read(quiet = true)
             }
-            is Press.Resume -> resume(fleet, row, step.chat, refused)
+            is Press.Resume -> resume(fleet, row, step.chat, instead, refused)
         }
     }
 
     /** Asked once, and never again before its answer. Its tab comes to the front where the person still waits for it: on the sheet, which
      * then goes, also behind the app's lock or after they were in another app; from a row of a list only where nothing else was done
      * since. */
-    private fun resume(fleet: Fleet, row: Conversation, chat: Boolean, refused: (ResumeNote) -> Unit) {
+    private fun resume(fleet: Fleet, row: Conversation, chat: Boolean, instead: Session?, refused: (ResumeNote) -> Unit) {
         val attempt = host.beginOpening() ?: return
         val panel = fleet.panel
         val moves = fleet.moves
@@ -222,6 +233,7 @@ internal class ConversationBook(private val host: Computer) {
                 if (waits()) {
                     fleet.show(host)
                     host.selectOpened(terminal)
+                    instead?.let(host::makesRoom)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -234,6 +246,13 @@ internal class ConversationBook(private val host: Computer) {
             }
         }
     }
+}
+
+/** Another conversation is there in the place of [session]'s chat, in which nothing was said: its tab closes, unless something was written or said there meanwhile. */
+internal fun Computer.makesRoom(session: Session) {
+    if (sessions[session.id] !== session || session.closing || session.holdsWords || chat(session.id)?.untouched != true) return
+    val chats = chatsOf(listOf(session.id))
+    perform(Request.close(session.id, emptyList())) { lost(chats) }
 }
 
 /** The sheet "Resume a Conversation" of one computer, over the screen it was opened from. What is typed in it and what was refused stand

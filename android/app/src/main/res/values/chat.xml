@@ -107,7 +107,7 @@
     <string name="chat_copy_markdown">Copy as Markdown</string>
     <string name="chat_copy_csv">Copy as CSV</string>
     <string name="chat_copy_sheet">Copy for a Spreadsheet</string>
-    <string name="chat_quote">Quote</string>
+    <string name="chat_quote">Add to Chat</string>
     <string name="chat_reply">Reply</string>
     <string name="chat_yesterday">Yesterday %1$s</string>
     <!-- Over the field of a chat, while its computer is away or has yet to tell what is new: as of when that is which one reads. "As of 10:32", "As of Fri 10:32", "As of 22 Dec" -->

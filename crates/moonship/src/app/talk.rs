@@ -133,6 +133,7 @@ pub(crate) mod once;
 pub(crate) mod teams;
 pub(crate) mod text;
 mod there;
+pub(crate) mod to_resume;
 mod todos;
 mod turns;
 mod two_named;
@@ -214,13 +215,15 @@ fn drafts_of(route: &Connection, bar: &Bar, root: &str) -> (String, String) {
 /// known which agent it is.
 fn held_by(route: &Connection, bar: &Bar, id: u32) -> Option<composer::HeldBy> {
     let Some(profile) = bar.profile_of(id) else {
-        return bar.agent_in(id).map(|agent| composer::HeldBy { agent, account: String::new(), left: None, said: String::new() });
+        return bar.agent_in(id).map(|agent| composer::HeldBy { agent, account: String::new(), alone: true, left: None, said: String::new() });
     };
     let told = route.reading(&profile.id);
     let window = told.as_ref().and_then(crate::app::new_tab::shown_window);
     let left = window.map(crate::app::new_tab::left_of);
     let said = window.map(|window| crate::app::new_tab::left_words(window, crate::app::new_tab::now(), crate::app::new_tab::offset())).unwrap_or_default();
-    Some(composer::HeldBy { agent: profile.agent, account: profile.name.clone(), left, said })
+    let account = super::text_field::visible(profile.whose(&route.who(profile)));
+    let alone = profile.name.is_empty() && !profile.is_one_of_several(bar.projects.profiles.as_deref().unwrap_or_default());
+    Some(composer::HeldBy { agent: profile.agent, account, alone, left, said })
 }
 
 /// What a press finds, with the key held that opens elsewhere as that asks.
@@ -1101,7 +1104,7 @@ impl Talks {
                             (Some(composer::Press::Stop), _) => Some(if talk.folded() { "Stop" } else { "Stop (Esc)" }.to_owned()),
                             // The first to go has a key of its own.
                             (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),
-                            (Some(composer::Press::Edit(id)), _) if talk.last_editable().as_ref() == Some(id) => Some(format!("Edit ({})", if cfg!(target_os = "linux") { "Alt+Up with the field empty" } else { "⌥↑ with the field empty" })),
+                            (Some(composer::Press::Edit(id)), _) if talk.comes_up(id) => Some(format!("Edit ({} with the field empty)", if cfg!(target_os = "linux") { "Up" } else { "↑" })),
                             (Some(composer::Press::Edit(_)), _) => Some("Edit".to_owned()),
                             (Some(composer::Press::Whole(id)), _) => Some(if talk.waiting_open(id) { "Show Less" } else { "Show All" }.to_owned()),
                             (Some(composer::Press::Unqueue(_)), _) => Some("Don't Send".to_owned()),
@@ -1157,18 +1160,25 @@ impl Talks {
                     Self::hand_over(view, talk, &mut self.wants);
                     return Some(focus);
                 }
-                // A right click on what is selected: Copy, and Add to Chat,
-                // which quotes it in this chat's field (0.29).
+                // A right click on a conversation to go on with: its menu.
+                if m.kind == MouseKind::Down && m.second() && let Some(composer::Press::Resume(n)) = talk.dock_at(m.x, m.y) {
+                    talk.resume_menu_of(n);
+                    Self::hand_over(view, talk, &mut self.wants);
+                    return Some(focus);
+                }
+                // A right click on words that are chosen: what the bar at them
+                // has, which goes (0.55). Elsewhere it is about what is there.
                 if m.kind == MouseKind::Down && m.second() && !in_dock {
-                    if talk.selection.is_some() {
-                        let lines = vec![(String::new(), false, "@copy".to_owned()), (String::new(), false, "@add-to-chat".to_owned())];
+                    let hit = talk.hit(&frame, m.x, m.y);
+                    if talk.about_chosen(&frame, hit.as_ref(), m.y) {
+                        let lines = talk.chosen_menu();
                         talk.wants.push(Want::Pick(talk.terminal, lines, None));
                     } else {
                         // On a message its menu (`under::Message`), on a
                         // link, a file or a picture what can be done with
                         // that first.
                         let item = talk.message_at(&frame, m.x, m.y).or_else(|| talk.hides_at(&frame, m.x, m.y));
-                        let over = talk.hit(&frame, m.x, m.y).filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..) | Hit::Picture(..) | Hit::Film(..) | Hit::Load(_) | Hit::Act(Does::Pull(..) | Does::File(..) | Does::FileThere(..))));
+                        let over = hit.filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..) | Hit::Picture(..) | Hit::Film(..) | Hit::Load(_) | Hit::Act(Does::Pull(..) | Does::File(..) | Does::FileThere(..))));
                         if item.is_some() || over.is_some() {
                             talk.wants.push(Want::Message(talk.terminal, item, over));
                         }

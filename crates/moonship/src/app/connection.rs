@@ -614,9 +614,14 @@ impl Connection {
         self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).and_then(|reading| reading.0.clone())
     }
     /// Who is signed in where the profile's last reading was made, where its
-    /// agent's program told it: for the profile's detail alone.
+    /// agent's program told it: shown in this window, and kept nowhere.
     pub fn account(&self, profile: &str) -> Option<String> {
         self.0.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).cloned()
+    }
+    /// The same of a profile that may share its reading with another: the
+    /// address, or nothing where it is not known.
+    pub fn who(&self, profile: &super::new_tab::Profile) -> String {
+        [&profile.id, &profile.usage_of].into_iter().find_map(|id| self.account(id).filter(|who| !who.is_empty())).unwrap_or_default()
     }
     /// When the login ends that the profile's last reading was made with,
     /// where its agent's program told it, in seconds since 1970.

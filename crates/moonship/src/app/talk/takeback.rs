@@ -48,20 +48,30 @@ pub fn can(conv: &Conversation, what: &str) -> bool {
     conv.state.arr("can").iter().any(|c| c.as_str() == Some(what))
 }
 
-/// Whether a person's message can be gone back to: it began a turn that
-/// went to the agent, nothing runs, nothing is asked. The chat of a Terminal
-/// has a word of its own for it, and says it also where a press tells why
-/// not. What was said before another conversation began is not in the one
-/// the agent has.
+/// Whether a person's message can be gone back to: any that went to the
+/// agent (0.55), where its program says so. That of an older one goes back
+/// only to one that began a turn, that it sent itself, and while nothing runs
+/// and nothing is asked. The chat of a Terminal has a word of its own for it,
+/// and says it also where a press tells why not. What was said before another
+/// conversation began is not in the one the agent has. One that it has not
+/// read is taken back instead (`below::comes_back`).
 pub fn editable(conv: &Conversation, item: &Item) -> bool {
+    let known = item.j.get("key").is_some() || conv.state.flag("follows") || can(conv, "typed");
     item.kind == "user"
-        && item.j.get("turn").is_none()
+        && known
+        && (item.j.get("turn").is_none() || can(conv, "midturn"))
+        && !item.j.flag("unread")
         && matches!(item.str("state"), "sent" | "unsure")
         && (can(conv, "rewind") || can(conv, open::BACK))
-        && conv.running().is_none()
-        && conv.state.arr("asks").is_empty()
+        && (is_still(conv) || can(conv, "anytime"))
         && conv.state.str("going").is_none()
         && !conv.begun_after(item)
+}
+
+/// Whether nothing runs there and nothing is asked: else its agent is stopped
+/// first.
+fn is_still(conv: &Conversation) -> bool {
+    conv.running().is_none() && conv.state.arr("asks").is_empty()
 }
 
 /// The turn a person's message began: the first after it.
@@ -354,6 +364,9 @@ fn unkept(conv: &Conversation, turn: Option<&Item>) -> String {
     NONE.to_owned()
 }
 
+/// Why the files stay where a message was sent into a turn.
+const MIDWAY: &str = "The files stay as they are: this was sent while the agent worked, and how they were just then was not kept.";
+
 /// What the window asks before going back to a message, as the chat knows
 /// it now.
 pub struct Edit {
@@ -371,6 +384,8 @@ pub struct Edit {
     /// It goes on in the agent's own program in its Terminal, which shows
     /// the conversation as it was before the message, too.
     pub there: bool,
+    /// The agent that works now, and is stopped first.
+    pub stops: Option<String>,
 }
 
 /// What a new chat that goes on from this one starts with: the chat's id,
@@ -430,6 +445,7 @@ impl super::Talks {
         let within = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"));
         let works = |place: &str| talks.iter().any(|other| other.terminal != terminal && other.route.same(route) && other.conv.running().is_some() && !place.is_empty() && within(&folder(other), place));
         let files = match back.iter().find(|(_, place)| works(place)) {
+            _ if message.j.get("turn").is_some() => Err(MIDWAY.to_owned()),
             Some((name, _)) => Err(format!("Another chat works in {name} now: the files can be taken back once it stops.")),
             None if back.is_empty() => Err(unkept(&talk.conv, turn)),
             None => Ok(()),
@@ -442,6 +458,7 @@ impl super::Talks {
             within: back.iter().filter(|_| several).map(|(name, _)| (*name).to_owned()).collect(),
             stays: goes.iter().filter(|_| several).filter_map(|goes| Some((goes.name.clone(), goes.stays.clone()?))).collect(),
             there: talk.followed,
+            stops: (!is_still(&talk.conv)).then(|| talk.conv.agent_name().to_owned()),
         })
     }
 
@@ -466,6 +483,10 @@ impl super::Talks {
             // What was said of an earlier try is over.
             talk.composer.warning = None;
             let mut request = J::obj().with("do", "rewind").with("id", item);
+            // Whatever it does by now: the question said that it is stopped.
+            if can(&talk.conv, "anytime") {
+                request.set("stop", true);
+            }
             if files {
                 request.set("files", true);
                 // In every repository or in none: the question named them.
@@ -602,7 +623,7 @@ mod tests {
         c
     }
 
-    const SAID: &str = r#"{"set":[{"id":"i1","kind":"user","at":1,"text":"Make it faster","state":"sent","by":"Terminal"},{"id":"i2","kind":"turn","at":2,"end":"done"},{"id":"i3","kind":"text","at":3,"turn":"i2","text":"It is faster."}]}"#;
+    const SAID: &str = r#"{"set":[{"id":"i1","kind":"user","at":1,"key":"k1","text":"Make it faster","state":"sent"},{"id":"i2","kind":"turn","at":2,"end":"done"},{"id":"i3","kind":"text","at":3,"turn":"i2","text":"It is faster."}]}"#;
 
     /// A message can be gone back to where its program says so: `rewind` for
     /// a chat of its own, `back` for that of a Terminal, also where a press
@@ -625,10 +646,33 @@ mod tests {
         // Another conversation began since, here or in the Terminal: what
         // was said in it can be gone back to, what was said before cannot.
         for began in ["A new conversation begins here: Claude Code no longer has what was said above in mind.", "A new conversation began in the Terminal."] {
-            let note = format!(r#"{{"set":[{{"id":"i6","kind":"note","at":6,"tone":"plain","text":"{began}"}},{{"id":"i7","kind":"user","at":7,"text":"Anew","state":"sent"}}]}}"#);
+            let note = format!(r#"{{"set":[{{"id":"i6","kind":"note","at":6,"tone":"plain","text":"{began}"}},{{"id":"i7","kind":"user","at":7,"key":"k7","text":"Anew","state":"sent"}}]}}"#);
             let c = conversation(&[SAID, r#"{"state":{"can":["rewind"]}}"#, &note]);
             assert!(!editable(&c, c.get("i1").unwrap()) && editable(&c, c.get("i7").unwrap()), "{began}");
         }
+    }
+
+    /// Any message the agent has can be gone back to where its program says
+    /// so (0.55): one sent into a turn, one typed in the Terminal, and while
+    /// it works. One that it has not read is taken back in another way.
+    #[test]
+    fn every_message_the_agent_has_can_be_gone_back_to() {
+        let has = |can: &str, item: &str, state: &str| {
+            let c = conversation(&[
+                SAID,
+                r#"{"set":[{"id":"i5","kind":"user","at":3,"key":"k5","turn":"i2","text":"and this","state":"sent"},{"id":"i6","kind":"user","at":3,"key":"k6","turn":"i2","text":"and that","state":"sent","unread":true},{"id":"u-9","kind":"user","at":3,"text":"typed there","state":"sent","by":"Terminal"}]}"#,
+                &format!(r#"{{"state":{{"can":[{can}]{state}}}}}"#),
+            ]);
+            editable(&c, c.get(item).unwrap())
+        };
+        let (old, new) = (r#""rewind""#, r#""rewind","midturn","typed","anytime""#);
+        assert_eq!(["i1", "i5", "i6", "u-9"].map(|item| has(old, item, "")), [true, false, false, false]);
+        assert_eq!(["i1", "i5", "i6", "u-9"].map(|item| has(new, item, "")), [true, true, false, true]);
+        // In a Terminal each is known.
+        assert!(has(r#""back""#, "u-9", r#","follows":true"#));
+        let asks = r#","asks":["a1"]"#;
+        assert!(!has(old, "i1", asks) && has(new, "i1", asks) && has(new, "i5", asks));
+        assert!(!has(new, "i1", r#","going":"back""#));
     }
 
     /// Why the files stay is the turn's own word first, then the note's

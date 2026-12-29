@@ -88,6 +88,7 @@ impl Talk {
     pub fn went_there(&mut self, back: &Back, files: Option<&Files>, session: &str) -> J {
         self.remove(&back.gone);
         self.note_of_back(&back.message, files);
+        self.goes_first = true;
         J::obj().with("text", back.message.str("text").unwrap_or_default()).with("files", J::Arr(back.message.arr("files").to_vec())).with("session", session)
     }
 

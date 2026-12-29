@@ -17,7 +17,7 @@ use crate::chat::drive::claude::uuid_of;
 use crate::chat::drive::follow::said_with;
 use crate::chat::drive::join::{AGAIN, AWAY, Elsewhere, NEWEST, Outbox, Reads, ask_there};
 use crate::chat::drive::watch::{Told, Watch};
-use crate::chat::drive::{Driver, Event, Message};
+use crate::chat::drive::{Driver, Event, Message, Withdrawn};
 use crate::chat::js::{self, J};
 use crate::chat::talk::now::WROTE;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -912,6 +912,11 @@ impl Driver for Joined {
             }
         }
         Ok(true)
+    }
+
+    fn withdraw(&mut self, id: &str) -> Withdrawn {
+        // Stopped, it keeps what it was given for the next turn.
+        self.out.withdraw(id, Withdrawn::No)
     }
 
     fn stop(&mut self, _hard: bool) -> Result<(), String> {

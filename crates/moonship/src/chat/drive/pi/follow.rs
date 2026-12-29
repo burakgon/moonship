@@ -22,7 +22,7 @@ use crate::chat::drive::alone;
 use crate::chat::drive::asleep::FELL_ASLEEP;
 use crate::chat::drive::open::{self, Open, Refusal};
 use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
-use crate::chat::drive::{Driver, ELSEWHERE, Event, Message, closed, whole};
+use crate::chat::drive::{Driver, ELSEWHERE, Event, Message, Withdrawn, closed, whole};
 use crate::chat::js::J;
 use asks::Wish;
 use extension::Extension;
@@ -409,7 +409,7 @@ impl Follow {
     }
 
     fn tell_state(&mut self) {
-        let mut can: Vec<J> = ["queue", "steer", "shell", open::BACK, "fork", "side", "clear", "compact"].map(J::from).to_vec();
+        let mut can: Vec<J> = ["queue", "steer", "shell", open::BACK, "midturn", "fork", "side", "clear", "compact"].map(J::from).to_vec();
         // How full the conversation is, and not what fills it.
         if self.extension.counts(Instant::now()) {
             can.push(J::from("room"));
@@ -1153,13 +1153,20 @@ impl Driver for Follow {
 
     /// A message not typed yet at all goes back: none of its words was
     /// written.
-    fn withdraw(&mut self, id: &str) -> bool {
-        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && matches!(out.step, Step::Waits | Step::Looks)) else { return false };
+    fn withdraw(&mut self, id: &str) -> Withdrawn {
+        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && matches!(out.step, Step::Waits | Step::Looks)) else {
+            let has = self.expected.iter().any(|sent| sent.id == id);
+            return if has { Withdrawn::Not("Take it back in the Terminal: press Alt+↑ there.") } else { Withdrawn::No };
+        };
         self.out.remove(at);
         self.expected.retain(|sent| sent.id != id);
         if at == 0 {
             self.next_at(Instant::now());
         }
+        Withdrawn::Done
+    }
+
+    fn goes_into_turns(&self) -> bool {
         true
     }
 

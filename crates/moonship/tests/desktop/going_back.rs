@@ -417,17 +417,24 @@ fn unsent_words_in_the_terminal_are_said_over_the_field_with_the_way_there() {
     until(|| over(&mut there.app).is_none());
 }
 
-/// While it works, no message is one to go back to.
+/// Every message is one to go back to, also while the agent works: it is
+/// stopped first, and that is said before.
 #[test]
-fn an_agent_that_works_has_no_pencil() {
+fn an_agent_that_works_is_stopped_first() {
     let host = Client::new();
-    let mut there = codex(&host, &["one"]);
-    let pencil = |app: &mut App| app.scene().lines().any(|l| l.starts_with("talk-under ") && l.contains("/edit "));
-    until(|| pencil(&mut there.app));
+    let mut there = codex(&host, &["one", "two"]);
     there.app.ask("commit slow words");
     press(&mut there.app, 0x24, 0, ["\r"; 3]);
     see(&mut there.app, "word3");
-    assert!(!pencil(&mut there.app), "{}", there.app.scene());
+    edit(&mut there.app, "two");
+    see(&mut there.app, "\ntakeback edit ");
+    let asked = there.app.scene();
+    assert!(asked.contains("\ntakeback-says Plain Codex is at work: it is stopped first.\n"), "{asked}");
+    there.app.click("takeback keep");
+    until(|| there.app.scene().contains("Went back to before “two”. The files stay as they are."));
+    until(|| written(&there.app.scene()).as_deref() == Some("two"));
+    let scene = there.app.scene();
+    assert!(!scene.contains("You said: two") && !scene.contains("word3") && !scene.contains("slow words") && scene.contains("You said: one"), "{scene}");
 }
 
 /// What a program that reads a conversation says of its agent: that Pi needs
