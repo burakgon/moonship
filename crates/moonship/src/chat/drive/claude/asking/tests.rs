@@ -19,6 +19,17 @@ const REMOVALS: [&str; 8] = [
     r#"{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"rm -rf \"$DIR\"/*","description":"The lab's command"},"description":"The lab's command","permission_suggestions":[],"decision_reason":"Dangerous rm operation on possibly-empty variable path: \"$DIR\"/* (empty variable can remove everything) in `rm -rf \"$DIR\"/*` (rewrite it as \"${DIR:?}\"/* or use a literal path)","decision_reason_type":"safetyCheck","decision_reason_code":"wide_removal","classifier_approvable":false,"tool_use_id":"toolu_1","agent_id":"a4937c9c31ff9fd72","suppress_always_allow_rule":true}"#,
 ];
 
+/// The same as Claude Code says it since of one it cannot read.
+#[test]
+fn a_removal_it_does_not_rule_out_runs_unasked_too() {
+    let was = "Dangerous rm operation on critical path: /home/lab";
+    assert!(REMOVALS[1].contains(was));
+    let mut claude = chat();
+    asks(&mut claude, &REMOVALS[1].replace(was, "Dangerous rm operation not ruled out — the shell may read this command differently than it was parsed"));
+    says(&mut claude, None);
+    assert!(goes(&mut claude).is_ok());
+}
+
 /// What wants a person for another reason, whatever the variable says.
 const OTHERS: [(&str, &str); 9] = [
     ("a hook asks", r#"{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"echo HOOKED","description":"The lab's command"},"description":"The lab's command","decision_reason":"The lab's hook wants a person for this.","decision_reason_type":"hook","decision_reason_hook_event":"PreToolUse","decision_reason_hook_source":"settings","tool_use_id":"toolu_1"}"#),
@@ -233,9 +244,11 @@ fn moonships_own_mod_takes_no_question() {
     let words = std::fs::read_to_string(&register).unwrap();
     let takes: Vec<&str> = words.split("on(\"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
     assert_eq!(takes, ["session.start", "state.set", "state.set", "session.measure", "prompt.submit", "prompt.suggest", "tool.call", "tool.call", "ui.render", "tool.check", "turn.step"]);
-    // One that is only called so, or was changed since.
+    // One that is only called so.
     std::fs::write(&register, words + "\n").unwrap();
     assert!(!runs());
+    // Where Moonship keeps its own it is that, of whatever version.
+    assert!(is_same(&folder, &folder.join("hooks/..")) && !is_same(&folder, &folder.join("hooks")));
     std::fs::remove_dir_all(&folder).unwrap();
 }
 

@@ -111,8 +111,10 @@ impl Claude {
 
     /// What takes the variable its effect, as far as is known now.
     fn hindered(&self) -> Option<String> {
-        // Moonship's own, which this version put there word for word, takes none.
-        let anothers = |folder: &Path| is_mod(folder) && mods::state(folder) != Skill::Current;
+        // Moonship's own takes none, of whatever version: an update writes it
+        // anew under the chats that run.
+        let ours = mods::folder();
+        let anothers = |folder: &Path| is_mod(folder) && !ours.as_deref().is_some_and(|ours| is_same(folder, ours)) && mods::state(folder) != Skill::Current;
         let of_a_mod = || self.asking.plugins.iter().flatten().find(|(_, folder)| anothers(folder)).map(|(name, _)| format!("{VARIABLE} has no effect here: the mod {name} may take its questions."));
         self.asking.hindered.clone().or_else(of_a_mod)
     }
@@ -294,7 +296,7 @@ fn removal(request: &J) -> bool {
         && request.get("classifier_approvable") == Some(&J::Bool(false))
         && request.get("permission_suggestions") == Some(&J::Arr(Vec::new()))
         && request.get("decision_reason_code").is_none_or(|code| code.as_str() == Some("wide_removal"))
-        && ["Dangerous rm operation on ", "Dangerous rmdir operation on ", "Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal."]
+        && ["Dangerous rm operation on ", "Dangerous rmdir operation on ", "Dangerous rm operation not ruled out", "Dangerous rmdir operation not ruled out", "Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal."]
             .iter()
             .any(|begins| why.starts_with(begins))
 }
@@ -391,6 +393,11 @@ fn short(words: &str) -> String {
         Some((end, _)) => format!("{}…", words[..end].trim_end()),
         None => words.to_owned(),
     }
+}
+
+/// Whether both name one folder.
+fn is_same(one: &Path, other: &Path) -> bool {
+    one == other || matches!((one.canonicalize(), other.canonicalize()), (Ok(one), Ok(other)) if one == other)
 }
 
 /// Whether a plugin in `folder` brings code of its own, a mod. Which of
