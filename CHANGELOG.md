@@ -1,5 +1,44 @@
 # Moonship release notes
 
+## 0.55.0 · 2026-12-30
+
+### Conversations
+
+- Go back to any of your messages. The pencil, Edit from Here, stands at every one now: also at those you typed in the Terminal, those you sent while the agent worked, and while it works, when it is stopped first. With Claude Code this happens inside the running program, at once.
+- Esc and Stop give back what the agent had not begun with: your message is in the field again, with its files, as in Claude Code’s own Terminal. A Stop pressed right as you send something counts too; in a Terminal it did nothing.
+- A message that says “Waiting to be read” can be taken back until the agent has read it: press ↑ in an empty field, or the pencil at it. With Claude Code and Pi; Codex reads what you send into its work at once.
+- Model, effort and what the agent may do can be chosen before the first message, also in a chat that was turned from a Terminal, resumed or opened again. They were there only once the agent ran.
+- Under the field of a new chat stand the last conversations of its agent in that folder. Press one, or go down to it with ↓, and it goes on right there.
+- Words in the box under a step, such as what a command printed, can be chosen and copied like all others.
+- Over words you chose stands one menu and not two, and it calls the same thing by one name: Add to Chat.
+
+### Projects
+
+- What is open in one folder stands in one strip of tabs, however it was begun. Work started with words had a strip of its own, and four conversations of one project looked like four windows.
+- With the last session of a project closed its page comes, for what is next there, and not the conversation of another project.
+- ⇧⌘N (Ctrl+Alt+N on Linux) opens the menu of the “+”, a Terminal or one of your agents, in your home folder. Return takes the Terminal.
+
+### Accounts
+
+- An account you gave no name says who is signed in there, by its address: in the bar at the bottom, at its tab, in the “…” of its chat, in the list of agents and under Usage. Where one agent had several accounts, that one said only “Claude Code”.
+
+### Browser
+
+- A page fills the window with one press: the button with the two arrows, or ⇧⌘↩. The same press brings all back.
+- Menus and lists stand over the page. The menu of the “…” lay beneath it, and the page went away as long as others were open.
+
+### On your phone (iPhone 167, Android 64)
+
+- Going back to any message, taking back what waits to be read, what comes back after a stop, the choices before the first message, the last conversations in an empty chat, one strip for one folder and whose account it is are as in the window.
+- With the last session of a project closed its page comes.
+
+### Mended
+
+- A Terminal in which Claude Code shows pictures no longer stands still when you scroll up fast. It stayed in the middle of the conversation until you went to another tab and back.
+- An agent is shown at work only while it is. One you stopped, or whose conversation you took back to an earlier message, could stay at work, and so could one that left only a server running.
+- “What is kept of your projects was damaged” came again and again, though nothing was damaged. It comes no more, and its entries go from Notifications. For the same reason agents and commands found only the first repository of a project that has several, once New Project had been opened; they find all of them again.
+- iPhone and iPad: a Terminal you open has the size of the phone at once. A conversation that goes on in its agent’s own program could stand in the size of the computer’s window until you turned the phone, and so could one you had left while you read further up in it.
+
 ## 0.54.0 · 2026-12-29
 
 ### Conversations
