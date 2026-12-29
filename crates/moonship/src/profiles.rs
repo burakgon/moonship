@@ -141,6 +141,14 @@ pub fn told(agent: Agent) -> Told {
     }
 }
 
+/// The effort the profile of `agent` that this program's Terminal goes
+/// through starts with, where that says one.
+pub fn effort(agent: Agent) -> Option<String> {
+    let (id, all) = (told(agent).profile, read());
+    let profile = if id.is_empty() { all.alone(agent, "") } else { all.of(&id) };
+    profile.map(|profile| profile.effort.clone()).filter(|effort| !effort.is_empty())
+}
+
 /// The program of `agent` for what runs here: its profile's, or else the
 /// one found.
 pub fn program(agent: Agent) -> Option<PathBuf> {

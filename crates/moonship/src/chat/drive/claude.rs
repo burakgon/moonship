@@ -262,6 +262,9 @@ pub struct Claude {
     /// The conversation this one begins as a copy of, up to an answer:
     /// Claude Code makes the copy as it takes the next message.
     fork: Option<super::back::Fork>,
+    /// The conversation as it went to its Terminal, and how long its record
+    /// was then.
+    went: Option<(String, u64)>,
     /// That copy, where it was written here, and how long it was then,
     /// until Claude Code has taken a message in it.
     copy: Option<(PathBuf, u64)>,
@@ -351,6 +354,7 @@ impl Claude {
             parity: Default::default(),
             told: Default::default(),
             fork: None,
+            went: None,
             copy: None,
         };
         // One taken up again has its name already.
@@ -2276,6 +2280,7 @@ impl Driver for Claude {
         } else {
             ["--session-id", &self.session].map(str::to_owned).to_vec()
         };
+        self.went = Some((self.session.clone(), transcript(&self.session).and_then(|record| record.metadata().ok()).map_or(0, |of| of.len())));
         // The chat and its Terminal are one conversation.
         crate::claude::background::stays_here(&mut command, &how);
         command.args(how);
@@ -2305,7 +2310,10 @@ impl Driver for Claude {
 
     fn reader(&mut self, after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
         // What was chosen in the Terminal holds in the chat, too.
-        let [model, effort, mode] = as_it_was(&self.session);
+        // What was said before it went there tells what held then, and not
+        // what the person has changed in the chat since.
+        let had = self.went.take().filter(|(session, _)| *session == self.session).map_or(0, |(_, had)| had);
+        let [model, effort, mode] = transcript(&self.session).map(|record| as_it_was_since(&record, had)).unwrap_or_default();
         if let Some(mode) = &mode {
             self.current_mode = mode.clone();
         }
@@ -2977,13 +2985,18 @@ fn answered_in(record: &std::path::Path) -> [Option<String>; 2] {
 
 /// The same of the conversation in `record`.
 pub fn as_it_was_in(record: &std::path::Path) -> [Option<String>; 3] {
+    as_it_was_since(record, 0)
+}
+
+/// The same of what was written after the first `had` bytes.
+fn as_it_was_since(record: &std::path::Path, had: u64) -> [Option<String>; 3] {
     use std::io::{Read, Seek, SeekFrom};
     const TAIL: u64 = 8 << 20;
     let [mut model, mut effort, mut mode] = [None, None, None];
     let Ok(mut file) = std::fs::File::open(record) else { return [model, effort, mode] };
     let mut bytes = Vec::new();
     let end = file.metadata().map_or(0, |m| m.len());
-    if file.seek(SeekFrom::Start(end.saturating_sub(TAIL))).and_then(|_| file.take(TAIL).read_to_end(&mut bytes)).is_err() {
+    if file.seek(SeekFrom::Start(end.saturating_sub(TAIL).max(had))).and_then(|_| file.take(TAIL).read_to_end(&mut bytes)).is_err() {
         return [model, effort, mode];
     }
     for entry in String::from_utf8_lossy(&bytes).lines().rev().filter_map(J::parse_agent).filter(|e| !e.flag("isSidechain")) {
@@ -3256,6 +3269,19 @@ fn thousands(n: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_said_before_the_terminal_does_not_undo_what_was_chosen_since() {
+        let record = std::env::temp_dir().join(format!("ms-went-{}.jsonl", std::process::id()));
+        let answer = |effort: &str| format!("{{\"type\":\"assistant\",\"effort\":\"{effort}\",\"message\":{{\"content\":[]}}}}\n");
+        std::fs::write(&record, answer("medium")).unwrap();
+        let had = record.metadata().unwrap().len();
+        assert_eq!(as_it_was_in(&record)[1].as_deref(), Some("medium"));
+        assert_eq!(as_it_was_since(&record, had), [None, None, None]);
+        std::fs::write(&record, answer("medium") + &answer("high")).unwrap();
+        assert_eq!(as_it_was_since(&record, had)[1].as_deref(), Some("high"));
+        std::fs::remove_file(&record).unwrap();
+    }
 
     #[test]
     fn a_key_becomes_the_same_uuid_each_time_and_a_uuid_stays_itself() {

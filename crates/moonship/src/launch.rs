@@ -127,6 +127,10 @@ fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) ->
     if agent == Agent::Claude {
         crate::chat::trust::carry(&command, &folder);
         background::stays_here(&mut command, &args);
+        // One that wakes is told all it had, its effort where that is known.
+        if home.is_none() {
+            as_hard_here(&mut args);
+        }
     }
     // The person's MCP servers, before every other word. An agent starts as
     // well where they could not be kept for it.
@@ -231,6 +235,7 @@ pub fn exec_here(program: &str, args: &[&str]) -> Result<(), String> {
         Agent::Claude => {
             background::resumed(&mut words, crate::chat::claude_home().as_deref());
             background::stays_here(&mut command, &words);
+            as_hard_here(&mut words);
         }
         _ => {}
     }
@@ -238,6 +243,27 @@ pub fn exec_here(program: &str, args: &[&str]) -> Result<(), String> {
     command.args(given);
     let words = with_folders(&mut command, agent, &folder, &[], words);
     Err(format!("Could not start {}. {}", agent.title(), command.args(words).exec()))
+}
+
+/// Claude Code takes a conversation up again with its model and without its
+/// effort: one that had worked at Max went on at Medium. So `words` that take
+/// one up and say no effort are told that of the profile, or else the one the
+/// conversation `had`.
+fn as_hard(words: &mut Vec<String>, profile: impl FnOnce() -> Option<String>, had: impl FnOnce(&str) -> Option<String>) {
+    let is = |word: &str, flag: &str| word == flag || word.strip_prefix(flag).is_some_and(|rest| rest.starts_with('='));
+    let says = |flags: &[&str]| words.iter().any(|word| flags.iter().any(|flag| is(word, flag)));
+    if !says(&["--resume", "-r", "--continue", "-c"]) || says(&["--effort", "--"]) {
+        return;
+    }
+    let session = words.windows(2).find(|pair| matches!(pair[0].as_str(), "--resume" | "-r")).map(|pair| pair[1].clone());
+    if let Some(effort) = profile().or_else(|| had(&session?)).filter(|effort| crate::models::told("any", effort)) {
+        words.extend(["--effort".to_owned(), effort]);
+    }
+}
+
+/// The same of a Claude Code that starts here.
+fn as_hard_here(words: &mut Vec<String>) {
+    as_hard(words, || crate::profiles::effort(Agent::Claude), |session| crate::chat::as_it_was(session)[1].clone());
 }
 
 /// Has `agent`'s own program, as `command` runs it in `here`, begin or go on
@@ -468,6 +494,22 @@ pub(crate) fn adapter(name: &str, ending: &str, body: &str) -> Result<String, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_conversation_taken_up_again_works_as_hard_as_its_profile_says_or_as_it_did() {
+        let told = |words: &str, profile: Option<&str>, had: Option<&str>| {
+            let mut words: Vec<String> = words.split(' ').map(str::to_owned).collect();
+            as_hard(&mut words, || profile.map(str::to_owned), |session| had.filter(|_| session == "a1").map(str::to_owned));
+            words.join(" ")
+        };
+        assert_eq!(told("--resume a1", Some("max"), Some("medium")), "--resume a1 --effort max");
+        assert_eq!(told("--resume a1", None, Some("high")), "--resume a1 --effort high");
+        assert_eq!(told("--continue", Some("max"), None), "--continue --effort max");
+        for (words, profile) in [("--resume a1 --effort low", Some("max")), ("--resume=a1 --effort=low", Some("max")), ("--model opus", Some("max")), ("--resume b2", None), ("--resume a1 -- more", Some("max")), ("--resume a1", Some("--x"))] {
+            assert_eq!(told(words, profile, None), words);
+        }
+    }
+
     #[test]
     fn one_tab_does_not_replace_existing_servers_or_provider_settings() {
         let old = r#"{"default_agent":"plan","mcp":{"servers":{"example":{"disabled":true}}}}"#;

@@ -15,7 +15,7 @@ mod drive;
 pub use drive::fields::Works;
 pub use drive::follow::goes::{Came, goes, is_there};
 pub use brief::moved as moved_brief;
-pub use drive::claude::{kept_in as claude_record, own_folder as claude_home, whole as claude_copies};
+pub use drive::claude::{as_it_was, kept_in as claude_record, own_folder as claude_home, whole as claude_copies};
 pub use drive::same_folder;
 pub(crate) use unsent::state as state_folder;
 /// The end of the words where all is as it was.
@@ -690,7 +690,10 @@ fn program(start: Start) -> Result<(), String> {
                     // Opening never starts the agent: the next message does,
                     // with the model and effort chosen, and after a reboot in
                     // the mode of the person's own settings (rule 7).
-                    let mut claude = drive::claude::Claude::new(&talk.chat, &place, &session, chosen("model"), chosen("effort"), mode);
+                    // One that was taken up again without an effort works as
+                    // hard as its profile says.
+                    let effort = chosen("effort").or_else(|| crate::profiles::effort(crate::agents::Agent::Claude));
+                    let mut claude = drive::claude::Claude::new(&talk.chat, &place, &session, chosen("model"), effort, mode);
                     claude.begun(talk.head.str("begun") == Some("yes"));
                     claude.as_chosen(&talk.head);
                     claude.forked(drive::back::Fork::of(talk.head.get("fork")));
@@ -899,12 +902,19 @@ fn program(start: Start) -> Result<(), String> {
                 crate::claude::background::comes_back(&onward, false);
                 new.resume = Some(onward);
             }
-            // One that runs in a Terminal goes on as it was there.
+            // One that runs in a Terminal goes on as it was there. Any other
+            // has its model from Claude Code, which forgets how hard it
+            // worked: the profile says that, or else the conversation.
+            if let (Some(session), None, None) = (&new.resume, new.after, &new.effort) {
+                let had = || drive::claude::as_it_was(session)[1].take();
+                new.effort = crate::profiles::effort(crate::agents::Agent::Claude).or_else(had);
+            }
             if let (Some(session), Some(_)) = (&new.resume, new.after) {
                 let was = drive::claude::as_it_was(session);
                 for (kept, was) in [&mut new.model, &mut new.effort, &mut new.mode].into_iter().zip(was) {
                     *kept = kept.take().or(was);
                 }
+                new.effort = new.effort.take().or_else(|| crate::profiles::effort(crate::agents::Agent::Claude));
             }
             let chat = journal::new_id()?;
             // One that went on in this folder and has its record in another's
@@ -1289,6 +1299,11 @@ pub fn field_begins(screen: &vt::Screen, agent: crate::agents::Agent) -> Option<
 /// The words that stand unsent in the field of `agent` on its `screen`.
 pub fn field_words(screen: &vt::Screen, agent: crate::agents::Agent) -> String {
     drive::fields::words(screen, agent)
+}
+
+/// How hard Claude Code thinks now, where its `screen` says it.
+pub fn effort(screen: &vt::Screen) -> Option<String> {
+    drive::prompt::effort(screen)
 }
 
 /// The same of `agent`, whose `screen` this is.

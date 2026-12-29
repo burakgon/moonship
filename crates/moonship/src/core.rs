@@ -834,7 +834,13 @@ impl Core {
         }
         let Some(exe) = self.exe.to_str().map(str::to_owned) else { return Reply::Failed { reason: "Moonship's path is not UTF-8".into() } };
         let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
-        let argv: Vec<String> = [exe.as_str(), "chat", "--agent", whose, "--resume", &session, "--after", &pid.to_string()].map(str::to_owned).to_vec();
+        let mut argv: Vec<String> = [exe.as_str(), "chat", "--agent", whose, "--resume", &session, "--after", &pid.to_string()].map(str::to_owned).to_vec();
+        // What was chosen since its last answer is in no record.
+        if whose == "claude"
+            && let Some(effort) = self.terminals.get(&id).and_then(|t| crate::chat::effort(&t.screen))
+        {
+            argv.extend(["--effort".to_owned(), effort]);
+        }
         let workspace = self.layout.workspaces.get(&id).cloned();
         let place = self.layout.place(id);
         // The same agent in the same home: its conversation is there.
