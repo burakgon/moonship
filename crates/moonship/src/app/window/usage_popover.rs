@@ -51,6 +51,18 @@ impl Viewer {
         self.usage_popover = Some(popover);
     }
 
+    /// Opens it on the plan of the account that answers in the chat of `id`;
+    /// where the bar is put away, the chat's own panel says it.
+    pub(super) fn open_plans(&mut self, view: View, id: u32) {
+        let Some(bar) = &self.bar else { return };
+        if bar.foot.more_chip().is_none() {
+            return self.open_panel(view, id, crate::app::talk::panels::STATUS);
+        }
+        let plan = bar.profile_of(id).map(|profile| if profile.usage_of.is_empty() { &profile.id } else { &profile.usage_of });
+        let at = (0..).map_while(|at| bar.foot.plan_id(at)).position(|of| Some(&of) == plan);
+        self.open_usage(view, at);
+    }
+
     pub(super) fn usage_input(&mut self, view: View, event: &Event) -> bool {
         let Some(popover) = &mut self.usage_popover else { return false };
         match event {

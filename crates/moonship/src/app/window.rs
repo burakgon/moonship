@@ -1768,6 +1768,7 @@ impl Handler for Viewer {
         self.talks.after_sending = self.settings.after_sending;
         self.talks.opens = self.settings.chosen.opens();
         self.talks.spells = self.settings.chosen.on(crate::settings::Choice::Spelling);
+        super::multiline::show_marks(self.settings.chosen.on(crate::settings::Choice::Formats));
         self.talks.in_front = self.in_front(view);
         self.talks.even = self.talks.in_front && self.turning && !native::less_motion();
         if super::talk::set_contrast(self.settings.looks.contrast, native::more_contrast()) {
@@ -2298,6 +2299,10 @@ impl Viewer {
                     if let Err(reason) = view.choose_files(asks, "Add", folders) {
                         eprintln!("moonship: {reason}");
                     }
+                }
+                super::talk::Want::Folder(id, named) => {
+                    let computer = self.connection.name().to_owned();
+                    self.ask_folder(view, &computer, if named { begins::For::Named(Some(id)) } else { begins::For::Goes(id) });
                 }
                 super::talk::Want::Clipboard(_) | super::talk::Want::Words(_) => {}
                 super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),

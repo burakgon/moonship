@@ -159,6 +159,15 @@
     hears(["focusin"], event => say({ types: types(event.composedPath()[0]) }));
     hears(["focusout"], () => say({ types: false }));
 
+    // How far down the page the part stands that `#name` leads to, none where
+    // there is no such part. The page is as high as it is and has nothing to
+    // scroll: whoever draws it goes there.
+    const part = name => {
+        const at = document.getElementById(name) ?? document.getElementsByName(name)[0];
+        if (at) return at.getBoundingClientRect().top + scrollY;
+        return /^(top)?$/i.test(name) ? 0 : null;
+    };
+
     // A link is opened by whoever draws the page, where nothing in the page
     // took the press for itself. That is known once all have heard of it.
     hears(["click"], event => {
@@ -167,7 +176,13 @@
         const to = link.getAttribute("href") ?? link.getAttribute("xlink:href");
         setTimeout(() => {
             if (to === null || event.defaultPrevented || !URL.canParse(to, document.baseURI)) return;
-            const { protocol, href } = new URL(to, document.baseURI);
+            const { protocol, href, hash } = new URL(to, document.baseURI);
+            if (to.startsWith("#")) {
+                let name = hash.slice(1);
+                try { name = decodeURIComponent(name); } catch { /* As it is written. */ }
+                const at = part(name);
+                return at === null ? undefined : say({ part: at });
+            }
             if (protocol === "http:" || protocol === "https:") say({ open: href });
         });
     });

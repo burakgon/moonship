@@ -83,6 +83,13 @@ library!(c"libgtk-4.so.1",
     gdk_clipboard_read_text_finish(clipboard:Ptr,result:Ptr,error:Ptr) -> *mut c_char;
     gdk_clipboard_read_texture_async(clipboard:Ptr,cancel:Ptr,callback:extern "C" fn(Ptr,Ptr,Ptr),data:Ptr);
     gdk_clipboard_read_texture_finish(clipboard:Ptr,result:Ptr,error:Ptr) -> Ptr;
+    gdk_clipboard_read_async(clipboard:Ptr,kinds:*const *const c_char,priority:i32,cancel:Ptr,callback:extern "C" fn(Ptr,Ptr,Ptr),data:Ptr);
+    gdk_clipboard_read_finish(clipboard:Ptr,result:Ptr,kind:*mut *const c_char,error:Ptr) -> Ptr;
+    g_memory_output_stream_new_resizable() -> Ptr;
+    g_memory_output_stream_steal_as_bytes(stream:Ptr) -> Ptr;
+    g_output_stream_splice_async(to:Ptr,from:Ptr,flags:u32,priority:i32,cancel:Ptr,callback:extern "C" fn(Ptr,Ptr,Ptr),data:Ptr);
+    g_output_stream_splice_finish(to:Ptr,result:Ptr,error:Ptr) -> isize;
+    g_bytes_get_data(bytes:Ptr,size:*mut usize) -> *const u8;
     gdk_texture_save_to_png(texture:Ptr,filename:*const c_char) -> i32;
     gtk_gl_area_new() -> Ptr;
     gtk_gl_area_set_auto_render(area:Ptr,enabled:i32);
@@ -229,6 +236,10 @@ struct State {
     clipboard_waits: Cell<bool>,
     /// The questions the clipboard has not answered yet.
     asked: RefCell<Vec<usize>>,
+    /// The words of a paste whose HTML is on its way, by its ticket; and that
+    /// HTML while the window is told of the paste.
+    waits_for_html: RefCell<Option<(usize, String)>>,
+    pasted_html: RefCell<Option<String>>,
     // Zero means idle. A late reply can only finish its own paste.
     pasting: Cell<usize>,
     opening_paste: Cell<bool>,
@@ -681,6 +692,8 @@ impl Window {
                 clipboard_html: RefCell::default(),
                 clipboard_picture: RefCell::default(),
                 clipboard_waits: Cell::default(),
+                waits_for_html: RefCell::default(),
+                pasted_html: RefCell::default(),
                 asked: RefCell::default(),
                 pasting: Cell::default(),
                 opening_paste: Cell::default(),
@@ -1279,10 +1292,10 @@ impl View {
     pub fn private_pasteboard_html(self) -> Option<String> {
         self.at(|s| s.clipboard_html.borrow().clone())?
     }
-    /// The HTML beside the text that is pasted, where that is told at once:
-    /// the system's clipboard tells nothing so.
+    /// The HTML beside the text that is pasted, for as long as the window is
+    /// told of that.
     pub fn pasteboard_html(self) -> Option<String> {
-        self.private_pasteboard_html()
+        self.private_pasteboard_html().or_else(|| self.at(|s| s.pasted_html.borrow().clone())?)
     }
     /// Has the window's own pasteboard answer late, as the system's does:
     /// once `private_pasteboard_answers` says so. For tests.
@@ -1382,6 +1395,7 @@ impl View {
             let waited = s.pasting.replace(0);
             s.asked.borrow_mut().retain(|one| *one != waited);
             s.after_paste.borrow_mut().clear();
+            s.waits_for_html.take();
         });
     }
     pub fn pending_paste(self) -> Option<usize> {
@@ -1454,20 +1468,25 @@ impl View {
     }
 }
 
+/// What the clipboard has, by the names of its kinds.
+fn offered(clipboard: Ptr) -> Vec<String> {
+    let mut count = 0;
+    // SAFETY: a live clipboard. The list is its own, and read before anything
+    // else can be copied.
+    unsafe {
+        let kinds = gdk_content_formats_get_mime_types(gdk_clipboard_get_formats(clipboard), &raw mut count);
+        if kinds.is_null() {
+            return Vec::new();
+        }
+        std::slice::from_raw_parts(kinds, count).iter().map(|kind| text(*kind)).collect()
+    }
+}
+
 /// Whether the clipboard offers a picture and no words. On X11, GTK asks for
 /// words whether they are offered or not, and a program that gives what it
 /// has to whoever asks, as xclip does, answers with the bytes of its picture.
 fn holds_a_picture_alone(clipboard: Ptr) -> bool {
-    let mut count = 0;
-    // SAFETY: a live clipboard. The list is its own, and read before anything
-    // else can be copied.
-    let offered: Vec<String> = unsafe {
-        let kinds = gdk_content_formats_get_mime_types(gdk_clipboard_get_formats(clipboard), &raw mut count);
-        if kinds.is_null() {
-            return false;
-        }
-        std::slice::from_raw_parts(kinds, count).iter().map(|kind| text(*kind)).collect()
-    };
+    let offered = offered(clipboard);
     offered.iter().any(|kind| kind.starts_with("image/")) && !offered.iter().any(|kind| kind.starts_with("text/plain"))
 }
 
@@ -1486,13 +1505,89 @@ extern "C" fn answered(clipboard: Ptr, result: Ptr, ticket: Ptr) {
     if let Some(_here) = Here::find(|_, s| s.asked.borrow().contains(&ticket)) {
         told(ticket, content);
     } else if let Some(_here) = Here::find(|_, s| s.pasting.get() == ticket) {
-        if content.is_none() && !state().opening_paste.get() {
+        let opening = state().opening_paste.get();
+        match content {
             // No text: a picture, if there is one. What was typed waits on.
-            unsafe { gdk_clipboard_read_texture_async(clipboard, ptr::null_mut(), pasted_picture, ticket as Ptr) };
-        } else {
-            pasted(content.map(Event::Paste));
+            None if !opening => unsafe { gdk_clipboard_read_texture_async(clipboard, ptr::null_mut(), pasted_picture, ticket as Ptr) },
+            // A Terminal that opens is for the words alone.
+            Some(words) if !opening && offered(clipboard).iter().any(|kind| kind == "text/html") => {
+                state().waits_for_html.replace(Some((ticket, words)));
+                let kinds = [c"text/html".as_ptr(), ptr::null()];
+                // SAFETY: a live clipboard, which copies the kinds; the
+                // ticket is a number.
+                unsafe {
+                    gdk_clipboard_read_async(clipboard, kinds.as_ptr(), 0, ptr::null_mut(), html_comes, ticket as Ptr);
+                    g_timeout_add(HTML_WAITS, html_late, ticket as Ptr);
+                }
+            }
+            content => pasted(content.map(Event::Paste)),
         }
     }
+}
+
+/// How long the words of a paste wait for the HTML beside them, in
+/// milliseconds; and how much of it is read.
+const HTML_WAITS: u32 = 400;
+const HTML_MOST: usize = 4 << 20;
+
+extern "C" fn html_comes(clipboard: Ptr, result: Ptr, ticket: Ptr) {
+    // SAFETY: the clipboard's answer to `answered`; the stream that takes it
+    // in is let go of in `html_read`, the one it comes from by the reading.
+    unsafe {
+        let from = gdk_clipboard_read_finish(clipboard, result, ptr::null_mut(), ptr::null_mut());
+        if from.is_null() {
+            return with_html(ticket as usize, None);
+        }
+        // Both are closed at its end: 1 and 2.
+        g_output_stream_splice_async(g_memory_output_stream_new_resizable(), from, 1 | 2, 0, ptr::null_mut(), html_read, ticket);
+        g_object_unref(from);
+    }
+}
+
+extern "C" fn html_read(to: Ptr, result: Ptr, ticket: Ptr) {
+    // SAFETY: the stream made in `html_comes`, closed now; its bytes are
+    // copied before they are let go of.
+    let html = unsafe {
+        let read = g_output_stream_splice_finish(to, result, ptr::null_mut());
+        let html = (read > 0).then(|| {
+            let bytes = g_memory_output_stream_steal_as_bytes(to);
+            let mut size = 0;
+            let data = g_bytes_get_data(bytes, &raw mut size);
+            let html = (!data.is_null() && size <= HTML_MOST).then(|| html_of(std::slice::from_raw_parts(data, size)));
+            g_bytes_unref(bytes);
+            html
+        });
+        g_object_unref(to);
+        html.flatten()
+    };
+    with_html(ticket as usize, html);
+}
+
+extern "C" fn html_late(ticket: Ptr) -> i32 {
+    with_html(ticket as usize, None);
+    0
+}
+
+/// HTML as a program put it on the clipboard: as UTF-8, or, as some do, in
+/// two bytes for each letter behind a sign of which comes first.
+fn html_of(bytes: &[u8]) -> String {
+    let wide = |of: fn([u8; 2]) -> u16| String::from_utf16_lossy(&bytes[2..].as_chunks::<2>().0.iter().map(|two| of(*two)).collect::<Vec<_>>());
+    let html = match bytes {
+        [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    html.trim_end_matches('\0').to_owned()
+}
+
+/// The words of a paste go on, with the HTML beside them where that came in
+/// time: what comes after is not heard.
+fn with_html(ticket: usize, html: Option<String>) {
+    let waits = |s: &State| s.pasting.get() == ticket && s.waits_for_html.borrow().as_ref().is_some_and(|(of, _)| *of == ticket);
+    let Some(_here) = Here::find(|_, s| waits(s)) else { return };
+    let Some((_, words)) = state().waits_for_html.take() else { return };
+    state().pasted_html.replace(html);
+    pasted(Some(Event::Paste(words)));
 }
 
 /// What waits until the clipboard answered.
@@ -1540,6 +1635,9 @@ fn pasted(paste: Option<Event>) {
         s.after_paste.borrow_mut().clear();
     } else if let Some(paste) = paste {
         emit(paste);
+    }
+    if let Some(s) = current() {
+        s.pasted_html.take();
     }
     go_on();
     // Settle an opening even if the provider returned no text. A

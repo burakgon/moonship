@@ -41,7 +41,7 @@ impl Projects {
         };
         let rows: Vec<_> = self.mains().map(row).collect();
         let mut out = format!(r#"{{"version":1,"workspaces":[{}],"agents":[{}],"taskAgents":[{}],"chatAgents":[{}]"#, rows.join(","), list(&self.agents), list(&self.task_agents), list(&self.chat_agents));
-        for (name, holds) in [("workspaceTasks", self.tasks), ("sharedWorkspaces", self.named_workspaces), ("setups", self.setups), ("agentModels", self.agent_models), ("uploads", self.uploads), ("tempProjects", self.temps)] {
+        for (name, holds) in [("workspaceTasks", self.tasks), ("sharedWorkspaces", self.named_workspaces), ("setups", self.setups), ("agentModels", self.agent_models), ("uploads", self.uploads), ("startKeys", self.start_keys), ("tempProjects", self.temps)] {
             flag(&mut out, name, holds);
         }
         if let Some(profiles) = &self.profiles {

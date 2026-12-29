@@ -251,8 +251,12 @@ What a **Chat**'s name, or the ring of its context, opens: the Agent and Profile
 _Avoid_: info panel, details
 
 **Chats show**:
-The setting of how much of an Agent's work every **Chat** shows: All Steps, Hide What Worked or Messages Only.
+The setting of how much of an Agent's work every **Chat** shows: All Steps, Hide What Worked, Messages Only or Last Answers Only.
 _Avoid_: verbosity, filter
+
+**Hidden in Chats**:
+The kinds of steps that no **Chat** on this device shows once they ended well, such as Commands or Reading Files. Hidden from the menu of one of them, and shown again where **Chats show** is set.
+_Avoid_: filter, muted
 
 **Rail**:
 The marks of the user's messages at a **Chat**'s right edge: pointing at one shows it, pressing it goes there.
@@ -329,6 +333,10 @@ _Avoid_: handoff (the Core's), transfer
 **Goes on elsewhere**:
 All of a conversation as a copy in another place: under another account of the same Agent, in a tab of its own (Continue as Work…, ADR-0083), or on another computer with its code as it stands (Continue on studio…, ADR-0084). The one it left stays, says over its field where it goes on, and is asked about once before something is sent there.
 _Avoid_: moved, transferred, switched account, handed off
+
+**Goes on here**:
+Another Agent taking over in the same **Chat**, with what was said above a line and told to it: Go On Here with… Each Agent keeps its own conversation, and one that comes back takes it up again. Not a **Continuation**, which is a new Chat.
+_Avoid_: switch agent, handoff
 
 **Agent Client Protocol** (ACP):
 The protocol an agent's chat mode speaks. Any agent that speaks it can be a **Chat**, as Gemini CLI, Qwen Code, Auggie, Kimi, Cline and Droid are.

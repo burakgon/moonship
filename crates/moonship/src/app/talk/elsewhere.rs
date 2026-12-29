@@ -102,6 +102,8 @@ mod tests {
         assert_eq!(names.each_ref().map(|name| elsewhere.at(name)), [None; 3]);
         assert!(crate::patience::comes(|| elsewhere.found() == 2));
         assert_eq!(names.each_ref().map(|name| elsewhere.at(name)), [Some(Sort::Folder), Some(Sort::File), None]);
+        // The look for the one that is not there is over, too.
+        assert!(crate::patience::comes(|| Arc::strong_count(&elsewhere.seen) == 1));
         std::fs::write(place("later.txt"), "Two").unwrap();
         assert_eq!(elsewhere.at(&names[2]), None);
         elsewhere.look_again();

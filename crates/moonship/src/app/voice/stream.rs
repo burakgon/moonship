@@ -4,10 +4,12 @@
 //! settled and tentative, as the Mac's own recognizer gives them. The model
 //! is loaded and fed on a thread of its own: the window never waits on it.
 
+use super::Hear;
 use super::ear::{Failure, Hearing, Heard};
 use crate::app::connection::Connection;
 use crate::hear::listen::Heard as Said;
 use desktop::window::Waker;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
@@ -41,6 +43,33 @@ enum Model {
 }
 
 impl Model {
+    /// Loads it, where it is.
+    fn of(way: Way, language: &str, english: bool) -> Result<Model, String> {
+        match way {
+            Way::Here(id) => crate::hear::listen::listen(&id, language, english).map(Model::Here),
+            Way::There(route, id) => route
+                .stream(false)
+                .map_err(|_| "That computer cannot be reached.".to_owned())
+                .and_then(|stream| crate::hear::over::Remote::begin(stream, &id, language, english))
+                .map(Model::There),
+        }
+    }
+
+    /// The words of a whole recording.
+    fn hears(mut self, samples: &[f32]) -> Result<String, String> {
+        self.send(samples)?;
+        self.stop();
+        let mut words = String::new();
+        loop {
+            match self.next(Duration::from_secs(1)) {
+                Some(Said::Words { settled, .. }) => words.push_str(&settled),
+                Some(Said::Done { .. }) => return Ok(words.trim().to_owned()),
+                Some(Said::Error(why)) => return Err(why),
+                Some(Said::Slow) | None => {}
+            }
+        }
+    }
+
     fn send(&mut self, samples: &[f32]) -> Result<(), String> {
         match self {
             Model::Here(l) => l.send(samples),
@@ -67,8 +96,24 @@ impl Model {
     }
 }
 
+/// What hears a recording that was kept, as a model that failed while one
+/// talked is asked again.
+pub fn again(way: Way, english: bool) -> Hear {
+    Arc::new(move |wav, language, _| {
+        let samples: Vec<f32> = crate::hearing::pcm(wav).map(loud).collect();
+        Model::of(way.clone(), language.unwrap_or("auto"), english)?.hears(&samples)
+    })
+}
+
+fn loud(sample: i16) -> f32 {
+    f32::from(sample) / 32768.
+}
+
 pub struct Streamed {
     recording: Box<dyn Hearing>,
+    /// All that was said: a model that fails, as one that cannot be loaded, is
+    /// no reason to say it again.
+    all: Vec<i16>,
     orders: Sender<Order>,
     told: Receiver<Told>,
     settled: String,
@@ -89,15 +134,7 @@ impl Streamed {
         let waker = waker.clone();
         let spawned = std::thread::Builder::new().name("voice-model".into()).spawn(move || {
             let language = language.unwrap_or_else(|| "auto".into());
-            let model = match way {
-                Way::Here(id) => crate::hear::listen::listen(&id, &language, english).map(Model::Here),
-                Way::There(route, id) => route
-                    .stream(false)
-                    .map_err(|_| "That computer cannot be reached.".to_owned())
-                    .and_then(|stream| crate::hear::over::Remote::begin(stream, &id, &language, english))
-                    .map(Model::There),
-            };
-            let mut model = match model {
+            let mut model = match Model::of(way, &language, english) {
                 Ok(model) => model,
                 Err(why) => {
                     let _ = tell.send(Told::Failed(why));
@@ -156,17 +193,17 @@ impl Streamed {
         if spawned.is_err() {
             let (tell, told2) = mpsc::channel();
             let _ = tell.send(Told::Failed("Moonship could not start hearing.".into()));
-            return Streamed { recording, orders, told: told2, settled: String::new(), tentative: String::new(), stopped: false, done: false, slow: false, loaded: false };
+            return Streamed { recording, all: Vec::new(), orders, told: told2, settled: String::new(), tentative: String::new(), stopped: false, done: false, slow: false, loaded: false };
         }
-        Streamed { recording, orders, told, settled: String::new(), tentative: String::new(), stopped: false, done: false, slow: false, loaded: false }
+        Streamed { recording, all: Vec::new(), orders, told, settled: String::new(), tentative: String::new(), stopped: false, done: false, slow: false, loaded: false }
     }
 
     /// The sound recorded since last, to the model.
     fn feed(&mut self) {
         let pcm = self.recording.recorded();
         if !pcm.is_empty() {
-            let samples: Vec<f32> = pcm.iter().map(|&s| f32::from(s) / 32768.).collect();
-            let _ = self.orders.send(Order::Sound(samples));
+            let _ = self.orders.send(Order::Sound(pcm.iter().copied().map(loud).collect()));
+            self.all.extend(pcm);
         }
     }
 }
@@ -200,6 +237,10 @@ impl Hearing for Streamed {
             }
         }
         out
+    }
+
+    fn recorded(&mut self) -> Vec<i16> {
+        std::mem::take(&mut self.all)
     }
 
     fn level(&self) -> (f32, f32, u64) {

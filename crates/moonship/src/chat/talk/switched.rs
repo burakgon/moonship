@@ -121,9 +121,10 @@ impl Talk {
         let knows = before.as_ref().map_or(0.0, |before| before.num(HEARD).unwrap_or(0.0));
         let items: Vec<J> = self.entries.iter().filter(|e| e.at > knows).filter_map(|e| self.item(&e.id)).collect();
         let from = one(&word(&self.head, "agent"), &word(&self.head, "name")).with("profile", own);
-        // Whoever said something in it since: one agent, or several.
-        let others = items.iter().any(switched);
         let (agent, name, session) = (word(&self.head, "agent"), word(&self.head, "name"), word(&self.head, "session"));
+        // Whoever said something in it since: one agent, or several.
+        let other = |line: &J, key: &str| line.get(key).and_then(|who| who.str("name")) != Some(&name);
+        let others = items.iter().filter(|item| switched(item)).any(|line| other(line, "to") || knows == 0.0 && other(line, "from"));
         let of = Of { name: if others { "the agent" } else { &name }, folder: self.folder(), agent: &agent, session: &session };
         let carry = self.said_since(knows).then(|| if knows > 0.0 { brief::meanwhile(&of, &items) } else { brief::brief(&of, &items) });
         for (key, value) in next.chosen.members() {
@@ -220,13 +221,19 @@ mod tests {
         assert_eq!(lines(&t), ["Codex goes on from here."]);
         t.goes_on_with(&next("claude", "Claude Code"), "codex");
         let carry = word(&t, CARRY);
-        assert!(carry.contains("Now in colour") && !carry.contains("Draw the orbit"), "{carry}");
+        assert!(carry.contains("Now in colour") && !carry.contains("Draw the orbit") && carry.contains("went on in it with Codex since"), "{carry}");
         assert_eq!((word(&t, "session"), lines(&t).len()), ("s-claude".into(), 2));
         // Away again before it heard that, it still has to.
         t.goes_on_with(&next("codex", "Codex"), "claude");
         assert_eq!(word(&t, CARRY), "");
         t.goes_on_with(&next("claude", "Claude Code"), "codex");
         assert!(word(&t, CARRY).contains("Now in colour"));
+        // A third hears of both, and by no one's name.
+        say(&mut t, &mut d, "And a moon");
+        t.set_head(CARRY, J::Null);
+        t.goes_on_with(&next("pi", "Pi"), "claude");
+        let carry = word(&t, CARRY);
+        assert!(carry.contains("Draw the orbit") && carry.contains("And a moon") && carry.contains("the person had with the agent"), "{carry}");
     }
 
     #[test]

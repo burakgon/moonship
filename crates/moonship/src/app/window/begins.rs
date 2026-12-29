@@ -90,6 +90,10 @@ pub(super) enum For {
     Making,
     /// Work without a project is in it.
     Loose,
+    /// It is named in the words of New Work, or in the message of the chat in
+    /// this Terminal; and that chat goes on in it, whose own folder is gone.
+    Named(Option<u32>),
+    Goes(u32),
 }
 
 impl Viewer {
@@ -302,6 +306,10 @@ impl Viewer {
                 menu.add("Add a Computer…", Offer::Work(Do::AddComputer));
             }
             Part::Project => self.own_folders(&mut menu),
+            Part::Plus => {
+                menu.add("Add Pictures or Files…", Offer::Work(Do::Files));
+                menu.add(card.names_folders(), Offer::Work(Do::NameFolder));
+            }
             Part::Another => {
                 for row in find::general(&card.aim, &world) {
                     menu.choose(row.name, row.tick, Offer::Work(row.does));
@@ -339,6 +347,7 @@ impl Viewer {
             Do::ItIsThere => self.ask_folder(view, &at, For::Work),
             Do::AnotherPlace => self.ask_folder(view, &at, For::Making),
             Do::AnotherFolder => self.ask_folder(view, &at, For::Loose),
+            Do::NameFolder => self.ask_folder(view, &at, For::Named(None)),
             // Its page knows where it may have gone, and joins it again.
             Do::Find => {
                 if let On::Project(root) = on {
@@ -392,12 +401,15 @@ impl Viewer {
         let Some(route) = self.route_of(computer) else { return };
         self.starting.wanted = Some((computer.to_owned(), what));
         if route.remote() || self.control {
-            self.starting.folders = Some(Folders::open(view, route));
+            let any = matches!(what, For::Named(_) | For::Goes(_));
+            self.starting.folders = Some(if any { Folders::of_any(view, route) } else { Folders::open(view, route) });
         } else {
             let (title, button) = match what {
                 For::Work => ("Choose the folder of a project", "Open"),
                 For::Making => ("Choose the folder it goes into", "Choose"),
                 For::Loose => ("Choose a folder to work in", "Choose"),
+                For::Named(_) => ("Choose a folder to name in the message", "Add"),
+                For::Goes(_) => ("Choose the folder the chat goes on in", "Choose"),
             };
             if let Err(reason) = view.choose_folder(title, button) {
                 self.tell_failure(view, &format!("Cannot ask for a folder: {reason}"));
@@ -708,6 +720,10 @@ impl Viewer {
             Outcome::Look(path) => match filed::look(&path) {
                 Ok(Look::Document) => self.read_kept(&path),
                 Ok(Look::Text) => self.read_as_text(&path),
+                Ok(Look::Names) => match filed::names_in(&path) {
+                    Some(list) => self.read_as_text(&list),
+                    None => self.show_file(&path),
+                },
                 Ok(Look::InFolder) => self.show_file(&path),
                 Err(why) => self.toast_failed(view, &why),
             },

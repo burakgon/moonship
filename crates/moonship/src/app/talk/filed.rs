@@ -2,7 +2,8 @@
 //! folder in Files, another text of this computer in the system's text
 //! editor, a document or a recording in the program that shows it. What the
 //! system might run, and what no program is known to show, is shown in its
-//! folder: nothing is ever run from here. And the files that go otherwise
+//! folder: nothing is ever run from here. Of a ZIP the names of what is in it
+//! are shown, and nothing is unpacked. And the files that go otherwise
 //! than as themselves: one that is there already, one that is too large, a
 //! folder.
 
@@ -19,6 +20,8 @@ pub enum Look {
     /// In the program that is there for such files.
     Document,
     Text,
+    /// Of a ZIP the names of what is in it.
+    Names,
     InFolder,
 }
 
@@ -38,7 +41,12 @@ fn look_of(name: &str, head: &[u8]) -> Look {
     let text = letters && !head.contains(&0);
     // A key is no presentation, though both are called so.
     let is = DOCUMENTS.contains(&kind.as_str()) && !(text && ["key", "pages", "numbers"].contains(&kind.as_str()));
-    if is { Look::Document } else if text { Look::Text } else { Look::InFolder }
+    match () {
+        () if is => Look::Document,
+        () if text => Look::Text,
+        () if kind == "zip" && head.starts_with(b"PK") => Look::Names,
+        () => Look::InFolder,
+    }
 }
 
 /// How the file at `path` is shown, looked at for a moment; or why it cannot
@@ -62,6 +70,13 @@ pub fn look(path: &str) -> Result<Look, String> {
     }
 }
 
+/// The list of what the ZIP at `path` holds, in a file to be read as text:
+/// none where it is no ZIP, or its disk does not answer.
+pub fn names_in(path: &str) -> Option<String> {
+    let path = std::path::PathBuf::from(path);
+    in_time(move || crate::app::zipped::listed(&path)).flatten()
+}
+
 impl Talk {
     /// Looks at file `n` of the field before it goes.
     pub(super) fn look_at_file(&mut self, n: usize) {
@@ -75,6 +90,7 @@ impl Talk {
         match look(&path) {
             Ok(Look::Document) => self.wants.push(Want::Read(path)),
             Ok(Look::Text) => self.wants.push(Want::Text(path)),
+            Ok(Look::Names) => self.wants.push(names_in(&path).map_or(Want::Show(path), Want::Text)),
             Ok(Look::InFolder) => self.wants.push(Want::Show(path)),
             Err(why) => self.composer.warning = Some(why),
         }
@@ -141,7 +157,8 @@ mod tests {
             ("orbit.key", b"PK\x03\x04\0", Look::Document),
             ("tool", b"\xcf\xfa\xed\xfe\0", Look::InFolder),
             ("setup.pkg", b"xar!\0", Look::InFolder),
-            ("all.zip", b"PK\x03\x04\0", Look::InFolder),
+            ("all.zip", b"PK\x03\x04\0", Look::Names),
+            ("all.ZIP", b"\x7fELF\0", Look::InFolder),
             ("old.txt", b"\xff\xfeO\0l\0d\0", Look::InFolder),
         ] {
             assert_eq!(look_of(name, head), look, "{name}");

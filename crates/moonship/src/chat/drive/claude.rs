@@ -742,10 +742,7 @@ impl Claude {
     /// reads: `claude-haiku-5-5` is "Haiku 5.5".
     fn model_name(&self, id: &str) -> String {
         let listed = self.models.iter().filter(|m| m.str("value") != Some("default")).find(|m| m.str("resolvedModel") == Some(id) || m.str("value") == Some(id));
-        if let Some(name) = listed.and_then(|m| m.str("displayName")) {
-            return name.to_owned();
-        }
-        model_name(id)
+        listed.map(listed_name).filter(|name| !name.is_empty()).unwrap_or_else(|| model_name(id))
     }
 
     /// A model that came by its whole name goes by the one Claude lists it
@@ -770,8 +767,8 @@ impl Claude {
             (None, Some(id)) => self.model_name(id),
             (None, None) => found
                 .and_then(|m| m.str("description").and_then(default_named).map(str::to_owned).or_else(|| m.str("resolvedModel").map(|id| self.model_name(id))))
-                .unwrap_or_else(|| found.and_then(|m| m.str("displayName")).unwrap_or(&model).to_owned()),
-            (Some(_), _) => found.and_then(|m| m.str("displayName")).unwrap_or(&model).to_owned(),
+                .unwrap_or_else(|| found.map_or_else(|| model.clone(), listed_name)),
+            (Some(_), _) => found.map_or_else(|| model.clone(), listed_name),
         };
         let mut options = vec![model_option(&model, &shown, &self.models)];
         options.extend(effort_option(found, self.effort.as_deref().unwrap_or_default(), self.switches.level.as_deref()));
@@ -1810,9 +1807,9 @@ impl Claude {
     /// What Claude Code or a person named the conversation, from its record.
     fn called(&mut self) {
         let named = transcript(&self.session).and_then(|path| crate::conversations::claude::named(&path));
-        if let Some(named) = named.filter(|named| *named != self.called) {
+        if let Some((by_person, named)) = named.filter(|(_, named)| *named != self.called) {
             named.clone_into(&mut self.called);
-            self.events.push(Event::Head(J::obj().with("title", named)));
+            self.events.push(super::called(&named, by_person));
         }
     }
 
@@ -2828,27 +2825,22 @@ fn default_named(about: &str) -> Option<&str> {
     first.filter(|name| !name.starts_with("Use the default"))
 }
 
-/// A model's name as its id reads: `claude-haiku-4-5-20251001` is "Haiku
-/// 4.5", `claude-sonnet-5[1m]` "Sonnet 5"; another id is itself.
-pub(super) fn model_name(id: &str) -> String {
-    let bare = id.split('[').next().unwrap_or(id);
-    let Some(rest) = bare.strip_prefix("claude-") else { return id.to_owned() };
-    let mut parts = rest.split('-');
-    let Some(family) = parts.next().filter(|f| f.chars().all(|c| c.is_ascii_alphabetic()) && !f.is_empty()) else { return id.to_owned() };
-    let version: Vec<&str> = parts.take_while(|p| p.len() < 8 && p.chars().all(|c| c.is_ascii_digit())).collect();
-    if version.is_empty() {
-        return id.to_owned();
-    }
-    format!("{}{} {}", family[..1].to_uppercase(), &family[1..], version.join("."))
+pub(super) use crate::models::claude_name as model_name;
+
+/// The name of a model that Claude lists, with its version.
+pub(super) fn listed_name(m: &J) -> String {
+    crate::models::versioned(m.str("displayName").unwrap_or_default(), m.str("resolvedModel").unwrap_or_default())
 }
 
 /// The option of its model: `value` of `models` as Claude lists them, by the
 /// name `shown`.
 pub(super) fn model_option(value: &str, shown: &str, models: &[J]) -> J {
     let choice = |m: &J| {
-        let mut choice = J::obj().with("id", m.str("value").unwrap_or_default()).with("name", m.str("displayName").unwrap_or_default());
+        let name = listed_name(m);
+        let mut choice = J::obj().with("id", m.str("value").unwrap_or_default()).with("name", name.as_str());
         if let Some(about) = m.str("description") {
-            choice.set("about", about);
+            // Its version stands in its name.
+            choice.set("about", about.strip_prefix(name.as_str()).and_then(|rest| rest.strip_prefix(" · ")).unwrap_or(about));
         }
         // How hard it can think, for whoever chooses it for a message that
         // still waits (0.52).
@@ -3320,6 +3312,11 @@ mod tests {
         assert_eq!(model_name("claude-haiku-4-5-20251001"), "Haiku 4.5");
         assert_eq!(model_name("claude-sonnet-5[1m]"), "Sonnet 5");
         assert_eq!(model_name("gpt-9"), "gpt-9");
+        // Claude Code lists "Opus" and says beside it which one that is.
+        let rows = r#"[{"value":"default","resolvedModel":"claude-opus-5-6","displayName":"Default (recommended)","description":"Opus 5.6 · For complex work"},{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus","description":"Opus 5.6 · For complex work"},{"value":"opus[1m]","resolvedModel":"claude-opus-5-6[1m]","displayName":"Opus (1M context)"},{"value":"haiku","resolvedModel":"claude-haiku-5-5","displayName":"Haiku 5.5","description":"Fastest for quick answers"},{"value":"mine","displayName":"Mine"}]"#;
+        let option = model_option("opus", "", J::parse(rows).unwrap().as_arr());
+        let told: Vec<_> = option.arr("choices").iter().map(|c| (c.str("name").unwrap(), c.str("about").unwrap_or_default())).collect();
+        assert_eq!(told, [("Default (recommended)", "Opus 5.6 · For complex work"), ("Opus 5.6", "For complex work"), ("Opus 5.6 (1M context)", ""), ("Haiku 5.5", "Fastest for quick answers"), ("Mine", "")]);
         // The default says which one it stands for, in either form.
         assert_eq!(default_named("Opus 5.5 · For complex work"), Some("Opus 5.5"));
         assert_eq!(default_named("Use the default model (currently Opus 5.6) · $4/$20 per Mtok"), Some("Opus 5.6"));

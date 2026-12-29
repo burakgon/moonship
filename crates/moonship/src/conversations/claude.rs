@@ -86,11 +86,12 @@ fn kept(path: &Path, len: u64, name: &str) -> Option<Told> {
     Some(Told { folder, title, branch })
 }
 
-/// What the conversation kept at `path` was named: by a person, else by
-/// Claude Code, which does so as its first message is answered.
-pub(crate) fn named(path: &Path) -> Option<String> {
+/// What the conversation kept at `path` was named, and whether by a person:
+/// else by Claude Code, which does so as its first message is answered.
+pub(crate) fn named(path: &Path) -> Option<(bool, String)> {
     let ([custom, ai, agent, _], _) = titles(path, std::fs::metadata(path).ok()?.len());
-    [custom, ai, agent].into_iter().flatten().find_map(|text| super::titled(&text))
+    let one = |by_person: bool, text: Option<String>| Some((by_person, super::titled(&text?)?));
+    one(true, custom).or_else(|| one(false, ai)).or_else(|| one(false, agent))
 }
 
 /// What its end tells of `TITLES`, the last of each; and the branch it was on

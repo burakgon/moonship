@@ -7,6 +7,7 @@
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::talk::{Does, Hit, Want};
+use crate::app::talk::films::Part;
 use crate::app::talk::pulls::{self, numbers};
 use crate::app::question::{Question, Tone, Words};
 use crate::app::talk::under::{Message, Of, PlanFile};
@@ -93,6 +94,21 @@ impl Viewer {
             Some(Hit::Load(address)) => {
                 menu.add("Load Image", Offer::Said(terminal, Hit::Load(address.clone())));
                 self.link_items(&mut menu, terminal, address);
+            }
+            // A film or a sound: elsewhere, and where its file is.
+            Some(Hit::Film(id, n, _)) => {
+                menu.add("Open in Player", Offer::Said(terminal, Hit::Film(id.clone(), n, Part::Open)));
+                if let Some(path) = self.talks.film_at(&self.connection, terminal, &id, n) {
+                    if !self.connection.remote() {
+                        menu.add(super::menu::REVEAL, Offer::ShowFile(path.clone()));
+                    }
+                    menu.rule();
+                    let short = self.talks.path_within(&self.connection, terminal, &path);
+                    menu.add("Copy Path", Offer::Copy(path));
+                    if let Some(short) = short {
+                        menu.add("Copy Relative Path", Offer::Copy(short));
+                    }
+                }
             }
             Some(Hit::Picture(id, n)) => {
                 for (words, key) in self.talks.picture_offers(&self.connection, terminal, &id, n) {

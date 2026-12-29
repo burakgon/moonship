@@ -15,7 +15,7 @@ use super::{
     sidebar::{Action, Bar, Rect},
     theme::Theme,
 };
-use super::conversations::{Conversation, Conversations};
+use super::conversations::{Conversation, Conversations, Went};
 use super::looked;
 mod gathered;
 pub mod look;
@@ -1046,7 +1046,9 @@ impl Finder {
             };
             // Of the project in front it says that nowhere, nor of the
             // computer in front.
+            let went = c.went.as_ref().map(Went::says);
             let mut beside = vec![agent];
+            beside.extend(went.as_deref());
             beside.extend((at >= order.here).then_some(project));
             beside.extend(branch_told(&c.branch));
             beside.extend((*of > 0).then(|| called(computer)));
@@ -2284,7 +2286,7 @@ mod tests {
     /// All were used at one time, so that each stays where it was told.
     fn talk(title: &str, agent: &str, folder: &str, terminal: Option<u32>, running: bool) -> Conversation {
         static NOW: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64);
-        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: *NOW - 3 * 3_600_000, chat: true, running, terminal, profile: String::new(), journal: false, branch: String::new() }
+        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: *NOW - 3 * 3_600_000, chat: true, running, terminal, profile: String::new(), journal: false, branch: String::new(), went: None }
     }
 
     impl Finder {

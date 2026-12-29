@@ -2,7 +2,7 @@
 //! chooses on, and where what is chosen or opened on it goes. How each use
 //! opens it is written at the head of `app/agent_picker.rs`.
 use super::*;
-use crate::app::agent_picker::{AgentPicker, Chosen, Held, Offers, Outcome, Start, Use};
+use crate::app::agent_picker::{AgentPicker, Chosen, Held, NUMBERED, Offers, Outcome, Start, Use};
 
 impl Viewer {
     /// Opens the picker in *choose*, as the composer of new work does:
@@ -229,6 +229,15 @@ impl Viewer {
                 // A history is never emptied out of sight.
                 Some(Command::ClearScrollback) => return true,
                 Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                // The keys of the Terminals are the models' while they show.
+                Some(command) if let Some(row) = NUMBERED.iter().position(|other| *other == command)
+                    && picker.models_show() =>
+                {
+                    let outcome = picker.number(row).unwrap_or(Outcome::Stay);
+                    self.of_agent_picker(view, outcome);
+                    view.request_frame();
+                    return true;
+                }
                 Some(_) => {
                     self.close_agent_picker(view);
                     return false;
@@ -247,6 +256,12 @@ impl Viewer {
             view.tool_tip(picker.tip(mouse.x, mouse.y, self.size, self.glyphs.scale).as_deref());
             self.pointer = picker.pointer(mouse.x, mouse.y, self.size, self.glyphs.scale);
         }
+        self.of_agent_picker(view, outcome);
+        true
+    }
+
+    /// Does what a press, or a key, in the picker asks for.
+    fn of_agent_picker(&mut self, view: View, outcome: Outcome) {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_agent_picker(view),
@@ -283,7 +298,6 @@ impl Viewer {
                 }
             }
         }
-        true
     }
 
     /// Starts a profile on the computer in front, in the workspace in

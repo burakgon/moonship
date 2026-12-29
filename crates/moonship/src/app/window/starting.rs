@@ -701,6 +701,24 @@ impl Viewer {
             For::Work => self.work_in_folder(view, &computer, &path),
             For::Making => self.page_does(view, Do::PutIn(path)),
             For::Loose => self.page_does(view, Do::Loose(path)),
+            For::Named(None) => {
+                if let Some(card) = &mut self.starting.card {
+                    card.names(&path);
+                    self.starting.keep();
+                }
+                view.request_frame();
+            }
+            For::Named(Some(id)) => self.folder_for_chat(view, &computer, id, &path, true),
+            For::Goes(id) => self.folder_for_chat(view, &computer, id, &path, false),
+        }
+    }
+
+    /// A folder that was asked for by a chat goes to it, where its computer is
+    /// there still.
+    fn folder_for_chat(&mut self, view: View, computer: &str, id: u32, folder: &str, named: bool) {
+        if let Some(route) = self.route_of(computer) {
+            self.talks.folder_chosen(view, &route, id, folder, named);
+            view.request_frame();
         }
     }
 
@@ -1047,6 +1065,10 @@ impl Viewer {
             return self.sign_in_from_page(view);
         }
         self.starting.signing = None;
+        if let Some(why) = card.key_gone() {
+            card.refused(why);
+            return view.request_frame();
+        }
         // Its folder was added a moment ago: Return waits for the list to
         // have its row, and starts once it does.
         if card.unlisted() {

@@ -39,7 +39,7 @@ fn a_chat_goes_on_whole_under_another_account_and_stays_where_it_is() {
     assert!(carry(&mut client, r#""profile":"claude@work""#).contains("This conversation cannot go on as a whole under another account."), "nothing was said in it");
     send(&mut client, "hello there");
     let told = quiet(&mut client);
-    assert!(told.contains(r#""rules","name","account","computer"]"#), "{told}");
+    assert!(told.contains(r#""rules","name","agent","account","computer"]"#), "{told}");
     for (option, value) in [("model", "haiku"), ("effort", "low"), ("mode", "acceptEdits")] {
         assert!(client.ask(&format!(r#"{{"do":"option","id":"{option}","value":"{value}"}}"#)).contains(r#""ok":true"#));
     }
@@ -92,7 +92,7 @@ fn a_conversation_in_a_terminal_goes_on_in_another_ones_under_another_account() 
     let id = claude_terminal(&ms);
     let (mut client, first) = Client::reach(&ms, &id);
     let first = first.join("\n");
-    assert!(first.contains(r#""rules","name","account","computer"]"#), "{first}");
+    assert!(first.contains(r#""rules","name","agent","account","computer"]"#), "{first}");
     let session = std::fs::read_dir(ms.dir.join("home/.claude/projects/stand-in")).unwrap().find_map(|file| file.unwrap().file_name().to_str()?.strip_suffix(".jsonl").map(str::to_owned)).unwrap();
     let (to, there) = opened(&client.ask(r#"{"do":"carry","profile":"claude@work"}"#));
     ms.wait_for_screen(&there, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));

@@ -268,6 +268,8 @@ pub enum Hit {
     Copy(String),
     /// A picture of an item, by its number there.
     Picture(String, usize),
+    /// A part of a film or a sound of an item, by its number there (0.54).
+    Film(String, usize, super::films::Part),
     /// The picture on the web at this address, to load it (0.53).
     Load(String),
     /// A word over or under a drawing in an item.
@@ -599,6 +601,8 @@ pub struct Talk {
     kind_there: Option<(String, crate::settings::hides::RowKind)>,
     /// The box that is pulled higher or lower.
     pub(super) pulled: Option<super::grip::Pulled>,
+    /// The film or the sound that plays in it, and the pictures of the others.
+    pub(super) films: super::films::Films,
     /// Where the pointer was first moved with a picture or a file held.
     pub(super) drag_from: Option<(f64, f64)>,
     /// The pull requests of the repositories it changed something in, as they
@@ -646,6 +650,9 @@ pub enum Want {
     /// Files to choose, for the chat in front: to go with its message, or
     /// to be `named` in a Helper's; and `folders` where they can be named.
     Choose { named: bool, folders: bool },
+    /// A folder of the computer of the chat in a Terminal: to be named in its
+    /// message, or for the chat to go on in.
+    Folder(u32, bool),
     /// A menu of an option of the chat in a Terminal, under a place.
     Menu(u32, String, Rect),
     /// A file of the folder of the chat in a Terminal, at a line.
@@ -930,6 +937,7 @@ impl Talk {
             chosen_bar: Default::default(),
             kind_there: None,
             pulled: None,
+            films: Default::default(),
             drag_from: None,
             repositories: Vec::new(),
         }
@@ -1098,7 +1106,7 @@ impl Talk {
         if drawn {
             self.look_came();
         }
-        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() | self.elsewhere_came() | self.number_waits() | self.web_came() | self.chosen_comes() || again || drawn;
+        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() | self.elsewhere_came() | self.number_waits() | self.web_came() | self.chosen_comes() | self.film_goes_on() || again || drawn;
         let heard = self.line.as_ref().map(Line::take).unwrap_or_default();
         let told = if heard.is_empty() { made } else { self.hear(heard) };
         self.code_comes();
@@ -1215,9 +1223,10 @@ impl Talk {
             self.pages.renew(changed.other);
             self.messages = Default::default();
             self.find.iter_mut().for_each(super::find::Find::renew);
-            self.asked.retain(|(_, request)| !matches!(request.str("do"), Some("picture" | "paths" | "visual" | "find" | "page-tool")));
+            self.asked.retain(|(_, request)| !matches!(request.str("do"), Some("picture" | "media" | "paths" | "visual" | "find" | "page-tool")));
             self.page_calls_over();
             self.pictures.renew();
+            self.films.renew(changed.other);
             self.cache.pace = Default::default();
             super::takeback::opened(self);
         }
@@ -1734,6 +1743,9 @@ impl Talk {
             {
                 return Some(Hit::File(item.str("what").lines().next().unwrap_or_default().to_owned(), line));
             }
+            if let Some(found) = self.films.at(row, rx, ry) {
+                return Some(found);
+            }
             if let Some(found) = inside(row, k, rx, ry, self.pans_of(row)) {
                 return Some(found).filter(|found| !self.off(found));
             }
@@ -2026,6 +2038,7 @@ impl Talk {
                         self.wants.extend(task.map(Want::Task));
                     }
                     Act::Note(id, action) if self.press_news(id, action) => {}
+                    Act::Note(id, action) if id == feed::NO_FOLDER && action == feed::CHOOSE_FOLDER => self.wants.push(Want::Folder(self.terminal, false)),
                     // What was not copied is brought once more, from here.
                     Act::Note(id, action) if action == COPY_AGAIN => {
                         self.bring_again(id);
@@ -2095,6 +2108,7 @@ impl Talk {
             }
             Hit::Copy(text) => self.copy(text.clone(), text.clone()),
             Hit::Picture(id, n) => self.look(id, *n),
+            Hit::Film(id, n, part) => self.film_pressed(id, *n, *part),
             Hit::Load(address) => self.load_picture(address),
             Hit::Drawing(id, press) => self.drawing_pressed(id, press),
             Hit::Part(id, press) => self.part_pressed(id, press),
@@ -2183,7 +2197,7 @@ impl Talk {
     /// The words or the lines go on by words or lines, and what the press
     /// took stays in.
     pub fn mouse_drag(&mut self, frame: &Frame, x: f64, y: f64) -> bool {
-        if self.pulls_grip(frame.scale, y) || self.drags_out(frame.scale, x, y) {
+        if self.pulls_grip(frame.scale, y) || self.pulls_track(x) || self.drags_out(frame.scale, x, y) {
             return true;
         }
         let chooses = self.choose_on(frame, x, y);
@@ -2222,7 +2236,7 @@ impl Talk {
         self.moving = None;
         self.drag_from = None;
         self.note_left();
-        if self.leaves_grip() || self.chose_lines() {
+        if self.leaves_grip() || self.leaves_track() || self.chose_lines() {
             return;
         }
         if self.selecting.take().is_some() {
@@ -2492,6 +2506,13 @@ impl Talk {
             }
             drawn += found.0.len();
             paint_row(row, k, p, t, x, y, frame, spin, &near, (selection.as_ref(), &found), pans, &mut want);
+            for (film, [left, top, wide, high]) in super::films::in_row(row) {
+                let at = Rect { x: x + px(left), y: y + px(top), width: px(wide), height: px(high) };
+                if intersect(at, frame.feed).height > 0 {
+                    let lit = if let Some(Hit::Film(id, n, part)) = &hover { film.is(id, *n).then_some(*part) } else { None };
+                    self.films.paint(film, at, p, t, lit, &mut |path, w, h| want(&feed::Chip { path: path.to_owned(), ..feed::Chip::default() }, w, h));
+                }
+            }
             if let Some((sheet, false)) = &sheet {
                 self.plans.paint_cards(p, t, sheet, on, self.focused);
                 p.marks.push(Mark::Clip(Some(frame.feed)));
@@ -2525,7 +2546,7 @@ impl Talk {
 
     /// Asks for the pictures in sight that are not here yet.
     fn fetch(&mut self) {
-        for request in self.pictures.next() {
+        for request in self.pictures.next().into_iter().chain(self.films.next()) {
             self.ask(request);
         }
     }
@@ -2644,6 +2665,7 @@ impl Talk {
                 Body::Told(_) => "told",
                 Body::Now { .. } => "now",
                 Body::Files { .. } => "files",
+                Body::Film(_) => "film",
             };
             let words = feed::words(row).replace('\n', "⏎");
             let words: String = words.chars().take(160).collect();
@@ -2656,6 +2678,7 @@ impl Talk {
             if let Body::Told(told) = &row.body {
                 told.describe(&row.id, (x, y), scale, out);
             }
+            self.films.describe(row, (x, y), scale, out);
             if let Body::Change { more: Some(more), laid } = &row.body {
                 let top = (laid.height * scale).round() as i32;
                 let _ = writeln!(out, "talk-box-more {} {x} {} {w} {} {more}", row.id, y + top, h - top);
@@ -3138,6 +3161,9 @@ pub(super) fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Optio
     if let Body::Files { chips } = &row.body {
         return chip_at(chips, x, y);
     }
+    if let Body::Film(film) = &row.body {
+        return super::films::at(film, (row.width, row.height), (x, y));
+    }
     if let Body::WhatRan { lines } = &row.body {
         if !(0.0..=row.width).contains(&x) {
             return None;
@@ -3602,6 +3628,8 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
         }
         Body::Files { chips } => paint_chips(chips, p, t, (x, y), want),
+        // `Films::paint`, which knows what plays.
+        Body::Film(_) => {}
         Body::Ran { sign, words, open } => super::ran::paint_button(p, t, Rect { x, y, width: w, height: h }, (*sign, words), *open, lit, spin),
         Body::WhatRan { lines } => {
             super::ran::paint(p, t, Rect { x, y, width: w, height: h }, lines, hovered, spin, near.now);

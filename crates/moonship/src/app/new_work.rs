@@ -188,6 +188,10 @@ pub enum Do {
     /// and another one than those that are offered.
     Loose(String),
     AnotherFolder,
+    /// Pictures and files that go with the words, and a folder that is named in
+    /// them.
+    Files,
+    NameFolder,
     /// A folder of a computer is chosen: in this one's own file window, or in
     /// the list of another's folders.
     OpenFolder(String),

@@ -80,7 +80,7 @@ mod tests {
     /// another agent's.
     #[test]
     fn a_conversation_is_found_by_its_name_or_by_the_letters_it_begins_with() {
-        let row = |agent: &str, id: &str| Conversation { agent: agent.into(), id: id.into(), title: id.into(), folder: String::new(), used: 0, chat: true, running: false, terminal: None, profile: String::new(), journal: false, branch: String::new() };
+        let row = |agent: &str, id: &str| Conversation { agent: agent.into(), id: id.into(), title: id.into(), folder: String::new(), used: 0, chat: true, running: false, terminal: None, profile: String::new(), journal: false, branch: String::new(), went: None };
         let rows = || vec![row("claude", "3f2a9c1e-7a10"), row("claude", "3f2a9c1e"), row("claude", "3f2b"), row("codex", "77")];
         let find = |agent: &str, session: &str| found(rows(), &Talked { name: "Mend".into(), on: None, agent: agent.into(), session: session.into() }).map(|row| row.id);
         assert_eq!(find("claude", "3f2a9c1e").as_deref(), Some("3f2a9c1e"));

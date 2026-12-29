@@ -125,7 +125,7 @@ pub enum Spot {
 impl Spot {
     /// Whether it belongs to a card that is open.
     fn in_card(&self) -> bool {
-        matches!(self, Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll | Spot::Rename | Spot::Parts | Spot::EndServer(_) | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Whole(_) | Spot::Kin(_) | Spot::Card)
+        matches!(self, Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll | Spot::Rename | Spot::Parts | Spot::EndServer(_) | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Whole(_) | Spot::Kin(_) | Spot::Task(..) | Spot::Card)
     }
 }
 
@@ -411,6 +411,9 @@ impl Talk {
         let agent = self.conv.hello.str("agent").unwrap_or_default();
         let account = self.held_by.as_ref().map(|h| h.account.clone()).unwrap_or_default();
         lines.push(Line::Who(Icon::agent(agent), self.conv.agent_name().to_owned(), account));
+        if let Some(left) = self.held_by.as_ref().map(|held| &held.said).filter(|said| !said.is_empty()) {
+            lines.push(Line::Pair("Plan of the account", crate::app::new_tab::capital_first(left)));
+        }
         let model = match (shown(state, "model"), shown(state, "effort")) {
             (Some(model), Some(effort)) => Some(format!("{model} · {effort}")),
             (model, _) => model,

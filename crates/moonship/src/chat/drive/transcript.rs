@@ -7,6 +7,7 @@ use super::Event;
 use super::goal;
 use super::claude::{answered_card, filler, iso_ms, output_of, says, step_end, told_mode, tools};
 use super::live::Runs;
+use crate::chat::failed::Kind;
 use crate::chat::given::GIVEN;
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
@@ -834,10 +835,16 @@ impl Transcript {
     /// The turn ends: what is open in it ends with it in the chat, but for
     /// work in the background.
     fn end(&mut self, how: &'static str, when: f64, ms: Option<f64>) {
+        self.ends(how, None, when, ms);
+    }
+
+    /// The same, with what ended it, where that is told.
+    fn ends(&mut self, how: &'static str, by: Option<&str>, when: f64, ms: Option<f64>) {
         let Some(turn) = self.turn.take() else { return };
         self.events.extend(self.flow.over(how == "stopped", &turn.id, when));
         let ms = ms.unwrap_or(when - turn.began).max(0.0);
-        self.set(turn.item().with("end", how).with("ms", ms));
+        let item = turn.item().with("end", how).with("ms", ms);
+        self.set(if let Some(by) = by { item.with("by", by) } else { item });
         self.steps.retain(|_, open| open.behind);
         self.started.clear();
         self.asked.clear();
@@ -1033,9 +1040,19 @@ impl Transcript {
         let blocks = message.arr("content").to_vec();
         self.broke = record.flag("isApiErrorMessage");
         if self.broke {
-            let text = blocks.iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n");
-            self.set(J::obj().with("id", format!("r-{uuid}")).with("kind", "note").with("tone", "bad").with("text", text).with("turn", turn.as_str()));
-            self.end("failed", when, None);
+            let failed = crate::chat::failed::claude(record);
+            let note = J::obj().with("id", format!("r-{uuid}")).with("turn", turn.as_str());
+            // A Claude Code of before does not say here whether its plan or
+            // its service took no more: its own words do.
+            let untold = failed.kind == Kind::Busy && record.get("apiErrorType").is_none() && record.str("error") == Some("rate_limit");
+            if untold {
+                let text = blocks.iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n");
+                self.set(note.with("kind", "note").with("tone", "bad").with("text", text));
+            } else {
+                self.set(failed.on(note));
+            }
+            // One its plan stopped has not failed: it waits for that.
+            self.ends("failed", (failed.kind == Kind::Limit).then_some("plan"), when, None);
             return;
         }
         for (k, block) in blocks.iter().enumerate() {
@@ -2238,6 +2255,32 @@ mod tests {
         let told: Vec<_> = items.iter().map(|i| (i.str("kind").unwrap_or_default(), i.str("id").unwrap_or_default())).collect();
         // The same words said by the agent are its own.
         assert_eq!(told, [("user", "u-u1"), ("turn", "t-u1"), ("text", "r-a2.0")], "{items:?}");
+    }
+
+    /// What failed is told as in a chat that Moonship drives, and a turn that
+    /// the plan stopped as one: it waits, as it does after it was copied to
+    /// another account.
+    #[test]
+    fn a_turn_that_failed_says_why_as_a_driven_one_does_and_one_its_plan_stopped_is_no_failure() {
+        let told = |failed: &str| {
+            let failed = format!(r#"{{"type":"assistant","uuid":"a1","timestamp":"2026-12-16T23:13:24.000Z","isApiErrorMessage":true,{failed}}}"#);
+            let items = read(&[r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:11.000Z","message":{"role":"user","content":"Mend it"}}"#, &failed]);
+            let of = |kind: &str| items.iter().rfind(|item| item.str("kind") == Some(kind)).unwrap().clone();
+            let (note, turn) = (of("note"), of("turn"));
+            let word = |item: &J, key: &str| item.str(key).unwrap_or("-").to_owned();
+            (word(&note, "text"), note.get("failure").map_or_else(|| "-".to_owned(), |failure| word(failure, "kind")), word(&turn, "end") + " " + &word(&turn, "by"))
+        };
+        let is = |text: &str, kind: &str, end: &str| (text.to_owned(), kind.to_owned(), end.to_owned());
+        assert_eq!(
+            told(r#""error":"rate_limit","apiError":"usage_limit_reached","apiErrorStatus":429,"apiErrorType":"rate_limit_error","apiErrorParams":{"rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}},"message":{"id":"m1","content":[{"type":"text","text":"You've hit your session limit"}]}"#),
+            is("Your 5-hour limit is used up.", "limit", "failed plan")
+        );
+        assert_eq!(
+            told(r#""error":"overloaded","apiErrorStatus":529,"apiErrorType":"overloaded_error","message":{"id":"m1","content":[{"type":"text","text":"API Error: 529 Overloaded"}]}"#),
+            is("Claude is overloaded at the moment.", "busy", "failed -")
+        );
+        // Which of the two it was is not said there: its words are.
+        assert_eq!(told(r#""error":"rate_limit","message":{"id":"m1","content":[{"type":"text","text":"You've hit your limit · resets 9pm"}]}"#), is("You've hit your limit · resets 9pm", "-", "failed -"));
     }
 
     /// As Claude Code 2.1.350 wrote them, cut to what is read.

@@ -205,6 +205,8 @@ pub struct Laid {
     /// all that do, also in a part that is folded.
     pub shown: Vec<super::shown::Placed>,
     pub stands: Vec<usize>,
+    /// The numbers of the films and sounds that stand in it, likewise.
+    pub plays: Vec<usize>,
 }
 
 impl Laid {

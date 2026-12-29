@@ -66,11 +66,7 @@ impl Relay {
 
     /// What it got, once that is so many, and no more a moment later.
     fn got(&self, count: usize) -> Vec<String> {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while self.got.lock().unwrap().len() < count {
-            assert!(Instant::now() < deadline, "the relay got {:?}, not {count}", self.got.lock().unwrap());
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        assert!(comes(|| self.got.lock().unwrap().len() >= count), "the relay got {:?}, not {count}", self.got.lock().unwrap());
         std::thread::sleep(Duration::from_millis(300));
         let got = self.got.lock().unwrap().clone();
         assert_eq!(got.len(), count, "{got:?}");
@@ -242,11 +238,7 @@ fn what_is_read_muted_or_in_quiet_hours_is_sent_to_no_phone() {
     assert_eq!(value(&opened(&relay.got(1)[0]), "what"), "test");
     // What came in the quiet hours does not ring once they are over.
     std::fs::write(ms.dir.join("config/settings"), "").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while ms.ok(&["list", "alerts"]).contains("quiet") {
-        assert!(Instant::now() < deadline, "the settings are not read");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    assert!(comes(|| !ms.ok(&["list", "alerts"]).contains("quiet")), "the settings are not read");
     relay.got(1);
 }
 
@@ -390,11 +382,7 @@ fn a_phone_revoked_in_direct_hears_nothing_more_and_its_key_is_gone() {
     ms.ok(&["write", &a, "\r"]);
     wait_for_status(&ms, &a, "blocked");
     relay.got(2);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while file(&ms).exists() {
-        assert!(Instant::now() < deadline, "its key is still kept");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    assert!(comes(|| !file(&ms).exists()), "its key is still kept");
     assert!(ms.ok(&["list", "alerts"]).contains(r#""phones":[]"#));
 }
 
@@ -519,27 +507,15 @@ fn a_program_in_a_terminal_changes_no_phones_alerts_and_does_not_read_them() {
 #[test]
 fn a_question_sent_to_a_phone_keeps_the_computer_awake_for_its_answer_but_not_with_never() {
     let alive = |pid: &str| Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success();
-    let gone = |pid: &str| {
-        let deadline = Instant::now() + Duration::from_secs(8);
-        while alive(pid) {
-            assert!(Instant::now() < deadline, "{pid} still holds");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
+    let gone = |pid: &str| assert!(comes(|| !alive(pid)), "{pid} still holds");
     let (ms, relay) = (Moonship::new(), Relay::start());
     let held = ms.awake();
     std::fs::write(ms.dir.join("awake-after"), "300").unwrap();
     // The newest hold, once there were so many: it tells of itself as it
     // runs, which on a busy computer is later than the agent's Status.
     let hold = |count: usize| {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            if let Some(newest) = held().get(count - 1..).and_then(<[_]>::last) {
-                return newest.split(' ').next().unwrap().to_owned();
-            }
-            assert!(Instant::now() < deadline, "held {} times, not {count}", held().len());
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let newest = patience::found(|| held().get(count - 1..).and_then(<[_]>::last).cloned());
+        newest.unwrap_or_else(|| panic!("held {} times, not {count}", held().len())).split(' ').next().unwrap().to_owned()
     };
     let a = ms.open(&["sh", "-c", ASKS]);
     let first = hold(1);
@@ -583,11 +559,7 @@ fn what_a_window_nobody_uses_has_in_front_is_unread_until_somebody_is_back() {
     app.ask("mouse move 0 700 400");
     assert_eq!(app.ask("focus in"), "ok");
     asks(&a);
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while unseen(&a) {
-        assert!(Instant::now() < deadline, "somebody is at the window, and it is not read");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    assert!(comes(|| !unseen(&a)), "somebody is at the window, and it is not read");
     // The Core heard that it is used: a question out of sight first waits to
     // be read there.
     wait_for_layout(&ms, |_| std::fs::read_to_string(file(&ms)).is_ok_and(|kept| kept.contains("\"used\":")));

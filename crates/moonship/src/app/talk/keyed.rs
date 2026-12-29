@@ -21,7 +21,7 @@ const HELD: usize = 40;
 const TAIL: usize = 4;
 
 /// One key of a field.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Key {
     name: String,
     /// Its last letters; none where nobody told them.
@@ -48,6 +48,12 @@ impl Key {
         Some(Key { name: name.to_owned(), tail, value: None, before: false })
     }
 
+    /// As a request gives it: by its name alone where it is not here.
+    fn given(&self) -> J {
+        let told = J::obj().with("name", self.name.as_str());
+        if let Some(value) = &self.value { told.with("value", value.as_str()) } else { told }
+    }
+
     fn mark(&self) -> Mark {
         let shown = if self.tail.is_empty() { self.name.clone() } else { format!("{} •••• {}", self.name, self.tail) };
         let whole = match self.value {
@@ -71,6 +77,27 @@ pub(super) fn named(place: &str) -> Option<&str> {
 fn tail(value: &str) -> String {
     let long = value.chars().count();
     if long < 4 * TAIL { String::new() } else { value.chars().skip(long - TAIL).collect() }
+}
+
+/// Keys as a request gives them.
+pub fn given(keys: &[Key]) -> J {
+    J::Arr(keys.iter().map(Key::given).collect())
+}
+
+/// `words` where the place of each of `keys` says which start it is of.
+pub fn of_start(words: &str, keys: &[Key], token: &str) -> String {
+    keys.iter().fold(words.to_owned(), |words, key| words.replace(&place(&key.name), &format!("⟦{}:{token}⟧", key.name)))
+}
+
+/// `words` as a name is made of them: each key by its name alone.
+pub fn plain<'a>(words: &'a str, keys: &[Key]) -> std::borrow::Cow<'a, str> {
+    keys.iter().fold(words.into(), |words, key| if words.contains(&place(&key.name)) { words.replace(&place(&key.name), &key.name).into() } else { words })
+}
+
+/// Whether a name is one that a pasted key gets: words between such signs that
+/// somebody wrote are none.
+fn of_a_key(name: &str) -> bool {
+    name.contains('_') && !name.contains(|c: char| c.is_ascii_lowercase())
 }
 
 /// The places of a sent message's keys, each as a word of its own.
@@ -140,15 +167,36 @@ impl Composer {
     /// `request` with the keys that go with its message, and of one that is
     /// not here its name.
     pub(super) fn gives_keys(&self, mut request: J) -> J {
-        let one = |key: &Key| {
-            let told = J::obj().with("name", key.name.as_str());
-            if let Some(value) = &key.value { told.with("value", value.as_str()) } else { told }
-        };
-        let keys: Vec<J> = self.placed_keys().into_iter().map(one).collect();
+        let keys: Vec<J> = self.placed_keys().into_iter().map(Key::given).collect();
         if !keys.is_empty() {
             request.set(SECRETS, J::Arr(keys));
         }
         request
+    }
+
+    /// The keys that go with the words, for a start.
+    pub(in crate::app) fn keys_to_go(&self) -> Vec<Key> {
+        self.placed_keys().into_iter().cloned().collect()
+    }
+
+    /// The key of the words that no window has any more, by its name.
+    pub(in crate::app) fn key_gone(&self) -> Option<&str> {
+        self.placed_keys().into_iter().find(|key| key.value.is_none()).map(|key| key.name.as_str())
+    }
+
+    /// The words of New Work stand in the field again, with the keys that were
+    /// kept with them. After the window was closed only their names are left.
+    pub(in crate::app) fn keys_again(&mut self, kept: Vec<Key>) {
+        self.keys = kept;
+        let text = self.text().to_owned();
+        for (at, _) in text.match_indices('⟦') {
+            let end = text[at..].find('⟧').map(|end| at + end + '⟧'.len_utf8());
+            if let Some(name) = end.and_then(|end| named(&text[at..end])).filter(|name| of_a_key(name))
+                && self.key(name).is_none()
+            {
+                self.keys.push(Key { name: name.to_owned(), tail: String::new(), value: None, before: false });
+            }
+        }
     }
 
     /// What stands in the field was sent, or is another draft.
@@ -185,7 +233,7 @@ impl Composer {
     /// so that one Undo has the words back. The one of that name that is not
     /// here is this one from now on, where it stands. False where it has no
     /// room.
-    pub(super) fn put_key(&mut self, found: &forms::Found) -> bool {
+    pub(in crate::app) fn put_key(&mut self, found: &forms::Found) -> bool {
         let name = self.name_for(&found.name, &found.value);
         let key = Key { name: name.clone(), tail: tail(&found.value), value: Some(found.value.clone()), before: false };
         let words = place(&name);
@@ -339,6 +387,28 @@ mod tests {
         // A message that waits tells the names alone.
         c.take(&J::parse(r#"{"text":"With ⟦AWS_KEY⟧","secrets":["AWS_KEY"]}"#).unwrap());
         assert_eq!((sent(&c).as_str(), c.editor.things()[0].name.as_str()), (r#"{"secrets":[{"name":"AWS_KEY"}]}"#, "AWS_KEY"));
+    }
+
+    /// New Work hands its keys over apart, the words say which start each is
+    /// of, and a name has none of the signs. One that no window has any more
+    /// is known by its name.
+    #[test]
+    fn the_words_of_a_start_say_whose_its_keys_are() {
+        let mut c = Composer::new(None);
+        c.set("Publish with ");
+        put(&mut c, KEY);
+        let (words, keys) = (c.text().to_owned(), c.keys_to_go());
+        assert_eq!(given(&keys).text(), format!(r#"[{{"name":"NPM_TOKEN","value":"{KEY}"}}]"#));
+        assert_eq!(of_start(&words, &keys, "0f"), "Publish with ⟦NPM_TOKEN:0f⟧ ");
+        assert_eq!(plain(&words, &keys), "Publish with NPM_TOKEN ");
+        assert_eq!((c.key_gone(), format!("{keys:?}").contains("npm_")), (None, false));
+        let mut again = Composer::new(None);
+        again.set(&words);
+        again.keys_again(keys);
+        assert_eq!((again.key_gone(), again.keys_to_go().len()), (None, 1));
+        again.set("With ⟦NPM_TOKEN⟧ and ⟦e⟧");
+        again.keys_again(Vec::new());
+        assert_eq!((again.key_gone(), again.keys_to_go().len()), (Some("NPM_TOKEN"), 1));
     }
 
     /// Words that look like a place and have no key are words.

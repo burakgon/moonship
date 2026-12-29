@@ -10974,7 +10974,7 @@ fn a_start_takes_a_model_an_effort_and_arguments_of_its_own_which_are_that_start
     assert_eq!(ran().len(), 6);
 
     // After a reboot each conversation goes on with the arguments its own
-    // start was given, and with the model it has.
+    // start was given, with the model it has, and as hard as its profile says.
     ms.reboot();
     assert_eq!(ms.ok(&["restore"]).lines().count(), 6);
     let deadline = patience();
@@ -10985,7 +10985,7 @@ fn a_start_takes_a_model_an_effort_and_arguments_of_its_own_which_are_that_start
     let mut again: Vec<String> = ran()[6..].iter().filter(|line| line.contains("/bin/claude ")).cloned().collect();
     again.sort();
     let resumed = format!("<--resume> <{CONVERSATION}>");
-    let mut expected = [own(&format!("<--add-dir> </x y> {resumed}")), own(&format!("{tilde} {resumed}")), work(&format!("<--chrome> <--add-dir> </a b> {resumed}")), work(&format!("<--chrome> {resumed}")), work(&format!("<--chrome> {resumed}"))];
+    let mut expected = [own(&format!("<--add-dir> </x y> {resumed}")), own(&format!("{tilde} {resumed}")), work(&format!("<--chrome> <--add-dir> </a b> {resumed} <--effort> <low>")), work(&format!("<--chrome> {resumed} <--effort> <low>")), work(&format!("<--chrome> {resumed} <--effort> <low>"))];
     expected.sort();
     assert_eq!(again, expected);
     assert!(ran()[6..].iter().any(|line| line.starts_with(&format!("ran {dir}/bin/codex <--search> <resume> <{CONVERSATION}> "))), "{:#?}", ran());

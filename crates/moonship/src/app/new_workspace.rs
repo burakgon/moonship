@@ -27,6 +27,7 @@ use super::{
     talk::{
         self,
         composer::{self, Composer, Menu},
+        keyed,
         mentions::{self, Names},
         pictures::Pictures,
     },
@@ -256,6 +257,8 @@ pub struct Order {
     pub default: bool,
     /// The pictures and files that go with the words, by their paths here.
     pub files: Vec<String>,
+    /// The keys that have a place in the words.
+    pub keys: Vec<keyed::Key>,
     /// The workspace's name as written in the card of where the work
     /// goes, and its branch's whole name: empty and none where its
     /// computer names them (0.31).
@@ -296,6 +299,7 @@ impl Order {
             choice: Choice::default(),
             default: false,
             files: vec![],
+            keys: vec![],
             name: String::new(),
             branch: None,
             takes: vec![],
@@ -561,6 +565,8 @@ pub struct NewWorkspace {
     setups: bool,
     /// The computer takes files for its Terminals from this one.
     uploads: bool,
+    /// Its computer takes keys apart from the words.
+    start_keys: bool,
     known_setups: HashMap<String, Setup>,
     setup: Option<Setup>,
     /// What was asked of the computer about it: since 0.31 the page only
@@ -748,6 +754,7 @@ impl NewWorkspace {
             focus: Part::Words,
             setups: bar.projects.setups,
             uploads: bar.projects.uploads,
+            start_keys: bar.projects.start_keys,
             models: bar.projects.agent_models,
             known_setups,
             setup,
@@ -967,6 +974,7 @@ impl NewWorkspace {
         Draft {
             words: self.composer.text().to_owned(),
             files: self.paths(),
+            keys: self.composer.keys_to_go(),
             profile: (self.by_hand && self.profiles.is_some()).then(|| self.profile.clone()),
             form: self.form_chosen(),
             set: self.set_by_hand(),
@@ -1020,8 +1028,11 @@ impl NewWorkspace {
         self.keep_branch();
         let files: Vec<File> = draft.files.iter().filter_map(|path| self.file_of(path)).collect();
         self.composer.clear();
-        self.composer.set(&talk::placed::unnumbered(&draft.words, files.iter().map(|file| file.name.as_str())));
+        // Those of a start that came back say which one that was.
+        let words = crate::chat::secrets::start::own(&draft.words);
+        self.composer.set(&talk::placed::unnumbered(&words, files.iter().map(|file| file.name.as_str())));
         self.composer.files = files;
+        self.composer.keys_again(draft.keys);
         self.composer.find_places();
         if std::mem::take(&mut self.by_hand) {
             self.take_projects();
@@ -1152,7 +1163,7 @@ impl NewWorkspace {
         let pressed = order.begins.as_ref().map(|begins| (order.text(), begins.key.clone()));
         let (branch, joins) = others::came_back(&order);
         let set = Set { name: order.name, branch: branch.unwrap_or_default(), joins, ..Set::default() };
-        let draft = Draft { words: order.words, files: order.files, set, ..Draft::default() };
+        let draft = Draft { words: order.words, files: order.files, keys: order.keys, set, ..Draft::default() };
         let (aim, source) = match order.begins {
             Some(begins) => (begins.aim, Some(order.source).filter(|source| !source.id.is_empty())),
             None => {
@@ -1414,6 +1425,7 @@ impl NewWorkspace {
             },
             default: self.chosen_profile().is_some_and(|profile| self.choice.model.is_empty() && (profile.just_set || !profile.model.is_empty())),
             files: self.paths(),
+            keys: self.composer.keys_to_go(),
             name: self.name_sent(),
             branch: self.branch_sent(),
             takes: self.several.as_ref().filter(|_| self.branch_there()).map(Several::takes).unwrap_or_default(),
@@ -1511,6 +1523,19 @@ impl NewWorkspace {
         } else {
             self.write_on(&format!("{} ", talk::mentions::at(if path.len() > 1 { path.trim_end_matches('/') } else { path })));
         }
+    }
+
+    /// A folder of the computer the work is on, chosen there: it is named in
+    /// the words.
+    pub fn names(&mut self, path: &str) {
+        self.focus = Part::Words;
+        self.write_on(&format!("{} ", talk::mentions::at(if path.len() > 1 { path.trim_end_matches('/') } else { path })));
+        self.composer.settle_places();
+    }
+
+    /// The line of "+" for that, by the computer where it is another one.
+    pub fn names_folders(&self) -> String {
+        if self.connection.remote() { format!("Add a Folder’s Path on {}…", self.connection.name()) } else { "Add a Folder’s Path…".to_owned() }
     }
 
     /// Whether the panel its "+" opens has folders too.
@@ -2386,6 +2411,7 @@ impl NewWorkspace {
                 let items = files.into_iter().map(Dropped::File).collect();
                 return self.input_page(view, &Event::Drop { items, x: 0., y: 0. }, world, room);
             }
+            Event::Paste(words) if self.pastes_key(words) => {}
             Event::Text(words) | Event::Paste(words) => {
                 self.focus = Part::Words;
                 self.write(words);
@@ -2577,6 +2603,27 @@ impl NewWorkspace {
         self.write_on(words);
     }
 
+    /// A key that is pasted alone stands in the words by its name, as in a
+    /// chat's message, and goes apart from them; whether it was one. Undo has
+    /// it back as it was pasted.
+    fn pastes_key(&mut self, text: &str) -> bool {
+        let one = text.trim();
+        if !self.start_keys || !self.takes_task() || text.len() > 4096 || one.contains('\n') || self.composer.editor.in_code() {
+            return false;
+        }
+        let Some(found) = crate::chat::secrets::forms::key(one) else { return false };
+        (self.focus, self.says) = (Part::Words, None);
+        if !self.composer.put_key(&found) {
+            self.says = Some((TOO_LONG.into(), false));
+        }
+        true
+    }
+
+    /// Why it does not start: a key of the words is in no window any more.
+    pub fn key_gone(&self) -> Option<String> {
+        self.composer.key_gone().map(|name| format!("{name} is no longer kept. Paste it again."))
+    }
+
     /// The same, where what was said before of what came with them stays.
     fn write_on(&mut self, words: &str) {
         if !self.composer.editor.insert(words) {
@@ -2651,6 +2698,8 @@ impl NewWorkspace {
                 return Outcome::Stay;
             }
             Do::Back => return Outcome::Close,
+            Do::Files => return Outcome::Files,
+            Do::NameFolder => return Outcome::Do(Do::NameFolder),
             Do::Own(at) => self.aim.become_own(world, Some(at)),
             Do::Kind(kind) => {
                 self.aim.choose(kind);
@@ -2836,7 +2885,9 @@ impl NewWorkspace {
                 Outcome::Stay
             }
             Part::Filed(at) => self.composer.files.get(at).map_or(Outcome::Stay, |file| Outcome::Look(file.own().display().to_string())),
-            Part::Plus => Outcome::Files,
+            // One panel has files and folders where both are of this computer.
+            Part::Plus if self.takes_folders() => Outcome::Files,
+            Part::Plus => Outcome::Menu(part, form.card.plus),
             Part::All => Outcome::Conversations,
             // Only a press resumes one: see `input_page`.
             Part::Resume(_) => Outcome::Stay,
@@ -3431,6 +3482,7 @@ mod tests {
             focus: Part::Words,
             setups: true,
             uploads: true,
+            start_keys: true,
             models: false,
             known_setups: HashMap::new(),
             setup: None,
@@ -3840,7 +3892,7 @@ mod tests {
         let lead = form.lead.rect;
         // Three conversations under it do not move it, nor does what is
         // written.
-        let talk = |n: u64| Conversation { agent: "claude".into(), id: n.to_string(), title: format!("Task {n}"), folder: "/work/orbit".into(), used: n, chat: false, running: false, terminal: None, profile: String::new(), journal: false, branch: String::new() };
+        let talk = |n: u64| Conversation { agent: "claude".into(), id: n.to_string(), title: format!("Task {n}"), folder: "/work/orbit".into(), used: n, chat: false, running: false, terminal: None, profile: String::new(), journal: false, branch: String::new(), went: None };
         card.recent.rows = (1..=3).map(talk).collect();
         let form = card.form(&alone(&card, &bar), room());
         assert_eq!((form.lead.rect, form.under.as_ref().map(under::Under::shown)), (lead, Some(3)));
@@ -4387,6 +4439,30 @@ mod tests {
         card.connection = Connection::new(Some(crate::bridge::Destination::other("workbench")), true);
         assert_eq!(puts_in(&mut card, &parts), (1, words, Some("my parts is a folder of this computer: only files go with the words.".into())));
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_folder_chosen_at_its_computer_is_named_in_the_words() {
+        let mut card = card(true, true);
+        assert_eq!(card.names_folders(), "Add a Folder’s Path…");
+        card.names("/work/orbit/my parts/");
+        assert_eq!(card.composer.text(), "@\"/work/orbit/my parts\" ");
+        card.connection = Connection::new(Some(crate::bridge::Destination::other("workbench")), true);
+        assert_eq!((card.names_folders().as_str(), card.takes_folders()), ("Add a Folder’s Path on workbench…", false));
+    }
+
+    #[test]
+    fn a_key_pasted_alone_stands_in_the_words_by_its_name_and_goes_beside_them() {
+        const KEY: &str = "npm_QX7TzLm20PaWcVb8RkYe41HsNdUfGiJo35Mn";
+        let mut card = card(true, true);
+        (card.agents, card.agent) = (vec!["claude".into()], "claude".into());
+        assert!(!card.pastes_key("npm run build") && card.pastes_key(&format!("{KEY}\n")));
+        let order = ordered(&card);
+        assert_eq!((order.words.trim(), order.keys.len()), ("⟦NPM_TOKEN⟧", 1));
+        assert!(card.draft().keys == order.keys && card.key_gone().is_none());
+        // A computer before 0.54 takes none apart from the words.
+        card.start_keys = false;
+        assert!(!card.pastes_key(KEY));
     }
 
     #[test]

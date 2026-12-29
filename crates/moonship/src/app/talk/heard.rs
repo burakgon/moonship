@@ -11,7 +11,7 @@ use super::going_on;
 use super::model::Item;
 use super::reading::Spot;
 use super::todos::State;
-use super::stops::{self, spots, stands_open};
+use super::stops::{self, stands_open};
 use super::view::{Frame, Hit, Talk};
 use crate::app::sidebar::Rect;
 use crate::settings::Speaks;
@@ -190,7 +190,7 @@ impl Talk {
         let keys = self.chosen().filter(|_| self.focused && self.walk.on && self.walk.beside.is_none());
         for (k, row) in built.rows.iter().enumerate().skip(first).take_while(|(_, row)| row.y < bottom) {
             let key = |what: &str| format!("chat {} {} {} {what}", self.terminal, row.id, row.part);
-            let spots = spots(row, self.pans_of(row));
+            let spots = self.spots_of(row);
             let words = row_words(row, &agent);
             // A row that is one button is told once.
             let whole = |hit: &Hit| row.act.clone().map(Hit::Act).as_ref() == Some(hit);
@@ -321,7 +321,9 @@ impl Talk {
         let file = |n: usize| self.composer.files.get(n).map(|file| file.shown().to_string()).unwrap_or_default();
         let quote = |n: usize| self.composer.quotes.get(n).map(|quote| quote.from.clone()).unwrap_or_default();
         match press {
-            Press::Plus => "Add pictures or files".to_owned(),
+            Press::Plus => "Add pictures, files or folders".to_owned(),
+            Press::Larger => self.composer.larger().to_owned(),
+            Press::Model if shown("model").is_empty() => format!("Answers here: {}", self.conv.agent_name()),
             Press::Model => format!("Model: {}{}", shown("model"), self.level_shown().map_or(String::new(), |(level, _)| format!(", {level}"))),
             Press::Mode => format!("Mode: {}", shown("mode")),
             Press::Access => format!("Access: {}", super::access::Access::of(&self.chosen_state()).map_or(String::new(), |access| access.shown.clone())),

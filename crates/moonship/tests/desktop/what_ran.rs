@@ -184,7 +184,7 @@ fn cases() -> Vec<Case> {
         (
             vec![step("o1", "read", &format!(r#""title":"Read","what":"shots","state":"done","pictures":[{}],"from":[{}]"#, told.join(","), bytes.join(","))), ran("o2", "moonship browser record 4 stop clip.mp4", 0, 900, "")],
             "3 pictures, 1 recording",
-            &["shots shots shots", "[recording] clip.mp4 4.2 MB"],
+            &["shots shots shots"],
         ),
         (vec![card("p1", "git push", "allow"), card("p2", "rm -rf build", "deny")], "1 allowed, 1 not", &["[allowed] Allowed git push · you, on Ada’s iPhone", "[refused] Not allowed: rm -rf build · you, on Ada’s iPhone"]),
     ]
@@ -299,9 +299,9 @@ fn tests_that_go_on_past_their_turn_count_on_until_they_end() {
     until(|| turns(&mut app) == 0);
 }
 
-/// A recording plays in the system's own player, by a press. An agent gave
-/// it its name: what is no film shows in its folder, wherever the name leads,
-/// and one that went since is said to be gone.
+/// A recording stands there with its own player, and opens in the system's by
+/// a press. An agent gave it its name: what is no film shows in its folder,
+/// wherever the name leads, and one that went since is said to be gone.
 #[cfg(unix)]
 #[test]
 fn a_recording_plays_and_what_is_none_shows_in_its_folder() {
@@ -320,14 +320,21 @@ fn a_recording_plays_and_what_is_none_shows_in_its_folder() {
     // One that was never there is none.
     assert_eq!(told(&app.scene(), "talk-ran t1 "), ["2 recordings"], "{}", app.scene());
     app.click("talk-ran t1");
-    app.click("talk-ran-line t1/0");
+    see(&mut app, "\ntalk-film t1 ");
+    app.still();
+    assert_eq!(told(&app.scene(), "talk-ran-line t1/"), ["[recording] odd.mp4 10 bytes"], "{}", app.scene());
+    assert_eq!(told(&app.scene(), "talk-film t1 "), ["clip.mp4 · 4.2 MB"], "{}", app.scene());
+    app.click("talk-film-part t1/0/Open");
     let links = |app: &mut App| app.ask("links").trim().trim_start_matches("ok").trim().replace("\\n", "\n");
     until(|| !links(&mut app).is_empty());
     assert_eq!(links(&mut app), folder.join("clip.mp4").display().to_string());
-    app.click("talk-ran-line t1/1");
+    app.click("talk-ran-line t1/0");
     until(|| links(&mut app).lines().count() == 2);
     assert_eq!(links(&mut app).lines().nth(1), folder.join("run.command").to_str());
     std::fs::remove_file(folder.join("clip.mp4")).unwrap();
+    app.click("talk-film-part t1/0/Open");
+    see(&mut app, "This file is gone.");
+    std::fs::remove_file(folder.join("odd.mp4")).unwrap();
     app.click("talk-ran-line t1/0");
     see(&mut app, " The recording is no longer there.");
     assert_eq!(links(&mut app).lines().count(), 2);

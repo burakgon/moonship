@@ -212,7 +212,8 @@ fn one_that_was_left_to_the_background_is_resumed_as_what_it_became_there() {
             assert!(Instant::now() < deadline, "{:?}", starts(&ms));
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert_eq!(starts(&ms).last().unwrap(), &(format!("--resume {wanted}"), list.to_owned()));
+        // It works as hard as it did.
+        assert_eq!(starts(&ms).last().unwrap(), &(format!("--resume {wanted} --effort medium"), list.to_owned()));
         id
     };
     let new = goes_on_as(&ms, &left(&ms, &id, "Alpha"));
@@ -264,7 +265,7 @@ fn one_that_rests_in_the_background_is_ended_there_before_it_is_resumed_and_one_
         }
         starts(&ms).pop().unwrap()
     };
-    let resumed = format!("--resume {new}");
+    let resumed = format!("--resume {new} --effort medium");
     for told in [rests.replace(r#""status":"idle""#, r#""status":"busy""#), rests.replace(r#""unwatched":true"#, r#""unwatched":false"#)] {
         std::fs::write(&at, told).unwrap();
         let n = starts(&ms).len();

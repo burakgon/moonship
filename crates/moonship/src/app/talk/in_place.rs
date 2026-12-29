@@ -374,6 +374,23 @@ impl Talk {
         }
     }
 
+    /// Somebody pressed a link in the page at `spot` that leads to a part of
+    /// it, `at` down that: the chat shows that part at its top.
+    pub(in crate::app) fn page_leads(&mut self, spot: u32, at: f64) {
+        let Some((item, n)) = self.pages.places.spots.iter().find(|(_, of)| of.number() == spot).map(|(place, _)| place.clone()) else { return };
+        let stands = |row: &super::feed::Row| {
+            let Body::Text { laid } = &row.body else { return None };
+            laid.decos.iter().find_map(|deco| match deco {
+                Deco::Drawn { shown, page, high, .. } if shown.at == n => Some(row.y + text_top(row) + page + at.clamp(0., *high)),
+                _ => None,
+            })
+        };
+        let y = self.built.as_ref().and_then(|(_, built)| built.rows.iter().filter(|row| row.id == item).find_map(stands));
+        if let Some(y) = y {
+            self.show_at(y);
+        }
+    }
+
     /// The page at `spot` calls a tool of the server that brought it: the
     /// chat's program has that done where it is allowed.
     pub(in crate::app) fn page_calls(&mut self, spot: u32, page: u32, call: f64, asks: &J) {

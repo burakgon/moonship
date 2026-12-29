@@ -71,6 +71,7 @@ impl Talk {
         self.keeps_from(from);
         (self.built, self.cache) = (None, Default::default());
         self.pictures.rests();
+        self.film_rests();
         self.pages.places.rests();
         if self.composer.menu.is_none() {
             self.files = None;

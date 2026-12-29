@@ -284,6 +284,12 @@ impl Talk {
         self.pulls.shown().map(|one| (one.pull.clone(), turn.is_some() && one.turn.as_deref() == turn)).collect()
     }
 
+    /// All of the conversation's, each with how it stands, as far as that is
+    /// known.
+    pub(super) fn pulls_known(&self) -> Vec<(Pull, Option<J>)> {
+        self.pulls.shown().map(|one| (one.pull.clone(), self.pulls.fact(&one.pull).cloned())).collect()
+    }
+
     pub(super) fn pulls_state(&self) -> Option<J> {
         self.pulls.told()
     }

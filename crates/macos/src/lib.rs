@@ -20,6 +20,7 @@ pub mod direct;
 mod dispatch;
 mod dl;
 pub mod drag;
+pub mod film;
 pub mod font;
 mod frame;
 pub mod frameworks;
@@ -45,9 +46,9 @@ pub use frameworks::os;
 
 /// Every Objective-C method this crate sends, for the tests to check.
 pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
-    // Speech, AVFAudio, ScreenCaptureKit and WebKit are opened only when wanted:
-    // for their classes.
-    let _ = (speech::frameworks(), snap::frameworks(), web::opened());
+    // Speech, AVFAudio, ScreenCaptureKit, WebKit and AVFoundation are opened
+    // only when wanted: for their classes.
+    let _ = (speech::frameworks(), snap::frameworks(), web::opened(), film::opened());
     [
         cf::SIGNATURES,
         metal::SIGNATURES,
@@ -59,6 +60,7 @@ pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
         reader::SIGNATURES,
         notify::DELEGATE_CALLBACKS,
         aloud::SIGNATURES,
+        film::SIGNATURES,
         snap::SIGNATURES,
         sound::SIGNATURES,
         speech::SIGNATURES,

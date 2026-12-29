@@ -83,6 +83,24 @@ impl Viewer {
 }
 
 impl Viewer {
+    /// Which account answers in the chat of `id`, and what its plan has left
+    /// (0.54): a press shows the plans.
+    fn plan_item(&self, menu: &mut Menu, id: u32) {
+        use crate::app::new_tab::{Told, left_of};
+        use crate::usage::Problem;
+        let Some(profile) = self.bar.as_ref().and_then(|bar| bar.profile_of(id)) else { return };
+        let left = match self.connection.reading(&profile.id) {
+            Some(Told::Left(usage, _)) => usage.windows.iter().map(|window| format!("{} {}% left", crate::app::agent_picker::short_name(window), left_of(window).0)).collect::<Vec<_>>().join(" · "),
+            Some(Told::Problem(Problem::SignedOut)) => "Not signed in".to_owned(),
+            _ => String::new(),
+        };
+        menu.add(profile.title.clone(), Offer::TalkDo(id, super::menu::TalkDo::Plans));
+        if !left.is_empty() {
+            menu.line(&left);
+        }
+        menu.rule();
+    }
+
     /// What the chat head's "…" offers (0.30): Find, what goes on from the
     /// chat, and what its program does to the conversation, each only
     /// where its agent can.
@@ -90,6 +108,7 @@ impl Viewer {
         use crate::app::menus::Command;
         use super::menu::TalkDo;
         let route = &self.connection;
+        self.plan_item(menu, id);
         // What has no project can go on in one.
         let loose = self.bar.as_ref().and_then(|bar| bar.workspace_of(id)).is_some_and(|ws| ws.temp);
         if loose && self.turn_item(menu, self.connection.name(), id) {

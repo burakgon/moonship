@@ -89,6 +89,15 @@ fn first_of(turn: &Item) -> &str {
     turn.j.str("joins").unwrap_or(&turn.id)
 }
 
+/// Who stopped a turn where that was a program and no person, who knows it: a
+/// Terminal by its number, an agent by its name.
+fn stopper(turn: &J) -> Option<String> {
+    let who = turn.get("stopper")?;
+    let terminal = who.num("terminal").filter(|number| *number >= 1.).map(|number| format!("Terminal {number}"));
+    let named = || who.str("name").map(|name| visible(name.trim())).filter(|name| !name.is_empty());
+    Some(terminal.or_else(named).unwrap_or_else(|| "an agent".to_owned()))
+}
+
 /// Whether a note says what a turn began for that no message began.
 pub(super) fn is_why(item: &Item) -> bool {
     item.kind == "note" && item.str("of") == "why"
@@ -271,6 +280,7 @@ impl<'a> Builder<'a> {
             (_, Some(ms)) if cut => format!("Cut short after {}", took(ms)),
             _ if cut => "Cut short".into(),
             ("done", Some(ms)) => format!("Worked for {}", took(ms)),
+            ("stopped", ms) if let Some(who) = stopper(&last.turn.j) => ms.map_or_else(|| format!("Stopped by {who}"), |ms| format!("Stopped by {who} after {}", took(ms))),
             ("stopped", Some(ms)) => format!("Stopped after {}", took(ms)),
             ("failed", Some(ms)) => format!("Failed after {}", took(ms)),
             ("stopped", _) => "Stopped".into(),
@@ -505,6 +515,8 @@ impl<'a> Builder<'a> {
                 self.y += 9.;
                 self.push(turn, 11, Kind::Box, height, 0., self.width, Body::WhatRan { lines }, None);
             }
+            // What it recorded plays there.
+            self.films(turn, (0., self.width), false, &[]);
         }
         self.pulled(parts);
     }

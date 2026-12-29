@@ -389,7 +389,7 @@ pub fn thumbnail(bytes: &[u8], width: usize, height: usize, radius: f64) -> Opti
 }
 
 /// Makes the corners round: what lies outside goes clear, its edge soft.
-fn round(pixels: &mut [u8], width: usize, height: usize, radius: f64) {
+pub(super) fn round(pixels: &mut [u8], width: usize, height: usize, radius: f64) {
     let r = radius.min(width as f64 / 2.).min(height as f64 / 2.);
     if r <= 0. {
         return;

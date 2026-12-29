@@ -566,7 +566,8 @@ and were not put right, that have pictures or whose output names a pull request.
 the first of them begins). A turn that runs is told item by item, and so is one of which fewer than eight items could
 be left out. A program of before says nothing of a `part` and tells the last items as ever. A step at work that began
 before `from` is told as well, alone, without its turn: a client counts it with those that work, and draws its row once a
-page brings what is around it.
+page brings what is around it. Of a very long record of a conversation in a Terminal the program has read the end alone
+when it says so (0.54): `more` is true all the same, and the first page of what is older may take a second.
 
 ### What the program tells
 
@@ -668,6 +669,10 @@ STATE:
                                           conversation, wherever "clear" is;
                                           "options" (0.52): a message that waits can go with a model, an effort and
                                           permissions of its own: `edit` and `send` take `options`;
+                                          "agent" (0.54): another agent can go on in it, "Another agent goes on in the
+                                          same chat" below; "task" (0.54): it takes `task` for one of `tasks`; "media"
+                                          (0.54): it gives the films and sounds of `media`; "repositories" (0.54): the
+                                          work has more than one, and it says what it changed in each;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
                                           its Terminal at any time and comes back, a turn and all (Codex, 0.23);
                                           without it a client stops a turn first. What is sent while the form is
@@ -678,7 +683,9 @@ STATE:
                                           Terminal has it from its first automatic compaction on, or with
                                           Moonship's mod after each answer (0.38), and "context" in `can` with it.
                                           "kept" (0.53): until when Claude keeps it at hand, in ms, where that is
-                                          an hour and it compacts by itself: going on after that costs all of it
+                                          an hour and it compacts by itself: going on after that costs all of it.
+                                          "compacts" (0.54): the size at which it compacts by itself, where that is
+                                          smaller than the room: how full it is counts against this one
      "limit":{"until":1797…,"name":"5-hour limit","span":18000000}?, "signin":true?,
      "usedUp":{"until":1797…,"passed":true?,"missed":"terminal|conversation"?}?,
                                           its plan stopped the last turn and nothing happened since: no turn the
@@ -764,6 +771,16 @@ STATE:
                                           followed one: how often it looked whether it does, and why it did not. `met`: it
                                           holds, told until the next turn begins. Gone once it was ended. It goes on with
                                           its conversation, also past a restart. `can` has "goal" where one can be set
+     "tasks":[{"id","name":"Morning numbers","when":"Every weekday at 09:00","next"?:MS,"paused"?:true,"runs"?:true,
+               "last"?:{"at":MS,"end":"done","why"?}}]?,   the scheduled tasks that write into this conversation (0.54), and
+                                          no others: `when` in words, `next` the time of the next one, not there for one
+                                          that is paused or has none left, `end` how the last one went ("running",
+                                          "asking", "done", "quiet", "failed", "stopped", "skipped", "missed", "paused").
+                                          Looked up every three seconds while a client is there. {"do":"task"} pauses one,
+                                          has it go on or run now, or takes it away
+     "had":[{"agent":"claude","name":"Claude Code"}]?,   the agents that have a conversation of their own in this chat and
+                                          are not the one there now (0.54): a client offers these first, "Back to Claude
+                                          Code", and gives `agent` as `to`
      "title":"Mend the parser"?,          what the conversation is called (0.52): as its person named it, else as its agent
                                           does. Not told of a Helper
      "came":{"side":2,"fork":1,"rev":7}?, how many conversations began from this one (0.52), by how they did ("side", "fork",
@@ -817,7 +834,9 @@ rest, while sub-agents still work in the background: "Waiting for 3 agents", sin
 running is nothing it waits for. `item` is the step or thought it speaks of: a client that has that item's own row at the
 end of the chat, with the same words and time, leaves the line out; a thought with no words yet needs no row beside it.
 `agents` is how many sub-agents it waits for: a client that says over its field how many work says these words and their
-time there, and leaves the line out. No `since`: not known, as in a Helper's chat. Since 0.49 a thought says what it is
+time there, and leaves the line out. `"starts":{"servers":["github"],"hooks":["format.sh"]}` (0.54) is what an agent
+that starts has waited for since a while, which `text` says too: "Starting Claude Code with the MCP servers github",
+"Starting Claude Code: a hook runs, format.sh". No `since`: not known, as in a Helper's chat. Since 0.49 a thought says what it is
 about in place of "Thinking", once it has said so: its newest heading, else its first sentence. A client shows no more of
 an open thought than this line, and its words where the person opens it. `until` (0.49) is when something is tried again:
 the line counts down to it ("in 12 s") in place of counting up.
@@ -891,6 +910,8 @@ program's clock. One read back from a record that does not say has none.
             message does.
             `"unseen":3` (0.49) on one that waits: so many characters nobody sees, as a copied text may hold to give an
             agent orders, were left out of it; once it goes, a note says so under it.
+            `"media":[{"n","file","name","type","play","bytes","ms"?,"w"?,"h"?}]` (0.54): the films and sounds it went
+            with, "Films and sounds" below.
             `"changing":{"by":"iPhone"}` (0.50) on one that waits: somebody edits it there, and nothing of the queue goes
             until they are done. `"awaits":[{"name":"photo.jpg","from":"iPhone"}]` (0.50): files of it that have not
             arrived on this computer yet; it does not go without them.
@@ -961,7 +982,7 @@ program's clock. One read back from a record that does not say has none.
             "large" or "late" (not read in time). They are told as each is written to its end, while the answer is still
             `open`, and a number never becomes another picture's as it goes on; one that was "gone" is looked for once more as
             its turn ends. What is no picture by its name (.png, .jpg, .jpeg, .gif, .webp) and what is on the web is not told
-            of: it stays a link.
+            of: it stays a link. `media` (0.54) are the films and sounds it names, once it is whole: "Films and sounds" below.
     thought {"text","ms"?,"open"?}
                                                     What some of Claude's models say to the person between their steps
                                                     comes as thinking, signed as such words: it is a `text` (0.51), a
@@ -1266,7 +1287,9 @@ program's clock. One read back from a record that does not say has none.
             Terminal). One of before 0.51 that sends such a
             press is answered with what to do instead. A client that did one of those goes on by the same note: `carry-on` is
             taken for as long as a failure has any of its `actions`, also where it is none of them. All of them are taken away
-            as soon as anything is said, and `failure` stays. That a plan is used up is never read from an agent's prose.
+            as soon as anything is said, and `failure` stays. That a plan is used up is never read from an agent's prose. Since 0.54 a
+            turn that failed in Claude Code's own Terminal has it too, from the record, and one its plan stopped is `"by":"plan"`
+            there as well.
             `"of":"cold"` (0.49): Claude's conversation holds 200,000 tokens or more and was quiet for an hour, so that
             nothing of it is kept at hand: the action `compact`, "Compact First". Taken away as the others. None from
             0.53 on: `cold` in the state, where the message is sent.
@@ -1316,6 +1339,11 @@ program's clock. One read back from a record that does not say has none.
             this one is a copy of, and it goes on by itself under it. `"as":"fork|own|side|continue"` is how, `chat`,
             `session`? and `agent` which one that is, `name`? what it is called and `branch`? where this one works in a
             folder of its own. A client leads there, and asks `kin` where that one is now.
+            `"of":"agent"` (0.54): under it another agent goes on, `from` and `to` each `{"agent","name","profile"?}`: "Another
+            agent goes on in the same chat" below.
+            `"of":"message"` (0.54), plain: a message of another session of Claude Code's that was held back or not taken in
+            time, from whom and why: "A message from Review is held back and was not delivered: it runs with other
+            permissions." One line, which changes as that is settled.
             `"of":"asleep|waking|asks"`, id `asleep`: how an agent stands that was put to sleep (above).
             `"of":"pull"` (0.51): what came of a pull request ("The pull requests of a conversation" below).
             `"of":"clone"` (0.50), the first of a chat whose folder was cloned for it: "Cloned ada/orbit to
@@ -1379,6 +1407,8 @@ program's clock. One read back from a record that does not say has none.
             is back; an agent over ACP once a sub-agent is): stopped, joined and waited for like any other.
             `"by":"plan"` (0.29) on one `failed`: its agent's plan ran out, which the chat shows as "Plan ran out" in the
             warning colour and never as a failure; a reader of before passes the field by and sees it failed.
+            `"stopper":{"as":"agent","terminal"?:7,"name"?}` (0.54) on one `stopped`: a program in a Terminal stopped it, that
+            Terminal or by that name: "Stopped by Terminal 7". Nothing is told where a person did.
             `"by":"message"` (0.29) on one `stopped`: a message sent into it cut it short, which Claude Code takes up
             as a turn of its own. That message then has no `turn` any more and stands before the turn it begins, as
             one sent while nothing ran, its files kept before it went; a note `"of":"cut"` in the turn it cut says
@@ -1645,6 +1675,59 @@ Whoever carries it speaks with the conversation by these, which are no client's:
 `carry-part`, `carry-open` and `carry-over`. Another conversation that begins in its place, as by `/clear` in its
 Terminal, goes nowhere: then it stays.
 
+### Another agent goes on in the same chat
+
+Another agent of its computer can go on in a chat (0.54), with all that was said there: `can` has "agent". Another account
+of the same agent goes the way above, where the agent's records can be copied. A person asks for it, never a program in a
+Terminal:
+
+    {"key","do":"agent","to":"codex","model"?,"effort"?,"mode"?,"ends"?:true}   → {"re","ok":true,"agent":"codex","name":"Codex"}
+
+`to` is an agent or one of its profiles (`codex@work`); `model`, `effort` and `mode` hold from its first answer on, else its
+profile's do. It is refused in a sentence while a turn runs or something is asked, for the one that is there already, and
+where that agent is not installed or not signed in to a chat. What the agent there has at work in the background would end
+with it: the answer names that first, `{"re","error":"This would end: npm run dev.","ends":["npm run dev"]}`, a client asks its
+person, and the same request with `"ends":true` goes ahead.
+
+The chat is the same one after it: the same Terminal and id, title, draft and messages that wait. Its program begins anew
+with the environment of the other profile, so a client's line ends there and the next `hello` has another `epoch`, `agent`
+and `name`. What was said stands above a note `"of":"agent"`, "Codex goes on from here.", and goes along with the first message
+to the new one, as `--as continue` gives it; nothing is sent before that. Each agent keeps the conversation it has: `had`
+names it, and one that comes back takes its own up again and is told what was said while it was away, and no more.
+
+The note has the action `undo-agent`, "Undo", until something is sent to the new one: it takes the change back, and the note
+goes. No message above it can be gone back to or edited, as the agent there now never had it.
+
+A conversation that goes on in its agent's Terminal (`follows`) becomes a chat of the other agent: that is opened in the place
+of the Terminal, in the same tab, with all that was said, and the Terminal is closed once the chat is there; the answer has
+its number, `"terminal":12`, and the old conversation stays to be resumed. A client says so before it asks. What waits to be
+sent there is to be sent or taken out first. With `"error"` nothing was changed.
+
+### Films and sounds
+
+A film or a sound is told beside the pictures (0.54): `media` on an answer that names it, on a message that went with it, and
+in a turn's `ran` for what its steps recorded and its answer does not name. At most 20 of each:
+
+    {"n":0,"file":"/work/orbit/out/demo.mp4","name":"demo.mp4","type":"video/mp4","play":"film|sound","bytes":18234567,
+     "ms"?:42000,"w"?:1280,"h"?:720,"as"?:"out/demo.mp4"}
+
+`play` says which it is, `as` how the words of an answer write it: a client plays it there, and any other under the words. It
+is one by its name (.mp4 .m4v .mov .webm .mkv, .mp3 .m4a .aac .wav .ogg .oga .opus .flac .aif .aiff), a file on the chat's computer that was
+there as the answer was whole. How long it is, and how large, is what the file itself says at its beginning or its end;
+without `ms`, `w` and `h` nobody knows. A client that cannot play one shows it as a file.
+
+    {"key","do":"media","id":ITEM,"n":0,"from":0,"most"?:262144}
+                       → {"re","type","bytes","from","stamp","data":BASE64}: that stretch of it, at most 384 KB, without `most`
+                         256 KB, and an empty `data` at its end. A player asks from wherever it is, and no more once it is
+                         gone; nothing is sent that was not asked for. Another `stamp` than before says that the file was
+                         written anew: a client begins again
+    {"key","do":"media","id":ITEM,"n":0,"still":true}
+                       → {"re","type","bytes","data"}: a picture of the film, as that computer can make one (macOS itself, else
+                         `ffmpeg` or `ffmpegthumbnailer` there), or an error: then it is drawn without
+
+`id` is the item that has `media`, or the turn for that of its `ran`. "This file is gone." where it is. No other file is given by
+it than those that were told.
+
 ### What ran in a turn
 
 The program of the conversation makes a turn's `ran` from its steps (0.39, ADR-0058), never from what the agent says, and
@@ -1656,7 +1739,7 @@ asks nobody for it: `chat/ran.rs`. A client works nothing out: it says the words
      "runs"?:[{"step","kind":"tests|build|types|lint|format","what":"cargo test --workspace","at"?:{"id","name","what"},
                "how":"passed|failed|running|unfinished|unknown|none|refused","passed"?,"failed"?,"skipped"?,"exit"?,"ms"?,
                "began"?,"stale"?:true,"then"?,"why"?:"piped|joined|untold","hid"?:"tail","times"?:3,"in"?}],"more"?:2,
-     "others"?:6,"othersFailed"?:1,"pictures"?:3,"clips"?:[{"step","path","bytes"?}],
+     "others"?:6,"othersFailed"?:1,"pictures"?:3,"clips"?:[{"step","path","bytes"?}],"media"?:[MEDIA],
      "answers"?:[{"ask","said":"yes|always|no","what","by"?}],"allowed"?:2,"refused"?:1,"unseen"?:true}
 
     line        the first of these that is true, and what a window says
@@ -1692,7 +1775,7 @@ agent told no exit status (`untold`). It says none where its tool ended well, th
 says that no test ran, and where it still ran as its chat was closed or forked, so that nobody tells how it ended.
 `running` counts from `began`. A `refused` one never ran. `what` begins with `cd FOLDER && ` where that folder is not
 the chat's. `clips` are at most 4 recordings of Moonship's browser that were there by then, by their path on this
-computer; a picture it took is one of its step's `pictures`. What only drives that browser (`moonship browser …`)
+computer, and `media` (0.54) the same as "Films and sounds" above has them; a picture it took is one of its step's `pictures`. What only drives that browser (`moonship browser …`)
 counts as no command. `answers` are the last 5 of the turn's cards for something to be allowed, `allowed` and `refused`
 count them all; the words of a standing answer are its `what`.
 
@@ -2349,6 +2432,10 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      menu says of it (0.51), each where it is known;
                                                                      of a `.claude/commands` that is a link out of the
                                                                      project, what stands in it alone
+    {"key","do":"commands","path":PATH}                              (0.54) → {"re","path","text"}: what the file of one of
+                                                                     these says, without its head, for a client that puts
+                                                                     the words themselves into its field. PATH as the list
+                                                                     has it, and no other file; at most 64 KB
     {"key","do":"file","name","type","bytes"}                        → {"re","file":ID} at once, at most 50 MB
     {"key","do":"part","file":ID,"data":BASE64}                      → {"re","ok":true,"got":BYTES}; in order, each under 3 MB;
                                                                      `send` takes a file once all its bytes are in
@@ -2372,6 +2459,17 @@ are refused: a client that lets a person change what waits takes it back with `d
     {"key","do":"goal","text":"all tests pass"}                      what the agent is to work on until it holds (0.53),
                                                                      where `can` has "goal"; an empty `text` ends the one
                                                                      that stands. It goes as a message, as if typed
+    {"key","do":"task","id":TASK,"act":"pause|resume|run|remove"}    (0.54, where `can` has "task") one of `tasks`: the
+                                                                     state follows. A client asks before it takes one
+                                                                     away. "This task is gone.", or the words of
+                                                                     Scheduled Tasks. Not from inside a Terminal
+    {"key","do":"repositories"}                                      (0.54, where `can` has "repositories") what the whole
+                                                                     conversation changed in each repository of its work →
+                                                                     {"re","repositories":[{"id","name","folder","branch"?,
+                                                                     "files"?,"add"?,"del"?,"pull"?:{"url","repo","number",
+                                                                     "title"?,"state"?}}]}: from the files its first turn
+                                                                     there found to those its last one left, as far back as
+                                                                     they are kept; `branch` the one checked out now
     {"key","do":"compact"|"clear"|"form","form":"terminal|chat"}     compact and clear are refused while the form is
                                                                      terminal: bring the chat back first; the form
                                                                      changes only while nothing runs, unless `can` has
@@ -2595,7 +2693,12 @@ conversation…", and a panel asked for meanwhile waits for it.
                                                                      on; `waits`: the agent waits for the browser, or for
                                                                      the address it ends on; `finish` (0.40): that address
                                                                      is taken by `finish`, of Claude Code without the word
-                                                                     as well
+                                                                     as well. `returns` (0.54) is where the sign-in comes
+                                                                     back to, as `http://localhost:54545/callback`: a client
+                                                                     on another device opens `url` in a view of its own
+                                                                     and, as that goes to an address that begins with
+                                                                     `returns`, does not load it but gives it whole to
+                                                                     `finish`
     {"key","do":"mcp","server","act":"finish","address"}             → the servers, once signed in
     {"key","do":"look","at":"memory"}                                → {"re","files":[{"path","shown","kind","about",
                                                                      "there","lines"?,"link"?}],"targets":[{"path","shown",

@@ -282,7 +282,13 @@ The card asks three things: what is to be done, who does it, and where.
   with its first message. An agent in a terminal gets their paths after
   your words, written as a drop into a terminal writes them. On another
   computer they go over first, and the agent gets their paths there. One
-  with Moonship before 0.19 takes them with a chat only.
+  with Moonship before 0.19 takes them with a chat only. **Add a Folder’s
+  Path…** under the **+** names a folder in your words instead, also one of the
+  computer the work is on.
+- **A key.** Paste it alone as you write, and it stands in the words by its
+  name and its last four letters. The agent is told in which file it lies on
+  its computer, and neither your message nor the page’s draft has it. This
+  needs Moonship 0.54 there.
 - **@ for a file or a conversation.** Type @ and a part of a name: the menu
   names the project’s files as they are in the folder the work goes in, or on
   the branch a new one starts from, and under them your other conversations,
@@ -388,6 +394,21 @@ project’s own folder. Without words it is a tab of the folder’s row. Without
 project it is a tab in that folder, with words or not.
 
 **New Workspace from Here…** in the menu of a row goes on from that branch.
+
+### New work from a link
+
+A link fills in the page: `moonship://new?prompt=Fix%20the%20parser`, with
+`agent` (`claude`, `codex`…), `model` and `project`, the project’s name, where
+you want them. Write one into a ticket, a page or a script of yours. **Copy as a
+Link** makes one of a message of yours, in its menu, or of what stands on the
+page.
+
+It fills in the page and does nothing else. Nothing starts, no file goes along
+and nothing is cloned, and what the agent may do stays as you have it. Over the
+words stands “Filled in by a link. Read it before you start.”, with how many
+characters were taken out that nobody sees. A project you do not have is named
+and not made. Words you had on the page are not lost: it asks whether to
+**Replace** them or **Keep Mine**. It works on a Mac, on Linux and on the phones.
 
 For a new branch Moonship makes the branch, such as `ms/improve-search`, and a
 folder under `~/Moonship Workspaces` on that computer. Files you haven’t
@@ -1159,6 +1180,15 @@ moonship projects remove FOLDER [--look | KEY]
   the path there. Only a person sends one, never anything in a Terminal,
   checked as a change of settings is.
   `list` says `"uploads":true` where the computer takes them.
+- `start-keys TOKEN KEYS` (from 0.54) hands over keys that go with the first
+  words of a start, before it: `{"secrets":[{"name":"NPM_TOKEN","value":"…"}]}`,
+  at most eight. TOKEN is 32 hexadecimal digits a client makes for that start,
+  and the words have `⟦NPM_TOKEN:TOKEN⟧` where each belongs, whichever way the
+  work begins. The chat that begins takes them as it takes those of a
+  [message](chat.md#what-a-client-asks), once, and an agent that opens in its
+  Terminal is told where the file lies. They are gone after a day; the start is
+  refused then, "The key is not there any more: paste it again." Only a person
+  hands one over. `list` says `"startKeys":true` where the computer takes them.
 - `conversations` lists the conversations of the agents on that computer,
   newest first, at most 400: `{"agent","id","title","folder","used"}`, where
   `agent` is `claude`, `codex`, `antigravity`, `pi` or `opencode` (the last
@@ -1167,7 +1197,9 @@ moonship projects remove FOLDER [--look | KEY]
   `"running":true` on one that a program has open, and
   `"terminal"` on one open in a Terminal there. `"branch"` (from 0.51) is the
   branch it was on, where its agent wrote that down, as Claude Code and Codex
-  do. `"journal":true` is on a chat
+  do. `"wentOn":{"to":"Work","of":"account"}` (from 0.54) is on one that goes on
+  under another account or, with `"of":"computer"`, on another computer, for as
+  long as nothing was said here since. `"journal":true` is on a chat
   known only from Moonship's own journal of it (`gemini`, `qwen`, `auggie`,
   `kimi`, `cline`, `droid`): its `id` is the chat's, and it opens as a chat
   alone.

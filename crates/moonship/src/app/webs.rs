@@ -81,6 +81,8 @@ const ANSWERS: Duration = Duration::from_secs(5);
 const FAILS: u8 = 3;
 /// How soon after another a link of a page is followed.
 const LINKS: Duration = Duration::from_secs(1);
+/// How long a press on the picture of a page waits for the page.
+const PRESSES: Duration = Duration::from_secs(4);
 /// A page that ends so soon after it was opened ends by what is in it.
 const LIVES: Duration = Duration::from_secs(60);
 /// How low what is free of a page's place may be, in pixels, for the page to
@@ -684,6 +686,9 @@ struct Open {
 pub enum Asks {
     /// Opens a link that somebody pressed in a page of a Terminal's chat.
     Link(u32, String),
+    /// Has the chat go to a part of a page in it, so far down that, in units
+    /// of its own: of which Terminal, and the page's place.
+    Part(u32, u32, f64),
     /// Has the Terminal in front whose page got the keys.
     Front(u32),
     /// Calls a tool of the MCP server that brought the page: in the chat of
@@ -788,6 +793,9 @@ impl Open {
             self.waits.push(call);
             return (Some(Asks::Tool { terminal: self.terminal, spot: self.spot, page: self.live.id(), call, asks: asks.clone() }), draws);
         }
+        if let Some(at) = says.num("part").filter(|at| at.is_finite()) {
+            return (Some(Asks::Part(self.terminal, self.spot, at)), draws);
+        }
         let link = says.str("open").filter(|to| to.starts_with("https://") || to.starts_with("http://"));
         let link = link.filter(|_| self.link.is_none_or(|last| now.duration_since(last) >= LINKS));
         if link.is_some() {
@@ -881,6 +889,25 @@ impl Live {
             }
         }
     }
+
+    /// Gives it a press that somebody made on its picture before it was there.
+    fn takes_kept(&mut self, press: &web::Press) {
+        match self {
+            Live::Real(page) => page.takes_kept(press),
+            Live::Acts(acts) => acts.presses += 1,
+        }
+    }
+}
+
+/// A press on the picture of a page that was not open.
+#[derive(Debug)]
+struct Pressed {
+    spot: u32,
+    /// What the page is given of it once it is there.
+    press: Option<web::Press>,
+    when: Instant,
+    /// Where the page's place was then: it is none on another part of it.
+    at: Option<(i32, i32)>,
 }
 
 /// The one way out for the pages of all windows, as long as one has it.
@@ -908,7 +935,7 @@ pub struct Webs {
     /// When somebody scrolled last.
     scrolled: Option<Instant>,
     /// The place whose picture somebody pressed on.
-    pressed: Option<u32>,
+    pressed: Option<Pressed>,
     /// The pointer is over a page.
     within: bool,
     /// When a frame is due that nothing else asks for, and when the window is
@@ -974,6 +1001,11 @@ impl Webs {
             // stands, whatever goes on in it.
             let shows = open.over || settled && (open.takes.failed >= FAILS || open.pictured());
             open.stands(shows && open.rests <= now);
+            if open.over && let Some(pressed) = self.pressed.take_if(|pressed| pressed.spot == open.spot)
+                && let Some(press) = pressed.press.filter(|_| pressed.at == Some(open.at))
+            {
+                open.live.takes_kept(&press);
+            }
             if !open.over && open.rests > now {
                 later.push(open.rests);
             }
@@ -996,7 +1028,10 @@ impl Webs {
         if self.open.iter().any(|open| open.keys && open.seat.and_then(|seat| seat.free).is_none()) {
             self.gives_keys(view);
         }
-        self.pressed = self.pressed.filter(|spot| of(*spot).is_some());
+        self.pressed = self.pressed.take().filter(|pressed| pressed.when.elapsed() < PRESSES).and_then(|pressed| {
+            let at = of(pressed.spot).map(|want| (want.at.x, want.at.y))?;
+            Some(Pressed { at: pressed.at.or(Some(at)), ..pressed })
+        });
         if let Some((at, gives)) = self.next(&wants, points, theme, now) {
             let rests = self.scrolled.map_or(now, |at| at + STILL).max(now);
             if rests == now {
@@ -1023,7 +1058,7 @@ impl Webs {
             let of = As { stamp: want.sheet.stamp.clone(), size: (want.at.width, want.at.height), zoom: want.scale / points, theme: *theme };
             if let Some(pictured) = look(want.spot, |look| (!look.stopped).then(|| look.pictured(&of))).flatten() {
                 at.push(n);
-                claims.push(Claim { seen: want.seen, far: want.far, pictured, pressed: self.pressed == Some(want.spot) });
+                claims.push(Claim { seen: want.seen, far: want.far, pictured, pressed: self.pressed.as_ref().is_some_and(|pressed| pressed.spot == want.spot) });
             }
         }
         let stays = |open: &Open| Stays {
@@ -1063,7 +1098,6 @@ impl Webs {
                 return view.request_frame();
             }
         };
-        self.pressed = self.pressed.filter(|spot| *spot != want.spot);
         self.open.push(Open {
             spot: want.spot,
             live,
@@ -1165,12 +1199,13 @@ impl Webs {
     }
 
     /// Hands the page at `spot` the press the window is at: whether it is
-    /// there for that. One that is only a picture is opened next.
+    /// there for that. One that is only a picture is opened next, and gets it
+    /// once it stands there.
     pub fn press(&mut self, view: View, spot: u32) -> bool {
         view.request_frame();
         let page = self.open.iter_mut().find(|open| open.spot == spot).and_then(|open| Some((open.seat?, open)));
         let Some((seat, open)) = page else {
-            self.pressed = Some(spot);
+            self.pressed = Some(Pressed { spot, press: web::press_kept(), when: Instant::now(), at: None });
             return false;
         };
         // Where it is under its picture it comes over that first: its place

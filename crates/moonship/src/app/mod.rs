@@ -43,6 +43,7 @@ mod pull_request;
 mod word_lines;
 mod aloud;
 mod writer;
+mod zipped;
 pub(crate) mod files;
 mod first_message;
 mod question;

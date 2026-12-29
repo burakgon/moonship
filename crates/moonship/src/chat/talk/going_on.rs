@@ -25,6 +25,8 @@
 //! whose program was replaced meanwhile still goes on.
 use super::{J, Talk, js};
 use crate::chat::drive::Driver;
+use crate::chat::drive::claude::tools::{AGENT, RUN};
+use crate::chat::drive::flows;
 use std::time::{Duration, Instant};
 
 /// What is sent at the reset.
@@ -498,11 +500,34 @@ impl Talk {
             self.arm(None);
             return;
         }
-        let again = self.going.stopped.as_ref().map(|stopped| stopped.again).filter(|again| *again > 0);
+        let (again, turn) = self.going.stopped.as_ref().map(|stopped| (stopped.again, stopped.turn.clone())).unzip();
+        let again = again.filter(|again| *again > 0);
         self.arm(None);
         let key = format!("{WENT}{}{}", armed.at as u64, again.map(|again| format!("-{again}")).unwrap_or_default());
-        let request = J::obj().with("key", key.as_str()).with("text", WORDS);
+        let flows = turn.and_then(|turn| self.flows_left(&turn, driver));
+        let words = flows.map_or_else(|| WORDS.to_owned(), |flows| format!("{WORDS}\n\n{flows}"));
+        let request = J::obj().with("key", key.as_str()).with("text", words);
         let _ = self.send(&super::Who::reset(), &key, &request, driver);
+    }
+
+    /// The workflows of turn `turn`, which its plan stopped, whose sub-agents had
+    /// its limit for an answer: Claude Code says of such a run that it completed,
+    /// so that nobody would go on with it. As Orca says it to Claude
+    /// (`structured-agent-session-usage-limit-workflows.ts`).
+    pub(super) fn flows_left(&self, turn: &str, driver: &mut dyn Driver) -> Option<String> {
+        if self.item(turn)?.str("by") != Some("plan") {
+            return None;
+        }
+        let steps = self.entries.iter().filter(|entry| entry.kind == "step" && entry.turn.as_deref() == Some(turn)).filter_map(|entry| self.item(&entry.id));
+        let runs: Vec<(String, String)> = steps.filter_map(|step| Some((step.get(AGENT)?.str(RUN)?.to_owned(), step.str("what").or(step.str("title")).unwrap_or("a workflow").to_owned()))).collect();
+        if runs.is_empty() {
+            return None;
+        }
+        let kept = driver.sub_agents()?.kept;
+        let left: Vec<String> = runs.iter().filter_map(|(run, name)| flows::left(&kept, run).map(|(left, all)| format!("“{name}” (run {run}: {left} of its {all} sub-agents did not finish)"))).collect();
+        (!left.is_empty()).then(|| {
+            format!("The plan’s limit cut these workflows short, though they may say that they completed: {}. Take each up again with the Workflow tool, with its same script and resumeFromRunId set to that run: what was done is not done again.", left.join(", "))
+        })
     }
 
     /// Tells clients that its plan stopped it, until when; that it goes on

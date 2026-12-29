@@ -707,11 +707,11 @@ mod tests {
         assert_eq!(one.all(), ["note “Terminal 2 sent this.”", "sent “Check the limit.”", "turn runs"]);
         assert_eq!((one.state("phase").as_deref(), one.state("turn").as_deref()), (Some("working"), Some("{}")));
         assert_eq!((one.state("helper").as_deref(), one.state("follows").as_deref()), (Some("true"), Some("true")));
-        assert_eq!(one.state("can").as_deref(), Some(r#"["queue","stop","draft","instead"]"#));
+        assert_eq!(one.state("can").as_deref(), Some(r#"["queue","stop","draft","media","instead"]"#));
         one.reads(vec![turn(1, State::Answered, "Check the limit.", "It is **3**.")]);
         assert_eq!(one.all(), ["note “Terminal 2 sent this.”", "sent “Check the limit.”", "turn done", "text “It is **3**.”"]);
         assert!(one.talk.recent(9).iter().all(|item| item.get("ms").is_none() && item.get("began").is_none()));
-        assert_eq!((one.state("phase").as_deref(), one.state("can").as_deref()), (Some("quiet"), Some(r#"["queue","draft","instead"]"#)));
+        assert_eq!((one.state("phase").as_deref(), one.state("can").as_deref()), (Some("quiet"), Some(r#"["queue","draft","media","instead"]"#)));
         // Read later, all at once, it is the same; so is one that may edit,
         // and says so, and the person's own, which no one else sent.
         let later = shown(vec![edits(turn(1, State::Answered, "Make it a setting.", "Done.")), edits(of_person(turn(2, State::Answered, "And a test.", "Added."))), of_person(turn(3, State::Answered, "Why?", "Because."))]);

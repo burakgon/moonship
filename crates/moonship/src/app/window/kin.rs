@@ -64,6 +64,7 @@ impl Viewer {
             terminal: other.terminal,
             profile: other.profile,
             journal: false,
+            went: None,
         };
         // A copy is a chat; what it came from goes on as agents open here.
         let chat = (!other.how.is_empty()).then_some(true);

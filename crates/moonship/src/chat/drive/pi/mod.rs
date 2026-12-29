@@ -709,7 +709,7 @@ impl Pi {
         if name.is_some() && name != self.title {
             self.title.clone_from(&name);
             if let Some(title) = name.as_deref().and_then(crate::conversations::titled) {
-                self.events.push(Event::Head(J::obj().with("title", title)));
+                self.events.push(super::called(&title, true));
             }
         }
     }

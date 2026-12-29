@@ -660,7 +660,7 @@ const APP_VIEW: Menu = view!(
     Do("Choose Model…", Command::ChooseModel as isize, "m", CONTROL | COMMAND),
     Do("Less Effort", Command::LessEffort as isize, ",", CONTROL | SHIFT),
     Do("More Effort", Command::MoreEffort as isize, ".", CONTROL | SHIFT),
-    Do("Choose Access…", Command::ChooseAccess as isize, "", 0),
+    Do("Choose Access…", Command::ChooseAccess as isize, "y", COMMAND | OPTION),
     Do("Next Access", Command::NextAccess as isize, "", 0),
     Do("Status", Command::AgentStatus as isize, "", 0),
     Do("Context", Command::AgentContext as isize, "", 0),

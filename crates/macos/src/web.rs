@@ -132,6 +132,8 @@ methods! {
     fn shared_application() -> Id = Class c"NSApplication" c"sharedApplication";
     fn current_event() -> Id = Instance c"NSApplication" c"currentEvent";
     fn event_type() -> usize = Instance c"NSEvent" c"type";
+    fn window_number() -> isize = Instance c"NSWindow" c"windowNumber";
+    fn event_of_the_pointer(kind: usize, at: CGPoint, held: usize, when: f64, window: isize, context: Id, number: isize, clicks: isize, pressure: f32) -> Id = Class c"NSEvent" c"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:";
     fn mouse_down_message(event: Id) = Instance c"NSResponder" c"mouseDown:";
     fn mouse_up_message(event: Id) = Instance c"NSResponder" c"mouseUp:";
     fn mouse_dragged_message(event: Id) = Instance c"NSResponder" c"mouseDragged:";
@@ -484,6 +486,37 @@ impl Page {
         }
         true
     }
+
+    /// Gives the page a press that was kept, at the place where it was, and
+    /// the button that comes up after it.
+    pub fn takes_kept(&self, Press(event): &Press) {
+        let Some(one) = one(self.id).filter(|one| one.seen.get()) else { return };
+        let Some(class) = objc::class(c"NSEvent") else { return };
+        // SAFETY: live views in a live window, a live event of the pointer,
+        // and events made here that are read while they are given.
+        objc::autoreleasepool(|| unsafe {
+            let window = view_window(one.view);
+            let (at, held, when) = (location_in_window(event.id()), modifier_flags(event.id()), event_timestamp(event.id()));
+            make_first_responder(window, one.web.id());
+            for (kind, gives) in [(LEFT_BUTTON[0], mouse_down_message as unsafe fn(Id, Id)), (LEFT_BUTTON[1], mouse_up_message)] {
+                let event = event_of_the_pointer(class, kind, at, held, when, window_number(window), std::ptr::null_mut(), 0, 1, 1.);
+                if !event.is_null() {
+                    gives(one.web.id(), event);
+                }
+            }
+        });
+    }
+}
+
+/// A press of the left button, kept for a page that is not there yet.
+#[derive(Debug)]
+pub struct Press(Retained);
+
+/// The press a view is at, if it is at one.
+pub fn press_kept() -> Option<Press> {
+    let event = HANDLED.get();
+    // SAFETY: none, or the event AppKit gave the view, which is at it.
+    (!event.is_null()).then(|| unsafe { Retained::retain(event) }).flatten().map(Press)
 }
 
 impl Drop for Page {

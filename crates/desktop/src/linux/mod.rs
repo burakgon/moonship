@@ -86,6 +86,7 @@ pub mod browser;
 pub mod canvas;
 pub mod color;
 pub mod drag;
+pub mod film;
 pub mod font;
 pub mod graphics;
 pub mod notify;

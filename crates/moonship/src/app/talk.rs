@@ -35,6 +35,7 @@ mod failure;
 mod fields;
 mod feed;
 pub(crate) mod filed;
+pub(crate) mod films;
 mod find;
 pub(crate) mod footnotes;
 mod found;
@@ -52,7 +53,7 @@ mod html;
 mod in_front;
 mod in_place;
 mod in_turn;
-mod keyed;
+pub(super) mod keyed;
 mod drag_out;
 pub(crate) mod other_agent;
 mod grip;
@@ -640,6 +641,9 @@ impl Talks {
         for talk in talks.iter_mut() {
             let visible = talk.route.same(route) && shown.contains(&talk.terminal);
             talk.even = visible && self.even;
+            if !visible {
+                talk.film_stands();
+            }
             redraw |= talk.glance_goes_on(view, visible) && visible;
             if visible {
                 let ws = bar.projects.workspace(talk.terminal);
@@ -1037,7 +1041,7 @@ impl Talks {
                         (None, Some(Hit::Read(reading::Spot::Card | reading::Spot::Messages))) => Pointer::Arrow,
                         (None, Some(Hit::Read(reading::Spot::Sought))) => Pointer::Text,
                         (None, Some(Hit::Plan(plan_notes::Spot::Card(_, Press::Body)))) => if talk.note_field_at(m.x, m.y) { Pointer::Text } else { Pointer::Arrow },
-                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::InFiles(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Load(_) | Hit::Drawing(..) | Hit::Part(..) | Hit::Jump | Hit::Chosen(_) | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
+                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::InFiles(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Film(..) | Hit::Load(_) | Hit::Drawing(..) | Hit::Part(..) | Hit::Jump | Hit::Chosen(_) | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
                         (None, Some(Hit::Page(_, page))) => if talk.page_opens(&page.file) { Pointer::Link } else { Pointer::Arrow },
                         (None, Some(Hit::Web(id, page))) => if talk.page_ended(id, page) { Pointer::Link } else { Pointer::Arrow },
                         (None, Some(Hit::Grip(_))) => Pointer::ResizeDown,
@@ -1071,17 +1075,19 @@ impl Talks {
                             (_, Some(Hit::Copy(text))) => talk.tip_of_copy(text),
                             (_, Some(Hit::File(path, line))) => Some(talk.tip_of_file(path, *line)),
                             (_, Some(Hit::Picture(id, n))) => talk.tip_of_picture(id, *n),
+                            (_, Some(Hit::Film(id, n, part))) => talk.tip_of_film(id, *n, *part),
                             (_, Some(Hit::Link(link))) => talk.tip_of_link(link),
                             (_, Some(Hit::Read(reading::Spot::Line(part)))) => Some(talk.line_tip(part)),
                             (Some(composer::Press::TryFile(_)), _) => Some("Try Again".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Look(n)), _) => talk.composer.files.get(*n).and_then(|file| packed::says(&file.own().to_string_lossy())).or_else(|| Some("Look at this file".to_owned())),
                             (Some(composer::Press::Parked), _) => Some(if cfg!(target_os = "linux") { "Drafts put aside in this project: Ctrl+S puts the field aside" } else { "Drafts put aside in this project: ⌘S puts the field aside" }.to_owned()),
+                            (Some(composer::Press::Larger), _) => Some(if talk.composer.fills.get() { "Smaller Field (Esc)" } else { "Larger Field" }.to_owned()),
                             // The icon buttons say what they are, with
                             // their keys.
                             (Some(composer::Press::Plus), _) if talk.helper() => Some(if talk.dock.folded { "Add a file’s path, choose what the Helper may do" } else { "Add a file’s path" }.to_owned()),
-                            (Some(composer::Press::Plus), _) if talk.dock.folded => Some("Add pictures or files, choose the model and what the agent may do".to_owned()),
-                            (Some(composer::Press::Plus), _) => Some(if talk.takes_folders() { "Add pictures, files or folders" } else { "Add pictures or files" }.to_owned()),
+                            (Some(composer::Press::Plus), _) if talk.dock.folded => Some("Add pictures, files or folders, choose the model and what the agent may do".to_owned()),
+                            (Some(composer::Press::Plus), _) => Some("Add pictures, files or folders".to_owned()),
                             (Some(composer::Press::Send), _) => {
                                 let held = held_in(talk.field());
                                 let (key, onward) = if cfg!(target_os = "linux") { (key_named(held), "Ctrl+Alt+Return") } else { (key_signed(held), "⌥⌘↩") };
@@ -1158,7 +1164,7 @@ impl Talks {
                         // link, a file or a picture what can be done with
                         // that first.
                         let item = talk.message_at(&frame, m.x, m.y).or_else(|| talk.hides_at(&frame, m.x, m.y));
-                        let over = talk.hit(&frame, m.x, m.y).filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..) | Hit::Picture(..) | Hit::Load(_) | Hit::Act(Does::Pull(..) | Does::File(..) | Does::FileThere(..))));
+                        let over = talk.hit(&frame, m.x, m.y).filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..) | Hit::Picture(..) | Hit::Film(..) | Hit::Load(_) | Hit::Act(Does::Pull(..) | Does::File(..) | Does::FileThere(..))));
                         if item.is_some() || over.is_some() {
                             talk.wants.push(Want::Message(talk.terminal, item, over));
                         }
@@ -1173,6 +1179,7 @@ impl Talks {
                     match m.kind {
                         MouseKind::Down if m.button == 0 => match hit {
                             Some(Hit::Grip(id)) => talk.takes_grip(&id, m.y, m.clicks),
+                            Some(Hit::Film(id, n, films::Part::Track)) => talk.takes_track(&frame, &id, n, m.x),
                             hit => talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0, m.clicks),
                         },
                         MouseKind::Dragged => {
@@ -1397,6 +1404,13 @@ impl Talks {
         }
     }
 
+    /// Goes to the part of the page at `spot` that is so far down that.
+    pub fn page_leads(&mut self, route: &Connection, terminal: u32, spot: u32, at: f64) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.page_leads(spot, at);
+        }
+    }
+
     /// Does what a press on `hit` does in the chat of `terminal`.
     pub fn press_hit(&mut self, view: View, route: &Connection, terminal: u32, hit: &Hit) {
         if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
@@ -1511,6 +1525,12 @@ impl Talks {
         whole.strip_prefix(folder)?.strip_prefix('/').filter(|short| !short.is_empty() && !folder.is_empty()).map(str::to_owned)
     }
 
+    /// Where the file of a film or a sound of the chat of `terminal` is, on its
+    /// computer.
+    pub fn film_at(&self, route: &Connection, terminal: u32, id: &str, n: usize) -> Option<String> {
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route))?.film_path(id, n)
+    }
+
     /// What a menu over a picture of the chat of `terminal` offers, each with
     /// its key for `picked`.
     pub fn picture_offers(&self, route: &Connection, terminal: u32, id: &str, n: usize) -> Vec<(&'static str, String)> {
@@ -1541,6 +1561,18 @@ impl Talks {
         if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
             talk.attach(paths);
         }
+    }
+
+    /// A folder that was chosen for the chat of `id`: it is `named` in its
+    /// words, or the chat goes on in it from now.
+    pub fn folder_chosen(&mut self, view: View, route: &Connection, id: u32, folder: &str, named: bool) {
+        let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) else { return };
+        if !named {
+            talk.goes_on_in(folder);
+        } else if !talk.fieldless() {
+            talk.name_folder(folder);
+        }
+        Self::hand_over(view, talk, &mut self.wants);
     }
 
     /// What was dropped on the row of the chat of `id`, into its field; or

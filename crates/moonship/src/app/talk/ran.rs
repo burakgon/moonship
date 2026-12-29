@@ -353,7 +353,9 @@ pub fn lines(ran: &J, of: &Of<'_>, width: f64, now: f64) -> (Vec<Line>, f64) {
         out.y += high + 10.;
     }
     for clip in ran.arr("clips") {
-        let Some(path) = clip.str("path").filter(|path| !path.is_empty()) else { continue };
+        // One that plays stands under these itself.
+        let plays = |path: &str| ran.arr("media").iter().any(|film| film.str("file") == Some(path));
+        let Some(path) = clip.str("path").filter(|path| !path.is_empty() && !plays(path)) else { continue };
         let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or(path);
         let size = clip.num("bytes").filter(|n| *n >= 0.).map(|n| crate::app::attached::bytes(n as u64)).unwrap_or_default();
         // One of another computer is there: its place is all there is to say.

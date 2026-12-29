@@ -21,11 +21,12 @@ pub struct Pulled {
     rows: usize,
 }
 
-/// How many rows of what was printed `row` shows, where it is such a box.
+/// How many rows of what was printed `row` shows, where it is such a box and
+/// can have more or fewer of them.
 fn printed_in(row: &Row) -> Option<usize> {
-    let Body::Box { lines, out: Some(_), .. } = &row.body else { return None };
+    let Body::Box { lines, more, out: Some(_) } = &row.body else { return None };
     let rows = lines.iter().filter(|line| line.sign != feed::RAN && line.sign != feed::CUT && line.sign != feed::CUT_SHORT).count();
-    (row.part == 1 && rows > LEAST).then_some(rows)
+    (row.part == 1 && (rows > LEAST || more.is_some())).then_some(rows)
 }
 
 /// Whether the point `y` of the row, in points from its top, is on its foot.
@@ -82,8 +83,8 @@ mod tests {
         let mut talk = chat();
         let out: String = (1..=40).map(|n| format!("test {n} ... ok\\n")).collect();
         hears(&mut talk, &[
-            r#"{"set":[{"id":"m","kind":"user","turn":"m","at":1,"text":"Test it"}]}"#.into(),
-            format!(r#"{{"set":[{{"id":"s","kind":"step","turn":"m","at":2,"verb":"run","what":"cargo test","state":"done","exit":0,"out":"{out}"}}]}}"#),
+            r#"{"set":[{"id":"u","kind":"user","at":1,"text":"Test it"}]}"#.into(),
+            format!(r#"{{"set":[{{"id":"s","kind":"step","at":3,"verb":"run","title":"Ran","what":"cargo test","state":"done","exit":0,"out":"{out}"}}]}}"#),
         ]);
         talk.opened.steps.insert("s".into());
         talk.opened.rev += 1;

@@ -3,7 +3,7 @@
 //! chosen for them by hand. The words outlive the window, in a file for each
 //! project; the rest stays for as long as the window is open.
 use super::{Joins, Other, Place};
-use crate::app::{kept, new_work::{Aim, LOOSE}};
+use crate::app::{kept, new_work::{Aim, LOOSE}, talk::keyed::Key};
 use crate::models::Choice;
 use std::{
     collections::HashMap,
@@ -31,6 +31,9 @@ pub struct Draft {
     pub words: String,
     /// The pictures and files with them, by their paths.
     pub files: Vec<String>,
+    /// The keys that have a place in the words: held for as long as the
+    /// window is open, and written nowhere (0.54).
+    pub keys: Vec<Key>,
     /// The profile chosen by hand, and whether it opens as a chat, where
     /// that was.
     pub profile: Option<String>,

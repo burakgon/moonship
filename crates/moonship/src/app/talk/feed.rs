@@ -139,6 +139,8 @@ pub enum Body {
     /// each picture, or the pictures of steps, where each is from the row's
     /// left and top.
     Files { chips: Vec<Chip> },
+    /// A film or a sound that plays there (0.54).
+    Film(Rc<super::films::Film>),
 }
 
 /// Words under a bubble or over it, laid out against its right.
@@ -300,6 +302,9 @@ pub fn edge(p: &mut crate::app::card::Paint<'_, '_>, r: crate::app::sidebar::Rec
 /// How wide the button that copies is.
 pub const FOOT: f64 = 28.;
 
+/// The parts of an item's rows that are its films and sounds, from this one on.
+const FILMS: u8 = 60;
+
 /// Whether a step is the setup of a new workspace. Each of several
 /// repositories has one, by an id with its number behind from the second on.
 fn is_setup(id: &str) -> bool {
@@ -455,6 +460,10 @@ pub const SENT: usize = 4 << 10;
 
 /// What stands between a command and what it printed.
 pub const RAN_GAP: f64 = 13.;
+/// The note that the chat's folder is gone, and the button on it that has the
+/// chat go on in another.
+pub(super) const NO_FOLDER: &str = "no-folder";
+pub(super) const CHOOSE_FOLDER: &str = "folder";
 /// Between two texts of a folded turn, beyond a paragraph's space: work was
 /// done between them that is out of sight.
 const APART: f64 = 16.;
@@ -695,13 +704,13 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
         }
         Lay::Markdown(room) | Lay::Report(room) => {
             let mut blocks = super::visual::blocks(written(item), item.open());
-            let stands = super::shown::place(&mut blocks, item);
+            let super::shown::Stand { pictures: stands, films: plays } = super::shown::place(&mut blocks, item);
             super::paths::link(&mut blocks, item);
             super::pulls::numbers::link(&mut blocks, item);
             super::two_named::told(&mut blocks);
             let mut laid = drawing::laid(&blocks, room, Ink::Label, parts);
             laid.drawings.taller += super::shown::higher(&laid);
-            Laid { told: super::paths::told(item), stands, ..laid }
+            Laid { told: super::paths::told(item), stands, plays, ..laid }
         }
         // Agents write a thought as they write an answer: it reads as one,
         // in quieter letters.
@@ -1116,7 +1125,7 @@ impl Cache {
             return None;
         }
         let change = laid.change.as_ref().map(|change| Box::new(change.far()));
-        *laid = Rc::new(Laid { height: laid.height, widest: laid.widest, stub: true, drawings: laid.drawings.far(), change, stands: laid.stands.clone(), ..Laid::default() });
+        *laid = Rc::new(Laid { height: laid.height, widest: laid.widest, stub: true, drawings: laid.drawings.far(), change, stands: laid.stands.clone(), plays: laid.plays.clone(), ..Laid::default() });
         Some(laid.clone())
     }
 
@@ -1343,6 +1352,20 @@ impl<'a> Builder<'a> {
         let chips = tiles(&seen, self.width, Some(fold));
         let (wide, high) = reach(&chips);
         self.push(of, 5, Kind::Pictures, high, 0., wide, Body::Files { chips }, None);
+    }
+
+    /// The films and sounds of an item, each under the other from `left` on, but
+    /// for those that stand somewhere already; what a person sent, against the
+    /// right.
+    fn films(&mut self, item: &Item, (left, room): (f64, f64), sent: bool, leaves: &[usize]) {
+        for film in super::films::of(item).into_iter().filter(|film| !leaves.contains(&film.n)) {
+            let (wide, high) = film.size(room);
+            let (kind, x) = if sent { (Kind::Files, left + room - wide) } else { (Kind::Pictures, left) };
+            if sent && self.rows.last().is_some_and(|row| row.id == item.id) {
+                self.y -= self.space(kind) - CHIP_GAP;
+            }
+            self.push(item, FILMS + film.n.min(38) as u8, kind, high, x, wide, Body::Film(Rc::new(film)), None);
+        }
     }
 
     /// Says how the last row's words are laid out.
@@ -1583,7 +1606,9 @@ impl<'a> Builder<'a> {
                     if !pictures.is_empty() {
                         (x, y) = (0., y + THUMB.1 + CHIP_GAP);
                     }
-                    for f in files.iter().filter(|f| !readable(f) && !is_told(f)) {
+                    // What plays has a row of its own, under these.
+                    let plays = |f: &crate::chat::js::J| item.j.arr("media").iter().any(|film| film.str("file").is_some() && film.str("file") == f.str("path"));
+                    for f in files.iter().filter(|f| !readable(f) && !is_told(f) && !plays(f)) {
                         let name = f.str("name").unwrap_or("file").to_owned();
                         let about = what_it_is(&name, f.num("bytes"));
                         let behind = if about.is_empty() { 0. } else { 8. + text::wide(Style::Entry, &about) };
@@ -1609,7 +1634,10 @@ impl<'a> Builder<'a> {
                             c.x += widest - end;
                         }
                     }
-                    self.push(item, 2, Kind::Files, high, width - widest, widest, Body::Files { chips }, None);
+                    if !chips.is_empty() {
+                        self.push(item, 2, Kind::Files, high, width - widest, widest, Body::Files { chips }, None);
+                    }
+                    self.films(item, (width - room, room), true, &[]);
                 }
                 let most = (width * 0.8 - 28.).max(40.);
                 let below = Below::of(self.c, item, most, width);
@@ -1665,7 +1693,7 @@ impl<'a> Builder<'a> {
                 let long = depth == 0 && !item.open() && laid.folds(most_high, folded) && self.newest != Some(item.id.as_str()) && !self.opened.waits(&item.id) && !self.opened.kept.contains(&item.id);
                 let whole = self.opened.whole.contains(&item.id);
                 let height = if long && !whole { folded } else { laid.height };
-                let there = laid.stands.clone();
+                let (there, plays) = (laid.stands.clone(), laid.plays.clone());
                 self.push(item, 0, Kind::Text, height, indent, room, Body::Text { laid }, None);
                 self.laid_by(Lay::Markdown(room));
                 if long {
@@ -1701,6 +1729,9 @@ impl<'a> Builder<'a> {
                         self.y += 4.;
                         self.push(item, 9, Kind::Pictures, THUMB.1, indent, (x - CHIP_GAP).max(0.), Body::Files { chips }, None);
                     }
+                }
+                if !item.open() {
+                    self.films(item, (indent, room), false, &plays);
                 }
             }
             // What is thought now is the line that says what the agent does:
@@ -1836,6 +1867,11 @@ impl<'a> Builder<'a> {
                 let mut actions: Vec<(String, String)> = item.j.arr("actions").iter().filter_map(button).take(3).collect();
                 if actions.is_empty() {
                     actions.extend(item.j.get("action").and_then(button));
+                }
+                // Where its folder is gone it goes on in another one: in its
+                // Terminal it does that itself.
+                if item.id == NO_FOLDER && !actions.is_empty() && !self.c.state.flag("follows") {
+                    actions.push((CHOOSE_FOLDER.to_owned(), "Choose Folder…".to_owned()));
                 }
                 // Going on at the reset is the line over the field's: the
                 // note stays a record of when the plan ran out.
@@ -2295,6 +2331,7 @@ pub fn words(row: &Row) -> String {
         Body::Pulls { lines, .. } => lines.iter().map(super::pulls::Line::told).collect::<Vec<_>>().join("\n"),
         Body::Foot { .. } => String::new(),
         Body::Files { chips } => chips.iter().map(|c| if c.more > 0 { format!("+{}", c.more) } else { c.name.clone() }).collect::<Vec<_>>().join(", "),
+        Body::Film(film) => film.words(),
     }
 }
 
@@ -2390,6 +2427,7 @@ mod tests {
                 Body::WhatRan { lines } => format!("what ran {}", lines.len()),
                 Body::Pulls { lines, left } => format!("pulls {} of {}", lines.len(), lines.len() + left),
                 Body::Foot { .. } => "foot".into(),
+                Body::Film(film) => format!("film {}", film.name),
                 other => format!("{other:?}").split_whitespace().next().unwrap_or_default().to_owned(),
             })
             .collect()
@@ -2400,6 +2438,19 @@ mod tests {
         for (name, bytes, says) in [("Plan.pdf", Some(2_400_000.), "PDF · 2.4 MB"), ("notes", Some(900.), "900 bytes"), ("a.md", None, "MD"), (".env", None, ""), ("x.some-thing", None, "")] {
             assert_eq!(what_it_is(name, bytes), says, "{name}");
         }
+    }
+
+    /// One that is followed goes on in its Terminal, which looks for its folder
+    /// itself.
+    #[test]
+    fn a_chat_whose_folder_is_gone_offers_to_choose_another() {
+        let offers = |state: &str| {
+            let c = conversation(&[&format!(r#"{{"n":1,"set":[{{"id":"no-folder","kind":"note","at":1,"tone":"warn","text":"The folder /work/orbit is no longer there.","folder":"/work/orbit","action":{{"id":"look-again","name":"Look Again"}}}}],"state":{state}}}"#)]);
+            let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
+            built.rows.iter().find_map(|row| if let Body::Note { actions, .. } = &row.body { Some(actions.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>()) } else { None }).unwrap()
+        };
+        assert_eq!(offers("{}"), ["Look Again", "Choose Folder…"]);
+        assert_eq!(offers(r#"{"follows":true}"#), ["Look Again"]);
     }
 
     #[test]
@@ -3052,6 +3103,10 @@ mod tests {
         };
         assert_eq!(ends("done", r#","ms":8000"#), ["text", "foot"]);
         assert_eq!(ends("stopped", r#","ms":8000"#), ["fold Stopped after 8 s", "text", "foot"]);
+        // By a program it says by which.
+        assert_eq!(ends("stopped", r#","ms":8000,"stopper":{"as":"agent","terminal":7}"#), ["fold Stopped by Terminal 7 after 8 s", "text", "foot"]);
+        assert_eq!(ends("stopped", r#","stopper":{"as":"agent","name":"Codex"}"#), ["fold Stopped by Codex", "text", "foot"]);
+        assert_eq!(ends("stopped", r#","ms":8000,"stopper":{"as":"agent"}"#), ["fold Stopped by an agent after 8 s", "text", "foot"]);
         assert_eq!(ends("failed", r#","ms":8000"#), ["fold Failed after 8 s", "text", "foot"]);
         assert_eq!(ends("unknown", ""), ["fold Cut off", "text", "foot"]);
         // One its plan stopped waits for its plan, in the warning tone; one

@@ -127,6 +127,24 @@ fn what_is_read_stays_where_it_is_as_a_page_over_it_grows() {
     assert_eq!((stands(&talk), line(&talk, "Latency").round()), (Some(200.), title.round()));
 }
 
+/// A page is as high as it is and has nothing to scroll: a link in it to a part
+/// of it takes the chat there.
+#[test]
+fn a_link_to_a_part_of_a_page_takes_the_chat_there() {
+    let mut talk = chat(ASKS);
+    told(&mut talk, &page("one", false));
+    grows(&mut talk, "one", 900.);
+    let number = talk.pages.places.spot("x", at(&talk)).unwrap().number();
+    talk.page_leads(number, 500.);
+    draw(&mut talk);
+    let rows = &talk.built.as_ref().unwrap().1.rows;
+    let top = rows.iter().find_map(|row| laid_of(row)?.decos.iter().find_map(|deco| if let Deco::Drawn { page, .. } = deco { Some(row.y + text_top(row) + page) } else { None })).unwrap();
+    assert_eq!((talk.top.round(), talk.follow), ((top + 500. - 12.).round(), false));
+    // Of a page that is not there any more nothing moves.
+    talk.page_leads(number + 1000, 0.);
+    assert_eq!(talk.top.round(), (top + 500. - 12.).round());
+}
+
 /// A script can tell any place what stands in its page: by itself one runs
 /// only where its agent does everything unasked anyway.
 #[test]

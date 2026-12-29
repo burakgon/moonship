@@ -66,9 +66,12 @@ pub fn stand(text: &str) -> Result<(), String> {
     places(text).into_iter().find(|(_, name, token)| !store(token).is_some_and(|store| store.has(BY, name))).map_or(Ok(()), |(_, name, _)| Err(gone(name)))
 }
 
+/// What a start said and the keys it had, each by its name.
+pub type Taken = (String, Vec<(String, String)>);
+
 /// `text` with the places of a chat's own keys, and the keys: none where it
 /// has no place of a start's.
-pub fn taken(text: &str) -> Result<Option<(String, Vec<(String, String)>)>, String> {
+pub fn taken(text: &str) -> Result<Option<Taken>, String> {
     let places = places(text);
     if places.is_empty() {
         return Ok(None);
@@ -93,6 +96,12 @@ pub fn told(text: &str) -> String {
     })
 }
 
+/// `text` with the places of a chat's own keys, for the page its start came
+/// back to: the keys stay where they are.
+pub fn own(text: &str) -> String {
+    places(text).into_iter().fold(text.to_owned(), |text, (whole, name, _)| text.replace(whole, &format!("⟦{name}⟧")))
+}
+
 /// `text` as a name is made of it: a key by its name alone.
 pub fn plain(text: &str) -> String {
     places(text).into_iter().fold(text.to_owned(), |text, (whole, name, _)| text.replace(whole, name))
@@ -109,6 +118,7 @@ mod tests {
         let words = format!("Publish it with ⟦NPM_TOKEN:{TOKEN}⟧, not ⟦NPM_TOKEN⟧ or ⟦X:12⟧.");
         assert_eq!(places(&words).iter().map(|(_, name, token)| (*name, *token)).collect::<Vec<_>>(), [("NPM_TOKEN", TOKEN)]);
         assert_eq!(plain(&words), "Publish it with NPM_TOKEN, not ⟦NPM_TOKEN⟧ or ⟦X:12⟧.");
+        assert_eq!(own(&words), "Publish it with ⟦NPM_TOKEN⟧, not ⟦NPM_TOKEN⟧ or ⟦X:12⟧.");
         assert_eq!(taken("Nothing here"), Ok(None));
         assert_eq!(told("Nothing here"), "Nothing here");
         // One that is not there any more holds the start.

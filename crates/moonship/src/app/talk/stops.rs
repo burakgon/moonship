@@ -133,6 +133,7 @@ pub(super) fn spots(row: &Row, pans: &[f64]) -> Vec<Spot> {
             button(at, "Try Again");
         }
         Body::Files { chips } => chips.iter().for_each(|chip| button([chip.x, chip.y, chip.width, chip.height], &named(chip))),
+        Body::Film(film) => super::films::stops(film, (row.width, row.height)).iter().for_each(|(at, name)| button(*at, name)),
         Body::WhatRan { lines } => {
             for line in lines {
                 line.tiles.iter().for_each(|tile| button([tile.x, line.y + tile.y, tile.width, tile.height], &named(tile)));
@@ -167,7 +168,10 @@ pub(super) fn spots(row: &Row, pans: &[f64]) -> Vec<Spot> {
             let mut all: Vec<([f64; 4], String)> = laid.decos.iter().filter_map(deco).map(|([x, y, wide, high], name)| ([left + x, top + y, wide, high], name)).collect();
             // One on the web that is not here: what loads it.
             all.extend(laid.shown.iter().filter_map(|one| one.web.as_ref()?.does).map(|(does, [x, y, wide, high])| ([left + x, top + y, wide, high], does.title().to_owned())));
-            all.extend(laid.shown.iter().filter(|one| one.not.is_none()).map(|one| {
+            for (film, chip) in laid.shown.iter().filter_map(|one| Some((one.film.as_ref()?, &one.chip))) {
+                all.extend(super::films::stops(film, (chip.width, chip.height)).into_iter().map(|([x, y, wide, high], name)| ([left + chip.x + x, top + chip.y + y, wide, high], name)));
+            }
+            all.extend(laid.shown.iter().filter(|one| one.not.is_none() && one.film.is_none()).map(|one| {
                 let name = if one.words.is_empty() { named(&one.chip) } else { one.words.to_string() };
                 ([left + one.chip.x, top + one.chip.y, one.chip.width, one.chip.height], name)
             }));
@@ -334,6 +338,11 @@ fn corners(row: &Row, hit: &Hit) -> f64 {
 }
 
 impl Talk {
+    /// All in a row that can be pressed now: a film that is open has more.
+    pub(super) fn spots_of(&self, row: &Row) -> Vec<Spot> {
+        self.films.spots(row, spots(row, self.pans_of(row)))
+    }
+
     /// Whether the conversation has the keyboard, and not the field.
     pub fn walks(&self) -> bool {
         self.walk.on
@@ -436,7 +445,7 @@ impl Talk {
             RIGHT | LEFT if !shift => {
                 if opens == Some(key.code == LEFT) {
                     self.press_chosen(frame);
-                } else {
+                } else if !self.film_moves(key.code == RIGHT) {
                     self.step(frame, if key.code == RIGHT { Way::Along } else { Way::Back });
                 }
             }
@@ -513,7 +522,7 @@ impl Talk {
         let stop = self.walk.at.as_ref()?;
         let rows = &self.built.as_ref()?.1.rows;
         if let Some(k) = rows.iter().position(|row| row.id == stop.id && row.part == stop.part) {
-            let mut all = spots(&rows[k], self.pans_of(&rows[k]));
+            let mut all = self.spots_of(&rows[k]);
             let nth = all.iter().position(|spot| spot.hit == stop.hit).or_else(|| Some(stop.nth.min(all.len().checked_sub(1)?)));
             if let Some(nth) = nth {
                 return Some((k, all.swap_remove(nth)));
@@ -521,7 +530,7 @@ impl Talk {
         }
         let k = rows.partition_point(|row| row.y + row.height < stop.y);
         let mut near = (k..rows.len().min(k + 12)).chain((k.saturating_sub(12)..k.min(rows.len())).rev());
-        near.find_map(|k| Some((k, spots(&rows[k], self.pans_of(&rows[k])).into_iter().next()?)))
+        near.find_map(|k| Some((k, self.spots_of(&rows[k]).into_iter().next()?)))
     }
 
     /// From which height of the conversation to which is in sight, under the
@@ -567,7 +576,7 @@ impl Talk {
             if way.on() && row.y > bottom + far || !way.on() && row.y + row.height < top - far {
                 break;
             }
-            let all = spots(row, self.pans_of(row));
+            let all = self.spots_of(row);
             let own = from.as_ref().filter(|(at, _)| *at == k).and_then(|(_, spot)| all.iter().position(|other| other.hit == spot.hit));
             let there = |spot: &Spot| [spot.at[0] + row.x, spot.at[1] + row.y, spot.at[2], spot.at[3]];
             let fits = |n: &usize| {
@@ -699,6 +708,7 @@ pub(super) mod tests {
             r#"{"id":"s2","kind":"step","turn":"t","at":5,"verb":"run","title":"Ran","what":"cargo test","out":"running 42 tests","state":"done","exit":0}"#,
             r#"{"id":"x","kind":"text","turn":"t","at":6,"text":"Read [the notes](https://example.com/notes), `src/list.rs:42` and [**all** of it](https://example.com/all)."}"#,
             r#"{"id":"u2","kind":"user","at":7,"state":"failed","text":"And the order?"}"#,
+            r#"{"id":"f","kind":"text","at":8,"text":"The tour:\n\n![The tour](out/tour.mp4)\n\nAnd what was said.","media":[{"n":0,"file":"/orbit/out/tour.mp4","name":"tour.mp4","type":"video/mp4","play":"film","bytes":3145728,"ms":83000,"w":1920,"h":1080,"as":"out/tour.mp4"},{"n":1,"file":"/orbit/call.m4a","name":"call.m4a","type":"audio/mp4","play":"sound","bytes":90000,"as":"call.m4a"}]}"#,
         ]);
         c.apply(&J::parse(r#"{"n":2,"state":{"can":["instead"],"pulls":[{"url":"https://github.com/team/orbit/pull/3","repo":"team/orbit","number":3,"own":true,"title":"Keep the list in its order","state":"open","base":"main","head":"a1","add":64,"del":12,"checks":{"of":5,"passed":5,"failed":0,"running":0},"next":"merge","methods":["squash","merge"]}]}}"#).unwrap());
         c
@@ -725,6 +735,9 @@ pub(super) mod tests {
                 let not_met = |hit: &Hit| match hit {
                     Hit::Text(_) => true,
                     Hit::Act(Act::Copy(_)) => row.act.is_some(),
+                    // Pulled by the pointer alone: for the keys the box has
+                    // its lines for more.
+                    Hit::Grip(_) => true,
                     _ => false,
                 };
                 let from = if matches!(row.body, Body::Bubble { .. }) { -240. } else { 0. };
@@ -739,7 +752,7 @@ pub(super) mod tests {
             }
         }
         // Of each of these there was one; a diagram has its own among them.
-        assert_eq!(met.into_iter().collect::<Vec<_>>(), ["Act", "Copy", "File", "Link", "Page", "Part", "Picture", "Read"]);
+        assert_eq!(met.into_iter().collect::<Vec<_>>(), ["Act", "Copy", "File", "Film", "Link", "Page", "Part", "Picture", "Read"]);
     }
 
     #[test]

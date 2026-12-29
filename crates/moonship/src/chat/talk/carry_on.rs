@@ -216,19 +216,25 @@ impl Talk {
     /// long as a failure has anything else that helps. A client does that by
     /// itself, signs the account in or has another model chosen, and then
     /// goes on by the same note.
-    pub(super) fn carries_on(&mut self, request: &J) -> Option<Result<J, String>> {
+    pub(super) fn carries_on(&mut self, request: &J, driver: &mut dyn Driver) -> Option<Result<J, String>> {
         let action = request.str("action").filter(|action| request.str("do") == Some("act") && [GO, COMPACT].contains(action))?;
         let note = request.str("id").and_then(|id| self.item(id)).unwrap_or_default();
         let offered = note.arr("actions").iter().chain(note.get("action")).any(|offered| offered.str("id") == Some(action));
         if !offered && !(action == GO && helps(&note)) {
             return Some(Err("It went on already.".to_owned()));
         }
-        let asks = if action == GO { J::obj().with("do", "send").with("text", self.words()) } else { J::obj().with("do", "compact") };
+        let asks = if action == GO { J::obj().with("do", "send").with("text", self.words(&note, driver)) } else { J::obj().with("do", "compact") };
         Some(Ok(asks.with("key", request.str("key").unwrap_or_default())))
     }
 
     /// The words that go on with it: they name what ended with it, unfinished.
-    fn words(&self) -> String {
+    fn words(&self, pressed: &J, driver: &mut dyn Driver) -> String {
+        let flows = pressed.str("turn").and_then(|turn| self.flows_left(turn, driver));
+        let words = self.words_of_lost();
+        flows.map_or_else(|| words.clone(), |flows| format!("{words} {flows}"))
+    }
+
+    fn words_of_lost(&self) -> String {
         let note = self.carries.as_deref().and_then(|id| self.item(id)).unwrap_or_default();
         let ended: Vec<J> = note.arr("lost").iter().filter_map(J::as_str).filter_map(|id| self.item(id)).collect();
         match crate::chat::lost::names(&ended) {

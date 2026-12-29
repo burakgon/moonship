@@ -457,10 +457,16 @@ impl Journal {
 
     /// The item whose line is at `place`.
     pub fn read(&self, place: (u64, u32)) -> Option<J> {
-        let mut bytes = vec![0; place.1 as usize];
-        self.file.read_exact_at(&mut bytes, place.0).ok()?;
-        J::parse(std::str::from_utf8(&bytes).ok()?)
+        read_in(&self.file, place)
     }
+}
+
+/// The item whose line is at `place` of a journal that is read beside its
+/// program (`Journal::beside`).
+pub fn read_in(file: &File, place: (u64, u32)) -> Option<J> {
+    let mut bytes = vec![0; place.1 as usize];
+    file.read_exact_at(&mut bytes, place.0).ok()?;
+    J::parse(std::str::from_utf8(&bytes).ok()?)
 }
 
 /// What a journal had when it was asked for, from its beginning.

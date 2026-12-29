@@ -220,6 +220,13 @@ pub struct Offered {
 /// own (⌥T, `talk::panels`), which this window takes.
 const THINKING_KEY: &str = if cfg!(target_os = "macos") { "⌥T" } else { "Alt+T" };
 
+/// The commands whose keys take the first models while the picker shows
+/// them: a Terminal's by its number, ⌘1 to ⌘9.
+pub const NUMBERED: [Command; 9] = [
+    Command::Terminal1, Command::Terminal2, Command::Terminal3, Command::Terminal4, Command::Terminal5,
+    Command::Terminal6, Command::Terminal7, Command::Terminal8, Command::LastTerminal,
+];
+
 /// The options of a chat, by their ids, in the order of its columns.
 const HELD: [&str; 2] = ["model", "effort"];
 
@@ -2391,6 +2398,34 @@ impl AgentPicker {
         }
     }
 
+    /// ⌘1 to ⌘9: the model of that row is taken, as with a press on it. None
+    /// where no models show, or fewer.
+    pub fn number(&mut self, row: usize) -> Option<Outcome> {
+        if !self.models_show() {
+            return None;
+        }
+        let value = self.model_choices().get(row)?.value.clone();
+        self.door = None;
+        Some(self.press_model(value))
+    }
+
+    /// Whether the models stand on the card, with their numbers.
+    pub fn models_show(&self) -> bool {
+        !self.finding() && self.columns_in_use().contains(&Column::Model)
+    }
+
+    fn press_model(&mut self, value: String) -> Outcome {
+        self.column = Column::Model;
+        if self.use_ == Use::Fixed {
+            // The first step, where an effort is chosen after it.
+            self.lit = None;
+            let last = !self.effort_open();
+            return self.talk(0, value, last);
+        }
+        self.set_model(value);
+        self.changed()
+    }
+
     /// The keys of *fixed*: ↑ ↓ show another value in the column that has
     /// the highlight, Return takes the one shown and closes, → ← go between
     /// the columns and leave it, and so does Esc, which closes.
@@ -2445,12 +2480,7 @@ impl AgentPicker {
             MouseKind::Down if mouse.button == 0 && mouse.modifiers & modifiers::SHIFT != 0 && self.adds != Adds::No && matches!(part, Some(Part::Row(_) | Part::Found(_) | Part::Model(_) | Part::Effort(_))) => part.map_or(Outcome::Stay, |part| self.adds_one(&part)),
             // In *fixed* a model is the first step, an effort the last.
             MouseKind::Down if mouse.button == 0 && self.use_ == Use::Fixed => match part {
-                Some(Part::Model(value)) => {
-                    self.column = Column::Model;
-                    self.lit = None;
-                    let last = !self.effort_open();
-                    self.talk(0, value, last)
-                }
+                Some(Part::Model(value)) => self.press_model(value),
                 Some(Part::Effort(value)) => {
                     self.column = Column::Effort;
                     self.lit = None;
@@ -2483,11 +2513,7 @@ impl AgentPicker {
                     Some(Part::Found(at)) => self.take(at),
                     Some(Part::Go(row)) => self.widen_on(row),
                     Some(Part::Row(row)) => self.press_row(row),
-                    Some(Part::Model(value)) => {
-                        self.set_model(value);
-                        self.column = Column::Model;
-                        self.changed()
-                    }
+                    Some(Part::Model(value)) => self.press_model(value),
                     Some(Part::Effort(value)) => {
                         self.effort = value;
                         self.column = Column::Effort;
@@ -2718,10 +2744,10 @@ impl AgentPicker {
             }
         }
         for (choices, column) in [(&layout.models, Column::Model), (&layout.efforts, Column::Effort)] {
-            for (choice, r) in choices {
+            for (at, (choice, r)) in choices.iter().enumerate() {
                 let part = if column == Column::Model { Part::Model(choice.value.clone()) } else { Part::Effort(choice.value.clone()) };
                 let fixed = column == Column::Effort && layout.efforts_fixed;
-                draw_option(p, theme, *r, choice, choice.holds && self.column == column && self.door.is_none() && !fixed, self.hover.as_ref() == Some(&part) && !fixed);
+                draw_option(p, theme, *r, choice, &key_of_row(column, at), choice.holds && self.column == column && self.door.is_none() && !fixed, self.hover.as_ref() == Some(&part) && !fixed);
             }
         }
         // What the profile starts with besides: its arguments as they are
@@ -2791,7 +2817,7 @@ impl AgentPicker {
             let on = self.keys_on(choices.iter().map(|(choice, _)| choice)).filter(|_| self.column == column);
             for (at, (choice, r)) in choices.iter().enumerate() {
                 let part = if column == Column::Model { Part::Model(choice.value.clone()) } else { Part::Effort(choice.value.clone()) };
-                draw_option(p, theme, *r, choice, on == Some(at), self.hover.as_ref() == Some(&part));
+                draw_option(p, theme, *r, choice, &key_of_row(column, at), on == Some(at), self.hover.as_ref() == Some(&part));
             }
         }
         // The switches, under a rule; Thinking with its key beside it.
@@ -3398,9 +3424,16 @@ fn draw_key(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, end: i32, words: &str
     r.x
 }
 
+/// The keys that take the model of a row: none past the ninth, nor for an
+/// effort.
+fn key_of_row(column: Column, at: usize) -> String {
+    NUMBERED.get(at).filter(|_| column == Column::Model).map(|command| super::shortcuts::label(*command)).unwrap_or_default()
+}
+
 /// A value of the model or effort column: the one that holds with a tick, as
-/// in a menu, on the hover's colour; the one that has the keys on the tab's.
-fn draw_option(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, choice: &Choice, keys: bool, hover: bool) {
+/// in a menu, on the hover's colour, any other with the keys that take it
+/// where there is room for them; the one that has the keys on the tab's.
+fn draw_option(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, choice: &Choice, key: &str, keys: bool, hover: bool) {
     let c = &theme.chrome;
     // What is said of it under its name, where the row is that high.
     let under = !choice.about.is_empty() && r.height > p.px(OPTION);
@@ -3412,8 +3445,13 @@ fn draw_option(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, choice: &Choice, k
         p.sized(Rect { x: r.x + r.width - p.px(10. + 14.), width: p.px(14.), ..name_line }, Icon::Check, 14., c.secondary);
     }
     let x = r.x + p.px(10.);
-    let room = r.width - p.px(10. + if choice.holds { 30. } else { 10. });
+    let mut room = r.width - p.px(10. + if choice.holds { 30. } else { 10. });
     let wide = p.px(Style::Quiet.wide(&choice.name)) + 1;
+    let key_wide = p.px(Style::Message.wide(key)) + 1;
+    if !key.is_empty() && !choice.holds && room >= wide + p.px(8.) + key_wide {
+        p.text(Rect { x: x + room - key_wide, width: key_wide, ..name_line }, key, Style::Message, Align::End, c.tertiary);
+        room -= key_wide + p.px(8.);
+    }
     p.text(Rect { x, width: wide.min(room), ..name_line }, &choice.name, Style::Quiet, Align::Start, c.label);
     if under {
         let words = said_room(r.width, p.scale);
@@ -3798,6 +3836,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// ⌘1 to ⌘9 take the model of a row as a press on it does, and only those
+    /// rows say a key.
+    #[test]
+    fn the_first_nine_models_are_taken_by_their_number() {
+        let (mut picker, _) = over_a_chat("m1", 12);
+        let mut taken = |row: usize| if let Some(Outcome::Talk(option, value, _)) = picker.number(row) { format!("{option} {value}") } else { "nothing".into() };
+        assert_eq!([taken(2), taken(8), taken(40)], ["model m2", "model m8", "nothing"]);
+        assert!(picker.models_show() && !AgentPicker::new(Connection::default(), Offers::default(), Use::Choose, Rect::default()).models_show());
+        assert_eq!(key_of_row(Column::Model, 8), super::super::shortcuts::label(Command::LastTerminal));
+        assert_eq!([key_of_row(Column::Model, 9), key_of_row(Column::Effort, 0)], ["", ""]);
     }
 
     /// Each in its row under the efforts, with what it costs in its tip: a

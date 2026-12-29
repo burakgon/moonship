@@ -407,7 +407,7 @@ fn a_picture_a_command_saved_of_a_page_stands_at_its_step() {
     let pictures = |id: &str| t.item(id).unwrap().arr("pictures").iter().filter_map(|one| one.str("file").map(str::to_owned)).collect::<Vec<_>>();
     assert_eq!((pictures("s1"), pictures("s2"), pictures("s3")), (vec![shot.display().to_string()], vec![], vec![]));
     let ran = t.item("t1").unwrap().get(RAN).cloned().unwrap();
-    assert_eq!(ran.text(), format!(r#"{{"line":"pictures","pictures":1,"clips":[{{"step":"s2","path":"{}","bytes":4200}}]}}"#, clip.display()));
+    assert_eq!(ran.text(), format!(r#"{{"line":"pictures","pictures":1,"clips":[{{"step":"s2","path":"{0}","bytes":4200}}],"media":[{{"n":0,"file":"{0}","name":"clip.mp4","type":"video/mp4","play":"film","bytes":4200}}]}}"#, clip.display()));
     // A picture of long before is another.
     let old = std::time::SystemTime::now() - Duration::from_secs(3600);
     std::fs::File::options().write(true).open(&shot).unwrap().set_modified(old).unwrap();

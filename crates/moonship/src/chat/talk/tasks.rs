@@ -131,7 +131,8 @@ mod tests {
             task.on = true;
             task
         };
-        let book = store::Book { tasks: vec![task("a1", "claude", "s1"), task("b2", "codex", "s1"), task("c3", "claude", "s2")], ..Default::default() };
+        let mut book = store::Book::default();
+        book.tasks = vec![task("a1", "claude", "s1"), task("b2", "codex", "s1"), task("c3", "claude", "s2")];
         let told_here = of(&book, "claude", "s1", 1_700_000_000);
         assert_eq!(told_here.iter().filter_map(|task| task.str("id")).collect::<Vec<_>>(), ["a1"]);
         assert_eq!(told_here[0].num("next"), Some(1_700_003_600_000.0));

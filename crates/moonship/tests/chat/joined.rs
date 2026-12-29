@@ -120,7 +120,7 @@ fn a_codex_in_a_terminal_is_a_chat_from_its_first_message_and_takes_what_is_said
     assert!(first.contains(r#""agent":"codex","name":"Codex","folder":"/"#), "{first}");
     assert!(first.contains(r#""text":"hello from there","files":[],"state":"sent","by":"Terminal""#), "{first}");
     assert!(first.contains(r#""text":"You said: hello from there""#) && first.contains(r#""end":"done""#), "{first}");
-    assert!(first.contains(r#""follows":true"#) && but_options(&first).contains(r#""can":["images","queue","steer","back","fork","side","mcp","shell","review","clear","compact","anew","move","change","together","draft","secrets","instead","fork-check","status","kin","brief","export","save-plan","memory","room","agents","rules","name"]"#), "{first}");
+    assert!(first.contains(r#""follows":true"#) && but_options(&first).contains(r#""can":["images","queue","steer","back","fork","side","mcp","shell","review","clear","compact","anew","move","change","together","draft","media","task","secrets","instead","fork-check","status","kin","brief","export","save-plan","memory","room","agents","rules","name","agent"]"#), "{first}");
     // What is said there comes as it is said, word by word.
     ms.ok(&["write", &id, "and more\r"]);
     let more = turn(&mut client, "done");
@@ -275,10 +275,12 @@ fn where_a_sign_ins_browser_ended_is_handed_on_to_codex() {
         format!("http://127.0.0.1:{port}/callback/k1")
     };
     let at = begins(&mut client);
-    // Another address than the one it waits at is told apart here.
-    for wrong in ["https://login.example/done?code=c0de&state=s1".to_owned(), at.clone(), format!("{at}/more?code=c0de&state=s1")] {
+    // Another address than the one it waits at is told apart here, and so is
+    // one that says nothing of a sign-in.
+    let (another, not_whole) = ("This is not the address of this sign-in.", "Paste the whole address the browser ended on.");
+    for (wrong, says) in [("https://login.example/done?code=c0de&state=s1".to_owned(), another), (at.clone(), not_whole), (format!("{at}/more?code=c0de&state=s1"), another)] {
         let told = finish(&mut client, &wrong);
-        assert!(told.contains("Paste the whole address the browser ended on."), "{wrong}: {told}");
+        assert!(told.contains(says), "{wrong}: {told}");
     }
     let told = finish(&mut client, &format!("{at}?code=c0de&state=s1"));
     assert!(told.contains(r#""name":"linear","state":"on""#) && told.contains(r#""name":"find""#), "{told}");

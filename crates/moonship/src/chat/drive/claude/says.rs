@@ -113,13 +113,12 @@ pub(in crate::chat::drive) fn held_back(told: &J) -> Option<J> {
     let text = match (told.str("state"), told.str("outcome"), told.str("cause")) {
         (Some("dropped"), Some("expired"), _) => format!("A message from {from} was not taken in time, so it was not delivered."),
         (Some("held"), _, Some(cause)) => {
-            let why = match cause {
-                "mode-mismatch" => ": it runs with other permissions",
-                "no-mode-asserted" => ": it did not say which permissions it runs with",
-                "explicit-setting" | "invalid-setting" => ": your Claude Code settings hold such messages (crossSessionInbound)",
-                _ => "",
-            };
-            format!("A message from {from} is held back and was not delivered{why}.")
+            match cause {
+                "mode-mismatch" => format!("A message from {from} is held back and was not delivered: it runs with other permissions."),
+                "no-mode-asserted" => format!("A message from {from} is held back and was not delivered: it did not say which permissions it runs with."),
+                "explicit-setting" | "invalid-setting" => format!("A message from {from} is held back and was not delivered: your Claude Code settings hold such messages (crossSessionInbound)."),
+                _ => format!("A message from {from} is held back and was not delivered."),
+            }
         }
         _ => return None,
     };

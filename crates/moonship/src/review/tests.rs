@@ -473,8 +473,8 @@ fn a_turns_own_changes_come_between_its_two_trees_and_the_call_travels_whole() {
 }
 
 /// A saved workspace's file is asked for its picture: that goes over the
-/// wire as it was made, and its answer is read back as sent. A Terminal's
-/// folder is never asked so.
+/// wire as it was made, and its answer is read back as sent. So is a Terminal's
+/// (0.54), which has no conflict to settle block by block.
 #[test]
 fn the_asks_of_a_chosen_file_go_over_the_wire_whole() {
     use crate::review::transport::Ask;
@@ -491,13 +491,45 @@ fn the_asks_of_a_chosen_file_go_over_the_wire_whole() {
     // A commit's file has no conflict.
     let commit = Call::workspace("00112233445566778899aabbccddeeff").unwrap().compare([1; 32]).select(&list, &list.files[0]);
     assert_eq!(sent(commit.asking(Ask::Blocks)), None);
-    let terminal = Call::list(4, "/w").select(&list, &list.files[0]).asking(Ask::Picture { after: true });
-    assert_eq!(sent(terminal), None);
+    let terminal = || Call::list(4, "/w").select(&list, &list.files[0]);
+    assert_eq!(sent(terminal().asking(Ask::Blocks)), None);
+    let picture = terminal().asking(Ask::Picture { after: true });
+    assert_eq!(sent(picture.clone()), Some(crate::wire::Request::Review(picture)));
+    assert_eq!(sent(terminal().confirm([7; 32])), Some(crate::wire::Request::Review(terminal().confirm([7; 32]))));
     // Its answer comes back as it was sent.
     let picture = || Answer::Picture(vec![0x89, b'P', b'N', b'G']);
     assert_eq!(transport::decode(&transport::encode(Ok(picture()))[4..], &chosen.clone().asking(Ask::Picture { after: true })), Some(Ok(picture())));
     // A patch is no picture.
     assert_eq!(transport::decode(&transport::encode(Ok(Answer::Picture(vec![1])))[4..], &chosen), None);
+}
+
+/// A picture that was changed or deleted is told as it was and as it is, in a Terminal's
+/// folder as in a saved workspace's (0.54), and nothing where that side has none.
+#[test]
+fn a_changed_picture_is_told_on_both_sides_also_in_a_terminals_folder() {
+    use crate::review::transport::Ask;
+    let repo = Repo::new();
+    for (name, bytes) in [("changed.png", "one"), ("gone.webp", "two")] {
+        repo.save(name, bytes);
+    }
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "start"]);
+    repo.save("changed.png", "three");
+    repo.save("new.png", "four");
+    std::fs::remove_file(repo.0.join("gone.webp")).unwrap();
+    for call in [Call::list(4, "/w"), Call::workspace("00112233445566778899aabbccddeeff").unwrap()] {
+        let Ok(Answer::Files(list)) = transport::perform(&repo.0, call.clone()) else { panic!() };
+        let side = |name: &str, after: bool| {
+            let file = list.files.iter().find(|file| file.path == name).unwrap();
+            match transport::perform(&repo.0, call.clone().select(&list, file).asking(Ask::Picture { after })) {
+                Ok(Answer::Picture(bytes)) => String::from_utf8(bytes).unwrap(),
+                other => panic!("{name}, {after}: {other:?}"),
+            }
+        };
+        assert_eq!([side("changed.png", false), side("changed.png", true)], ["one", "three"]);
+        assert_eq!([side("gone.webp", false), side("gone.webp", true)], ["two", ""]);
+        assert_eq!([side("new.png", false), side("new.png", true)], ["", "four"]);
+    }
 }
 
 /// A window that settles a conflict block by block asks a file in conflict

@@ -152,6 +152,11 @@ fn forward(provider: Provider, deadline: Instant) -> Option<()> {
     Some(())
 }
 
+/// What keeps an agent's command apart from the rest of the computer, as Codex
+/// does on Linux, and ends with it: no more a program of its own than a shell.
+/// Linux cuts a name after fifteen letters.
+const WRAPS: [&str; 3] = ["bwrap", "codex-linux-sandbox", "codex-linux-san"];
+
 /// Bind to the reporting program through its command interpreters.
 /// A claimed Terminal number cannot
 /// change this ancestry or assert a conversation on another machine.
@@ -166,14 +171,15 @@ impl Event {
                 return None;
             }
             let p = sys::process(pid)?;
+            let passes = crate::core::SHELLS.contains(&p.name.as_str()) || self.provider == Provider::Local && WRAPS.contains(&p.name.as_str());
             if match self.provider {
                 Provider::Codex => p.name == "codex",
                 Provider::Claude => matches!(p.name.as_str(), "claude" | "claude-code" | "node"),
-                Provider::Local | Provider::Chat => pid == top || !crate::core::SHELLS.contains(&p.name.as_str()),
+                Provider::Local | Provider::Chat => pid == top || !passes,
             } {
                 return Some((pid, p.started));
             }
-            if !crate::core::SHELLS.contains(&p.name.as_str()) {
+            if !passes {
                 return None;
             }
             pid = p.parent;

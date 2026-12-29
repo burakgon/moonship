@@ -499,7 +499,7 @@ impl Follow {
             return quiet.take(self.reader.take());
         }
         if let Some(name) = self.reader.called.news() {
-            self.events.push(Event::Head(J::obj().with("title", name)));
+            self.events.push(super::called(&name, self.reader.called.person().is_some()));
         }
         for event in self.reader.take() {
             let Event::Set(mut item) = event else {

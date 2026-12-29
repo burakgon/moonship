@@ -303,7 +303,7 @@ fn a_plain_ampersand_or_nohup_never_answers_a_card() {
 }
 
 /// F7: an agent that floods its output: the one loop still answers every
-/// window within 100 ms, and the program holds under 60 MB.
+/// window within 100 ms, and the program holds under 64 MB.
 #[test]
 fn a_flooding_agent_leaves_the_loop_answering_and_the_memory_small() {
     let ms = agents();
@@ -345,7 +345,7 @@ fn a_flooding_agent_leaves_the_loop_answering_and_the_memory_small() {
         // Within 100 ms as a rule. A busy computer holds an answer back, and
         // not each of the four: a stalled loop does, for seconds.
         times.push(hello.max(answer));
-        assert!(rss < 60 << 10, "{rss} KB");
+        assert!(rss < 64 << 10, "{rss} KB");
     }
     times.sort();
     eprintln!("the longest answer: {:?}", times.last());

@@ -258,7 +258,8 @@ fn metadata(line: &str, provider: &str) -> Option<Vec<Model>> {
             .map(str::to_owned)
             .collect();
         let level = field(row, "defaultReasoningEffort").filter(|s| efforts.iter().any(|e| e == s)).unwrap_or("");
-        let m = Model { id: id.into(), label: field(row, "displayName").unwrap_or(id).into(), efforts, default: level.into() };
+        let label = field(row, "displayName").map_or_else(|| id.to_owned(), |name| versioned(name, id));
+        let m = Model { id: id.into(), label, efforts, default: level.into() };
         if m.valid() {
             models.push(m);
         }
@@ -267,6 +268,31 @@ fn metadata(line: &str, provider: &str) -> Option<Vec<Model>> {
         models[..=at].rotate_right(1);
     }
     Some(models)
+}
+
+/// A model's name as Claude's id for it reads: `claude-haiku-4-5-20251001` is
+/// "Haiku 4.5", `claude-sonnet-5[1m]` "Sonnet 5"; another id is itself.
+pub fn claude_name(id: &str) -> String {
+    let bare = id.split('[').next().unwrap_or(id);
+    let Some(rest) = bare.strip_prefix("claude-") else { return id.to_owned() };
+    let mut parts = rest.split('-');
+    let Some(family) = parts.next().filter(|f| f.chars().all(|c| c.is_ascii_alphabetic()) && !f.is_empty()) else { return id.to_owned() };
+    let version: Vec<&str> = parts.take_while(|p| p.len() < 8 && p.chars().all(|c| c.is_ascii_digit())).collect();
+    if version.is_empty() {
+        return id.to_owned();
+    }
+    format!("{}{} {}", family[..1].to_uppercase(), &family[1..], version.join("."))
+}
+
+/// The `name` that Claude lists the model `id` under, with its version, which
+/// its list may say beside it alone: "Opus" is "Opus 5.6".
+pub fn versioned(name: &str, id: &str) -> String {
+    let whole = claude_name(id);
+    let family = whole.split_once(' ').map_or("", |(family, _)| family);
+    match name.strip_prefix(family).filter(|rest| !family.is_empty() && (rest.is_empty() || rest.starts_with(" ("))) {
+        Some(rest) => whole + rest,
+        None => name.to_owned(),
+    }
 }
 
 fn listed(provider: &str, line: &str, list: &mut Vec<Model>) {
@@ -540,5 +566,8 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!((list[0].id.as_str(), &list[0].efforts[..]), ("f-2", &["high".to_owned(), "max".to_owned()][..]));
         assert!(list[1].efforts.is_empty());
+        // Each by its version, which the list may say beside its name alone.
+        let line = r#"{"response":{"response":{"models":[{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus"},{"value":"haiku","resolvedModel":"claude-haiku-5-5","displayName":"Haiku 5.5"}]}}}"#;
+        assert_eq!(metadata(line, "claude").unwrap().into_iter().map(|m| m.label).collect::<Vec<_>>(), ["Opus 5.6", "Haiku 5.5"]);
     }
 }

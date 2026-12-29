@@ -419,6 +419,36 @@ mod tests {
         assert!(t.within.others.wake().is_some());
     }
 
+    /// A run that the plan's limit cut short says that it completed: the words
+    /// that go on once the plan starts anew name it, and no other.
+    #[test]
+    fn what_goes_on_after_the_plan_names_the_runs_that_it_cut_short() {
+        let records = Records::new("agents-cut");
+        let kept = side::folder(&records.main()).join("workflows");
+        let run = |name: &str, lines: &[&str]| {
+            std::fs::create_dir_all(kept.join(name)).unwrap();
+            std::fs::write(kept.join(name).join("journal.jsonl"), lines.join("\n")).unwrap();
+        };
+        let (one, two) = (r#"{"type":"started","agentId":"m1","label":"parser","phase":"Review"}"#, r#"{"type":"started","agentId":"m2","label":"notes","phase":"Review"}"#);
+        let done = |id: &str| format!(r#"{{"type":"result","agentId":"{id}","result":"Fine."}}"#);
+        run("wf_cut", &[one, two, &done("m1"), r#"{"type":"result","agentId":"m2","result":null}"#]);
+        run("wf_whole", &[one, &done("m1")]);
+        let mut t = talk("agents-cut");
+        t.put(request(r#"{"id":"t1","kind":"turn","began":1000}"#));
+        for (id, what, run) in [("w", "review-orbit", "wf_cut"), ("x", "count-orbit", "wf_whole")] {
+            let mut step = step(id, what, "done", 1.0);
+            step.set("agent", J::obj().with("run", run));
+            t.put(step);
+        }
+        let mut there = There(&records);
+        t.put(request(r#"{"id":"t1","kind":"turn","began":1000,"end":"stopped","by":"plan"}"#));
+        let words = t.flows_left("t1", &mut there).unwrap();
+        assert!(words.contains("“review-orbit” (run wf_cut: 1 of its 2 sub-agents did not finish).") && !words.contains("count-orbit"), "{words}");
+        // One that a person stopped is nobody's to take up again.
+        t.put(request(r#"{"id":"t1","kind":"turn","began":1000,"end":"stopped","by":"Ada's iPhone"}"#));
+        assert_eq!(t.flows_left("t1", &mut there), None);
+    }
+
     #[test]
     fn what_becomes_of_one_that_another_began_is_told_as_long_as_somebody_is_there() {
         let records = Records::new("agents-later");

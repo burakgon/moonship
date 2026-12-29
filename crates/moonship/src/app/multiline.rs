@@ -72,8 +72,15 @@ struct Layout {
     /// written, and as they are drawn.
     told: Rc<Vec<Piece>>,
     laid: Vec<Laid>,
-    /// What of it looks as it will read.
+    /// What of it looks as it will read, and whether anything does.
     marks: Vec<marks::Shown>,
+    marked: bool,
+}
+
+/// Whether what is written in a chat's field looks as it will read, from now
+/// on (0.54).
+pub fn show_marks(does: bool) {
+    marks::show(does);
 }
 
 #[derive(Debug)]
@@ -417,6 +424,7 @@ impl Editor {
             let mut cached = self.layout.borrow_mut();
             if cached.room != a.r.width
                 || cached.scale != a.scale
+                || cached.marked != marks::shown_now()
                 || !f.composing.is_empty()
                 || !heard.is_empty()
                 || cached.text != f.value
@@ -445,6 +453,7 @@ impl Editor {
                     told,
                     laid,
                     marks,
+                    marked: marks::shown_now(),
                 };
                 self.reveal.set(true);
             }
@@ -552,8 +561,9 @@ impl Editor {
         self.field.set_cursor(at + s.len(), false);
         self.remember(before, at..end, &s);
         // A row that closes a block of code takes the place of the one that
-        // was made for it when it was opened.
-        if matches!(s.as_str(), "`" | "~") && self.prose() && let Some(gone) = code::closed(&self.field.value, self.field.cursor) {
+        // was made for it when it was opened. A dead key can give two of its
+        // signs at once.
+        if matches!(s.as_str(), "`" | "``" | "```" | "~" | "~~" | "~~~") && self.prose() && let Some(gone) = code::closed(&self.field.value, self.field.cursor) {
             self.field.value.replace_range(gone, "");
             self.closed = Some((self.field.value.len(), self.field.cursor));
         }
@@ -954,6 +964,7 @@ impl Editor {
                 Some(Ink::Sign) => theme.chrome.tertiary,
                 Some(Ink::Link) if ink == theme.chrome.label => theme.accent(),
                 Some(Ink::Struck) => theme.chrome.secondary,
+                Some(Ink::Code(tone)) if ink == theme.chrome.label => tone.ink(theme),
                 _ => ink,
             };
             if shown.is_some_and(|shown| shown.ink == Ink::Dot) {

@@ -1100,9 +1100,15 @@ impl Repo {
                 self.keep(conversation, &laid, "what a pull or a merge brought in")?;
             }
         }
-        let told = self.git(&["diff-tree", "-r", "-z", "--raw", "--numstat", "-M", named::MOVED_AMONG, &from, after, "--", &self.spec()], &[], None)?;
-        let (counts, file) = named::counts(&told, &self.scope);
+        let (counts, file) = self.between(&from, after)?;
         Ok(Turn { from, to: after.to_owned(), counts, file, brought: brought.len() })
+    }
+
+    /// What changed from tree `from` to tree `to`, and the one file it is of
+    /// where it is one.
+    pub(super) fn between(&self, from: &str, to: &str) -> Result<(Counts, Option<String>), String> {
+        let told = self.git(&["diff-tree", "-r", "-z", "--raw", "--numstat", "-M", named::MOVED_AMONG, from, to, "--", &self.spec()], &[], None)?;
+        Ok(named::counts(&told, &self.scope))
     }
 
     /// The paths that commits in `old..new` older than `began` changed.

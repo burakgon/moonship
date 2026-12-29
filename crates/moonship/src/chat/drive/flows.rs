@@ -185,6 +185,16 @@ fn members(journal: &str) -> Vec<Member> {
     all
 }
 
+/// How many members of run `run` came to no good end, and how many it had: none
+/// where all did. One that its plan or its service left without an answer has
+/// none written down.
+pub fn left(kept: &Path, run: &str) -> Option<(usize, usize)> {
+    let journal = kept.join("workflows").join(Some(run).filter(|run| valid(run))?).join("journal.jsonl");
+    let members = members(&read(&journal)?);
+    let left = members.iter().filter(|member| member.ended != Some("done") || member.said.is_none()).count();
+    (left > 0).then_some((left, members.len()))
+}
+
 /// What the step of a run says of its `members`, in whatever order: for
 /// each phase its name, how many it has, how many are done and how many
 /// failed, and the first of them all by their steps.
@@ -271,6 +281,10 @@ mod tests {
         std::fs::write(kept.with_file_name("workflows").join("wf_1-2.json"), r#"{"status":"killed"}"#).unwrap();
         assert_eq!(words(&flows.look(&all)), ["review:notes stopped in t1: -"]);
         assert!(!flows.works());
+        // So many came to no good end, of so many; and of nobody's run nothing is said.
+        assert_eq!((left(&kept, "wf_1-2"), left(&kept, "wf_none"), left(&kept, "../x")), (Some((1, 2)), None, None));
+        journal(&(first.to_owned() + "{\"type\":\"result\",\"agentId\":\"a1\",\"result\":\"Fine.\"}\n{\"type\":\"result\",\"agentId\":\"a2\",\"result\":\"Fine, too.\"}\n"));
+        assert_eq!(left(&kept, "wf_1-2"), None);
         // Taken up again, by another step.
         all.runs.insert("wf_1-2".into(), "t9".into());
         assert_eq!(flows.look(&all).len(), 2);

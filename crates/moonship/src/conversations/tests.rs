@@ -567,6 +567,13 @@ fn a_conversation_is_told_with_where_it_is_open() {
     let c = Conversation { agent: "claude", id: ONE.into(), title: "Fix \"it\" 🚀".into(), folder: "/w/o".into(), used: 1_797_000_000_000, branch: String::new(), running: true, profile: String::new(), file: PathBuf::new(), journal: None };
     assert_eq!(c.json(true, Some(4)), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000,"chat":true,"running":true,"terminal":4}}"#));
     assert_eq!(Conversation { running: false, ..c.clone() }.json(false, None), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000}}"#));
+    // It went on under another account: said for as long as nothing was said here since.
+    let kept = crate::chat::carry::kept::Carried { to: "Work".into(), of: "account".into(), profile: "claude@work".into(), session: TWO.into(), at: 1_797_000_000_000.0, said: String::new() };
+    let own = format!("0b1c2d3e-{:04x}-4a5b-8c6d-7e8f90a1b2c3", std::process::id() & 0xffff);
+    crate::chat::carry::kept::note("claude", &crate::chat::carry::kept::Carried { session: own.clone(), ..kept.clone() }, &kept).unwrap();
+    let went = Conversation { id: own, running: false, ..c.clone() };
+    assert!(went.json(false, None).ends_with(r#","wentOn":{"to":"Work","of":"account"}}"#), "{}", went.json(false, None));
+    assert!(!Conversation { used: went.used + 120_000, ..went }.json(false, None).contains("wentOn"));
     assert_eq!(command("claude", ONE), Some(vec!["claude".into(), "--resume".into(), ONE.into()]));
     assert_eq!(command("claude", "--dangerously-skip-permissions"), None);
     // Pi's and OpenCode's are resumed since 0.29, each as its program does.

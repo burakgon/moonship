@@ -38,6 +38,11 @@ const ROWS_LEAST: f64 = 2.;
 const ROWS_MOST: std::ops::RangeInclusive<f64> = 8. ..=20.;
 /// The card without its words, its quotes and its files.
 const AROUND: f64 = 13. + 8. + 32. + 10.;
+/// Words of more rows than these are a long text: at the top of the field
+/// stands a corner that gives it nearly all of the chat's height, or takes
+/// that back; and what of the words' width is the corner's.
+const LONG: usize = 3;
+const CORNER: f64 = 20.;
 
 /// How many rows a field grows to in a chat, or on a page, `room` points
 /// high before it scrolls: its card takes half of that.
@@ -93,6 +98,12 @@ pub struct Composer {
     pub goes_with: Option<Vec<J>>,
     /// How many rows the field grows to before it scrolls.
     rows: std::cell::Cell<f64>,
+    /// A long text was given nearly all of the chat's height, until it is sent;
+    /// whether it has that now, for a card over the field takes it back; and
+    /// whether the corner that does so stands beside the words.
+    pub full: bool,
+    pub(super) fills: std::cell::Cell<bool>,
+    corner: std::cell::Cell<bool>,
     /// How far back ↑ went through what was said, and what was written
     /// before it did.
     pub recall: Option<(usize, String)>,
@@ -363,6 +374,9 @@ impl Composer {
             queue_open: false,
             bang: false,
             once: None,
+            full: false,
+            fills: std::cell::Cell::new(false),
+            corner: std::cell::Cell::new(false),
             anew: false,
         };
         if let Some(kept) = &kept {
@@ -688,8 +702,14 @@ impl Composer {
         self.elsewhere.iter().for_each(Elsewhere::look_again);
         (self.editing, self.goes_with) = (None, None);
         self.recall = None;
+        self.full = false;
         (self.menu, self.shut) = (None, None);
         (self.warning, self.once) = (None, None);
+    }
+
+    /// What a press on the corner of a long text does.
+    pub fn larger(&self) -> &'static str {
+        if self.fills.get() { "Smaller Field" } else { "Larger Field" }
     }
 
     /// The words the message goes with: its quotes as quoted blocks, then
@@ -880,15 +900,38 @@ impl Composer {
     /// How many rows the field takes for `editor`'s words, `width` points
     /// wide.
     fn field_rows(&self, editor: &Editor, width: f64, scale: f64) -> f64 {
-        let px = (width - 26.) * scale;
-        (editor.rows(px.max(1.) as i32, scale) as f64).clamp(ROWS_LEAST, self.rows.get().max(ROWS_LEAST))
+        let most = self.rows.get().max(ROWS_LEAST);
+        let wide = self.words_wide(editor, width, scale);
+        if self.fills.get() && self.owns(editor) {
+            return most;
+        }
+        (editor.rows((wide * scale).max(1.) as i32, scale) as f64).clamp(ROWS_LEAST, most)
+    }
+
+    fn owns(&self, editor: &Editor) -> bool {
+        std::ptr::eq(editor, &self.editor)
+    }
+
+    /// How wide `editor`'s words have it in a card `width` points wide: a long
+    /// text of the field's own has the corner beside it. What the narrower
+    /// words need is never less, so it does not come and go.
+    fn words_wide(&self, editor: &Editor, width: f64, scale: f64) -> f64 {
+        let wide = |corner: bool| width - 26. - if corner { CORNER } else { 0. };
+        if !self.owns(editor) {
+            return wide(false);
+        }
+        let long = |corner: bool| editor.rows((wide(corner) * scale).max(1.) as i32, scale) > LONG;
+        self.corner.set(self.fills.get() || long(self.corner.get()));
+        wide(self.corner.get())
     }
 
     /// Lets the field grow as a chat `room` points high has room for it,
-    /// where `least` are to be left of that over it for what was said.
+    /// where `least` are to be left of that over it for what was said. Where
+    /// it `fills` that, it has all of it.
     pub fn grows_in(&self, width: f64, room: f64, least: f64) {
         let around = AROUND + self.over_words(width);
-        self.rows.set(rows_most(room).min(((room - least - around) / ROW).floor()).max(ROWS_LEAST));
+        let most = if self.fills.get() { f64::INFINITY } else { rows_most(room) };
+        self.rows.set(most.min(((room - least - around) / ROW).floor()).max(ROWS_LEAST));
     }
 
     /// How high the quotes and the files over the words are in the card.
@@ -971,6 +1014,9 @@ pub struct Dock {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Press {
     Field,
+    /// The corner of a long text: nearly all of the chat's height for it, or
+    /// no longer.
+    Larger,
     Plus,
     Model,
     Mode,
@@ -1208,7 +1254,8 @@ impl Composer {
             inner_y += px(attached::height(&self.files, f64::from(card.width - px(24.)) / scale) + 9.);
         }
         let rows = self.field_rows(editor, width, scale);
-        let field = Rect { x: card.x + px(16.), y: inner_y, width: card.width - px(26.), height: px(rows * ROW) };
+        let wide = self.words_wide(editor, width, scale);
+        let field = Rect { x: card.x + px(16.), y: inner_y, width: card.width - px(width - wide), height: px(rows * ROW) };
         let caret = editor.draw_focused(p, field, t, "", focused);
         if editor.field.value.is_empty() && editor.field.composing.is_empty() && editor.heard.is_none() {
             // Behind the caret, not under it.
@@ -1226,6 +1273,15 @@ impl Composer {
             p.fill(field, 0., tint(super::view::composer_face(t), 0x66));
         }
         hits.push((Press::Field, field));
+        if self.corner.get() && self.owns(editor) {
+            let r = Rect { x: card.x + card.width - px(8. + 24.), y: inner_y - px(3.), width: px(24.), height: px(24.) };
+            let over = hover == Some(&Press::Larger);
+            if over {
+                p.fill(r, 7., tint(c.label, 0x10));
+            }
+            p.sized(r, if self.fills.get() { Icon::Smaller } else { Icon::Larger }, 12., if over { c.label } else { c.tertiary });
+            hits.push((Press::Larger, r));
+        }
         // The line under the field: "+", the model with its effort, what
         // the agent may do and planning first, and Send or Stop.
         let low = Rect { x: card.x + px(10.), y: card.y + card.height - px(10. + 32.), width: card.width - px(20.), height: px(32.) };
@@ -1248,8 +1304,10 @@ impl Composer {
         // In a narrow column the effort goes first, then the mode keeps only
         // its icon, then the model's name is cut.
         // The model's chip is always there (0.30): an agent followed in its
-        // Terminal changes it there, and the chip says so, dimmed.
-        let model_o = option("model").or_else(|| shown.options.flag("follows").then(|| J::obj().with("id", "model").with("shown", "Model").with("locked", true)));
+        // Terminal changes it there, and the chip says so, dimmed; and one
+        // that has not told of any model yet stands there by its name (0.54).
+        let nameless = || shown.who.map(|who| who.agent.title()).or(shown.options.flag("follows").then_some("Model"));
+        let model_o = option("model").or_else(|| nameless().map(|name| J::obj().with("id", "model").with("shown", name).with("locked", true)));
         // The agent's modes in Moonship's words, where it tells them: what
         // it may do, and planning first beside it.
         let access = super::access::Access::of(shown.options);

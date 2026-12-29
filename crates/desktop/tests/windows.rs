@@ -32,6 +32,8 @@ use mac as system;
 #[cfg(target_os = "macos")]
 #[path = "windows/web.rs"]
 mod web;
+#[path = "windows/film.rs"]
+mod film;
 
 const CASES: &[(&str, fn())] = &[
     ("two_windows_each_hear_their_own_events", two_windows_each_hear_their_own_events),
@@ -642,7 +644,7 @@ impl Asked {
 
 fn main() {
     let asked = Asked::new(std::env::args().skip(1));
-    let all: Vec<_> = CASES.iter().chain(system::CASES).chain(PAGES).map(|case| (case, false)).chain(SHOWN.iter().map(|case| (case, true))).collect();
+    let all: Vec<_> = CASES.iter().chain(system::CASES).chain(PAGES).chain(film::CASES).map(|case| (case, false)).chain(SHOWN.iter().map(|case| (case, true))).collect();
     let count = all.len();
     let chosen: Vec<_> = all.into_iter().filter(|((name, _), shown)| asked.wants(name) && (*shown || !asked.only_ignored)).collect();
     if asked.list {

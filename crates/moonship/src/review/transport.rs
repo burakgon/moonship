@@ -158,7 +158,8 @@ pub struct Call {
     digest: Option<[u8; 32]>,
     /// Of a saved workspace only.
     shape: u8,
-    /// Since 0.31, of a saved workspace's chosen file: more than its patch.
+    /// Since 0.31, of a saved workspace's chosen file: more than its patch. Since 0.54 a
+    /// Terminal's file is asked for its picture, too.
     ask: Ask,
 }
 
@@ -208,8 +209,8 @@ impl Call {
     pub fn shape(&self) -> u8 {
         self.shape
     }
-    /// The same call for more than the chosen file's patch (0.31). Only a
-    /// saved workspace's file is asked so.
+    /// The same call for more than the chosen file's patch (0.31): of a saved
+    /// workspace's file, and since 0.54 the picture of a Terminal's.
     pub fn asking(self, ask: Ask) -> Self {
         Self { ask, ..self }
     }
@@ -358,11 +359,18 @@ impl Call {
         // Only the changes of a Terminal's folder can be staged.
         let saved = matches!(place, Place::Workspace(_));
         let mut ask = Ask::Patch;
-        if saved && selected.is_some() && !r.0.is_empty() {
+        let mut digest = None;
+        if !saved && source == Source::Working && !r.0.is_empty() {
+            // A window from before 0.17 stages what it saw. A phone asks for a picture.
+            match r.bytes()? {
+                [b'P', side @ (0 | 1)] if selected.is_some() => ask = Ask::Picture { after: *side == 1 },
+                seen => digest = Some(seen.try_into().ok()?),
+            }
+        } else if (saved || matches!(source, Source::Revision(_) | Source::Turn(_))) && selected.is_some() && !r.0.is_empty() {
             ask = match r.bytes()? {
                 [b'P', side @ (0 | 1)] => Ask::Picture { after: *side == 1 },
-                b"T" if source == Source::Working => Ask::Blocks,
-                b"W" if source == Source::Working => {
+                b"T" if saved && source == Source::Working => Ask::Blocks,
+                b"W" if saved && source == Source::Working => {
                     // What it was read as, and the text to write.
                     r.bytes()?;
                     r.bytes()?;
@@ -371,14 +379,9 @@ impl Call {
                 _ => return None,
             };
         }
-        if (saved || source != Source::Working) && !r.0.is_empty() {
+        if !r.0.is_empty() {
             return None;
         }
-        let digest = if r.0.is_empty() {
-            None
-        } else {
-            Some(r.bytes()?.try_into().ok()?)
-        };
         Some(Self {
             source,
             place,
@@ -625,6 +628,8 @@ pub(crate) fn perform(folder: &Path, call: Call) -> Result<Answer> {
     if let Some(digest) = call.digest {
         apply(root, file, digest)?;
         Ok(Answer::Updated)
+    } else if let Ask::Picture { after } = call.ask {
+        changed::picture(&files.root, file, after).map(Answer::Picture)
     } else {
         patch(root, file).map(Answer::Preview)
     }

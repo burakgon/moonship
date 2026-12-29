@@ -476,6 +476,12 @@ impl Driver for Asleep {
         }
     }
 
+    fn goes_by(&mut self, name: &str) {
+        if let Some(inner) = &mut self.inner {
+            inner.goes_by(name);
+        }
+    }
+
     fn minds(&mut self, at_work: bool) {
         if let Some(inner) = &mut self.inner {
             inner.minds(at_work);

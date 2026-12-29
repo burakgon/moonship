@@ -439,7 +439,7 @@ impl Side {
                 let count = request.num("count").unwrap_or(COUNT as f64);
                 Some((J::obj().with("do", "page").with("in", self.id()).with("before", first.as_str()).with("count", count), Sent::Page(first.clone())))
             }
-            "item" | "picture" | "paths" | "visual" | "act" if !made_up => Some((request.clone(), Sent::Other)),
+            "item" | "picture" | "media" | "paths" | "visual" | "act" if !made_up => Some((request.clone(), Sent::Other)),
             _ => None,
         }
     }
@@ -490,6 +490,10 @@ impl Side {
             chat.composer.warning = Some(why);
         }
         chat.wants.append(&mut self.talk.wants);
+        if let Some(frame) = self.talk.film_note() {
+            chat.takes_frame(frame);
+            return (true, !self.over);
+        }
         let quotes = std::mem::take(&mut self.talk.composer.quotes);
         if !quotes.is_empty() {
             chat.fill(&Fill { quotes, over: true, ..Fill::default() });
@@ -840,6 +844,7 @@ impl Talk {
                             let hit = side.talk.hit(&frame, m.x, m.y).map(|hit| super::with_key(hit, m.modifiers));
                             match hit {
                                 Some(Hit::Grip(id)) => side.talk.takes_grip(&id, m.y, m.clicks),
+                                Some(Hit::Film(id, n, super::films::Part::Track)) => side.talk.takes_track(&frame, &id, n, m.x),
                                 hit => side.talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0, m.clicks),
                             }
                         }
@@ -958,6 +963,7 @@ impl Talk {
             (None, Some(Hit::File(path, line))) => Some(talk.tip_of_file(path, *line)),
             (None, Some(Hit::Link(link))) => talk.tip_of_link(link),
             (None, Some(Hit::Picture(id, n))) => talk.tip_of_picture(id, *n),
+            (None, Some(Hit::Film(id, n, part))) => talk.tip_of_film(id, *n, *part),
             (None, Some(Hit::Part(id, press))) => talk.tip_of_part(id, press),
             (None, Some(Hit::Jump)) => Some("Go to the end (View, Scroll to Bottom)".to_owned()),
             (None, Some(Hit::Chosen(does))) => Some(does.tip().to_owned()),
@@ -968,6 +974,13 @@ impl Talk {
         side.talk.hover = lit;
         side.talk.over = over;
         true
+    }
+
+    /// The chat went out of sight, and this with it: what plays here stands.
+    pub(super) fn side_stands(&mut self) {
+        if let Some(side) = &mut self.side {
+            side.talk.film_stands();
+        }
     }
 
     /// Whether it has something under way that moves its view.

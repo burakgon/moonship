@@ -117,6 +117,10 @@ pub enum Icon {
     Wrench,
     Bug,
     OpenOut,
+    /// All of the room for what is written, and less of it again: two arrows
+    /// apart, and two that meet.
+    Larger,
+    Smaller,
     /// A message quoted in a reply: an arrow back.
     Reply,
     /// A conversation that goes on from here in a chat of its own: two
@@ -666,6 +670,18 @@ fn shape(icon: Icon) -> Vec<Part> {
             line([(9.4, 2.6), (13.4, 2.6), (13.4, 6.6)]),
             line([(13.2, 2.8), (7.6, 8.4)]),
         ],
+        Icon::Larger => vec![
+            line([(9.8, 2.6), (13.4, 2.6), (13.4, 6.2)]),
+            line([(13.2, 2.8), (9.4, 6.6)]),
+            line([(6.2, 13.4), (2.6, 13.4), (2.6, 9.8)]),
+            line([(2.8, 13.2), (6.6, 9.4)]),
+        ],
+        Icon::Smaller => vec![
+            line([(9.4, 3.0), (9.4, 6.6), (13.0, 6.6)]),
+            line([(9.6, 6.4), (13.4, 2.6)]),
+            line([(6.6, 13.0), (6.6, 9.4), (3.0, 9.4)]),
+            line([(6.4, 9.6), (2.6, 13.4)]),
+        ],
         Icon::Reply => {
             let mut tail = vec![(2.8, 8.0), (10.2, 8.0)];
             tail.extend(arc((10.2, 11.0), 3.0, -0.25, 0.0));
@@ -754,7 +770,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 100] = [
+    const ALL: [Icon; 102] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -821,6 +837,8 @@ mod tests {
         Icon::Wrench,
         Icon::Bug,
         Icon::OpenOut,
+        Icon::Larger,
+        Icon::Smaller,
         Icon::Reply,
         Icon::Fork,
         Icon::Bell,

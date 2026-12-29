@@ -57,12 +57,16 @@ pub struct Own {
     /// names one by its first message; its server does not, and a list of
     /// conversations shows only those with a name.
     pub unnamed: bool,
+    /// What it is to be called, where it begins with what was said before it;
+    /// and the name it was given from here.
+    pub to_be: Option<String>,
+    pub given: Option<String>,
 }
 
 impl Own {
     pub fn new(chat: &str, folder: &str, chosen: Chosen) -> Own {
         let gate = Gate::new(crate::chat::trust::Agent::Codex, "Codex", folder, crate::chat::trust::codex_config());
-        Own { chat: chat.to_owned(), gate, chosen, coming: None, asked: Vec::new(), path: None, signin: false, beside: false, away: None, unnamed: false }
+        Own { chat: chat.to_owned(), gate, chosen, coming: None, asked: Vec::new(), path: None, signin: false, beside: false, away: None, unnamed: false, to_be: None, given: None }
     }
 
     /// Starts looking for the server, unless that is under way: on a

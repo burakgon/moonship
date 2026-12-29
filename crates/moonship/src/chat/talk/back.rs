@@ -504,6 +504,7 @@ impl Talk {
         if self.carrying.is_some() && key == self.carrying {
             self.carrying = None;
             self.set_head(CARRY, J::Null);
+            self.set_head(super::called::HANDED, J::Bool(true));
         }
     }
 

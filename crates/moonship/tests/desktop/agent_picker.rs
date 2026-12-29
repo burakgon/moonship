@@ -625,6 +625,7 @@ fn the_pages_chip_the_plus_and_a_chats_chip_open_the_one_picker_each_in_its_use(
     until(|| model_chip(&mut app).contains(" | Claude Code · Work | "));
     let id = line(&mut app, "talk-composer ").split(' ').nth(1).unwrap_or_default().to_owned();
     see(&mut app, &format!("\ntalk-caret {id} "));
+    talking::stands(&mut app);
     app.click("talk-dock model");
     see(&mut app, "\nagent-picker fixed ");
     assert_eq!(pickers(&mut app), 1, "{}", app.scene());
@@ -654,6 +655,7 @@ fn the_chips_picker_goes_for_good_when_another_tab_comes_in_front_or_its_chat_cl
     let id = line(&mut app, "talk-composer ").split(' ').nth(1).unwrap_or_default().to_owned();
     // Another tab in front, from the command line: the picker goes, and
     // does not come back with the chat.
+    talking::stands(&mut app);
     app.click("talk-dock model");
     see(&mut app, "\nagent-picker fixed ");
     host.ok(&["focus", "1"]);

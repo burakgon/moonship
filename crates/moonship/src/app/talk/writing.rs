@@ -133,7 +133,13 @@ impl Talk {
         let card = self.card_natural(width, scale);
         // Whether the line stands is decided anew below, from the room.
         self.line_dropped.set(false);
-        self.composer.grows_in(width, room, FEED_LEAST);
+        // A long text has all but the conversation's last lines; not under a
+        // card that asks, or a panel.
+        let full = self.composer.full && !self.fieldless() && self.own_field().is_none() && self.panel.is_none() && self.approval().is_none() && !self.question_shown();
+        self.composer.fills.set(full);
+        let feed = if full { FEED_LEAST_ASKED } else { FEED_LEAST };
+        let over = if full { self.notices_height(width, scale) + card + if self.line_shown() { super::panels::line::ROOM } else { 0. } } else { 0. };
+        self.composer.grows_in(width, room - over, feed);
         let field = if self.fieldless() { 0. } else { self.composer.card_height_with(width, scale, self.own_field()) };
         let notices = self.notices_height(width, scale);
         let total = |cut: f64| field + notices + self.cards_height(width, scale) - cut;
@@ -149,7 +155,7 @@ impl Talk {
             o.panel.height(width, (spare - PANEL_GAP).max(0.)).min(spare).max(0.) + PANEL_GAP
         });
         let total = |cut: f64| total(cut) + panel + line;
-        let mut most = (room - FEED_LEAST).max(0.);
+        let mut most = (room - feed).max(0.);
         let mut height = total(0.);
         if let Some(approval) = self.approval() {
             if height > most {
@@ -588,6 +594,7 @@ impl Talk {
         for (press, r) in self.dock_hits.iter().chain(&self.slot.hits) {
             let name = match press {
                 Press::Plus => "plus".to_owned(),
+                Press::Larger => "larger".to_owned(),
                 Press::Model => "model".to_owned(),
                 Press::Mode => "mode".to_owned(),
                 Press::Send => "send".to_owned(),
@@ -749,6 +756,7 @@ impl Talk {
                 }
                 new
             }
+            "media" => self.film_told(request, answer),
             "answer" => {
                 match error {
                     // Of the words that went with it the field's own come
@@ -1724,6 +1732,8 @@ impl Talk {
                     } else if self.composer.drag.take().is_some() {
                         // The waiting message stays where it was.
                         self.dock_pressed = None;
+                    } else if self.composer.fills.get() {
+                        self.composer.full = false;
                     } else if self.composer.editing.is_some() {
                         self.put_back();
                     } else if let Some((_, draft)) = self.composer.recall.take() {
@@ -2437,6 +2447,10 @@ impl Talk {
                 true
             }
             MouseKind::Down if m.button == 0 => {
+                // Beside its words and between its buttons it is the field, too.
+                let beside = at.is_none() && self.dock.card.contains(m.x, m.y) && !self.fieldless();
+                let near = Mouse { x: m.x.clamp(f64::from(place.x), f64::from(place.x + place.width - 1)), y: m.y.clamp(f64::from(place.y), f64::from(place.y + place.height - 1)), ..*m };
+                let (at, m) = if beside { (Some(Press::Field), &near) } else { (at, m) };
                 if at == Some(Press::Field) {
                     // Words chosen in the conversation are let go of: Copy
                     // and Select All are the field's from here on.
@@ -2540,6 +2554,7 @@ impl Talk {
     pub(super) fn dock_press(&mut self, press: Press) {
         match press {
             Press::Field => {}
+            Press::Larger => self.composer.full = !self.composer.fills.get(),
             // What fills the conversation, where the agent tells it (0.30).
             Press::Room if super::panels::offered(&self.facts(), "context") => super::panels::open(self, "context"),
             Press::Room => self.toggle_about(super::reading::Anchor::Ring),
@@ -2553,7 +2568,7 @@ impl Talk {
                 }
             }
             Press::Plus if self.dock.folded => self.offer_folded(),
-            Press::Plus => self.choose_files(),
+            Press::Plus => self.offer_added(),
             // One that changes in its Terminal shows the Terminal; a Helper's
             // never changes, nor does that of an agent asleep.
             Press::Model if self.model_locked() && self.conv.state.flag("follows") && !self.helper() && self.not_now("model").is_none() && self.sleeps().is_none() => {
@@ -2681,6 +2696,37 @@ impl Talk {
         self.wants.push(Want::Choose { named: self.helper(), folders: self.takes_folders() });
     }
 
+    /// What "+" opens: the panel of files, which has the folders too where one
+    /// has both and the agent reads what is on this computer. Else each is a
+    /// line of its own; a Helper elsewhere has only the folders there.
+    fn offer_added(&mut self) {
+        if self.takes_folders() {
+            return self.choose_files();
+        }
+        let folder = (self.names_folders(), false, "fold:folder".to_owned());
+        if self.helper() && self.route.remote() {
+            return self.choose_folder();
+        }
+        let files = if self.helper() { "Add a File’s Path…" } else { "Add Pictures or Files…" };
+        let plus = self.hit_place(&Press::Plus);
+        self.wants.push(Want::Pick(self.terminal, vec![(files.to_owned(), false, "fold:files".to_owned()), folder], Some(plus)));
+    }
+
+    /// The line for a folder that is named in the words, by the computer it is
+    /// on where that is another one.
+    fn names_folders(&self) -> String {
+        if self.route.remote() { format!("Add a Folder’s Path on {}…", self.route.name()) } else { "Add a Folder’s Path…".to_owned() }
+    }
+
+    fn choose_folder(&mut self) {
+        self.wants.push(Want::Folder(self.terminal, true));
+    }
+
+    /// The chat whose folder is gone goes on in this one.
+    pub(super) fn goes_on_in(&mut self, folder: &str) {
+        self.ask(J::obj().with("do", "act").with("id", super::feed::NO_FOLDER).with("action", super::feed::CHOOSE_FOLDER).with("folder", folder));
+    }
+
     /// Whether the panel that "+" opens has folders too: their paths go into
     /// the words, which only an agent of this computer can follow. The
     /// desktop's own dialog on Linux has files alone.
@@ -2696,6 +2742,9 @@ impl Talk {
         let shown = |id: &str| state.arr("options").iter().find(|o| o.str("id") == Some(id)).filter(|o| !super::access::shut(o)).and_then(|o| o.str("shown").map(str::to_owned));
         let files = if self.helper() { "Add a File’s Path…" } else { "Add Pictures or Files…" };
         let mut lines = vec![(files.to_owned(), false, "fold:files".to_owned())];
+        if !self.takes_folders() {
+            lines.push((self.names_folders(), false, "fold:folder".to_owned()));
+        }
         let mut rule = true;
         let mut group = |lines: &mut Vec<(String, bool, String)>| {
             if std::mem::take(&mut rule) {
@@ -2732,6 +2781,7 @@ impl Talk {
         match (what, n) {
             ("fold", _) => match key.strip_prefix("fold:").unwrap_or_default() {
                 "files" => self.choose_files(),
+                "folder" => self.choose_folder(),
                 "model" => self.wants.push(Want::Menu(self.terminal, "model".into(), self.hit_place(&Press::Plus))),
                 "mode" => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.hit_place(&Press::Plus))),
                 "plan" => self.toggle_plan(),
@@ -3020,6 +3070,30 @@ mod tests {
         for (lines, room, are) in [(1, 900., 2.), (2, 900., 2.), (12, 900., 12.), (60, 900., 18.), (60, 2000., 20.), (60, 400., 8.), (60, 280., 4.), (60, 60., 2.), (9, 900., 9.)] {
             assert_eq!(rows(lines, room), are, "{lines} lines in {room} points");
         }
+    }
+
+    /// The corner of a long message gives it all of the chat but the last lines,
+    /// and takes that back. What is written next starts as low as ever.
+    #[test]
+    fn the_corner_of_a_long_message_gives_it_nearly_all_of_the_chat() {
+        let mut talk = chat();
+        let rows = |talk: &Talk| (talk.dock_height(600., 1., 900.) - 63.) / 21.;
+        let long = ["line"; 12].join("\n");
+        talk.composer.set(&long);
+        assert_eq!((rows(&talk), talk.composer.larger()), (12., "Larger Field"));
+        talk.dock_press(Press::Larger);
+        assert!(rows(&talk) > 30. && talk.composer.larger() == "Smaller Field", "{}", rows(&talk));
+        talk.dock_press(Press::Larger);
+        assert_eq!((rows(&talk), talk.composer.larger()), (12., "Larger Field"));
+        // It is sent out of the large field, too: the next one is a line high.
+        talk.dock_press(Press::Larger);
+        assert!(rows(&talk) > 30.);
+        assert!(talk.send(false));
+        assert_eq!((rows(&talk), talk.composer.larger()), (2., "Larger Field"));
+        // In a low Pane it leaves the least that is left of what was said.
+        talk.composer.set(&long);
+        talk.dock_press(Press::Larger);
+        assert!(talk.dock_height(600., 1., 280.) <= 280., "{}", talk.dock_height(600., 1., 280.));
     }
 
     /// What was made for a chat is no word said in it: its field stays in the

@@ -47,6 +47,7 @@ mod servers;
 mod setup;
 mod several;
 mod survives;
+mod switched;
 mod switches;
 mod tasks;
 mod telling;

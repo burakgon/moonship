@@ -210,7 +210,7 @@ fn a_conversation_in_a_terminal_is_packed_from_beside_it() {
     let (ms, folder) = in_a_repository();
     let id = claude_terminal(&ms);
     let (mut client, first) = Client::reach(&ms, &id);
-    assert!(first.join("\n").contains(r#""rules","name","account","computer"]"#), "{first:?}");
+    assert!(first.join("\n").contains(r#""rules","name","agent","account","computer"]"#), "{first:?}");
     let (mut carrier, _) = Client::reach(&ms, &id);
     goes(&mut carrier, "packs", WAY);
     let packed = answer(&mut carrier, "packs");

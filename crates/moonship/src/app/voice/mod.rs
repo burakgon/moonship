@@ -1741,15 +1741,42 @@ impl Voice {
         self.send(Arc::default(), Arc::new(move |_, _, _| Ok(said.clone())), s.language.clone(), s.own.clone(), waker)
     }
 
+    /// A model that hears as one talks failed before it had a word of `s`: what
+    /// was said is kept, to be heard again. The failure where nothing is.
+    fn keeps(&mut self, s: &mut Session, failure: Failure, now: Instant) -> Option<Failure> {
+        let Failure::Other(why) = &failure else { return Some(failure) };
+        let streams = self.hearer.as_ref().filter(|hearer| hearer.stream.is_some());
+        let Some(name) = streams.map(|hearer| hearer.name.clone()).filter(|_| s.heard().is_empty() && s.meter.spoke.is_some()) else { return Some(failure) };
+        s.hearing.finish();
+        let pcm = s.hearing.recorded();
+        if pcm.len() < SHORTEST {
+            return Some(failure);
+        }
+        self.kept = Some(Kept { target: s.target.clone(), wav: Arc::new(crate::hearing::wav(&pcm)), language: s.language.clone(), then_return: s.then_return, waits: s.waits });
+        self.not_heard(&name, why, s.target.clone(), now);
+        None
+    }
+
+    /// Says that `name` could not hear it, and why. A key refused is mended in
+    /// Settings; anything else may pass: the recording is kept to try again.
+    fn not_heard(&mut self, name: &str, why: &str, target: Target, now: Instant) {
+        let end = if why.ends_with(['.', '!', '?']) { "" } else { "." };
+        let act = if why.contains("key was refused") { ("Open Voice Settings", SETTINGS) } else { ("Try Again", RETRY) };
+        self.say(format!("{name} could not hear it: {why}{end}"), true, Some(act), Some(target), now);
+    }
+
     /// The last recording heard again, by whoever hears now.
     fn retry(&mut self, near: &Near, waker: &Waker, now: Instant) {
         let Some(kept) = self.kept.take() else { return };
-        let Some(hearer) = self.hearer.clone().filter(|h| h.hear.is_some()) else {
+        let own = self.own(near, &kept.language);
+        let hears = self.hearer.clone().and_then(|hearer| {
+            let hear = hearer.hear.clone().or_else(|| hearer.stream.clone().map(|way| stream::again(way, own.english)))?;
+            Some((hearer, hear))
+        });
+        let Some((hearer, hear)) = hears else {
             self.say(heard_by::CHOOSE, true, Some(("Open Voice Settings", SETTINGS)), Some(kept.target), now);
             return;
         };
-        let Some(hear) = hearer.hear.clone() else { return };
-        let own = self.own(near, &kept.language);
         let waiting = self.send(kept.wav.clone(), hear, kept.language.clone(), own.clone(), waker);
         let mut s = Session {
             target: kept.target.clone(),
@@ -1851,6 +1878,7 @@ impl Voice {
                         self.phase = Phase::Finishing(s, now);
                     }
                     Some(End::Fail(failure)) => {
+                        let Some(failure) = self.keeps(&mut s, failure, now) else { return true };
                         let (target, name) = (s.target.clone(), self.name_of(&s.language));
                         // What was heard lands; nothing heard, landing says so.
                         self.land(s, now);
@@ -1929,11 +1957,7 @@ impl Voice {
                     }
                     Some(Err(why)) => {
                         let who = s.after.as_ref().map(|h| h.name.clone()).unwrap_or_default();
-                        let end = if why.ends_with(['.', '!', '?']) { "" } else { "." };
-                        // A key refused is mended in Settings; anything else may
-                        // pass: the recording is kept to try again.
-                        let act = if why.contains("key was refused") { ("Open Voice Settings", SETTINGS) } else { ("Try Again", RETRY) };
-                        self.say(format!("{who} could not hear it: {why}{end}"), true, Some(act), Some(s.target.clone()), now);
+                        self.not_heard(&who, &why, s.target.clone(), now);
                     }
                 }
             }
@@ -1952,7 +1976,14 @@ impl Voice {
                         self.phase = Phase::Finishing(s, now);
                         return true;
                     }
-                    let (lost, target, name) = (s.lost.take(), s.target.clone(), self.name_of(&s.language));
+                    let lost = match s.failure.take() {
+                        Some(failure) => match self.keeps(&mut s, failure, now) {
+                            Some(failure) => Some(failure),
+                            None => return true,
+                        },
+                        None => s.lost.take(),
+                    };
+                    let (target, name) = (s.target.clone(), self.name_of(&s.language));
                     self.land(s, now);
                     // Why it stopped, in place of "Nothing heard".
                     if let Some(lost) = lost {

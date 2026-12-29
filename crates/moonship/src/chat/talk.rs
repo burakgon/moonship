@@ -52,6 +52,7 @@ mod pulls;
 mod ran;
 mod remembers;
 mod replies;
+mod repositories;
 mod page_tools;
 pub use page_tools::is_full;
 mod secret;
@@ -229,6 +230,20 @@ impl Who {
         Who { inside: false, by: RESET.to_owned() }
     }
 
+    /// What a turn says of them that they stopped: none of the person, who
+    /// knows. A program in a Terminal is named by that.
+    fn stopper(&self) -> Option<J> {
+        if !self.inside {
+            return None;
+        }
+        let told = J::obj().with("as", "agent");
+        Some(match self.by.strip_prefix("Terminal ").and_then(|number| number.parse::<u32>().ok()) {
+            Some(number) => told.with("terminal", f64::from(number)),
+            None if self.by.is_empty() => told,
+            None => told.with("name", self.by.as_str()),
+        })
+    }
+
     /// Whether it is the chat itself at its plan's reset.
     pub fn at_reset(&self) -> bool {
         !self.inside && self.by == RESET
@@ -335,6 +350,8 @@ pub struct Talk {
     stuck: bool,
     /// What waits stays there after that stop, for the person's word.
     stop_holds: bool,
+    /// Who asked for it first.
+    stopper: Option<Who>,
     /// What works in the background, and what became of it where the agent's
     /// program is gone.
     lost: lost::Lost,
@@ -622,6 +639,7 @@ impl Talk {
             stopping: None,
             stuck: false,
             stop_holds: false,
+            stopper: None,
             lost: lost::Lost::default(),
             carries: None,
             helps: Vec::new(),
@@ -1470,6 +1488,7 @@ impl Talk {
             self.ran_waits(&turn);
         }
         let stopped_here = self.stopping.take().is_some();
+        let stopper = self.stopper.take().filter(|_| end == "stopped").and_then(|who| who.stopper());
         self.stuck = false;
         // The turn itself last: what was open in it closes first.
         let mut open: Vec<J> = self
@@ -1513,6 +1532,9 @@ impl Talk {
                 }
                 Some("turn") if item.get("end").is_none() => {
                     item.set("end", end);
+                    if let Some(stopper) = &stopper {
+                        item.set("stopper", stopper.clone());
+                    }
                     match (end, item.num("began")) {
                         ("unknown", _) => {
                             item.remove("ms");
@@ -1854,6 +1876,9 @@ impl Talk {
             }
         };
         let text = self.carried(&key, &text);
+        if self.carrying.is_some() && let Some(name) = self.title() {
+            driver.goes_by(name);
+        }
         let files = item.arr("files").to_vec();
         // A file gone or closed to it since it waited: the message does not
         // go, and says why.
@@ -2374,6 +2399,9 @@ impl Talk {
         if self.can_switch() {
             can.push(J::from("agent"));
         }
+        if self.has_several() {
+            can.push(J::from(repositories::ASKED));
+        }
         self.tell_had(&mut state);
         can.dedup_by(|a, b| a == b);
         self.tell_going(&mut state, &mut can);
@@ -2642,7 +2670,7 @@ impl Talk {
         if let Some((_, answer)) = self.keys.iter().find(|(k, _)| *k == key) {
             return answer.clone();
         }
-        let instead = match self.carries_on(request) {
+        let instead = match self.carries_on(request, driver) {
             Some(Ok(asks)) => Some(asks),
             Some(Err(why)) => return J::obj().with("re", key.as_str()).with("error", why).text(),
             None => None,
@@ -2672,7 +2700,13 @@ impl Talk {
                 "goal" => Err("This agent takes no goal here.".into()),
                 // A scheduled run that stops its own turn at its time limit
                 // leaves the queue to go on, as an ended turn does.
-                "stop" => self.stop(request.flag("hard"), request.flag("goOn"), driver),
+                "stop" => {
+                    let stopped = self.stop(request.flag("hard"), request.flag("goOn"), driver);
+                    if stopped.is_ok() && self.stopping.is_some() {
+                        self.stopper.get_or_insert_with(|| who.clone());
+                    }
+                    stopped
+                }
                 "answer" => self.answer(who, &key, request, driver),
                 // A program asks for a key: answered once the person has.
                 "secret" => match self.ask_secret(who, &key, request) {
@@ -2817,6 +2851,12 @@ impl Talk {
                         Some(result) => result,
                         None => return String::new(),
                     }
+                }
+                repositories::ASKED => {
+                    if !self.later.waits(&key) {
+                        self.repositories(&key);
+                    }
+                    return String::new();
                 }
                 "task" => {
                     if self.later.waits(&key) {
@@ -4576,6 +4616,23 @@ mod tests {
         assert!(d.answered.is_empty());
         assert!(t.request(&agent, &request(r#"{"key":"4","do":"send","text":"hi"}"#), &mut d).contains(r#""ok":true"#));
         assert!(t.request(&agent, &request(r#"{"key":"5","do":"stop"}"#), &mut d).contains(r#""ok":true"#));
+    }
+
+    /// Who stopped a turn stands on it where that was no person: they know.
+    #[test]
+    fn a_turn_that_an_agent_stopped_names_it() {
+        let stopped = |name: &str, who: Who| {
+            let (mut t, mut d) = (talk(name), Taker { turns: true, ..Taker::default() });
+            t.request(&person(), &request(r#"{"key":"1","do":"send","text":"Look at it all"}"#), &mut d);
+            t.request(&who, &request(r#"{"key":"2","do":"stop"}"#), &mut d);
+            t.apply(Event::Ended("stopped"), &mut d);
+            t.recent(20).into_iter().rfind(|item| item.str("kind") == Some("turn")).unwrap().get("stopper").map(J::text)
+        };
+        let agent = |by: &str| Who { inside: true, by: by.into() };
+        assert_eq!(stopped("stopper-terminal", agent("Terminal 7")).as_deref(), Some(r#"{"as":"agent","terminal":7}"#));
+        assert_eq!(stopped("stopper-name", agent("Codex")).as_deref(), Some(r#"{"as":"agent","name":"Codex"}"#));
+        assert_eq!(stopped("stopper-nobody", agent("")).as_deref(), Some(r#"{"as":"agent"}"#));
+        assert_eq!(stopped("stopper-person", person()), None);
     }
 
     #[test]

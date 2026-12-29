@@ -8,6 +8,7 @@ use super::{
     new_workspace::{self, Order, Place, named},
     projects::{self, Projects, Workspace},
     sidebar::Bar,
+    talk::keyed,
 };
 use crate::{
     chat::js::J,
@@ -349,7 +350,7 @@ impl Start {
             return self.order.name.trim().to_owned();
         }
         if !self.order.words.trim().is_empty() {
-            return first_line(&self.order.words);
+            return first_line(&told_words(&self.order));
         }
         match &self.order.begins {
             // Without a project nothing is made: it is who starts.
@@ -458,6 +459,13 @@ fn names_of(words: &str, who: &str, used: &HashSet<String>) -> Vec<String> {
 /// moment may move the branch they all start from: then nothing was made, and
 /// it is asked once more, by where that is now.
 fn make(connection: &Connection, order: &Order, watch: Option<&str>, knows: (bool, bool), used: &HashSet<String>) -> Result<Made, String> {
+    let handed;
+    let order = if order.keys.is_empty() || by_line(order) {
+        order
+    } else {
+        handed = hand(connection, order)?;
+        &handed
+    };
     let mut over = None;
     let mut made = make_once(connection, order, watch, knows, used, &mut over);
     for _ in 0..2 {
@@ -468,6 +476,28 @@ fn make(connection: &Connection, order: &Order, watch: Option<&str>, knows: (boo
         made = make_once(connection, order, watch, knows, used, &mut over);
     }
     made
+}
+
+/// Whether a chat is sent its first message over its own line, once it is
+/// there: with pictures and files. What is made or brought first has them with
+/// the order.
+fn by_line(order: &Order) -> bool {
+    order.agent.starts_with("chat:") && !order.files.is_empty() && order.begins.as_ref().is_none_or(|begins| matches!(begins.what, What::Loose(_)))
+}
+
+/// Hands the keys of the words to its computer, apart from them; and the order
+/// as its agent gets it, whose words say which start each is of. The same press
+/// once more is the same start.
+fn hand(connection: &Connection, order: &Order) -> Result<Order, String> {
+    let token = order.begins.as_ref().map(|begins| begins.key.clone()).filter(|key| !key.is_empty()).unwrap_or_else(begin::key);
+    let keys = J::obj().with("secrets", keyed::given(&order.keys)).text();
+    projects::request(connection, &["start-keys", &token, &keys]).map_err(|why| if why == crate::projects::UNKNOWN { projects::older(connection) } else { why })?;
+    Ok(Order { words: keyed::of_start(&order.words, &order.keys, &token), ..order.clone() })
+}
+
+/// The words as a name is made of them.
+fn told_words(order: &Order) -> String {
+    crate::chat::secrets::start::plain(&keyed::plain(&order.words, &order.keys))
 }
 
 /// The same once. Only a name that is taken is tried again with another:
@@ -504,7 +534,7 @@ fn make_once(connection: &Connection, order: &Order, watch: Option<&str>, (lates
     // there, as its composer sends them; an agent in a Terminal gets their
     // paths behind the words. The words alone name it then.
     let chat = order.agent.starts_with("chat:");
-    let by_line = chat && !order.files.is_empty();
+    let by_line = by_line(order);
     // Of a picture no model is shown as it is, an agent in a Terminal gets
     // the JPEG (0.48).
     let shown: Vec<String> = order.files.iter().filter(|_| order.task && !chat).map(|path| File::to_go(path).map_or_else(|| path.clone(), |file| file.path.display().to_string())).collect();
@@ -525,7 +555,7 @@ fn make_once(connection: &Connection, order: &Order, watch: Option<&str>, (lates
         true => Some(behind(&order.words, files)),
     };
     let first_message = |made: &mut Made| {
-        if by_line && let Err(why) = super::first_message::send(connection, made.terminal, &order.words, &order.files) {
+        if by_line && let Err(why) = super::first_message::send(connection, made.terminal, &order.words, &order.files, &order.keys) {
             (made.warning, made.unsent) = (Some(format!("The first message did not reach the chat: {why} It waits in the chat’s field.")), true);
         }
     };
@@ -544,19 +574,19 @@ fn make_once(connection: &Connection, order: &Order, watch: Option<&str>, (lates
         first_message(&mut made);
         // Words that nobody is told name the tab.
         if !order.task && !order.words.trim().is_empty() {
-            call(connection, made.terminal, &first_line(&order.words));
+            call(connection, made.terminal, &first_line(&told_words(order)));
         }
         return Ok(made);
     }
     // A name written under Options is the name, never another (0.31).
     let names: Vec<_> = if let Some(among) = &order.among {
-        if order.name.trim().is_empty() { names_of(&order.words, &among.who, used) } else { vec![new_workspace::named(&order.name, 1, &among.who)] }
+        if order.name.trim().is_empty() { names_of(&told_words(order), &among.who, used) } else { vec![new_workspace::named(&order.name, 1, &among.who)] }
     } else if !order.name.trim().is_empty() {
         vec![order.name.trim().to_owned()]
     } else if task.is_some() && order.files.is_empty() {
         vec![String::new()]
     } else {
-        names(&order.words, used).collect()
+        names(&told_words(order), used).collect()
     };
     let mut reason = NAME_USED.to_owned();
     for name in names {
@@ -752,6 +782,15 @@ mod tests {
         assert_eq!((agent_of("agent:codex"), agent_of("chat:antigravity@x"), agent_of("agy")), ("Codex", "Antigravity", "Antigravity"));
         assert_eq!((agent_of(""), agent_of("zsh")), ("", ""));
         assert_eq!(["agent:claude@work", "chat:codex", "claude", ""].map(profile_of), ["claude@work", "codex", "claude", ""]);
+    }
+
+    /// The files of a chat go over its own line, and what is with them: any
+    /// other start has them with the order.
+    #[test]
+    fn what_goes_with_the_first_message_of_a_chat_waits_for_the_chat() {
+        let order = |agent: &str, files: &[&str]| Order { agent: agent.into(), files: files.iter().map(|&file| file.to_owned()).collect(), ..Order::none() };
+        assert!(by_line(&order("chat:claude", &["/a/photo.jpg"])));
+        assert!(!by_line(&order("chat:claude", &[])) && !by_line(&order("agent:claude", &["/a/photo.jpg"])));
     }
 
     #[test]

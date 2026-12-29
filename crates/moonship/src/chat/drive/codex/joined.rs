@@ -1014,10 +1014,14 @@ impl Joined {
     /// is new. A chat's own was said in its Terminal only while that shows
     /// it; of the rest, where is not known.
     fn person(&mut self, item: &J, turn: &str) {
-        if self.own_mut().is_some_and(|own| std::mem::take(&mut own.unnamed))
-            && let Some(name) = items::user(item).str("text").and_then(crate::conversations::titled)
-        {
-            self.call("thread/name/set", self.thread().with("name", name), For::Rest);
+        if self.own_mut().is_some_and(|own| std::mem::take(&mut own.unnamed)) {
+            let to_be = self.own_mut().and_then(|own| own.to_be.take());
+            if let Some(name) = to_be.or_else(|| items::user(item).str("text").and_then(crate::conversations::titled)) {
+                self.call("thread/name/set", self.thread().with("name", name.as_str()), For::Rest);
+                if let Some(own) = self.own_mut() {
+                    own.given = Some(name);
+                }
+            }
         }
         let opens = self.turn.as_ref().is_some_and(|now| now.id == turn && !now.told);
         // Another than the one that opened the turn, read into it as it
@@ -1327,10 +1331,12 @@ impl Joined {
 
     /// The name Codex or a person gave a chat's own conversation.
     fn called(&mut self, name: Option<&str>) {
-        if self.own_ref().is_some()
+        if let Some(own) = self.own_ref()
             && let Some(name) = name.and_then(crate::conversations::titled)
         {
-            self.events.push(Event::Head(J::obj().with("title", name)));
+            // Codex makes none itself: what was not given here is a person's.
+            let by_person = own.given.as_ref() != Some(&name);
+            self.events.push(super::super::called(&name, by_person));
         }
     }
 
@@ -1937,6 +1943,11 @@ fn nick(thread: &J) -> String {
 }
 
 impl Driver for Joined {
+    fn goes_by(&mut self, name: &str) {
+        if self.session.is_empty() && let Some(own) = self.own_mut() {
+            own.to_be = Some(name.to_owned());
+        }
+    }
     /// Codex's own program joins a chat's own conversation, whatever it
     /// does: the chat stays joined meanwhile.
     fn terminal(&mut self) -> Result<std::process::Command, String> {

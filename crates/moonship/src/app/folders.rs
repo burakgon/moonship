@@ -45,6 +45,12 @@ impl Folders {
         Self::of(view, connection, "repository")
     }
 
+    /// The same for any folder, which is named in a message or that a chat
+    /// goes on in: one with Git opens as every other does.
+    pub fn of_any(view: View, connection: Connection) -> Self {
+        Self::of(view, connection, "folder")
+    }
+
     fn of(view: View, connection: Connection, sought: &'static str) -> Self {
         let mut this = Self { connection, list: Picker::default(), listing: None, steps: vec![], pending: None, asked: String::new(), problem: None, sought };
         this.go(view, vec![]);
@@ -52,7 +58,11 @@ impl Folders {
     }
 
     fn choose(&self) -> &'static str {
-        if self.sought == "project" { "Open This Folder" } else { "Add This Folder" }
+        match self.sought {
+            "project" => "Open This Folder",
+            "repository" => "Add This Folder",
+            _ => "Choose This Folder",
+        }
     }
 
     fn go(&mut self, view: View, steps: Vec<String>) {
@@ -141,7 +151,7 @@ impl Folders {
             }
             Pick::Take(at) => {
                 if let Some((name, git)) = found.into_iter().nth(at) {
-                    if git && !into {
+                    if git && !into && self.sought != "folder" {
                         // A project is what one comes here for.
                         if let Some(listing) = &self.listing {
                             return Outcome::Chosen(format!("{}/{name}", listing.path.trim_end_matches('/')));

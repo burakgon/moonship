@@ -52,6 +52,24 @@ fn what_ended_with_the_agents_program_is_named_and_a_press_goes_on_with_it() {
     assert_eq!(note(&talk).unwrap().get("action"), None);
 }
 
+/// The agent's program heard first that its Terminal closed: the note it had
+/// said why, and no second one.
+#[test]
+fn a_note_of_what_was_lost_says_that_the_terminal_was_closed_once_that_is_known() {
+    let (mut talk, mut driver) = with("lost-closed", &THREE[..2]);
+    for id in ["s0", "s1"] {
+        let step = talk.item(id).unwrap().with("state", "stopped");
+        talk.apply(Event::Set(step), &mut driver);
+    }
+    talk.apply(Event::Lost(["s0", "s1"].map(str::to_owned).to_vec()), &mut driver);
+    let before = note(&talk).unwrap();
+    talk.closes();
+    let after = note(&talk).unwrap();
+    assert_eq!((after.str("id"), talk.recent(20).iter().filter(|item| item.str("of") == Some(OF)).count()), (before.str("id"), 1));
+    let words = after.str("text").unwrap_or_default();
+    assert!(words != before.str("text").unwrap_or_default() && words.starts_with(Cause::Closed.words(false)) && words.contains("Survey the parser"), "{words}");
+}
+
 /// A program that begins again finds what the one before it had at work in the
 /// journal, and says what ended it where that is known.
 #[test]

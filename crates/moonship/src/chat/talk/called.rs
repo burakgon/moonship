@@ -5,11 +5,16 @@
 
 use super::*;
 use crate::chat::asked::NOT_HERE;
+use crate::chat::drive::BY_PERSON;
 use crate::chat::drive::open::Refusal;
 use crate::chat::naming::{self, By, Said};
 
 /// In the head: the name is the person's, and the agent knows nothing of it.
 const OURS: &str = crate::chat::journal::NAMED;
+
+/// In the head: the conversation began with what was said before it, as where
+/// another agent goes on, and the name its agent makes of that is none.
+pub(super) const HANDED: &str = "handed";
 
 const NOTHING_SAID: &str = "It has a name once something was said in it.";
 const NO_NAME: &str = "Write a name.";
@@ -72,9 +77,11 @@ impl Talk {
     }
 
     /// What the agent tells of the conversation, without what it calls it
-    /// where it goes by a name that the agent does not know.
+    /// where it goes by a name that the agent does not know, or by the one it
+    /// had before the agent went on with it.
     pub(super) fn but_its_name(&self, mut change: J) -> J {
-        if self.head.flag(OURS) {
+        let by_person = change.remove(BY_PERSON).is_some();
+        if self.head.flag(OURS) || !by_person && self.head.flag(HANDED) && self.head.str("title").is_some() {
             change.remove("title");
         }
         change
@@ -82,7 +89,7 @@ impl Talk {
 
     /// Another conversation begins here: it has no name yet.
     pub(super) fn goes_by_none(&mut self) {
-        for of in ["title", OURS] {
+        for of in ["title", OURS, HANDED] {
             if self.head.get(of).is_some_and(|told| *told != J::Null) {
                 self.chosen(of, &J::Null);
             }
@@ -155,6 +162,26 @@ mod tests {
         talk.apply(Event::Answer("k4".into(), Err("Claude Code says: no".into())), &mut driver);
         assert!(talk.take_later()[0].1.contains("Claude Code says: no"));
         assert_eq!(talk.title(), Some("Named in the Terminal"));
+    }
+
+    #[test]
+    fn a_conversation_another_agent_goes_on_with_keeps_its_name_until_its_person_changes_it() {
+        let mut talk = spoken("called-handed");
+        let mut driver = Taker::default();
+        let mut tells = |talk: &mut super::super::tests::Tried, change: J| {
+            talk.apply(Event::Head(change), &mut driver);
+            (talk.title().map(str::to_owned), talk.head.get(BY_PERSON).is_some())
+        };
+        let named = |name: &str| J::obj().with("title", name);
+        assert_eq!(tells(&mut talk, named("Mend the parser")), (Some("Mend the parser".into()), false));
+        // What was said went along with the first message to the next one, which
+        // calls its own conversation after that.
+        talk.set_head(HANDED, J::Bool(true));
+        assert_eq!(tells(&mut talk, named("You are taking over a conversation")), (Some("Mend the parser".into()), false));
+        assert_eq!(tells(&mut talk, named("The last line").with(BY_PERSON, true)), (Some("The last line".into()), false));
+        // Another begins here: what its agent calls that is its name.
+        talk.goes_by_none();
+        assert_eq!(tells(&mut talk, named("Sort the rows")), (Some("Sort the rows".into()), false));
     }
 
     #[test]

@@ -46,15 +46,55 @@ fn kind(path: &str) -> Option<(&'static str, &'static str)> {
     KINDS.iter().find(|(name, ..)| *name == end).map(|(_, kind, play)| (*kind, *play))
 }
 
+/// Whether the file at `path` is one, by its name.
+pub fn is(path: &str) -> bool {
+    kind(path).is_some()
+}
+
 /// Whether `text` may name one.
 pub fn may(text: &str) -> bool {
     let text = text.as_bytes();
     text.iter().enumerate().any(|(at, byte)| *byte == b'.' && KINDS.iter().any(|(name, ..)| text.get(at + 1..at + 1 + name.len()).is_some_and(|end| end.eq_ignore_ascii_case(name.as_bytes()))))
 }
 
-/// The films and sounds that `text` names, each with how it stands there.
+/// The films and sounds that `text` names, each with how it stands there, in
+/// their order: in a link or by its whole path, and by its path from `folder`
+/// or its name alone, spaces and all in backticks, but for what is code.
 fn named(text: &str, folder: &str, home: Option<&str>) -> Vec<(String, PathBuf)> {
-    super::pictures::paths_in(text, folder, home, &|path| kind(path).is_some())
+    let mut found = super::pictures::paths_in(text, folder, home, &|path| kind(path).is_some());
+    let mut add = |raw: &str| {
+        let raw = raw.trim().trim_start_matches('*').trim_end_matches(['.', ',', ';', ':', '!', '?', '*']);
+        if raw.is_empty() || raw.contains("://") || kind(raw).is_none() || raw.split('/').any(|part| part == "..") || raw.contains('\0') {
+            return;
+        }
+        let path = match (raw.strip_prefix("~/"), home.filter(|home| !home.is_empty())) {
+            (Some(rest), Some(home)) => format!("{}/{rest}", home.trim_end_matches('/')),
+            (Some(_), None) => return,
+            _ if raw.starts_with('/') => raw.to_owned(),
+            _ if folder.is_empty() => return,
+            _ => format!("{}/{}", folder.trim_end_matches('/'), raw.trim_start_matches("./")),
+        };
+        let path = PathBuf::from(path);
+        if !found.iter().any(|(_, known)| *known == path) {
+            found.push((raw.to_owned(), path));
+        }
+    };
+    let mut code = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+            code = !code;
+        } else if !code && may(line) {
+            for (n, part) in line.split('`').enumerate() {
+                if n % 2 == 1 {
+                    add(part);
+                } else {
+                    part.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | '“' | '”')).for_each(&mut add);
+                }
+            }
+        }
+    }
+    found.sort_by_key(|(raw, _)| text.find(raw.as_str()));
+    found
 }
 
 /// What is told of the files at `paths`, each once: those that are there. They
@@ -68,7 +108,9 @@ fn told(paths: Vec<(Option<String>, PathBuf)>) -> Vec<J> {
         let mut all: Vec<J> = Vec::new();
         for (written, path) in paths {
             let whole = path.display().to_string();
-            let Some((kind, play)) = kind(&whole).filter(|_| all.len() < MOST && !all.iter().any(|one| one.str("file") == Some(&whole))) else { continue };
+            // An agent may have named it: one that leads to no film is none.
+            let leads = std::fs::canonicalize(&path).ok().and_then(|real| Some(kind(real.to_str()?)?.1));
+            let Some((kind, play)) = kind(&whole).filter(|(_, play)| leads == Some(*play)).filter(|_| all.len() < MOST && !all.iter().any(|one| one.str("file") == Some(&whole))) else { continue };
             let Some((file, bytes)) = open(&path).map(|file| (file.0, file.1)) else { continue };
             let facts = Facts::of(&file, bytes, kind);
             let mut one = J::obj().with("n", all.len() as u64).with("file", whole.as_str()).with("name", whole.rsplit('/').next().unwrap_or_default()).with("type", kind).with("play", play).with("bytes", bytes);
@@ -123,9 +165,12 @@ fn open(path: &Path) -> Option<(File, u64, String)> {
     Some((file, meta.len(), stamp))
 }
 
+/// What reads the disk for an answer, on a thread of its own.
+pub type Reading = Box<dyn FnOnce() -> Result<J, String> + Send>;
+
 /// `{"do":"media"}`: a stretch of the file that `item` tells of as number `n`,
-/// or a picture of it. It reads the disk, so it is work for a thread.
-pub fn asked(item: &J, request: &J) -> Result<(bool, Box<dyn FnOnce() -> Result<J, String> + Send>), String> {
+/// or a picture of it (true).
+pub fn asked(item: &J, request: &J) -> Result<(bool, Reading), String> {
     let n = request.num("n").unwrap_or(0.0).max(0.0) as usize;
     let own = item.arr("media");
     let all = if own.is_empty() { item.get("ran").map_or(&[][..], |ran| ran.arr("media")) } else { own };
@@ -341,7 +386,7 @@ impl Facts {
         const KBITS: [u64; 15] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
         const KBITS_LOW: [u64; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
         let tag = if head.starts_with(b"ID3") { head.get(6..10)?.iter().fold(0usize, |all, byte| all << 7 | usize::from(*byte & 0x7f)) + 10 } else { 0 };
-        let at = (tag..head.len().saturating_sub(4)).find(|&at| head[at] == 0xff && head[at + 1] & 0xe6 == 0xe2)?;
+        let at = (tag..head.len().saturating_sub(3)).find(|&at| head[at] == 0xff && head[at + 1] & 0xe6 == 0xe2)?;
         let (version, rates) = (head[at + 1] >> 3 & 3, head[at + 2]);
         let first = version == 3;
         let rate = [44100, 48000, 32000].get(usize::from(rates >> 2 & 3)).copied()? / if first { 1 } else if version == 2 { 2 } else { 4 };
@@ -406,6 +451,17 @@ mod tests {
         let all = item.arr("media");
         let facts = |one: &J| (one.str("as").unwrap().to_owned(), one.str("play").unwrap().to_owned(), one.num("ms"), one.num("w"), one.num("h"));
         assert_eq!(all.iter().map(facts).collect::<Vec<_>>(), [("out/demo.MP4".into(), "film".into(), Some(5000.0), Some(1080.0), Some(1920.0)), ("out/say.wav".into(), "sound".into(), Some(3000.0), None, None)]);
+        // Named by its path from where the chat works, or by its name with
+        // spaces, in the order of the words; what is code names nothing.
+        std::fs::write(folder.join("A call of 10.12.wav"), wav(1)).unwrap();
+        let names = |text: &str| {
+            let mut item = J::obj().with("kind", "text").with("text", text);
+            give(&mut item, &folder_name);
+            item.arr("media").iter().map(|one| one.str("as").unwrap_or_default().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(names("It is `A call of 10.12.wav`, and the film:\n\nout/demo.MP4\n\n- **./out/say.wav**."), ["A call of 10.12.wav", "out/demo.MP4", "./out/say.wav"]);
+        assert_eq!(names(&format!("`{folder_name}/A call of 10.12.wav` and [the film](out/demo.MP4), out/demo.MP4.")), [format!("{folder_name}/A call of 10.12.wav"), "out/demo.MP4".into()]);
+        assert_eq!(names("Run this:\n\n```\nplay out/say.wav\n```\n\nNot `../out/say.wav`, https://orbit.test/out/say.wav or say.wav."), Vec::<String>::new());
         // In stretches, from anywhere, and nothing behind its end.
         let ask = |request: J| asked(&item, &request).and_then(|(_, work)| work());
         let some = ask(J::obj().with("n", 0u64).with("from", 100u64).with("most", 64u64)).unwrap();

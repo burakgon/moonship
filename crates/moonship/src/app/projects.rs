@@ -150,6 +150,7 @@ struct Directory {
     setups: bool,
     agent_models: bool,
     uploads: bool,
+    start_keys: bool,
     conversations: bool,
     profiles: Option<Vec<super::new_tab::Profile>>,
     versions: bool,
@@ -410,6 +411,8 @@ fn decode(body: &str) -> Option<Directory> {
         agent_models: says("agentModels"),
         // Since 0.19: it takes files for its Terminals from another computer.
         uploads: says("uploads"),
+        // Since 0.54: it takes the keys of a start apart from its words.
+        start_keys: says("startKeys"),
         // Since 0.23: it lists its agents' conversations and resumes them.
         conversations: says("conversations"),
         // Since 0.25: its agents as they were set up there.
@@ -552,6 +555,9 @@ pub struct Projects {
     /// The computer takes files from another one for its Terminals, and
     /// answers with their paths there: since 0.19.
     pub uploads: bool,
+    /// The computer takes the keys of a start apart from its words: since
+    /// 0.54.
+    pub start_keys: bool,
     /// The computer tells an agent the model and effort chosen at its
     /// start: since 0.19.
     pub agent_models: bool,
@@ -994,6 +1000,7 @@ impl Projects {
         self.chat_agents = rows.chat_agents;
         self.setups = rows.setups;
         self.uploads = rows.uploads;
+        self.start_keys = rows.start_keys;
         self.conversations = rows.conversations;
         self.profiles = rows.profiles;
         self.versions = rows.versions;

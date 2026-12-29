@@ -392,6 +392,12 @@ pub(crate) fn of_branch(address: &str, branch: &str) -> Option<Pull> {
     Pull::at(&note.url)
 }
 
+/// The pull request that a workspace of this computer has on `branch` of the
+/// repository that `folder` is in.
+pub(crate) fn of_folder(folder: &str, branch: &str) -> Option<Pull> {
+    remotes(folder).iter().find_map(|(_, url)| of_branch(url, branch))
+}
+
 /// The remotes of the repository that `folder` is in, or of the nearest over
 /// it that is one.
 fn remotes(folder: &str) -> Vec<(String, String)> {

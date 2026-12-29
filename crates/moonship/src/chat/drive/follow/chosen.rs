@@ -12,7 +12,7 @@ use super::typed::{Choice, Compact, Pick, Rename, Round, free};
 use super::way::Way;
 use super::*;
 use crate::chat::drive::alone::{Errand, Went};
-use crate::chat::drive::claude::{effort_option, mode_option, model_name, model_option};
+use crate::chat::drive::claude::{effort_option, listed_name, mode_option, model_name, model_option};
 use crate::chat::drive::open::{self, Refusal};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -323,7 +323,7 @@ impl Follow {
         let (value, shown) = match (row, model) {
             // The default goes by the model it stands for.
             (Some(row), Some(id)) if row.str("value") == Some("default") => ("default", model_name(id)),
-            (Some(row), _) => (row.str("value").unwrap_or_default(), row.str("displayName").unwrap_or_default().to_owned()),
+            (Some(row), _) => (row.str("value").unwrap_or_default(), listed_name(row)),
             (None, Some(id)) => (id, model_name(id)),
             // Nothing was answered yet.
             (None, None) => ("", "Model".to_owned()),

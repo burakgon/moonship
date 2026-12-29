@@ -15,7 +15,10 @@ The browser needs Chromium's system libraries (including NSS, ALSA,
 ATK, libdrm, GBM and the X11 libraries) and permission to create
 unprivileged user namespaces. The browser checks this before startup.
 Use the system FFmpeg with libx264 or libopenh264 to record MP4 clips
-and GTK's media backend for preview. The extension manager opens a
+and GTK's media backend for preview. Films and sounds play in a chat by
+GStreamer 1.0 with its "base" and "good" plugins, and "libav" for MP4;
+without them they open in your own player. A film shows a picture of
+itself before it plays where `ffmpeg` or `ffmpegthumbnailer` is there. The extension manager opens a
 separate Chromium window in the same profile: its menu is at the end of
 a page's address row. Only web pages can receive agent input. Ctrl+L
 focuses the address, Ctrl+T in a page opens another and Ctrl+Shift+B

@@ -1,9 +1,10 @@
-//! A picture or the card of a file is dragged out of the chat, to a file
+//! A picture, a film or the card of a file is dragged out of the chat, to a file
 //! manager or another application (0.54): a copy goes there. A picture of
 //! another computer goes as it was shown here; a file that is there alone
 //! stays, as it is not here to be given.
 
 use super::feed::Act;
+use super::films::Part;
 use super::view::{Hit, Talk, Want};
 
 /// How far the pointer goes before a press is a drag, in points.
@@ -13,7 +14,7 @@ impl Talk {
     /// The pointer went to a place with the button down: whether what it was
     /// pressed on is dragged out from now on.
     pub(super) fn drags_out(&mut self, scale: f64, x: f64, y: f64) -> bool {
-        if !matches!(self.pressed, Some(Hit::Picture(..) | Hit::File(..) | Hit::Act(Act::File(..)))) {
+        if !matches!(self.pressed, Some(Hit::Picture(..) | Hit::Film(_, _, Part::Play) | Hit::File(..) | Hit::Act(Act::File(..)))) {
             return false;
         }
         let from = *self.drag_from.get_or_insert((x, y));
@@ -45,6 +46,7 @@ impl Talk {
                 let bytes = self.pictures.bytes(id, *n)?;
                 super::pictures::kept(&name, &bytes).ok().map(|path| path.to_string_lossy().into_owned())
             }
+            Hit::Film(id, n, _) => self.film_file(id, *n).and_then(here),
             Hit::File(path, _) if own => here(self.file_named(path).0),
             Hit::Act(Act::File(turn, n)) if own => {
                 let path = self.file_of_turn(turn, *n).filter(|(_, there)| *there)?.0;

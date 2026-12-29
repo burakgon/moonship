@@ -6,7 +6,7 @@
 //! by itself, as it opens the conversation again, what had not ended and how
 //! to go on with it.
 
-use super::{J, Talk, carry_on};
+use super::{Duration, Instant, J, Talk, carry_on};
 use crate::chat::lost;
 use crate::sys;
 
@@ -24,7 +24,20 @@ pub(super) struct Lost {
     /// Why the turn that was open as this program began was cut off, or what
     /// worked beside it ended.
     pub cause: Option<Cause>,
+    /// The note that named what ended just now, without why.
+    said: Option<Said>,
 }
+
+#[derive(Debug)]
+struct Said {
+    note: String,
+    items: Vec<J>,
+    at: Instant,
+}
+
+/// So long before its Terminal is heard to close the agent's program can have
+/// ended for that: both are told at once.
+const TOGETHER: Duration = Duration::from_secs(5);
 
 /// What ended a program that did not end by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +128,15 @@ impl Talk {
         if self.running.is_some() || !self.lost.works.is_empty() {
             self.set_head(CLOSED, J::Num(super::js::now_ms()));
         }
+        // Its agent heard of it first, and was gone before anybody knew why.
+        if let Some(said) = self.lost.said.take().filter(|said| said.at.elapsed() < TOGETHER) {
+            let note = lost::note(&said.note, Cause::Closed.words(false), &self.agent_name(), said.items);
+            self.put(note);
+        }
+    }
+
+    fn agent_name(&self) -> String {
+        self.head.str("name").filter(|name| !name.is_empty()).unwrap_or("the agent").to_owned()
     }
 
     /// The agent's program ended, and with it steps `ids`, which worked in the
@@ -125,13 +147,15 @@ impl Talk {
         if items.is_empty() {
             return;
         }
-        let agent = self.head.str("name").filter(|name| !name.is_empty()).unwrap_or("the agent").to_owned();
+        let id = self.new_id();
         let before = match self.lost.cause {
-            None if !turn => "",
+            None if !turn => {
+                self.lost.said = Some(Said { note: id.clone(), items: items.clone(), at: Instant::now() });
+                ""
+            }
             cause => cause.map_or(carry_on::CUT, |cause| cause.words(turn)),
         };
-        let id = self.new_id();
-        self.put(lost::note(&id, before, &agent, items));
+        self.put(lost::note(&id, before, &self.agent_name(), items));
     }
 }
 

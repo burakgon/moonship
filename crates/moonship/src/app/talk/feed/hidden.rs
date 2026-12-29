@@ -78,11 +78,11 @@ mod tests {
     use crate::settings::hides::Hides;
 
     fn shown(items: &str, end: &str, opened: &Opened) -> Vec<String> {
-        let c = conversation(&[&format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":1000{end}}},{items}]}}"#)]);
+        let c = conversation(&[&format!(r#"{{"n":1,"set":[{{"id":"u","kind":"user","at":1,"text":"Look at it."}},{{"id":"t","kind":"turn","at":2,"began":1000{end}}},{items}]}}"#)]);
         build(&c, &mut Cache::default(), opened, 600., 2000.).rows.iter().map(words).collect()
     }
 
-    const WORK: &str = r#"{"id":"u","kind":"user","turn":"t","at":2,"text":"Look at it."},{"id":"a","kind":"text","turn":"t","at":3,"text":"I look first."},{"id":"b","kind":"step","turn":"t","at":4,"verb":"read","title":"Read","what":"a.rs","state":"done"},{"id":"c","kind":"step","turn":"t","at":5,"verb":"run","title":"Ran","what":"make","state":"done"},{"id":"d","kind":"step","turn":"t","at":6,"verb":"run","title":"Ran","what":"make test","state":"failed"},{"id":"e","kind":"text","turn":"t","at":7,"text":"It is done."}"#;
+    const WORK: &str = r#"{"id":"a","kind":"text","turn":"t","at":3,"text":"I look first."},{"id":"b","kind":"step","turn":"t","at":4,"verb":"read","title":"Read","what":"a.rs","state":"done"},{"id":"c","kind":"step","turn":"t","at":5,"verb":"run","title":"Ran","what":"make","state":"done"},{"id":"d","kind":"step","turn":"t","at":6,"verb":"run","title":"Ran","what":"make test","state":"failed"},{"id":"e","kind":"text","turn":"t","at":7,"text":"It is done."}"#;
 
     #[test]
     fn a_kind_that_is_hidden_goes_but_for_what_failed_and_its_line_brings_it_back() {

@@ -638,6 +638,16 @@ pub enum Said {
 /// says it holds now: on a thread, away from the chat's loop.
 pub type Recorder = fn(crate::sys::Pid, std::time::SystemTime) -> Option<Said>;
 
+/// Beside the name that an agent tells of its conversation: a person gave it,
+/// it is not one that the agent made of what was said first.
+pub const BY_PERSON: &str = "byPerson";
+
+/// The agent calls its conversation `name`, which a person gave it or not.
+fn called(name: &str, by_person: bool) -> Event {
+    let told = J::obj().with("title", name);
+    Event::Head(if by_person { told.with(BY_PERSON, true) } else { told })
+}
+
 pub trait Driver {
     /// Whether the agent works, in a turn or in the background: a chat
     /// is quiet only when not.
@@ -703,6 +713,9 @@ pub trait Driver {
     }
     /// A message waits for the agent, which may not start: it asks.
     fn waiting(&mut self) {}
+    /// What the chat is called, where the next message begins a conversation
+    /// with what was said before it: that one is called so with its agent, too.
+    fn goes_by(&mut self, _name: &str) {}
     /// Whether messages wait there that something else holds, as a turn that
     /// was stopped does: they wake no agent that sleeps.
     fn holds(&mut self, _held: bool) {}

@@ -40,6 +40,11 @@ pub fn wav(pcm: &[i16]) -> Vec<u8> {
     out
 }
 
+/// The sound of such a recording.
+pub fn pcm(wav: &[u8]) -> impl Iterator<Item = i16> + '_ {
+    wav.get(44..).unwrap_or_default().as_chunks::<2>().0.iter().map(|sample| i16::from_le_bytes(*sample))
+}
+
 /// A lab's stand-in in place of every service: an address of this computer
 /// alone.
 fn stand_in() -> Option<String> {
@@ -413,6 +418,9 @@ mod tests {
         assert_eq!(made.len(), 44 + 6);
         assert_eq!(&made[0..4], b"RIFF");
         assert_eq!(u32::from_le_bytes([made[40], made[41], made[42], made[43]]), 6);
+        assert_eq!(pcm(&made).collect::<Vec<_>>(), [0, i16::MAX, i16::MIN]);
+        // One that was cut off while it was written has what came of it.
+        assert_eq!((pcm(&made[..47]).count(), pcm(&made[..20]).count()), (1, 0));
         for sample in [&b""[..], b"a", b"ab", b"abc", &made] {
             assert_eq!(crate::resume::base64(base64(sample).as_bytes()).as_deref(), Some(sample));
         }

@@ -185,7 +185,7 @@ impl Host {
             return Err(plain(format!("{} goes on here already.", next.name)));
         }
         if self.talk.head.str("agent") == Some(&next.agent) && self.talk.can_carry() {
-            return Err(plain(format!("That is another account of {}: choose Go On as Another Account.", next.name)));
+            return Err(plain(format!("That is another account of {}: use “Continue as” in the menu for it.", next.name)));
         }
         let ends = self.talk.left_behind();
         if !ends.is_empty() && !value.flag("ends") {
@@ -278,7 +278,7 @@ fn opens_there(terminal: u32, folder: &str, words: &[String]) -> Result<u32, Str
     let until = Instant::now() + COMES;
     let there = loop {
         // It serves nobody before it has taken in what was said.
-        if crate::chat::reach_running(new).is_some_and(|stream| crate::chat::tells(stream)) {
+        if crate::chat::reach_running(new).is_some_and(crate::chat::tells) {
             break true;
         }
         if Instant::now() >= until {

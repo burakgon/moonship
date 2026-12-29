@@ -55,6 +55,16 @@ impl Page {
     pub fn takes_press(&self) -> bool {
         false
     }
+
+    pub fn takes_kept(&self, _: &Press) {}
+}
+
+/// A press of the left button, kept for a page that is not there yet.
+#[derive(Debug)]
+pub struct Press;
+
+pub fn press_kept() -> Option<Press> {
+    None
 }
 
 pub fn with_keys(_: View) -> Option<u32> {

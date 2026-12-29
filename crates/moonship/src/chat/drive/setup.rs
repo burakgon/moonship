@@ -442,6 +442,10 @@ impl Driver for Setup {
         self.inner.goes_on_elsewhere();
     }
 
+    fn goes_by(&mut self, name: &str) {
+        self.inner.goes_by(name);
+    }
+
     fn comes_back(&self) -> bool {
         self.inner.comes_back()
     }

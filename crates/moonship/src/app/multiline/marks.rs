@@ -5,12 +5,26 @@
 //! the signs stay where they were typed, paler than the words, and a list's
 //! sign is a dot in its own room. The text is never changed.
 
-use crate::app::{glyphs::Style, talk::markdown::{self, Block, Span}};
+use crate::app::files::syntax::{self, Tone};
+use crate::app::{glyphs::Style, talk::markdown::{self, Block, Span}, talk::text::extension};
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A text longer than this is shown as it is: it was pasted, and all of it is
 /// read at each letter.
 const MOST: usize = 40_000;
+
+/// Whether anything looks so at all, as the settings say (0.54).
+static SHOWN: AtomicBool = AtomicBool::new(true);
+
+/// Whether what is written looks as it will read, from now on.
+pub fn show(does: bool) {
+    SHOWN.store(does, Ordering::Relaxed);
+}
+
+pub fn shown_now() -> bool {
+    SHOWN.load(Ordering::Relaxed)
+}
 
 /// What the ink of a stretch is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +32,8 @@ pub enum Ink {
     Words,
     Struck,
     Link,
+    /// A word of code, by what it is in its language.
+    Code(Tone),
     /// A sign that says how the words beside it look.
     Sign,
     /// The sign of a list, drawn as a dot.
@@ -38,9 +54,20 @@ fn said(blocks: &mut [Block], out: &mut Vec<Shown>) {
     for block in blocks {
         let strong = matches!(block, Block::Heading(..));
         match block {
-            Block::Code { text, lines, .. } => {
+            Block::Code { lang, text, lines, .. } => {
+                let language = syntax::language(&format!("x.{}", extension(lang)));
                 let code = text.split('\n').zip(lines.iter()).filter(|(line, _)| !line.is_empty());
-                out.extend(code.map(|(line, at)| Shown { at: *at..*at + line.len(), style: Style::Mono, ink: Ink::Words }));
+                for (line, at) in code {
+                    let words = syntax::lex(language, line);
+                    // Its words cover the line, or it is shown as it is.
+                    let whole = words.iter().map(|(at, _)| at.len()).sum::<usize>() == line.len();
+                    let words = if whole { words } else { vec![(0..line.len(), Tone::Plain)] };
+                    out.extend(words.into_iter().map(|(word, tone)| Shown {
+                        at: at + word.start..at + word.end,
+                        style: Style::Mono,
+                        ink: if tone == Tone::Plain { Ink::Words } else { Ink::Code(tone) },
+                    }));
+                }
             }
             Block::Quote(inner) => said(inner, out),
             Block::List { items, .. } => items.iter_mut().for_each(|item| said(&mut item.blocks, out)),
@@ -65,7 +92,7 @@ fn shown(span: &Span, strong: bool) -> Shown {
 /// The stretches of `text` that look otherwise than its other words.
 pub fn of(text: &str) -> Vec<Shown> {
     const SIGNS: [char; 12] = ['*', '`', '~', '#', '-', '+', '>', '|', '[', '<', '=', ':'];
-    if text.len() > MOST || !text.contains(SIGNS) {
+    if !shown_now() || text.len() > MOST || !text.contains(SIGNS) {
         return Vec::new();
     }
     let mut words = Vec::new();
@@ -169,7 +196,16 @@ mod tests {
         assert_eq!(told("Make it **bold** and *soft*, with `code`"), [sign("**"), ("bold", Style::Strong, Ink::Words), sign("**"), sign("*"), ("soft", Style::Italic, Ink::Words), sign("*"), sign("`"), ("code", Style::Mono, Ink::Words), sign("`")]);
         assert_eq!(told("# What to do\nAll"), [sign("#"), ("What to do", Style::Strong, Ink::Words)]);
         assert_eq!(told("> said\n\n~~gone~~"), [sign(">"), sign("~~"), ("gone", Style::Body, Ink::Struck), sign("~~")]);
-        assert_eq!(told("```rs\nlet a;\n\nlet b;\n```"), [sign("```rs"), ("let a;", Style::Mono, Ink::Words), ("let b;", Style::Mono, Ink::Words), sign("```")]);
+        assert_eq!(told("```\nlet a;\n\nlet b;\n```"), [sign("```"), ("let a;", Style::Mono, Ink::Words), ("let b;", Style::Mono, Ink::Words), sign("```")]);
+    }
+
+    #[test]
+    fn code_has_the_colours_of_its_language() {
+        let word = |word, tone| (word, Style::Mono, Ink::Code(tone));
+        let plain = |word| (word, Style::Mono, Ink::Words);
+        let sign = |sign| (sign, Style::Body, Ink::Sign);
+        assert_eq!(told("```rust\nlet n = 12; // ä\n```"), [sign("```rust"), word("let", Tone::Keyword), plain(" n = "), word("12", Tone::Number), plain("; "), word("// ä", Tone::Comment), sign("```")]);
+        assert_eq!(told("- a\n  ```sh\n  echo \"b\"\n  ```")[2..4], [plain("echo "), word("\"b\"", Tone::Value)]);
     }
 
     #[test]

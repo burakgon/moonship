@@ -3,7 +3,11 @@
 //! line as its composer sends one, the files first, in parts, then the
 //! words with them. Over a Bridge the files go to the other computer so.
 
-use crate::app::{attached::File, connection::Connection};
+use crate::app::{
+    attached::File,
+    connection::Connection,
+    talk::keyed::{self, Key},
+};
 use crate::chat::js::J;
 use crate::wire::{self, Request};
 use std::io::{BufRead, BufReader, Write};
@@ -100,9 +104,9 @@ fn connect(route: &Connection, terminal: u32) -> Result<UnixStream, String> {
     }
 }
 
-/// Sends the words with the files at `paths` to the chat in Terminal
-/// `terminal`.
-pub fn send(route: &Connection, terminal: u32, words: &str, paths: &[String]) -> Result<(), String> {
+/// Sends the words with the files at `paths` and the keys that have a place in
+/// them to the chat in Terminal `terminal`.
+pub fn send(route: &Connection, terminal: u32, words: &str, paths: &[String], keys: &[Key]) -> Result<(), String> {
     let mut line = Line::open(route, terminal)?;
     let mut ids = vec![];
     for path in paths {
@@ -120,5 +124,9 @@ pub fn send(route: &Connection, terminal: u32, words: &str, paths: &[String]) ->
         }
         ids.push(J::from(id));
     }
-    line.ask(J::obj().with("do", "send").with("text", words).with("files", J::Arr(ids)).with("when", "now")).map(drop)
+    let mut message = J::obj().with("do", "send").with("text", words).with("files", J::Arr(ids)).with("when", "now");
+    if !keys.is_empty() {
+        message.set("secrets", keyed::given(keys));
+    }
+    line.ask(message).map(drop)
 }

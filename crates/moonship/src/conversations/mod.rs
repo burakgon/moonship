@@ -439,6 +439,12 @@ impl Conversation {
         crate::chat::journal::valid(&self.id)
     }
 
+    /// Under which account or on which computer it goes on, where it went there
+    /// and nothing was said here since: two of one name are told apart by it.
+    fn went_on(&self) -> Option<crate::chat::carry::kept::Carried> {
+        crate::chat::carry::kept::went(self.agent, &self.id).filter(|went| self.used as f64 <= went.at + WRITES)
+    }
+
     /// As `projects conversations` tells it: whether it can go on as a
     /// chat here, and the Terminal it is open in, if it is.
     pub fn json(&self, chat: bool, terminal: Option<u32>) -> String {
@@ -468,9 +474,15 @@ impl Conversation {
         if !self.branch.is_empty() {
             text += &format!(r#","branch":{}"#, quoted(&self.branch));
         }
+        if let Some(went) = self.went_on() {
+            text += &format!(r#","wentOn":{{"to":{},"of":{}}}"#, quoted(&went.to), quoted(&went.of));
+        }
         text + "}"
     }
 }
+
+/// So long after it went on elsewhere its agent may write to it still, in ms.
+const WRITES: f64 = 60_000.0;
 
 /// A person's words as a title: their first line that has any, behind what
 /// they quote where something is, without control characters and marks that

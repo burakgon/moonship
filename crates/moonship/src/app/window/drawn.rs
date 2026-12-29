@@ -119,6 +119,10 @@ impl Viewer {
     pub(super) fn drawn_tells(&mut self, view: View, page: u32, tells: Web) {
         match self.webs.told(view, page, tells) {
             Some(Asks::Link(terminal, url)) => self.open_link(view, Some(terminal), &url),
+            Some(Asks::Part(terminal, spot, at)) => {
+                self.talks.page_leads(&self.connection, terminal, spot, at);
+                view.request_frame();
+            }
             // As a press beside it has it in front.
             Some(Asks::Front(terminal)) if self.bar.as_ref().and_then(Bar::focus) != Some(terminal) => self.look_at(view, terminal),
             Some(Asks::Front(_)) | None => {}

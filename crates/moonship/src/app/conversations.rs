@@ -2,6 +2,7 @@
 //! the event loop, once each time they are looked for.
 use super::connection::Connection;
 use super::looked::Looked;
+use super::text_field::visible;
 use crate::chat::js::J;
 use std::sync::mpsc;
 use std::time::Instant;
@@ -29,6 +30,29 @@ pub struct Conversation {
     /// It is known from Moonship's journal of the chat it was: it opens
     /// again as that chat, and in no Terminal.
     pub journal: bool,
+    /// Where it went on since: this one is as it was then (0.54).
+    pub went: Option<Went>,
+}
+
+/// Where a conversation went on: as another account, or on another computer,
+/// by its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Went {
+    pub to: String,
+    pub computer: bool,
+}
+
+impl Went {
+    fn read(row: &J) -> Option<Went> {
+        let went = row.get("wentOn")?;
+        let to = went.str("to").map(|to| visible(to.trim())).filter(|to| !to.is_empty())?;
+        Some(Went { to, computer: went.str("of") == Some("computer") })
+    }
+
+    /// As its row says it.
+    pub fn says(&self) -> String {
+        if self.computer { format!("Continues on {}", self.to) } else { format!("Goes on as {}", self.to) }
+    }
 }
 
 impl Conversation {
@@ -154,6 +178,7 @@ pub fn row(row: &J) -> Option<Conversation> {
         terminal,
         profile: text("profile").unwrap_or_default(),
         journal: row.flag("journal"),
+        went: Went::read(row),
     })
 }
 
@@ -166,7 +191,7 @@ mod tests {
         let body = r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"Fix \"it\" 🚀","folder":"/w","used":5,"chat":true,"running":true,"terminal":3,"later":1},{"agent":"codex","id":"b","title":"","folder":"/w","used":4},{"agent":"codex","id":"c","title":"Bad\u001b[2J","folder":"/w","used":4},{"agent":"antigravity","id":"d","title":"Draw","folder":"/v","used":2}]}"#;
         let (rows, looked) = read(body).unwrap();
         assert_eq!((rows.len(), looked), (2, None));
-        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, chat: true, running: true, terminal: Some(3), profile: String::new(), journal: false, branch: String::new() });
+        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, chat: true, running: true, terminal: Some(3), profile: String::new(), journal: false, branch: String::new(), went: None });
         assert!(!rows[0].elsewhere() && !rows[1].chat && !rows[1].running && rows[1].terminal.is_none());
         // One another account keeps is told with its profile.
         let (theirs, _) = read(r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"x","folder":"/w","used":5,"profile":"claude@work"}]}"#).unwrap();
@@ -176,5 +201,10 @@ mod tests {
         assert!(chats[0].journal && chats[0].chat && !theirs[0].journal);
         assert_eq!(looked, Some(Looked { whole: vec!["Pi".into()], ..Looked::default() }));
         assert_eq!(read(r#"{"version":2,"conversations":[]}"#), None);
+        // One that went on elsewhere since says where.
+        let went = |told: &str| read(&format!(r#"{{"version":1,"conversations":[{{"agent":"claude","id":"a","title":"x","folder":"/w","used":5,"wentOn":{told}}}]}}"#)).unwrap().0.remove(0).went.map(|went| went.says());
+        assert_eq!(went(r#"{"to":"Work","of":"account"}"#).as_deref(), Some("Goes on as Work"));
+        assert_eq!(went(r#"{"to":"workbench","of":"computer"}"#).as_deref(), Some("Continues on workbench"));
+        assert_eq!(went(r#"{"to":" "}"#), None);
     }
 }
