@@ -10,14 +10,24 @@ final class SharedArrivals {
     /// Moonship was locked as it was shared: now it is asked where it goes.
     private(set) var asks = [SystemIntake]()
     @ObservationIgnored private let folder: URL?
+    @ObservationIgnored private let group: SystemGroup
+    /// Two windows that come to the front at once take one after the other.
+    @ObservationIgnored private let takes = DispatchQueue(label: "moonship.intake", qos: .userInitiated)
+    /// Something was left while Moonship was in front.
+    private(set) var calls = 0
     /// Those that were taken in this run: one that could not be thrown away is not taken again.
     @ObservationIgnored private var taken = Set<UUID>()
+    /// The files of the last one go into their field, one after the other.
+    @ObservationIgnored private(set) var reading: Task<Void, Never>?
 
-    init(folder: URL? = SystemGroup.folder(SystemIntake.folder)) { self.folder = folder }
+    init(folder: URL? = SystemIntake.folder(in: .applicationSupportDirectory), group: SystemGroup = .shared) {
+        (self.folder, self.group) = (folder, group)
+        SystemIntake.hear { [weak self] in self?.calls += 1 }
+    }
 
     /// Looks for what waits, as a window is in front and unlocked. One is gone from the folder only once it stands in
     /// a field, which this phone keeps.
-    func look(in fleet: Fleet) {
+    func look(in fleet: Fleet) async {
         // Written on an alert, whose conversation could not be told.
         if !AlertActs.left.isEmpty {
             let words = AlertActs.left
@@ -25,6 +35,14 @@ final class SharedArrivals {
             fleet.keep(ChatWriting.joined(words), for: nil)
         }
         guard let folder else { return }
+        await withCheckedContinuation { done in
+            takes.async { [group] in
+                SystemIntake.receive(into: folder, by: group)
+                done.resume()
+            }
+        }
+        // The window that asked has gone from the front meanwhile: the next one finds it in the folder.
+        guard !Task.isCancelled else { return }
         for intake in SystemIntake.waiting(in: folder) where !taken.contains(intake.id) {
             if intake.target == .asks {
                 if !asks.contains(where: { $0.id == intake.id }) { asks.append(intake) }
@@ -49,17 +67,20 @@ final class SharedArrivals {
     /// Later: it is asked again as Moonship is opened next.
     func later() { asks = [] }
 
+    /// Of the very type that a field takes. A list of others would be made into these only as the app runs, which cannot
+    /// be done for what is to be run: it ended the app.
+    private static func read(_ name: String, at place: URL) -> () async throws -> Attachment {
+        {
+            // Apart from the screen: a film is large.
+            let bytes = try await Task.detached { try Data(contentsOf: place) }.value
+            return Attachment(bytes: bytes, name: name)
+        }
+    }
+
     private func put(_ intake: SystemIntake, to target: SystemIntake.Target, in fleet: Fleet) {
         guard let folder else { return }
         taken.insert(intake.id)
-        let files = intake.files.enumerated().map { number, name in
-            { @Sendable () async throws -> Attachment in
-                let place = intake.file(number, in: folder)
-                // Read apart from the screen: a film is large.
-                let bytes = try await Task.detached { try Data(contentsOf: place) }.value
-                return Attachment(bytes: bytes, name: name)
-            }
-        }
+        let files = intake.files.enumerated().map { number, name in Self.read(name, at: intake.file(number, in: folder)) }
         let field: FileTarget
         switch target {
         case .chat(let chat, let token) where fleet.stands(chat):
@@ -85,7 +106,7 @@ final class SharedArrivals {
             }
         }
         let reads = field.take(files)
-        Task {
+        reading = Task {
             await reads.value
             KeptFiles.settle()
             // Once what was read is on this phone's disk, by the order of that queue.
@@ -171,7 +192,7 @@ struct FollowsArrivals: ViewModifier {
     func body(content: Content) -> some View {
         let open = fleet.acceptsNavigation && phase == .active
         content
-            .task(id: open) { if open { arrivals.look(in: fleet) } }
+            .task(id: open ? arrivals.calls : nil) { if open { await arrivals.look(in: fleet) } }
             .sheet(
                 item: Binding(
                     get: { open && fleet.panel == nil ? arrivals.asks.first : nil },

@@ -17,7 +17,7 @@ struct RosterEntry: TimelineEntry {
 
 /// The app writes what is shown and has the widgets drawn anew. In between they show it once more as it grows old.
 struct RosterProvider: TimelineProvider {
-    var read: @Sendable () -> SystemRoster? = { .read(in: SystemGroup.folder(SystemRoster.folder)) }
+    var read: @Sendable () -> SystemRoster? = { .read() }
 
     func placeholder(in context: Context) -> RosterEntry { RosterEntry(date: .now, roster: .sample) }
 

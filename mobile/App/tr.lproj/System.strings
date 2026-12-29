@@ -38,7 +38,7 @@
 "Which agents wait for you, are at work or are done." = "Hangi ajanların sizi beklediği, çalıştığı ya da bitirdiği.";
 "Working" = "Çalışıyor";
 "Your agents are done." = "Ajanlarınız bitirdi.";
-"“%@” is larger than 64 MB. Moonship cannot take it." = "“%@” 64 MB’tan büyük. Moonship bunu alamaz.";
+"“%@” is too large: 32 MB can be shared at once. In Moonship, “+” takes up to 64 MB." = "“%@” çok büyük: bir kerede 32 MB paylaşılabilir. Moonship’te “+” 64 MB’a kadar alır.";
 "Waiting for You" = "Sizi Bekliyor";
 "At Work" = "Çalışıyor";
 "Choose in Moonship" = "Moonship’te Seç";

@@ -30,7 +30,7 @@ struct ConversationQuery: EntityStringQuery {
 
 /// What is known without opening Moonship: what it told last, with the time of that.
 @MainActor enum SystemNow {
-    static var roster: SystemRoster? { SystemTeller.shared.told ?? .read(in: SystemGroup.folder(SystemRoster.folder)) }
+    static var roster: SystemRoster? { SystemTeller.shared.told ?? .read() }
 
     /// What waits, in a sentence or two that can be spoken.
     static func says(_ roster: SystemRoster?, now: Date = .now, bundle: Bundle = .main) -> String {

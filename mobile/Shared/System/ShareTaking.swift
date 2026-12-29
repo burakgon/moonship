@@ -34,11 +34,11 @@ import UniformTypeIdentifiers
 
     let folder: URL
 
-    /// All of it as one, with its files in their place; the list of it is not written yet.
+    /// All of it as one, with its files in their place.
     func take(_ items: [NSExtensionItem]) async throws -> SystemIntake {
         var intake = SystemIntake()
-        guard SystemGroup.made(intake.place(in: folder)) != nil else { throw Failure.unreadable }
-        var words = [String]()
+        guard intake.makePlace(in: folder) else { throw Failure.unreadable }
+        var words = [String](), left = SystemIntake.largest
         do {
             for item in items {
                 let said = item.attributedContentText?.string ?? item.attributedTitle?.string
@@ -47,7 +47,9 @@ import UniformTypeIdentifiers
                     switch Self.kind(provider.registeredTypeIdentifiers) {
                     case .file(let type):
                         guard intake.files.count < SystemIntake.most else { continue }
-                        intake.files.append(try await copy(provider, type, to: intake.file(intake.files.count, in: folder)))
+                        let file = try await copy(provider, type, to: intake.file(intake.files.count, in: folder), most: left)
+                        intake.files.append(file.name)
+                        left -= file.size
                     case .link:
                         guard let address = await Self.address(provider) else { continue }
                         words.append(Self.link(address, titled: used ? nil : said))
@@ -70,8 +72,10 @@ import UniformTypeIdentifiers
         return intake
     }
 
-    private func copy(_ provider: NSItemProvider, _ type: String, to place: URL) async throws -> String {
-        let given = provider.suggestedName
+    private func copy(
+        _ provider: NSItemProvider, _ type: String, to place: URL, most: Int
+    ) async throws -> (name: String, size: Int) {
+        let given = await Self.called(provider)
         return try await withCheckedThrowingContinuation { done in
             // The file is there only while this is run.
             provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
@@ -79,12 +83,25 @@ import UniformTypeIdentifiers
                     with: Result {
                         guard let url else { throw Failure.unreadable }
                         let name = Self.name(given, of: url)
-                        let size = try url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
-                        guard size.isDirectory != true else { throw Failure.unreadable }
-                        guard (size.fileSize ?? 0) <= SystemIntake.largest else { throw Failure.large(name) }
+                        let facts = try url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+                        guard facts.isDirectory != true else { throw Failure.unreadable }
+                        let size = facts.fileSize ?? 0
+                        guard size <= most else { throw Failure.large(name) }
                         try FileManager.default.copyItem(at: url, to: place)
-                        return name
+                        return (name, size)
                     })
+            }
+        }
+    }
+
+    /// What its app calls it; or, where that says nothing, the file it hands over. The copy that the system makes has
+    /// the name of its kind then, as "PDF document".
+    private static func called(_ provider: NSItemProvider) async -> String? {
+        if let name = provider.suggestedName, !name.isEmpty { return name }
+        guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { return nil }
+        return await withCheckedContinuation { done in
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                done.resume(returning: url.flatMap { $0.isFileURL ? $0.lastPathComponent : nil })
             }
         }
     }

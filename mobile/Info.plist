@@ -27,6 +27,7 @@
   <key>MoonshipAlertsRelay</key><string>$(MOONSHIP_ALERTS_RELAY)</string>
   <key>MoonshipPush</key><string>$(MOONSHIP_PUSH)</string>
   <key>MoonshipAlertsKeychain</key><string>$(AppIdentifierPrefix)com.bgnresearch.moonship.mobile.alerts</string>
+  <key>MoonshipSystemKeychain</key><string>$(AppIdentifierPrefix)com.bgnresearch.moonship.mobile.system</string>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsLocalNetworking</key><true/><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
 </dict></plist>

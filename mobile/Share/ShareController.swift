@@ -27,19 +27,25 @@ final class ShareModel {
         case failed(String)
     }
 
+    /// Its files lie here while it is asked where they go.
+    static var folder: URL? { SystemIntake.folder(in: FileManager.default.temporaryDirectory) }
+
     private(set) var stand = Stand.reading
     private(set) var intake: SystemIntake?
     let roster: SystemRoster?
     var sought = ""
     @ObservationIgnored let end: () -> Void
     @ObservationIgnored private let folder: URL?
+    @ObservationIgnored private let group: SystemGroup
     @ObservationIgnored private let items: [NSExtensionItem]
+    @ObservationIgnored private var sends: Task<Bool, Never>?
 
     init(
-        items: [NSExtensionItem], roster: SystemRoster? = .read(in: SystemGroup.folder(SystemRoster.folder)),
-        folder: URL? = SystemGroup.folder(SystemIntake.folder), end: @escaping () -> Void
+        items: [NSExtensionItem], group: SystemGroup = .shared, folder: URL? = ShareModel.folder,
+        end: @escaping () -> Void
     ) {
-        (self.items, self.roster, self.folder, self.end) = (items, roster, folder, end)
+        (self.items, self.group, self.folder, self.end) = (items, group, folder, end)
+        roster = .read(from: group)
     }
 
     /// The conversations that words can be written in.
@@ -55,7 +61,7 @@ final class ShareModel {
 
     func read() async {
         guard stand == .reading else { return }
-        guard let folder else {
+        guard let folder, group.isOpen else {
             stand = .failed(String(localized: "Moonship cannot take anything from other apps on this device. Copy it and paste it in Moonship.", table: "System"))
             return
         }
@@ -68,7 +74,8 @@ final class ShareModel {
             intake = taken
             stand = .choosing
         } catch ShareTaking.Failure.large(let name) {
-            stand = .failed(String(localized: "“\(name)” is larger than 64 MB. Moonship cannot take it.", table: "System"))
+            stand = .failed(
+                String(localized: "“\(name)” is too large: 32 MB can be shared at once. In Moonship, “+” takes up to 64 MB.", table: "System"))
         } catch {
             stand = .failed(String(localized: "This could not be read. Nothing was taken.", table: "System"))
         }
@@ -78,19 +85,30 @@ final class ShareModel {
         guard stand == .choosing, var intake, let folder else { return }
         stand = .keeping
         intake.target = target
-        do {
-            try intake.write(in: folder)
+        // Beside the screen: a film takes a moment.
+        let sends = Task.detached { [intake, group] in intake.send(from: folder, by: group) }
+        self.sends = sends
+        Task {
+            let kept = await sends.value
+            guard stand == .keeping else { return }
+            intake.remove(from: folder)
             self.intake = nil
-            stand = .kept(name)
-        } catch {
-            stand = .failed(String(localized: "There is no room for it on this device. Nothing was taken.", table: "System"))
+            if kept { SystemIntake.say() }
+            stand =
+                kept
+                ? .kept(name)
+                : .failed(String(localized: "There is no room for it on this device. Nothing was taken.", table: "System"))
         }
     }
 
-    /// Put away: nothing of it stays.
+    /// Put away: nothing of it stays, also where it was on its way.
     func cancel() {
-        if let folder { intake?.remove(from: folder) }
-        end()
+        sends?.cancel()
+        Task { [intake, sends, group] in
+            if await sends?.value == true, stand == .keeping { intake?.leave(group) }
+            if let folder { intake?.remove(from: folder) }
+            end()
+        }
     }
 }
 

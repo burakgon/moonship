@@ -62,18 +62,14 @@ struct SystemRoster: Codable, Equatable, Sendable {
     static let fresh: TimeInterval = 5 * 60
     func isOld(_ now: Date) -> Bool { now.timeIntervalSince(at) > Self.fresh }
 
-    static let folder = "Roster"
-    private static let file = "roster.json"
+    private static let account = "roster"
 
-    static func read(in folder: URL?) -> SystemRoster? {
-        guard let data = folder.flatMap({ try? Data(contentsOf: $0.appending(path: file)) }) else { return nil }
-        return try? JSONDecoder().decode(SystemRoster.self, from: data)
+    static func read(from group: SystemGroup = .shared) -> SystemRoster? {
+        group.get(account).flatMap { try? JSONDecoder().decode(SystemRoster.self, from: $0) }
     }
 
-    func write(in folder: URL?) -> Bool {
-        guard let folder, let data = try? JSONEncoder().encode(self) else { return false }
-        let ways: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-        return (try? data.write(to: folder.appending(path: Self.file), options: ways)) != nil
+    func write(to group: SystemGroup = .shared) -> Bool {
+        (try? JSONEncoder().encode(self)).map { group.put($0, as: Self.account) } ?? false
     }
 }
 

@@ -113,7 +113,9 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Alerts/Alerts.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
   # The sheet in which another app shares something with Moonship. It connects
-  # to nothing: what it takes waits in the group's folder for the app.
+  # to nothing: what it takes waits for the app in a group of the Keychain that
+  # both have. That asks for no identifier of its own, as an App Group would:
+  # any team can sign the app.
   MoonshipShare:
     type: app-extension
     platform: iOS

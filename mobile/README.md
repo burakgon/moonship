@@ -596,8 +596,8 @@ for, also when the app was closed, and words for the folder of a computer that
 you took off the list go to no other one. On a computer without tasks the field
 names the work.
 
-From another app, **Share** and then Moonship takes words, links, pictures and files
-of up to 64 MB into a conversation or into new work (0.54), where they wait as a
+From another app, **Share** and then Moonship takes words, links, pictures and files,
+up to 32 MB at once, into a conversation or into new work (0.54), where they wait as a
 draft. A link fills in the page of new work: `moonship://new?prompt=…`, also with
 `agent`, `model` and `project`. It starts nothing, and the page says that a link wrote
 the words; **Copy as a Link** makes one of what you wrote. Shortcuts and Siri begin

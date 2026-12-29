@@ -72,15 +72,17 @@ extension SystemRoster.State {
 
     /// What it told last.
     private(set) var told: SystemRoster?
-    /// Where the widgets read it; nil where this build shares no folder with them.
-    private let folder: URL?
+    /// Where the widgets read it. It is written beside the screen, one after the other.
+    private let group: SystemGroup
+    private let keeps = DispatchQueue(label: "moonship.roster", qos: .utility)
+    private var kept = Date.distantPast
     private var waits: Task<Void, Never>?
     private var beats: Task<Void, Never>?
     private var drawn = Date.distantPast
     private var indexed: [[String]]?
     private let live = LiveAgents()
 
-    init(folder: URL? = SystemGroup.folder(SystemRoster.folder)) { self.folder = folder }
+    init(group: SystemGroup = .shared) { self.group = group }
 
     /// Once, as the app starts.
     func begin() {
@@ -132,26 +134,33 @@ extension SystemRoster.State {
         before?.at = roster.at
         let changed = before != roster
         told = roster
-        _ = roster.write(in: folder)
-        if drawing, changed || drawn == .distantPast { draw() }
+        let draws = drawing && (changed || drawn == .distantPast)
+        // Where nothing changed, only the time of it is told, now and then.
+        if changed || draws || roster.at.timeIntervalSince(kept) > 60 { keep(roster, drawing: draws) }
         index(roster)
         live.show(roster, wanted: Preferences.shared.atWork)
     }
 
+    private func keep(_ roster: SystemRoster, drawing: Bool) {
+        kept = roster.at
+        keeps.async { [group] in
+            guard roster.write(to: group), drawing else { return }
+            Task { @MainActor in self.draw() }
+        }
+    }
+
     /// The app is locked before a window has begun: what an open one told before has names.
     private func forgetNames() {
-        guard var last = SystemRoster.read(in: folder), !last.isLocked else { return }
+        guard var last = SystemRoster.read(from: group), !last.isLocked else { return }
         last.isLocked = true
         last.rows = last.rows.enumerated().map { .init(id: String($0.offset), state: $0.element.state, since: $0.element.since) }
         for at in last.plans.indices { last.plans[at].place = "" }
-        _ = last.write(in: folder)
-        draw()
+        if last.write(to: group) { draw() }
         index(last)
     }
 
     /// The widgets are drawn anew, some seconds apart: the system counts how often.
     private func draw() {
-        guard folder != nil else { return }
         let wait = 5 - Date.now.timeIntervalSince(drawn)
         guard wait <= 0 else {
             Task { [weak self] in

@@ -3,6 +3,7 @@
 <plist version="1.0"><dict>
   <key>CFBundleLocalizations</key>
   <array><string>en</string><string>tr</string></array>
+  <key>MoonshipSystemKeychain</key><string>$(AppIdentifierPrefix)com.bgnresearch.moonship.mobile.system</string>
   <key>NSExtension</key>
   <dict><key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string></dict>
 </dict></plist>
