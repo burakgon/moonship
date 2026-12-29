@@ -1,5 +1,13 @@
 # Moonship release notes
 
+## 0.53.2 · 2026-12-29
+
+### Mended
+
+- A chat with Claude Code no longer asks about deletions that your own "skip permissions" variable lets it run. After each update of Moonship the chats that were open took Moonship's own mod for a stranger's and asked for every such command.
+- Claude Code keeps its effort. A conversation taken up again, from Resume or after a restart, went on at Medium although its profile says another level, and so did one that went from the chat to the Terminal and back after you had chosen a level.
+- A long message from a chat reaches a Claude Code in a small Terminal, such as one a phone has open. It stood in the field unsent.
+
 ## 0.53.1 · 2026-12-28
 
 ### Mended
