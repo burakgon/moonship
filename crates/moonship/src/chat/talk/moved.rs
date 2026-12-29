@@ -271,7 +271,7 @@ impl Talk {
     }
 
     /// Several members of the head at once, on the disk as one.
-    fn change_head(&mut self, change: &J) {
+    pub(super) fn change_head(&mut self, change: &J) {
         for (key, value) in change.members() {
             self.head.set(key, value.clone());
         }
@@ -285,6 +285,7 @@ impl Talk {
 
     /// Something went to the agent there: it stays.
     pub fn settle_moved(&mut self) {
+        self.settle_agent();
         if self.moved().is_some() && !self.leaves() {
             self.set_head(MOVED, J::Null);
             self.settled = true;

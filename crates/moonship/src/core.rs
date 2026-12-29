@@ -16,6 +16,7 @@ mod line_editor;
 mod projects;
 mod list;
 mod held;
+mod instead;
 mod pages;
 mod setup;
 mod sleep;
@@ -426,6 +427,8 @@ struct Core {
     /// parity (0.29): what the agent a chat runs in its Terminal form told,
     /// by Terminal, kept for the chat and taken for nothing else.
     held: BTreeMap<u32, held::Kept>,
+    /// The chats opened in the place of a Terminal that still is there.
+    instead: BTreeMap<u32, u32>,
     around: around::Told,
     /// What sockets are read into, made once.
     buffer: Box<[u8]>,
@@ -1528,6 +1531,7 @@ impl Core {
             resuming: BTreeMap::new(),
             returned: BTreeMap::new(),
             held: BTreeMap::new(),
+            instead: BTreeMap::new(),
             around: around::Told::default(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
             keeping: crate::awake::Keeping::start(),

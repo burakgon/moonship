@@ -287,7 +287,7 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
         && from == "--from"
         && at == "--at"
     {
-        let continues = matches!(more, [flag, what, ..] if flag == "--as" && what == "continue");
+        let continues = matches!(more, [flag, what, ..] if flag == "--as" && (what == "continue" || what == copy::HERE));
         if !(forks(agent) || continues) || !journal::valid(chat) || !item_id(item) {
             return wrong();
         }
@@ -347,7 +347,7 @@ fn copy_of(new: &mut New, chat: &str, folder: &mut String) -> Result<Option<copy
 /// How a chat begins as a copy of another: a side question beside it, a
 /// fork in a workspace of its own, another agent continuing it. A plain
 /// fork says none.
-const COPIES: [&str; 3] = ["side", "own", "continue"];
+const COPIES: [&str; 4] = ["side", "own", "continue", copy::HERE];
 
 /// An item's id as a chat makes them: letters, digits, `.`, `_`, `-`.
 fn item_id(id: &str) -> bool {
@@ -597,6 +597,16 @@ struct New<'a> {
     draft: Option<String>,
 }
 
+/// This program anew, with the same words and `env`: it comes back only where
+/// that could not be.
+fn as_it_is_now(env: &[std::ffi::CString]) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    let words = |word: &std::ffi::OsStr| std::ffi::CString::new(word.as_bytes()).map_err(|e| e.to_string());
+    let program = words(std::env::current_exe().map_err(|e| e.to_string())?.as_os_str())?;
+    let argv = std::env::args_os().map(|word| words(&word)).collect::<Result<Vec<_>, _>>()?;
+    Err(format!("This chat could not begin with its agent ({}).", crate::sys::exec(&program, &argv, env)))
+}
+
 /// The program of a chat's Terminal.
 fn program(start: Start) -> Result<(), String> {
     let waits = match &start {
@@ -645,6 +655,12 @@ fn program(start: Start) -> Result<(), String> {
         Start::Open(chat, opened) => {
             if !journal::valid(chat) {
                 return Err(format!("{chat} is no chat: one is 32 hexadecimal digits"));
+            }
+            // Its agent is another than the one its Terminal was made for.
+            if let Some((folder, profile)) = journal::had_through(chat)
+                && let Some(env) = host::environment_of(&profile, &folder)
+            {
+                as_it_is_now(&env)?;
             }
             // A turn the program lost is finished from Claude's own
             // transcript, where it has one (rule 8); else it ends unknown.
@@ -1382,6 +1398,12 @@ fn whole(terminal: &str, path: &str) -> Result<(), String> {
 pub fn reach_running(terminal: u32) -> Option<UnixStream> {
     let path = host::socket_path(&terminal.to_string());
     UnixStream::connect(&path).ok().filter(|_| !gave_way(&path))
+}
+
+/// Whether the chat at the other end of `stream` tells what it is.
+fn tells(stream: UnixStream) -> bool {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    hello(stream, 0).is_ok()
 }
 
 /// A connection to the chat of Terminal `terminal` on this computer: its

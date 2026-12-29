@@ -35,7 +35,7 @@ mod gives;
 mod going_on;
 mod handed;
 mod helpers;
-mod keys;
+pub(in crate::chat) mod keys;
 mod kin;
 mod joins;
 mod listed;
@@ -61,6 +61,8 @@ mod shown;
 mod sight;
 mod stands;
 mod subagents;
+mod switched;
+pub use switched::{Next, UNDO, line as goes_on_line, took_over};
 mod there;
 pub use there::STAYED;
 pub use unread::WAITED;
@@ -2354,6 +2356,10 @@ impl Talk {
         if self.can_be_named() {
             can.push(J::from("name"));
         }
+        if self.can_switch() {
+            can.push(J::from("agent"));
+        }
+        self.tell_had(&mut state);
         can.dedup_by(|a, b| a == b);
         self.tell_going(&mut state, &mut can);
         self.tell_cold(&mut state, &mut can);
@@ -2469,8 +2475,10 @@ impl Talk {
         let mut head = head;
         if let Some(from) = self.head.get("from").filter(|from| matches!(from, J::Obj(_))) {
             head.set("from", from.clone());
+        }
+        if head.get("from").is_some() || self.head.get("agents").is_some() {
             // Words for its field, until a message of the person went.
-            let since = self.entries.iter().rev().find(|e| super::kin::began_at(&e.id)).map_or(f64::MAX, |e| e.at);
+            let since = self.entries.iter().rev().find(|e| super::kin::began_at(&e.id) || e.id.starts_with("agent-")).map_or(f64::MAX, |e| e.at);
             if let Some(draft) = self.head.str("draft")
                 && !self.entries.iter().any(|e| e.kind == "user" && e.at > since)
             {

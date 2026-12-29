@@ -355,6 +355,7 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["sleep-hard"], 1, Need::Person("end an agent at work")),
     line(Request::PROJECTS_TAG, &["upload"], 1, Need::Person("send files to another computer")),
     line(Request::PROJECTS_TAG, &["upload-part"], 1, Need::Person("send files to another computer")),
+    line(Request::PROJECTS_TAG, &["start-keys"], 1, Need::Person("hand over a key")),
     line(Request::PROJECTS_TAG, &["left-file"], 1, Need::Person("send files to another computer")),
     // All of a conversation with its code: an agent may ask its person for it.
     line(Request::PROJECTS_TAG, &["carry-access"], 1, Need::Person(CARRY)),

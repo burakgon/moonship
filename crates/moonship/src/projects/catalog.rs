@@ -626,7 +626,7 @@ impl Snapshot {
                 // Since 0.19 a new workspace runs its project's setup, and
                 // an agent is told the model and effort chosen; since 0.23
                 // its agents' conversations are listed and resumed.
-                whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}],"chatAgents":[{chats}],"setups":true,"agentModels":true,"uploads":true,"conversations":true"#);
+                whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}],"chatAgents":[{chats}],"setups":true,"agentModels":true,"uploads":true,"startKeys":true,"conversations":true"#);
                 // Since 0.25 the agents as they were set up here: each
                 // installed agent as it is, then its other profiles.
                 let installed: Vec<_> = crate::agents::OFFERED.into_iter().filter(|agent| available.iter().any(|name| name == agent.name())).collect();

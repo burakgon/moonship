@@ -97,7 +97,7 @@ impl Host {
         let agent = crate::agents::OFFERED.into_iter().find(|agent| agent.chat_name() == word("agent")).filter(|_| self.talk.can_carry());
         let agent = agent.ok_or_else(|| Refusal::new("This conversation cannot go on as a whole under another account. Continue with Another Agent goes on from what was said."))?;
         self.talk.rests()?;
-        if self.busy() || self.turning.busy() || self.reading.is_some() || self.holding.is_some() {
+        if self.busy() || self.switching.busy() || self.turning.busy() || self.reading.is_some() || self.holding.is_some() {
             return Err(Refusal::new("It changes now: a moment."));
         }
         if self.crossing.busy() {

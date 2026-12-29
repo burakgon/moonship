@@ -158,7 +158,7 @@ impl Host {
         if !why.is_empty() && !(back && why == STARTING) {
             return Err(format!("{why}."));
         }
-        if self.busy() || self.going.is_some() || self.leaving_front.is_some() || self.reading.is_some() || self.holding.is_some() {
+        if self.busy() || self.switching.busy() || self.going.is_some() || self.leaving_front.is_some() || self.reading.is_some() || self.holding.is_some() {
             return Err("It changes now: a moment.".into());
         }
         if self.talk.on_its_way() {

@@ -217,6 +217,7 @@ fn options<'a>(args: &[&'a str], usage: &str) -> Result<Options<'a>, String> {
     if result.task.is_some_and(|text| !workspaces::valid_task(result.agent, text)) {
         return Err("Choose an interactive agent and enter a task of up to 16 KB.".into());
     }
+    result.task.map_or(Ok(()), crate::chat::secrets::start::stand)?;
     Ok(result)
 }
 

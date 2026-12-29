@@ -123,7 +123,7 @@ fn leads_on(word: &str) -> bool {
 /// A supplied name is never changed to get past a conflict.
 pub(super) fn choices(title: &str, task: Option<&str>) -> impl Iterator<Item = String> {
     let generate = task.filter(|_| title.is_empty());
-    let first = generate.map(first_line).unwrap_or_else(|| title.trim().to_owned());
+    let first = generate.map(|task| first_line(&crate::chat::secrets::start::plain(task))).unwrap_or_else(|| title.trim().to_owned());
     let count = if generate.is_some() { 4096 } else { 1 };
     (1..=count).map(move |n| if n == 1 { first.clone() } else { format!("{first} {n}") })
 }

@@ -229,6 +229,20 @@ pub fn give_back(chat: &str) {
     }
 }
 
+/// The folder chat `chat` works in and the profile its agent is had through,
+/// where another agent went on in it.
+pub fn had_through(chat: &str) -> Option<(String, String)> {
+    let mut head = J::obj();
+    walk(&find(&folders(), chat)?, |line, _| {
+        if let Line::Head(change) = line {
+            change.members().iter().filter(|(key, _)| matches!(key.as_str(), "folder" | "as")).for_each(|(key, value)| head.set(key, value.clone()));
+        }
+        true
+    })
+    .ok()?;
+    Some((head.str("folder")?.to_owned(), head.str("as")?.to_owned()))
+}
+
 /// The agent of chat `chat` and the session of its own it goes on with.
 pub fn session(chat: &str) -> Option<(String, String)> {
     session_in(&folders(), chat)
@@ -238,6 +252,10 @@ fn session_in(folders: &[PathBuf], chat: &str) -> Option<(String, String)> {
     let (mut agent, mut session) = (None, None);
     walk(&find(folders, chat)?, |line, _| {
         if let Line::Head(change) = line {
+            // Another agent went on, whose conversation has no name yet.
+            if change.str("agent").is_some() {
+                session = None;
+            }
             agent = change.str("agent").map(str::to_owned).or(agent.take());
             session = change.str("session").map(str::to_owned).or(session.take());
         }

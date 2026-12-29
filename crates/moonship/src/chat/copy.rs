@@ -14,6 +14,10 @@ use std::sync::mpsc::{self, Receiver};
 
 mod work;
 
+/// How a chat begins that takes the place of a conversation in a Terminal
+/// (`--as`): another agent goes on with it, and it is still the same one.
+pub const HERE: &str = "here";
+
 pub struct Copy {
     copied: Copied,
     /// As the head keeps it: `{"chat","at","as","agent","name","session",
@@ -39,7 +43,7 @@ impl Copy {
     /// where the same agent goes on. Its mode is not among them: a new chat
     /// starts in the person's own (rule 7).
     pub fn chosen(&self) -> (Option<String>, Option<String>) {
-        if self.from.str("as") == Some("continue") {
+        if matches!(self.from.str("as"), Some("continue" | HERE)) {
             return (None, None);
         }
         let of = |id: &str| self.copied.head.str(id).filter(|value| !value.is_empty()).map(str::to_owned);
@@ -48,13 +52,20 @@ impl Copy {
 
     /// Into the head of the new chat.
     pub fn mark(&self, head: &mut J) {
-        head.set("from", self.from.clone());
+        let here = self.from.str("as") == Some(HERE);
+        if here {
+            let own = self.copied.head.str("as").or(self.copied.head.str("agent")).unwrap_or_default();
+            let last = self.copied.items.last().and_then(|item| item.num("at")).unwrap_or(0.0);
+            talk::took_over(head, &self.copied.head, own, last);
+        } else {
+            head.set("from", self.from.clone());
+        }
         if let Some(fork) = &self.fork {
             head.set("fork", fork.json());
         }
         // What was chosen there beside the model goes along, as that does.
         for id in SWITCHES {
-            if let Some(chosen) = self.copied.head.get(id).filter(|_| self.from.str("as") != Some("continue")) {
+            if let Some(chosen) = self.copied.head.get(id).filter(|_| !matches!(self.from.str("as"), Some("continue" | HERE))) {
                 head.set(id, chosen.clone());
             }
         }
@@ -64,12 +75,21 @@ impl Copy {
         if let Some(draft) = &self.draft {
             head.set("draft", draft.as_str());
         }
-        head.set("title", self.title.as_str());
+        if !self.title.is_empty() {
+            head.set("title", self.title.as_str());
+        }
     }
 
     /// What was said, into the new chat, and a note of where it came from.
     pub fn into(self, talk: &mut Talk) {
         talk.copies(self.copied.items);
+        if self.from.str("as") == Some(HERE) {
+            let one = |head: &J, profile: &str| J::obj().with("agent", head.str("agent").unwrap_or_default()).with("name", head.str("name").unwrap_or_default()).with("profile", profile);
+            let from = one(&self.copied.head, self.copied.head.str("as").or(self.copied.head.str("agent")).unwrap_or_default());
+            let to = one(&talk.head, "");
+            let id = format!("agent-{}", talk.new_id());
+            return talk.import(vec![talk::goes_on_line(&id, &from, &to)]);
+        }
         let mut note = J::obj().with("id", format!("from-{}", talk.new_id())).with("kind", "note").with("tone", "plain").with("text", says(&self.from)).with("of", "from");
         // Which one that is, for whoever leads there.
         for (key, told) in [("as", "as"), ("chat", "chat"), ("session", "session"), ("agent", "agent"), ("title", "name"), ("branch", "branch")] {
@@ -139,7 +159,7 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
     let theirs = copied.head.str("agent").unwrap_or_default().to_owned();
     let name = copied.head.str("name").unwrap_or(&theirs).to_owned();
     let kind = kind.unwrap_or("fork");
-    if kind != "continue" && theirs != agent {
+    if !matches!(kind, "continue" | HERE) && theirs != agent {
         return Err("A fork goes on with the same agent: continue with another agent instead.".into());
     }
     let fork = match (kind, agent) {
@@ -149,7 +169,7 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
         _ => fork_of(&copied, kind, agent, &name, None)?,
     };
     let place = copied.head.str("folder").unwrap_or(folder.as_str()).to_owned();
-    let carry = (kind == "continue").then(|| super::brief::brief(&super::brief::Of { name: &name, folder: &place, agent: &theirs, session: session_of(&copied) }, &copied.items));
+    let carry = matches!(kind, "continue" | HERE).then(|| super::brief::brief(&super::brief::Of { name: &name, folder: &place, agent: &theirs, session: session_of(&copied) }, &copied.items));
     let mut record = J::obj().with("chat", from).with("at", at).with("as", kind).with("agent", theirs.as_str()).with("name", name.as_str()).with("session", session_of(&copied));
     let was = called(&copied);
     if let Some(was) = &was {
@@ -168,6 +188,7 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
     }
     // Its row tells it from the conversation it comes from.
     let title = match (kind, was) {
+        (HERE, _) => copied.head.str("title").unwrap_or_default().to_owned(),
         ("side", _) => super::kin::SIDE.to_owned(),
         ("continue", Some(was)) => format!("Continued: {was}"),
         ("continue", None) => format!("Continued from {name}"),
@@ -234,7 +255,7 @@ pub fn check(copied: &Copied, kind: Option<&str>, home: Option<&std::path::Path>
 fn fork_of(copied: &Copied, kind: &str, agent: &str, name: &str, home: Option<&std::path::Path>) -> Result<Option<Fork>, String> {
     let session = copied.head.str("session").unwrap_or_default().to_owned();
     match (kind, agent) {
-        ("continue", _) => Ok(None),
+        ("continue" | HERE, _) => Ok(None),
         (_, "claude") => claude_fork(copied, |head, sessions, next| super::drive::back::claude_copy(home, head, sessions, next)).map(Some),
         (_, "codex") => {
             // The conversation the answer's turn was told in, which has it

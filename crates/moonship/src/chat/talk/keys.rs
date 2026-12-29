@@ -15,6 +15,11 @@ const MOST: usize = 8;
 const SAVED: &str = " (saved in `";
 const NEVER: &str = "`; read it inside commands and never print it)";
 
+/// What an agent is told of the key `name` that lies at `path`.
+pub fn lies(name: &str, path: &std::path::Path) -> String {
+    format!("{name}{SAVED}{}{NEVER}", path.display())
+}
+
 fn place(name: &str) -> String {
     format!("⟦{name}⟧")
 }
@@ -92,7 +97,14 @@ impl Talk {
     /// again; a place nobody gave a key for is words like any other.
     pub(super) fn takes_keys(&mut self, inside: bool, item: &mut J, request: &J) -> Result<(), String> {
         let id = item.str("id").unwrap_or_default().to_owned();
-        let text = item.str("text").unwrap_or_default().to_owned();
+        let mut text = item.str("text").unwrap_or_default().to_owned();
+        // The first words of a start have a place of their own for each.
+        let begun = if self.keeps_keys() { secrets::start::taken(&text)? } else { None };
+        let mut all: Vec<(String, String)> = Vec::new();
+        if let Some((words, keys)) = begun {
+            item.set("text", words.as_str());
+            (text, all) = (words, keys);
+        }
         let placed = places(&text);
         let told = request.arr(SECRETS);
         if told.is_empty() && placed.is_empty() {
@@ -105,7 +117,6 @@ impl Talk {
         if told.len() > MOST {
             return Err(format!("A message takes up to {MOST} keys."));
         }
-        let mut all: Vec<(String, String)> = Vec::new();
         for key in told {
             let name = key.str("name").filter(|name| valid_name(name)).ok_or("A key’s name is letters, digits and underscores.")?;
             if all.iter().any(|(known, _)| known == name) {
@@ -160,7 +171,7 @@ impl Talk {
         named(item).into_iter().try_fold(text, |text, name| {
             let path = self.secrets.store.path(&self.giver(id), &name).filter(|_| self.has_key(id, &name));
             let path = path.ok_or_else(|| format!("{name} is no longer kept. Paste it again."))?;
-            Ok(text.replace(&place(&name), &format!("{name}{SAVED}{}{NEVER}", path.display())))
+            Ok(text.replace(&place(&name), &lies(&name, &path)))
         })
     }
 

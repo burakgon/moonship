@@ -239,6 +239,7 @@ pub(crate) fn program(agent: &str, task: Option<&str>, choice: &crate::models::C
 /// single literal argument, even for flags or subcommand names. Pi still
 /// reads @file after --: that form is escaped with a space.
 pub(crate) fn first_words(agent: &str, text: &str) -> Vec<String> {
+    let text = &crate::chat::secrets::start::told(text);
     match agent {
         "opencode" => vec![format!("--prompt={text}")],
         crate::directory::ANTIGRAVITY => vec![format!("--prompt-interactive={text}")],

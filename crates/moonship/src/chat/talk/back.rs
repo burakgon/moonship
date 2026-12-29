@@ -209,6 +209,10 @@ impl Talk {
             return Err("That message did not go to the agent.".into());
         }
         let at = message.num("at").unwrap_or(f64::MAX);
+        let other = |e: &&Entry| e.at > at && e.kind == "note" && self.item(&e.id).is_some_and(|note| super::switched::switched(&note));
+        if self.entries.iter().any(|e| other(&e)) {
+            return Err("Another agent went on after that message, so it cannot go back to before it.".into());
+        }
         let another = |e: &Entry| e.at > at && e.kind == "note" && self.item(&e.id).is_some_and(|note| begins(&note));
         if at < self.since || self.entries.iter().any(another) {
             return Err("That message is in the conversation before this one.".into());
@@ -704,6 +708,9 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
     // another began in the Terminal the one that ended there.
     let mut within: HashMap<String, String> = HashMap::new();
     let mut ended: HashMap<String, String> = HashMap::new();
+    // The agent each item came from, where several went on in it.
+    let mut agents: Vec<(String, String)> = Vec::new();
+    let mut answered: HashMap<String, usize> = HashMap::new();
     for line in bytes.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
         let Some(value) = std::str::from_utf8(line).ok().and_then(J::parse) else { continue };
         match (value.str("id").map(str::to_owned), value.str("kind")) {
@@ -715,6 +722,9 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
                 match places.get(&id) {
                     Some(&k) => items[k] = value,
                     None => {
+                        if agents.len() > 1 {
+                            answered.insert(id.clone(), agents.len() - 1);
+                        }
                         if let Some(now) = sessions.last() {
                             within.insert(id.clone(), now.clone());
                         }
@@ -731,6 +741,9 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
                 }
             }
             (None, _) => {
+                if let Some(agent) = value.str("agent") {
+                    agents.push((agent.to_owned(), value.str("name").unwrap_or(agent).to_owned()));
+                }
                 let named = [value.str("session"), value.get("fork").and_then(|fork| fork.str("from"))];
                 sessions.extend(named.into_iter().flatten().filter(|s| !s.is_empty()).map(str::to_owned));
                 match &mut head {
@@ -761,8 +774,15 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
     let is_turn = |i: &&J| i.str("kind") == Some("turn") && i.str("id") != Some(turn.as_str());
     let is_message = |i: &&J| i.str("kind") == Some("user") && i.get("turn").is_none();
     let sent = |i: &&J| !matches!(i.str("state"), Some("waiting" | "failed" | "sending"));
-    let after = items.iter().filter(|i| i.num("at").is_some_and(|a| a > turn_at)).find(|i| is_message(i) || is_turn(i) || begins(i));
+    let after = items.iter().filter(|i| i.num("at").is_some_and(|a| a > turn_at)).find(|i| is_message(i) || is_turn(i) || begins(i) || super::switched::switched(i));
     let next = after.and_then(|i| i.num("at")).unwrap_or(f64::MAX);
+    // Another agent went on there: what this one heard next is what was said
+    // to it in the same conversation once it came back.
+    let same = |i: &&J| i.str("id").is_some_and(|id| within.get(id) == within.get(&turn) && answered.get(id) != answered.get(&turn));
+    let after = match after.filter(|i| super::switched::switched(i)) {
+        Some(_) => items.iter().filter(|i| i.num("at").is_some_and(|a| a > next)).filter(is_message).filter(sent).find(same),
+        None => after,
+    };
     let other = after.filter(|i| begins(i));
     let ended = other.and_then(|note| if is_anew(note) { within.get(&turn) } else { ended.get(note.str("id")?) });
     if let Some(was) = ended {
@@ -771,8 +791,16 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
         // It is what the one is called that goes on.
         head.set("title", J::Null);
     }
+    // Another agent went on since: the answer is of the one before.
+    if let Some((agent, name)) = agents.get(answered.get(&turn).copied().unwrap_or(0)).filter(|(agent, _)| Some(agent.as_str()) != head.str("agent")) {
+        head.set("agent", agent.as_str());
+        head.set("name", name.as_str());
+        head.set("session", within.get(&turn).map_or("", String::as_str));
+        ["fork", "model", "effort", "mode", "access"].into_iter().for_each(|key| head.set(key, J::Null));
+    }
     let (after, begun) = if other.is_none() {
-        (after, items.iter().filter(|i| i.num("at").is_some_and(|a| a > next)).find(is_turn))
+        let from = after.and_then(|i| i.num("at")).unwrap_or(next);
+        (after, items.iter().filter(|i| i.num("at").is_some_and(|a| a > from)).find(is_turn))
     } else {
         // What was gone back from is in the agent's record of that one still
         // where nothing was sent before the other began: it comes next there.

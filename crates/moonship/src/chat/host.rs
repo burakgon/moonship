@@ -28,6 +28,8 @@ mod opening;
 mod held;
 mod front;
 mod turning;
+mod switching;
+pub(super) use switching::environment_of;
 mod stands;
 mod wrote;
 
@@ -302,6 +304,7 @@ pub struct Host {
     place: place::Place,
     /// It goes on under another account.
     carrying: carrying::Carrying,
+    switching: switching::Switching,
     crossing: crossing::Crossing,
     /// Turns in a row that waited for no time and found nothing to do; and
     /// whether the loop's turn so far took in or told anything.
@@ -342,6 +345,7 @@ impl Host {
             weighs: weighs::Weighs::default(),
             place: place::Place::default(),
             carrying: carrying::Carrying::default(),
+            switching: switching::Switching::default(),
             crossing: crossing::Crossing::default(),
             talk,
             driver,
@@ -413,7 +417,7 @@ impl Host {
             let stays = self.driver.over() && self.taking.writes();
             // What ran in the last turn waits for its files, a while at most.
             let ran = self.talk.ran_owed().then(|| Instant::now() + Duration::from_millis(500));
-            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("turning", self.turning.wake()), ("carrying", self.carrying.wake()), ("crossing", self.crossing.wake()), ("soon", soon), ("later", later), ("ran", ran), ("weighs", self.weighs.wake(self.clients.len())), ("place", self.place.wake(self.clients.len()))];
+            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("turning", self.turning.wake()), ("carrying", self.carrying.wake()), ("switching", self.switching.wake()), ("crossing", self.crossing.wake()), ("soon", soon), ("later", later), ("ran", ran), ("weighs", self.weighs.wake(self.clients.len())), ("place", self.place.wake(self.clients.len()))];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let passed = timeout.is_some_and(|t| t.is_zero());
@@ -478,6 +482,7 @@ impl Host {
             self.begins();
             self.turns(now);
             self.carries();
+            self.switches(now);
             self.crosses();
             self.weighs(now);
             self.looks_at_its_place(now);
@@ -678,7 +683,7 @@ impl Host {
     /// new one, in place, from the journal. Not while a message goes to the
     /// agent, or waited and goes now: once it is quiet again.
     fn replace_if_updated(&mut self) {
-        if self.quiet_since.is_none() || self.turning.busy() || self.carrying.busy() || self.crossing.busy() {
+        if self.quiet_since.is_none() || self.turning.busy() || self.carrying.busy() || self.crossing.busy() || self.switching.busy() {
             return;
         }
         let Some((path, id)) = self.exe.as_ref().filter(|_| !self.driver.follows()) else { return };
@@ -962,6 +967,7 @@ impl Host {
             let waits: Vec<String> = self.later.extract_if(|_, asker| *asker == fd).map(|(key, _)| key).collect();
             self.talk.askers_left(&waits);
             self.carrying.left(fd);
+            self.switching.left(fd);
             self.carrier_left(fd);
             let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
             drop(client);
@@ -1052,7 +1058,9 @@ impl Host {
                 }
             }
             if ready {
-                let answer = if let Some(answer) = self.turning(fd, &value, &who) {
+                let answer = if let Some(answer) = self.switching(fd, &value, &who) {
+                    answer
+                } else if let Some(answer) = self.turning(fd, &value, &who) {
                     answer
                 } else if let Some(answer) = self.crossing(fd, &value, &who) {
                     answer

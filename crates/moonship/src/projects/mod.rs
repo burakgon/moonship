@@ -502,7 +502,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "repositories-gone" | "rows-seen" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "open-created-with" | "repositories-ticked" | "repository-join" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "carried" | "leaves" | "at-work" | "came" | "settings-access" | "clone-run" | "carry-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "conversation-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "sleep-hard" | "wake-now" | "woke" | "begin-open" | "begin-here" | "begin-go" | "begin-add" | "begin-tab" | "begin-over" | "begin-says" | "turn-stands" | "turn-begins" | "turn-moves" | "turn-back" | "turn-warned" | "turn-settled" | "turn-made" | "turn-wakes" | "turn-waits" | "turn-access" | "carry-access", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "repositories-gone" | "rows-seen" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "open-created-with" | "repositories-ticked" | "repository-join" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "carried" | "leaves" | "at-work" | "came" | "settings-access" | "clone-run" | "carry-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "conversation-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "sleep-hard" | "wake-now" | "woke" | "begin-open" | "begin-here" | "begin-go" | "begin-add" | "begin-tab" | "begin-over" | "begin-says" | "turn-stands" | "turn-begins" | "turn-moves" | "turn-back" | "turn-warned" | "turn-settled" | "turn-made" | "turn-wakes" | "turn-waits" | "turn-access" | "carry-access" | "agent-now" | "agent-there" | "agent-over", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -616,6 +616,14 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
                 ["upload-part", id, offset, data] => crate::uploads::part(id, offset, data),
                 _ => Err("Use projects upload NAME BYTES, then projects upload-part ID OFFSET BASE64.".into()),
             };
+        }
+    }
+    // Keys that go with the first words of a start: a person's to give, for
+    // the computer where it begins.
+    if let ["start-keys", token, keys] = args {
+        granted_here(&stream, remote, "upload-access").map_err(|_| "Only a person can hand over a key.")?;
+        if !remote {
+            return crate::chat::secrets::start::keep(token, keys);
         }
     }
     // Scheduled tasks are read and kept by the computer they are on.
@@ -1026,7 +1034,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
 }
 
 fn limit(command: Option<&str>) -> usize {
-    if matches!(command, Some("commit" | "amend" | "discard" | "upload-part" | "write" | "sleep-now" | "sleep-hard" | "begin" | "carry-part")) { FILES_LIMIT } else { REQUEST_LIMIT }
+    if matches!(command, Some("commit" | "amend" | "discard" | "upload-part" | "write" | "sleep-now" | "sleep-hard" | "begin" | "carry-part" | "start-keys")) { FILES_LIMIT } else { REQUEST_LIMIT }
 }
 
 /// Arguments can include the user's names and folders.

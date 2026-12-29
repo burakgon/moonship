@@ -159,6 +159,17 @@ pub fn since(of: &Of, called: &str, from: &J, items: &[J]) -> Option<(String, us
     Some((told_of(out, of, &all, &turns, false), messages(&all)))
 }
 
+/// What was said in `items` while the agent that is told it was away from the
+/// conversation: another one answered there.
+pub fn meanwhile(of: &Of, items: &[J]) -> String {
+    let (all, turns) = parts(items);
+    let first = format!(
+        "You take up this conversation again. The person went on in it with {} since your last answer, in the same folder ({}). What was said meanwhile, which you have not heard, is below; the files are as they were left, and Git shows what changed. Go on from there with the person's message at the end.\n",
+        of.name, of.folder
+    );
+    told_of(first, of, &all, &turns, false)
+}
+
 /// How many messages of the person's are among them.
 fn messages(all: &[Said]) -> usize {
     all.iter().filter(|said| !said.asked.trim().is_empty()).count()
