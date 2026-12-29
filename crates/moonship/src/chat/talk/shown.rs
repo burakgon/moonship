@@ -86,6 +86,15 @@ impl Talk {
         let fresh = lately(self.memory(turn).and_then(|item| Some(item.num("began")? + item.num("ms")?)));
         let lacks = |entry: &&Entry| entry.kind == "text" && entry.turn.as_deref() == Some(turn) && entry.item.as_ref().is_some_and(|item| Told::lacks(item.arr("pictures")));
         let all: Vec<J> = self.entries.iter().filter(lacks).filter_map(|entry| entry.item.clone()).collect();
+        let folder = self.folder().to_owned();
+        let plays = |entry: &&Entry| entry.kind == "text" && entry.turn.as_deref() == Some(turn) && entry.item.as_ref().is_some_and(|item| item.get("media").is_none() && item.str("text").is_some_and(crate::chat::media::may));
+        let later: Vec<J> = self.entries.iter().filter(plays).filter_map(|entry| entry.item.clone()).collect();
+        for mut item in later {
+            crate::chat::media::give(&mut item, &folder);
+            if item.get("media").is_some() && !all.iter().any(|one| one.str("id") == item.str("id")) {
+                self.put(item);
+            }
+        }
         for item in all {
             let was = item.get("pictures").cloned();
             if let Some((mark, _)) = item.str("id").and_then(|id| self.named.get_mut(id)) {

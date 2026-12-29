@@ -77,6 +77,7 @@ mod turns;
 mod kept;
 mod kin;
 pub(crate) use kin::began_at;
+pub mod media;
 pub mod mended;
 /// A person's messages in a line each, with what came of them (0.52).
 pub(crate) mod outline;

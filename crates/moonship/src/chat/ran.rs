@@ -1194,6 +1194,7 @@ pub fn record(mut facts: Facts, stands: &mut String) -> Option<J> {
     }
     if !facts.clips.is_empty() {
         told.set("clips", J::Arr(facts.clips.iter().take(CLIPS).cloned().collect()));
+        told.set("media", J::Arr(super::media::of_clips(&facts.clips)));
     }
     if !answers.is_empty() {
         told.set("answers", J::Arr(answers));

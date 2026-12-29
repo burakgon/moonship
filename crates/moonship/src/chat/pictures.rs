@@ -345,7 +345,14 @@ pub fn sizes(paths: &[PathBuf]) -> Vec<Option<u64>> {
 /// `~/` (in `home`) or `file:///`; one in the chat's `folder` by a path
 /// that begins there. Never one with `..`, nor `file://` of another host.
 pub fn named_in(text: &str, folder: &str, home: Option<&str>) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = Vec::new();
+    let picture = |path: &str| matches!(path.rsplit_once('.').map(|(_, kind)| kind.to_ascii_lowercase()).as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp"));
+    paths_in(text, folder, home, &picture).into_iter().map(|(_, path)| path).collect()
+}
+
+/// The files that `text` names so of which `wanted` is true, each once, with
+/// how it stands there first.
+pub(super) fn paths_in(text: &str, folder: &str, home: Option<&str>, wanted: &dyn Fn(&str) -> bool) -> Vec<(String, PathBuf)> {
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
     let mut add = |raw: &str| {
         let raw = raw.trim().trim_matches(['<', '>']).trim_end_matches(['.', ',', ';', ':', '!', '?']);
         let raw = raw.split_once("#L").map_or(raw, |(path, _)| path);
@@ -365,13 +372,12 @@ pub fn named_in(text: &str, folder: &str, home: Option<&str>) -> Vec<PathBuf> {
         } else {
             return;
         };
-        let kind = path.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
-        if !matches!(kind.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") || path.split('/').any(|part| part == "..") || path.contains('\0') {
+        if !wanted(&path) || path.split('/').any(|part| part == "..") || path.contains('\0') {
             return;
         }
         let path = PathBuf::from(path);
-        if !found.contains(&path) {
-            found.push(path);
+        if !found.iter().any(|(_, known)| *known == path) {
+            found.push((raw.to_owned(), path));
         }
     };
     // Links and pictures of Markdown: what is in `](…)`.

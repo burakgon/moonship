@@ -1075,7 +1075,8 @@ impl Talk {
         let item = self.accessed(item);
         let item = self.without_keys(item);
         let item = self.printed_still(item);
-        let item = self.name_pictures(item);
+        let mut item = self.name_pictures(item);
+        super::media::give(&mut item, self.folder());
         let listed = listed::Beside::of(&item);
         let Some(item) = self.normalize(item) else { return false };
         let item = self.remembers(item);
@@ -2328,6 +2329,7 @@ impl Talk {
             can.push(J::from("options"));
         }
         can.push(J::from("draft"));
+        can.push(J::from("media"));
         if self.keeps_keys() {
             can.push(J::from(keys::SECRETS));
         }
@@ -2633,11 +2635,11 @@ impl Talk {
         };
         let request = instead.as_ref().unwrap_or(request);
         let what = request.str("do").unwrap_or_default();
-        let reads = matches!(what, "page" | "item" | "agents" | "find" | "commands" | "picture" | "visual" | "look" | "kin" | "brief" | "export");
+        let reads = matches!(what, "page" | "item" | "agents" | "find" | "commands" | "picture" | "media" | "visual" | "look" | "kin" | "brief" | "export");
         if what == "option" {
             self.asked_to_plan(who, &key, request);
         }
-        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "agents" | "find" | "commands" | "picture" | "visual" | "file" | "part" | "secret" | "kin" | "brief" | "export") {
+        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "agents" | "find" | "commands" | "picture" | "media" | "visual" | "file" | "part" | "secret" | "kin" | "brief" | "export") {
             Err(A_PERSONS.to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
             Err(ELSEWHERE.to_owned())
@@ -2745,6 +2747,23 @@ impl Talk {
                     }
                 }
                 "picture" => self.picture(request),
+                "media" => {
+                    if self.later.waits(&key) {
+                        return String::new();
+                    }
+                    let item = self.item_or_within(request.str("id").unwrap_or_default());
+                    match item.ok_or_else(|| "There is no such item.".to_owned()).and_then(|item| super::media::asked(&item, request)) {
+                        Ok((still, work)) => {
+                            if still {
+                                self.later.long("still", &key, Duration::from_secs(16), work);
+                            } else {
+                                self.later.job("media", &key, false, work);
+                            }
+                            return String::new();
+                        }
+                        Err(why) => Err(why),
+                    }
+                }
                 "paths" => {
                     if !self.later.waits(&key) {
                         let (mut later, mut made) = (std::mem::take(&mut self.later), HashMap::new());
