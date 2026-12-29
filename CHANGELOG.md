@@ -1,5 +1,67 @@
 # Moonship release notes
 
+## 0.54.0 · 2026-12-29
+
+### Conversations
+
+- Another agent can go on in the same chat: Go On Here with, in the “…” of its head. The chat keeps its name, what was said stays above a line, “Codex goes on from here.”, and the new one is told of it with your next message. Each agent keeps its own conversation: go back to the first, and it takes that up again and hears what was said meanwhile. Undo takes the change back until you send something.
+- The scheduled tasks that write into a chat stand over its field, with when the next one comes. Run one now, pause it or take it away right there.
+- What a chat changed in each repository of its work is listed in the card behind its name, with the branch and the pull request.
+- A chat whose folder is gone goes on in another one with Choose Folder….
+- In Resume, a conversation that went on under another account or on another computer says where.
+- A turn that a program stopped says which: “Stopped by Terminal 7”.
+- While an agent starts slowly, the chat says what it waits for: which MCP servers, or which hook. A message of another Claude Code session that was held back or came too late says so, with why.
+- The menu of a chat names the account that answers in it and what its plan has left.
+
+### Reading
+
+- A film or a recording plays in the chat, where the agent names it, also one that lies on another computer: it comes as it plays. Stop it and press Note at 1:23, and that picture goes into your message with its time. On Linux it needs GStreamer; without it the file opens in your player.
+- Last Answers Only, a fourth choice under Chats show: of each finished turn only its last answer stands there.
+- Hide a kind of step in all chats, such as Commands or Reading Files, from the menu of one of them. What runs, failed or asks always stays, and a line says how many are hidden.
+- Drag a picture or a file out of a chat to a folder or into another app.
+- Pull the foot of the box under a step for more or less of what it printed.
+- A picture that a turn changed or deleted is shown as it was before and as it is after.
+- In a page an agent drew, a link to a part of the page goes there.
+
+### Writing
+
+- The field is made anew: your words have its whole width, and what goes with them stands in one row below. What the agent may do has a button of its own there. A long text can have nearly all of the height, by the button in the corner.
+- Code you write has the colours of its language, beside headings, bold words and lists. Show formatting while you write in Settings › Chat turns that off.
+- “:” and the name of a skill puts what the skill says into your words, to be changed before you send it.
+- Move a file, a picture or a quote to another place among your words with the pointer. With files held over the field it says how many there are.
+- Beside Default stands which level of effort that is, as Medium (Default).
+- ⌘1 to ⌘9 take one of the first nine models of the list, and ⌥⌘Y (Ctrl+Shift+Alt+Y on Linux) opens what the agent may do.
+- On Linux, words copied from a page keep their links as you paste them, and “+” offers folders, too.
+
+### New work
+
+- A key you paste into the first message stands there by its name, and the agent is told in which file it lies, as in a chat.
+- New Work with This… in the menu of an answer or of your message opens the page of new work with those words quoted.
+- A link can fill in that page: “moonship://new?prompt=…”, with agent, model and project. It starts nothing, and the page says that a link wrote the words. Copy as a Link makes one.
+
+### On your phone (iPhone 166, Android 63)
+
+- The field is made anew here, too: words over the whole width, one row of buttons below, and a tap anywhere in it brings the keyboard. It grows with what you write, and a long text can have nearly all of the screen.
+- Share words, links, pictures and files from any app into a conversation or into new work. They wait there as a draft.
+- Agents at work stand on the lock screen, on the iPhone in the Dynamic Island as well. Widgets show which conversations wait for you and what your plans have left. With the app locked they show numbers and no names.
+- Answer an agent from its alert: allow, don’t allow, or write. What deletes something is never allowed from there. On Android, alerts can come while Moonship is closed; that is off at first, and says what it costs in battery.
+- Films and recordings play in the chat, in a small window too. Another agent can go on in the chat, and scheduled tasks stand in About.
+- Sign in to an MCP server in the phone’s own browser: it comes back by itself.
+- A picture that a turn changed is shown before and after. In a Terminal where Claude Code’s text goes on below, a round button takes you to its end.
+- A picture or a file you copied is pasted into the field like words. Words copied together with files bring them along, and so does a message copied in another chat. A key pasted into new work stands there by its name.
+- Last Answers Only, hidden kinds of steps, New Work with This…, “:” for skills and links that fill in new work are as in the window.
+- Settings › Kept Chats says how much of your chats this phone keeps, and clears it.
+- VoiceOver and TalkBack say when an agent begins, asks and is done, and read its answer. A light tick while an answer is written can be turned on.
+- iPhone and iPad: Shortcuts and Siri begin work, open a conversation, send a message after you confirm it, and say what waits for you. With a keyboard, holding ⌘ shows the keys of a chat.
+
+### Mended
+
+- A model for dictation that could not be loaded no longer loses what you said: Try Again has it written.
+- The list of Claude Code’s models says which version each is, as Opus 5.6. Its newest versions tell the family alone, and so did the list.
+- The ring beside Send measures against the size at which you have the conversation compacted, where you set one.
+- A chat that was cut off as its Terminal closed always says that this is why.
+- iPhone and iPad: a long press anywhere in a chat’s field brings Paste, and not only one on the line itself.
+
 ## 0.53.2 · 2026-12-29
 
 ### Mended
