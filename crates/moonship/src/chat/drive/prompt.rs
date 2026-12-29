@@ -240,12 +240,26 @@ pub(super) fn named(screen: &Screen, at: usize) -> bool {
     cols > 4 && shows(cols - 1) == Some("─") && shows(cols - 2).is_some_and(str::is_empty) && row(screen, at, 0).0.starts_with(['─', ' '])
 }
 
+/// The rule over a line that has more rows than its Terminal has room for, as
+/// one on a phone has not for a message of five lines: `─── ↑ 11 more ───`,
+/// and no `❯` below it, only the line's end.
+fn cut(screen: &Screen, at: usize) -> bool {
+    let (text, _) = row(screen, at, 0);
+    let mut said = text.trim_start_matches('─').split_whitespace();
+    text.starts_with('─') && said.next() == Some("↑") && said.next().is_some_and(|n| n.parse::<u32>().is_ok()) && said.next() == Some("more")
+}
+
+/// Whether the line a message is typed on shows its end alone.
+pub fn is_cut(screen: &Screen) -> bool {
+    rules(screen).is_some_and(|(above, _)| cut(screen, above))
+}
+
 /// The rules above and below the line a message is typed on.
 fn rules(screen: &Screen) -> Option<(usize, usize)> {
     let rows = screen.size().1 as usize;
     let below = (0..rows).rev().find(|&at| rule(screen, at))?;
-    let above = (below.saturating_sub(24)..below).rev().find(|&at| rule(screen, at) || named(screen, at))?;
-    (above + 1 < below && row(screen, above + 1, 0).0.starts_with(SIGNS)).then_some((above, below))
+    let above = (below.saturating_sub(24)..below).rev().find(|&at| rule(screen, at) || named(screen, at) || cut(screen, at))?;
+    (above + 1 < below && (cut(screen, above) || row(screen, above + 1, 0).0.starts_with(SIGNS))).then_some((above, below))
 }
 
 /// The first row of the prompt: the rule over it.
@@ -301,14 +315,16 @@ fn rests(sign: &Cell) -> bool {
 /// each theme has its own and a person makes themes. What stands before the
 /// cursor was typed, however it is drawn. Behind it, what is dim or in the
 /// ink of what else Claude Code says there is its own, and what is plain was
-/// typed; of anything else nobody can be sure.
+/// typed; of anything else nobody can be sure. Nor can anybody of a line whose
+/// beginning is not in view: it may be one for the shell.
 pub fn prompt(screen: &Screen) -> Option<Prompt> {
     let (above, below) = rules(screen)?;
     let (says, cursor) = (says(screen, above, below), screen.cursor());
     let own = |cell: &Cell| ink(cell).1 || says == Some(ink(cell));
     let shows = |cell: &Cell| !screen.text(cell).trim().is_empty();
+    let cut = cut(screen, above);
     let sign = screen.line(above + 1).first()?;
-    let shell = screen.text(sign) == "!";
+    let shell = !cut && screen.text(sign) == "!";
     let mut draft: Vec<String> = shell.then(|| "!".to_owned()).into_iter().collect();
     let (mut any, mut theirs) = (false, false);
     for at in above + 1..below {
@@ -332,9 +348,9 @@ pub fn prompt(screen: &Screen) -> Option<Prompt> {
     }
     let stashed = above > 0 && row(screen, above - 1, 0).0.contains("draft stashed");
     // The sign of a line for the shell has a color of its own at rest.
-    let works = if shell { own(sign) } else { !rests(sign) };
+    let works = if shell { own(sign) } else { !cut && !rests(sign) };
     let works = works || under(screen, below).contains("esc to interrupt");
-    Some(Prompt { draft: draft.join("\n"), sure: theirs || !any, stashed, works })
+    Some(Prompt { draft: draft.join("\n"), sure: !cut && (theirs || !any), stashed, works })
 }
 
 /// How many rows of a message tell that it is that one, where its beginning is
@@ -353,7 +369,7 @@ pub fn holds(screen: &Screen, words: &str) -> bool {
     let below = || (0..screen.size().1 as usize).rev().find(|&at| rule(screen, at));
     let Some(below) = whole.map(|(_, below)| below).or_else(below) else { return false };
     let (mut left, mut rows) = (words.as_str(), 0);
-    for at in (0..below).rev().take_while(|&at| !rule(screen, at) && !named(screen, at)) {
+    for at in (0..below).rev().take_while(|&at| !rule(screen, at) && !named(screen, at) && !cut(screen, at)) {
         let shown = plain(&row(screen, at, 2).0);
         let Some(rest) = left.strip_suffix(shown.as_str()) else { return false };
         (left, rows) = (rest, rows + usize::from(!shown.is_empty()));
@@ -746,6 +762,36 @@ mod tests {
     }
 
     const RULE: &str = "────────────────────────────────────────────────────────────────────────────────";
+
+    /// As Claude Code 2.1.358 draws a message of 330 letters in a Terminal of
+    /// 37 columns and 24 rows, which is a phone's.
+    #[test]
+    fn a_message_higher_than_its_line_has_room_for_is_known_by_its_end() {
+        const WORDS: &str = "Look at the site first, and then at the new face of the desktop app. This is how we look from now on, and the mail app is to look the same way. It has to be of the best quality, and above all how things move matters a lot.";
+        let shown = |upper: &str, rows: &[&str], foot: &str| {
+            let (upper, rule) = (format!("{upper:─<37}"), "─".repeat(37));
+            let mut screen = Screen::new(37, 24);
+            let all: Vec<&str> = [upper.as_str()].into_iter().chain(rows.iter().copied()).chain([rule.as_str(), foot]).collect();
+            for (k, row) in all.iter().enumerate() {
+                screen.feed(format!("\x1b[{};1H{row}", 24 - all.len() + k + 1).as_bytes());
+            }
+            screen
+        };
+        let end = ["  of the best quality, and above all", "  how things move matters a", "  lot."];
+        let foot = "  ⏸ manual mode on";
+        for upper in ["─── ↑ 4 more ", "─── ↑ 4 more ──── mail "] {
+            let screen = shown(upper, &end, foot);
+            let read = prompt(&screen).unwrap();
+            assert!(is_cut(&screen) && holds(&screen, WORDS), "{upper}");
+            assert!(!read.sure && !read.works && read.stays() && read.draft.ends_with("lot."), "no key puts it aside: {read:?}");
+        }
+        assert!(!holds(&shown("─── ↑ 4 more ", &end, foot), "Draw another one"));
+        assert!(!holds(&shown("─── ↑ 4 more ", &["  of the best quality, and above all", "  how things move matters a", "  lot. And mine"], foot), WORDS));
+        assert!(prompt(&shown("─── ↑ 4 more ", &end, "  esc to interrupt")).unwrap().works);
+        let whole = shown("", &["❯ lot."], foot);
+        assert!(!is_cut(&whole) && prompt(&whole).unwrap().sure);
+        assert!(prompt(&shown("", &end, foot)).is_none(), "a dialog's");
+    }
 
     #[test]
     fn which_try_at_an_answer_it_is_is_read_in_the_line_that_works_alone() {

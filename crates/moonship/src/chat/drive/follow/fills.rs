@@ -269,8 +269,10 @@ impl Follow {
 }
 
 impl Out {
-    /// Whether the prompt that `screen` shows has this message.
+    /// Whether the prompt that `screen` shows has this message. One that is
+    /// higher than there is room for, as in a Terminal on a phone, is known
+    /// by its end.
     pub(super) fn stands(&self, screen: &vt::Screen) -> bool {
-        self.fill.done && prompt::holds(screen, &self.words) || prompt::prompt(screen).is_some_and(|prompt| self.shown(&prompt.draft))
+        (self.fill.done || prompt::is_cut(screen)) && prompt::holds(screen, &self.words) || prompt::prompt(screen).is_some_and(|prompt| self.shown(&prompt.draft))
     }
 }
