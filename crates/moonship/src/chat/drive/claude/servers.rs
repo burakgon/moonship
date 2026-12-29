@@ -50,6 +50,7 @@ impl Claude {
     pub(super) fn begins_without_servers(&mut self) {
         self.told.servers.none_yet();
         (self.told.asked, self.told.due, self.told.again) = (None, None, false);
+        self.starts_no_more();
     }
 
     /// Whether it began, and reads what it is given once it has answered for
@@ -70,6 +71,7 @@ impl Claude {
             J::Null => J::obj(),
             servers => servers.clone(),
         };
+        self.starts_with(&servers);
         self.control("mcp_set_servers", J::obj().with("servers", servers));
         self.ready = false;
         let patient = self.background || !self.behind.is_empty();
@@ -127,6 +129,7 @@ impl Claude {
             let words = if why.contains("mcp_set_servers") { "Update Claude Code to give it your MCP servers.".to_owned() } else { format!("Claude Code did not take your MCP servers. It says: {}", crate::mcp_list::client::without_any_key(why)) };
             self.note("warn", words.trim_end_matches([' ', ':']), None);
         }
+        self.starts_with(&J::Null);
         self.let_go();
         true
     }
@@ -180,6 +183,7 @@ impl Claude {
         self.booted = None;
         self.told.asked = None;
         self.told.servers.in_vain();
+        self.starts_no_more();
         self.told.again = true;
     }
 

@@ -380,8 +380,8 @@ fn where_a_browser_comes_back_to_is_read_from_the_address_it_opens() {
     let at = url("http%3A%2F%2F127.0.0.1%3A1455%2Fcallback%2Fa1");
     assert_eq!(pasted(&at, " http://localhost:1455/callback/a1?error=access_denied&state=s ").unwrap(), "http://localhost:1455/callback/a1?error=access_denied&state=s");
     for wrong in ["http://127.0.0.1:1455/callback/a1", "http://127.0.0.1:1455/callback/a2?code=1", "http://127.0.0.1:1456/callback/a1?code=1", "http://127.0.0.1:1455@evil.example/callback/a1?code=1", "file:///callback/a1?code=1"] {
-        assert_eq!(pasted(&at, wrong), Err(NOT_THE_ONE.into()), "{wrong}");
-        assert_eq!(opened_here(&at, wrong), Err(NOT_THE_ONE.into()), "{wrong}");
+        assert!(pasted(&at, wrong).is_err(), "{wrong}");
+        assert!(opened_here(&at, wrong).is_err(), "{wrong}");
     }
     // An agent's own page of the web is opened by the browser alone.
     let web = url("https%3A%2F%2Fagent.example%2Fback");

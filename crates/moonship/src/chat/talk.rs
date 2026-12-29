@@ -929,6 +929,13 @@ impl Talk {
         self.in_terminal() || self.taking_up || self.cold.compacts()
     }
 
+    /// Nobody here sent what runs: it began by itself as work in the
+    /// background was over.
+    fn held_by_return(&self) -> Option<String> {
+        let name = if self.head.str("agent") == Some("claude") { "Claude" } else { self.head.str("name").unwrap_or("the agent") };
+        (self.running.is_some() && self.told.flag("woken")).then(|| format!("They go once {name} is done with what its work in the background brought back."))
+    }
+
     /// Why waiting messages wait, where the form holds them: in one line
     /// with the turn under way where that holds them too, the nearer first.
     /// Back from the Terminal they still wait for the turn; the chat goes
@@ -2284,7 +2291,7 @@ impl Talk {
         let held = match self.told.str("held") {
             // A Helper's record says it, or what its start waits for first.
             told if self.helper || told.is_some() => told.map(str::to_owned),
-            _ => self.held.as_deref().or_else(|| self.held_by_form()).or(self.is_edited().then_some("edit")).map(str::to_owned).or_else(|| self.awaited()),
+            _ => self.held.as_deref().or_else(|| self.held_by_form()).or(self.is_edited().then_some("edit")).map(str::to_owned).or_else(|| self.awaited()).or_else(|| self.held_by_return()),
         };
         if let Some(held) = held.filter(|_| !self.lined().is_empty()).or_else(|| self.held_by_folder().then(|| moved::FOLDER.to_owned())) {
             state.set("held", held);

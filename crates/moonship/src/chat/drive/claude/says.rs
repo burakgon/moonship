@@ -105,6 +105,29 @@ pub(super) fn left_out(result: &J) -> bool {
 /// What is said of that, under the answer.
 pub(super) const LEFT_OUT: &str = "Some actions did not run: Claude Code could not check whether they are allowed.";
 
+/// A message of another session that Claude Code keeps back or let expire: who
+/// sent it, and why. None while it only waits for its turn.
+pub(in crate::chat::drive) fn held_back(told: &J) -> Option<J> {
+    let named = |key: &str| told.str(key).map(str::trim).filter(|name| !name.is_empty());
+    let from = named("from_name").or_else(|| named("from")).unwrap_or("another session");
+    let text = match (told.str("state"), told.str("outcome"), told.str("cause")) {
+        (Some("dropped"), Some("expired"), _) => format!("A message from {from} was not taken in time, so it was not delivered."),
+        (Some("held"), _, Some(cause)) => {
+            let why = match cause {
+                "mode-mismatch" => ": it runs with other permissions",
+                "no-mode-asserted" => ": it did not say which permissions it runs with",
+                "explicit-setting" | "invalid-setting" => ": your Claude Code settings hold such messages (crossSessionInbound)",
+                _ => "",
+            };
+            format!("A message from {from} is held back and was not delivered{why}.")
+        }
+        _ => return None,
+    };
+    // Held, then let go: one line that changes.
+    let id = named("hold_id").or_else(|| named("uuid"))?;
+    Some(J::obj().with("id", format!("hold-{id}")).with("kind", "note").with("tone", "plain").with("of", "message").with("text", text))
+}
+
 /// The tool by which Claude Code writes to the person in the middle of its
 /// work, where its person turned that on.
 pub(in crate::chat::drive) const TO_PERSON: &str = "SendUserMessage";
@@ -172,6 +195,15 @@ mod tests {
     fn told(line: &str, own: bool) -> Option<(String, String, Option<String>)> {
         let note = informs(&J::parse(line).unwrap(), own)?;
         Some((note.str("tone")?.to_owned(), note.str("text")?.to_owned(), note.str("more").map(str::to_owned)))
+    }
+
+    #[test]
+    fn a_message_that_was_held_back_says_from_whom_and_why() {
+        let words = |line: &str| held_back(&J::parse(line).unwrap()).and_then(|note| note.str("text").map(str::to_owned));
+        assert_eq!(words(r#"{"hold_id":"h","state":"held","cause":"mode-mismatch","from_name":"notes"}"#).as_deref(), Some("A message from notes is held back and was not delivered: it runs with other permissions."));
+        assert_eq!(words(r#"{"hold_id":"h","state":"dropped","outcome":"expired"}"#).as_deref(), Some("A message from another session was not taken in time, so it was not delivered."));
+        assert_eq!(words(r#"{"hold_id":"h","state":"held"}"#), None);
+        assert_eq!(words(r#"{"hold_id":"h","state":"dropped","outcome":"delivered"}"#), None);
     }
 
     #[test]

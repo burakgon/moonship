@@ -18,6 +18,7 @@ mod prints;
 pub(super) mod questions;
 pub(super) mod says;
 mod servers;
+mod starting;
 mod steered;
 pub mod switches;
 pub(in crate::chat) mod tools;
@@ -249,6 +250,9 @@ pub struct Claude {
     steered: steered::Steered,
     /// What it guesses the person says next.
     guess: guess::Guess,
+    starting: starting::Starting,
+    /// The turn that runs was begun by nobody, as clients were told.
+    woken: bool,
     /// Fast Mode and Ultracode.
     switches: switches::Switches,
     /// The goal it works for, and whether its answer comes.
@@ -348,6 +352,8 @@ impl Claude {
             asking: Default::default(),
             steered: Default::default(),
             guess: Default::default(),
+            starting: Default::default(),
+            woken: false,
             switches: Default::default(),
             awaited: Default::default(),
             pages: Vec::new(),
@@ -836,6 +842,9 @@ impl Claude {
             }
             "notification" => self.told_of_speed(frame),
             "informational" | "model_refusal_fallback" => self.events.extend(says::informs(frame, true).map(Event::Set)),
+            "peer_message_hold" => self.events.extend(says::held_back(frame).map(Event::Set)),
+            "hook_started" => self.starts_hook(frame, true),
+            "hook_response" => self.starts_hook(frame, false),
             "elicitation_complete" => self.page_over(frame),
             "api_retry" => {
                 self.retries = true;
@@ -1761,6 +1770,10 @@ impl Claude {
     fn turns(&mut self, id: String) {
         self.tasked.turns();
         self.guesses_no_more();
+        // What waits then waits for something that nobody sent.
+        if self.own != std::mem::replace(&mut self.woken, self.own) {
+            self.events.push(Event::State(J::obj().with("woken", if self.own { J::from(true) } else { J::Null })));
+        }
         self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", "turn").with("began", js::now_ms())));
         self.turn = id;
     }
@@ -1961,7 +1974,7 @@ impl Driver for Claude {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
         let boot = self.booted.map(|at| at + BOOT);
         let tail = self.behind.values().any(|b| b.output.is_some()).then(|| self.tailed.map_or_else(Instant::now, |at| at + TAILED));
-        closed.into_iter().chain(boot).chain(tail).chain(self.live.wake()).chain(self.shell_wake()).chain(self.servers_wake()).chain(self.asking_wake()).chain(self.steered_wake()).chain(self.silence_wake()).min()
+        closed.into_iter().chain(boot).chain(tail).chain(self.live.wake()).chain(self.shell_wake()).chain(self.servers_wake()).chain(self.asking_wake()).chain(self.steered_wake()).chain(self.silence_wake()).chain(self.starts_wake()).min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1982,6 +1995,7 @@ impl Driver for Claude {
         self.asking_tick(now);
         self.steered_tick(now);
         self.silence_tick(now);
+        self.starts_tick(now);
     }
 
     fn events(&mut self) -> Vec<Event> {

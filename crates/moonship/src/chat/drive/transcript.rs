@@ -1525,6 +1525,14 @@ impl Transcript {
                     self.is_not_compacted(words, &id, when);
                 }
             }
+            Some("peer_message_hold") => {
+                if let Some(mut note) = says::held_back(record) {
+                    if let Some(turn) = self.turn_id() {
+                        note.set("turn", turn);
+                    }
+                    self.set(note);
+                }
+            }
             // Claude Code's own words to the person, such as on a limit. What
             // it says of Moonship's mod was asked for in the chat, which shows
             // what came of it.

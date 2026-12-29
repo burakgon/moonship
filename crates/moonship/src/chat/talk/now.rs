@@ -47,11 +47,13 @@ pub(super) struct Does {
     since: f64,
     /// When it is tried again.
     until: Option<f64>,
+    /// The servers and hooks that a start waits for.
+    starts: Option<J>,
 }
 
 impl Does {
     fn new(key: &str, text: impl Into<String>, since: f64) -> Option<Does> {
-        Some(Does { key: key.to_owned(), text: text.into(), item: None, agents: 0, since, until: None })
+        Some(Does { key: key.to_owned(), text: text.into(), item: None, agents: 0, since, until: None, starts: None })
     }
 
     /// It waits for sub-agents that began at these times.
@@ -101,6 +103,9 @@ impl Does {
         }
         if let Some(until) = self.until {
             told.set("until", until.round());
+        }
+        if let Some(starts) = self.starts {
+            told.set("starts", starts);
         }
         (self.key, since, told)
     }
@@ -198,6 +203,7 @@ impl Talk {
                 Does::new("stuck", format!("{name} has not stopped yet. {then}"), js::now_ms())
             }
             "stopping" => Does::new("stopping", "Stopping…", js::now_ms()),
+            "starting" | "working" if turn.is_some() && matches!(self.told.get("starts"), Some(J::Obj(_))) => self.starts_with(began()),
             "starting" if turn.is_some() && self.told.get("setup").is_none() => Does::new("starting", format!("Starting {}", self.head.str("name").unwrap_or("the agent")), began()),
             "working" => match (self.told.str("doing"), turn) {
                 (Some(doing), _) => Does::new(doing, doing, js::now_ms()).map(|does| Does { until: self.told.num("until"), ..does }),
@@ -210,6 +216,23 @@ impl Talk {
             }
             _ => None,
         }
+    }
+
+    /// It starts, and what it waits for since a while.
+    fn starts_with(&self, began: f64) -> Option<Does> {
+        let starts = self.told.get("starts")?;
+        let names = |of: &str| {
+            let all: Vec<&str> = starts.arr(of).iter().filter_map(J::as_str).collect();
+            let more = all.len().saturating_sub(4);
+            (!all.is_empty()).then(|| if more > 0 { format!("{} and {more} more", all[..4].join(", ")) } else { crate::chat::several::named(all) })
+        };
+        let name = self.head.str("name").unwrap_or("the agent");
+        let text = match (names("servers"), names("hooks")) {
+            (Some(servers), _) => format!("Starting {name} with the MCP servers {servers}"),
+            (None, Some(hooks)) => format!("Starting {name}: a hook runs, {hooks}"),
+            (None, None) => return None,
+        };
+        Does::new("starts", text, began).map(|does| Does { starts: Some(starts.clone()), ..does })
     }
 
     /// The same of turn `turn`, which began at `began`: its newest step under
