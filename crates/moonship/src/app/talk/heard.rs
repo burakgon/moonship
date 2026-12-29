@@ -278,6 +278,7 @@ impl Talk {
             Spot::Changes => "All Changes".to_owned(),
             Spot::Whole(_) => "All of This Chat’s Changes".to_owned(),
             Spot::Kin(other) => other.name.clone(),
+            Spot::Task(_, task) => format!("{}: {}", task.name, task.says()),
             Spot::Mark(_) | Spot::Message(_) | Spot::Sought | Spot::Messages => "Find a message".to_owned(),
             Spot::Table(_) => "Copy Table".to_owned(),
             Spot::Card => String::new(),

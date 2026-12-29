@@ -23,6 +23,9 @@ pub struct Switches {
     begins: (bool, bool),
     /// The model that answers has Ultracode.
     has: bool,
+    /// How hard the model thinks while nobody chose a level: its own, or the
+    /// person's settings', as its program says it (0.54).
+    pub(super) level: Option<String>,
     /// Its program writes its summaries ahead, as Moonship had it.
     ahead: bool,
     /// What it was asked for that last.
@@ -150,12 +153,15 @@ impl Claude {
         self.switches.asked.clear();
         self.prepares_ahead(response.get("response"), crate::settings::current().chosen.on(crate::settings::Choice::Ahead));
         let applied = response.get("response").and_then(|answer| answer.get("applied")).cloned().unwrap_or_default();
-        let (had, was) = (self.switches.has, self.switches.begins);
+        let (had, was, level) = (self.switches.has, self.switches.begins, self.switches.level.clone());
+        if self.effort.is_none() {
+            self.switches.level = applied.str("effort").map(str::to_owned);
+        }
         self.switches.has = applied.flag("ultracodeAvailable");
         if self.switches.ultracode.is_none() {
             self.switches.begins.1 = applied.flag("ultracode");
         }
-        if (had, was) != (self.switches.has, self.switches.begins) {
+        if (had, was, &level) != (self.switches.has, self.switches.begins, &self.switches.level) {
             self.events.push(Event::State(J::obj().with("options", self.options())));
         }
         true
@@ -269,6 +275,28 @@ mod tests {
         let mut again = self::claude();
         again.as_chosen(&J::parse(r#"{"model":"opus","thinking":"off","fast":"on"}"#).unwrap());
         assert_eq!((again.parity.thinking, again.switches.fast, again.switches.ultracode), (Some(false), Some(true), None));
+    }
+
+    #[test]
+    fn while_nobody_chose_a_level_the_one_that_its_program_works_at_is_told() {
+        let mut claude = claude();
+        claude.models[0].set("supportedEffortLevels", J::parse(r#"["low","medium","max"]"#).unwrap());
+        let effort = |claude: &Claude| {
+            let option = claude.options().as_arr().iter().find(|option| option.str("id") == Some("effort")).cloned().unwrap();
+            ["value", "shown", "own"].map(|key| option.str(key).unwrap_or("none").to_owned())
+        };
+        claude.begins_with_switches(&J::obj());
+        assert_eq!(effort(&claude), ["", "", "none"]);
+        answers(&mut claude, r#"{"model":"claude-opus-5-6","effort":"medium"}"#);
+        assert_eq!(effort(&claude), ["", "Medium", "medium"]);
+        // Another is chosen: which one was the model's own stays known.
+        claude.option("effort", &"max".into()).unwrap();
+        claude.asks_for_switches();
+        answers(&mut claude, r#"{"model":"claude-opus-5-6","effort":"max"}"#);
+        assert_eq!(effort(&claude), ["max", "Max", "medium"]);
+        // Of another model nothing is known yet.
+        claude.option("model", &"default".into()).unwrap();
+        assert_eq!(effort(&claude), ["max", "Max", "none"]);
     }
 
     #[test]

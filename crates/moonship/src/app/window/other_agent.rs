@@ -10,7 +10,7 @@ use crate::app::question::{Question, Tone, Words};
 use crate::app::talk::other_agent::{AGENT, Ask, TASK, Task};
 
 /// What was asked before it goes on.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(super) struct Other {
     pub(super) route: Connection,
     pub(super) terminal: u32,
@@ -20,7 +20,7 @@ pub(super) struct Other {
 }
 
 /// A scheduled task that is to go.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(super) struct TaskGoes {
     pub(super) route: Connection,
     pub(super) terminal: u32,

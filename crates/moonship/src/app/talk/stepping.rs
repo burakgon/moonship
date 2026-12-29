@@ -111,7 +111,9 @@ impl Talk {
         let Some(option) = self.offered_option("effort") else { return self.may_choose("effort") };
         let choices: Vec<(&str, &str)> = option.arr("choices").iter().filter_map(|choice| Some((choice.str("id")?, choice.str("name")?))).collect();
         let levels: Vec<String> = choices.iter().map(|(id, _)| (*id).to_owned()).collect();
-        let now = coming.as_ref().map_or_else(|| option.str("value").unwrap_or_default().to_owned(), |level| level.value.clone());
+        // While none was chosen, from the model's own.
+        let holds = option.str("value").filter(|value| !value.is_empty()).or(option.str("own")).unwrap_or_default().to_owned();
+        let now = coming.as_ref().map_or(holds, |level| level.value.clone());
         let level = match crate::models::stepped(&levels, &now, "", up) {
             Some(value) => {
                 let shown = choices.iter().find(|(id, _)| *id == value).map_or(value.as_str(), |(_, name)| name).to_owned();

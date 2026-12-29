@@ -615,6 +615,9 @@ STATE:
           An option, or a single choice, may have "why":"Once it is quiet." (0.38): it cannot be chosen now, the
           program refuses it with those words, and a client shows it so. In a Terminal's Claude Code with Moonship's mod
           none of them has it while an answer runs (0.52)
+          The option "effort" may have "own":"medium" (0.54): the level its model works at while none was chosen, as the
+          agent itself says it. While `value` is "" that one holds, and `shown` names it: a client ticks it, and says
+          of it that it is the default, as "Medium (Default)". Without `own` nobody knows which it is
           A choice of "model" may have "efforts":["low","high","max"] (0.52): how hard that model can think, for a
           client that chooses both for a message that waits. One that has none beside others that have some has no
           levels; where no choice has any the agent does not tell them, and `effort` stands as it is

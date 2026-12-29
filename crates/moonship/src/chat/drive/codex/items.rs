@@ -663,8 +663,14 @@ pub fn options(models: &[J], model: &str, effort: &str) -> Vec<J> {
     }
     let efforts: Vec<J> = found.map(|m| m.arr("supportedReasoningEfforts")).unwrap_or_default().iter().filter_map(|e| e.str("reasoningEffort")).map(|e| J::obj().with("id", e).with("name", crate::models::effort_label_of("codex", e))).collect();
     if !efforts.is_empty() {
-        let effort = if effort.is_empty() { found.and_then(|m| m.str("defaultReasoningEffort")).unwrap_or_default() } else { effort };
-        all.push(option("effort", "Effort", effort, &crate::models::effort_label_of("codex", effort), efforts));
+        // The model's own, which holds while none was chosen (0.54).
+        let own = found.and_then(|m| m.str("defaultReasoningEffort")).filter(|own| !own.is_empty());
+        let effort = if effort.is_empty() { own.unwrap_or_default() } else { effort };
+        let mut told = option("effort", "Effort", effort, &crate::models::effort_label_of("codex", effort), efforts);
+        if let Some(own) = own {
+            told.set("own", own);
+        }
+        all.push(told);
     }
     all
 }

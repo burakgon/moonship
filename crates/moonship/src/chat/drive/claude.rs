@@ -774,7 +774,7 @@ impl Claude {
             (Some(_), _) => found.and_then(|m| m.str("displayName")).unwrap_or(&model).to_owned(),
         };
         let mut options = vec![model_option(&model, &shown, &self.models)];
-        options.extend(effort_option(found, self.effort.as_deref().unwrap_or_default()));
+        options.extend(effort_option(found, self.effort.as_deref().unwrap_or_default(), self.switches.level.as_deref()));
         let mode = self.mode.clone().unwrap_or_else(|| if self.current_mode.is_empty() { "default".into() } else { self.current_mode.clone() });
         options.push(mode_option(&mode, found, self.before_plan.as_deref(), None));
         // Whether it thinks before it answers (0.29): on, as Claude Code
@@ -2149,6 +2149,7 @@ impl Driver for Claude {
                     self.control("set_model", J::obj().with("model", value.as_str()));
                     self.asks_for_switches();
                 }
+                self.switches.level = None;
                 self.model = Some(value);
                 self.answering = None;
             }
@@ -2860,13 +2861,19 @@ pub(super) fn model_option(value: &str, shown: &str, models: &[J]) -> J {
 }
 
 /// The option of how hard the listed `model` thinks: none where it has no
-/// levels, and nothing shown while it is the model's own.
-pub(super) fn effort_option(model: Option<&J>, value: &str) -> Option<J> {
+/// levels. `value` is the level that was chosen; while there is none it works
+/// at its own, which is shown and told as `own` where it is known (0.54).
+pub(super) fn effort_option(model: Option<&J>, value: &str, own: Option<&str>) -> Option<J> {
     let name = crate::models::effort_label;
     let levels = model.map(|m| m.arr("supportedEffortLevels")).filter(|levels| !levels.is_empty())?;
-    let shown = if value.is_empty() { String::new() } else { name(value) };
+    let own = own.filter(|own| levels.iter().any(|level| level.as_str() == Some(own)));
+    let shown = if value.is_empty() { own.map(name).unwrap_or_default() } else { name(value) };
     let choices: Vec<J> = levels.iter().filter_map(J::as_str).map(|l| J::obj().with("id", l).with("name", name(l))).collect();
-    Some(J::obj().with("id", "effort").with("name", "Effort").with("value", value).with("shown", shown).with("choices", J::Arr(choices)))
+    let mut option = J::obj().with("id", "effort").with("name", "Effort").with("value", value).with("shown", shown).with("choices", J::Arr(choices));
+    if let Some(own) = own {
+        option.set("own", own);
+    }
+    Some(option)
 }
 
 /// The option of what it may do unasked, in Moonship's words for every

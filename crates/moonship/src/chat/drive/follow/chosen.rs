@@ -331,7 +331,7 @@ impl Follow {
         let mut options = Vec::new();
         if !models.is_empty() {
             options.push(model_option(value, &shown, &offered(models)));
-            options.extend(effort_option(row, chosen.comes("effort").or(self.reader.effort.as_deref()).unwrap_or_default()));
+            options.extend(effort_option(row, chosen.comes("effort").or(self.reader.effort.as_deref()).unwrap_or_default(), None));
         } else if !value.is_empty() {
             let why = if chosen.none { open::choose_there().why } else { ASKS.to_owned() };
             options.push(model_option(value, &shown, &[]).with("locked", true).with("why", why));

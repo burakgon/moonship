@@ -555,7 +555,9 @@ impl Viewer {
             if crate::app::talk::access::shut(&o) {
                 continue;
             }
-            let value = o.str("value").unwrap_or_default().to_owned();
+            // While no level was chosen the model's own holds (0.54).
+            let own = o.str("own").filter(|_| *name == "effort");
+            let value = o.str("value").filter(|value| !value.is_empty()).or(own).unwrap_or_default().to_owned();
             // Thinking is a switch with its key (0.30), where the agent
             // turns it on and off; so are Fast Mode and Ultracode.
             let switch = |v: &str| o.arr("choices").iter().any(|c| c.str("id") == Some(v));
@@ -572,6 +574,7 @@ impl Viewer {
                 let title = match choice.str("about") {
                     Some(about) if *name == "model" => format!("{title} — {about}"),
                     _ if *name == "mode" => crate::app::talk::access::named(title),
+                    _ if own == Some(choice_id) => format!("{title} (Default)"),
                     _ => title.to_owned(),
                 };
                 menu.choose(title, choice_id == value, Offer::Talk(id, (*name).to_owned(), choice_id.to_owned()));
