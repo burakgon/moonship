@@ -695,7 +695,7 @@ impl Talk {
     /// agent tells both.
     fn full(&self) -> Option<(f64, f64)> {
         let context = self.conv.state.get("context")?;
-        Some((context.num("used")?, context.num("of")?)).filter(|(used, of)| *used > 0. && *of > 0.)
+        super::composer::measured(context)
     }
 
     /// How full it is, in words.
@@ -717,7 +717,7 @@ impl Talk {
     }
 
     fn heard_answer(&mut self, request: &J, answer: &J) -> bool {
-        if let Some(changed) = super::takeback::answered(self, request, answer).or_else(|| super::kin::answered(self, request, answer)) {
+        if let Some(changed) = super::takeback::answered(self, request, answer).or_else(|| super::kin::answered(self, request, answer)).or_else(|| super::other_agent::answered(self, request, answer)) {
             return changed;
         }
         if self.plan_saved(request, answer) {

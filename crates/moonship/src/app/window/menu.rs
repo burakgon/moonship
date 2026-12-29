@@ -228,6 +228,11 @@ pub(super) enum Offer {
     /// All of the chat of a Terminal is to go on as another account of its
     /// agent, by that profile's id (0.52).
     CarryAs(u32, String),
+    /// Another agent goes on in the same chat: by its profile, and its name
+    /// (0.54).
+    GoOnWith(u32, String, String),
+    /// A scheduled task of a chat, by its id and its name: what to do.
+    ChatTask(u32, String, String, &'static str),
     /// All of it is to go on on another computer, by its name, through that
     /// profile there (0.52).
     CarryTo(u32, String, String),
@@ -1346,6 +1351,8 @@ impl Viewer {
             Offer::Kin(other) => self.go_to_kin(view, *other),
             Offer::Bring(id, other) => self.bring_from(view, id, other.as_deref()),
             Offer::CarryAs(id, to) => self.ask_carry(view, id, &to, false, None),
+            Offer::GoOnWith(id, to, name) => self.go_on_with(view, id, to, name),
+            Offer::ChatTask(id, task, name, act) => self.chat_task(view, id, task, &name, act),
             Offer::CarryTo(id, to, profile) => self.ask_crossing(view, id, &to, &profile, false),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),

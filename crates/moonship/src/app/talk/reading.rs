@@ -117,6 +117,8 @@ pub enum Spot {
     Whole(Box<super::several::Part>),
     /// In the card: a conversation this one came from, or that came of it.
     Kin(Other),
+    /// And a scheduled task that writes here, where its row is.
+    Task(Rect, Box<super::other_agent::Task>),
     Card,
 }
 
@@ -264,6 +266,7 @@ enum Line {
     File(String, f64, f64),
     More(String),
     Kin(Other),
+    Task(super::other_agent::Task),
     Rule,
 }
 
@@ -276,7 +279,7 @@ impl Line {
             Line::Fill(_) => 12.,
             Line::Section(_) => 28.,
             Line::Running { .. } | Line::Server { .. } => 32.,
-            Line::Pull(..) | Line::Whole(_) | Line::File(..) | Line::Kin(_) => 26.,
+            Line::Pull(..) | Line::Whole(_) | Line::File(..) | Line::Kin(_) | Line::Task(_) => 26.,
             Line::More(_) => 30.,
             Line::Rule => 13.,
         }
@@ -425,14 +428,21 @@ impl Talk {
         }
         if card.has(Shows::Usage)
             && let Some(context) = state.get("context")
-            && let (Some(used), Some(of)) = (context.num("used"), context.num("of"))
-            && used > 0.
-            && of > 0.
+            && let Some((used, of)) = super::composer::measured(context)
         {
             lines.push(Line::Pair("Context", super::composer::fullness(used, of)));
+            if context.num("of").is_some_and(|whole| whole > of) {
+                lines.push(Line::Pair("Compacts at", short(of)));
+            }
             lines.push(Line::Fill((used / of).clamp(0., 1.)));
         }
         lines.extend(state.get("usage").filter(|_| card.has(Shows::Usage)).map(|usage| spent(usage, short)).unwrap_or_default().into_iter().map(|(what, value)| Line::Pair(what, value)));
+        let tasks = super::other_agent::tasks(&self.conv);
+        if !tasks.is_empty() {
+            lines.push(Line::Rule);
+            lines.push(Line::Section("Scheduled".into()));
+            lines.extend(tasks.into_iter().map(Line::Task));
+        }
         let servers = if card.has(Shows::Servers) { state.arr("servers") } else { &[] };
         if !servers.is_empty() {
             lines.push(Line::Rule);
@@ -457,7 +467,11 @@ impl Talk {
         }
         // What came of all of it.
         let changed = if card.has(Shows::Files) { super::whole::changed(&self.conv) } else { Vec::new() };
-        let pulls = if card.has(Shows::Pull) { super::whole::pulls(&self.conv) } else { Vec::new() };
+        let mut pulls = if card.has(Shows::Pull) { super::whole::pulls(&self.conv) } else { Vec::new() };
+        if card.has(Shows::Pull) {
+            let told: Vec<_> = self.repositories.iter().filter(|pull| !pulls.contains(pull)).cloned().collect();
+            pulls.extend(told);
+        }
         if !changed.is_empty() || !pulls.is_empty() {
             lines.push(Line::Rule);
             lines.extend(changed.into_iter().map(Line::Whole));
@@ -565,6 +579,7 @@ impl Talk {
                 Line::File(path, ..) => parts.push((r, Spot::File(path))),
                 Line::More(_) => parts.push((r, Spot::Changes)),
                 Line::Kin(other) if !other.gone => parts.push((r, Spot::Kin(other))),
+                Line::Task(task) => parts.push((r, Spot::Task(r, Box::new(task)))),
                 _ => {}
             }
         }
@@ -658,6 +673,9 @@ impl Talk {
     pub(super) fn toggle_about(&mut self, anchor: Anchor) {
         self.messages.close();
         self.reading.toggle_about(anchor);
+        if self.reading.about.is_some() {
+            self.ask_repositories();
+        }
         self.conv.ended |= self.reading.about.is_some();
     }
 
@@ -731,6 +749,7 @@ impl Talk {
                 self.reading.listed &= !self.reading.list_floats();
                 self.go_to_work(id);
             }
+            Spot::Task(under, task) => self.wants.push(Want::OtherAgent(super::other_agent::Ask::Task(self.terminal, *under, (**task).clone()))),
             Spot::Halt(id) => self.halt(id),
             Spot::HaltAll => {
                 let ids: Vec<String> = self.reading.works.iter().filter(|w| w.stop).map(|w| w.id.clone()).collect();
@@ -1080,6 +1099,18 @@ impl Talk {
                 p.sized(mark, other.icon(), 14., c.secondary);
                 p.text(Rect { x: mark.x + p.px(24.), width: r.width - p.px(24.), ..r }, other.called(), Style::Entry, Align::Start, if other.gone { c.tertiary } else { c.label });
             }
+            Line::Task(task) => {
+                if matches!(hover, Some(Spot::Task(_, over)) if **over == *task) {
+                    p.fill(Rect { x: r.x - p.px(6.), width: r.width + p.px(12.), ..r }, 6., c.hover);
+                }
+                let mark = Rect { x: r.x, y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
+                p.sized(mark, Icon::Clock, 14., c.secondary);
+                let says = task.says();
+                let place = right(p, &says, Style::Note);
+                p.text(place, &says, Style::Note, Align::End, if task.last.is_some() && !task.runs { c.label } else { c.secondary });
+                let x = mark.x + p.px(24.);
+                p.text(Rect { x, width: (place.x - x - p.px(8.)).max(0), ..r }, &task.name, Style::Entry, Align::Start, c.label);
+            }
             Line::Rule => {
                 p.fill(Rect { y: r.y + r.height / 2, height: p.px(0.5).max(1), ..r }, 0., c.rule);
             }
@@ -1118,6 +1149,7 @@ impl Talk {
                     Line::File(path, add, del) => format!("file {path} +{add} -{del}"),
                     Line::More(words) => format!("more {words}"),
                     Line::Kin(other) => format!("kin {}", other.called()),
+                    Line::Task(task) => format!("task {}: {}", task.name, task.says()),
                     Line::Rule => continue,
                 };
                 let _ = writeln!(out, "talk-about-line {id} {} {} {} {} {said}", r.x, r.y, r.width, r.height);

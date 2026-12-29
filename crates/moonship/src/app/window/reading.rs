@@ -104,6 +104,7 @@ impl Viewer {
             if self.talks.can(route, id, "side") {
                 menu.add("Ask on the Side", Offer::Takeback(id, Command::AskOnTheSide));
             }
+            self.agent_items(menu, id);
             self.account_items(menu, id);
             self.computer_items(view, menu, id);
             menu.add("Continue with Another Agent…", Offer::Takeback(id, Command::ContinueConversation));

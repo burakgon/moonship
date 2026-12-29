@@ -105,8 +105,7 @@ impl Kind for Status {
             lines.push(Line::Row(Row { title: "Thinking".into(), value: if off { format!("Off · {THINKING_KEY} turns it on") } else { format!("On · {THINKING_KEY} turns it off") }, dot: Some(Tone::Quiet), ..Row::default() }));
         }
         if let Some(context) = self.state.get("context")
-            && let (Some(used), Some(of)) = (context.num("used"), context.num("of"))
-            && of > 0.
+            && let Some((used, of)) = crate::app::talk::composer::measured(context)
         {
             lines.push(Line::Row(Row { title: "Context".into(), value: format!("{} of {} used · {} left", tokens(used), tokens(of), tokens((of - used).max(0.))), dot: Some(if used / of >= 0.8 { Tone::Warn } else { Tone::Quiet }), ..Row::default() }));
         }

@@ -54,6 +54,7 @@ mod in_place;
 mod in_turn;
 mod keyed;
 mod drag_out;
+pub(crate) mod other_agent;
 mod grip;
 mod landed;
 mod leads;
@@ -1682,6 +1683,14 @@ impl Talks {
     }
 
     /// Whether the chat of `id` can do `what` now, as its program says.
+    fn with_talk<T>(&self, route: &Connection, id: u32, look: impl FnOnce(&Talk) -> T) -> Option<T> {
+        self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)).map(look)
+    }
+
+    fn talk_mut(&mut self, route: &Connection, id: u32) -> Option<&mut Talk> {
+        self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route))
+    }
+
     pub fn can(&self, route: &Connection, id: u32, what: &str) -> bool {
         self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)).is_some_and(|t| t.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what)))
     }

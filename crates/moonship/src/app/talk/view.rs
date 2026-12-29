@@ -601,6 +601,9 @@ pub struct Talk {
     pub(super) pulled: Option<super::grip::Pulled>,
     /// Where the pointer was first moved with a picture or a file held.
     pub(super) drag_from: Option<(f64, f64)>,
+    /// The pull requests of the repositories it changed something in, as they
+    /// were told of last.
+    pub(super) repositories: Vec<(String, String)>,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -621,6 +624,8 @@ const START_AGAIN: &str = "start-again";
 pub enum Want {
     /// A link pressed in the chat of a Terminal.
     Open(u32, String),
+    /// What comes of another agent going on, and of a scheduled task.
+    OtherAgent(super::other_agent::Ask),
     /// Files dragged out of a chat, to where they are let go (0.54).
     DragOut(Vec<String>),
     /// A page an MCP server asked for: it opens in the person's own browser,
@@ -926,6 +931,7 @@ impl Talk {
             kind_there: None,
             pulled: None,
             drag_from: None,
+            repositories: Vec::new(),
         }
     }
 

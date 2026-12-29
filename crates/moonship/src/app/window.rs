@@ -54,6 +54,7 @@ mod upkeep;
 mod removing;
 mod link;
 pub mod linked;
+mod other_agent;
 mod sleeping;
 mod links;
 mod confirm;
@@ -2341,6 +2342,7 @@ impl Viewer {
                 super::talk::Want::Page(id, page) => self.open_drawn(view, id, &page),
                 super::talk::Want::Aloud(asks) => self.aloud_asked(view, asks),
                 super::talk::Want::Carried(ask) => self.carried_asks(view, ask),
+                super::talk::Want::OtherAgent(ask) => self.other_agent_asks(view, ask),
                 super::talk::Want::Command(_, Command::AddToChat) => self.add_to_chat(view),
                 super::talk::Want::Command(id, command) => self.takeback_for(view, id, command),
                 super::talk::Want::PressPage(spot) => self.press_drawn(view, spot),

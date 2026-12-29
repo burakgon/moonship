@@ -28,9 +28,9 @@ pub struct There {
 /// Whether `request` has the agent's program show another conversation.
 fn changes(request: &J) -> bool {
     match request.str("do") {
-        Some("rewind" | "undo" | "clear") => true,
+        Some("rewind" | "undo" | "clear" | "agent") => true,
         Some("send") => request.flag("anew"),
-        Some("act") => request.str("action") == Some("undo") && request.str("id").is_some_and(|id| id.starts_with("back-")),
+        Some("act") => request.str("action") == Some("undo-agent") || request.str("action") == Some("undo") && request.str("id").is_some_and(|id| id.starts_with("back-")),
         _ => false,
     }
 }

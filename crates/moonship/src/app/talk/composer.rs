@@ -1071,6 +1071,13 @@ pub enum Press {
 }
 
 /// How full a conversation is, in words: `84K of 1M tokens · 8%`.
+/// The tokens a conversation holds, and how many it may: as many as it
+/// compacts by itself at, where that is less than all there is room for.
+pub fn measured(context: &J) -> Option<(f64, f64)> {
+    let of = [context.num("compacts"), context.num("of")].into_iter().flatten().filter(|of| *of > 0.).fold(f64::INFINITY, f64::min);
+    Some((context.num("used")?, of)).filter(|(used, of)| *used > 0. && of.is_finite())
+}
+
 pub fn fullness(used: f64, of: f64) -> String {
     let short = |n: f64| match n {
         n if n >= 999_500. => format!("{}M", (n / 100_000.).round() / 10.),

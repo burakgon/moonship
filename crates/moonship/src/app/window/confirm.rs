@@ -85,6 +85,10 @@ pub(super) enum Matter {
     /// The words of a link take the place of those on the page of new work,
     /// which stay otherwise (0.54).
     Fill(Box<super::linked::Bringing>),
+    /// Another agent goes on in a chat, and what is there ends (0.54).
+    OtherAgent(super::other_agent::Other),
+    /// A scheduled task of a chat goes.
+    TaskGoes(super::other_agent::TaskGoes),
     /// Nothing: something happened, and is told.
     Told,
 }
@@ -366,6 +370,8 @@ impl Viewer {
             Matter::Keep(keeping) => self.keep_now(view, keeping),
             Matter::PlanOver { route, terminal, item } => self.talks.save_plan_over(&route, terminal, &item),
             Matter::Fill(brings) => self.fill_page(view, *brings),
+            Matter::OtherAgent(other) => self.go_on_with_now(view, &other),
+            Matter::TaskGoes(goes) => self.task_goes(view, &goes),
             Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
             Matter::Update { computer, ids, label } => self.update_now(view, computer, ids, label),
             Matter::Rewind { route, terminal, item, files } => self.rewind_now(&route, terminal, &item, files),
