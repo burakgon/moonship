@@ -111,27 +111,6 @@ class ChatFootTest {
         assertEquals(Act.Queue, Saying(changing = true, empty = false).act(Over.Net))
     }
 
-    private fun shape(across: Int, between: Int, besides: Int, most: Int = 5, row: Float = 1.8f, resting: Boolean = false, wide: Boolean = false, low: Boolean = false) =
-        pillShape(across, between, besides, most, row, resting, wide, low)
-
-    @Test fun theControlsStandBesideTheWordsUntilTheyNeedTheWholeWidth() {
-        assertEquals(PillShape(under = false, who = true), shape(1, 1, 1))
-        // Who answers gives its room where the words then have one line less.
-        assertEquals(PillShape(under = false, who = false), shape(1, 1, 2))
-        assertEquals(PillShape(under = false, who = false), shape(2, 3, 4))
-        // It is there again once the keyboard is away, and always where the pill is wide.
-        assertEquals(PillShape(under = false, who = true), shape(1, 1, 2, resting = true))
-        assertEquals(PillShape(under = false, who = true), shape(2, 2, 3, wide = true))
-        // More words than are seen beside the controls: these go under them.
-        assertEquals(PillShape(under = true, who = true), shape(5, 7, 9))
-        // Large words, which leave little beside the controls: under them takes no more height.
-        assertEquals(PillShape(under = true, who = true), shape(1, 3, 6, row = .8f))
-        // A phone that lies, with its keyboard up and files over the words, has no height for a row of controls: they stay beside them, whole.
-        assertEquals(PillShape(under = false, who = false), shape(5, 7, 9, most = 1, low = true))
-        // Under is of no use where the words are as many there.
-        assertEquals(PillShape(under = false, who = false), shape(1_000, 1_000, 1_000))
-    }
-
     @Test fun anEmptyFieldSaysTheLongestOfItsHintsThatIsWholeThere() {
         val widths = listOf(250, 140)
         assertEquals(listOf(0, 0, 1, 1), listOf(400, 250, 249, 140).map { hintIn(widths, it) })
@@ -155,6 +134,17 @@ class ChatFootTest {
         assertNull(sought("@Orbit then", 11))
         assertNull(sought("", 0))
         assertNull(sought("@a", 0))
+    }
+
+    /** A ":" that begins a word asks for a skill once a letter follows: a face, a time and what goes on behind the caret are none. */
+    @Test fun aColonBeginsTheNameOfASkill() {
+        for ((words, name) in listOf("Do :ti" to ":ti", ":ti" to ":ti", "Do\n:orbit:pl" to ":orbit:pl", "Do :" to null, "Well :)" to null, "a:ti" to null, "at 12:30" to null, "::ti" to null, "Do :ti " to null))
+            assertEquals(words, name?.let { Sought(false, words.length - it.length, words.length, it, skill = true) }, sought(words, words.length))
+        assertNull("it goes on behind the caret", sought("Do :tidy", 6))
+        val commands = listOf("""{"name":"/tidy-up","about":"Tidies","from":"you","path":"/s/tidy.md"}""", """{"name":"orbit:tide","about":"Long words","short":"Tide","from":"plugin orbit","path":"/p/tide.md"}""",
+            """{"name":"/tie","about":"Built in"}""", """{"name":"/tint","from":"project"}""", """{"name":"/untidy","from":"project","path":"/w/untidy.md"}""").map(::JSONObject)
+        assertEquals("one of a file alone, and by its name before a part of it", listOf(Triple(":tidy-up", "Tidies", "/s/tidy.md"), Triple(":orbit:tide", "Tide", "/p/tide.md")), Slash.skills(commands, ":ti"))
+        assertEquals(listOf(":tidy-up"), Slash.skills(commands, ":tidy").map { it.first })
     }
 
     @Test fun whatIsCalledSoComesFirstThenNamesThatBeginSoThenThoseThatHoldItThenWhatLiesInSuchAFolder() {

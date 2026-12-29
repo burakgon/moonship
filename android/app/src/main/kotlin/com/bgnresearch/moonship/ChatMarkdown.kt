@@ -19,6 +19,8 @@ internal data class MdSpan(
     val formula: String? = null,
     /** What a picture is called, which stands for it. */
     val picture: Boolean = false,
+    /** The same of one that is part of a link's words, as a badge is: it leads where they do. */
+    val badge: Boolean = false,
     /** What small HTML says of it: a little lower or higher, underlined, marked, small. */
     val sub: Boolean = false,
     val sup: Boolean = false,
@@ -30,7 +32,7 @@ internal data class MdSpan(
 ) {
     /** Whether the two are read as one. A formula is always one of its own, and so is the name of a note. */
     fun sameStyle(other: MdSpan) = sub == other.sub && sup == other.sup && under == other.under && mark == other.mark && small == other.small && !note && !other.note && bold == other.bold && italic == other.italic && strike == other.strike && code == other.code &&
-        link == other.link && picture == other.picture && formula == null && other.formula == null
+        link == other.link && picture == other.picture && badge == other.badge && formula == null && other.formula == null
 }
 
 /** One that says what it said is not drawn again, though the answer it is of was read anew. */
@@ -904,7 +906,7 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
                 val badge = linkAt(src, i + 1, end, ends)
                 if (badge != null) {
                     emit(text, style); text.clear()
-                    emit(src.substring(i + 2, badge.first).trim().ifEmpty { placeOf(style.link.orEmpty()) }, style)
+                    out.add(span(src.substring(i + 2, badge.first).trim().ifEmpty { placeOf(style.link.orEmpty()) }, style).copy(badge = true))
                     i = badge.third
                     continue
                 }
@@ -947,7 +949,7 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
                     emit(text, style); text.clear()
                     // In a link it is the words of that.
                     val words = image.first["alt"].orEmpty().ifEmpty { shown }
-                    emit(words, if (links) style.copy(link = shown, picture = true) else style)
+                    out.add(if (links) span(words, style.copy(link = shown, picture = true)) else span(words, style).copy(badge = true))
                     i = image.second
                     continue
                 }

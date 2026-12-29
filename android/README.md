@@ -42,7 +42,7 @@ A computer whose Moonship is updated is away for a moment, says “Updating…�
 
 **More** › **MCP Servers** shows which of your computers has which MCP server. Under each server stands a row for every computer, with a line that says how it is there (“Works · 12 tools”, “Needs you to sign in”, “Failed” and why) and a switch. Turn the switch on, and the server goes to that computer from one that has it, and is tried there; turn it off, and it is taken away there, once you said yes. **Put on All** gives it to every computer that lacks it. Nothing goes anywhere by itself.
 
-Where something goes along that you should know of, the app asks first: which keys it has, by their names, and what of it is a place of one computer. **Send It Along** gives the key to the other computer over your own connections, **Without It** leaves it out. The phone shows no key and keeps none. A server is added in Moonship's window, in **Settings** › **MCP Servers**, or with `moonship mcp add`.
+Where something goes along that you should know of, the app asks first: which keys it has, by their names, and what of it is a place of one computer. **Send It Along** gives the key to the other computer over your own connections, **Without It** leaves it out. The phone shows no key and keeps none. A server that wants you to sign in opens its page in this phone’s own browser and comes back by itself (0.54). A server is added in Moonship's window, in **Settings** › **MCP Servers**, or with `moonship mcp add`.
 
 ## The list
 
@@ -83,6 +83,8 @@ With a hardware keyboard, Ctrl+Shift (or Meta) with a key: T for a new tab, W to
 ## Answer an agent
 
 Tap the row that waits and answer in its Terminal or its chat. The number on **Notifications** counts what you have not read. Turn on **Notifications** in Settings to hear a sound when an agent starts waiting or is done while the app is open.
+
+An alert has what the agent asks (0.54): allow it, don't, or answer in words of your own, without going into the app. What deletes something is never allowed from there, and with **Lock Moonship** on an alert names nothing. **Show Agents at Work** keeps what they do among your notifications and on the lock screen. **Alerts While Moonship Is Closed** keeps a light connection to your computers for them: it is off at first, and the page says what it costs in battery. Two widgets show who waits for you, who works and what your plans have left, and say as of when they know it. **New Work** is a tile of the quick settings, too.
 
 ## Chat
 
@@ -162,6 +164,12 @@ Touch and hold the round button of new work for **Start and Stay Here**: the age
 
 The page an agent works with in its computer’s browser stands small in a corner of the chat while its turn goes on. Drag it to any corner, where it stays from then on; tap it to open the computer’s browser there; **X** puts it away until the agent works in the browser in another turn. It is the last picture the agent took of the page, or the page’s address where it took none. HTML that an answer has as code, if it is a whole page, has **Show Preview** in its head: no script of it runs and nothing is loaded for it. (0.53)
 
+Your words have the whole width of the field (0.54). Under them stand **+**, who answers, what it may do, the microphone and Send. A tap anywhere in the field brings the keyboard. It grows with what you write up to two fifths of the chat, and the button in the corner of a long text gives it nearly all of the height; the back gesture leaves that. A picture or a file you copied is pasted as words are, and so goes what your keyboard gives or what you drop on the field. Words you copy out of a field, and a message of another chat, bring their quotes and files along. **:** with the name of a skill puts what that skill says into your words.
+
+A film or a recording that you sent, that an answer names or that a turn made plays where it stands (0.54), one at a time. It comes from the computer a piece at a time, as it is played. A film goes on in a small window as you leave the app. Where one stands still, the button under it sends the picture that is seen with your next message.
+
+**Go On Here with** in the menu of who answers has another agent, or another profile, go on in this chat with what was said (0.54). **Undo** takes it back until you send something. **About** lists the scheduled tasks that write into the chat, each with its pause, a run now and a way out of the chat. **Last Answers Only**, under **Chats Show**, leaves the last answer of each turn, and a long press on a step hides all steps of its kind. **New Work with This…** in the menu of a message takes its words to the page of new work.
+
 New work starts its agent as a chat; choose **Terminal** beside the agent if you want that, and the phone remembers it once it starts. The round button left of the field, or of the keys, shows a conversation in its other form, also one typed in a shell. It asks first while the agent works.
 
 ## Start something
@@ -186,6 +194,8 @@ What you sent stays in sight until the work is ready, then the app goes into it;
 
 A computer with Moonship before 0.17 starts the work without a task: the field names it.
 
+From another app, **Share** and then Moonship takes words, links, pictures and files into a conversation or into new work (0.54), where they wait as a draft. A link fills in the page of new work: `moonship://new?prompt=…`, also with `agent`, `model` and `project`. It starts nothing, and the page says that a link wrote the words; **Copy as a Link** makes one of what you wrote.
+
 ### A conversation becomes a project
 
 What began in no project can go on in one. **Turn into Project…** is in the **…** of such a conversation and in the menu of its row and its tab, and stands under an answer in which the agent made a folder. The page has the conversation where your words would be, and asks where it goes on: in the folder it works in or made, just as that is; in a new, empty one; or in a project that computer has already, with **Move to It**. A conversation stays on its computer.
@@ -194,7 +204,7 @@ It goes on there with all that was said. An agent that cannot take that along go
 
 ## Review and ship
 
-**Changes** shows on one page the branch and where it started from, its pull request with its checks, the changed files and the commits since the base; the next step is one button at the foot. The mark beside a file says whether it goes into the next commit. Tap a file for its diff, or a commit for its files; tap a line of a diff to add a note. **Send 2 Notes to the Agent** hands them over, and asks which agent where several could take them. Pull down to read again.
+**Changes** shows on one page the branch and where it started from, its pull request with its checks, the changed files and the commits since the base; the next step is one button at the foot. The mark beside a file says whether it goes into the next commit. Tap a file for its diff, or a commit for its files; tap a line of a diff to add a note. A picture that was changed is shown before and after (0.54). **Send 2 Notes to the Agent** hands them over, and asks which agent where several could take them. Pull down to read again.
 
 - **Commit 3 Files…** opens a proposed message under the files, whose marks can still be changed. Moonship commits exactly the marked files as they are on disk. If a hook refuses it, **Show Output** has what the hook printed, and your message stays.
 - **Push 2 Commits** pushes at once. Moonship asks first only when the push runs hooks.
@@ -243,7 +253,7 @@ The sign at the start of a workspace's top row is **Hide List**: the workspace h
 
 ## Settings
 
-Appearance (System, Light, Dark or OLED Black), text size, the key bar, talking instead of typing, notifications, and a lock that asks for your screen lock or biometrics when you come back to the app. About has What's New and the licences. Settings saved by earlier versions stay.
+Appearance (System, Light, Dark or OLED Black), text size, the key bar, talking instead of typing, notifications, and a lock that asks for your screen lock or biometrics when you come back to the app. **Kept Chats** says how much of your chats this phone keeps and clears it. About has What's New and the licences. Settings saved by earlier versions stay.
 
 ## Build
 

@@ -175,10 +175,10 @@ private fun Modifier.aroundLines(): Modifier = layout { measurable, constraints 
 /** What a field is for, while nothing is written in it. Where large words have no room in its one line it is drawn smaller, down to the
  * usual size, for its end says as much as its beginning: "Comment on line 128". TalkBack calls the field itself by it. */
 @Composable
-internal fun Hint(words: String) {
+internal fun Hint(words: String, lines: Int = 1) {
     val usual = with(LocalDensity.current) { Type.body.fontSize.value.dp.toSp() }
     val least = if (usual.value < Type.body.fontSize.value) usual else Type.body.fontSize
-    Text(words, Modifier.clearAndSetSemantics {}, color = ink.muted, style = Type.body, overflow = TextOverflow.Ellipsis, maxLines = 1,
+    Text(words, Modifier.clearAndSetSemantics {}, color = ink.muted, style = Type.body, overflow = TextOverflow.Ellipsis, maxLines = lines,
         autoSize = TextAutoSize.StepBased(least, Type.body.fontSize, .5.sp))
 }
 

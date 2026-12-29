@@ -77,7 +77,7 @@ internal fun ChatStartsWith(room: ChatRoom, close: () -> Unit) {
             )
             // What can be on or off, as the program names it.
             for (one in SWITCHES.mapNotNull { chat?.option(it) }) {
-                SwitchRow(said(one.name), one.value == "on", Modifier.padding(top = 4.dp), "chat-start-${one.id}", enabled = room.there && !one.locked) { room.option(one.id, if (it) "on" else "off") }
+                SwitchRow(if (one.id == "thinking") t(R.string.panel_thinking) else said(one.name), one.value == "on", Modifier.padding(top = 4.dp), "chat-start-${one.id}", enabled = room.there && !one.locked) { room.option(one.id, if (it) "on" else "off") }
                 (one.why ?: one.choices.firstOrNull { it.id == "on" }?.about)?.let { Text(saidSentences(it), Modifier.padding(horizontal = 16.dp), color = ink.muted, style = Type.small) }
             }
             if (profile != null && agent != null) PlanSection(host.reading(profile), agent, host.clockNow, Modifier.testTag("chat-start-plan"))

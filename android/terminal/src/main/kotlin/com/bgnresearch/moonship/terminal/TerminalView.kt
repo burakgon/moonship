@@ -449,6 +449,7 @@ class TerminalView @JvmOverloads constructor(
             postDelayed(giveUp, PATIENCE)
         }
         moveToRest()
+        lookBelow()
     }
 
     /** Where the grid stands depends on what is on it, and not on the size of the view alone. */
@@ -525,6 +526,7 @@ class TerminalView @JvmOverloads constructor(
                 tellOfTaps()
                 if (moves) updateProjection()
                 touch.output()
+                lookBelow()
                 forgetGone(source)
                 if (source.synchronizedDrawing || readingHistory) return
             }
@@ -567,6 +569,48 @@ class TerminalView @JvmOverloads constructor(
         takesTaps = takes
         callbacks.onTakesTaps(takes)
     }
+
+    /** As [TerminalCallbacks.onTextGoesOn] told it last. */
+    private var below: Int? = null
+    private var isSilent = false
+    private val endsHere = Runnable {
+        isSilent = false
+        tellBelow(textEnd())
+    }
+
+    /** Whether the text of the program goes on below what it shows, and where in the view it ends: the way to its end stands there. */
+    internal fun lookBelow() {
+        if (previewOnly) return
+        val room = textEnd()
+        if (room == null && below != null) {
+            // It lays its words over the text anew a moment after that went on.
+            if (!isSilent) postDelayed(endsHere, 300)
+            isSilent = true
+            return
+        }
+        if (isSilent) removeCallbacks(endsHere)
+        isSilent = false
+        tellBelow(room)
+    }
+
+    private fun tellBelow(room: Int?) {
+        if (room == below) return
+        below = room
+        callbacks.onTextGoesOn(room)
+    }
+
+    private fun textEnd(): Int? {
+        val live = screen?.takeUnless { it.isClosed || readingHistory || awaitingScreen } ?: return null
+        val grid = projection ?: return null
+        if (!live.alternate || !live.tracksMouse || !callbacks.showsClaudeCode()) return null
+        // In the middle of a frame its rows are new ones above old ones.
+        if (!touch.scrolls && live.synchronizedDrawing) return below
+        val row = (if (touch.scrolls) touch.last else live.displayFrame?.pointsDown()) ?: return null
+        return (height - grid.top - (row + 1) * grid.rowHeight).roundToInt().coerceAtLeast(0)
+    }
+
+    /** The program shows the end of its text: Claude Code goes there for Control and End, from wherever it is, and whatever stands in its field. */
+    fun toEndOfText(): Boolean = submit(TerminalCommand.Keys(TerminalKey.END, TerminalKey.CTRL), consume = false)
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)

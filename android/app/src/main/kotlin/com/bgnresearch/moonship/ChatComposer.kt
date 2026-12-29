@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import android.content.pm.PackageManager
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,6 +29,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -47,6 +50,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -56,7 +60,10 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.ChatRefusal
+import com.bgnresearch.moonship.bridge.skill
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.HeadControl
 import com.bgnresearch.moonship.kit.Measure
@@ -68,12 +75,14 @@ import com.bgnresearch.moonship.kit.TurningRing
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.fieldKeyboard
 import com.bgnresearch.moonship.kit.keepsFocus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** The one row at a chat's foot: the round way to its Terminal, and the field with "+", the words, who answers, and the round button that
- * sends them or stops the agent. [says] is what becomes of the words now, and [over] what stands in the plane over them. */
+/** What stands at a chat's foot: the round way to its Terminal, and the field with the words, and under them "+", who answers and what it may do, the
+ * microphone, and the round button that sends them or stops the agent. [says] is what becomes of the words now, and [over] what stands in the plane over them. */
 @Composable
-internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoom, says: Saying, over: Over, typing: Boolean, focus: FocusRequester,
+internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoom, says: Saying, over: Over, focus: FocusRequester,
     does: ChatDoes, talker: Talker, opens: (FootPage) -> Unit, focused: (Boolean) -> Unit) {
     val writing = room.writing
     val listens = room.talk.busy
@@ -92,17 +101,36 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     }
     val proposed by remember(room) { derivedStateOf { room.proposed.takeUnless { room.talk.busy } } }
     KeyboardOnCall(writing.calls, focus, called = writing::called)
-    FootRow(state, session) { fills ->
-        ChatPill(writing.field, hints, typing, fills, brief = card == null, more = proposed != null,
+    val keyboard = fieldKeyboard()
+    val scope = rememberCoroutineScope()
+    BackHandler(writing.full) { writing.full = false }
+    FootRow(state, session, if (writing.full) Modifier.fillMaxHeight() else Modifier) { fills ->
+        ChatPill(writing.field, fills, full = writing.full, tap = { scope.launch { keyboard.to(focus) } },
             files = { ChatEnclosed(room) },
             add = { if (listens) TalkCancel(room.talk) else AddMenu(room, pickers, talker) },
-            who = { if (!listens) WhoAnswers(room, opens = opens) },
+            who = { if (!listens) FieldChips(room, opens) },
+            corner = { if (!listens) PillCorner(writing.full) { writing.full = !writing.full } },
             talk = { if (!listens && talker.there) TalkButton(talker) },
             listens = if (listens) ({ TalkStrip(talker) }) else null,
             act = { RoundAct(room, says, over, (listens || !says.empty) && !writing.stays && room.writes && !room.ended, writing.stays && writing.fetches || room.talk.sends, does) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } },
             pieces = writing.pieces) {
-            ChatField(room, hints, proposed, if (card == null) message else hints.first(), focus, does, says, opensPieces(state, session, room), focused)
+            ChatField(room, pickers, hints, proposed, if (card == null) message else hints.first(), focus, does, says, opensPieces(state, session, room), focused)
         }
+    }
+}
+
+/** Under the words: who answers and how, and what it may do unasked. The second says its word only where the first has said all of its own. */
+@Composable
+private fun FieldChips(room: ChatRoom, opens: (FootPage) -> Unit) = Layout(listOf({ WhoAnswers(room, opens = opens) }, { WhatItMay(room, opens = opens) })) { (whos, mays), constraints ->
+    val may = mays.firstOrNull()
+    val least = may?.minIntrinsicWidth(Constraints.Infinity) ?: 0
+    val whole = whos.firstOrNull()?.maxIntrinsicWidth(Constraints.Infinity) ?: 0
+    val who = whos.firstOrNull()?.measure(Constraints(maxWidth = (constraints.maxWidth - least).coerceAtLeast(0)))
+    val left = (constraints.maxWidth - (who?.width ?: 0)).coerceAtLeast(0)
+    val rest = may?.measure(Constraints(maxWidth = if ((who?.width ?: 0) < whole) minOf(least, left) else left))
+    layout((who?.width ?: 0) + (rest?.width ?: 0), maxOf(who?.height ?: 0, rest?.height ?: 0)) {
+        who?.placeRelative(0, 0)
+        rest?.placeRelative(who?.width ?: 0, 0)
     }
 }
 
@@ -121,11 +149,11 @@ internal fun StopRow(state: WorkspaceState, session: Session, room: ChatRoom, sa
 
 /** The round switch, and beside it what the foot is for. The two stand in line at the last of the words, however many there are. */
 @Composable
-private fun FootRow(state: WorkspaceState, session: Session, content: @Composable (Modifier) -> Unit) {
+private fun FootRow(state: WorkspaceState, session: Session, modifier: Modifier = Modifier, content: @Composable (Modifier) -> Unit) {
     val switch = state.otherForm(session) != null
     // One height at every session's foot, until the words need more lines.
     val around = (Measure.foot - Measure.target) / 2
-    Row(Modifier.fillMaxWidth().padding(start = if (switch) 8.dp else FOOT_SIDE, end = FOOT_SIDE, top = around, bottom = around).testTag("chat-composer"),
+    Row(modifier.fillMaxWidth().padding(start = if (switch) 8.dp else FOOT_SIDE, end = FOOT_SIDE, top = around, bottom = around).testTag("chat-composer"),
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         FormSwitch(state, session, Modifier.alignBy { it.measuredHeight / 2 })
         content(Modifier.weight(1f).alignBy(PillMiddle))
@@ -178,12 +206,31 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
      * else is written. */
     fun choose(all: Suggestions, one: Suggestion) {
         val own = one.command
+        if (one.path != null) return says(all.sought, one.path)
         if (own != null && own.hint == null && writing.alone && writing.draft.trim() == all.sought.word) return run(own, "", all.sought.word)
         val (words, caret) = inPlace(writing.draft, all.sought, one.puts)
         if (own == null || !all.sought.within) return writing.fill(words, caret)
         // One of Moonship's within a message is done at once, and the message goes on without its word.
         writing.fill(writing.draft.removeRange(all.sought.from, all.sought.to), all.sought.from)
         run(own, "", "")
+    }
+
+    /** What the skill at [path] says goes into the message where its name was begun, to be read and changed before it goes. */
+    private fun says(sought: Sought, path: String) {
+        if (room.early()) return
+        val typed = writing.draft.substring(sought.from, sought.to)
+        writing.shut = Shut(sought.from, writing.draft)
+        room.host.scope.launch {
+            val told = try { room.line.skill(path) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (refusal: ChatRefusal) { return@launch run { room.problem = refusal.words } }
+                catch (_: Exception) { return@launch run { room.problem = room.app(R.string.chat_not_sent) } }
+            val words = told?.trim()?.ifEmpty { null } ?: return@launch run { room.problem = room.app(R.string.skill_unread) }
+            // More may have been written meanwhile, before it or behind it.
+            val now = writing.draft
+            val at = listOfNotNull(writing.shut?.at, sought.from).firstOrNull { now.startsWith(typed, it) } ?: now.indexOf(typed)
+            if (at >= 0) writing.fill(now.replaceRange(at, at + typed.length, words), at + words.length)
+        }
     }
 
     /** Runs [slash] with the words after it. Only what it takes leaves the field: [typed], which names it, and those words where it is for
@@ -233,7 +280,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     /** What a keyboard's keys do in the field: Return says it, with Ctrl or ⌘ after the turn, with Shift it begins a line. In an empty field
      * Return is for the card over it: it answers a question, and with Ctrl or ⌘ it allows; ← and → go to the question before, and on again. → and Tab
      * take what the agent proposes, as in its own prompt. ↑ in an empty field brings back what was said last. Esc closes the list over the field,
-     * leaves a message that is being changed, folds a question to a line and opens it, and in an empty field stops the agent; before all that it throws away what is being said, and calls off
+     * takes the field back from all of the height, leaves a message that is being changed, folds a question to a line and opens it, and in an empty field stops the agent; before all that it throws away what is being said, and calls off
      * what waits for its files to go. */
     fun key(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
@@ -264,6 +311,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
                 room.talk.busy -> room.talk.drop()
                 writing.held != null -> writing.stay()
                 offers != null -> writing.shut = Shut(offers.sought.from, writing.draft)
+                writing.full -> writing.full = false
                 writing.editing != null -> writing.leave()
                 card.fold != null -> card.fold?.invoke()
                 writing.empty && says.working && says.stops -> room.stop()
@@ -278,7 +326,8 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
 /** The words of the field, over its [hints], or over what is [proposed] to be said, with the way to do so; it is [named] the same whatever those say. A line for the shell has letters of one width,
  * and the keyboard changes nothing in it. */
 @Composable
-private fun ChatField(room: ChatRoom, hints: List<String>, proposed: String?, named: String, focus: FocusRequester, does: ChatDoes, says: Saying, opens: (WordPiece) -> (() -> Unit)?, focused: (Boolean) -> Unit) {
+private fun ChatField(room: ChatRoom, pickers: ChatPickers, hints: List<String>, proposed: String?, named: String, focus: FocusRequester, does: ChatDoes, says: Saying,
+    opens: (WordPiece) -> (() -> Unit)?, focused: (Boolean) -> Unit) {
     val writing = room.writing
     val field = writing.field
     val pieces = writing.pieces
@@ -289,7 +338,7 @@ private fun ChatField(room: ChatRoom, hints: List<String>, proposed: String?, na
     LaunchedEffect(writing) { snapshotFlow { field.text.toString() }.collect { writing.typed(it) } }
     val keys by rememberUpdatedState(does)
     val swipe = rememberProposedSwipe()
-    CopiesWords(pieces) { BasicTextField(field, Modifier.fillMaxWidth().alpha(if (writing.held == null) 1f else HELD).keepsFocus(field, asks = false, focus) {
+    CopiesWords(pieces, { FieldOver.copied(it, writing, room.host) }) { BasicTextField(field, Modifier.fillMaxWidth().alpha(if (writing.held == null) 1f else HELD).takesFiles(pickers, room.takesFiles).keepsFocus(field, asks = false, focus) {
         writes = it
         focused(it)
     }.onPreviewKeyEvent { keys.key(it) }
@@ -302,13 +351,14 @@ private fun ChatField(room: ChatRoom, hints: List<String>, proposed: String?, na
             writing.typed(asCharSequence().toString())
         } },
         textStyle = Type.body.copy(color = ink.text, fontFamily = if (line) FontFamily.Monospace else null), cursorBrush = SolidColor(Brand.blue),
-        lineLimits = TextFieldLineLimits.MultiLine(1, LINES),
+        // The pill says how many are seen.
+        lineLimits = TextFieldLineLimits.MultiLine(1),
         keyboardOptions = if (line) KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Go) else KeyboardOptions(KeyboardCapitalization.Sentences),
         // Of a line Return is its end, as in a shell.
         onKeyboardAction = if (line) KeyboardActionHandler { keys.send(now = true) } else null,
         outputTransformation = drawn.output, onTextLayout = { drawn.laid = it }, scrollState = drawn.scroll,
         decorator = { words ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = if (writing.full) Alignment.Top else Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).takesBySwipe(swipe, proposed, { writing.feels(Felt.Heard) }, room::useProposed).padding(vertical = AROUND)) {
                     if (proposed != null) ProposedHint(proposed, swipe) else if (field.text.isEmpty()) PillHint(hints)
                     // Where nobody writes yet a tap is for that, wherever it is.
@@ -328,18 +378,20 @@ internal fun KeyboardOnCall(calls: Int, focus: FocusRequester, there: Boolean = 
     LaunchedEffect(calls, there) { if (there && called()) keyboard.to(focus) }
 }
 
+/** An older chat leaves a message its files where it is changed: none can be added there. */
+private val ChatRoom.takesFiles get() = writing.editing.let { it == null || it.out || "move" in state?.can.orEmpty() }
+
 /** "+": what goes with the words, and the two ways to name something in them. */
 @Composable
 private fun AddMenu(room: ChatRoom, pickers: ChatPickers, talker: Talker) {
     val writing = room.writing
     val can = room.state?.can.orEmpty()
     val changing = writing.editing
-    // An older chat leaves a message its files where it is changed: none can be added there.
-    val files = changing == null || changing.out || "move" in can
+    val files = room.takesFiles
     val pictures = can.isEmpty() || "images" in can
     val camera = hasCamera()
-    // Words that need the room leave the microphone none in the field.
-    val talks = talker.there && !writing.empty
+    // On a phone on its side the words leave the microphone no room in the field.
+    val talks = talker.there && !writing.empty && crowded()
     var open by remember { mutableStateOf(false) }
     Box {
         HeadControl(G.Plus, t(R.string.foot_add), tag = "chat-add") { open = true }

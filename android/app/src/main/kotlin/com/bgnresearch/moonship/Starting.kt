@@ -36,10 +36,14 @@ internal class StartOrder(
     val begin: BeginOrder? = null,
     /** The folder it goes in without a project. */
     val loose: String? = null,
+    /** The keys that its words name (0.54): the computer has them just before it. Nothing keeps them, so that a start of the app before this one has none. */
+    val keys: StartKeys? = null,
 ) {
     /** The computer it is for, by its id. */
     val computer get() = ask.computer.orEmpty()
     val words get() = ask.words
+    /** The words as an agent is started with them. */
+    val told: String get() = (keys?.handed(words) ?: words).replace("\u0000", "").trim()
     val files get() = ask.files
     /** The words are the first message of an agent; else they name the work. */
     val asks get() = tasks && agent.isNotEmpty()
@@ -56,7 +60,7 @@ internal class StartOrder(
     fun first(by: String): BeginOrder.First {
         fun said(option: String) = choice.indexOf(option).takeIf { it >= 0 }?.let { choice.getOrNull(it + 1) }
         val model = said("--model")
-        return BeginOrder.First(program, if (asks) words.replace("\u0000", "").trim() else "", model.orEmpty(), said("--effort").orEmpty(), plain = model == "",
+        return BeginOrder.First(program, if (asks) told else "", model.orEmpty(), said("--effort").orEmpty(), plain = model == "",
             name = if (asks || words.isBlank()) "" else WorkName.of(words), files = ask.there, awaits = names.map { BeginOrder.Awaited(it, by) })
     }
     /** What its files are called on their way: no two alike. */

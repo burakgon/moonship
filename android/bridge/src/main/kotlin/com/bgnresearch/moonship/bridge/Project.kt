@@ -8,7 +8,7 @@ import java.io.IOException
 enum class ProjectIssue {
     NotRepo, NoAccess, Changed, Missing, NoHistory, Conflict, Invalid, Unavailable, Launch, Check, Busy, Old,
     Offline, TooMany, InProject, Broken, Access, RepositoryChanged, SaveFailed, Full,
-    Moved, Unrelated, Stale, Large, Unsupported, MergeConflict, FolderChanged, UpdateFailed, Unconfirmed, Gone,
+    Moved, Unrelated, Stale, Large, Unsupported, MergeConflict, FolderChanged, UpdateFailed, Unconfirmed, Gone, PictureLarge,
 }
 
 class ProjectException(val reason: ProjectIssue) : IOException(reason.name)
@@ -105,6 +105,7 @@ class Project private constructor(
                 "The change has moved on. Refresh to review it again." -> ProjectIssue.Stale
                 "No Git repository in this terminal’s folder." -> ProjectIssue.NotRepo
                 "This patch is too large to preview." -> ProjectIssue.Large
+                "This picture is too large to show here." -> ProjectIssue.PictureLarge
                 "Use Git to review this file type.", "This file has no lines to show." -> ProjectIssue.Unsupported
                 "This workspace or its folder is gone. Refresh Changes." -> ProjectIssue.Gone
                 "Resolve the merge conflict before staging this file." -> ProjectIssue.MergeConflict

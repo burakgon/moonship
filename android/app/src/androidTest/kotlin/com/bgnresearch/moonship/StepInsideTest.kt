@@ -57,7 +57,7 @@ internal class StepInsideTest {
         val settings = Preferences(ui.activity)
         ui.runOnUiThread { chat = ToldChat(ui.activity, version = "0.51.0").apply(tells) }
         ui.setContent {
-            MoonTheme(settings) { Box(Modifier.fillMaxSize().safeDrawingPadding()) { key(shown) { InWindow(shown.width, 1_300.dp, shown.text, shown.language) { chat.content() } } } }
+            MoonTheme(settings) { Box(Modifier.fillMaxSize().safeDrawingPadding()) { key(shown) { InWindow(shown.width, 1_300.dp, shown.text, shown.language) { CompositionLocalProvider(LocalFleet provides chat.fleet) { chat.content() } } } } }
         }
         ui.waitForIdle()
     }
@@ -250,7 +250,7 @@ internal class StepInsideTest {
         val out = (1..40).joinToString("\n") { "part_$it" }
         fun one(id: String, n: Int) = step(id, "t", "run").put("at", 2 + n).put("title", "Ran").put("what", "make $id").put("state", "doing").put("background", true).put("stop", true).put("out", out)
         val works = JSONObject().put("phase", "working").put("turn", JSONObject().put("began", 1))
-        draw({ WorkingNow(room, "everything") }) { tells(runs(), one("s1", 0), one("s2", 1), more = works); room.showsGoing = true }
+        draw({ WorkingNow(room, Shows.EVERYTHING) }) { tells(runs(), one("s1", 0), one("s2", 1), more = works); room.showsGoing = true }
         ui.waitUntil("the sheet is there", 5_000) { there("going-s2") }
         val few = at("live-s1").height
         assertTrue(written("live-s1").endsWith("part_40"))

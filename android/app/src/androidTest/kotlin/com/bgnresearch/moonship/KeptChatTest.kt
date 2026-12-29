@@ -179,7 +179,7 @@ internal class KeptChatTest {
         for (tag in listOf("act-n1", "act-n1-compact", "chat-go", "queue-clear-all")) if (there(tag)) ui.onNodeWithTag(tag).assertIsNotEnabled()
         assertTrue(there("act-n1") && there("chat-go"))
         assertNull("what it proposed then is not proposed now", next.room.proposed)
-        ui.onNodeWithTag("chat-options").performClick()
+        ui.onNodeWithTag("chat-mode").performClick()
         ui.waitForIdle()
         assertTrue("it says why", there("who-away"))
         ui.onNodeWithTag("option-mode-two").assertIsNotEnabled()

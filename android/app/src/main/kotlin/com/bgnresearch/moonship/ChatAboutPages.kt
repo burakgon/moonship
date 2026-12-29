@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.compacts
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
@@ -218,7 +219,7 @@ private fun totalRows(room: ChatRoom, used: Long, of: Long, alone: Boolean): Lis
     val compacts = "compact" in room.state?.can.orEmpty()
     return buildList {
         fun row(key: String, content: @Composable () -> Unit) { add(AboutRow(key, content)) }
-        row("fullness") { Fullness(used, of, "about-fullness", if (room.compacting) t(R.string.compacting) else null, listOf(shareOf(used, of) to colour)) }
+        row("fullness") { Fullness(used, of, "about-fullness", if (room.compacting) t(R.string.compacting) else compactsNote(room), listOf(shareOf(used, of) to colour)) }
         row("used") { KindRow(t(R.string.panel_used), used, of, colour, null) }
         row("free") { KindRow(t(R.string.panel_free), (of - used).coerceAtLeast(0), of, none, null) }
         if (alone) row("unsaid") {
@@ -232,6 +233,10 @@ private fun totalRows(room: ChatRoom, used: Long, of: Long, alone: Boolean): Lis
     }
 }
 
+/** The size at which it sums itself up, where one smaller than its room is set. */
+@Composable
+internal fun compactsNote(room: ChatRoom): String? = room.state?.compacts?.let { t(R.string.panel_compacts_at, shortCount(it, LocalConfiguration.current.locales[0])) }
+
 @Composable
 private fun contextRows(room: ChatRoom, context: ContextTold): List<AboutRow> {
     val locale = LocalConfiguration.current.locales[0]
@@ -242,7 +247,7 @@ private fun contextRows(room: ChatRoom, context: ContextTold): List<AboutRow> {
     val note = when {
         room.compacting -> t(R.string.compacting)
         context.compacts != null -> t(R.string.panel_compacts_at, shortCount(context.compacts, locale))
-        else -> null
+        else -> compactsNote(room)
     }
     return buildList {
         fun row(key: String, content: @Composable () -> Unit) { add(AboutRow(key, content)) }
@@ -320,6 +325,7 @@ internal fun AboutServers(fleet: Fleet, room: ChatRoom, column: Boolean, back: (
     val notes = servers?.let { serverNotes(room.agentName(), it) }.orEmpty()
     // The one whose tools are seen.
     var open by rememberSaveable { mutableStateOf("") }
+    room.tells.signing?.let { SignInSheet(room, it) }
     Column(Modifier.fillMaxSize().tagged("panel-mcp")) {
         PageHead(t(R.string.panel_mcp), back = back, tag = "about-inside")
         if (servers != null && servers.all.isNotEmpty())
@@ -371,6 +377,9 @@ private fun serverRows(room: ChatRoom, told: McpTold, notes: List<String>, open:
             if (reach && (failed || seen)) row("reach-$name") {
                 WordRow(again, "mcp-reconnect-$name", room.there, inside = true, busy = name in tells.asked) { tells.server(name, "reconnect") }
             }
+            if (server.state == McpServer.State.SignIn && "signin" in server.can) row("signs-$name") {
+                WordRow(t(R.string.mcp_sign_in), "mcp-signin-$name", room.there, inside = true, busy = name in tells.asked) { tells.signsIn(name) }
+            }
             if (seen) server.tools.forEachIndexed { at, (tool, about) -> row("tool-$name-$at") { ToolRow(tool, about) } }
         }
         notes.forEachIndexed { at, note ->
@@ -410,7 +419,7 @@ private fun ServerRow(room: ChatRoom, server: McpServer, stands: Boolean, open: 
             if ((server.state == McpServer.State.Failed || server.state == null) && server.why.isNotEmpty())
                 NameText(said(visibleText(server.why)), color = if (server.state == null) ink.muted else ink.danger, style = Type.second,
                     maxLines = if (server.state == null) Int.MAX_VALUE else 3)
-            if (server.state == McpServer.State.SignIn) NameText(t(R.string.about_signin, name), color = ink.muted, style = Type.second)
+            if (server.state == McpServer.State.SignIn && "signin" !in server.can) NameText(t(R.string.about_signin, name), color = ink.muted, style = Type.second)
             tells.refused[server.name]?.let { NameText(said(it), color = ink.danger, style = Type.second) }
         }
         if (unfold != null) Glyph(if (open) G.ChevronUp else G.ChevronDown, Modifier.padding(start = Measure.gap), tint = ink.muted, size = 18.dp.grown())

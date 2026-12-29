@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.text.format.Formatter
 import androidx.core.net.toUri
 import android.os.Build
 import android.provider.Settings
@@ -24,11 +25,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.kit.Answer
+import com.bgnresearch.moonship.kit.AskBeside
 import com.bgnresearch.moonship.kit.InsidePage
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.terminal.TerminalCursor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -86,8 +90,8 @@ private fun SettingsList(fleet: Fleet, openNotes: () -> Unit) {
                 TalkSetting()
             }
             Rule()
-            Toggle(t(R.string.alerts), p.alerts, Modifier.testTag("settings-alerts"), subtitle = t(R.string.alerts_hint),
-                icon = G.Bell) { p.toggle("alerts", it) }
+            Detail(t(R.string.alerts), Modifier.testTag("settings-alerts-page"), subtitle = t(if (!p.alerts) R.string.alerts_none else if (p.alertsClosed) R.string.alerts_always else R.string.alerts_open),
+                icon = G.Bell) { fleet.open(Panel.Alerts) }
             Rule()
             Toggle(t(R.string.app_lock), p.locked, subtitle = t(R.string.app_lock_hint), icon = G.LockKeyhole) {
                 if (it && context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
@@ -95,6 +99,8 @@ private fun SettingsList(fleet: Fleet, openNotes: () -> Unit) {
                 } else p.toggle("lock", it)
             }
         }
+        Section(t(R.string.kept_chats))
+        Group { KeptChats(context.applicationContext as MoonshipApp) }
         Section(t(R.string.about))
         Group {
             Detail(t(R.string.release_title), Modifier.testTag("settings-release"),
@@ -105,6 +111,25 @@ private fun SettingsList(fleet: Fleet, openNotes: () -> Unit) {
             Detail(t(R.string.licenses), icon = G.BookOpen) { fleet.open(Panel.Terms) }
         }
     }
+}
+
+/** What is kept so that a chat stands there at once, how much that is, and the way to let it go. */
+@Composable
+private fun KeptChats(app: MoonshipApp) {
+    var bytes by remember { mutableStateOf<Long?>(null) }
+    var asks by remember { mutableStateOf(false) }
+    var stays by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(app) { bytes = app.copies.size() }
+    Detail(bytes?.let { t(R.string.kept_chats_size, Formatter.formatShortFileSize(app, it)) } ?: "…", Modifier.testTag("kept-chats"), subtitle = if (stays) t(R.string.kept_chats_stay) else null, icon = G.MessagesSquare, end = {
+        if ((bytes ?: 0) > 0) WordButton(t(R.string.kept_chats_clear), "kept-chats-clear") { asks = true }
+    })
+    if (asks) AskBeside(t(R.string.kept_chats_ask), listOf(Answer(t(R.string.kept_chats_clear), "kept-chats-clear-now") {
+        scope.launch {
+            stays = !app.copies.clear()
+            bytes = app.copies.size()
+        }
+    }), { asks = false }, "kept-chats-ask", listOf(t(R.string.kept_chats_about)))
 }
 
 @Composable

@@ -86,6 +86,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         private set
     /** The "/" or "@" whose list was closed: it stays so while that stands there. */
     var shut by mutableStateOf<Shut?>(null)
+    /** The field has all of the chat's height, for a long text, until that is said. */
+    var full by mutableStateOf(false)
     /** Files chosen for the next message. */
     val files = mutableStateListOf<ChatFile>()
     /** Files that are being read for a message, and those that could not be: it goes once they are here. */
@@ -218,8 +220,42 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** Whether what is being said is for the card that is kept by [key], also before its first words are there. */
     fun speaksFor(key: String?) = key != null && key == (if (known.isBlank()) spoken else card)
 
+    /** Words are pasted that were copied out of a chat: what they had there comes into this field, and these are what is left to paste. Not into an answer, a line to run or a waiting message; and
+     * what stands here already stays the one it is. */
+    private fun brings(over: FieldOver): String? {
+        if (runs || editing != null || wordsFor(card, known, over.words, taking()?.takeUnless { it.away }?.key) != null) return null
+        val quoted = over.quotes.filter { one -> quotes.none { it.optString("text") == one.optString("text") && it.optString("from") == one.optString("from") } }
+        val there = over.files.filter { one -> kept.none { it.optString("path") == one.optString("path") } }
+        val own = over.attached.filter { one -> files.none { it.name == one.name && it.size == one.size } }
+        if (quoted.isEmpty() && there.isEmpty() && own.isEmpty()) return null
+        val here = over.computer == computer
+        held = null
+        quotes = quotes + quoted
+        if (here) kept = kept + there
+        keep.beside = written()
+        for (file in own) take(file.name, {}) { ChatFile(file.name, file.type, file.size, withContext(Dispatchers.IO) { file.file.copyTo(File(folder.apply { mkdirs() }, UUID.randomUUID().toString() + "-" + file.name.replace('/', '_'))) }, file.image, pasted = file.pasted) }
+        if (!here && there.isNotEmpty()) behind = there.map { it.optString("name").ifEmpty { it.optString("path").substringAfterLast('/') } } to over.place
+        tell()
+        return over.own
+    }
+
+    /** The computer of this chat, by its id. */
+    var computer = ""
+    /** Files that did not come with what was pasted, by their names: they are on the computer of the chat they were copied in, which is called so. */
+    var behind by mutableStateOf<Pair<List<String>, String>?>(null)
+        private set
+    fun leavesBehind() { behind = null }
+    /** What was copied out of a chat, where these are its words. */
+    var copied: (CharSequence) -> FieldOver? = { null }
+    var pastes: (TextFieldBuffer) -> FieldOver? = { null }
+
     /** The person puts [words] in where the caret is: what was copied. */
     override fun insert(words: String) {
+        copied(words)?.let(::brings)?.let { own -> return edit {
+            val at = selection.min
+            replace(at, selection.max, own)
+            selection = TextRange(at + own.length)
+        } }
         if (takesKey(words)) return
         val key = asKey(words)
         if (key == null && keeps(words)) return
@@ -232,6 +268,16 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     /** Whether what came into the field by this [change] is long and was pasted: then it goes beside the words, as a file, and of the change only what it took the place of is gone. */
     fun pasted(change: TextFieldBuffer): Boolean {
+        val over = pastes(change)
+        val own = over?.let(::brings)
+        if (own != null) {
+            val was = change.originalSelection
+            change.revertAllChanges()
+            change.replace(was.min, was.max, own)
+            change.selection = TextRange(was.min + own.length)
+            typed(change.asCharSequence().toString())
+            return true
+        }
         if (change.length < KeyForms.LEAST) return false
         val new = ChatPasted.new(change.originalText, change.asCharSequence())
         // No draft ever has it: the change is as if it had not been.
@@ -256,11 +302,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     private fun asKey(pasted: String): String? {
         if (pasted.length < KeyForms.LEAST || "secrets" !in line.state?.can.orEmpty()) return null
         if (wordsFor(card, known, pasted, taking()?.takeUnless { it.away }?.key) != null) return null
-        val key = KeyForms.key(pasted) ?: return null
-        val there = KeyPlace.names(known)
-        val name = keyName(key, there) { keyValues[it] } ?: return null
-        givesKey(name, key.value)
-        return KeyPlace.of(name)
+        return keys.place(pasted, KeyPlace.names(known))
     }
 
     /** Keeps a long text that was pasted as a file for the message; not where the field's words are for a card, or a waiting message: those take words alone. */
@@ -357,6 +399,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     private fun changed(now: String, of: String?, runs: Boolean = false) {
         if (now != known) held = null
+        if (now.isBlank()) behind = null
         known = now
         marked = runs
         shut = shut?.moved(now)
@@ -456,7 +499,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         remember()
         // Only the pause before it is ever cancelled: once said, the computer has it, and what is heard of it is this phone's own.
         scope.launch {
-            try { line.draft(now.text, now.quotes, now.files, now.anew, KeyPlace.names(now.text).mapNotNull { name -> keyTails[name]?.let { name to it } }.toMap()); telling.took(now) }
+            try { line.draft(now.text, now.quotes, now.files, now.anew, KeyPlace.names(now.text).mapNotNull { name -> keys.tails[name]?.let { name to it } }.toMap()); telling.took(now) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: ChatRefusal) { telling.refused(now) }
             // The connection was lost: whether it was heard shows once the chat is there again.
@@ -472,24 +515,13 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         keep.told = telling.unanswered
     }
 
-    /** The last letters of the keys whose places stand in the field, by their names (0.53). */
-    val keyTails = mutableStateMapOf<String, String>()
-    /** Those that were given here, for as long as the app runs: they are in no draft, and nothing that is written down says them. */
-    private val keyValues = HashMap<String, String>()
-    /** The one that a person is asked for. */
-    var asksKey by mutableStateOf<String?>(null)
-    fun hasKey(name: String) = name in keyValues
-    fun givesKey(name: String, value: String) {
-        if (value.isEmpty()) return
-        keyValues[name] = value
-        // Of one so short its end would tell it.
-        keyTails[name] = if (value.length < 16) "" else value.takeLast(4)
-    }
+    /** The keys whose places stand in the field (0.53). */
+    val keys = PastedKeys()
 
     /** The computer said what stands in the field. */
     fun heard(draft: ChatDraft) {
         if (follows) return
-        keyTails.putAll(draft.keys)
+        keys.tails.putAll(draft.keys)
         val now = ChatField(draft.text, draft.quotes, draft.files, draft.anew)
         val waited = telling.contested
         if (telling.hears(now, draft.by == by, told, writing)) take(now)
@@ -689,6 +721,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         put(outgoing, waited)
         taken = null
         put(ChatWritten(""))
+        full = false
         if (now) sends(outgoing.key)
         // Without the chat nothing comes of it yet, and nobody waits for that with the keyboard.
         if (!line.ready) arrived(outgoing.key)
@@ -714,6 +747,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         feels(Felt.Heard)
         val key = UUID.randomUUID().toString()
         put(ChatWritten(""))
+        full = false
         sends(key)
         says(null)
         scope.launch {
@@ -826,8 +860,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
             }
         }
         val request = JSONObject().put("key", outgoing.key).put("text", outgoing.text)
-        val keys = KeyPlace.names(outgoing.text).mapNotNull { name -> keyValues[name]?.let { JSONObject().put("name", name).put("value", it) } }
-        if (keys.isNotEmpty() && "secrets" in line.state?.can.orEmpty()) request.put("secrets", JSONArray(keys))
+        val secrets = KeyPlace.names(outgoing.text).mapNotNull { name -> keys.value(name)?.let { JSONObject().put("name", name).put("value", it) } }
+        if (secrets.isNotEmpty() && "secrets" in line.state?.can.orEmpty()) request.put("secrets", JSONArray(secrets))
         // An older chat leaves a changed message its files.
         if (changes == null || moves) request.put("files", JSONArray(ids + outgoing.kept))
         return if (changes != null) request.put("do", "edit").put("id", changes)

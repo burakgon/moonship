@@ -1,0 +1,8 @@
+<resources>
+    <color name="widget_ground">#FFFFFF</color>
+    <color name="widget_text">#1D1D1F</color>
+    <color name="widget_muted">#646876</color>
+    <color name="widget_asks">#A85B00</color>
+    <color name="widget_track">#E6E8EE</color>
+    <color name="widget_left">#2556AE</color>
+</resources>

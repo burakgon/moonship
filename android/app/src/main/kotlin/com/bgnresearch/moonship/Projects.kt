@@ -54,6 +54,7 @@ internal fun Exception.projectMessage(): Int = if (this !is ProjectException) fa
     ProjectIssue.UpdateFailed -> R.string.project_update_failed
     ProjectIssue.Unconfirmed -> R.string.project_unconfirmed
     ProjectIssue.Gone -> R.string.project_gone
+    ProjectIssue.PictureLarge -> R.string.changed_picture_large
 }
 
 internal fun visibleText(value: String) = buildString {

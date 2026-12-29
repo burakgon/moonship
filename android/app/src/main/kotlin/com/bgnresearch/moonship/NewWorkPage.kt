@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -92,6 +94,7 @@ import com.bgnresearch.moonship.kit.StepLine
 import com.bgnresearch.moonship.kit.TurningRing
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.fades
+import com.bgnresearch.moonship.kit.fieldKeyboard
 import com.bgnresearch.moonship.kit.foot
 import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.keepsFocus
@@ -162,10 +165,13 @@ internal fun NewWorkScreen(fleet: Fleet, page: NewWork) {
                     else -> null
                 },
                 choices = if (sent != null || named != null) null else ({ StartChoices(page, view, hands, host) })) {
-                StartField(page, view, host) {
-                    // What it opens or asks for stands over the page: the keys are away only once something starts.
-                    if (view.step == null && view.ready) rest()
-                    hands.press(view)
+                Column {
+                    FilledNote(page)
+                    StartField(page, view, host) {
+                        // What it opens or asks for stands over the page: the keys are away only once something starts.
+                        if (view.step == null && view.ready) rest()
+                        hands.press(view)
+                    }
                 }
             }
         }
@@ -176,7 +182,12 @@ internal fun NewWorkScreen(fleet: Fleet, page: NewWork) {
     // Where a clone the page waits for has come, the page goes over to its project; one that did not come gives back what was written for it.
     LaunchedEffect(page, host) { if (host != null) snapshotFlow { host.projects.listing to host.interactive }.collect { page.follow()?.let { fleet.back(it, host) } } }
     // What stood in the field was taken out, by whichever way: nothing is missed for it any more.
-    LaunchedEffect(draft) { snapshotFlow { draft.words.isEmpty() }.drop(1).collect { if (it) draft.emptied() } }
+    LaunchedEffect(draft) { snapshotFlow { draft.words.isEmpty() }.drop(1).collect {
+        if (it) {
+            draft.emptied()
+            page.filled = null
+        }
+    } }
 }
 
 /** What the sentence says already, or its button does, is not said once more over the field. */
@@ -530,6 +541,10 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
     val field = if (sent == null) draft.field else none
     val pieces = remember(draft, field) { if (sent == null) draft.pieces else FieldPieces(field) }
     val drawn = rememberDrawn(pieces)
+    SideEffect { draft.takesKeys = now.takesKeys }
+    KeyAgain(draft.keys, draft.field)
+    val tails = draft.keys.tails.toMap()
+    LaunchedEffect(draft, tails) { draft.pieces.names = draft.pieces.names.with(tails) }
     val program = now.program
     // "@" names what is in a folder: there has to be one, and nothing in the way of it.
     val files = now.files != null && view.step == null
@@ -539,10 +554,7 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
         else -> t(R.string.new_work_ask, program.label).let { ask -> listOfNotNull(if (files) "$ask " + t(R.string.start_files_hint) else null, ask, t(R.string.new_work_message)) }
     }
     val focus = remember { FocusRequester() }
-    var focused by remember { mutableStateOf(false) }
-    val typing = focused && keyboardUp()
-    // A button with a name needs the width: it stands under the words, as what is chosen besides does.
-    val named = sent == null && (view.step != null || view.verb != StartVerb.Start)
+    val keyboard = fieldKeyboard()
     KeyboardOnCall(page.calls, focus, there = sent == null, called = page::called)
     val talk = draft.talk
     val talker = rememberTalker(talk) { host?.spoken().orEmpty() }
@@ -559,24 +571,24 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
     }
     val go = { goes(false) }
     val stay = { goes(true) }
+    val pickers = chatPickers("new-work-" + draft.id, draft) { page.fleet.notice = it }
     var looked by remember(draft) { mutableStateOf<ChatFile?>(null) }
     looked?.let { file -> AttachedLook(draft.files, file) { looked = null } }
     Column {
         TalkLine(talker, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp))
-        ChatPill(field, said, typing, Modifier,
+        ChatPill(field, Modifier, tap = { scope.launch { keyboard.to(focus) } },
             files = { if (sent == null && (draft.files.isNotEmpty() || draft.there.isNotEmpty() || draft.reading.isNotEmpty())) EnclosedRow("new-workspace-files") {
                 // Those that lie on the computer already, of a clone that did not come.
                 EnclosedThere(draft.there, draft::remove)
                 EnclosedFiles(draft.files, draft.reading, draft::remove, draft::let) { looked = it }
             } },
-            add = { if (talk.busy) TalkCancel(talk) else AddFiles(page.fleet, draft, enabled = sent == null && asks, talker) },
+            add = { if (talk.busy) TalkCancel(talk) else AddFiles(pickers, draft, now, enabled = sent == null && asks, talker) },
             talk = { if (sent == null && !talk.busy && talker.there) TalkButton(talker) },
             listens = if (talk.busy) ({ TalkStrip(talker) }) else null,
             act = { StartButton(page, view, go, stay) },
             // Large words leave room for what stands over them.
-            share = if (largeText) .25f else .4f, under = named, pieces = pieces) {
-            CopiesWords(pieces) { BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus) {
-                focused = it
+            share = if (largeText) .25f else .4f, pieces = pieces) {
+            CopiesWords(pieces) { BasicTextField(field, Modifier.fillMaxWidth().takesFiles(pickers, sent == null && asks).keepsFocus(field, asks = false, focus) {
                 page.fields(StartFront.Field.Words, it)
             }.onPreviewKeyEvent { key ->
                 // As in a chat: Return does what the button does, and with Shift begins a line. Held down it counts once. Esc throws away what is being said.
@@ -586,16 +598,17 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
                 true
             }.semantics { contentDescription = hints.first() }.tagged(if (sent == null) "new-workspace-task" else ""), enabled = sent == null,
                 inputTransformation = remember(pieces) { InputTransformation {
+                    if (draft.pasted(this)) return@InputTransformation
                     goOnInList()
                     pieces.hold(this)
                 } },
                 outputTransformation = drawn.output, onTextLayout = { drawn.laid = it }, scrollState = drawn.scroll,
-                textStyle = Type.body.copy(color = ink.text), cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.MultiLine(1, LINES),
+                textStyle = Type.body.copy(color = ink.text), cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.MultiLine(1),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 decorator = { words ->
                     Box(Modifier.padding(vertical = AROUND)) {
                         if (field.text.isEmpty()) PillHint(said)
-                        PieceSigns(drawn, opens = { null }, words)
+                        PieceSigns(drawn, opens = { piece -> if (piece.sort == PieceSort.Key) ({ draft.keys.asks = piece.leads }) else null }, words)
                     }
                 }) }
         }
@@ -635,16 +648,18 @@ private fun StartButton(page: NewWork, view: StartView, press: () -> Unit, stay:
 
 /** "+": what goes with the words. Where these only name the work nothing can. */
 @Composable
-private fun AddFiles(fleet: Fleet, draft: StartDraft, enabled: Boolean, talker: Talker) {
-    val pickers = chatPickers("new-work-" + draft.id, draft) { fleet.notice = it }
+private fun AddFiles(pickers: ChatPickers, draft: StartDraft, now: StartNow, enabled: Boolean, talker: Talker) {
     val camera = hasCamera()
+    val low = crowded()
+    val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     Box {
         HeadControl(G.Plus, t(R.string.foot_add), tag = "new-workspace-attach", enabled = enabled) { open = true }
         MenuPopup(open, { open = false }) {
-            // Words that need the room leave the microphone none in the field.
-            if (talker.there && draft.words.isNotEmpty()) group { item(t(R.string.talk_start), G.Mic, "chat-talk", onClick = talker::press) }
+            // On a phone on its side the words leave the microphone no room in the field.
+            if (talker.there && draft.words.isNotEmpty() && low) group { item(t(R.string.talk_start), G.Mic, "chat-talk", onClick = talker::press) }
             chosenBy(pickers, files = true, pictures = true, camera)
+            draft.link(now)?.let { link -> group { item(t(R.string.new_link_copy), G.Link, "new-link-copy") { context.copy(link.address()) } } }
         }
     }
 }

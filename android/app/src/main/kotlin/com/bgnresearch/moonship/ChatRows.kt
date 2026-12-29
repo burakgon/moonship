@@ -19,7 +19,7 @@ internal class ChatRows {
     private var now: String? = null
     private var told = emptyList<ChatRow>()
 
-    fun of(all: List<ChatItem>, opened: Map<String, Boolean>, working: Boolean, shows: String = Shows.EVERYTHING, floor: Double? = null,
+    fun of(all: List<ChatItem>, opened: Map<String, Boolean>, working: Boolean, shows: Shows = Shows.EVERYTHING, floor: Double? = null,
         left: Map<String, Int> = emptyMap(), rests: Map<String, ChatTurns.Rest> = emptyMap(), now: String? = null, asks: Boolean = false): List<ChatRow> {
         val by = listOf(opened, shows, floor, left, rests)
         var same = 0

@@ -24,6 +24,7 @@ import com.bgnresearch.moonship.bridge.beginFile
 import com.bgnresearch.moonship.bridge.coming
 import com.bgnresearch.moonship.bridge.comingDone
 import com.bgnresearch.moonship.bridge.comingStop
+import com.bgnresearch.moonship.bridge.startKeys
 import com.bgnresearch.moonship.bridge.without
 import com.bgnresearch.moonship.kit.Notice
 import kotlinx.coroutines.CancellationException
@@ -189,6 +190,8 @@ private suspend fun Fleet.bring(start: Starting, host: Computer, until: Long = S
     try {
         // On the phone first: the app may be ended before the answer is here.
         app.starts.settle()
+        // The keys that its words name are there first: said once more after a line that was lost they do nothing twice.
+        start.order.keys?.let { keys -> untilTold(host, until) { startKeys(keys.token, keys.all) } }
         val begun = ask(order, start.key ?: return, host, until)
         start.draft.answered()
         finds.changed(host.id)
@@ -243,6 +246,7 @@ private fun Fleet.entered(start: Starting, terminal: Int, host: Computer) {
     start.failure = null
     start.unsure = false
     start.made = terminal
+    start.draft.keys.went(if (start.draft.unchanged) "" else start.draft.words)
     when {
         start.draft.aim is StartAim.New -> app.starts.kept.used(StartKind.New)
         start.draft.aim is StartAim.Loose -> app.starts.kept.used(StartKind.None)

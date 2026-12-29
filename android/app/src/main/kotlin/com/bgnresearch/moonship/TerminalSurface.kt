@@ -134,6 +134,7 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         session.locked = session.view?.lockedModifiers ?: 0
     }
     override fun onHistory(position: TerminalHistoryPosition?) = session.historyChanged(position)
+    override fun onTextGoesOn(room: Int?) { session.textGoesOn = room }
     override fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) = session.historyPage(top, complete)
 
     override fun showsClaudeCode() = session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude
@@ -446,6 +447,12 @@ private fun PaneSurface(
             if (session.screen == null && session.error == null && !session.recovering) TurningRing(Modifier.align(Alignment.Center))
             // The one in front has this in the line over the keys.
             else if (!active) PaneLine(session, Modifier.align(Alignment.BottomCenter).padding(6.dp))
+            val room = session.textGoesOn
+            if (room != null && session.acceptsInput && !session.asleep && session.history == null && session.selection == null) {
+                // Beside the words with which the program says so, over its field: in Full Screen over the ways out of that, too.
+                val lift = with(LocalDensity.current) { room.toDp() }.let { if (host.fullScreen) maxOf(it, Measure.target * 3) else it }
+                ToEnd(Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = lift), tag = "terminal-end") { session.view?.toEndOfText() }
+            }
         }
         motion.slide?.let { SlidePreview(it, motion) }
     }

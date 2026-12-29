@@ -71,6 +71,9 @@ class ChatOption internal constructor(val json: JSONObject) {
         Choice(it.optString("id"), it.optString("name"), it.optString("about").ifEmpty { null },
             (it.opt("access") as? String)?.takeIf { word -> word in ACCESS }, it.opt("plan") == true, (it.opt("why") as? String)?.ifEmpty { null })
     }
+    /** The level that holds while none was chosen, where the agent says it (0.54); and the choice that holds now. */
+    val own: String? = (json.opt("own") as? String)?.ifEmpty { null }
+    val holds: String = value.ifEmpty { own.orEmpty() }
     /** While the plan's choice holds: the access choice it goes back to (0.29). */
     val before: String? = (json.opt("before") as? String)?.ifEmpty { null }
 
@@ -370,7 +373,9 @@ class ChatChange internal constructor(
 )
 
 /** An answer the program refused, in words a person can read, and what helps there ([Unable.offer]). */
-class ChatRefusal(val words: String, val offer: String? = null) : Exception(words)
+class ChatRefusal(val words: String, val offer: String? = null,
+    /** What would end by it: asked once more where the person says that it may (0.54). */
+    val ends: List<String> = emptyList()) : Exception(words)
 
 /** The client of one chat (CONTRACT §3), on the dispatcher of the Bridge it
  * is opened over. It keeps the items it was told, numbered by [n] within an
@@ -846,7 +851,7 @@ class ChatLine(
         if (json.has("re")) {
             val pending = waiting.remove(json.optString("re")) ?: return
             if (json.has("error")) pending.answer.completeExceptionally(
-                ChatRefusal(json.optString("error"), (json.opt("offer") as? String)?.ifEmpty { null }).also { refusal = it })
+                ChatRefusal(json.optString("error"), (json.opt("offer") as? String)?.ifEmpty { null }, json.optJSONArray("ends").strings().take(20)).also { refusal = it })
             else {
                 pending.then?.invoke(json)
                 pending.answer.complete(json)

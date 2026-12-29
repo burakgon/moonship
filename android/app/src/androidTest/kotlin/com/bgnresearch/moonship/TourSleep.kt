@@ -137,7 +137,7 @@ internal class TourSleep : SleepWork() {
             shot("sleep-chat-said", 700)
             over()
             shot("sleep-chat", 500)
-            tap("chat-options")
+            tap("chat-mode")
             wait("access-why")
             shot("sleep-chat-options", 500)
             back()

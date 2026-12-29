@@ -2804,3 +2804,55 @@ This message has two keys called %s.	Bu mesajda %s adında iki anahtar var.
 %s is no longer kept. Paste it again.	%s artık tutulmuyor. Yeniden yapıştırın.
 The server at port %s did not end.	%s numaralı bağlantı noktasındaki sunucu kapanmadı.
 That server is not there any more.	O sunucu artık yok.
+This computer could not read what the phone sent.	Bu bilgisayar telefonun gönderdiğini okuyamadı.
+Update Moonship on both.	İkisinde de Moonship’i güncelleyin.
+The phone’s address for alerts has ended.	Telefonun uyarı adresinin süresi doldu.
+Open Moonship there again, and check the date and time of both.	Orada Moonship’i yeniden açın, ikisinin de tarihini ve saatini denetleyin.
+This phone is not paired with this computer any more, so it gets no alerts from it.	Bu telefon artık bu bilgisayarla eşleşmiş değil, bu yüzden ondan uyarı almaz.
+Pair it again first.	Önce yeniden eşleştirin.
+Alerts to this phone were stopped on this computer.	Bu telefona giden uyarılar bu bilgisayarda durduruldu.
+Turn them on again in Moonship on the phone.	Telefondaki Moonship’te yeniden açın.
+This computer sends alerts to %s phones at most.	Bu bilgisayar en çok %s telefona uyarı gönderir.
+Take one away in its Settings first.	Önce Ayarlarında birini kaldırın.
+This phone’s alerts are off on this computer.	Bu telefonun uyarıları bu bilgisayarda kapalı.
+Turn them on in Moonship on the phone.	Telefondaki Moonship’te açın.
+Alerts from %s arrive here.	%s bilgisayarının uyarıları buraya geliyor.
+Answered on %s	%s bilgisayarında yanıtlandı
+Open Moonship once to keep its alerts.	Uyarılarının sürmesi için Moonship’i bir kez açın.
+This computer could not keep the phone’s alerts: %s.	Bu bilgisayar telefonun uyarı ayarlarını kaydedemedi: %s.
+The agent has no such skill here.	Ajanın burada böyle bir becerisi yok.
+A message from %s was not taken in time, so it was not delivered.	%s tarafından gönderilen bir mesaj zamanında alınmadı, bu yüzden iletilmedi.
+A message from %s is held back and was not delivered.	%s tarafından gönderilen bir mesaj bekletiliyor, iletilmedi.
+A message from %s is held back and was not delivered: it runs with other permissions.	%s tarafından gönderilen bir mesaj bekletiliyor, iletilmedi: gönderen başka izinlerle çalışıyor.
+A message from %s is held back and was not delivered: it did not say which permissions it runs with.	%s tarafından gönderilen bir mesaj bekletiliyor, iletilmedi: gönderen hangi izinlerle çalıştığını söylemedi.
+A message from %s is held back and was not delivered: your Claude Code settings hold such messages (crossSessionInbound).	%s tarafından gönderilen bir mesaj bekletiliyor, iletilmedi: Claude Code ayarlarınız böyle mesajları bekletiyor (crossSessionInbound).
+There is no agent called %s on this computer.	Bu bilgisayarda %s adlı bir ajan yok.
+Another agent takes over already: a moment.	Başka bir ajan zaten devralıyor: bir an bekleyin.
+A program in a Terminal cannot change who goes on here.	Terminal’deki bir program burada kimin devam edeceğini değiştiremez.
+Name the agent that goes on.	Devam edecek ajanı belirtin.
+Another agent cannot go on in this conversation.	Bu konuşmada başka bir ajan devam edemez.
+%s goes on here already.	Burada zaten %s devam ediyor.
+This would end: %s.	Şunlar sona erer: %s.
+Send or take out the messages that wait first.	Önce bekleyen mesajları gönderin ya da çıkarın.
+This conversation is in no Terminal.	Bu konuşma bir Terminal’de değil.
+The chat did not begin.	Sohbet başlamadı.
+This file is gone.	Bu dosya artık yok.
+Sound has no picture.	Sesin görüntüsü olmaz.
+This file could not be read (%s).	Bu dosya okunamadı (%s).
+This computer has no picture of it.	Bu bilgisayarda bunun görüntüsü yok.
+This chat could not begin with its agent (%s).	Bu sohbet ajanıyla başlayamadı (%s).
+A start takes up to %s keys.	Bir başlangıç en çok %s anahtar alır.
+There are two keys called %s.	%s adında iki anahtar var.
+Only a person can hand over a key.	Bir anahtarı yalnızca bir kişi verebilir.
+Another agent went on after that message, so it cannot go back to before it.	O mesajdan sonra başka bir ajan devam etti, bu yüzden öncesine dönülemez.
+Starting %1$s with the MCP servers %2$s	%1$s şu MCP sunucularıyla başlıyor: %2$s
+Starting %1$s: a hook runs, %2$s	%1$s başlıyor: bir kanca çalışıyor, %2$s
+%s goes on from here.	Buradan sonra %s devam ediyor.
+This task is gone.	Bu görev artık yok.
+Only a person changes a task here.	Burada bir görevi yalnızca bir kişi değiştirir.
+They go once %s is done with what its work in the background brought back.	%s, arka plandaki işinin getirdiklerini bitirince gönderilirler.
+There is no Terminal %s.	Terminal %s yok.
+It works now.	Şu an çalışıyor.
+Stop it first.	Önce durdurun.
+The chat is not there any more.	Sohbet artık orada yok.
+That is another account of %s: use “Continue as” in the menu for it.	Bu, başka bir %s hesabı: bunun için menüdeki “Şu Hesapla Sürdür” satırını kullanın.

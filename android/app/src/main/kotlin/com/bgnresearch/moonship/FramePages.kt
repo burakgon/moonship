@@ -13,6 +13,7 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         Panel.Add -> Add(fleet)
         Panel.Settings -> SettingsScreen(fleet)
         Panel.KeyBar -> KeyBarSettings(fleet)
+        Panel.Alerts -> AlertSettings(fleet)
         Panel.Terms -> Terms(fleet)
         is Panel.Manage -> Manage(fleet, page.host)
         is Panel.Details -> Details(fleet, page.host)
@@ -65,6 +66,7 @@ internal fun SheetScreen(fleet: Fleet, sheet: Panel) {
         is NewTab -> NewTabSheet(fleet, sheet)
         is BranchSheet -> BranchSheetScreen(fleet, sheet)
         is StartSheet -> StartSheetScreen(fleet, sheet)
+        is ShareInSheet -> ShareInScreen(fleet, sheet)
         else -> Unit
     }
 }
@@ -94,7 +96,7 @@ internal val Panel.secret: Boolean get() = when (this) {
 
 /** The computer it is about. Once that is removed the page goes with it. */
 internal val Panel.computer: Computer? get() = when (this) {
-    Panel.Computers, Panel.Tailscale, Panel.Add, Panel.Settings, Panel.KeyBar, Panel.Terms -> null
+    Panel.Computers, Panel.Tailscale, Panel.Add, Panel.Settings, Panel.KeyBar, Panel.Alerts, Panel.Terms, is ShareInSheet -> null
     is Panel.Manage -> host
     is Panel.Details -> host
     is Panel.Why -> host

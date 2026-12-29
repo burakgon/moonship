@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import android.content.res.Configuration
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -196,9 +197,11 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val found = if (focused && !saying.line && finding == null) suggestions(room, session) else null
     val ended = stood(room.ended)
     val tight = crowded()
+    // A long text has all of the height, and what only tells of the conversation waits until it is written.
+    val full = writing.full && finding == null
     val over = Over.of(!there || room.refused != null || ended || room.kept.late, found?.shows == true, card != null, saying.ways && !tight && finding == null)
     // The ways of what is written have the room over the keyboard; without that there is room for both.
-    val live = finding == null && !room.kept.shows && (room.todos != null || room.going.isNotEmpty()) && (over == Over.Nothing || over == Over.Ways && !up)
+    val live = finding == null && !full && !room.kept.shows && (room.todos != null || room.going.isNotEmpty()) && (over == Over.Nothing || over == Over.Ways && !up)
     // What was put into the field is gone on with there.
     val calls = remember(finding) { writing.calls }
     LaunchedEffect(finding, writing.calls) { if (finding != null && writing.calls != calls) room.endFind() }
@@ -239,7 +242,10 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         val margins = Modifier.padding(start = FOOT_SIDE, end = FOOT_SIDE, bottom = 4.dp)
         // The field and what is said at it have their room first, and what stands over them has what that leaves: nothing pushes the field
         // out of the window or under the system's bar.
-        val slot = Modifier.weight(1f, fill = false)
+        val slot = if (full) Modifier.layout { measurable, constraints ->
+            val placed = measurable.measure(constraints.copy(maxHeight = high.intValue / 2))
+            layout(placed.width, placed.height) { placed.place(0, 0) }
+        } else Modifier.weight(1f, fill = false)
         val line = Modifier.orAway().then(margins)
         val list = Modifier.orAway(scrolls = true).then(margins)
         Softly(if (live) Unit else null, slot) { LiveRow(room, room.todos, room.going, up, high::intValue, list.yields()) }
@@ -260,7 +266,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
                 Over.Nothing -> Unit
             }
         }
-        if (finding == null && !room.kept.shows) {
+        if (finding == null && !full && !room.kept.shows) {
             GoalLine(room, line)
             FetchedLine(room, line)
             WaitsLines(room, line)
@@ -284,7 +290,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         // Without its field nobody is listened to.
         LaunchedEffect(room, takes) { if (!takes) room.talk.finish() }
         if (finding != null) ChatFindRow(room, finding)
-        else if (takes) ChatComposer(state, session, room, saying, over, typing, focus, does, talker, opens) { focused = it }
+        else if (takes) Box(if (full) Modifier.weight(1f) else Modifier) { ChatComposer(state, session, room, saying, over, focus, does, talker, opens) { focused = it } }
         else StopRow(state, session, room, saying, over)
     }
     when (page) {
@@ -298,10 +304,11 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     }
     room.asks.looks?.let { PreviewSheet(room, it) }
     CarryQuestions(room)
-    KeyAgain(room)
+    HandOverQuestion(room)
+    KeyAgain(room.writing.keys, room.writing.field)
     room.picksFolder?.let { FolderInstead(room, it) }
     room.asks.form?.takeIf { it.ask.item.id == room.asks.fills }?.let { FormSheet(room, it) }
-    WorkingNow(room, state.fleet.settings.chatSteps)
+    WorkingNow(room, state.fleet.settings.shows)
 }
 
 /** A conversation, the [feed], over its [foot]. While it is followed its end stands right over the foot, however high that becomes. Where
@@ -311,10 +318,20 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
 internal fun OverFoot(
     list: LazyListState, follows: () -> Boolean, modifier: Modifier = Modifier, foot: @Composable () -> Unit, at: (Any) -> Int = { -1 },
     /** The list is so high as it is laid out next: whether what stands at its top stays there by itself. And how much of what the foot grows is taken from the space under the last row. */
-    stays: (Int) -> Boolean = { false }, takes: (Int) -> Int = { 0 }, feed: @Composable () -> Unit,
+    stays: (Int) -> Boolean = { false }, takes: (Int) -> Int = { 0 },
+    /** The foot has all of the height, for a long text: it lies over the conversation, which is where it was read once the foot goes down again. */
+    full: () -> Boolean = { false }, feed: @Composable () -> Unit,
 ) {
     val was = remember { intArrayOf(-1) }
     Layout(listOf(feed, foot), modifier) { (feeds, feet), constraints ->
+        if (full()) {
+            val over = feet.first().measure(constraints.copy(minHeight = constraints.maxHeight))
+            val under = feeds.first().measure(Constraints.fixed(constraints.maxWidth, (constraints.maxHeight - was[0].coerceAtLeast(0)).coerceAtLeast(0)))
+            return@Layout layout(constraints.maxWidth, constraints.maxHeight) {
+                under.place(0, 0)
+                over.place(0, 0)
+            }
+        }
         val low = feet.first().measure(constraints.copy(minHeight = 0))
         val grown = if (was[0] < 0) 0 else low.height - was[0]
         was[0] = low.height
@@ -474,6 +491,10 @@ private fun FootNotes(room: ChatRoom, modifier: Modifier, update: () -> Unit) {
         FootNote(saidSentences(why), ink.danger, "chat-problem", modifier) { writing.problem = null }
         // Its word stands where theirs begin.
         room.offer?.let { offer -> WordButton(t(offer.title), "chat-offer", modifier.padding(start = 4.dp)) { room.take(offer, update) } }
+    }
+    writing.behind?.let { (names, place) ->
+        val first = visibleText(names.first())
+        FootNote(if (names.size == 1) t(R.string.foot_stays_there, first, visibleText(place)) else t(R.string.foot_stay_there, first, "${names.size - 1}", visibleText(place)), ink.warning, "chat-stays-there", modifier) { writing.leavesBehind() }
     }
     AnewLine(room, modifier)
     HeldLine(writing, modifier)

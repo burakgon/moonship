@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -7,6 +8,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -68,6 +70,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.media
 import com.bgnresearch.moonship.bridge.ChatKin
 import com.bgnresearch.moonship.kit.AtFirstLine
 import com.bgnresearch.moonship.kit.Measure
@@ -98,8 +101,11 @@ internal val chatColumn: Dp
 internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom, modifier: Modifier = Modifier) {
     val host = room.host
     Attached(room)
+    val activity = LocalActivity.current
+    // A sound goes on through a turn of the phone, and not where nobody looks at its chat.
+    DisposableEffect(room) { onDispose { if (activity?.isChangingConfigurations != true) room.plays.leaves() } }
     val working = room.state?.working == true
-    val shows = prefs.chatSteps
+    val shows = prefs.shows
     val stand = room.stand
     val turns = room.turns
     val laid = remember(room) { ChatRows() }
@@ -420,16 +426,17 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     SideEffect { stands = little != null }
     val empty by remember(list) { derivedStateOf { list.layoutInfo.let { seen -> seen.visibleItemsInfo.firstOrNull { it.key != SPACE }?.let { it.offset + seen.beforeContentPadding } ?: 0 }.coerceAtLeast(0) } }
+    val full = room.outer == null && room.writing.full && room.finding == null
     val files by remember(room, session) { derivedStateOf { CodeFiles(room.folder(session), session.repositories.map { it.folder } + session.workspaceFolder) } }
     Box(modifier.fillMaxSize().background(chatGround()).testTag("chat").onSizeChanged { around = it }.then(marking.around), contentAlignment = Alignment.TopCenter) {
         OverFoot(list, { stand.along }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = {
-            CompositionLocalProvider(LocalChatLink provides link, LocalCodeFiles provides files) { Column(Modifier.foot()) {
+            CompositionLocalProvider(LocalChatLink provides link, LocalCodeFiles provides files) { Column((if (full) Modifier.fillMaxSize().background(chatGround()) else Modifier).foot()) {
                 // In a lower corner the conversation ends over it: it covers nothing of that.
-                if (little != null && corner.low) Spacer(Modifier.height(Little.ROOM.dp))
+                if (little != null && corner.low && !full) Spacer(Modifier.height(Little.ROOM.dp))
                 if (room.outer == null) ChatFoot(state, session, room) else HelperFoot(state.fleet, session, room)
             } }
         },
-            at = { key -> rows.indexOfFirst { it.key == key }.let { if (it < 0) it else it + before() } }, stays = top::turns, takes = top::takes) {
+            at = { key -> rows.indexOfFirst { it.key == key }.let { if (it < 0) it else it + before() } }, stays = top::turns, takes = top::takes, full = { room.outer == null && room.writing.full && room.finding == null }) {
             Box(Modifier.fillMaxSize().onSizeChanged { feed = it }.pinches(pinching, { settings.chatReading.size }) { settings.chatReading(settings.chatReading.copy(size = it)) }.then(hand.touch).lowersKeyboard(up)) {
                 CompositionLocalProvider(LocalDensity provides density.reads(settings.chatReading)) { LazyColumn(
                     Modifier.fillMaxSize().then(marking.touch).onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS)
@@ -476,6 +483,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         HeldLinkMenu(marking, room, session, state, link)
     }
     pressed?.let { LinkQuestion(it) { pressed = null } }
+    if (room.outer == null) ChatSpoken(room)
+    ChatTicks(room)
     // A picture in it is looked at over it.
     ChatRanSheet(room)
     room.looking?.let { ChatLook(room, it) { room.looking = null } }
@@ -529,12 +538,12 @@ private fun Older(modifier: Modifier = Modifier) {
 /** The way back to a conversation's end. It lies over the words, so it stands off from them on every theme's ground: with a ground and an edge of
  * its own, as whatever floats does. Where something [new] was said there it says so. */
 @Composable
-internal fun ToEnd(modifier: Modifier = Modifier, new: Boolean = false, press: () -> Unit) {
+internal fun ToEnd(modifier: Modifier = Modifier, new: Boolean = false, tag: String = "chat-end", press: () -> Unit) {
     val label = t(R.string.chat_to_end)
     val said = t(R.string.chat_new)
     val source = remember { MutableInteractionSource() }
     Box(modifier.sizeIn(minWidth = Measure.target, minHeight = Measure.target).clickable(source, null, role = Role.Button, onClick = press)
-        .semantics { contentDescription = label; if (new) stateDescription = said }.testTag("chat-end"), contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = label; if (new) stateDescription = said }.testTag(tag), contentAlignment = Alignment.Center) {
         Row(Modifier.sizeIn(minWidth = 38.dp, minHeight = 38.dp).shadow(3.dp, CircleShape).background(Plane.field, CircleShape).border(1.dp, Plane.line, CircleShape)
             .indication(source, LocalIndication.current).padding(horizontal = if (new) 14.dp else 0.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
@@ -619,7 +628,7 @@ internal fun ChatRowView(
     val spot = marks?.let { ChatSpot(it, row.key) }
     when (row) {
         is ChatRow.Said -> if (row.item.scheduled != null) ScheduledRow(room, state.fleet, row.item, link) else partOf(row.item)?.let { part -> Given(room, row.item, part, spot, link) }
-            ?: Said(room, row.item, spot?.plus(0), link) { state.fleet.repeatAsTask(room, row.item.text) }
+            ?: Said(room, state.fleet, row.item, spot?.plus(0), link) { state.fleet.repeatAsTask(room, row.item.text) }
         is ChatRow.Words -> Words(room, state.fleet, row, spot, link)
         is ChatRow.Fold -> TurnRow(room, row)
         is ChatRow.Followed -> FollowedRow(room, row)
@@ -630,6 +639,7 @@ internal fun ChatRowView(
         is ChatRow.Crew -> CrewRow(room, row)
         is ChatRow.Thought -> ThoughtRow(room, row.item, row.depth, spot, link)
         is ChatRow.Run -> RunRow(room, row)
+        is ChatRow.Hidden -> HiddenRow(room, row)
         is ChatRow.Foot -> AnswerFoot(room, session, state, row)
         is ChatRow.Answered -> AnsweredRow(room, row.item, link)
         is ChatRow.Note -> NoteRow(room, row.item, spot)
@@ -642,12 +652,16 @@ internal fun ChatRowView(
 
 /** What a person said: at the right, with what went along over it and what became of it under it. */
 @Composable
-private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, link: (String) -> Unit, repeat: () -> Unit) {
+private fun Said(room: ChatRoom, fleet: Fleet, item: ChatItem, spot: ChatSpot?, link: (String) -> Unit, repeat: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), horizontalAlignment = Alignment.End) {
         val pictures = remember(item) { ChatPicture.of(item) }
         val others = remember(item) { SentFile.of(item) }
         if (pictures.isNotEmpty()) ChatStrip(room, pictures, Modifier.padding(bottom = 8.dp), share = .84f, atEnd = true)
-        for (file in others) SentFileCard(room, file, Modifier.padding(bottom = 6.dp))
+        val media = remember(item) { item.media }
+        for (file in others) {
+            val plays = media.firstOrNull { it.file == file.path }
+            if (plays == null) SentFileCard(room, file, Modifier.padding(bottom = 6.dp)) else ChatPlayRow(room, plays, 300f, Modifier.padding(bottom = 6.dp))
+        }
         var menu by remember(item.id) { mutableStateOf(false) }
         if (item.text.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             val sending = item.state == "sending"
@@ -676,7 +690,7 @@ private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, link: (String)
                     else Text(if (whole || first == null) called else called.subSequence(0, first.length), bubble.markable(spot, lines),
                         color = ink.text.copy(alpha = if (sending) .6f else 1f), style = SAID, onTextLayout = lines, overflow = TextOverflow.Ellipsis,
                         maxLines = if (whole || first == null) Int.MAX_VALUE else FOLDED)
-                    Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu, { menu = false }, repeat) }
+                    Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu, { menu = false }, fleet, repeat) }
                 }
                 if (first != null) ShowAll("said-all-${item.id}", whole) { room.opens("said-${item.id}", !whole, "u" + item.id) }
             }
@@ -738,7 +752,7 @@ private fun Sent(room: ChatRoom, item: ChatItem, words: String, tint: Color, why
 private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, spot: ChatSpot?, link: (String) -> Unit) {
     val item = room.live(row.item)
     val named = room.linked.of(item.id, LocalCodeFiles.current)
-    val blocks = remember(item.text, item.open, named, item.json.optJSONArray("pictures")?.length()) { LinkedFile.linking(ShownPicture.placed(item.answerBlocks, item), named) }
+    val blocks = remember(item.text, item.open, named, item.json.optJSONArray("pictures")?.length(), item.json.optJSONArray("media")?.length()) { LinkedFile.linking(ShownPicture.placed(item.answerBlocks, item), named) }
     // What is still written grows at its end.
     val hold = LocalDraws.current?.hold?.takeIf { item.open }
     // Where work between two texts is out of sight the second stands further down than a paragraph does.
@@ -748,6 +762,12 @@ private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, spot: ChatSp
         else CompositionLocalProvider(LocalPageAnswer provides PageAnswer(item.id, item.open)) { ChatMarkdownView(blocks, link, whole, spot = spot) }
         // Those that it names in other words stand under it, small.
         remember(item, blocks) { ShownPicture.others(item, blocks) }.let { if (it.isNotEmpty()) ChatStrip(room, it, Modifier.padding(top = 8.dp)) }
+        remember(item, blocks) { ShownPicture.playing(item, blocks) }.let { all ->
+            if (all.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                val wide = maxWidth.value
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { for (one in all) ChatPlayRow(room, one, wide) }
+            }
+        }
         if (item.json.opt("cut") == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 4.dp), color = ink.muted, style = Type.second)
     }
 }
@@ -764,7 +784,7 @@ internal fun readCached(text: String, open: Boolean): List<MdBlock> =
  * words are: when it was said is in the menu, too, and is left out here first. */
 @Composable
 private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow.Foot) = OneRow {
-    val change = row.turn.changed
+    val change = if (row.files) row.turn.changed else ChatTurnChange()
     val made = room.made(row.turn, row.newest)
     val ran = row.ran?.let { ranOf(it) }
     val alone = ran?.line?.alone == true
@@ -781,7 +801,7 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
             }
         } else if (made != null) MadeButton(state.fleet, room, made)
     }, {
-        if (ran != null) RanButton(room, row.ran ?: row.turn, ran)
+        if (ran != null) RanButton(room, row.ran, ran)
     }, {
         row.words?.let {
             // One that shows a page and says nothing has nothing to copy.
@@ -846,8 +866,10 @@ private fun FilesButton(turn: ChatItem, change: ChatTurnChange, files: String, f
         listOf(said(RepositoryWords.files(change, named = false, file)), pluralStringResource(R.plurals.chat_files, change.files, change.files)).filter { it != files }.distinct()
     val press = remember { MutableInteractionSource() }
     val words = Type.row.merge(FIGURES)
-    Box(Modifier.heightIn(min = Measure.target).clickable(press, null, onClickLabel = t(R.string.about_review), role = Role.Button, onClick = open).testTag("files-${turn.id}"),
-        contentAlignment = Alignment.Center) {
+    var held by remember(turn.id) { mutableStateOf(false) }
+    Box(Modifier.heightIn(min = Measure.target).combinedClickable(press, null, onClickLabel = t(R.string.about_review), role = Role.Button, onLongClickLabel = t(RowKind.Files.hide),
+        onLongClick = { held = true }, onClick = open).testTag("files-${turn.id}"), contentAlignment = Alignment.Center) {
+        HideMenu(RowKind.Files, held) { held = false }
         Layout(listOf({
             Text(files, color = ink.text, style = words)
             // Whichever of these is in sight, all of it is read aloud.

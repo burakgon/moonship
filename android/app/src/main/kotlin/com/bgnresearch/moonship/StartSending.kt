@@ -10,6 +10,7 @@ import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.Shell
 import com.bgnresearch.moonship.bridge.Started
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import com.bgnresearch.moonship.bridge.startKeys
 import com.bgnresearch.moonship.kit.Notice
 import java.io.File
 import java.io.IOException
@@ -207,6 +208,7 @@ internal suspend fun Fleet.came(start: Starting, terminal: Int, host: Computer, 
     start.failure = null
     start.unsure = false
     start.made = terminal
+    if (words) start.draft.keys.went(if (start.draft.unchanged) "" else start.draft.words)
     app.starts.holds(start)
     start.sending = start.order.byLine
     tellsStarted(start, terminal, host)
@@ -259,6 +261,7 @@ private suspend fun Fleet.firstMessage(start: Starting, terminal: Int, host: Com
     }
     val words = order.words.replace("\u0000", "").trim()
     val files = place(order.files, room.writing.folder, copy)
+    for ((name, key) in order.keys?.all.orEmpty()) room.writing.keys.gives(name, key)
     // Nobody knows how far they came before the app was closed: they wait in the chat's own field.
     if (order.apart) {
         room.writing.bring(words, files)
@@ -379,7 +382,9 @@ private suspend fun folder(order: StartOrder, host: Computer): WorkspaceInfo {
  * drop. Nothing is made where one does not get there. A chat gets its files with its first message, once it is there. */
 internal suspend fun Fleet.firstTask(order: StartOrder, host: Computer): String? {
     if (!order.task || order.byLine) return null
-    val words = order.words.replace("\u0000", "").trim()
+    val words = order.told
+    // Its computer has the keys that they name first.
+    order.keys?.let { ProjectDirectory(host::answerTo).startKeys(it.token, it.all) }
     if (order.files.isEmpty()) return words
     val paths = try {
         val files = host.files()

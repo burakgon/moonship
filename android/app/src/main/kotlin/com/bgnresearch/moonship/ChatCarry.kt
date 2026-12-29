@@ -176,9 +176,9 @@ internal class ChatCarrying(private val room: ChatRoom) {
     }
 
     /** Still in this chat, with nothing else done since. */
-    private fun stands(fleet: Fleet, moves: Long) = fleet.moves == moves && fleet.inFront(host) && host.selected == room.terminal
+    fun stands(fleet: Fleet, moves: Long) = fleet.moves == moves && fleet.inFront(host) && host.selected == room.terminal
 
-    private suspend fun comes(fleet: Fleet, there: Computer, terminal: Int, chat: Boolean, waits: () -> Boolean) {
+    suspend fun comes(fleet: Fleet, there: Computer, terminal: Int, chat: Boolean, waits: () -> Boolean) {
         there.scope.launch { there.projects.refresh() }
         there.awaitBack { terminal in there.sessions || !waits() }
         there.awaitOpened(terminal, chat)

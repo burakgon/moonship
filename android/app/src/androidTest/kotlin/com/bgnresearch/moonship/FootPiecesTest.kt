@@ -36,6 +36,7 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -113,11 +114,13 @@ internal class FootPiecesTest {
         val field = TextFieldState()
         var wide by mutableIntStateOf(300)
         var files by mutableStateOf(false)
+        var high by mutableIntStateOf(400)
+        var full by mutableStateOf(false)
         draw {
-            ChatPill(field, listOf("Message"), typing = true, Modifier.width(wide.dp).testTag("pill"), files = { if (files) Box(Modifier.fillMaxWidth().height(52.dp).testTag("files")) },
+            ChatPill(field, Modifier.width(wide.dp).heightIn(max = high.dp).testTag("pill"), full = full, corner = { PillCorner(full) { full = !full } }, files = { if (files) Box(Modifier.fillMaxWidth().height(52.dp).testTag("files")) },
                 add = { Box(Modifier.width(Measure.target).height(Measure.target).testTag("add")) }, who = { Box(Modifier.width(Measure.target).height(Measure.target).testTag("who")) },
                 act = { Box(Modifier.width(Measure.target).height(Measure.target).testTag("act")) }) {
-                BasicTextField(field, Modifier.fillMaxWidth().testTag("words"), textStyle = Type.body, lineLimits = TextFieldLineLimits.MultiLine(1, LINES))
+                BasicTextField(field, Modifier.fillMaxWidth().testTag("words"), textStyle = Type.body, lineLimits = TextFieldLineLimits.MultiLine(1))
             }
         }
         ui.onNodeWithTag("words").requestFocus()
@@ -134,10 +137,30 @@ internal class FootPiecesTest {
                 val at = bounds(tag)
                 assertTrue("$case: $tag $at in $pill", at.left >= pill.left - 1 && at.right <= pill.right + 1 && at.top >= pill.top - 1 && at.bottom <= pill.bottom + 1)
             }
-            assertTrue("$case: no more than five lines", bounds("words").height <= px(Type.body.lineHeight.value.dp) * LINES + 2)
+            assertTrue("$case: the controls are under the words", bounds("words").bottom <= bounds("act").bottom - px(20.dp) && bounds("who").left >= bounds("add").right - 1)
+            assertEquals("$case: a corner for more than two lines", text.length > 200, ui.onAllNodesWithTag("chat-field-full").fetchSemanticsNodes().any { it.layoutInfo.isPlaced })
             assertEquals("$case: the button is at the end", pill.right, bounds("act").right, 1f)
             if (with) assertTrue("$case: the files are over the words", bounds("files").bottom <= bounds("words").top + px(1.dp))
         }
+        // All of the height, by the corner, and back.
+        ui.runOnUiThread { files = false; wide = 300 }
+        ui.waitForIdle()
+        val low = bounds("pill").height
+        ui.onNodeWithTag("chat-field-full").performClick()
+        ui.waitForIdle()
+        assertEquals("all of the height", px(400.dp), bounds("pill").height, 2f)
+        assertEquals("the controls are at the foot of it", bounds("pill").bottom, bounds("act").bottom, 1f)
+        ui.onNodeWithTag("words").assertIsFocused()
+        ui.onNodeWithTag("chat-field-full").performClick()
+        ui.waitForIdle()
+        assertEquals("and back", low, bounds("pill").height, 1f)
+        // A room too low for two rows: the controls stand beside the words, whole.
+        ui.runOnUiThread { high = 56 }
+        ui.waitForIdle()
+        assertTrue("in one row", bounds("pill").height <= px(57.dp) && bounds("act").height >= px(Measure.target) - 1)
+        assertEquals("beside the words", bounds("add").right, bounds("words").left, 1f)
+        assertTrue("and who answers has no place", ui.onAllNodesWithTag("who").fetchSemanticsNodes().none { it.layoutInfo.isPlaced })
+        ui.onNodeWithTag("words").assertIsFocused()
     }
 
     @Test fun eachAnswerOfAPairCanHaveANameOfItsOwn() {

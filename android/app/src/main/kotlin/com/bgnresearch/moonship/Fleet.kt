@@ -49,6 +49,7 @@ internal sealed interface Panel : StackPage {
     data object Add : Panel
     data object Settings : Panel { override val subject get() = "settings" }
     data object KeyBar : Panel
+    data object Alerts : Panel { override val subject get() = "alerts" }
     data object Terms : Panel
     class Manage(val host: Computer) : Panel { override val subject get() = host }
     class Details(val host: Computer) : Panel
@@ -278,8 +279,16 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     private var lastAlert = 0L
 
     /** A short sound, never speech, when an agent waits or is done while the app is in front. */
-    private fun alert() {
+    private fun alert(host: Computer, facts: com.bgnresearch.moonship.bridge.Facts) {
         val now = android.os.SystemClock.elapsedRealtime()
+        // Out of sight the system says it, for as long as Android lets the app hear; where that is heard for good, [Lookouts] tell it.
+        if (settings.alerts && !visible && !app.lookouts.listening) {
+            val plan = host.sidebar.list?.plans?.get(facts.id)
+            val kind = AlertKind.of(facts, plan) ?: return
+            if (kind == AlertKind.Done && facts.id in host.sidebar.parents) return
+            val chat = host.sidebar.chats[facts.id] ?: host.sidebar.talks[facts.id].orEmpty()
+            app.alerts.show(AgentAlert(AlertPlace(host.id, facts.id, chat), kind, facts, plan), host.profile.name.takeIf { saved.size > 1 }, AlertDeed.Open)
+        }
         if (!settings.alerts || !visible || locked || now - lastAlert < 2_000) return
         lastAlert = now
         try {
@@ -293,12 +302,13 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
 
     private fun add(item: Profile): Computer {
         val value = Computer(app, item, ::lookup)
-        value.onAttention = { alert() }
+        value.onAttention = { alert(value, it) }
         value.near = { name -> saved.firstOrNull { it.interactive && it.profile.name == name } }
         value.neighbours.onHeard = { answer, wishes, name -> network.heard(value, answer, wishes, name) }
         saved.add(value)
         list.watch(value)
         updates.watch(value)
+        if (app.push.able) value.scope.launch { androidx.compose.runtime.snapshotFlow { value.interactive to value.connectionId }.collect { (here, _) -> if (here) app.push.reached(value) } }
         value.network(connectivity?.activeNetwork != null, conserving, false)
         value.foreground(visible && !locked)
         return value
@@ -351,10 +361,19 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         if (!value && settings.locked) locked = true
         if (value) refreshNetwork()
         app.tailnet.front(this, value) { saved.any { it.phase == Phase.Online } }
+        parting?.cancel()
+        if (!value) app.glances.seen(saved)
+        app.lookouts.front(value, saved)
+        // Those that hear on are enough: two connections to each computer would only cost battery.
+        if (!value) parting = viewModelScope.launch {
+            kotlinx.coroutines.delay(PARTS)
+            if (app.lookouts.listening) saved.forEach { it.partsQuietly() }
+        }
         saved.forEach { it.foreground(value && !locked) }
         automatic()
     }
 
+    private var parting: kotlinx.coroutines.Job? = null
     private var window: Pair<Int, Int>? = null
 
     /** The app has a window of [size]. Each fold and each turn makes it anew, and so does another look. */
@@ -516,6 +535,9 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     /** Where a press on the app's icon leads, until it was gone there. */
     var fromIcon by mutableStateOf<IconLead?>(null)
 
+    /** A link for new work that waits while the person says what becomes of the words on the page. */
+    var linked by mutableStateOf<NewLink?>(null)
+
     /** Whether [host]'s session is what the person looks at: its place is in front and nothing lies over it. */
     fun inFront(host: Computer) = selected === host && tab.holdsWork && panel == null && !locked
 
@@ -633,5 +655,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
 
     private companion object {
         const val KEPT = "frame"
+        /** What was being sent as the app was left has gone by then. */
+        const val PARTS = 120_000L
     }
 }

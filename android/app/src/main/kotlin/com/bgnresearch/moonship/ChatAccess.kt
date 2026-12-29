@@ -70,6 +70,15 @@ internal class Access(
             return Access(choices, current, shown, plan?.let { Plan(it.id, planning, back, it.why) }, mode.locked, mode.why)
         }
 
+        /** The sign of a kind, or of a plan first. */
+        fun sign(kind: String?): G = when (kind) {
+            "edits" -> G.Pencil
+            "auto" -> G.Zap
+            "full" -> G.LockKeyholeOpen
+            "plan" -> G.ListChecks
+            else -> G.Hand
+        }
+
         fun words(kind: String) = when (kind) {
             "ask" -> R.string.access_ask
             "edits" -> R.string.access_edits

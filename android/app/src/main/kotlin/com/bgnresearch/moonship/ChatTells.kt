@@ -9,6 +9,7 @@ import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatRefusal
 import com.bgnresearch.moonship.bridge.ChatState
+import com.bgnresearch.moonship.bridge.finishSignIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -100,14 +101,18 @@ internal class ChatTells(private val line: ChatLine, private val scope: Coroutin
     private val acts = HashMap<String, Job>()
 
     /** Turns [server] "on" or "off", or reaches it anew ("reconnect"). The answer says how all of them stand after that. */
-    fun server(server: String, act: String) {
+    fun server(server: String, act: String) = asks(server) {
+        val answer = line.mcp(server, act)
+        if (answer.has("servers")) servers.take(answer) else servers.read()
+    }
+
+    private fun asks(server: String, request: suspend () -> Unit) {
         if (server in asked) return
         asked = asked + server
         refused.remove(server)
         acts[server] = scope.launch {
             try {
-                val answer = line.mcp(server, act)
-                if (answer.has("servers")) servers.take(answer) else servers.read()
+                request()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (refusal: ChatRefusal) {
@@ -117,6 +122,23 @@ internal class ChatTells(private val line: ChatLine, private val scope: Coroutin
                 if (isActive) asked = asked - server
             }
         }
+    }
+
+    /** The sign-in to one of them that was begun here. */
+    var signing by mutableStateOf<ChatSignIn?>(null)
+
+    /** Has the agent begin the sign-in to [server]: its answer names the page of the service. */
+    fun signsIn(server: String) = asks(server) {
+        val answer = line.mcp(server, "signin")
+        val sign = ChatSignIn.of(answer, server)
+        if (sign != null) signing = sign else if (answer.has("servers")) servers.take(answer) else servers.read()
+    }
+
+    /** The [address] that the browser ended on. */
+    fun finishes(sign: ChatSignIn, address: String) = asks(sign.server) {
+        val answer = line.finishSignIn(sign.server, address)
+        if (answer.has("servers")) servers.take(answer) else servers.read()
+        if (signing === sign) signing = null
     }
 
     /** Makes a new type of sub-agent in the project: a file that says nothing of it yet. [silent] is what is said where no answer came. */
@@ -148,6 +170,7 @@ internal class ChatTells(private val line: ChatLine, private val scope: Coroutin
         acts.clear()
         asked = emptySet()
         refused.clear()
+        signing = null
         agent.forget()
         context.forget()
         servers.forget()

@@ -233,7 +233,7 @@ internal class FieldTest {
     @Test fun whatIsSoughtIsGoneToWhereverItIs() {
         draw()
         // What a chat is gone to in is what the app shows of the work.
-        main { for (one in listOf(settings, chat.host.app.settings)) one.chatSteps(Shows.HIDE) }
+        main { for (one in listOf(settings, chat.host.app.settings)) one.chatSteps(Shows.HIDE.steps) }
         main { conversation() }
         main { chat.room.find() }
         ui.onNodeWithTag("chat-find-field").performTextInput("deadline")
@@ -297,7 +297,7 @@ internal class FieldTest {
     /** What a press opens at the very end is seen, and not under the field; and the name of the one file a turn changed keeps to its line. */
     @Test fun whatOpensAtTheEndIsInSight() {
         draw()
-        main { settings.chatSteps(Shows.HIDE) }
+        main { settings.chatSteps(Shows.HIDE.steps) }
         val name = "leave_out_the_panes_that_nobody_sees_while_they_are_moved_.rs"
         val turn = item("""{"id":"t","kind":"turn","at":20,"ms":72000,"end":"done","files":1,"add":14,"del":3}""").put("checkpoint", JSONObject().put("file", "src/frames/$name"))
         val before = (1..6).flatMap { listOf(item("""{"id":"v$it","kind":"user","at":$it,"state":"sent"}""").put("text", "And then?"), item("""{"id":"w$it","kind":"text","at":$it.5}""").put("text", "The frame $it is drawn once, and nothing else asks for it meanwhile, however many panes there are over it.")) }

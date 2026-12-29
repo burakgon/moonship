@@ -136,5 +136,5 @@ internal fun Modifier.takesBySwipe(swipe: ProposedSwipe, proposed: String?, tell
 /** What is [proposed], as dim as a hint and on one line; under a finger it goes a little with it. */
 @Composable
 internal fun ProposedHint(proposed: String, swipe: ProposedSwipe) = Box(Modifier.clipToBounds()) {
-    Box(Modifier.graphicsLayer { translationX = swipe.beside.dp.toPx() }) { Hint(oneLine(swipe.held ?: proposed)) }
+    Box(Modifier.graphicsLayer { translationX = swipe.beside.dp.toPx() }) { Hint(oneLine(swipe.held ?: proposed), lines = 2) }
 }

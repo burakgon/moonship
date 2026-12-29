@@ -102,10 +102,22 @@ internal class Slash(
             val sought = typed.trimStart('/').fileFold()
             val given = agentCommands.filter(::given).map { Triple(nameOf(it), aboutOf(it), null as Slash?) }.filter { it.first.length > 1 }.distinctBy { it.first }
             val done = ALL.filter { it.name in WITHIN && state != null && it.here(agent, state, agentCommands) }.map { Triple(it.name, words(it.about), it) }
-            fun begins(name: String) = name.trimStart('/').fileFold().let { bare -> bare.startsWith(sought) to PARTS.findAll(bare).any { bare.startsWith(sought, it.range.last + 1) } }
-            val (first, parts) = (given + done).map { it to begins(it.first) }.filter { (_, near) -> near.first || near.second }.partition { (_, near) -> near.first }
-            return (first + parts).map { it.first }
+            return near(given + done, sought) { it.first }
         }
+
+        /** Those of [all] whose name or a part of it begins as what is [sought], the names before the parts. */
+        private fun <T> near(all: List<T>, sought: String, name: (T) -> String): List<T> {
+            val bare = all.map { it to name(it).trimStart('/', ':').fileFold() }
+            val (first, rest) = bare.partition { it.second.startsWith(sought) }
+            return (first + rest.filter { (_, name) -> PARTS.findAll(name).any { name.startsWith(sought, it.range.last + 1) } }).map { it.first }
+        }
+
+        /** What the list offers for a ":" and the letters behind it: what the agent was given by files, by its name, what it does, and where it lies. What it says goes into the message. */
+        fun skills(agentCommands: List<JSONObject>, typed: String): List<Triple<String, String, String>> =
+            near(agentCommands.filter { given(it) && nameOf(it) !in ELSEWHERE }.mapNotNull { command ->
+                val path = (command.opt("path") as? String)?.ifEmpty { null } ?: return@mapNotNull null
+                Triple(":" + command.optString("name").trimStart('/', '$'), aboutOf(command), path).takeIf { it.first.length > 1 }
+            }.distinctBy { it.first }, typed.trimStart(':').fileFold()) { it.first }
         private val PARTS = Regex("[-_:.]")
 
         /** What it does, in few words where its agent has such. */

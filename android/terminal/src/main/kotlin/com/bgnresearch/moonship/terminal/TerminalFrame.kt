@@ -26,6 +26,7 @@ internal class TerminalFrame(
     val reverse get() = meta[6] != 0L
     val bracketedPaste get() = meta[10] != 0L
     val runCount get() = meta[11].toInt()
+    val charCount get() = meta[12].toInt()
     val imageCount get() = meta[13].toInt()
     var imageSample = 0
     var hasBlink = false

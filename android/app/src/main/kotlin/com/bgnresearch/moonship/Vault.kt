@@ -1,6 +1,9 @@
 package com.bgnresearch.moonship
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -119,10 +122,18 @@ class MoonshipApp : Application() {
     internal val drafts by lazy { DraftCenter(this, scope) }
     /** The new work that is written on this phone and has not started, the same for all windows. */
     internal val starts by lazy { StartDrafts(StartPreferences(this), java.io.File(filesDir, "new-work"), scope).also { it.follow() } }
+    /** The film or the sound of a chat that was begun last: one plays at a time, of all of them. */
+    internal var playing by mutableStateOf<ChatPlayed?>(null)
     /** The sign-ins that a person goes through in this phone's own browser for an agent on a computer. */
     internal val signIns by lazy { SignInLeads(this, scope) }
     /** This phone in the person's Tailscale network, by the app itself. */
     internal val tailnet by lazy { PhoneTailnet(this, scope) }
+    /** What the system shows of agents, and who hears them while the app is out of sight. */
+    internal val alerts by lazy { AgentAlerts(this) }
+    internal val workNotes by lazy { WorkNotes(this) }
+    internal val glances by lazy { Glances(this) }
+    internal val lookouts by lazy { Lookouts(this, scope) }
+    internal val push by lazy { PushAlerts(this, scope) }
     private val fileDrafts by lazy { FileArchive(vault) }
     private val shelves = HashMap<String, FileShelf>()
     /** Who this phone is, as every computer is told. */
@@ -156,6 +167,7 @@ class MoonshipApp : Application() {
             java.io.File(cacheDir, "recordings").deleteRecursively()
         }
         readProfiles()
+        push.begin()
     }
 
     fun readProfiles() {
@@ -262,6 +274,7 @@ class MoonshipApp : Application() {
                 // Nobody opens it any more: what it is read by went with the computer.
             }
             copies.forget(id)
+            push.forget(id)
         }
     }
 

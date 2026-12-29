@@ -295,6 +295,18 @@ internal suspend fun Computer.readPlan(id: String, fresh: Boolean = false) {
 /** What a profile's plan had left when last read: the reading it is one with. */
 internal fun Computer.reading(profile: AgentProfile) = plans[profile.usageOf]
 
+/** Which account a chat answers with, "Claude Code · Work", and what is left of its plan, "5 hours 62% left · Week 40% left": in the two menus of a chat. */
+internal data class ChatAccount(val profile: AgentProfile, val left: String?, /** Little is left of it. */ val low: Boolean)
+
+internal fun Computer.accountOf(room: ChatRoom, words: Words): ChatAccount? {
+    val id = ChatStart.account(sidebar.profiles[room.terminal], ChatStart.agent(facts[room.terminal], room.hello?.agent))
+    val profile = agentProfiles?.firstOrNull { it.id == id } ?: return null
+    val reading = reading(profile)
+    val windows = reading?.windows.orEmpty()
+    return ChatAccount(profile, if (reading?.problem != null || windows.isEmpty()) PlanWords.row(reading, words)?.first else windows.joinToString(" · ") { PlanWords.words(it, words).first },
+        low = reading?.shown?.let { it.usedUp || it.left < 25 } == true)
+}
+
 /** What a profile's row shows of its plan now. */
 internal fun Computer.planLeft(profile: AgentProfile, words: Words) =
     PlanLeft.of(reading(profile), profile.program, askingPlans.containsKey(profile.usageOf), words)

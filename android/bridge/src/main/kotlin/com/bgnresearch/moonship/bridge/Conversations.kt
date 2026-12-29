@@ -21,7 +21,12 @@ data class Conversation(
     val terminal: Int? = null,
     /** It is known from what Moonship keeps of its chat there alone, and opens again as that chat, never in a Terminal. */
     val journal: Boolean = false,
+    /** Where it went on since (0.54). */
+    val wentOn: WentOn? = null,
 ) {
+    /** The name of the other account, or of the other computer. */
+    data class WentOn(val to: String, val computer: Boolean)
+
     /** Its agent, where the app has a mark of it. */
     val program get() = AgentProgram.chatting(agent)
     /** What people call its agent. */
@@ -58,5 +63,6 @@ internal fun JSONObject.conversation(): Conversation? {
     }.takeIf { it >= 0 } ?: return null
     // A Terminal that cannot be one: the row stays, without it.
     val terminal = (opt("terminal") as? Int)?.takeIf { it > 0 }
-    return Conversation(agent, id, title, folder, used, opt("chat") == true, opt("running") == true, terminal, opt("journal") == true)
+    return Conversation(agent, id, title, folder, used, opt("chat") == true, opt("running") == true, terminal, opt("journal") == true,
+        (opt("wentOn") as? JSONObject)?.let { went -> went.written("to", 256).takeIf { it.isNotEmpty() && it.none(Char::isISOControl) }?.let { Conversation.WentOn(it, went.opt("of") == "computer") } })
 }

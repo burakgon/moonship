@@ -1,0 +1,28 @@
+<resources>
+    <string name="share_in_title">Bu Nereye Gitsin?</string>
+    <string name="share_in_about">Orada taslak olarak bekler. Hiçbir şey gönderilmez.</string>
+    <string name="share_in_missed">O konuşmaya ulaşılamadı. Nereye gideceğini seçin.</string>
+    <string name="share_in_talks">Konuşmalar</string>
+    <string name="share_in_find">Konuşma Bul</string>
+    <string name="share_in_none">Bu adda bir konuşma yok.</string>
+    <string name="new_link_empty">Bu bağlantıda yeni iş için metin yok.</string>
+    <string name="new_link_long">Bu bağlantının metni 8.000 harften uzun olduğu için açılmadı.</string>
+    <string name="new_link_hidden">Bu bağlantının metni yalnızca gizli karakterlerden oluştuğu için açılmadı.</string>
+    <string name="new_link_filled">Bir bağlantı doldurdu. Başlatmadan önce okuyun.</string>
+    <string name="new_link_no_project">Burada “%1$s” adlı bir proje yok.</string>
+    <string name="new_link_no_agent">“%1$s” burada kurulu değil.</string>
+    <string name="new_link_over">Yazdıklarınız Değiştirilsin mi?</string>
+    <string name="new_link_over_line">Bir bağlantı bu sayfayı doldurmak istiyor.</string>
+    <string name="new_link_replace">Değiştir</string>
+    <string name="new_link_keep">Benimki Kalsın</string>
+    <string name="new_link_copy">Bağlantı Olarak Kopyala</string>
+    <string name="new_link_with">Bununla Yeni İş…</string>
+    <plurals name="share_in_files">
+        <item quantity="one">%1$d dosya</item>
+        <item quantity="other">%1$d dosya</item>
+    </plurals>
+    <plurals name="new_link_removed">
+        <item quantity="one">%1$d gizli karakter çıkarıldı.</item>
+        <item quantity="other">%1$d gizli karakter çıkarıldı.</item>
+    </plurals>
+</resources>

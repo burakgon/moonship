@@ -87,7 +87,7 @@ class ChatPanelsTest {
         for (step in listOf(step("a"), step("b"), step("c", "doing", "agent"))) program.set(step)
         soon()
         val own = { id: String -> setOf(id, stripKey(id)) }
-        fun open(id: String, shows: String) = phone.line.items.let { items -> toSee(items.first { it.id == id }, items, emptyMap(), shows) }
+        fun open(id: String, shows: Shows) = phone.line.items.let { items -> toSee(items.first { it.id == id }, items, emptyMap(), shows) }
         assertEquals("it has a row of its own", own("c"), open("c", Shows.HIDE))
         assertEquals(own("b") + "runa", open("b", Shows.HIDE))
         assertEquals(own("b"), open("b", Shows.EVERYTHING))

@@ -145,7 +145,7 @@ See [the notes](/orbit/notes.md).
         stage.chat.wholes["s2"] = item("""{"id":"s2","kind":"step","turn":"t","at":2.1,"verb":"tool","state":"done","title":"weather: forecast","out":"Rain at noon.","input":{"city":"Ankara","days":3}}""")
         val steps = stage.settings.chatSteps
         stage.main {
-            stage.settings.chatSteps(Shows.EVERYTHING)
+            stage.settings.chatSteps(Shows.EVERYTHING.steps)
             stage.chat.tells(user, turn, item(read), item("""{"id":"s2","kind":"step","turn":"t","at":2.1,"verb":"tool","state":"done","title":"weather: forecast","out":"Rain at noon.","input":true}"""),
                 item("""{"id":"s3","kind":"step","turn":"t","at":2.2,"verb":"search","state":"done","title":"Searched the web","what":"tide table","links":[{"title":"The tide table of 2026","url":"https://orbit.example/tides"},{"title":"Why noon","url":"https://notes.example/noon"}]}"""),
                 more = JSONObject().put("phase", "quiet"))

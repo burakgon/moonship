@@ -246,7 +246,7 @@ internal val ChatRow.whole: String? get() = when (this) {
 
 /** What has to be open so that [item] has a row of its own: the sub-agents' steps it was done in; the line that holds it, or the outermost of those, among what went well beside it or the sub-agents it
  * was begun with; and its [turn], where that folded it away. [itself]: it is open, too. */
-internal fun toSee(item: ChatItem, items: List<ChatItem>, opened: Map<String, Boolean>, shows: String, left: Map<String, Int> = emptyMap(), turn: String? = item.turn,
+internal fun toSee(item: ChatItem, items: List<ChatItem>, opened: Map<String, Boolean>, shows: Shows, left: Map<String, Int> = emptyMap(), turn: String? = item.turn,
     itself: Boolean = true): Set<String> {
     val within = ArrayList(listOf(item))
     while (true) within += items.firstOrNull { it.id == within.last().within && it !in within } ?: break
@@ -352,7 +352,7 @@ internal fun ChatFindRow(room: ChatRoom, finding: ChatFinding) {
 internal fun AboutMessages(room: ChatRoom, leave: (() -> Unit)?, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     val finding = remember(room) { ChatFinding(room.line, scope, messages = true) }
-    val shows = prefs.chatSteps
+    val shows = prefs.shows
     Follows(finding, room)
     DisposableEffect(finding) { onDispose(finding::end) }
     Column(Modifier.fillMaxSize().tagged("about-messages-page")) {

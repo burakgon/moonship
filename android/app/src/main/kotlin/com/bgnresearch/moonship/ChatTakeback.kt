@@ -215,14 +215,14 @@ internal fun RewindQuestion(room: ChatRoom) {
 /** What a press on a message of the person's own offers: Copy, Edit from Here where it can be gone back to, and Repeat
  * This… where a scheduled task can say its words again (0.30), as the window's menu of a message has them. */
 @Composable
-internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss: () -> Unit, repeat: (() -> Unit)? = null) {
+internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss: () -> Unit, fleet: Fleet? = null, repeat: (() -> Unit)? = null) {
     val context = LocalContext.current
     // When it was said, quiet, over all of it.
     val said = remember(open, room.items) { if (open) saidAt(room.items, message) else null }?.let { saidWhen(room, it) }
     val agent = room.agentName()
     MenuPopup(open, dismiss) {
         group(said, quiet = true) {
-            item(t(R.string.copy), G.Copy, "said-copy") { context.copy(message.text) }
+            item(t(R.string.copy), G.Copy, "said-copy") { FieldOver.copy(context, message, room.host) }
             if (room.editable(message)) {
                 val rests = room.state?.rests == true
                 item(t(R.string.rewind_edit), G.Pencil, "said-edit", note = if (rests) null else t(R.string.rewind_when_done, agent), enabled = rests && room.ready) {
@@ -230,7 +230,10 @@ internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss:
                 }
             }
         }
-        if (repeat != null && room.repeats(message)) group { item(t(R.string.task_repeat), G.RotateCcwClock, "said-repeat") { repeat() } }
+        group {
+            if (repeat != null && room.repeats(message)) item(t(R.string.task_repeat), G.RotateCcwClock, "said-repeat") { repeat() }
+            if (fleet != null) newWorkWith(fleet, room, message, context)
+        }
     }
 }
 
@@ -266,6 +269,7 @@ internal fun AnswerMore(state: WorkspaceState, room: ChatRoom, answer: ChatItem,
                     item(t(R.string.aloud_stop), G.Square, "aloud-end") { reading.end() }
                 } else if (speech?.empty == false) item(t(R.string.aloud_read), G.Volume2, "aloud-read") { room.readAloud(answer, speech, rate) }
                 if (shares) item(t(R.string.held_share), G.Share2, "answer-share") { if (!context.share(answer.copied)) room.host.notice = R.string.failure_overflow }
+                if (shares) newWorkWith(state.fleet, room, answer, context)
             }
         }
         if (picking) ContinuePicker(room, answer.turn) { picking = false }

@@ -56,6 +56,8 @@ internal class NewWork(fleet: Fleet, draft: StartDraft) : StartFront(fleet, flee
     var agents by mutableStateOf(false)
     /** Why a conversation was not gone on with. */
     var refusal by mutableStateOf<ResumeNote?>(null)
+    /** Its words came with a link. */
+    var filled by mutableStateOf<FilledByLink?>(null)
 
     override val subject: Any get() = sent?.let { listOf("new-work", it.id) } ?: listOf("new-work", draft.key)
 

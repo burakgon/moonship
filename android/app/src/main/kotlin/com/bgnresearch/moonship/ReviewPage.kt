@@ -17,9 +17,11 @@ import com.bgnresearch.moonship.bridge.ReviewedChange
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class PatchView(val reviewed: ReviewedChange, val patch: ReviewPatch) {
-    val file get() = reviewed.file
-    val repo get() = reviewed.repo
+/** What is seen of a changed file: its lines as they were [reviewed], or where it is one that has none, the [picture] as it was and as it is. */
+internal class PatchView private constructor(val repo: Repository, val file: Change, val reviewed: ReviewedChange?, val patch: ReviewPatch, val picture: ChangedPicture?) {
+    constructor(reviewed: ReviewedChange, patch: ReviewPatch) : this(reviewed.repo, reviewed.file, reviewed, patch, null)
+    constructor(repo: Repository, file: Change, picture: ChangedPicture) : this(repo, file, null, ReviewPatch(""), picture)
+    val editable get() = reviewed?.editable == true
 }
 
 /** One turn of a chat, to see what it changed (0.29): the trees its checkpoints kept, which turn it is, and its files' line. */
@@ -94,8 +96,8 @@ internal class ReviewPage(
         else -> problem
     }
 
-    /** A file that is staged in part has two diffs: what is staged of it, and what is not. */
-    val halves: List<Change> get() = focus?.let { path -> repo?.of(path) }.orEmpty()
+    /** A file that is staged in part has two diffs: what is staged of it, and what is not. A picture is seen once. */
+    val halves: List<Change> get() = if (detail?.picture != null) emptyList() else focus?.let { path -> repo?.of(path) }.orEmpty()
 
     private var client: GitReview? = null
 
@@ -157,10 +159,23 @@ internal class ReviewPage(
     }
 
     private suspend fun read(list: Repository, file: Change): PatchView {
-        val reviewed = api().preview(list, file)
+        val git = api()
+        val reviewed = try { git.preview(list, file) } catch (error: ProjectException) {
+            if (error.reason != ProjectIssue.Unsupported || !git.hasPictures) throw error
+            val picture = ChangedPicture.of(list, file.path) ?: throw error
+            check()
+            return PatchView(list, file, picture)
+        }
         val patch = withContext(Dispatchers.Default) { ReviewPatch(reviewed.text) }
         check()
         return PatchView(reviewed, patch)
+    }
+
+    /** A side of the picture that [view] shows; none where that side has no file. */
+    suspend fun picture(view: PatchView, after: Boolean): ByteArray? {
+        val git = api()
+        // It is told by the list that it was read from: over another connection the page is read anew.
+        return git.picture(view.repo, (view.picture ?: return null).row(after), after).also { check() }
     }
 
     fun preview(file: Change) {
@@ -171,12 +186,13 @@ internal class ReviewPage(
 
     fun apply(fleet: Fleet, value: PatchView) {
         confirming = false
-        if (!ready || !older || detail !== value || !value.reviewed.editable) return
+        val reviewed = value.reviewed?.takeIf { it.editable }
+        if (!ready || !older || detail !== value || reviewed == null) return
         run(onError = {
             uncertain = true
             problem = it.projectMessage()
         }) {
-            api().apply(value.reviewed)
+            api().apply(reviewed)
             host.notice = if (value.file.staged) R.string.review_unstaged_done else R.string.review_staged_done
             // Changes shows it, and what comes next.
             fleet.close(this)

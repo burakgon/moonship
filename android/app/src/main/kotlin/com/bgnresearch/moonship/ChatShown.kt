@@ -43,6 +43,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatMedia
+import com.bgnresearch.moonship.bridge.media
 import com.bgnresearch.moonship.kit.MenuPopup
 import com.bgnresearch.moonship.kit.Type
 import java.io.ByteArrayOutputStream
@@ -74,6 +76,8 @@ internal data class ShownPicture(
         data class There(val picture: ChatPicture) : State
         /** There is none to see, and why. */
         data class Not(val why: Why) : State
+        /** No picture: a film or a sound, which plays there. */
+        data class Plays(val media: ChatMedia) : State
         /** One of the web. Nothing fetches it before its reader asks for it: its server would be told that somebody reads the answer. */
         data class Web(val url: String) : State
     }
@@ -100,8 +104,9 @@ internal data class ShownPicture(
             if (item.kind != "text" || blocks.none(::shows)) return blocks
             val told = item.json.optJSONArray("pictures").objects()
             val here = ChatPicture.of(item).associateBy { it.n }
+            val media = item.media
             fun all(blocks: List<MdBlock>): List<MdBlock> = blocks.map { block ->
-                if (block is MdBlock.Paragraph) alone(block.spans, told, here)?.let(MdBlock::Pictures) ?: block else block.within(::all)
+                if (block is MdBlock.Paragraph) alone(block.spans, told, here, media)?.let(MdBlock::Pictures) ?: block else block.within(::all)
             }
             return all(blocks)
         }
@@ -110,18 +115,19 @@ internal data class ShownPicture(
         private fun shows(block: MdBlock): Boolean =
             if (block is MdBlock.Paragraph) block.spans.firstOrNull { it.text.isNotBlank() }?.picture == true else block.inside.any { shows(it.second) }
 
-        private fun alone(spans: List<MdSpan>, told: List<JSONObject>, here: Map<Int, ChatPicture>): List<ShownPicture>? {
+        private fun alone(spans: List<MdSpan>, told: List<JSONObject>, here: Map<Int, ChatPicture>, media: List<ChatMedia>): List<ShownPicture>? {
             val all = ArrayList<ShownPicture>()
             for (span in spans) {
                 val target = span.link
                 if (!span.picture || target == null) { if (span.text.isBlank()) continue else return null }
-                all += ShownPicture(if (span.text == target) "" else span.text, target, known(target, told, here) ?: return null)
+                all += ShownPicture(if (span.text == target) "" else span.text, target, known(target, told, here, media) ?: return null)
             }
             return all.ifEmpty { null }
         }
 
         /** What the picture is that an answer shows by [target]. None where nothing is known of it. */
-        private fun known(target: String, told: List<JSONObject>, here: Map<Int, ChatPicture>): State? {
+        private fun known(target: String, told: List<JSONObject>, here: Map<Int, ChatPicture>, media: List<ChatMedia>): State? {
+            media.firstOrNull { it.written == target }?.let { return State.Plays(it) }
             val at = told.indexOfFirst { it.optString("as") == target }.takeIf { it >= 0 } ?: told.indexOfFirst { !it.has("as") && leads(target, it.optString("file")) }
             if (at < 0) return web(target)?.let(State::Web)
             return here[at]?.let { State.There(it.copy(shown = true)) } ?: told[at].optString("why").ifEmpty { null }?.let { State.Not(Why.of(it)) }
@@ -150,13 +156,19 @@ internal data class ShownPicture(
         fun others(item: ChatItem, blocks: List<MdBlock>): List<ChatPicture> {
             val all = ChatPicture.of(item)
             if (all.isEmpty()) return all
-            val shown = HashSet<Int>()
-            fun find(block: MdBlock) {
-                if (block is MdBlock.Pictures) block.shown.forEach { one -> (one.state as? State.There)?.let { shown += it.picture.n } } else block.inside.forEach { find(it.second) }
-            }
-            blocks.forEach(::find)
+            val shown = shown(blocks).mapNotNullTo(HashSet()) { (it.state as? State.There)?.picture?.n }
             return all.filter { it.n !in shown }
         }
+
+        /** What plays under it, as it has no place of its own in its [blocks]. */
+        fun playing(item: ChatItem, blocks: List<MdBlock>): List<ChatMedia> {
+            val all = item.media
+            if (all.isEmpty()) return all
+            val shown = shown(blocks).mapNotNullTo(HashSet()) { (it.state as? State.Plays)?.media?.n }
+            return all.filter { it.n !in shown }
+        }
+
+        private fun shown(blocks: List<MdBlock>): List<ShownPicture> = blocks.flatMap { block -> if (block is MdBlock.Pictures) block.shown else shown(block.inside.map { it.second }) }
     }
 }
 
@@ -176,6 +188,7 @@ internal fun ShownPictures(shown: List<ShownPicture>) {
                     val (w, h) = ShownPicture.size(state.picture.wide, state.picture.high, wide)
                     Captioned(one, w, wide) { PictureTile(room, ChatTiles.Tile(state.picture, w, h), one.words) }
                 }
+                is ShownPicture.State.Plays -> if (room != null) ChatPlayRow(room, state.media, wide)
                 is ShownPicture.State.Not -> NoPicture(one, state.why)
                 is ShownPicture.State.Web -> WebPicture(one, state.url, wide, room)
             }

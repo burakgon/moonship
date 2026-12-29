@@ -2,7 +2,9 @@ package com.bgnresearch.moonship
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.text.format.Formatter
@@ -12,8 +14,12 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.TransferableContent
+import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +43,9 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +74,7 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -180,13 +189,38 @@ internal class ChatPickers(private val name: String, private val writing: TakesF
     private fun uri(file: File): Uri = FileProvider.getUriForFile(app, app.packageName + ".exports", file)
 
     /** What was copied: a picture or a file goes with the words, where that takes [files]; words go where the caret is. */
-    fun paste(files: Boolean) {
-        val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip
-        val uris = clip?.let { all -> (0 until all.itemCount).mapNotNull { all.getItemAt(it).uri } }.orEmpty()
-        if (uris.isNotEmpty() && files) return uris.forEach { take(it, image = app.contentResolver.getType(it)?.startsWith("image/") == true) }
-        val words = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString()
+    fun paste(files: Boolean) = paste(app.getSystemService(ClipboardManager::class.java)?.primaryClip, files)
+
+    private fun paste(clip: ClipData?, files: Boolean) {
+        val items = clip?.let { all -> (0 until all.itemCount).map(all::getItemAt) }.orEmpty()
+        // The address of a page is words.
+        val uris = items.mapNotNull { it.uri }.filter { it.scheme == ContentResolver.SCHEME_CONTENT }
+        if (uris.isNotEmpty() && files) {
+            // What was copied can be words and pictures at once: both come, the words first, where the caret is.
+            val beside = items.mapNotNull { it.text?.toString() }.filter { said -> said.isNotBlank() && uris.none { it.toString() == said } }.joinToString("\n")
+            if (beside.isNotEmpty()) writing.insert(beside)
+            return bring(uris)
+        }
+        val words = items.firstOrNull()?.coerceToText(app)?.toString()
         if (words.isNullOrEmpty()) tell(R.string.clipboard_empty) else writing.insert(words)
     }
+
+    /** What a keyboard gave may be read for as long as somebody has this. */
+    @OptIn(ExperimentalFoundationApi::class)
+    private var given: TransferableContent? = null
+
+    /** What is pasted into the field, dropped on it or given by the keyboard, where that is more than words: these are the field's own. */
+    @OptIn(ExperimentalFoundationApi::class)
+    fun received(content: TransferableContent, files: Boolean): TransferableContent? {
+        val clip = content.clipEntry.clipData
+        if (!files || (0 until clip.itemCount).none { clip.getItemAt(it).uri != null }) return content
+        given = content
+        paste(clip, true)
+        return null
+    }
+
+    /** Files that another app gave, in their order. */
+    fun bring(files: List<Uri>) = files.forEach { take(it, image = app.isPicture(it)) }
 
     private fun take(uri: Uri, image: Boolean) {
         if (writing.takesMore) read(uri, image) else tell(R.string.card_files_most)
@@ -237,6 +271,14 @@ internal fun chatPickers(name: String, writing: TakesFiles, tell: (Int) -> Unit)
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(pickers, owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { pickers.late() } }
     return pickers
+}
+
+/** A picture or a file that is pasted into a field goes with its words, as one chosen under "+" does; so does one that is dropped on it, and what a keyboard gives. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun Modifier.takesFiles(pickers: ChatPickers, files: Boolean): Modifier {
+    val takes by rememberUpdatedState(files)
+    return contentReceiver(remember(pickers) { ReceiveContentListener { pickers.received(it, takes) } })
 }
 
 /** What goes with the words, over them in the pill: each file with its size, those that are being read, and what a window put beside the words,
@@ -290,6 +332,14 @@ private fun RemarkSheet(said: SaidQuote, before: String, keep: (String) -> Unit,
 @Composable
 internal fun EnclosedRow(tag: String, content: @Composable () -> Unit) {
     val scroll = rememberScrollState()
+    // One more makes it longer: what was added is seen.
+    LaunchedEffect(scroll) {
+        var before = Int.MAX_VALUE
+        snapshotFlow { scroll.maxValue }.collect { now ->
+            if (now > before) launch { scroll.animateScrollTo(now) }
+            before = now
+        }
+    }
     OneRow {
         Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).clip(RoundedCornerShape(CORNER))
             .fades(16.dp, vertical = false, { if (scroll.canScrollBackward) 0f else 1f }, { if (scroll.canScrollForward) 0f else 1f }).horizontalScroll(scroll)

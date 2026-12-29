@@ -374,7 +374,7 @@ class ChatRanTest {
         """{"id":"$id","kind":"step","at":$at,"turn":"t"$rest${if ("\"verb\"" in rest) "" else ""","verb":"run""""},"title":"Ran","what":"make $id"${if ("\"state\"" in rest) "" else ""","state":"done""""}}"""
     private fun text(id: String, at: Int, words: String) = """{"id":"$id","kind":"text","at":$at,"turn":"t","text":"$words"}"""
 
-    private fun shown(set: List<String>, opened: Set<String> = emptySet(), shows: String = Shows.EVERYTHING, working: Boolean = false): List<String> =
+    private fun shown(set: List<String>, opened: Set<String> = emptySet(), shows: Shows = Shows.EVERYTHING, working: Boolean = false): List<String> =
         chatRows(items(*set.toTypedArray()), opened.associateWith { true }, working, shows).map { it.key }
 
     @Test fun itStandsUnderItsTurnWithOrWithoutLastWords() {
@@ -402,11 +402,11 @@ class ChatRanTest {
         val set = listOf("""{"id":"b0","kind":"turn","at":0,"end":"done","ms":9000}""", """{"id":"b1","kind":"step","at":0.5,"turn":"b0","verb":"run","title":"Ran","what":"ls","state":"done"}""",
             turn(""""line":"commands","n":3,"others":3"""), step("a", 2), step("b", 3, read), text("m", 4, "Now the rest"), step("c", 5, read), step("d", 6, read), text("n", 7, "And these"),
             step("h", 8, ""","verb":"agent""""), step("i", 8, read), step("e", 9, ""","in":"h""""), step("g", 9, ""","in":"h","verb":"read""""), text("w", 10, "Done."))
-        fun opened(shows: String, before: Set<String> = emptySet()) = commandsOf("t", items(*set.toTypedArray()), before.associateWith { true }, shows)
+        fun opened(shows: Shows, before: Set<String> = emptySet()) = commandsOf("t", items(*set.toTypedArray()), before.associateWith { true }, shows)
         assertEquals(setOf("t", "h"), opened(Shows.EVERYTHING))
         assertEquals(setOf("t", "h", "runa", "runh"), opened(Shows.HIDE))
         assertEquals(setOf("t", "h", "strip:a", "strip:h"), opened(Shows.MESSAGES))
-        fun shown(shows: String) = shown(set, opened(shows), shows).filter { it.startsWith("s") || it.startsWith("r") || it == "ft" }
+        fun shown(shows: Shows) = shown(set, opened(shows), shows).filter { it.startsWith("s") || it.startsWith("r") || it == "ft" }
         assertEquals(listOf("ft", "sa", "sb", "sc", "sd", "sh", "se", "sg", "si"), shown(Shows.EVERYTHING))
         // The run that holds none stays folded.
         assertEquals(listOf("ft", "ra", "sa", "sb", "rc", "rh", "sh", "se", "sg", "si"), shown(Shows.HIDE))

@@ -149,6 +149,9 @@ interface TerminalCallbacks {
     fun onSelection(selection: TerminalSelection?) {}
     fun onModifiers(modifiers: Int) {}
     fun onHistory(position: TerminalHistoryPosition?) {}
+    /** How far over the view's lower edge the text of the program ends, in pixels, where that says that there is more of it below. Null where
+     * it does not: the way to its end is [TerminalView.toEndOfText]. */
+    fun onTextGoesOn(room: Int?) {}
     /** Complete once, on the main thread. A null result ends the pending movement. */
     fun onRequestHistory(top: Long, complete: (TerminalPage?) -> Unit) { complete(null) }
     /** Whether the program on the screen is Claude Code, whose text goes the further the closer notches of the wheel follow each other. */

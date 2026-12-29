@@ -124,6 +124,13 @@ internal fun TerminalFrame.drawn(source: TerminalScreen?, cellWidth: Int, cellHe
     return List(rows) { ReelText.Row(ReelRow(words[it], look[it], ground[it], bar[it], middle[it], arrows[it]), RowInk(grid, it)) }
 }
 
+/** The last row whose words point down, on a ground of their own in its middle: so Claude Code says that its text goes on below. */
+internal fun TerminalFrame.pointsDown(): Int? {
+    val sign = ARROW.trimEnd()
+    val says = (0..charCount - sign.length).any { at -> sign.indices.all { chars[at + it] == sign[it] } }
+    return if (says) drawn(null, 1, 1).indexOfLast { it.row.points }.takeIf { it >= 0 } else null
+}
+
 /** What tells a row of an image from another: all that places it, and of one shown on cells its columns and its box. */
 private val PLACED = 5 until TerminalFrame.BOX_COLUMNS
 private val HELD = listOf(5, 7, TerminalFrame.BOX_COLUMNS, TerminalFrame.BOX_ROWS, TerminalFrame.BOX_COL)

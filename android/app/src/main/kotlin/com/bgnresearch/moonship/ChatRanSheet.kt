@@ -7,6 +7,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -204,12 +205,17 @@ private fun sized(context: Context, bytes: Long) = Formatter.formatShortFileSize
 internal fun RanButton(room: ChatRoom, turn: ChatItem, ran: ChatRan) {
     val line = ran.line
     val rows = ranRows(room)
-    val shows = prefs.chatSteps
+    val shows = prefs.shows
     val press = remember { MutableInteractionSource() }
     val words = Type.row.merge(FIGURES)
-    Box(Modifier.heightIn(min = Measure.target).clickable(press, null, onClickLabel = t(R.string.ran_open), role = Role.Button) {
+    var held by remember(turn.id) { mutableStateOf(false) }
+    // What is wrong stays in sight, whatever is hidden.
+    val hides = !line.alone && line.sign != ChatRan.Sign.Running
+    Box(Modifier.heightIn(min = Measure.target).combinedClickable(press, null, onClickLabel = t(R.string.ran_open), role = Role.Button,
+        onLongClickLabel = if (hides) t(RowKind.Ran.hide) else null, onLongClick = if (hides) ({ held = true }) else null) {
         if (rows(ran).isEmpty()) room.openCommands(turn.id, shows) else room.ran.open(turn.id)
     }.semantics { contentDescription = line.words }.testTag("ran-of-${turn.id}"), contentAlignment = Alignment.Center) {
+        HideMenu(RowKind.Ran, held) { held = false }
         Layout({
             RanSign(line.sign, ANSWER_SIGN.grown())
             Text(line.words, color = ink.text, style = words)
@@ -322,7 +328,7 @@ internal fun ColumnScope.RanPage(room: ChatRoom, turn: String, close: () -> Unit
     // As its turn tells it now: one that went on may have ended since.
     val run = place.run?.let { opened -> ran?.runs?.firstOrNull { it.id == opened.id } ?: opened }
     val scroll = rememberScrollState()
-    val shows = prefs.chatSteps
+    val shows = prefs.shows
     if (run != null) key(run.id) {
         val step = stepHere(room, run.step)
         RanHead(run.what, place::leave, close) { RanEnd(room, run, run.place?.words) }
@@ -444,9 +450,15 @@ private fun RanRow(room: ChatRoom, row: ChatRan.Row, openTurn: () -> Unit) {
         }
         // As far in as the words of the others.
         is ChatRan.Row.Pictures -> ChatStrip(room, row.all, tag.padding(start = Measure.margin + RAN_SIGN.grown() + RAN_GAP, end = Measure.margin, top = 12.dp, bottom = 12.dp))
-        is ChatRan.Row.Clip -> RanLine(ChatRan.Sign.Recording, tag) {
-            NameText(row.words)
-            NameText(row.path, color = ink.muted, style = Type.second)
+        is ChatRan.Row.Clip -> {
+            RanLine(ChatRan.Sign.Recording, tag) {
+                NameText(row.words)
+                NameText(row.path, color = ink.muted, style = Type.second)
+            }
+            val turn = room.ran.turn
+            remember(room.items, turn, row.path) { turn?.let { room.plays.recording(it, row.path) } }?.let { one ->
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(start = Measure.margin + RAN_SIGN.grown() + RAN_GAP, end = Measure.margin, bottom = 12.dp)) { ChatPlayRow(room, one, maxWidth.value) }
+            }
         }
         is ChatRan.Row.Answer -> RanLine(row.sign, tag) {
             Text(row.words, style = Type.row)

@@ -166,12 +166,14 @@ class ProjectListing(
     val begins: Boolean = false,
     /** A conversation without a project can become one there. */
     val turns: Boolean = false,
+    /** It takes a key beside the first message of new work (0.54). */
+    val startKeys: Boolean = false,
 ) {
     /** The same list with other rows or profiles, or with what the computer answered about itself: all else it told stays. */
     fun with(workspaces: List<WorkspaceInfo> = this.workspaces, profiles: List<AgentProfile>? = this.profiles, byItself: ByItself? = this.byItself,
         setup: AgentSetup? = this.setup, temps: List<WorkspaceInfo> = this.temps) = ProjectListing(
         workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, shelves,
-        ports, holdsRepositories, network, byItself, setup, servers, temps, coming, tellsTemps, begins, turns)
+        ports, holdsRepositories, network, byItself, setup, servers, temps, coming, tellsTemps, begins, turns, startKeys)
 
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -407,7 +409,7 @@ private fun JSONObject.rows(): ProjectListing {
         opt("projectOrder") == true || opt("begin") is Int, enabled("ports"),
         opt("projectRepositories") == true, when (val told = opt("network")) { is Int -> told.toLong(); is Long -> told; else -> null }?.takeIf { it >= 0 },
         ByItself.of(optJSONObject("byItself")), AgentSetup.of(optJSONObject("agentSetup")), opt("mcpServers") == true,
-        temps, Coming.list(opt("coming")), opt("tempProjects") == true || opt("temps") is JSONArray, opt("begin") is Int, opt("turns") is Int)
+        temps, Coming.list(opt("coming")), opt("tempProjects") == true || opt("temps") is JSONArray, opt("begin") is Int, opt("turns") is Int, opt("startKeys") == true)
 }
 
 /** A workspace, or work without a project ([temp]), whose name is that of its folder where nobody gave it one. */

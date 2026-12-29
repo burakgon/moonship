@@ -334,7 +334,7 @@ internal class ChatRan private constructor(private val turn: ChatItem, private v
 
 /** What has to be open so that every command of [turn] is in sight: the turn, the folded lines of its work that hold one, and the sub-agents that ran some.
  * The rest stays as it is. */
-internal fun commandsOf(turn: String, items: List<ChatItem>, opened: Map<String, Boolean>, shows: String): Set<String> {
+internal fun commandsOf(turn: String, items: List<ChatItem>, opened: Map<String, Boolean>, shows: Shows): Set<String> {
     val steps = items.filter { it.kind == "step" }.associateBy { it.id }
     val open = linkedSetOf(turn)
     /** The lines of the turn's own that hold a command. */
@@ -349,7 +349,7 @@ internal fun commandsOf(turn: String, items: List<ChatItem>, opened: Map<String,
         open += inside
         tops += top.id
     }
-    if (shows == Shows.MESSAGES) tops.mapTo(open, ::stripKey)
+    if (shows.said) tops.mapTo(open, ::stripKey)
     // The lines of a run first, and then those of sub-agents in it.
     else while (true) if (!open.addAll(chatRows(items, opened + open.associateWith { true }, working = false, shows).mapNotNull { it.folds(tops) })) break
     return open

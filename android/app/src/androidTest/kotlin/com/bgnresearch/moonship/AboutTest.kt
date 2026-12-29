@@ -422,11 +422,11 @@ internal class AboutTest {
     @Test fun howMuchOfTheWorkIsShownIsChosenAtItsRow() {
         about()
         val before = settings.chatSteps
-        main { settings.chatSteps(Shows.EVERYTHING) }
+        main { settings.chatSteps(Shows.EVERYTHING.steps) }
         says("chat-shows", text(R.string.shows_everything))
         tap("chat-shows")
-        tap("shows-${Shows.HIDE}")
-        assertEquals(Shows.HIDE, settings.chatSteps)
+        tap("shows-${Shows.HIDE.steps}")
+        assertEquals(Shows.HIDE.steps, settings.chatSteps)
         says("chat-shows", text(R.string.shows_hide))
         main { settings.chatSteps(before) }
     }
@@ -482,8 +482,10 @@ internal class AboutTest {
         val finger = 48 * dp() - 1
         for (node in ui.onAllNodes(hasClickAction()).fetchSemanticsNodes()) {
             val named = node.config.getOrNull(SemanticsProperties.TestTag) ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() ?: "?"
-            // A switch is drawn lower than a finger, and takes one also in the room around it.
-            val size = if (node.config.getOrNull(SemanticsProperties.Role) == Role.Switch) node.touchBoundsInRoot.size else node.size.toSize()
+            // A switch is drawn lower than a finger, and takes one also in the room around it. One that is scrolled out of sight takes none.
+            val switch = node.config.getOrNull(SemanticsProperties.Role) == Role.Switch
+            if (switch && node.touchBoundsInRoot.isEmpty) continue
+            val size = if (switch) node.touchBoundsInRoot.size else node.size.toSize()
             if (size.height < finger || size.width < finger) wrong += "$at: $named is $size and smaller than a finger"
             val stands = Rect(node.positionInRoot.x, node.positionInRoot.y, node.positionInRoot.x + node.size.width, node.positionInRoot.y + node.size.height)
             if (stands.left < window.left - 1 || stands.right > window.right + 1) wrong += "$at: $named at $stands is not inside $window"

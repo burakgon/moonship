@@ -36,6 +36,7 @@ import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.kit.MenuPopup
+import com.bgnresearch.moonship.kit.MenuRows
 import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.Type
 import java.io.Closeable
@@ -214,7 +215,7 @@ internal fun FetchedLine(room: ChatRoom, modifier: Modifier) {
 }
 
 @Composable
-private fun far(reached: Long, size: Long?): String {
+internal fun far(reached: Long, size: Long?): String {
     val context: Context = LocalContext.current
     fun words(bytes: Long) = Formatter.formatShortFileSize(context, bytes)
     return if (size == null || size <= 0) words(reached) else t(R.string.fetched_of, words(reached), words(size))
@@ -244,13 +245,17 @@ internal fun SentFileCard(room: ChatRoom, file: SentFile, modifier: Modifier = M
                 if (under.isNotEmpty()) Text(under, color = if (lost != null && coming == null) ink.danger else ink.muted, style = Type.second)
             }
         }
-        val path = file.path ?: return@Box
-        MenuPopup(held, { held = false }) {
-            group {
-                item(t(R.string.open), G.File, "sent-open") { if (coming == null) fetched.press(file) }
-                item(t(R.string.held_share), G.Share2, "sent-share") { if (coming == null) fetched.press(file, share = true) }
-                item(t(R.string.held_path), G.Copy, "sent-path") { room.host.notice = if (context.copies(path)) R.string.copied else R.string.failure_overflow }
-            }
-        }
+        MenuPopup(held, { held = false }) { sentFile(room, file, context) }
+    }
+}
+
+/** What a finger held on a file of the chat offers. */
+internal fun MenuRows.sentFile(room: ChatRoom, file: SentFile, context: Context) {
+    val path = file.path ?: return
+    val comes = path in room.fetched.coming
+    group {
+        item(t(R.string.open), G.File, "sent-open") { if (!comes) room.fetched.press(file) }
+        item(t(R.string.held_share), G.Share2, "sent-share") { if (!comes) room.fetched.press(file, share = true) }
+        item(t(R.string.held_path), G.Copy, "sent-path") { room.host.notice = if (context.copies(path)) R.string.copied else R.string.failure_overflow }
     }
 }

@@ -32,12 +32,27 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** The file as it is in the working folder, at [line]. */
+@Composable
+private fun OpenFileTool(fleet: Fleet, page: ReviewPage, view: PatchView, line: Int? = null) {
+    if (page.terminal.raw || view.repo.readOnly) return
+    val current = ExactFile(page.repository?.folder ?: page.anchor.folder, view.repo.root, view.file.path, line ?: 1)
+    val session = page.terminal
+    Tool(G.FileCode, t(R.string.doc_open_working), Modifier.testTag("open-project-file"),
+        enabled = page.ready && session.active && !session.ended && session.facts.folder.startsWith('/')) {
+        if (session.host.sessions[session.id] === session && session.active) fleet.open(ProjectFilesPage(session, current, repository = page.repository?.beyond(session)))
+    }
+}
+
 private fun Context.lineLabel(line: PatchLine) = getString(
     if (line.kind == PatchKind.Deletion) R.string.review_original_line else R.string.review_line, line.number ?: 0,
 )
 
 @Composable
 internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expanded: Boolean, back: () -> Unit) {
+    view.picture?.let { picture ->
+        return ChangedPictureScreen(page, view, picture, expanded, { NotesTool(page); if (!picture.isGone) OpenFileTool(fleet, page, view) }, back)
+    }
     val patch = view.patch
     val file = view.file
     val context = LocalContext.current
@@ -92,15 +107,7 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
             Tool(if (expanded) G.X else G.ArrowLeft, t(R.string.back), enabled = !page.busy, onClick = back)
         }) {
             NotesTool(page)
-            if (!page.terminal.raw && !view.repo.readOnly) {
-                val anchorLine = range?.first?.let { patch.lines.getOrNull(it)?.after }
-                val current = ExactFile(page.repository?.folder ?: page.anchor.folder, view.repo.root, file.path, anchorLine ?: 1)
-                val session = page.terminal
-                Tool(G.FileCode, t(R.string.doc_open_working), Modifier.testTag("open-project-file"),
-                    enabled = page.ready && session.active && !session.ended && session.facts.folder.startsWith('/')) {
-                    if (session.host.sessions[session.id] === session && session.active) fleet.open(ProjectFilesPage(session, current, repository = page.repository?.beyond(session)))
-                }
-            }
+            OpenFileTool(fleet, page, view, range?.first?.let { patch.lines.getOrNull(it)?.after })
             Tool(G.TextWrap, t(R.string.review_wrap), active = wrap) { wrap = !wrap }
             Tool(G.Search, t(R.string.review_find), active = searching) { searching = !searching }
         }
@@ -153,7 +160,7 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
             Text(if (allowNotes && extending == null && !searching) t(R.string.review_tip) else "", Modifier.weight(1f),
                 color = ink.muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2)
             if (page.older && !view.repo.readOnly) TextButton({ page.confirming = true }, Modifier.testTag("review-apply"),
-                enabled = page.ready && !page.uncertain && view.reviewed.editable && extending == null) {
+                enabled = page.ready && !page.uncertain && view.editable && extending == null) {
                 Text(t(if (file.staged) R.string.review_unstage else R.string.review_stage))
             }
             Tool(G.ChevronUp, t(R.string.review_previous), color = ink.text, enabled = patch.hunks.isNotEmpty()) { move(false) }
@@ -161,7 +168,7 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
         }
     }
 
-    if (page.confirming && view.reviewed.editable) Confirm(
+    if (page.confirming && view.editable) Confirm(
         t(if (file.staged) R.string.review_unstage_title else R.string.review_stage_title),
         t(if (file.staged) R.string.review_unstage_body else R.string.review_stage_body,
             visibleText(file.path), page.host.profile.name),

@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import com.bgnresearch.moonship.kit.Plane
 import org.json.JSONArray
 import org.json.JSONObject
@@ -224,12 +226,16 @@ internal class PanelsTest {
     @Test fun aChoiceThatCannotBeMadeStandsDimAndSaysWhy() {
         foot(CLAUDE) { tells(more = options("""[{"id":"mode","name":"Mode","value":"default","choices":$modes},{"id":"model","name":"Model","value":"a","shown":"Model A","why":"Asking Claude Code for its models…"}]""")) }
         tap("chat-options")
+        seen("chat-model")
+        ui.onNodeWithTag("chat-model").assertIsNotEnabled()
+        ui.onNodeWithTag("chat-model").assertTextContains("Asking Claude Code for its models…", substring = true)
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        ui.waitForIdle()
+        tap("chat-mode")
         seen("access-full")
         ui.onNodeWithTag("access-full").assertIsNotEnabled()
         ui.onNodeWithTag("access-full").assertTextContains("Only where Claude Code was started with it.", substring = true)
         ui.onNodeWithTag("access-ask").assertIsEnabled()
-        ui.onNodeWithTag("chat-model").assertIsNotEnabled()
-        ui.onNodeWithTag("chat-model").assertTextContains("Asking Claude Code for its models…", substring = true)
         // All of them: none takes a press, and it is said once.
         main { chat.tells(more = options("""[{"id":"mode","name":"Mode","value":"default","why":"Once it is quiet.","choices":$modes}]""")) }
         says("Once it is quiet.")

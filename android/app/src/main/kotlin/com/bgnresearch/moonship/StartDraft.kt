@@ -205,10 +205,26 @@ internal class StartDraft(
 
     // The words and their files.
 
+    /** The keys whose places stand in its words, and whether its computer takes such with a start (0.54). */
+    val keys = PastedKeys()
+    var takesKeys = false
+
     override fun insert(words: String) = edit {
+        val said = (if (takesKeys) keys.place(words, KeyPlace.names(asCharSequence().toString())) else null) ?: words
         val at = selection.min
-        replace(at, selection.max, words)
-        selection = TextRange(at + words.length)
+        replace(at, selection.max, said)
+        selection = TextRange(at + said.length)
+    }
+
+    /** Whether a key came among the words by this [change]: its place stands there instead, and the key goes beside them. */
+    fun pasted(change: TextFieldBuffer): Boolean {
+        if (!takesKeys || change.length < KeyForms.LEAST) return false
+        val new = ChatPasted.new(change.originalText, change.asCharSequence())
+        val place = keys.place(new.text, KeyPlace.names(change.originalText.toString())) ?: return false
+        change.revertAllChanges()
+        change.replace(new.at, new.at + new.over, place)
+        change.selection = TextRange(new.at + place.length)
+        return true
     }
 
     /** Other words stand in the field, and the caret in them. */

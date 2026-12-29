@@ -185,11 +185,13 @@ private fun FaceRow() {
 private fun WrapRow() {
     val settings = prefs
     val now = settings.chatReading
-    RuledRow {
-        WordsAndEnd(Type.body, Modifier.weight(1f), gap = Measure.margin, end = { OnOff(now.wraps, name = t(R.string.reading_wrap), tag = "reading-wrap") { settings.chatReading(now.copy(wraps = it)) } }) {
-            NameText(t(R.string.reading_wrap), style = Type.body)
-        }
-    }
+    RuledSwitch(t(R.string.reading_wrap), now.wraps, "reading-wrap") { settings.chatReading(now.copy(wraps = it)) }
+}
+
+/** One thing that is on or off, in line with the rows over and under it. */
+@Composable
+internal fun RuledSwitch(name: String, on: Boolean, tag: String, change: (Boolean) -> Unit) = RuledRow {
+    WordsAndEnd(Type.body, Modifier.weight(1f), gap = Measure.margin, end = { OnOff(on, name = name, tag = tag, change = change) }) { NameText(name, style = Type.body) }
 }
 
 @Composable

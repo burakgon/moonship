@@ -2,6 +2,8 @@
 <resources>
     <string name="foot_message">Mesaj</string>
     <string name="foot_ask">İstediğinizi yazın · @ dosya · / komut · ! satır çalıştır</string>
+    <string name="foot_larger">Alanı Büyüt</string>
+    <string name="foot_smaller">Alanı Küçült</string>
     <string name="foot_instead">Ya da ne yapsın?</string>
     <string name="foot_queue">Sıraya Al</string>
     <string name="foot_send_now">Şimdi Gönder</string>
@@ -90,6 +92,7 @@
     <string name="who_may">Neler Yapabilir</string>
     <string name="who_may_more">Neler Yapabilir…</string>
     <string name="who_give_full">%1$s tam erişim alsın mı?</string>
+    <string name="who_own">%1$s (Varsayılan)</string>
     <string name="who_little_left">Konuşma dolmak üzere</string>
 
     <string name="form_not_done">%1$s henüz bitirmedi</string>

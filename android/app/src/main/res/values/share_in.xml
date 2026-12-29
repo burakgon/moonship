@@ -1,0 +1,28 @@
+<resources>
+    <string name="share_in_title">Where Does This Go?</string>
+    <string name="share_in_about">It waits there as a draft. Nothing is sent.</string>
+    <string name="share_in_missed">That conversation could not be reached. Choose where this goes.</string>
+    <string name="share_in_talks">Conversations</string>
+    <string name="share_in_find">Find a Conversation</string>
+    <string name="share_in_none">No conversation has this name.</string>
+    <string name="new_link_empty">This link has no words for new work.</string>
+    <string name="new_link_long">This link’s words are longer than 8,000 letters, so it was not opened.</string>
+    <string name="new_link_hidden">This link’s words were only hidden characters, so it was not opened.</string>
+    <string name="new_link_filled">Filled in by a link. Read it before you start.</string>
+    <string name="new_link_no_project">No project here is called “%1$s”.</string>
+    <string name="new_link_no_agent">“%1$s” is not set up here.</string>
+    <string name="new_link_over">Replace What You Have Written?</string>
+    <string name="new_link_over_line">A link wants to fill in this page.</string>
+    <string name="new_link_replace">Replace</string>
+    <string name="new_link_keep">Keep Mine</string>
+    <string name="new_link_copy">Copy as a Link</string>
+    <string name="new_link_with">New Work with This…</string>
+    <plurals name="share_in_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <plurals name="new_link_removed">
+        <item quantity="one">%1$d hidden character was removed.</item>
+        <item quantity="other">%1$d hidden characters were removed.</item>
+    </plurals>
+</resources>

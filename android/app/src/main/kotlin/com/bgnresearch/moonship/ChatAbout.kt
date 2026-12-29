@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.bridge.ChatUsage
+import com.bgnresearch.moonship.bridge.tasks
 import com.bgnresearch.moonship.kit.InsidePage
 import com.bgnresearch.moonship.kit.LocalEnd
 import com.bgnresearch.moonship.kit.Measure
@@ -234,7 +235,7 @@ internal val ChatRoom.there get() = host.online && ready
 internal val ChatRoom.compacting get() = state?.phase == "compacting"
 internal fun ChatRoom.stopAll(items: List<ChatItem>) { for (item in items) act(item, "stop") }
 /** The conversation goes to the step that [item] is, open, with what holds it folded away: of the work a chat [shows] so much. */
-internal fun ChatRoom.show(item: ChatItem, shows: String) {
+internal fun ChatRoom.show(item: ChatItem, shows: Shows) {
     turns.stays()
     // The page of one that is only counted so far comes first.
     if (line.item(item.id) != null && turns.far(item.id)) return turns.reach(item.id) { show(item, shows) }
@@ -262,7 +263,7 @@ private fun List<AboutRow>.at(part: AboutPart) = indexOfFirst { it.key == part.n
 /** The first page, row by row; where a [part] begins, its row has the part's name for its key. */
 @Composable
 private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: List<ChatItem>, ended: List<ChatItem>, part: AboutPart, leave: (() -> Unit)?): List<AboutRow> {
-    val shows = prefs.chatSteps
+    val shows = prefs.shows
     val place = room.about
     val chat = room.state
     val can = chat?.can.orEmpty()
@@ -292,7 +293,7 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
         val tells = tellsRoom(can)
         if (of != null || used.isNotEmpty() || cost != null || tells) row(AboutPart.Context.name) { AboutTitle(t(R.string.panel_context)) }
         if (of != null) row("fullness") {
-            Fullness(chat.used ?: 0, of, "about-context", if (room.compacting) t(R.string.compacting) else null, open = if (tells) ({ place.inside = AboutInside.Context }) else null)
+            Fullness(chat.used ?: 0, of, "about-context", if (room.compacting) t(R.string.compacting) else compactsNote(room), open = if (tells) ({ place.inside = AboutInside.Context }) else null)
         } else if (tells) row("fullness") {
             // No total was told yet: one that tells what fills the conversation is asked for it on its page.
             FactRow(if (tellsKinds(can)) t(R.string.context_fills) else t(R.string.panel_context_none, room.agentName()), "", "about-context") { place.inside = AboutInside.Context }
@@ -324,10 +325,23 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
             }
         }
 
+        val tasks = chat?.tasks.orEmpty()
+        if (tasks.isNotEmpty()) {
+            row("tasks") { AboutTitle(t(R.string.tasks_title), "about-tasks") }
+            for (task in tasks) row("task ${task.id}") { ChatTaskRow(fleet, room, task) }
+        }
+
         val started = chat?.servers.orEmpty()
         if (started.isNotEmpty()) {
             row("started") { AboutTitle(t(R.string.about_started), "about-started") }
             for (one in started) row("started ${one.port}") { ServerRow(fleet, room, one) }
+        }
+
+        if ("repositories" in can) row("repositories") { LaunchedEffect(room, room.there, files) { if (room.there) room.onward.look() } }
+        val repositories = room.onward.repositories
+        if (repositories.isNotEmpty()) {
+            row("changed") { AboutTitle(t(R.string.about_changed), "about-changed") }
+            for (one in repositories) row("repository ${one.id}") { ChatRepositoryRow(fleet, session, room, one) }
         }
 
         val pulls = room.pulls.all
@@ -357,6 +371,8 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
         }
         row("shows") { ShowsRow() }
         row("opens") { OpensRow() }
+        row("ticks") { TicksRow() }
+        if (shows.hides.isNotEmpty()) row("hides") { HiddenKinds() }
         if (changed) row("changes") {
             val review = t(R.string.about_review)
             FactRow(if (apart) review else pluralStringResource(R.plurals.about_files, files, files), if (apart) "" else review, "about-changes") {
@@ -681,9 +697,17 @@ private fun OpensRow() {
     }
 }
 
+/** A light tick while an answer is written: one choice for every chat on this phone, off until somebody wants it. */
+@Composable
+private fun TicksRow() {
+    val settings = prefs
+    RuledSwitch(t(R.string.about_ticks), settings.writeTick, "chat-ticks") { settings.toggle("writeTick", it) }
+}
+
 private val OPENS = listOf("end" to R.string.opens_end, "said" to R.string.opens_said)
 
-private val SHOWS = listOf(Shows.EVERYTHING to R.string.shows_everything, Shows.HIDE to R.string.shows_hide, Shows.MESSAGES to R.string.shows_messages)
+private val SHOWS = listOf(Shows.EVERYTHING.steps to R.string.shows_everything, Shows.HIDE.steps to R.string.shows_hide, Shows.MESSAGES.steps to R.string.shows_messages,
+    Shows.ANSWERS.steps to R.string.shows_answers)
 
 /** A sign before the words of a row, and from it to them. */
 private val ROW_SIGN = 20.dp

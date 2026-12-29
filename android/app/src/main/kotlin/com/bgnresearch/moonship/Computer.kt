@@ -546,6 +546,9 @@ internal class Computer(
         if (prepared == null) reconnect(wait) else refreshStandby(prepared, wait)
     }
 
+    /** Out of sight and nobody waits for it: its connection goes, and comes again with the app. A shell of its own would end with it. */
+    fun partsQuietly() { if (rests && link != null && profile.isBridge) failed(Failure.Ended) }
+
     /** Whoever used [link] found that it is over. */
     fun ended(link: Connected) { if (this.link === link) failed(Failure.Ended) }
 

@@ -164,6 +164,11 @@ internal class ChatCopies(private val root: File, private val key: suspend () ->
         }
     }
 
+    /** How much all of them take here. */
+    suspend fun size(): Long = withContext(io) { bytes(root) }
+    /** None stays; one that is opened again is kept again. Whether all are gone. */
+    suspend fun clear(): Boolean = withContext(io) { root.listFiles().orEmpty().map(File::deleteRecursively).all { it } }
+
     /** Nothing of the conversations of [computer] stays on this phone. */
     suspend fun forget(computer: String) { withContext(io) { File(root, plain(computer)).deleteRecursively() } }
 

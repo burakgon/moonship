@@ -45,8 +45,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** What is being looked for while one types: a command, by the [word] the field begins with or by one [within] the words, or by what follows an "@" a file of the workspace and what else goes by a
- * name. What is chosen takes the place of the words [from] … [to]. */
-internal data class Sought(val file: Boolean, val from: Int, val to: Int, val word: String, val within: Boolean = false)
+ * name. After a ":" it is a [skill], whose words go into the message. What is chosen takes the place of the words [from] … [to]. */
+internal data class Sought(val file: Boolean, val from: Int, val to: Int, val word: String, val within: Boolean = false, val skill: Boolean = false)
 
 /** By the word the [caret] stands in. A name after an "@" goes on past its blanks as long as anything is called so, which [goesOn] tells of the words of it that are finished. */
 internal fun sought(text: String, caret: Int, goesOn: (String) -> Boolean = { false }): Sought? {
@@ -57,10 +57,16 @@ internal fun sought(text: String, caret: Int, goesOn: (String) -> Boolean = { fa
     val start = text.substring(0, here).indexOfLast(Char::isWhitespace) + 1
     if (start in 1 until here && text[start] == '/') return Sought(false, start, end, text.substring(start, here), within = true).takeIf { end == here && it.word.drop(1).all { letter -> letter.isLetterOrDigit() || letter in "-_:." } }
     val at = text.lastIndexOf('@', here - 1)
-    if (at < 0 || at > 0 && !text[at - 1].let { it.isWhitespace() || it in PieceNames.OPENS }) return null
-    val word = nameWritten(text, at, here)?.removePrefix("\"") ?: return null
-    if (word.any(Char::isWhitespace) && !goesOn(finished(word))) return null
+    val word = if (at < 0 || at > 0 && !text[at - 1].let { it.isWhitespace() || it in PieceNames.OPENS }) null else nameWritten(text, at, here)?.removePrefix("\"")
+    if (word == null || word.any(Char::isWhitespace) && !goesOn(finished(word))) return soughtSkill(text, start, here, end)
     return Sought(true, at, end, word)
+}
+
+/** The word at the caret where a ":" begins it and a letter of a name follows: a face, a time and what goes on behind the caret are none. */
+private fun soughtSkill(text: String, start: Int, here: Int, end: Int): Sought? {
+    if (end != here || here - start < 2 || text[start] != ':' || !text[start + 1].isLetterOrDigit()) return null
+    val word = text.substring(start, here)
+    return Sought(false, start, end, word, skill = true).takeIf { word.drop(1).all { it.isLetterOrDigit() || it in "-_:." } }
 }
 
 /** The files of a workspace that a field offers after "@", and the folders they are in, each by its path with a "/" at its end. Each stands beside itself as every
@@ -249,7 +255,9 @@ internal class Suggestion(val value: String, val about: String, val command: Sla
     val puts: String = value,
     val kind: Kind = Kind.Command,
     /** The conversation it is, with when that was used last. */
-    val talk: OtherTalk? = null) {
+    val talk: OtherTalk? = null,
+    /** Where a skill lies whose words go into the message. */
+    val path: String? = null) {
     enum class Kind { Command, File, Folder, Talk, Project, Agent }
 
     companion object {
@@ -297,6 +305,7 @@ internal fun suggestions(room: ChatRoom, session: Session): Suggestions? {
     val rows = remember(room.commands, room.hello, room.state, here, resources) {
         val agent = room.hello?.agent.orEmpty()
         val commands = room.commands.orEmpty()
+        if (here.skill) return@remember Slash.skills(commands, here.word).map { (name, about, path) -> Suggestion(name, about, path = path) }
         val all = if (here.within) Slash.within(commands, agent, room.state, here.word) { resources.getString(it) } else Slash.offered(commands, agent, room.state, here.word) { resources.getString(it) }
         all.take(COMMANDS).map { (name, about, own) -> Suggestion(name, if (about == Slash.COMPUTER_ONLY) "" else about, own, about == Slash.COMPUTER_ONLY) }
     }

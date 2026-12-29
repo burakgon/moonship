@@ -149,7 +149,7 @@ class ChatRowsTest {
         }
 
     /** The same by what each row is and whose. */
-    private fun told(vararg set: String, opened: Map<String, Boolean> = emptyMap(), working: Boolean = false, shows: String = Shows.EVERYTHING): List<String> =
+    private fun told(vararg set: String, opened: Map<String, Boolean> = emptyMap(), working: Boolean = false, shows: Shows = Shows.EVERYTHING): List<String> =
         chatRows(items(set.joinToString(",")), opened, working, shows).map { row ->
             when (row) {
                 is ChatRow.Fold -> "line of ${row.turn.id}"
@@ -180,7 +180,7 @@ class ChatRowsTest {
     /** A turn at work says for how long over what will fold once it is over, or that it waits for the person. A thought is the line that says what goes on, where that is what does;
      * and who opened it reads on once it ended, however short it was. */
     @Test fun aTurnAtWorkSaysForHowLongOverWhatWillFold() {
-        fun shown(more: String, shows: String = Shows.EVERYTHING, now: String? = null, opened: String = "", asks: Boolean = false): List<String> {
+        fun shown(more: String, shows: Shows = Shows.EVERYTHING, now: String? = null, opened: String = "", asks: Boolean = false): List<String> {
             val set = """{"id":"t","kind":"turn","at":1,"began":1000},{"id":"x","kind":"text","at":2,"turn":"t","text":"I look."}"""
             return chatRows(items(set + more), mapOf(opened to true), working = true, shows, now = now, asks = asks)
                 .map { if (it is ChatRow.Working) if (it.asks) "waits" else "working" else it.key }
@@ -306,7 +306,7 @@ class ChatRowsTest {
     }
 
     @Test fun aTurnWithAllOfItInSightHasNothingToOpen() {
-        fun opens(vararg set: String, end: String = "stopped", shows: String = Shows.EVERYTHING, open: Boolean = false) =
+        fun opens(vararg set: String, end: String = "stopped", shows: Shows = Shows.EVERYTHING, open: Boolean = false) =
             chatRows(items((listOf("""{"id":"t","kind":"turn","at":1,"began":0,"end":"$end"}""") + set).joinToString(",")), mapOf("t" to open), working = false, shows)
                 .filterIsInstance<ChatRow.Fold>().single().opens
         val words = """{"id":"x","kind":"text","turn":"t","at":9,"text":"Half an ans"}"""
@@ -548,7 +548,7 @@ class ChatRowsTest {
     /** Told folded (0.48) a turn has the count it was told, and stands so, whatever was pressed, until all of it is here. */
     @Test fun aTurnToldFoldedStandsSoUntilAllOfItIsHere() {
         val held = items(listOf(turn("done"), words("a"), work("b", "failed"), words("x")).joinToString(","))
-        fun told(opened: Boolean = false, left: Map<String, Int> = mapOf("t" to 243), rest: ChatTurns.Rest? = null, shows: String = Shows.EVERYTHING) =
+        fun told(opened: Boolean = false, left: Map<String, Int> = mapOf("t" to 243), rest: ChatTurns.Rest? = null, shows: Shows = Shows.EVERYTHING) =
             chatRows(held, mapOf("t" to opened), working = false, shows, left = left, rests = if (rest == null) emptyMap() else mapOf("t" to rest)).map { row ->
                 when (row) {
                     is ChatRow.Fold -> "${row.steps} steps" + (if (row.open) ", open" else "") + if (row.opens) "" else ", nothing to open"

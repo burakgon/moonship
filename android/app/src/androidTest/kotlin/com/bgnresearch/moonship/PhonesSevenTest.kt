@@ -64,12 +64,12 @@ internal class PhonesSevenTest {
         fun letters() = ui.onAllNodes(SemanticsMatcher("shows a place") { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { "⟦" in it.text } }, useUnmergedTree = true).fetchSemanticsNodes().size
         assertEquals("no place is read as letters", 0, letters())
         stage.shows("key")
-        stage.main { stage.room.writing.asksKey = "NPM_TOKEN" }
+        stage.main { stage.room.writing.keys.asks = "NPM_TOKEN" }
         stage.seen("key-again")
         stage.shows("key-again")
         ui.onNodeWithTag("key-again-field").performTextInput("npm_made_up_for_a_test_77Xy")
         stage.tap("key-again-save")
-        assertEquals("77Xy", stage.room.writing.keyTails["NPM_TOKEN"])
+        assertEquals("77Xy", stage.room.writing.keys.tails["NPM_TOKEN"])
         // One that is pasted never stands in the words, either.
         val token = "npm_" + "aBC3E5gH7jK9mN1pQ3sT5vW7xY9zA1cD3eF5"
         stage.main { stage.room.writing.insert(token) }
@@ -90,7 +90,7 @@ internal class PhonesSevenTest {
         val note = item("""{"id":"other-folder","kind":"note","of":"no-folder","at":2.5,"text":"The folder of this conversation is gone: /orbit/tides","actions":["continue"]}""")
         try {
             stage.main {
-                stage.settings.chatSteps(Shows.EVERYTHING)
+                stage.settings.chatSteps(Shows.EVERYTHING.steps)
                 stage.chat.tells(user, item("""{"id":"t","kind":"turn","at":1.5,"began":1000}"""), flow, note, more = ChatStage.phase("working"))
                 stage.room.opened["t"] = true
             }
@@ -117,7 +117,7 @@ internal class PhonesSevenTest {
         fun run(id: String, at: String, what: String, out: String) = item("""{"id":"$id","kind":"step","turn":"t","at":$at,"verb":"run","state":"done","title":"Ran","exit":0}""").put("what", what).put("out", out)
         try {
             stage.main {
-                stage.settings.chatSteps(Shows.EVERYTHING)
+                stage.settings.chatSteps(Shows.EVERYTHING.steps)
                 stage.chat.tells(user, turn, run("s1", "2", "python3 - <<'PY'\nimport json\n# The tides of a day\nfor tide in json.load(open(\"tides.json\")):\n    print(tide[\"at\"], 12.5)\nPY", "00:12 12.5"),
                     run("s2", "2.1", "moonship browser open http://localhost:5173", "4\nTides"), run("s3", "2.2", "moonship browser click 4 '#noon'", "done"), more = JSONObject().put("phase", "quiet"))
                 for (id in listOf("t", "s1", "s2", "s3")) stage.room.opened[id] = true

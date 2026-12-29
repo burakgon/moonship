@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import android.content.Context
+import androidx.compose.runtime.derivedStateOf
 import androidx.core.content.edit
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -38,6 +39,15 @@ class Preferences(context: Context) {
         private set
     var alerts by mutableStateOf(file.getBoolean("alerts", false))
         private set
+    /** Agents are heard while the app is closed too, over a connection that a service holds ([Lookouts]). */
+    var alertsClosed by mutableStateOf(file.getBoolean("alertsClosed", false))
+        private set
+    /** An agent at work stands among the system's notifications while the app is out of sight. */
+    var agentsAtWork by mutableStateOf(file.getBoolean("agentsAtWork", false))
+        private set
+    /** A light tick while an answer is written. */
+    var writeTick by mutableStateOf(file.getBoolean("writeTick", false))
+        private set
     /** Who hears what is said instead of typed ([Ears]); "" where nobody was chosen: the phone itself then, where it has the language. */
     internal var talkEar by mutableStateOf(file.getString("talkEar", null).orEmpty())
         private set
@@ -52,9 +62,15 @@ class Preferences(context: Context) {
     internal var unreadRelease by mutableStateOf(file.getInt("readRelease", 0) < BuildConfig.VERSION_CODE)
         private set
     /** How much of an agent's work a chat shows (0.29, as the window's "Chats show"): everything, hide (what worked folds
-     * into one line) or messages (only what was said). One choice for every chat on this phone, which begins with what is short: a phone is not high. */
+     * into one line), messages (only what was said) or last-answers (of each turn what it said last). One choice for every chat on this phone, which begins with what is
+     * short: a phone is not high. */
     var chatSteps by mutableStateOf(file.getString("chatSteps", null).takeIf { it in CHAT_STEPS } ?: "hide")
         private set
+    /** The kinds of rows that none of them shows ([RowKind]), as they are kept. */
+    internal var chatHides by mutableStateOf(file.getString("chatHides", null).orEmpty())
+        private set
+    /** Both of these: how much of the work a chat shows. */
+    internal val shows: Shows by derivedStateOf { Shows(chatSteps, RowKind.all(chatHides)) }
     /** Where a chat opens that nobody read in shortly before: at its end, or at what was said last ("said"), with the answer to that under it. */
     internal var chatOpens by mutableStateOf(file.getString("chatOpens", null).takeIf { it in CHAT_OPENS } ?: "end")
         private set
@@ -86,6 +102,11 @@ class Preferences(context: Context) {
         if (value !in CHAT_STEPS) return
         chatSteps = value
         file.edit { putString("chatSteps", value) }
+    }
+
+    internal fun hides(kind: RowKind, hidden: Boolean) {
+        chatHides = RowKind.kept(chatHides, kind, hidden)
+        file.edit { putString("chatHides", chatHides) }
     }
 
     /** How fast an answer is read aloud. */
@@ -142,7 +163,7 @@ class Preferences(context: Context) {
     }
 
     internal companion object {
-        val CHAT_STEPS = listOf("everything", "hide", "messages")
+        val CHAT_STEPS = listOf("everything", "hide", "messages", "last-answers")
         val CHAT_OPENS = listOf("end", "said")
         val LIST_FILTERS = listOf("all", "needs", "working", "today", "archived")
     }
@@ -166,6 +187,11 @@ class Preferences(context: Context) {
             "keepKeyboard" -> keepKeyboard = value
             "lock" -> locked = value
             "alerts" -> alerts = value
+            "alertsClosed" -> alertsClosed = value
+            "agentsAtWork" -> agentsAtWork = value
+            "writeTick" -> writeTick = value
+            // Kept here, and held by what sends them ([PushAlerts]).
+            "alertsPushed" -> Unit
             else -> error("Unknown option")
         }
         file.edit { putBoolean(key, value) }

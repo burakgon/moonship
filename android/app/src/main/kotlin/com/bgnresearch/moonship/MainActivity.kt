@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         if (!isChangingConfigurations) {
+            fleet.app.playing?.pause()
             fleet.tellsIcon(this)
             fleet.foreground(false)
         }

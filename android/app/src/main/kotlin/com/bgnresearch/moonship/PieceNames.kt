@@ -60,6 +60,8 @@ internal class PieceNames(private val files: NamedFiles?, private val folder: St
     private val keys: Map<String, String> = emptyMap()) {
     private var last: Pair<String, List<WordPiece>>? = null
 
+    fun with(keys: Map<String, String>) = PieceNames(files, folder, commands, marks, keys)
+
     /** Those in [text] in their order: none across the end of a line, and none in code. */
     fun pieces(text: String): List<WordPiece> {
         last?.let { (of, all) -> if (of == text) return all }

@@ -13,12 +13,12 @@ NAMES = """
 scan-qr-code settings arrow-left arrow-right arrow-up arrow-down x plus minus search
 monitor laptop laptop-minimal server terminal square-terminal chevron-right chevron-left
 chevron-up chevron-down ellipsis check circle-check circle-exclamation-point circle-question-mark badge-check
-key-round key-square lock-keyhole shield-check fingerprint-pattern eye eye-off copy
+key-round key-square lock-keyhole lock-keyhole-open shield-check fingerprint-pattern eye eye-off copy
 clipboard clipboard-paste radio wifi wifi-off network cable plug plug-zap link link-broken
 refresh-cw rotate-ccw undo-2 redo-2 info triangle-exclamation-point trash pencil pencil-line save
 folder folder-open folder-plus file file-text file-code upload download import share-2
 sliders-horizontal list-filter list list-tree panels-top-left panel-left panel-right
-layout-grid gallery-vertical-end maximize minimize expand shrink columns-2 rows-2
+layout-grid gallery-vertical-end maximize maximize-2 minimize minimize-2 expand shrink columns-2 rows-2
 picture-in-picture-2 grip-vertical grip-horizontal
 pin pin-off closed-caption mouse-pointer-2 keyboard keyboard-off command delete corner-down-left
 chevrons-up chevrons-down move move-left move-right move-up move-down rectangle-ellipsis
@@ -32,9 +32,9 @@ link-horizontal list-checks list-ordered text-search regex case-sensitive text-w
 arrow-up-right arrow-up-left arrow-down-left square-plus square-pen log-in log-out
 power scan-line focus fullscreen crosshair target touchpad hand pointer zoom-in zoom-out
 inbox circle-dot circle circle-pause shield shield-off octagon-exclamation-point laptop-minimal-check rotate-ccw-clock
-zap at-sign square-slash tag user user-plus user-minus circle-slash circle-x gauge chevrons-up-down brain sparkle sparkles house
+zap at-sign square-slash tag user user-plus user-minus circle-slash circle-x gauge chevrons-up-down brain sparkle sparkles star lightbulb house
 git-branch-plus git-fork git-merge git-pull-request-draft git-pull-request-closed copy-plus file-plus check-check unplug
-arrow-down-to-line arrow-up-to-line list-indent-increase message-square-text reply
+arrow-down-to-line arrow-up-to-line list-indent-increase message-square-text reply arrow-left-right
 """.split()
 
 

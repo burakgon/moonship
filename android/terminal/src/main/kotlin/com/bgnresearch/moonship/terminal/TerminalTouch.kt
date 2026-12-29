@@ -553,6 +553,8 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
 
     /** A finger, an edge or a glide has the program's text. */
     val scrolls get() = program != null
+    /** The last row of that text, where it says that it goes on below. */
+    val last get() = program?.last
 
     /** What is to be drawn in place of the program's own screen, as long as its text is dragged or glides. */
     val shown get() = program?.takeIf { it.shows && it.valid }
@@ -721,6 +723,7 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             if (coast.goes || pages.recovering) wake()
             else if (!dragging && !pages.waiting) pages.finish()
         }
+        if (program != null) view.lookBelow()
         if (mode == Mode.SELECT && (leads || pages.moving)) markOn()
         if (view.selection != null) view.markMoved()
         if (this.program == null && (waiting != null || presses)) give()

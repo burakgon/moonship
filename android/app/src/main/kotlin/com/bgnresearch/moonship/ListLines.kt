@@ -800,7 +800,9 @@ private fun Folded(words: String, open: Boolean, lit: Boolean) = Row(verticalAli
 @Composable
 internal fun TalkLine(page: ListPage, host: Computer, talk: Conversation, project: String?, on: String? = null, first: () -> Unit = {}, refused: (ResumeNote) -> Unit) {
     val title = visibleText(talk.title)
-    val about = listOfNotNull(talk.label, project?.let(::visibleText), on).joinToString(" · ")
+    // Where all of it went on since is what one asks first.
+    val went = talk.wentOn?.let { t(if (it.computer) R.string.talk_goes_on_computer else R.string.talk_goes_on_account, visibleText(it.to)) }
+    val about = listOfNotNull(went, talk.label, project?.let(::visibleText), on).joinToString(" · ")
     TalkFrame(page, host, talk, "resume-row-${talk.id}", title, about, two = project != null, first, refused) { laid -> RowName(title, 0, if (talk.elsewhere) ink.muted else ink.text, laid) }
 }
 

@@ -53,6 +53,12 @@ interface GitReview {
     suspend fun history(): ReviewHistory
     suspend fun preview(repo: Repository, file: Change): ReviewedChange
     suspend fun apply(review: ReviewedChange)
+
+    /** Whether a picture that changed can be asked for. */
+    val hasPictures: Boolean get() = false
+    /** The picture that [file] is, as it is [after] the change or was before it; none where that side has no file. A computer of before 0.54 tells it
+     * of a saved workspace's file only, one of before 0.31 of none. */
+    suspend fun picture(repo: Repository, file: Change, after: Boolean): ByteArray? = null
 }
 
 internal fun change(
@@ -82,6 +88,9 @@ internal fun patchDigest(root: String, staged: Boolean, text: String): ByteArray
     hash.update(if (staged) 1 else 0)
     return hash.digest(text.encodeToByteArray())
 }
+
+/** The most that a side of a picture has, as the computer sends it. */
+private const val PICTURE_MOST = 4 * MIB
 
 internal class CoreReview(private val project: Project) : GitReview {
     override val hasHistory = true
@@ -153,6 +162,20 @@ internal class CoreReview(private val project: Project) : GitReview {
             val digest = blob(32)
             verify(text.startsWith("diff --git ") && digest.contentEquals(patchDigest(repo.root, file.staged, text)))
             ReviewedChange(repo, file, text, digest)
+        }
+    }
+
+    override val hasPictures = true
+
+    override suspend fun picture(repo: Repository, file: Change, after: Boolean): ByteArray? {
+        verify(repo.client === this && repo.changes.any { it === file }, Failure.Conflict)
+        return project.call(45, command = {
+            source(repo.revision)
+            blob(file.key.fromBase64())
+            blob(byteArrayOf('P'.code.toByte(), if (after) 1 else 0))
+        }) { type ->
+            verify(type == 5)
+            blob(PICTURE_MOST).takeIf { it.isNotEmpty() }
         }
     }
 

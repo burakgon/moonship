@@ -47,7 +47,7 @@ class ChatHitsTest {
         fun spans(text: String) = (ChatMarkdown.read(text).single() as MdBlock.Paragraph).spans.map { it.text to it.link }
         assertEquals(listOf("Build passing" to "https://ci.example.com/x"), spans("[![Build passing](https://img.example.com/b.svg)](https://ci.example.com/x)"))
         assertEquals("one without words is called by where it leads", listOf("ci.example.com" to "https://ci.example.com/x"), spans("[![](b.svg)](https://ci.example.com/x)"))
-        assertEquals(listOf("See ci now" to "https://ci.example.com"), spans("[See ![ci](b.svg) now](https://ci.example.com)"))
+        assertEquals(listOf("See ", "ci", " now").map { it to "https://ci.example.com" }, spans("[See ![ci](b.svg) now](https://ci.example.com)"))
         assertEquals("logo", (ChatMarkdown.read("![logo](a.png)").single() as MdBlock.Paragraph).spans.single().text)
     }
 }

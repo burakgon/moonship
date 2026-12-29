@@ -52,4 +52,10 @@
     <string name="review_unstage_body">Remove the reviewed change to %1$s from the Git index on %2$s. Local edits stay in place.</string>
     <string name="review_unstage_title">Unstage this change?</string>
     <string name="review_unstaged_done">File unstaged</string>
+    <!-- A picture that changed: its two sides. -->
+    <string name="changed_picture_before">Before</string>
+    <string name="changed_picture_after">After</string>
+    <string name="changed_picture_none">There is no picture on this side.</string>
+    <string name="changed_picture_large">This picture is too large to show here.</string>
+    <string name="changed_picture_update">Update Moonship on the computer to see pictures here.</string>
 </resources>

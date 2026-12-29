@@ -185,13 +185,13 @@ internal class AloudSpeech private constructor(
                 val begins = from
                 var end = at
                 // Those of one link, and plain words beside each other, are read as one.
-                while (end < spans.size && (end == at || first.link != null && !first.note && spans[end].link == first.link && spans[end].picture == first.picture || first.plain && spans[end].plain)) from += spans[end++].text.length
+                while (end < spans.size && (end == at || first.link != null && !first.note && spans[end].link == first.link && spans[end].picture == first.picture && spans[end].badge == first.badge || first.plain && spans[end].plain)) from += spans[end++].text.length
                 val written = spans.subList(at, end).joinToString("") { it.text }
                 val letters = written.mapIndexed { n, c -> Letter(c, path, begins + n, begins + n + 1) }
                 at = end
                 val tex = first.formula
                 when {
-                    first.picture || first.note -> Unit
+                    first.picture || first.badge || first.note -> Unit
                     tex != null -> formula(tex, path, begins, begins + written.length, out)
                     first.link != null -> link(first.link, letters, out)
                     first.plain -> prose(letters, out)

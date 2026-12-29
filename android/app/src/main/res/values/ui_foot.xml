@@ -4,6 +4,8 @@
     <string name="foot_message">Message</string>
     <!-- What an empty field takes, the most telling first: it is cut at a dot, from the end, until it has room. The last is there only where a line can be run. -->
     <string name="foot_ask">Ask anything · @ files · / commands · ! run a line</string>
+    <string name="foot_larger">Larger Field</string>
+    <string name="foot_smaller">Smaller Field</string>
     <string name="foot_instead">Or what should it do?</string>
     <string name="foot_queue">Queue</string>
     <string name="foot_send_now">Send Now</string>
@@ -108,6 +110,8 @@
     <string name="who_may">What It May Do</string>
     <string name="who_may_more">What It May Do…</string>
     <string name="who_give_full">Give %1$s Full Access?</string>
+    <!-- A level of effort: the one that holds while none was chosen. -->
+    <string name="who_own">%1$s (Default)</string>
     <string name="who_little_left">The conversation is nearly full</string>
 
     <!-- The conversation in its other form. -->

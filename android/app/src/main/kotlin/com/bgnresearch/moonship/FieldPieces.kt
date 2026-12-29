@@ -265,9 +265,10 @@ private fun PieceSign(piece: WordPiece, tint: Color) {
 
 /** What is copied out of a field are its words as they are written, and not what is drawn for them. */
 @Composable
-internal fun CopiesWords(pieces: FieldPieces, content: @Composable () -> Unit) {
+internal fun CopiesWords(pieces: FieldPieces, copied: (String) -> Unit = {}, content: @Composable () -> Unit) {
     // The library asks a clipboard of its own for this kind of one, which has the system's in it.
     val board = LocalClipboard.current as? AndroidClipboard ?: return content()
+    val told by rememberUpdatedState(copied)
     val words = remember(board, pieces) {
         object : AndroidClipboard by board {
             override suspend fun setClipEntry(clipEntry: ClipEntry?) {
@@ -275,6 +276,7 @@ internal fun CopiesWords(pieces: FieldPieces, content: @Composable () -> Unit) {
                 val text = clip?.getItemAt(0)?.text?.toString()
                 val written = text?.let(pieces::written)
                 board.setClipEntry(if (clip == null || written == null || written == text) clipEntry else ClipEntry(ClipData.newPlainText(clip.description.label, written)))
+                if (written != null) told(written)
             }
         }
     }

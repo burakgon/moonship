@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What no chat on this phone shows any more, by the kinds of rows; and how the others are asked for again. -->
+    <string name="kind_thoughts">Düşünceler</string>
+    <string name="kind_reads">Dosya Okumaları</string>
+    <string name="kind_searches">Aramalar</string>
+    <string name="kind_edits">Düzenlemeler</string>
+    <string name="kind_commands">Komutlar</string>
+    <string name="kind_web">Web Sayfaları</string>
+    <string name="kind_tools">Araçlar</string>
+    <string name="kind_files">Değişen Dosyalar</string>
+    <string name="kind_ran">Neler Çalıştı</string>
+    <string name="hide_thoughts">Sohbetlerde Düşünceleri Gizle</string>
+    <string name="hide_reads">Sohbetlerde Dosya Okumalarını Gizle</string>
+    <string name="hide_searches">Sohbetlerde Aramaları Gizle</string>
+    <string name="hide_edits">Sohbetlerde Düzenlemeleri Gizle</string>
+    <string name="hide_commands">Sohbetlerde Komutları Gizle</string>
+    <string name="hide_web">Sohbetlerde Web Sayfalarını Gizle</string>
+    <string name="hide_tools">Sohbetlerde Araçları Gizle</string>
+    <string name="hide_files">Sohbetlerde Değişen Dosyaları Gizle</string>
+    <string name="hide_ran">Sohbetlerde Çalıştırılanları Gizle</string>
+    <plurals name="steps_hidden">
+        <item quantity="one">%1$d adım gizli</item>
+        <item quantity="other">%1$d adım gizli</item>
+    </plurals>
+    <string name="hidden_in_chats">Sohbetlerde Gizli</string>
+    <string name="show_again">Yeniden Göster</string>
+    <string name="shows_answers">Yalnızca Son Yanıtlar</string>
+    <!-- Another agent goes on in the same chat. -->
+    <string name="agent_here">Burada Şununla Sürdür</string>
+    <string name="agent_back">Yeniden %1$s</string>
+    <string name="agent_goes_on">%1$s ile sürdürülsün mü?</string>
+    <string name="agent_go_on">Sürdür: %1$s</string>
+    <string name="agent_terminal_closes">%1$s için açık olan Terminal kapanır. Konuşması Sürdür listesinde kalır.</string>
+    <string name="agent_ends">Şu anki ajanla birlikte şunlar da biter: %1$s.</string>
+    <!-- Who stopped a turn, where that was a program and no person: a Terminal by its number or an agent by its name, and after how long. -->
+    <string name="stopped_terminal">Terminal %1$s durdurdu</string>
+    <string name="stopped_terminal_after">%2$s sonra Terminal %1$s durdurdu</string>
+    <string name="stopped_named">%1$s durdurdu</string>
+    <string name="stopped_named_after">%2$s sonra %1$s durdurdu</string>
+    <string name="stopped_agent">Bir ajan durdurdu</string>
+    <string name="stopped_agent_after">%1$s sonra bir ajan durdurdu</string>
+    <!-- A conversation of the Resume list that goes on elsewhere. -->
+    <string name="talk_goes_on_computer">%1$s üzerinde sürüyor</string>
+    <string name="talk_goes_on_account">%1$s olarak sürüyor</string>
+    <!-- The scheduled tasks that write into a chat, and what it changed in each repository. -->
+    <string name="task_more_about">Daha Fazlası: %1$s</string>
+    <string name="task_goes_on">Sürdür</string>
+    <string name="task_pause">Duraklat</string>
+    <string name="task_remove">Kaldır…</string>
+    <string name="task_remove_ask">“%1$s” kaldırılsın mı?</string>
+    <string name="task_remove_yes">Kaldır</string>
+    <string name="task_remove_about">Artık buraya yazmaz. Yazdıkları kalır.</string>
+    <string name="task_runs_now">Şu anda çalışıyor</string>
+    <string name="task_next_at">sıradaki: %1$s</string>
+    <string name="about_changed">Neleri Değiştirdi</string>
+    <string name="repository_unchanged">değişiklik yok</string>
+    <string name="repository_pull">Pull request %1$s</string>
+    <!-- The sign-in to a server that an agent uses. -->
+    <string name="mcp_sign_in">Giriş Yap…</string>
+    <string name="sign_in_to">%1$s için giriş</string>
+    <string name="sign_in_comes_back">Orada giriş yapıp dönün: sunucu kendiliğinden bağlanır.</string>
+    <string name="sign_in_paste_about">Orada giriş yapın. Vardığı son sayfa açılmaz: adresini kopyalayıp buraya yapıştırın.</string>
+    <string name="sign_in_browser">Sayfayı Aç</string>
+    <string name="sign_in_paste">Adresi Yapıştır</string>
+    <!-- Films and sounds that play in a chat. -->
+    <string name="play_cannot">Bu, burada oynatılamıyor.</string>
+    <string name="play_named">Oynat: %1$s</string>
+    <string name="play_note">%1$s anı için not</string>
+    <string name="play_controls">Denetimleri Göster</string>
+    <string name="play_pause">Duraklat</string>
+    <string name="play_play">Oynat</string>
+    <string name="play_larger">Daha Büyük</string>
+    <string name="play_place">Sesteki yer</string>
+    <!-- Keys, skills, and what comes along with words that were copied out of another chat. -->
+    <string name="key_as_words">Metin Olarak Kullan</string>
+    <string name="new_work_key_again">%1$s anahtarını yeniden yapıştırın ya da çıkarın.</string>
+    <string name="new_work_keys_older">Bir anahtarla başlatmak için %1$s üzerindeki Moonship’i güncelleyin ya da %2$s anahtarını çıkarın.</string>
+    <string name="skill_unread">Oradaki Moonship bir beceriyi henüz okuyamıyor: “/” ile yazılan adı çalışır.</string>
+    <string name="foot_stays_there">%1$s birlikte gelmez: öteki sohbetin bilgisayarında duruyor, %2$s üzerinde.</string>
+    <string name="foot_stay_there">%1$s ve %2$s dosya daha birlikte gelmez: öteki sohbetin bilgisayarında duruyorlar, %3$s üzerinde.</string>
+    <string name="new_work_with">Bununla Yeni İş…</string>
+    <!-- What TalkBack says of a chat in front, and a tick under the finger while an answer is written. -->
+    <string name="spoken_asks">Size soruyor: %1$s</string>
+    <string name="spoken_finished">Bitti</string>
+    <string name="about_ticks">Yanıt Yazılırken Titreşim</string>
+    <!-- The conversations of which this phone keeps a copy. -->
+    <string name="kept_chats">Saklanan Sohbetler</string>
+    <string name="kept_chats_size">Bu telefonda %1$s</string>
+    <string name="kept_chats_clear">Temizle</string>
+    <string name="kept_chats_ask">Bu telefonda saklanan sohbetler temizlensin mi?</string>
+    <string name="kept_chats_about">Bilgisayarlarınızda kalırlar ve açtığınızda yeniden yüklenirler. Yazıp göndermedikleriniz kalır.</string>
+    <string name="kept_chats_stay">Hepsi temizlenemedi.</string>
+</resources>

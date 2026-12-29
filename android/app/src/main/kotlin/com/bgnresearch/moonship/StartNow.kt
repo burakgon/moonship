@@ -313,12 +313,16 @@ internal class StartNow(
             if (older) return say(R.string.new_work_files_older, arrayOf(there.name))
         }
         if (draft.long && asks && !chat) return say(if (canChat) R.string.new_work_long_chat else R.string.new_work_long, emptyArray())
-        return null
+        return stuck?.let { name -> if (takesKeys) say(R.string.new_work_key_again, arrayOf(name)) else say(R.string.new_work_keys_older, arrayOf(there.name, name)) }
     }
+    /** Its computer takes a key beside the first message. */
+    val takesKeys get() = asks && listing?.startKeys == true
+    /** The key in its words that cannot go along: this phone has it no more, or that computer takes none. */
+    private val stuck: String? get() = if (!asks || known.not()) null else KeyPlace.names(draft.words).firstOrNull { !takesKeys && draft.keys.has(it) || takesKeys && !draft.keys.has(it) }
     /** Its files are what it cannot take there, for want of a newer Moonship. */
-    private val older get() = !gone && draft.files.isNotEmpty() && agent.isNotEmpty() && !tasks
+    private val older get() = !gone && (draft.files.isNotEmpty() && agent.isNotEmpty() && !tasks || stuck != null && !takesKeys)
     /** What is written cannot go as it is. */
-    val holds get() = gone || draft.files.isNotEmpty() && (agent.isEmpty() || !tasks) || draft.long && asks && !chat
+    val holds get() = gone || draft.files.isNotEmpty() && (agent.isEmpty() || !tasks) || draft.long && asks && !chat || stuck != null
 
     /** It can be sent. A chat begins with words; a Terminal needs none. */
     val ready get() = there != null && there.reached && source != null && known && !holds && draft.reading.isEmpty() && !there.opening && !(chat && asks && draft.empty)
@@ -351,7 +355,8 @@ internal class StartNow(
         val starts = standIn?.profile ?: profile
         // Through the profile: the model and effort only where they were changed here, as the options of "+" say them, and only for an agent they are of.
         val choice = starts?.let { AgentStarts.choice(it, picked?.takeIf { _ -> it.program == program } ?: AgentStarts.own(it, hasModels(it)), hasModels(it)) }
-        return StartOrder(item, with(ask), starts?.id ?: agent, chat && there.canChat(starts?.program ?: program), place, tasks, starts, choice.orEmpty(), standIn, begin = begin, loose = loose)
+        return StartOrder(item, with(ask), starts?.id ?: agent, chat && there.canChat(starts?.program ?: program), place, tasks, starts, choice.orEmpty(), standIn, begin = begin, loose = loose,
+            keys = if (asks) StartKeys.of(ask.words, draft.keys) else null)
     }
 
     // What is said of the account.

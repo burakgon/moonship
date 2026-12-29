@@ -42,6 +42,16 @@ class ChatShownTest {
     private fun answer(text: String, pictures: String) = item(JSONObject().put("id", "i1").put("kind", "text").put("at", 1).put("text", text).put("pictures", JSONArray(pictures)))
     private fun placed(answer: ChatItem) = ShownPicture.placed(ChatMarkdown.read(answer.text), answer)
 
+    @Test fun aFilmStandsWhereItIsWrittenAndWhatIsNotNamedUnderTheWords() {
+        val one = item(JSONObject("""{"id":"i1","kind":"text","at":1,"text":"See:\n\n![The run](out/run.mp4)\n\nand hear it.","media":[
+            {"n":0,"file":"/orbit/out/run.mp4","type":"video/mp4","play":"film","bytes":9,"w":640,"h":360,"as":"out/run.mp4"},{"n":1,"file":"/orbit/a.wav","type":"audio/wav","play":"sound","bytes":9}]}"""))
+        val blocks = placed(one)
+        val shown = (blocks[1] as MdBlock.Pictures).shown.single()
+        assertEquals("The run" to "run.mp4", shown.words to (shown.state as ShownPicture.State.Plays).media.name)
+        assertEquals(listOf("a.wav"), ShownPicture.playing(one, blocks).map { it.name })
+        assertEquals(listOf("run.mp4", "a.wav"), ShownPicture.playing(one, ChatMarkdown.read(one.text)).map { it.name })
+    }
+
     @Test fun aPictureStandsWhereItIsWritten() {
         val told = """[{"as":"shots/a.png","file":"/orbit/shots/a.png","type":"image/png","bytes":9,"w":800,"h":400},{"as":"b.png","why":"gone"},
             {"file":"/orbit/c.png","type":"image/png","bytes":9,"w":8,"h":8}]"""

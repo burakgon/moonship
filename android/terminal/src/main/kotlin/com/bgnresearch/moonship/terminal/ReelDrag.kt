@@ -295,7 +295,7 @@ internal class ReelDrag<Ink>(
      * Whether the text has more rows below: Claude Code lays its “Jump to bottom” over the last one wherever it has. Null where that does not
      * show.
      */
-    private val goesOn get() = if (claude && text.marked && !text.unsure) text.overLast else null
+    val goesOn get() = if (claude && text.marked && !text.unsure) text.overLast else null
 
     /** It comes there a moment after the text has left its end, from a slow program with its next frame. */
     private fun atBottom(now: Double) = goesOn == false && now - (rose ?: Double.NEGATIVE_INFINITY) > wheel.moment

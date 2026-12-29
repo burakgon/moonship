@@ -149,6 +149,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     var clipboard by mutableStateOf<String?>(null)
     var history by mutableStateOf<TerminalHistoryPosition?>(null)
         private set
+    /** How far over the foot of its pane the text of a program ends, in pixels, where that says that there is more of it below. */
+    var textGoesOn by mutableStateOf<Int?>(null)
     // Both reading positions belong to the exact live Session. Terminal
     // numbers repeat across computers and after a Keeper restarts.
     private val keeper = host.profile.greeting

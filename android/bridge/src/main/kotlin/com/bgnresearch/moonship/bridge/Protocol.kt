@@ -438,6 +438,8 @@ class Request private constructor(
         }
         /** A person looks at a Terminal: what came there is seen, on every device (0.40). No window goes there by it, as by [focus]. */
         fun seen(id: Int) = list("seen", "$id")
+        /** Alerts by push for one phone: `add` with what it is known by, `remove`, `test`. */
+        fun alerts(vararg words: String) = list("alerts", *words)
         internal fun write(id: Int, data: ByteArray) = command(4, id) { blob(data) }
         internal fun resize(id: Int, size: GridSize) = command(8, id) { grid(size) }
         fun attach(id: Int) = command(9, id)

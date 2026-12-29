@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.stopper
 import com.bgnresearch.moonship.bridge.Printed
 import com.bgnresearch.moonship.kit.AtFirstLine
 import com.bgnresearch.moonship.kit.Brand
@@ -258,7 +259,13 @@ internal fun FoldLine(words: String, open: Boolean, modifier: Modifier, among: B
 internal fun TurnRow(room: ChatRoom, row: ChatRow.Fold) {
     val ended = Ended.of(row.last)
     val ms = row.ms
-    val how = if (row.goes) t(R.string.chat_working_for, duration((clockOf(room) - row.turn.json.optLong("began")).coerceAtLeast(1_000))) else if (ms < 1_000) t(ended.plainly) else t(ended.after, duration(ms))
+    val stopper = row.last.stopper.takeIf { ended == Ended.Stopped }
+    val how = when {
+        row.goes -> t(R.string.chat_working_for, duration((clockOf(room) - row.turn.json.optLong("began")).coerceAtLeast(1_000)))
+        stopper != null -> stoppedBy(stopper, if (ms < 1_000) "" else duration(ms))
+        ms < 1_000 -> t(ended.plainly)
+        else -> t(ended.after, duration(ms))
+    }
     Column {
         FoldLine(if (row.steps > 0) how + " · " + pluralStringResource(R.plurals.chat_steps, row.steps, row.steps) else how, row.open,
             Modifier.testTag("fold-${row.turn.id}"), waits = !row.goes && ended == Ended.Plan, failed = row.failed, press = {
@@ -462,6 +469,8 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
     val over = if (stop) 14.dp else Work.over
     // A sub-agent whose own words and steps can be read has a page for them.
     val leads = state.fleet.leads(session, room, item)
+    // None of its kind is to be shown any more: what runs, failed or belongs to a sub-agent stays in sight.
+    val kind = hideable(item)
     val press = leads ?: {
         // Of a command only the end is shown, which is here.
         if (!open && cut && verb != "run") room.whole(item.id)
@@ -469,10 +478,10 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
     }
     var held by remember(item.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().within(depth)) {
-        StepCopies(item, held) { held = false }
+        StepCopies(item, held, kind) { held = false }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             WorkRow(Modifier.weight(1f).testTag("step-${item.id}"), { StepSign(room, item) }, press.takeIf { opens || leads != null }, if (opens && leads == null) folded(open) else null, over,
-                held = if (item.copies.isEmpty()) null else More(t(R.string.copy)) { held = true }) {
+                held = if (item.copies.isNotEmpty()) More(t(R.string.copy)) { held = true } else kind?.let { More(t(it.hide)) { held = true } }) {
                 Column(Modifier.weight(1f)) {
                     WorkWords(title, what, path = verb == "read" || verb == "edit", told = item.worded, runs = doing, tag = "step-what-${item.id}",
                         whole = open && about != null) { StepEnd(room, item) }
@@ -523,10 +532,14 @@ internal val ChatItem.copies: List<Pair<Int, String>> get() {
 }
 
 @Composable
-private fun StepCopies(item: ChatItem, open: Boolean, dismiss: () -> Unit) {
+private fun StepCopies(item: ChatItem, open: Boolean, kind: RowKind?, dismiss: () -> Unit) {
     if (!open) return
     val context = LocalContext.current
-    MenuPopup(true, dismiss) { group { for ((words, text) in item.copies) item(t(words), G.Copy, "step-copy-" + context.resources.getResourceEntryName(words)) { context.copy(text) } } }
+    val settings = prefs
+    MenuPopup(true, dismiss) {
+        group { for ((words, text) in item.copies) item(t(words), G.Copy, "step-copy-" + context.resources.getResourceEntryName(words)) { context.copy(text) } }
+        if (kind != null) group { hides(kind, t(kind.hide), settings) }
+    }
 }
 
 /** What a sub-agent at work does, in a line under its name; of one that ended how its report begins, or why it failed. */
@@ -645,9 +658,14 @@ internal fun ThoughtRow(room: ChatRoom, thought: ChatItem, depth: Int, spot: Cha
         if (item.open) {
             val now = room.state?.now?.takeIf { it.item == item.id }
             NowLine(room, if (now == null) t(R.string.thinking) else saidNow(now, item), room.since(item), tagged, open = open.takeIf { more }, press = press)
-        } else WorkRow(tagged, { ThoughtSign(ink.muted, Work.mark.grown()) }, press, if (more) folded(open) else null) {
-            val ms = item.json.optLong("ms", -1)
-            WorkWords(t(R.string.chat_thought), "", Modifier.weight(1f), tint = ink.muted) { if (ms >= 1_000) Count(duration(ms), ink.muted) }
+        } else Box {
+            val kind = hideable(item)
+            var held by remember(item.id) { mutableStateOf(false) }
+            if (kind != null) HideMenu(kind, held) { held = false }
+            WorkRow(tagged, { ThoughtSign(ink.muted, Work.mark.grown()) }, press, if (more) folded(open) else null, held = kind?.let { More(t(it.hide)) { held = true } }) {
+                val ms = item.json.optLong("ms", -1)
+                WorkWords(t(R.string.chat_thought), "", Modifier.weight(1f), tint = ink.muted) { if (ms >= 1_000) Count(duration(ms), ink.muted) }
+            }
         }
         // As it was written, in quieter letters than an answer.
         if (open) ChatMarkdownView(readCached(item.text, item.open), link, Modifier.fillMaxWidth().padding(start = Work.words, bottom = 10.dp).testTag("thought-words-${item.id}"),

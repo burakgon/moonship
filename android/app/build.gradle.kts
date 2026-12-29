@@ -9,6 +9,11 @@ val packageVersion = rootDir.resolve("../Cargo.toml").readLines()
     .dropWhile { it != "[workspace.package]" }.drop(1).takeWhile { !it.startsWith("[") }
     .single { it.startsWith("version = ") }.substringAfter('"').substringBefore('"')
 
+// Alerts to a phone whose app is closed go by a relay and Google's push. Both are named here, by properties of the build (`-P…` or `~/.gradle/gradle.properties`), and are empty unless
+// somebody fills them in: then nothing of Google's is in the package, and the app says nothing of such alerts.
+fun setting(name: String) = providers.gradleProperty(name).orNull.orEmpty()
+val alertsRelay = setting("moonship.alerts.relay")
+
 android {
     namespace = "com.bgnresearch.moonship"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -21,6 +26,9 @@ android {
         targetSdk = 37
         versionCode = 62
         versionName = packageVersion
+        for ((field, name) in listOf("GOOGLE_APP" to "app", "GOOGLE_KEY" to "key", "GOOGLE_PROJECT" to "project", "GOOGLE_SENDER" to "sender"))
+            buildConfigField("String", field, "\"${setting("moonship.alerts.google.$name")}\"")
+        buildConfigField("String", "ALERTS_RELAY", "\"$alertsRelay\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -60,6 +68,7 @@ android {
 dependencies {
     implementation(project(":bridge"))
     implementation(project(":terminal"))
+    if (alertsRelay.isNotEmpty()) implementation(project(":push"))
     val compose = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(compose)
     androidTestImplementation(compose)

@@ -1,9 +1,13 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
@@ -16,7 +20,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -27,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatOption
 import com.bgnresearch.moonship.bridge.ChatState
@@ -52,7 +63,7 @@ internal object ChatModeWord {
     }
 }
 
-/** The mode in one word, beside the agent's mark: "Plan" while it plans first, else what it does unasked; one of its own by its name. */
+/** The mode in one word, beside its sign: "Plan" while it plans first, else what it does unasked; one of its own by its name. */
 internal fun modeWord(chat: ChatState?): Pair<Int?, String> {
     val access = Access.of(chat)
     val own = (if (access == null) chat?.option("mode")?.shown else access.shown).orEmpty()
@@ -77,8 +88,47 @@ internal fun nearlyFull(chat: ChatState?): Int? {
     return fullness(used, of, Locale.ROOT).third.takeIf { it >= FULL }?.coerceAtMost(100)
 }
 
-/** Who answers, in the field's pill: the agent's mark, and beside it its mode in a word where the pill has the room. An amber dot on
- * it says that its plan or the conversation has little left. A press opens the one menu of what it may do and what it starts with. */
+/** A choice under the field's words: its [sign], and beside it the first of [words] that is whole there, or none of them. */
+@Composable
+internal fun FieldChip(words: List<String>, name: String, state: String, tag: String, press: () -> Unit, sign: @Composable () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val ground = ink.text.copy(alpha = .06f)
+    Layout(listOf(sign) + words.map { word -> @Composable {
+        Text(word, Modifier.clearAndSetSemantics {}, color = ink.muted, style = Type.second.copy(fontWeight = FontWeight.Medium), softWrap = false, maxLines = 1)
+    } }, Modifier.clickable(source, null, role = Role.Button, onClick = press).semantics {
+        contentDescription = name
+        stateDescription = state
+    }.testTag(tag).padding(horizontal = 2.dp, vertical = (Measure.target - CHIP) / 2).clip(CircleShape).background(ground).indication(source, LocalIndication.current),
+        ChipPolicy)
+}
+
+/** What of a chip is seen, and what the finger has over and under that. */
+private val CHIP = 34.dp
+
+/** As wide as the first of its words that has room, or as its sign alone. */
+private object ChipPolicy : MultiContentMeasurePolicy {
+    private fun Density.around(sign: Int) = maxOf(CHIP.roundToPx(), sign + 8.dp.roundToPx())
+    private fun Density.with(sign: Int, words: Int) = 7.dp.roundToPx() + sign + 5.dp.roundToPx() + words + 11.dp.roundToPx()
+
+    override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
+        val sign = measurables[0].first().measure(Constraints())
+        val word = measurables.drop(1).firstOrNull { with(sign.width, it.first().maxIntrinsicWidth(Constraints.Infinity)) <= constraints.maxWidth }?.first()?.measure(Constraints())
+        val high = CHIP.roundToPx()
+        val wide = if (word == null) around(sign.width) else with(sign.width, word.width)
+        return layout(wide, high) {
+            sign.placeRelative(if (word == null) (wide - sign.width) / 2 else 7.dp.roundToPx(), (high - sign.height) / 2)
+            word?.placeRelative(7.dp.roundToPx() + sign.width + 5.dp.roundToPx(), (high - word.height) / 2)
+        }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<List<IntrinsicMeasurable>>, height: Int) = around(measurables[0].first().maxIntrinsicWidth(Constraints.Infinity))
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<List<IntrinsicMeasurable>>, height: Int) = measurables[0].first().maxIntrinsicWidth(Constraints.Infinity).let { sign ->
+        measurables.getOrNull(1)?.first()?.let { with(sign, it.maxIntrinsicWidth(Constraints.Infinity)) } ?: around(sign)
+    }
+}
+
+/** Who answers and how, under the words: the agent's mark, and beside it its model and how hard it thinks, or the model alone, as there is room. An amber dot on the
+ * mark says that its plan or the conversation has little left. A press opens the one menu of the account and of what it starts with. */
 @Composable
 internal fun WhoAnswers(room: ChatRoom, modifier: Modifier = Modifier, opens: (FootPage) -> Unit) {
     val chat = room.state ?: return
@@ -94,41 +144,49 @@ internal fun WhoAnswers(room: ChatRoom, modifier: Modifier = Modifier, opens: (F
     val now = clockOf(host, 15_000) / 1_000
     val gone = profile != null && host.usedUp(profile, chat.option("model"), now) != null
     val full = nearlyFull(chat)
-    val (key, own) = modeWord(chat)
-    val word = key?.let { t(it) } ?: said(own)
+    val say = appWords()
+    val answers = host.accountOf(room, say)
     val name = profile?.title ?: agent?.label ?: room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)
-    val state = listOfNotNull(chat.option("model")?.shown?.let { said(it) }, chat.option("effort")?.shown?.let { said(it) }, word,
-        if (gone) t(R.string.plan_used) else null, if (full != null) t(R.string.who_little_left) else null).filter { it.isNotEmpty() }.joinToString(", ")
+    val (model, effort) = listOf("model", "effort").map { id -> chat.option(id)?.shown?.let { said(it) }?.ifEmpty { null } }
+    val state = listOfNotNull(model, effort, if (gone) t(R.string.plan_used) else null, if (full != null) t(R.string.who_little_left) else null).joinToString(", ")
     var open by remember(room) { mutableStateOf(false) }
-    var gives by remember(room) { mutableStateOf<String?>(null) }
     Box(modifier) {
-        Layout({
+        // One that told of no model yet stands there by its name.
+        FieldChip(listOfNotNull(if (model != null && effort != null) "$model · $effort" else null, model ?: agent?.label), name, state, "chat-options", { open = true }) {
             Box(Modifier.size(MARK.grown()), contentAlignment = Alignment.Center) {
                 MakerMark(agent, MARK.grown(), makerInks(agent).second)
-                if (gone || full != null) Box(Modifier.align(Alignment.TopEnd).size(7.dp).clip(CircleShape).background(ink.warning))
-            }
-            Text(word, Modifier.clearAndSetSemantics {}, color = ink.muted, style = Type.second.copy(fontWeight = FontWeight.Medium), softWrap = false, maxLines = 1)
-        }, Modifier.clip(CircleShape).clickable(role = Role.Button) { open = true }.semantics {
-            contentDescription = name
-            stateDescription = state
-        }.testTag("chat-options")) { (signs, words), constraints ->
-            val sign = signs.measure(Constraints())
-            val side = (Measure.target.roundToPx() - sign.width) / 2
-            val gap = 6.dp.roundToPx()
-            val wide = words.maxIntrinsicWidth(Constraints.Infinity)
-            val whole = side + sign.width + gap + wide + 10.dp.roundToPx()
-            // The word only whole, and only where whoever measures this leaves it the room.
-            val said = if (wide > 0 && whole <= constraints.maxWidth) words.measure(Constraints()) else null
-            val high = Measure.target.roundToPx()
-            layout(if (said == null) side * 2 + sign.width else whole, high) {
-                sign.placeRelative(side, (high - sign.height) / 2)
-                said?.placeRelative(side + sign.width + gap, (high - said.height) / 2)
+                if (gone || full != null || answers?.low == true) Box(Modifier.align(Alignment.TopEnd).size(7.dp).clip(CircleShape).background(ink.warning))
             }
         }
         val locale = LocalConfiguration.current.locales[0]
-        val context = LocalContext.current
-        fun plain(words: String) = if (locale.language != "tr" || words.isEmpty()) words else EngineWords.of(context, locale.language)?.sentences(words) ?: words
-        MenuPopup(open, { open = false }) { whoRows(room, chat, gone, full, locale, ::plain, { gives = it }, opens) }
+        val said = plainly()
+        val others = agentHereRows(LocalFleet.current, room)
+        MenuPopup(open, { open = false }) {
+            if (answers != null) group { accountRow(answers) { opens(FootPage.Agent) } }
+            whoRows(room, chat, gone, full, locale, said, opens)
+            others?.invoke(this)
+        }
+    }
+}
+
+/** What the agent may do unasked, beside who answers: a sign, and its word where there is room. A press opens its modes. */
+@Composable
+internal fun WhatItMay(room: ChatRoom, modifier: Modifier = Modifier, opens: (FootPage) -> Unit) {
+    val chat = room.state ?: return
+    if (chat.option("mode") == null) return
+    val access = Access.of(chat)
+    val (key, own) = modeWord(chat)
+    val word = (key?.let { t(it) } ?: said(own)).ifEmpty { null } ?: return
+    val kind = if (access?.plan?.on == true) "plan" else access?.current
+    var open by remember(room) { mutableStateOf(false) }
+    var gives by remember(room) { mutableStateOf<String?>(null) }
+    val name = room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)
+    Box(modifier) {
+        FieldChip(listOf(word), t(R.string.who_may), if (access?.plan?.on == true) t(R.string.access_plan) else access?.name()?.ifEmpty { null } ?: word, "chat-mode", { open = true }) {
+            Glyph(Access.sign(kind), tint = if (kind == "full") ink.danger else ink.muted, size = 16.dp.grown())
+        }
+        val said = plainly()
+        MenuPopup(open, { open = false }) { mayRows(room, chat, access, said, { gives = it }, opens) }
     }
     gives?.let { id ->
         AskBeside(t(R.string.who_give_full, name), listOf(Answer(t(R.string.access_full_give), "access-full-give") { room.option("mode", id) }), { gives = null },
@@ -136,12 +194,23 @@ internal fun WhoAnswers(room: ChatRoom, modifier: Modifier = Modifier, opens: (F
     }
 }
 
-/** The mark in the pill. */
+/** The engine's words in the phone's language, for a menu, which has no page of its own to say them on. */
+@Composable
+private fun plainly(): (String) -> String {
+    val locale = LocalConfiguration.current.locales[0]
+    val context = LocalContext.current
+    return { words -> if (locale.language != "tr" || words.isEmpty()) words else EngineWords.of(context, locale.language)?.sentences(words) ?: words }
+}
+
+/** The mark in its chip. */
 private val MARK = 20.dp
 
-/** What the mark's menu holds: what it may do unasked, then the model, how hard it thinks and what else the agent has to choose. What cannot
- * be chosen now says why. */
-private fun MenuRows.whoRows(room: ChatRoom, chat: ChatState, gone: Boolean, full: Int?, locale: Locale, said: (String) -> String, give: (String) -> Unit, opens: (FootPage) -> Unit) {
+/** Which account answers, and what its plan has left: a press shows when each part of it begins anew. */
+internal fun MenuGroup.accountRow(account: ChatAccount, press: () -> Unit) =
+    item(account.profile.title, G.Gauge, "chat-account", account.left, mark = if (account.low) ({ AccessDot("edits") }) else null, onClick = press)
+
+/** What the mark's menu holds: the model, how hard it thinks and what else the agent has to choose. What cannot be chosen now says why. */
+private fun MenuRows.whoRows(room: ChatRoom, chat: ChatState, gone: Boolean, full: Int?, locale: Locale, said: (String) -> String, opens: (FootPage) -> Unit) {
     if (gone) group { item(t(R.string.plan_used), tag = "who-plan", mark = { AccessDot("edits") }) { opens(FootPage.Starts) } }
     if (full != null) {
         val (held, most, part) = fullness(chat.used ?: 0, chat.of ?: 1, locale)
@@ -153,10 +222,25 @@ private fun MenuRows.whoRows(room: ChatRoom, chat: ChatState, gone: Boolean, ful
             item(t(R.string.who_little_left), tag = "who-context", note = holds, enabled = tellsRoom(chat.can), mark = { AccessDot("edits") }) { opens(FootPage.Context) }
         }
     }
-    val access = Access.of(chat)
-    // What is chosen while nobody hears it would hold later, for a conversation that has gone on.
+    awayRow(room)
+    group {
+        for (option in chat.options) if (option.id != "mode") more(if (option.id == "thinking") t(R.string.panel_thinking) else said(option.name),
+            when (option.id) { "model" -> G.Bot; "effort" -> G.Gauge; else -> G.SlidersHorizontal }, "chat-${option.id}",
+            option.why?.let(said) ?: listOfNotNull(said(option.shown).ifEmpty { null }, if (option.locked) t(R.string.chat_locked) else null).joinToString(" · ").ifEmpty { null }, !option.locked) {
+            group { choices(room, option, said) { t(R.string.who_own, it) } }
+        }
+    }
+}
+
+/** What is chosen while nobody hears it would hold later, for a conversation that has gone on. */
+private fun MenuRows.awayRow(room: ChatRoom) {
+    if (!room.there) group { item(if (room.host.online) t(R.string.chat_catching_up) else t(R.string.kit_offline, visibleText(room.host.profile.name)), tag = "who-away", enabled = false) {} }
+}
+
+/** What the agent may do unasked, and the way to what each of these lets it do. */
+private fun MenuRows.mayRows(room: ChatRoom, chat: ChatState, access: Access?, said: (String) -> String, give: (String) -> Unit, opens: (FootPage) -> Unit) {
     val there = room.there
-    if (!there) group { item(if (room.host.online) t(R.string.chat_catching_up) else t(R.string.kit_offline, visibleText(room.host.profile.name)), tag = "who-away", enabled = false) {} }
+    awayRow(room)
     if (access != null) group {
         val planning = access.plan?.on == true
         fun way(way: Access.Way) = item(t(Access.words(way.kind)), tag = "access-${way.kind}", note = way.why?.let(said), chosen = way.kind == access.current && !planning,
@@ -172,22 +256,15 @@ private fun MenuRows.whoRows(room: ChatRoom, chat: ChatState, gone: Boolean, ful
         for (one in alone) way(one)
         if (access.locked) item(access.why?.let(said) ?: t(R.string.chat_locked), tag = "access-why", enabled = false) {}
     } else chat.option("mode")?.let { mode -> group(said(mode.name)) {
-        choices(room, mode, said)
+        choices(room, mode, said) { t(R.string.who_own, it) }
         if (mode.locked) item(mode.why?.let(said) ?: t(R.string.chat_locked), tag = "mode-why", enabled = false) {}
     } }
-    group {
-        for (option in chat.options) if (option.id != "mode") more(said(option.name),
-            when (option.id) { "model" -> G.Bot; "effort" -> G.Gauge; else -> G.SlidersHorizontal }, "chat-${option.id}",
-            option.why?.let(said) ?: listOfNotNull(said(option.shown).ifEmpty { null }, if (option.locked) t(R.string.chat_locked) else null).joinToString(" · ").ifEmpty { null }, !option.locked) {
-            group { choices(room, option, said) }
-        }
-        if (access != null) item(t(R.string.who_may_more), G.Hand, "chat-may") { opens(FootPage.May) }
-    }
+    if (access != null) group { item(t(R.string.who_may_more), G.Hand, "chat-may") { opens(FootPage.May) } }
 }
 
-private fun MenuGroup.choices(room: ChatRoom, option: ChatOption, said: (String) -> String) {
-    for (choice in option.choices) item(said(choice.name.ifEmpty { choice.id }), tag = "option-${option.id}-${choice.id}", note = (choice.why ?: choice.about)?.let(said),
-        chosen = choice.id == option.value, enabled = room.there && !option.locked && choice.why == null) { room.option(option.id, choice.id) }
+private fun MenuGroup.choices(room: ChatRoom, option: ChatOption, said: (String) -> String, own: (String) -> String) {
+    for (choice in option.choices) item(said(choice.name.ifEmpty { choice.id }).let { if (choice.id == option.own) own(it) else it }, tag = "option-${option.id}-${choice.id}",
+        note = (choice.why ?: choice.about)?.let(said), chosen = choice.id == option.holds, enabled = room.there && !option.locked && choice.why == null) { room.option(option.id, choice.id) }
 }
 
 /** What each mode lets the agent do unasked, each with its line. */

@@ -52,4 +52,10 @@
     <string name="review_unstage_body">%2$s bilgisayarında %1$s için incelediğiniz değişiklik Git hazırlama alanından çıkarılacak. Yerel düzenlemeler korunacak.</string>
     <string name="review_unstage_title">Bu değişiklik hazırlamadan çıkarılsın mı?</string>
     <string name="review_unstaged_done">Dosya hazırlamadan çıkarıldı</string>
+    <!-- A picture that changed: its two sides. -->
+    <string name="changed_picture_before">Önce</string>
+    <string name="changed_picture_after">Sonra</string>
+    <string name="changed_picture_none">Bu tarafta resim yok.</string>
+    <string name="changed_picture_large">Bu resim burada gösterilemeyecek kadar büyük.</string>
+    <string name="changed_picture_update">Resimleri burada görmek için bilgisayardaki Moonship’i güncelleyin.</string>
 </resources>

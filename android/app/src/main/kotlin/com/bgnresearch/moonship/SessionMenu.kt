@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 
 /** What a row of the session's menu does. */
 internal enum class SessionAct {
-    Changes, Files, Pull, Turn, Find, About, Browser, Screens, Full, AsChat, Rename, Number, Sleep, Close,
+    Changes, Files, Pull, Turn, Find, About, Account, Browser, Screens, Full, AsChat, Rename, Number, Sleep, Close,
 }
 
 /** What the tab in front, its workspace and its computer can do now, and what stands beside a word of the menu. */
@@ -26,6 +26,8 @@ internal class SessionOffers(
     val file: Boolean = false, val chat: Boolean = false,
     /** The chat's program finds words in it (0.49). */
     val finds: Boolean = false,
+    /** Which account it answers with. */
+    val account: ChatAccount? = null,
     /** A Moonship's tab and not a shell over plain SSH: it has a name, and its folder may have changes. */
     val named: Boolean = true,
     val changed: String? = null, val files: Boolean = true,
@@ -52,6 +54,7 @@ internal fun MenuRows.sessionRows(can: SessionOffers, actions: (MenuRows.() -> U
         if (can.files) item(t(R.string.files), G.Folder, "workspace-files") { act(SessionAct.Files) }
         if (can.pull != null) item(t(R.string.pull_menu), G.GitPullRequest, "workspace-pull", can.pull) { act(SessionAct.Pull) }
     }
+    can.account?.let { account -> group { accountRow(account) { act(SessionAct.Account) } } }
     turnRows(can.turn, can.computer) { act(SessionAct.Turn) }
     can.elsewhere?.invoke(this)
     group {
@@ -102,7 +105,7 @@ internal fun SessionMenu(state: WorkspaceState, target: Target, actions: Project
     PageMenu("workspace-tools", opening = {
         focus.clearFocus()
         offered = ws != null && actions.offers(ws)
-        if (room?.carries == true) host.scope.launch { host.readPlans() }
+        if (room != null) host.scope.launch { host.readPlans() }
         if (ws != null) actions.read(ws)
     }) {
         sessionRows(can, if (ws != null && offered) ({ projectRows(actions, ws, trouble) }) else null) { act -> state.act(act, target, room, ws, can.sleep) }
@@ -126,7 +129,8 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
             session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude,
         saving = document?.saving == true,
         sleep = if (document == null) host.sleeping.offer(listOf(session.id)) else null, say = host.sleeping::say,
-        elsewhere = if (document == null && room != null) carryRows(state.fleet, room) else null,
+        elsewhere = if (document == null && room != null) listOfNotNull(agentHereRows(state.fleet, room), carryRows(state.fleet, room)).let { rows -> { for (one in rows) one() } } else null,
+        account = if (document == null && room != null) host.accountOf(room, appWords()) else null,
     )
 }
 
@@ -177,6 +181,7 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
         SessionAct.Turn -> fleet.turnInto(host, session.id)
         SessionAct.Find -> host.find(target.session)
         SessionAct.About -> if (target.selected && room != null) fleet.about(session, room)
+        SessionAct.Account -> if (target.selected && room != null) fleet.about(session, room, AboutPart.Agent)
         SessionAct.Browser -> open { BrowserPage(host) }
         SessionAct.Screens -> open { LivePage(host) }
         SessionAct.Full -> host.full()

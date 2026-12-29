@@ -75,6 +75,8 @@ internal class ProgramScroll(
     val place get() = drag.place
     /** The rows of the screen that show the text; the others stand. */
     val band: IntRange get() = drag.text.band ?: IntRange.EMPTY
+    /** The last row of the text, where that says that it goes on below. */
+    val last: Int? get() = if (drag.goesOn == true) drag.text.band?.last else null
     /** How far the finger pulls at an end of the text, in rows: more than 0 above the first one. */
     val past get() = drag.past
     /** How fast the text ran into an end, in pixels a second: told once. */

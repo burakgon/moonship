@@ -179,7 +179,7 @@ internal class PhonesTwoTest : ProjectClient() {
         note("space", "chat, keyboard down, three waiting: $down lines")
         shot("chat-queue")
         // Access, from the field's options.
-        if (exists("chat-options")) { tap("chat-options"); Thread.sleep(800); shot("chat-access"); back() }
+        if (exists("chat-mode")) { tap("chat-mode"); Thread.sleep(800); shot("chat-access"); back() }
         else if (exists("chat-add")) { tap("chat-add"); Thread.sleep(400); if (exists("chat-add-options")) { tap("chat-add-options"); Thread.sleep(800); shot("chat-access") }; back() }
         // What it tells of itself, a page each.
         ui.runOnUiThread { fleet.about(fleet.selected!!.selectedSession!!, room) }

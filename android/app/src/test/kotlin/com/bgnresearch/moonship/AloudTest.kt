@@ -17,17 +17,15 @@ class AloudTest {
     private fun text(value: Any?) = value as? String
 
     /** What this phone's Markdown does not read, and so shows, and says, as it was written. */
-    private val unread = setOf("breaks that were meant, and a quote", "the kind of a note is not said", "a note with a list in it", "an Insight without its rules and its name",
-        "a part that is folded away by its title alone", "a part that its person opened", "parts that begin open, one of which was shut", "one without a title says nothing while it is shut",
-        "small HTML, a picture in it and in a link", "a note is said where it stands, and what only looks like the name of one as it is", "footnotes without their marks")
+    private val unread = setOf("breaks that were meant, and a quote", "a part that its person opened", "parts that begin open, one of which was shut")
 
     @Test fun anAnswerIsSaidAsItIsShown() {
         val seen = HashSet<String>()
         val wrong = ArrayList<String>()
         for (case in list("cases")) {
             val name = (case as JSONObject).getString("name").also(seen::add)
-            if (name in unread) continue
             val speech = speech(case.getString("md"))
+            if (name in unread) continue
             if (speech.text != case.getString("said")) wrong += "$name: ${speech.text}"
             assertEquals(name, speech.text.isEmpty(), speech.empty)
         }

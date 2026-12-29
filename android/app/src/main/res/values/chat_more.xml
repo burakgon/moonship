@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What no chat on this phone shows any more, by the kinds of rows; and how the others are asked for again. -->
+    <string name="kind_thoughts">Thoughts</string>
+    <string name="kind_reads">Reading Files</string>
+    <string name="kind_searches">Searches</string>
+    <string name="kind_edits">Edits</string>
+    <string name="kind_commands">Commands</string>
+    <string name="kind_web">Web Pages</string>
+    <string name="kind_tools">Tools</string>
+    <string name="kind_files">Changed Files</string>
+    <string name="kind_ran">What Ran</string>
+    <string name="hide_thoughts">Hide Thoughts in Chats</string>
+    <string name="hide_reads">Hide Reading Files in Chats</string>
+    <string name="hide_searches">Hide Searches in Chats</string>
+    <string name="hide_edits">Hide Edits in Chats</string>
+    <string name="hide_commands">Hide Commands in Chats</string>
+    <string name="hide_web">Hide Web Pages in Chats</string>
+    <string name="hide_tools">Hide Tools in Chats</string>
+    <string name="hide_files">Hide Changed Files in Chats</string>
+    <string name="hide_ran">Hide What Ran in Chats</string>
+    <plurals name="steps_hidden">
+        <item quantity="one">%1$d step hidden</item>
+        <item quantity="other">%1$d steps hidden</item>
+    </plurals>
+    <string name="hidden_in_chats">Hidden in Chats</string>
+    <string name="show_again">Show Again</string>
+    <string name="shows_answers">Last Answers Only</string>
+    <!-- Another agent goes on in the same chat. -->
+    <string name="agent_here">Go On Here with</string>
+    <string name="agent_back">Back to %1$s</string>
+    <string name="agent_goes_on">Go on with %1$s?</string>
+    <string name="agent_go_on">Go On with %1$s</string>
+    <string name="agent_terminal_closes">%1$s’s Terminal closes. Its conversation stays in Resume.</string>
+    <string name="agent_ends">This ends with the agent that is here now: %1$s.</string>
+    <!-- Who stopped a turn, where that was a program and no person: a Terminal by its number or an agent by its name, and after how long. -->
+    <string name="stopped_terminal">Stopped by Terminal %1$s</string>
+    <string name="stopped_terminal_after">Stopped by Terminal %1$s after %2$s</string>
+    <string name="stopped_named">Stopped by %1$s</string>
+    <string name="stopped_named_after">Stopped by %1$s after %2$s</string>
+    <string name="stopped_agent">Stopped by an agent</string>
+    <string name="stopped_agent_after">Stopped by an agent after %1$s</string>
+    <!-- A conversation of the Resume list that goes on elsewhere. -->
+    <string name="talk_goes_on_computer">Continues on %1$s</string>
+    <string name="talk_goes_on_account">Goes on as %1$s</string>
+    <!-- The scheduled tasks that write into a chat, and what it changed in each repository. -->
+    <string name="task_more_about">More About %1$s</string>
+    <string name="task_goes_on">Resume</string>
+    <string name="task_pause">Pause</string>
+    <string name="task_remove">Remove…</string>
+    <string name="task_remove_ask">Remove “%1$s”?</string>
+    <string name="task_remove_yes">Remove</string>
+    <string name="task_remove_about">It does not write here any more. What it wrote stays.</string>
+    <string name="task_runs_now">Runs now</string>
+    <string name="task_next_at">next %1$s</string>
+    <string name="about_changed">What It Changed</string>
+    <string name="repository_unchanged">nothing changed</string>
+    <string name="repository_pull">Pull request %1$s</string>
+    <!-- The sign-in to a server that an agent uses. -->
+    <string name="mcp_sign_in">Sign In…</string>
+    <string name="sign_in_to">Sign in to %1$s</string>
+    <string name="sign_in_comes_back">Sign in there and come back: this server is connected by itself then.</string>
+    <string name="sign_in_paste_about">Sign in there. The page it ends on does not open: copy its address and paste it here.</string>
+    <string name="sign_in_browser">Open the Page</string>
+    <string name="sign_in_paste">Paste the Address</string>
+    <!-- Films and sounds that play in a chat. -->
+    <string name="play_cannot">This cannot be played here.</string>
+    <string name="play_named">Play %1$s</string>
+    <string name="play_note">Note at %1$s</string>
+    <string name="play_controls">Show the Controls</string>
+    <string name="play_pause">Pause</string>
+    <string name="play_play">Play</string>
+    <string name="play_larger">Larger</string>
+    <string name="play_place">Place in the sound</string>
+    <!-- Keys, skills, and what comes along with words that were copied out of another chat. -->
+    <string name="key_as_words">Use as Words</string>
+    <string name="new_work_key_again">Paste %1$s again, or take it out.</string>
+    <string name="new_work_keys_older">Update Moonship on %1$s to start with a key, or take %2$s out.</string>
+    <string name="skill_unread">Moonship there cannot read a skill yet: its “/” name works.</string>
+    <string name="foot_stays_there">%1$s does not come along: it lies on %2$s, with the other chat.</string>
+    <string name="foot_stay_there">%1$s and %2$s more do not come along: they lie on %3$s, with the other chat.</string>
+    <string name="new_work_with">New Work with This…</string>
+    <!-- What TalkBack says of a chat in front, and a tick under the finger while an answer is written. -->
+    <string name="spoken_asks">Asks you: %1$s</string>
+    <string name="spoken_finished">Finished</string>
+    <string name="about_ticks">Tick While an Answer Is Written</string>
+    <!-- The conversations of which this phone keeps a copy. -->
+    <string name="kept_chats">Kept Chats</string>
+    <string name="kept_chats_size">%1$s on this phone</string>
+    <string name="kept_chats_clear">Clear</string>
+    <string name="kept_chats_ask">Clear the chats kept on this phone?</string>
+    <string name="kept_chats_about">They stay on your computers and are loaded again as you open them. What you have written and not sent stays.</string>
+    <string name="kept_chats_stay">Not all of them could be cleared.</string>
+</resources>

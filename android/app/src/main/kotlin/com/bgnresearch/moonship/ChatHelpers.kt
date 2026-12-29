@@ -69,7 +69,7 @@ internal fun usedIn(begin: String, written: String): String = begin.trimEnd() + 
 @Composable
 internal fun AboutAgents(fleet: Fleet, session: Session, room: ChatRoom, helpers: List<ChatItem>, ended: List<ChatItem>, leave: (() -> Unit)?, back: () -> Unit) {
     val told = room.tells.types
-    val shows = prefs.chatSteps
+    val shows = prefs.shows
     LaunchedEffect(room) { told.read() }
     LaunchedEffect(room, room.ready) { if (room.ready && room.helpers == null) room.bringHelpers() }
     val last = told.last

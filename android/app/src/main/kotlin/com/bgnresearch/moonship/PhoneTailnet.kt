@@ -57,6 +57,8 @@ internal class PhoneTailnet(private val app: MoonshipApp, private val scope: Cor
     private var opened = false
     /** What is to be looked at in a while: whether the page was closed, or whether the app is still out of sight. */
     private var later: Job? = null
+    /** Agents are heard while the app is closed, some of them maybe over that network. */
+    var listening = false
     private val inFront = mutableSetOf<Any>()
     private val seen = MutableStateFlow(false)
     private var way = ""
@@ -141,7 +143,7 @@ internal class PhoneTailnet(private val app: MoonshipApp, private val scope: Cor
         later?.cancel()
         later = when {
             !seen.value -> scope.launch {
-                do delay(REST) while (signingIn || busy())
+                do delay(REST) while (signingIn || listening || busy())
                 if (Tailnet.state.value.stands != Tailnet.Stands.Off) rest()
             }
             // A person who comes back from the page without having signed in has closed it. Whoever has signed in is let in within moments.
@@ -154,7 +156,7 @@ internal class PhoneTailnet(private val app: MoonshipApp, private val scope: Cor
             }
             else -> null
         }
-        if (seen.value && begun && used) {
+        if ((seen.value || listening) && begun && used) {
             Tailnet.comes()
             scope.launch { wake() }
         }

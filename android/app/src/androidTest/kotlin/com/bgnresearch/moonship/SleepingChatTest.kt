@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -64,13 +66,17 @@ internal class SleepingChatTest {
         }
         ui.setContent { MoonTheme(settings) { InWindow(411.dp, 891.dp) { chat.Page(over = 100.dp, under = 24.dp) } } }
         ui.waitForIdle()
-        val rows = listOf("access-ask", "access-edits", "access-plan", "chat-model", "chat-effort")
         ui.onNodeWithTag("chat-options").performClick()
-        seen("access-why")
-        assertEquals(ASLEEP, words("access-why"))
-        for (row in rows) ui.onNodeWithTag(row).performScrollTo().assertIsNotEnabled().performClick()
+        seen("chat-model")
+        for (row in listOf("chat-model", "chat-effort")) ui.onNodeWithTag(row).performScrollTo().assertIsNotEnabled().performClick()
         for (row in listOf("chat-model", "chat-effort")) assertTrue(words(row), words(row).endsWith(ASLEEP))
         picture("options-asleep")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        ui.waitForIdle()
+        ui.onNodeWithTag("chat-mode").performClick()
+        seen("access-why")
+        assertEquals(ASLEEP, words("access-why"))
+        for (row in listOf("access-ask", "access-edits", "access-plan")) ui.onNodeWithTag(row).performScrollTo().assertIsNotEnabled().performClick()
         // What each of them lets it do is read there still, and as little can be chosen.
         ui.onNodeWithTag("chat-may").performScrollTo().performClick()
         gone("chat-model")

@@ -53,7 +53,7 @@ internal fun AskedForLine(room: ChatRoom, whose: AskedFor) {
     val step = whose.step?.let { id -> room.items.firstOrNull { it.id == id } }
     val name = (whose.name ?: step?.title?.ifEmpty { null })?.let { visible(it, breaks = false) }
     val says = said(if (name == null) "For a sub-agent" else "For a sub-agent: $name")
-    val shows = prefs.chatSteps
+    val shows = prefs.shows
     Row(Modifier.fillMaxWidth().then(if (step == null) Modifier else Modifier.clickable(role = Role.Button) { room.show(step, shows) }).testTag("asked-for")
         .semantics(mergeDescendants = true) { contentDescription = says }.heightIn(min = 24.dp), Arrangement.spacedBy(Measure.gap), Alignment.CenterVertically) {
         // In one column with the sign over it, and the words with the title's.

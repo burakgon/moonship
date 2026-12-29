@@ -98,7 +98,7 @@ internal suspend fun lost(names: List<String>, folder: String, list: suspend (St
 /** The field's words name these files, as they were read last. */
 @Composable
 private fun KeepsNames(draft: StartDraft, files: ReadOnce<NamedFiles>) =
-    LaunchedEffect(draft, files.value) { files.value?.let { draft.pieces.names = PieceNames(it, "", emptyMap(), emptyList()) } }
+    LaunchedEffect(draft, files.value) { files.value?.let { draft.pieces.names = PieceNames(it, "", emptyMap(), emptyList(), draft.keys.tails.toMap()) } }
 
 /** What a [folder] has in it: nothing where it is none. */
 private suspend fun Computer.lies(folder: String): Set<String>? = try { files().list(folder).files.mapTo(HashSet()) { it.name } }

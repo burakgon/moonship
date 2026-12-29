@@ -70,6 +70,13 @@ class ConversationsTest {
         assertEquals(Failure.Invalid, runCatching { read("""{"version":1}""") }.exceptionOrNull()?.let { (it as LinkException).failure })
     }
 
+    @Test fun aConversationThatGoesOnElsewhereSaysWhere() {
+        fun row(id: String, more: String = "") = """{"agent":"claude","id":"$id","title":"Row $id","folder":"/w","used":4$more}"""
+        val rows = read(told(row("a", ""","wentOn":{"to":"workbench","of":"computer"}"""), row("b", ""","wentOn":{"to":"Claude · work","of":"account"}"""),
+            row("c", ""","wentOn":{"to":"moon","of":"planet"}"""), row("d", ""","wentOn":{"of":"computer"}"""), row("e"), row("f", ""","wentOn":7""")))
+        assertEquals(listOf(Conversation.WentOn("workbench", true), Conversation.WentOn("Claude · work", false), Conversation.WentOn("moon", false), null, null, null), rows.map { it.wentOn })
+    }
+
     @Test fun fourHundredConversationsWithLongTitlesComeThroughWhole() {
         val words = "Çiz yeni seçiciyi 🎨 \"quoted\" \\ and the socket of the bridge, ı and İ alike, "
         val rows = (0 until 400).map { n ->

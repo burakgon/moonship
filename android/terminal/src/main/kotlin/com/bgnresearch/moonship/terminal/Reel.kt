@@ -1986,8 +1986,9 @@ internal class ReelWheel(private val claude: Boolean) {
         /** An answer that takes longer than this, in seconds, is none. */
         const val LONG = 5.0
         /**
-         * Claude Code goes so many rows with one frame. Where it takes two for a way, it leaps over a message above that it had only guessed the
-         * height of (2.1.358).
+         * Claude Code goes so many rows with one frame. Where it takes two for a way, it can leap over a message above that it had only guessed
+         * the height of (2.1.358): of six rows that came together it never did, of eight seldom, of more once in five times. More than one
+         * frame's go no faster to the eye: the text comes in jerks then.
          */
         const val STEP = 4.0
     }

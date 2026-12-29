@@ -329,7 +329,7 @@ internal fun workWords(agents: Int, commands: Int): String = listOfNotNull(agent
  * press on one shows it in the conversation, of whose work so much [shows]. Once nothing works any more the sheet goes by itself. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WorkingNow(room: ChatRoom, shows: String) {
+internal fun WorkingNow(room: ChatRoom, shows: Shows) {
     if (!room.showsGoing) return
     val fleet = LocalFleet.current
     val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
