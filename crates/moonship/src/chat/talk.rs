@@ -62,6 +62,7 @@ mod sight;
 mod stands;
 mod subagents;
 mod switched;
+mod tasks;
 pub use switched::{Next, UNDO, line as goes_on_line, took_over};
 mod there;
 pub use there::STAYED;
@@ -348,6 +349,7 @@ pub struct Talk {
     cold: cold::Cold,
     /// The servers it started.
     serving: serving::Serving,
+    tasks: tasks::Tasks,
     /// That the disk is nearly full was said.
     said_full: bool,
     /// When one that is left alone is compacted by itself, and the turn after
@@ -626,6 +628,7 @@ impl Talk {
             cools: None,
             cold: Default::default(),
             serving: Default::default(),
+            tasks: Default::default(),
             said_full: false,
             idles: None,
             idled: None,
@@ -2194,7 +2197,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.cold.wake()).chain(self.serving_wake()).chain(self.idles).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake());
+        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.cold.wake()).chain(self.serving_wake()).chain(self.tasks_wake()).chain(self.idles).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake());
         own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).chain(self.pages_wake()).chain(self.kin_wake()).min()
     }
 
@@ -2330,6 +2333,9 @@ impl Talk {
         }
         can.push(J::from("draft"));
         can.push(J::from("media"));
+        if !self.helper {
+            can.push(J::from("task"));
+        }
         if self.keeps_keys() {
             can.push(J::from(keys::SECRETS));
         }
@@ -2366,6 +2372,7 @@ impl Talk {
         self.tell_going(&mut state, &mut can);
         self.tell_cold(&mut state, &mut can);
         self.tell_serving(&mut state);
+        self.tell_tasks(&mut state);
         state.set("can", J::Arr(can));
         // Of a conversation that goes on in its Terminal: why its program
         // cannot go back here, what it is asked to show now, and what stands
@@ -2640,7 +2647,7 @@ impl Talk {
             self.asked_to_plan(who, &key, request);
         }
         let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "agents" | "find" | "commands" | "picture" | "media" | "visual" | "file" | "part" | "secret" | "kin" | "brief" | "export") {
-            Err(A_PERSONS.to_owned())
+            Err(if what == "task" { "Only a person changes a task here." } else { A_PERSONS }.to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
             Err(ELSEWHERE.to_owned())
         } else if let Some(why) = driver.refuses(who.inside, what, request) {
@@ -2796,6 +2803,15 @@ impl Talk {
                     }
                     let follows = self.told.flag("follows");
                     match super::asked::commands(&mut self.later, &self.head, follows, &key, driver.commands()) {
+                        Some(result) => result,
+                        None => return String::new(),
+                    }
+                }
+                "task" => {
+                    if self.later.waits(&key) {
+                        return String::new();
+                    }
+                    match self.acts_on_task(&key, request) {
                         Some(result) => result,
                         None => return String::new(),
                     }

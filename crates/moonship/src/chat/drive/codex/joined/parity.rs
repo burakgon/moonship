@@ -152,7 +152,8 @@ impl Joined {
                 if let Some((_, at)) = &mut self.sign_in.at {
                     url.clone_into(at);
                 }
-                J::obj().with("url", url).with("waits", true).with("finish", true)
+                let told = J::obj().with("url", url).with("waits", true).with("finish", true);
+                signing::returns(url).into_iter().fold(told, |told, back| told.with("returns", back))
             }),
             _ => J::obj(),
         });

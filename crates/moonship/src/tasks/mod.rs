@@ -259,79 +259,90 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
         }
         [verb @ ("run" | "stop" | "pause" | "resume" | "remove" | "duplicate"), id] => {
             let caller = caller(&mut core)?;
-            // A Run Now where no clock runs would wait for one for ever.
-            if *verb == "run"
-                && let Some(Err(why)) = clock(&mut core)
-            {
-                return Err(why);
-            }
-            let mut locked = store::lock()?;
-            let task = locked.book.find(id).cloned().ok_or_else(|| no_task(id))?;
-            let program = matches!(caller, Caller::Program(_));
-            if program {
-                refused_to_program(&task, verb)?;
-            }
-            match *verb {
-                "run" => {
-                    if run::running(&task.id) || task.now != 0 {
-                        return Err(format!("{} runs now. Stop it first, or wait for it to end.", task.name));
-                    }
-                    if let Some(slot) = locked.book.find_mut(&task.id) {
-                        slot.now = now;
-                    }
-                }
-                "stop" => {
-                    if !run::running(&task.id) {
-                        return Err(format!("{} does not run now.", task.name));
-                    }
-                    if let Some(slot) = locked.book.find_mut(&task.id) {
-                        slot.queued = None;
-                    }
-                    run::ask_to_stop(&task.id, if program { "Stopped by a program in a Terminal." } else { "Stopped by you." })?;
-                }
-                "pause" | "resume" => {
-                    if let Some(slot) = locked.book.find_mut(&task.id) {
-                        slot.on = *verb == "resume";
-                        // Its times while it was off are not missed.
-                        slot.changed = now;
-                        slot.queued = None;
-                    }
-                }
-                "duplicate" => {
-                    if program {
-                        waiting_room(&locked.book)?;
-                    }
-                    if locked.book.tasks.len() >= store::MOST {
-                        return Err(format!("A computer keeps at most {} tasks. Remove one first.", store::MOST));
-                    }
-                    let mut copy = task.clone();
-                    copy.id = crate::chat::journal_id();
-                    copy.name = format!("{} Copy", task.name).chars().take(100).collect();
-                    (copy.made, copy.changed, copy.claimed, copy.queued, copy.now, copy.on) = (now, now, 0, None, 0, false);
-                    let paths = task.file_paths();
-                    copy.files = keep_files(&copy.id, &paths, &[])?;
-                    locked.book.tasks.push(copy.clone());
-                    locked.save()?;
-                    drop(locked);
-                    return Ok(J::obj().with("version", 1u64).with("task", told(&copy, now, &plain(&mut core))).text());
-                }
-                _ => {
-                    if run::running(&task.id) {
-                        return Err(format!("{} runs now. Stop it first.", task.name));
-                    }
-                    locked.book.tasks.retain(|t| t.id != task.id);
-                    locked.save()?;
-                    store::forget(&task.id);
-                    return Ok(J::obj().with("version", 1u64).with("removed", task.id.as_str()).text());
-                }
-            }
-            locked.save()?;
-            let task = locked.book.find(&task.id).cloned().unwrap_or(task);
-            drop(locked);
-            Ok(J::obj().with("version", 1u64).with("task", told(&task, now, &plain(&mut core))).text())
+            act(&mut core, verb, id, &caller, now)
         }
         _ => Err("Use moonship tasks help.".into()),
     }
+}
+
+/// What a person does with a task where its conversation is shown. Only for a
+/// caller that has made sure that it is a person.
+pub fn by_person(verb: &str, id: &str) -> Result<String, String> {
+    let mut core = crate::cli::connect().map_err(|_| "Cannot reach this computer.")?;
+    act(&mut core, verb, id, &Caller::Person, run::now())
+}
+
+fn act(core: &mut UnixStream, verb: &str, id: &str, caller: &Caller, now: i64) -> Result<String, String> {
+    // A Run Now where no clock runs would wait for one for ever.
+    if verb == "run"
+        && let Some(Err(why)) = clock(core)
+    {
+        return Err(why);
+    }
+    let mut locked = store::lock()?;
+    let task = locked.book.find(id).cloned().ok_or_else(|| no_task(id))?;
+    let program = matches!(caller, Caller::Program(_));
+    if program {
+        refused_to_program(&task, verb)?;
+    }
+    match verb {
+        "run" => {
+            if run::running(&task.id) || task.now != 0 {
+                return Err(format!("{} runs now. Stop it first, or wait for it to end.", task.name));
+            }
+            if let Some(slot) = locked.book.find_mut(&task.id) {
+                slot.now = now;
+            }
+        }
+        "stop" => {
+            if !run::running(&task.id) {
+                return Err(format!("{} does not run now.", task.name));
+            }
+            if let Some(slot) = locked.book.find_mut(&task.id) {
+                slot.queued = None;
+            }
+            run::ask_to_stop(&task.id, if program { "Stopped by a program in a Terminal." } else { "Stopped by you." })?;
+        }
+        "pause" | "resume" => {
+            if let Some(slot) = locked.book.find_mut(&task.id) {
+                slot.on = verb == "resume";
+                // Its times while it was off are not missed.
+                slot.changed = now;
+                slot.queued = None;
+            }
+        }
+        "duplicate" => {
+            if program {
+                waiting_room(&locked.book)?;
+            }
+            if locked.book.tasks.len() >= store::MOST {
+                return Err(format!("A computer keeps at most {} tasks. Remove one first.", store::MOST));
+            }
+            let mut copy = task.clone();
+            copy.id = crate::chat::journal_id();
+            copy.name = format!("{} Copy", task.name).chars().take(100).collect();
+            (copy.made, copy.changed, copy.claimed, copy.queued, copy.now, copy.on) = (now, now, 0, None, 0, false);
+            let paths = task.file_paths();
+            copy.files = keep_files(&copy.id, &paths, &[])?;
+            locked.book.tasks.push(copy.clone());
+            locked.save()?;
+            drop(locked);
+            return Ok(J::obj().with("version", 1u64).with("task", told(&copy, now, &plain(core))).text());
+        }
+        _ => {
+            if run::running(&task.id) {
+                return Err(format!("{} runs now. Stop it first.", task.name));
+            }
+            locked.book.tasks.retain(|t| t.id != task.id);
+            locked.save()?;
+            store::forget(&task.id);
+            return Ok(J::obj().with("version", 1u64).with("removed", task.id.as_str()).text());
+        }
+    }
+    locked.save()?;
+    let task = locked.book.find(&task.id).cloned().unwrap_or(task);
+    drop(locked);
+    Ok(J::obj().with("version", 1u64).with("task", told(&task, now, &plain(core))).text())
 }
 
 /// Why a form's change did not go: the task changed since it was shown.

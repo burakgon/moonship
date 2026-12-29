@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 
 pub const NOT_FINISHED: &str = "The sign-in was not finished.";
 const NOT_THE_ONE: &str = "Paste the whole address the browser ended on.";
+const ANOTHER: &str = "This is not the address of this sign-in.";
 /// How much an agent's program may say in one sign-in: its tools, too.
 const MOST_SAID: usize = 16 << 20;
 
@@ -474,6 +475,13 @@ pub fn comes_back(url: &str) -> Option<String> {
     plain(named.next().filter(|_| named.next().is_none())?)
 }
 
+/// Where the browser of a sign-in at `url` comes back to on the computer it is
+/// opened on, for a client on another device that catches it there. None where
+/// it is an address of the web, or not to be told.
+pub fn returns(url: &str) -> Option<String> {
+    comes_back(url).filter(|back| own_place(back).is_some())
+}
+
 /// What `back` names of the computer it is opened on, its addresses and the
 /// port; none where it is an address of another one.
 pub fn own_place(back: &str) -> Option<(Vec<IpAddr>, u16)> {
@@ -513,7 +521,11 @@ pub fn pasted(url: &str, address: &str) -> Result<String, String> {
         // A service may be told it beforehand: the agent knows whether it is.
         None => place(&address).is_some(),
     };
-    if ended && whole && same { Ok(address) } else { Err(NOT_THE_ONE.into()) }
+    match (ended && whole, same) {
+        (true, true) => Ok(address),
+        (true, false) => Err(ANOTHER.into()),
+        (false, _) => Err(NOT_THE_ONE.into()),
+    }
 }
 
 /// Opens on this computer the address the browser of another one ended on,

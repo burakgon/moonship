@@ -11,6 +11,7 @@ use super::{Claude, Event};
 use crate::chat::drive::Driver;
 use crate::chat::drive::process::Process;
 use crate::chat::js::{self, J};
+use crate::mcp_list::signing;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,10 @@ pub(super) struct Parity {
     /// The server whose sign-in ends with a pasted address, by the key of
     /// the panel that gave it.
     pasted: HashMap<String, String>,
+    /// The servers whose sign-in was begun, by the keys that asked for it, and
+    /// the page each was sent to.
+    signing: HashMap<String, String>,
+    pages: HashMap<String, String>,
     /// The line run in the workspace now.
     shell: Option<Shell>,
     shells: u64,
@@ -172,8 +177,15 @@ impl Claude {
                 "context" => context(&answer, &self.folder, self.window),
                 "signin" => {
                     let mut told = J::obj();
+                    let server = self.parity.signing.remove(&key);
                     if let Some(url) = answer.str("authUrl") {
                         told.set("url", url);
+                        if let Some(back) = signing::returns(url) {
+                            told.set("returns", back);
+                        }
+                        if let Some(server) = server {
+                            self.parity.pages.insert(server, url.to_owned());
+                        }
                     }
                     told.set("waits", answer.get("callbackExpected").is_none_or(|c| *c != J::Bool(false)));
                     told.set("finish", true);
@@ -194,6 +206,7 @@ impl Claude {
     pub(super) fn panels_lost(&mut self) {
         for (_, (key, _)) in std::mem::take(&mut self.parity.looks) {
             self.parity.pasted.remove(&key);
+            self.parity.signing.remove(&key);
             self.events.push(Event::Answer(key, Err("Claude Code stopped before it answered.".into())));
         }
     }
@@ -220,9 +233,19 @@ impl Claude {
                 match request.str("act").unwrap_or_default() {
                     "on" | "off" => self.ask_claude(key, "toggle", "mcp_toggle", J::obj().with("serverName", server).with("enabled", request.str("act") == Some("on"))),
                     "reconnect" => self.ask_claude(key, "reconnect", "mcp_reconnect", J::obj().with("serverName", server)),
-                    "signin" => self.ask_claude(key, "signin", "mcp_authenticate", J::obj().with("serverName", server)),
+                    "signin" => {
+                        self.ask_claude(key, "signin", "mcp_authenticate", J::obj().with("serverName", &server))?;
+                        self.parity.pages.remove(&server);
+                        self.parity.signing.insert(key.to_owned(), server);
+                        Ok(None)
+                    }
                     "finish" => {
                         let address = request.str("address").map(str::trim).filter(|a| a.starts_with("http://") || a.starts_with("https://")).ok_or("Paste the whole address the browser ended on.")?;
+                        // One that a page opened is of the sign-in that was
+                        // begun, and goes nowhere else.
+                        if let Some(url) = self.parity.pages.get(&server) {
+                            signing::pasted(url, address)?;
+                        }
                         let more = J::obj().with("serverName", &server).with("callbackUrl", address);
                         self.ask_claude(key, "finish", "mcp_oauth_callback_url", more)?;
                         self.parity.pasted.insert(key.to_owned(), server);
