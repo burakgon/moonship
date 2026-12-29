@@ -19,6 +19,7 @@ mod anew;
 pub use anew::{BY_A_PERSON, NEW, OTHER};
 mod back;
 mod before;
+mod begins;
 mod beside;
 mod called;
 mod carry_on;
@@ -2045,6 +2046,9 @@ impl Talk {
                     }
                 }
                 self.limit_told();
+                if change.get("options").is_some() {
+                    self.tells_begins();
+                }
                 self.access_told();
                 if change.str("phase") == Some("starting") {
                     self.starts_anew();
@@ -2735,6 +2739,8 @@ impl Talk {
                     }
                 }
                 "option" => self.option(request, driver),
+                // What the chats of its profile begin with (0.54).
+                "begins" => self.begin_with(request),
                 "name" => match self.name(&key, request, driver) {
                     Some(result) => result,
                     None => return String::new(),

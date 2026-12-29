@@ -19,6 +19,13 @@ use crate::chat::js::J;
 /// Moonship's words, in their order, by what the program calls them.
 pub const WORDS: [(&str, &str); 4] = [("ask", "Ask Before Edits"), ("edits", "Accept Edits"), ("auto", "Auto"), ("full", "Full Access")];
 
+/// A word of what an agent may do unasked, as a person reads it: also of the
+/// two that are no choice of the control.
+pub fn called(access: &str) -> &str {
+    let others = [("plan", "Plan First"), ("dontAsk", "Don’t Ask")];
+    WORDS.iter().chain(&others).find(|(word, _)| *word == access).map_or(access, |(_, name)| name)
+}
+
 /// What a Helper may do with the next message, in the words that stand
 /// over one it was sent: it answers, or it may edit too.
 const HELPER: [(&str, &str); 2] = [("ask", "Ask"), ("edits", "Edits allowed")];
@@ -43,6 +50,9 @@ pub struct Access {
     /// What planning first means for this agent, as its program says it.
     pub plan_about: String,
     pub locked: bool,
+    /// What the chats of its profile begin with, by its word, and how that
+    /// profile is called: where its program tells it (0.54).
+    pub begins: Option<(String, String)>,
 }
 
 /// The key of a menu's row that cannot be chosen now, and is drawn so.
@@ -117,6 +127,7 @@ impl Access {
             plan: plan.and_then(|p| Some((p.str("id")?.to_owned(), planning, back.clone()))),
             plan_about: plan.and_then(|p| p.str("about")).unwrap_or_default().to_owned(),
             locked: shut(mode),
+            begins: mode.get("begins").and_then(|begins| Some((begins.str("access")?.to_owned(), begins.str("of")?.to_owned()))),
         })
     }
 
@@ -199,6 +210,15 @@ impl Access {
     /// Whether the choice of that id can be taken now.
     pub fn takes(&self, id: &str) -> bool {
         self.not.iter().all(|(of, _)| of != id)
+    }
+
+    /// The one in force as what the chats of its profile begin with, as a row
+    /// of a menu, under a rule, ticked where they do; its key has them do so.
+    pub fn begin_rows(&self) -> Vec<(String, bool, String)> {
+        let Some((kind, (begins, of))) = self.current.zip(self.begins.as_ref()) else { return vec![] };
+        let of = crate::app::text_field::visible(of);
+        let title = format!("Make This the Default for {of}\nNew chats and Terminals of {of} begin with {}", called(kind));
+        vec![(String::new(), false, "-".to_owned()), (title, begins == kind, format!("begins:{kind}"))]
     }
 
     /// Planning first as a row of a menu, under a rule, ticked while it

@@ -73,6 +73,8 @@ pub struct Acp {
     /// that it has not answered yet.
     said_mode: Option<String>,
     mode_asked: Option<(u64, String)>,
+    /// What its profile has it do unasked, while no mode is chosen here.
+    begins: Option<&'static str>,
     /// Its options as ACP's newer `configOptions` tell them.
     config: Vec<J>,
     commands: Vec<J>,
@@ -103,6 +105,19 @@ pub struct Acp {
     runs: u64,
     prompts: u64,
     notes: u64,
+}
+
+/// What a mode of that id lets an agent do, in the words every agent's are
+/// said in, or `plan`: each names its own.
+fn kind(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "default" => "ask",
+        "accept-edits" | "acceptEdits" | "autoEdit" | "auto-edit" | "auto_edit" => "edits",
+        "auto" => "auto",
+        "yolo" => "full",
+        "plan" => "plan",
+        _ => return None,
+    })
 }
 
 /// The question whether `who` may work in `folder`.
@@ -145,6 +160,7 @@ impl Acp {
             modes: J::Null,
             said_mode: None,
             mode_asked: None,
+            begins: crate::profiles::access::begins(who),
             config: Vec::new(),
             commands: Vec::new(),
             resume: None,
@@ -387,16 +403,16 @@ impl Acp {
             let choice = |m: &J| -> J {
                 let (id, name) = (m.str("id").unwrap_or_default(), m.str("name").unwrap_or_default());
                 let about = m.str("description").filter(|d| !d.is_empty()).unwrap_or(name);
-                match id {
-                    "default" => super::access_choice(id, "ask", about),
-                    "accept-edits" | "acceptEdits" => super::access_choice(id, "edits", about),
-                    "auto" => super::access_choice(id, "auto", about),
-                    "yolo" => super::access_choice(id, "full", about),
-                    "plan" => super::plan_choice(id, about),
-                    _ => J::obj().with("id", id).with("name", name).with("about", about),
+                match kind(id) {
+                    Some("plan") => super::plan_choice(id, about),
+                    Some(kind) => super::access_choice(id, kind, about),
+                    None => J::obj().with("id", id).with("name", name).with("about", about),
                 }
             };
-            let value = self.mode.clone().or_else(|| self.modes.str("currentModeId").map(str::to_owned)).unwrap_or_default();
+            // Chosen, or what its profile has it begin in, which it was asked
+            // for; else what it said last.
+            let asked = self.mode.as_ref().or(self.mode_asked.as_ref().map(|(_, mode)| mode)).or(self.said_mode.as_ref()).cloned();
+            let value = asked.or_else(|| self.modes.str("currentModeId").map(str::to_owned)).unwrap_or_default();
             let choices: Vec<J> = modes.iter().map(choice).collect();
             let shown = choices.iter().find(|c| c.str("id") == Some(value.as_str())).and_then(|c| c.str("name")).unwrap_or(value.as_str()).to_owned();
             let mut option = J::obj().with("id", "mode").with("name", "Mode").with("value", value.as_str()).with("shown", shown).with("choices", J::Arr(choices));
@@ -655,12 +671,20 @@ impl Acp {
         if let Some(model) = self.model.clone() {
             self.choose("model", &model);
         }
-        if let Some(mode) = self.mode.clone() {
+        if let Some(mode) = self.mode.clone().or_else(|| self.begins_in()) {
             self.choose("mode", &mode);
         }
         if let Some(effort) = self.effort.clone() {
             self.choose("effort", &effort);
         }
+    }
+
+    /// The mode its profile has it begin in, as it names it, where it has one
+    /// for that and is in another.
+    fn begins_in(&self) -> Option<String> {
+        let ids = self.modes.arr("availableModes").iter().filter_map(|mode| mode.str("id"));
+        let id = ids.clone().find(|id| kind(id).is_some_and(|kind| Some(kind) == self.begins))?;
+        (self.modes.str("currentModeId") != Some(id)).then(|| id.to_owned())
     }
 
     /// Tells the agent what is chosen, as it takes it.

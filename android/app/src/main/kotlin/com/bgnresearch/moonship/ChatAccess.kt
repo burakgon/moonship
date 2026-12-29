@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.bridge.ChatOption
 import com.bgnresearch.moonship.bridge.ChatState
 
 /** What the agent may do, in the same words for every agent (0.29, talk/access.rs): Ask Before Edits, Accept Edits, Auto and Full
@@ -43,7 +44,13 @@ internal class Access(
     val locked: Boolean,
     /** and why, where the chat says it. */
     val why: String?,
+    /** What the chats of its account begin with, where its computer says it (0.54). */
+    private val begins: ChatOption.Begins? = null,
 ) {
+    /** The one in force as what the chats of its account could begin with, and whether they do. */
+    val beginning: Beginning? get() = begins?.let { told -> current?.let { Beginning(it, told.of, told.kind == it) } }
+    data class Beginning(val kind: String, val of: String, val holds: Boolean)
+
     /** One of them: its choice's [id] and its [kind], its line, and [why] it cannot be chosen now. */
     class Way(val id: String, val kind: String, val about: String?, val why: String?)
     /** Plan First: its choice's [id], whether it is [on], the choice it goes [back] to, and [why] it cannot be chosen now. */
@@ -67,7 +74,7 @@ internal class Access(
                 else -> mode.shown
             }
             val back = if (held.isEmpty() || held == mode.value) choices.firstOrNull()?.id ?: "default" else held
-            return Access(choices, current, shown, plan?.let { Plan(it.id, planning, back, it.why) }, mode.locked, mode.why)
+            return Access(choices, current, shown, plan?.let { Plan(it.id, planning, back, it.why) }, mode.locked, mode.why, mode.begins)
         }
 
         /** The sign of a kind, or of a plan first. */
@@ -144,6 +151,17 @@ internal fun AccessSection(room: ChatRoom, access: Access, close: () -> Unit) {
             }
             Switch(plan.on, { turn() }, enabled = !shut,
                 colors = SwitchDefaults.colors(checkedTrackColor = ink.tint))
+        }
+    }
+    access.beginning?.let { begins ->
+        Row(Modifier.fillMaxWidth().clickable(enabled = room.there && !begins.holds, role = Role.Checkbox) {
+            room.begins(begins.kind)
+        }.padding(horizontal = 20.dp, vertical = 10.dp).testTag("access-begins"), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(t(R.string.access_begins, visibleText(begins.of)), color = if (room.there) ink.text else ink.quiet, fontSize = 16.sp)
+                Text(t(R.string.access_begins_line, visibleText(begins.of), t(Access.words(begins.kind))), color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
+            }
+            if (begins.holds) Glyph(G.Check, tint = ink.text, size = 18.dp)
         }
     }
     if (access.locked && access.why == null) Text(t(R.string.chat_locked), Modifier.padding(horizontal = 20.dp), color = ink.quiet, fontSize = 13.sp)

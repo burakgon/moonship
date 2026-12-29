@@ -30,9 +30,17 @@ struct ChatAccess: Equatable {
     /// None of them can be chosen now, and why, where the chat says it.
     let locked: Bool
     let why: String?
+    /// What the chats of its account begin with (0.54): the kind, empty where the agent decides, and how the
+    /// account is called. A computer of before does not say it.
+    let begins: Begins?
+
+    struct Begins: Equatable {
+        let kind: String
+        let of: String
+    }
 
     static func == (a: ChatAccess, b: ChatAccess) -> Bool {
-        a.choices == b.choices && a.current == b.current && a.locked == b.locked && a.why == b.why
+        a.choices == b.choices && a.current == b.current && a.locked == b.locked && a.why == b.why && a.begins == b.begins
             && a.plan?.id == b.plan?.id && a.plan?.on == b.plan?.on && a.plan?.back == b.plan?.back
             && a.plan?.why == b.plan?.why
     }
@@ -68,7 +76,20 @@ struct ChatAccess: Equatable {
         }
         locked = ChatStart.locked(mode)
         why = ChatStart.why(mode)
+        begins = mode["begins"].flatMap { told in
+            guard let kind = told["access"]?.string, let of = told["of"]?.string, !of.isEmpty else { return nil }
+            return Begins(kind: kind, of: of)
+        }
     }
+
+    /// The one in force as what the chats of its account could begin with, and whether they do.
+    var beginning: (kind: String, of: String, holds: Bool)? {
+        guard let begins, let current else { return nil }
+        return (current, begins.of, begins.kind == current)
+    }
+
+    /// What a person reads of a kind.
+    static func named(_ kind: String) -> String { words.first { $0.kind == kind }?.name ?? kind }
 
     /// As the choices of a menu, Plan First among them after those that ask.
     var items: [MenuChoice] {
@@ -182,6 +203,22 @@ struct ChatAccessSheet: View {
                             .toggleStyle(GreenSwitch())
                             .disabled(access.locked || plan.why != nil)
                             .accessibilityIdentifier("chat-access-plan")
+                        }
+                    }
+                    if let begins = access.beginning {
+                        Section {
+                            Button {
+                                feed.ask(["do": "begins", "access": begins.kind])
+                            } label: {
+                                ChatChoiceRow(
+                                    name: String(localized: "Default for \(begins.of)"),
+                                    about: String(
+                                        localized:
+                                            "New chats and Terminals of \(begins.of) begin with “\(ChatAccess.named(begins.kind))”."),
+                                    ink: nil, chosen: begins.holds)
+                            }
+                            .buttonStyle(ChoicePress()).disabled(begins.holds)
+                            .accessibilityIdentifier("chat-access-begins")
                         }
                     }
                 }

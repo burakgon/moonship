@@ -151,7 +151,8 @@ mod tests {
 
     #[test]
     fn what_all_turns_changed_together_is_counted_in_each_repository() {
-        let lab = std::env::temp_dir().join(format!("ms-talk-repositories-{}", std::process::id()));
+        // As a project's folder is named, with no link in it.
+        let lab = std::env::temp_dir().canonicalize().unwrap().join(format!("ms-talk-repositories-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&lab);
         let git = |folder: &Path, words: &[&str]| {
             let out = std::process::Command::new("git").arg("-C").arg(folder).args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"]).args(words).output().unwrap();

@@ -806,6 +806,9 @@
 "Plan First" = "Önce Planla";
 "It plans and changes nothing until you agree." = "Plan yapar; siz onaylayana kadar hiçbir şeyi değiştirmez.";
 "What It May Do" = "Neler Yapabilir";
+"Default for %@" = "%@ İçin Varsayılan";
+"New chats and Terminals of %@ begin with “%@”." = "%1$@ ile açılan yeni sohbetler ve Terminaller “%2$@” ile başlar.";
+"Make “%@” the Default" = "“%@” Varsayılan Olsun";
 "Give %@ Full Access?" = "%@ tam erişim alsın mı?";
 "Give Full Access" = "Tam Erişim Ver";
 "For every chat on this phone." = "Bu telefondaki tüm sohbetlerde.";

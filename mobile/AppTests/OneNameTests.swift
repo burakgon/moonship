@@ -33,6 +33,17 @@ import Testing
         talk.plan([:])
         try await talk.until { ChatAccess(talk.feed.state)?.plan?.on == true }
         #expect(ChatAccess(talk.feed.state)?.name == String(localized: "Plan First"))
+        // What the chats of its account begin with is said by a computer that knows it, and is the one it
+        // goes back to that can be made it.
+        #expect(ChatAccess(talk.feed.state)?.beginning == nil)
+        talk.options = mode("plan").map { $0.merging(["begins": ["access": "full", "of": "Work"]]) { $1 } }
+        talk.plan([:])
+        try await talk.until { ChatAccess(talk.feed.state)?.beginning != nil }
+        let begins = try #require(ChatAccess(talk.feed.state)?.beginning)
+        #expect(begins == ("ask", "Work", false))
+        talk.options = mode("all").map { $0.merging(["begins": ["access": "full", "of": "Work"]]) { $1 } }
+        talk.plan([:])
+        try await talk.until { ChatAccess(talk.feed.state)?.beginning?.holds == true }
     }
 
     /// A pull request's words name the agent they go to, where it is one.

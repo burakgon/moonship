@@ -76,6 +76,10 @@
     <string name="access_auto_line">Decides alone what is safe to do, and asks about the rest.</string>
     <string name="access_full_line">Changes files and runs commands without asking.</string>
     <string name="access_plan">Plan First</string>
+    <!-- The first is an account's name, the second what its chats may do, as "Full Access". -->
+    <string name="access_begins">Default for %1$s</string>
+    <string name="access_begins_line">New chats and Terminals of %1$s begin with “%2$s”.</string>
+    <string name="access_begins_make">Make “%1$s” the Default</string>
     <string name="access_plan_line">It plans and changes nothing until you agree.</string>
     <string name="access_full_title">Give Full Access?</string>
     <string name="access_full_body">%1$s then changes files and runs every command without asking you first, until you choose otherwise.</string>

@@ -120,6 +120,8 @@ fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) ->
         background::resumed(&mut args, keeps.as_deref());
     }
     crate::conversations::moved::resumed(agent, &mut args, keeps.as_deref(), &folder.to_string_lossy());
+    // What this start says that it may do stands over what its profile says.
+    let before = crate::profiles::access::under(agent, before, &args);
     let words = [&before[..], &args].concat();
     if agent == Agent::Codex {
         codex::start::apart(&mut command, &words, &folder);

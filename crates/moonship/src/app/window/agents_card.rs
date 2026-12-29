@@ -303,6 +303,16 @@ impl Viewer {
                 self.offer_at(view, menu, Some(under));
                 self.menu_to_end(under);
             }
+            Outcome::Accesses(under) => {
+                // The form's are said of no profile.
+                let id = if card.adding.is_some() { Some(String::new()) } else { card.chosen_id().map(str::to_owned) };
+                let Some(id) = id else { return };
+                let mut menu = Menu::new();
+                for (label, holds, value) in card.accesses() {
+                    menu.choose(label, holds, Offer::AgentChange(card.tab, id.clone(), Change::Access(value)));
+                }
+                self.offer_at(view, menu, Some(under));
+            }
             Outcome::Models(under) | Outcome::Efforts(under) => {
                 let effort = matches!(outcome_kind, Some(true));
                 // The form's are said of no profile.

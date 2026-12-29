@@ -18,7 +18,7 @@ use super::super::{
     theme::{Rgb, Theme, scale as the_scale},
 };
 use super::environment::{self, Copied, DOTS, Half, Kept};
-use super::{Act, Agents, Given, COPIED, COPIED_FOR, COPY, Control, End, FOLDER, MISSING, Pick, Section, UPDATE, UPDATING, effort_offers, has_login, limits, model_label, sign_ins};
+use super::{Act, Agents, Given, COPIED, COPIED_FOR, COPY, Control, End, FOLDER, MISSING, Pick, Section, UPDATE, UPDATING, access_offers, effort_offers, has_login, limits, model_label, sign_ins};
 use crate::agents::Agent;
 use crate::updates;
 use crate::usage::Problem;
@@ -39,6 +39,9 @@ pub use set_up::Set;
 const WIDE: f64 = 900.;
 /// What is said under a program's field.
 const INSTALLED: &str = "Empty runs the one installed.";
+/// The row of what an account's chats and Terminals may do unasked, called as
+/// a task's is.
+const MAY: &str = "What it may do";
 const HIGH: f64 = 660.;
 const MARGIN: f64 = 24.;
 const LEAST: f64 = 560.;
@@ -211,6 +214,8 @@ pub enum Outcome {
     /// The models of the chosen account, and its efforts.
     Models(Rect),
     Efforts(Rect),
+    /// What it may do unasked.
+    Accesses(Rect),
     SignIn(usize, Box<Profile>),
     /// The system's panel, for the folder of the form's sign-in.
     ChooseFolder,
@@ -1414,6 +1419,11 @@ impl Agents {
             if let Some(why) = said(Control::NewModel).or_else(|| said(Control::NewEffort)) {
                 beside(&mut parts, &mut y, row, after, why);
             }
+            if let Some((access, ..)) = access_offers(adding.agent, &adding.arguments.value).into_iter().find(|(_, holds, _)| *holds) {
+                let row = set(&mut parts, &mut y, MAY);
+                let wide = crate::app::look::select_wide(&access, scale).min(row.width);
+                parts.push((Part::Select(Control::NewAccess, access), centred(row, wide, CONTROL)));
+            }
             let row = set(&mut parts, &mut y, "Arguments");
             let example = match adding.agent {
                 Agent::Claude => "e.g. --chrome",
@@ -1833,6 +1843,16 @@ impl Agents {
                 line(&mut parts, &mut y, value_x, section.said(why), Ink::Blocked);
             }
         }
+        // What its chats and Terminals begin with, that it may do unasked.
+        if let Some((access, ..)) = access_offers(profile.agent, &profile.arguments).into_iter().find(|(_, holds, _)| *holds) {
+            let row = set(&mut parts, &mut y, MAY);
+            let access = self.on_its_way(Control::Access).map_or(access, str::to_owned);
+            let wide = select_w(&access).min(row.width);
+            parts.push((Part::Select(Control::Access, access), centred(row, wide, CONTROL)));
+            if let Some(why) = self.refusal(Control::Access) {
+                line(&mut parts, &mut y, value_x, section.said(why), Ink::Blocked);
+            }
+        }
         let row = set(&mut parts, &mut y, "Arguments");
         // An example of the agent's own where it has one.
         let example = match profile.agent {
@@ -2107,7 +2127,7 @@ impl Agents {
                 && matches!(
                     spot,
                     Spot::Field(Control::Add | Control::NewProgram | Control::NewArguments | Control::NewHome | Control::EnvName(_) | Control::EnvValue(_))
-                        | Spot::Select(Control::NewModel | Control::NewEffort)
+                        | Spot::Select(Control::NewModel | Control::NewEffort | Control::NewAccess)
                         | Spot::FormAgent(_)
                         | Spot::FormSignIn(_)
                         | Spot::ChooseFolder
@@ -2121,7 +2141,7 @@ impl Agents {
         }
         matches!(
             spot,
-            Spot::Select(Control::Model | Control::Effort)
+            Spot::Select(Control::Model | Control::Effort | Control::Access)
                 | Spot::OwnLogin(_)
                 | Spot::SharedLogin(_)
                 | Spot::Remove(_)
@@ -2206,6 +2226,7 @@ impl Agents {
             Spot::SharedLogin(id) => self.own_login(&id, false, waker),
             Spot::Field(control) => self.focus = Some(Spot::Field(control)),
             Spot::Select(Control::Model | Control::NewModel) => return Outcome::Models(layout.rect(self, &spot).unwrap_or_default()),
+            Spot::Select(Control::Access | Control::NewAccess) => return Outcome::Accesses(layout.rect(self, &spot).unwrap_or_default()),
             Spot::Select(Control::Fallback) => return Outcome::Fallback(layout.rect(self, &spot).unwrap_or_default()),
             Spot::Colour(hue) => {
                 let colour = hue.and_then(|hue| crate::profiles::COLOURS.get(hue)).copied().unwrap_or_default().to_owned();

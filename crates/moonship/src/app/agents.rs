@@ -317,6 +317,21 @@ pub fn effort_offers(agent: Agent, listed: Option<&[crate::models::Model]>, mode
     choices.into_iter().map(|choice| (choice.name, choice.holds, choice.value)).collect()
 }
 
+/// What the select of what an account may do unasked offers (0.54): Default,
+/// which leaves it to the agent, then each its program can be started with, and
+/// what its `arguments` say where that is none of these. None for an agent
+/// that is not told it. Each its label, whether it holds, and its value.
+pub fn access_offers(agent: Agent, arguments: &str) -> Vec<(String, bool, String)> {
+    use crate::profiles::access;
+    let now = crate::settings::words(arguments).and_then(|words| access::said(agent, &words));
+    // An agent that has no word for one asks by default.
+    let offered = access::offered(agent);
+    let other = now.filter(|now| !offered.is_empty() && !offered.contains(now));
+    let row = |access: &str| (super::talk::access::called(access).to_owned(), now == Some(access), access.to_owned());
+    let default = (!offered.is_empty()).then(|| ("Default".to_owned(), now.is_none(), String::new()));
+    default.into_iter().chain(offered.iter().map(|access| row(access))).chain(other.map(row)).collect()
+}
+
 /// What a model's select says: the label of the one that holds.
 pub fn model_label(listed: Option<&[crate::models::Model]>, model: &str) -> String {
     model_offers(listed, model).into_iter().find(|(_, holds, _)| *holds).map_or_else(|| "Default".to_owned(), |(label, ..)| label)
@@ -555,6 +570,8 @@ pub enum Pick {
 pub enum Change {
     Model(String),
     Effort(String),
+    /// What it may do unasked, by its word; none for the agent's own way.
+    Access(String),
     File,
     /// Since 0.29: the profile started in its place while its plan is used
     /// up, by id, none for none; whether pickers show it; its colour, none
@@ -571,6 +588,8 @@ pub enum Control {
     Arguments,
     Model,
     Effort,
+    /// What it may do unasked, which stands in its arguments.
+    Access,
     Home,
     Remove,
     Add,
@@ -588,6 +607,7 @@ pub enum Control {
     NewArguments,
     NewModel,
     NewEffort,
+    NewAccess,
     /// The folder a profile being made signs in with, where it is one
     /// that is there already.
     NewHome,
@@ -606,6 +626,7 @@ impl Control {
             Control::Arguments => "arguments",
             Control::Model => "model",
             Control::Effort => "effort",
+            Control::Access => "access",
             Control::Home => "home",
             Control::Remove => "remove",
             Control::Add => "add",
@@ -617,6 +638,7 @@ impl Control {
             Control::NewArguments => "new-arguments",
             Control::NewModel => "new-model",
             Control::NewEffort => "new-effort",
+            Control::NewAccess => "new-access",
             Control::NewHome => "new-home",
             Control::Fallback => "fallback",
             Control::Shown => "pickers",
@@ -1320,7 +1342,7 @@ impl Agents {
                     && let Some((control, _)) = self.form_refusal()
                 {
                     self.focus = match control {
-                        Control::NewModel | Control::NewEffort => Some(Spot::Select(control)),
+                        Control::NewModel | Control::NewEffort | Control::NewAccess => Some(Spot::Select(control)),
                         Control::Add | Control::NewProgram | Control::NewArguments | Control::NewHome => Some(Spot::Field(control)),
                         // Under the row of the variable it names.
                         Control::Variable => {
@@ -1682,6 +1704,11 @@ impl Agents {
                     adding.model = model;
                 }
                 Change::Effort(effort) => adding.effort = effort,
+                // It stands in the arguments, where the person reads it.
+                Change::Access(access) => match crate::profiles::access::written(adding.agent, &adding.arguments.value, &access) {
+                    Ok(arguments) => adding.arguments = TextField::new(arguments, false),
+                    Err(why) => self.refused = Some((self.tab, String::new(), Control::Add, format!("arguments: {why}"))),
+                },
                 Change::File | Change::Fallback(_) | Change::Shown(_) | Change::Colour(_) => {}
             }
             adding.asked = false;
@@ -1706,6 +1733,14 @@ impl Agents {
                 self.queue(id, Control::Effort, words, false, crate::models::effort_label(&effort), waker);
             }
             Change::Effort(_) | Change::File => {}
+            Change::Access(access) => {
+                let Some((shown, false, _)) = access_offers(profile.agent, &profile.arguments).into_iter().find(|(.., value)| *value == access) else { return };
+                // Said as its arguments, which a computer of any version takes.
+                match crate::profiles::access::written(profile.agent, &profile.arguments, &access) {
+                    Ok(arguments) => self.queue(id, Control::Access, vec![vec!["set".to_owned(), id.to_owned(), "arguments".to_owned(), arguments]], false, shown, waker),
+                    Err(why) => self.refused = Some((self.tab, id.to_owned(), Control::Access, why)),
+                }
+            }
             Change::Fallback(to) if to != profile.fallback => {
                 let shown = self.sections[section].profile(&to).map_or_else(|| "None".to_owned(), |to| to.title.clone());
                 self.queue(id, Control::Fallback, vec![vec!["set".to_owned(), id.to_owned(), "fallback".to_owned(), to]], false, shown, waker);
@@ -2034,6 +2069,16 @@ impl Agents {
         match effort {
             true => effort_offers(profile.agent, listed, &profile.model, &profile.effort),
             false => model_offers(listed, &profile.model),
+        }
+    }
+
+    /// What the select of what the chosen account may do unasked offers, or
+    /// the form's.
+    pub fn accesses(&self) -> Vec<(String, bool, String)> {
+        match (&self.adding, self.chosen_profile()) {
+            (Some(adding), _) => access_offers(adding.agent, &adding.arguments.value),
+            (None, Some(profile)) => access_offers(profile.agent, &profile.arguments),
+            (None, None) => Vec::new(),
         }
     }
 

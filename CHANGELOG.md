@@ -32,9 +32,11 @@
 - Beside Default stands which level of effort that is, as Medium (Default).
 - ⌘1 to ⌘9 take one of the first nine models of the list, and ⌥⌘Y (Ctrl+Shift+Alt+Y on Linux) opens what the agent may do.
 - On Linux, words copied from a page keep their links as you paste them, and “+” offers folders, too.
+- A press in a long text puts the cursor there, and nothing moves: it took its line to the top of the field. Choosing words goes on past the edge while you hold the pointer there, and the bar beside a long text can be dragged.
 
 ### New work
 
+- What a new chat may do from its start is chosen in its profile: What it may do, in Settings › Agents, is one of Ask Before Edits, Accept Edits, Auto and Full Access. Make This the Default, last in the menu of what the agent may do, sets it from a chat, on the phones too. For Claude Code, Codex and Antigravity; the profile’s Terminals begin with it as well.
 - A key you paste into the first message stands there by its name, and the agent is told in which file it lies, as in a chat.
 - New Work with This… in the menu of an answer or of your message opens the page of new work with those words quoted.
 - A link can fill in that page: “moonship://new?prompt=…”, with agent, model and project. It starts nothing, and the page says that a link wrote the words. Copy as a Link makes one.
@@ -42,7 +44,7 @@
 ### On your phone (iPhone 166, Android 63)
 
 - The field is made anew here, too: words over the whole width, one row of buttons below, and a tap anywhere in it brings the keyboard. It grows with what you write, and a long text can have nearly all of the screen.
-- Share words, links, pictures and files from any app into a conversation or into new work. They wait there as a draft.
+- Share words, links, pictures and files from any app into a conversation or into new work, on the iPhone up to 32 MB at once. They wait there as a draft.
 - Agents at work stand on the lock screen, on the iPhone in the Dynamic Island as well. Widgets show which conversations wait for you and what your plans have left. With the app locked they show numbers and no names.
 - Answer an agent from its alert: allow, don’t allow, or write. What deletes something is never allowed from there. On Android, alerts can come while Moonship is closed; that is off at first, and says what it costs in battery.
 - Films and recordings play in the chat, in a small window too. Another agent can go on in the chat, and scheduled tasks stand in About.
@@ -56,10 +58,14 @@
 
 ### Mended
 
+- A chat begins with what its profile lets its agent do. One whose arguments say “dangerously skip permissions” showed Accept Edits or Ask Before Edits until its agent ran, Codex and Antigravity never heard of it, and once you had agreed to a plan Claude Code went on asking instead of going back to Full Access.
+- What you choose in a chat holds there. After each new start of Claude Code the profile’s own option stood over it.
 - A model for dictation that could not be loaded no longer loses what you said: Try Again has it written.
 - The list of Claude Code’s models says which version each is, as Opus 5.6. Its newest versions tell the family alone, and so did the list.
 - The ring beside Send measures against the size at which you have the conversation compacted, where you set one.
 - A chat that was cut off as its Terminal closed always says that this is why.
+- On the phones the Terminal of Claude Code goes with your finger as far as you throw it. The text stood still again and again, because Claude Code gives what is above its screen only a few rows at a time, and each took the way to the computer and back. The phone now has the last 400 rows or so beforehand, all at once. The computer needs 0.54, too.
+- On the phones the marks of Claude Code look in a Terminal as on the computer. The round one before each message was a coloured emoji, and on Android an empty box stood where it says which mode is on.
 - iPhone and iPad: a long press anywhere in a chat’s field brings Paste, and not only one on the line itself.
 
 ## 0.53.2 · 2026-12-29

@@ -352,6 +352,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     }
 
     fun option(id: String, value: String) = press { line.option(id, value) }
+    fun begins(access: String) = press { line.begins(access) }
 
     private val offered = ReadOnce<List<JSONObject>>(host.scope)
     /** The agent's commands for "/". */

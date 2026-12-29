@@ -297,8 +297,9 @@ project, which are left out; for Antigravity, which sets none, it is the first m
 A chat of Codex's own (0.23) is held at the server every Codex of the person shares (ADR-0023), the one a follower
 joins: the chat starts it as Codex does (`codex app-server daemon start`, from 0.156) or joins the one that runs, and
 begins its conversation there (`thread/start`, in the chat's folder) with the first message, which is the journal's
-`session` from then on. What was chosen before it (model, effort, mode) is the conversation's from its start; nothing
-else is chosen for Codex: its own settings say how it may work. An access chosen in the chat is told as a kind of
+`session` from then on. What was chosen before it (model, effort, mode) is the conversation's from its start, and where
+no mode was, the access its profile's arguments stand for (0.54, "What a chat begins with" below); nothing else is
+chosen for Codex: its own settings say how it may work. An access chosen in the chat is told as a kind of
 sandbox, and with the one in which Codex writes (`workspaceWrite`) goes what the person's settings give it beside that: a
 network, further folders to write in, temporary folders left out. The conversation's `config` gives its commands the
 variables of its project and the ports of its workspace (`shell_environment_policy.set`), and leaves out by name what
@@ -610,7 +611,9 @@ STATE:
           A choice of "mode" may carry, since 0.29, "access":"ask|edits|auto|full": what it lets the agent do unasked,
           the same four for every agent, its `name` "Ask Before Edits", "Accept Edits", "Auto", "Full Access" and its `about`
           what that means for this agent; or "plan":true for the mode that plans first and changes nothing ("Plan
-          First"). While the plan's choice holds, the option has "before": the access choice it goes back to. A client
+          First"). While the plan's choice holds, the option has "before": the access choice it goes back to.
+          The option has "begins":{"access":"full","of":"Work"} (0.54) in a chat whose profile can say what its agent
+          does unasked: that word, "" where it says nothing, and the profile's name. `begins` below changes it. A client
           shows the access choices as one control and the plan's as a switch beside it; choices with neither are the
           agent's own and are shown as they are. A client before 0.29 shows every choice by its name.
           An option, or a single choice, may have "why":"Once it is quiet." (0.38): it cannot be chosen now, the
@@ -1492,6 +1495,27 @@ program's clock. One read back from a record that does not say has none.
             `{"why":"its files were in ~ then."}` and neither `files`, `add` nor `del`: going back to it takes back
             words alone, and a client says that with this `why`, as wherever a turn's files are not kept.
 
+### What a chat begins with
+
+What an agent does unasked is kept in its profile's `arguments` and nowhere else, in the words of its own program
+(`profiles/access.rs`, 0.54), so its Terminals begin with it and an earlier Moonship reads it too. A chat passes none
+of those words to its agent. It begins in the mode they stand for, and its option "mode" says so before the agent runs:
+
+| | ask | edits | auto | full |
+|---|---|---|---|---|
+| Claude Code | `--permission-mode default` | `… acceptEdits` | `… auto` | `--dangerously-skip-permissions` |
+| Codex | `-a on-request -s read-only` | `-a on-request -s workspace-write` | `--approve-for-me` | `--dangerously-bypass-approvals-and-sandbox` |
+| Antigravity | nothing said | `--mode accept-edits` | `--mode auto` | `--dangerously-skip-permissions` |
+
+Claude Code takes `--dangerously-skip-permissions` over every `--permission-mode`, so a chat that was started with it
+came back to it at each start of its program, whatever had been chosen. It is started with
+`--allow-dangerously-skip-permissions` and its mode instead. A mode chosen in a chat is that chat's, also at the next
+start of its program. After a restart of the computer it is kept only where it lets the agent do less than its profile.
+A plan that was agreed to goes back to the mode before it, and in a chat that began in the plan's to its profile's:
+Claude Code itself goes back to asking. A new conversation in the same Codex chat goes on with the access in force.
+Codex and Antigravity are told a mode where the chat is their own; a conversation a Terminal shows keeps what it was
+started with.
+
 ### Going on in another folder
 
 A conversation that began without a project goes on in one once it has become that (0.50; docs/projects.md, ADR-0048).
@@ -2190,6 +2214,11 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      a window's `send` within a quarter of a second after
                                                                      planning was refused to it is refused for the same
                                                                      reason
+    {"key","do":"begins","access":"ask|edits|auto|full|"}            (0.54) what new chats and Terminals of this chat's
+                                                                     profile may do unasked from now on, as `moonship
+                                                                     profiles set ID access` writes it; "" leaves it to the
+                                                                     agent's own settings. This chat stays as it is, and
+                                                                     its option tells the new `begins`
     {"key","do":"edit","id":"i44","text","files"?} {"do":"drop","id":"i44"} {"do":"go"}   the queue; go: send the held ones;
                                                                      `"as":"one"` (0.51, where `can` has "together") sends
                                                                      all that waits as one message, each under the one

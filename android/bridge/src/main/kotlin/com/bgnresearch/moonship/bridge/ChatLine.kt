@@ -76,6 +76,13 @@ class ChatOption internal constructor(val json: JSONObject) {
     val holds: String = value.ifEmpty { own.orEmpty() }
     /** While the plan's choice holds: the access choice it goes back to (0.29). */
     val before: String? = (json.opt("before") as? String)?.ifEmpty { null }
+    /** What the chats of its account begin with (0.54): the kind, empty where the agent decides, and how the account is called. */
+    val begins: Begins? = json.optJSONObject("begins")?.let { told ->
+        val (kind, of) = (told.opt("access") as? String) to (told.opt("of") as? String)
+        if (kind == null || of.isNullOrEmpty()) null else Begins(kind, of)
+    }
+
+    data class Begins(val kind: String, val of: String)
 
     /** [access]: what it lets the agent do unasked, the same four words for every agent (0.29): ask, edits, auto, full.
      * [plan]: the choice that plans first and changes nothing. A choice with neither is the agent's own. [why] it cannot be chosen now. */
@@ -640,6 +647,8 @@ class ChatLine(
     /** Ends a server that the conversation started (0.53). */
     suspend fun endServer(port: Int) = press(JSONObject().put("do", "end-server").put("port", port))
     suspend fun option(id: String, value: String) = press(JSONObject().put("do", "option").put("id", id).put("value", value))
+    /** The chats and Terminals of its account begin with [access] from now on (0.54). */
+    suspend fun begins(access: String) = press(JSONObject().put("do", "begins").put("access", access))
     suspend fun edit(id: String, text: String) = ask(JSONObject().put("do", "edit").put("id", id).put("text", text))
     suspend fun drop(id: String) = ask(JSONObject().put("do", "drop").put("id", id))
     suspend fun go() = press(JSONObject().put("do", "go"))

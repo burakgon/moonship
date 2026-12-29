@@ -259,7 +259,12 @@ private fun MenuRows.mayRows(room: ChatRoom, chat: ChatState, access: Access?, s
         choices(room, mode, said) { t(R.string.who_own, it) }
         if (mode.locked) item(mode.why?.let(said) ?: t(R.string.chat_locked), tag = "mode-why", enabled = false) {}
     } }
-    if (access != null) group { item(t(R.string.who_may_more), G.Hand, "chat-may") { opens(FootPage.May) } }
+    if (access != null) group {
+        access.beginning?.takeIf { !it.holds }?.let { begins ->
+            item(t(R.string.access_begins_make, t(Access.words(begins.kind))), G.Check, "access-begins", note = visibleText(begins.of), enabled = there) { room.begins(begins.kind) }
+        }
+        item(t(R.string.who_may_more), G.Hand, "chat-may") { opens(FootPage.May) }
+    }
 }
 
 private fun MenuGroup.choices(room: ChatRoom, option: ChatOption, said: (String) -> String, own: (String) -> String) {

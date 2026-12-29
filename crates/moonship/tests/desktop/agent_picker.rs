@@ -797,6 +797,7 @@ fn in_a_window_700_wide_or_500_high_or_lower_the_picker_lies_inside_it_in_each_u
     until(|| line(&mut app, "picker-open-as chat ").ends_with(" chosen"));
     app.pick("Claude Code · Work");
     until(|| model_chip(&mut app).contains(" | Claude Code · Work | ") && !model_chip(&mut app).ends_with(" | -"));
+    talking::stands(&mut app);
     // What each use holds where the window has room for all of it.
     let uses = ["fixed", "open wide", "choose"];
     let mut all = vec![];

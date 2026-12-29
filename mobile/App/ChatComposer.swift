@@ -1152,6 +1152,15 @@ private struct MayMenu: View, Equatable {
     @ViewBuilder private var rows: some View {
         if let access {
             modes(access.items, choice(access), locked: access.locked, why: access.why)
+            if let begins = access.beginning, !begins.holds {
+                Button {
+                    feed.ask(["do": "begins", "access": begins.kind])
+                } label: {
+                    Text("Make “\(ChatAccess.named(begins.kind))” the Default")
+                    Text(verbatim: begins.of)
+                }
+                .accessibilityIdentifier("chat-mode-begins")
+            }
             Button("What It May Do…", systemImage: "hand.raised") { feed.sheet = .access }
         } else if let mode {
             if !ChatStart.choices(mode).isEmpty {

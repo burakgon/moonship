@@ -2857,3 +2857,4 @@
 "Stop it first." = "Önce durdurun.";
 "The chat is not there any more." = "Sohbet artık orada yok.";
 "That is another account of %@: use “Continue as” in the menu for it." = "Bu, başka bir %@ hesabı: bunun için menüdeki “Şu Hesapla Sürdür” satırını kullanın.";
+"This agent is not told by its profile what it may do." = "Bu ajanın neler yapabileceği profilinde seçilmiyor.";

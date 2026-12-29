@@ -101,6 +101,10 @@ impl Claude {
     pub(super) fn told_mode(&mut self, frame: &J) {
         if let Some(mode) = frame.str("permissionMode").or_else(|| frame.str("current_permission_mode")) {
             self.asking.mode = told_mode(mode);
+            // One it was asked for and has not taken yet is the later word.
+            if self.mode_asked.is_none() {
+                self.is_in(self.asking.mode.clone());
+            }
         }
     }
 

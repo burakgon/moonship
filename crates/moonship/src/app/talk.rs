@@ -1035,7 +1035,11 @@ impl Talks {
                         _ if card.is_some() => Pointer::Link,
                         (Some(composer::Press::Field), _) if thing.as_ref().is_some_and(|thing| talk.opens_thing(thing)) => Pointer::Link,
                         _ if talk.card_field_at(m.x, m.y) => Pointer::Text,
-                        (Some(composer::Press::Field), _) => Pointer::Text,
+                        // On the bar beside its words it is no place in them.
+                        (Some(composer::Press::Field), _) => {
+                            let place = talk.field_place();
+                            if talk.field().on_bar(m.x, m.y, place, scale) { Pointer::Arrow } else { Pointer::Text }
+                        }
                         (Some(composer::Press::Said), _) if talk.composer.said_in().is_none() => Pointer::Arrow,
                         (Some(_), _) => Pointer::Link,
                         (None, Some(Hit::Read(reading::Spot::Card | reading::Spot::Messages))) => Pointer::Arrow,

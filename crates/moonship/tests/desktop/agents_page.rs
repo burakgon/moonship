@@ -433,6 +433,7 @@ fn a_new_profiles_form_that_is_left_is_there_again_with_new_profile() {
     app.click("button agents-add local");
     see(&mut app, "\nagents-form add local ");
     app.ask("commit Nightly");
+    wheel_detail(&mut app, -40);
     app.click("agents-field new-arguments");
     app.ask("commit --verbose");
     app.click("agents-account local.codex");
@@ -686,6 +687,24 @@ fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_
     app.choose("Opus 5.5");
     until(|| profiles_file(&host.0).contains("\nmodel = claude-opus-5-5\n"));
     assert!(profiles_file(&host.0).contains("\neffort = low\n"), "{}", profiles_file(&host.0));
+    // What it may do unasked stands in its arguments, before those it has;
+    // an agent that is not told it has no such choice.
+    holds(&mut app, "agents-select access ", " | Default");
+    settled(&mut app);
+    assert_eq!(app.menu_from("agents-select access"), ["Default", "Ask Before Edits", "Accept Edits", "Auto", "Full Access"], "{}", app.scene());
+    app.choose("Full Access");
+    until(|| profiles_file(&host.0).contains("\narguments = --dangerously-skip-permissions --chrome\n"));
+    holds(&mut app, "agents-select access ", " | Full Access");
+    holds(&mut app, "agents-field arguments ", " | --dangerously-skip-permissions --chrome");
+    settled(&mut app);
+    app.menu_from("agents-select access");
+    app.choose("Default");
+    until(|| profiles_file(&host.0).contains("\narguments = --chrome\n"));
+    app.click("agents-account local.pi");
+    see(&mut app, "\nagents-detail local.pi ");
+    assert!(!app.scene().contains("\nagents-select access "), "{}", app.scene());
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
     // A name the computer keeps; one it refuses stands under the field in
     // its words, and the field has what it had.
     settled(&mut app);
@@ -1707,7 +1726,7 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     // Tab goes through it in the order it is drawn, and Shift-Tab back.
     app.click("agents-field add");
     let mut order = vec![focus_of(&mut app)];
-    for _ in 0..14 {
+    for _ in 0..15 {
         send_key(&mut app, TAB, 0);
         order.push(focus_of(&mut app));
     }
@@ -1720,6 +1739,7 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
         "agents-field new-program",
         "agents-choose-program local.claude@work",
         "agents-select new-model",
+        "agents-select new-access",
         "agents-field new-arguments",
         "agents-field env-name",
         "agents-field env-value",

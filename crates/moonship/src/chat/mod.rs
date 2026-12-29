@@ -698,15 +698,18 @@ fn program(start: Start) -> Result<(), String> {
             }
             let agent = talk.head.str("agent").map(str::to_owned);
             let chosen = |id: &str| talk.head.str(id).filter(|v| !v.is_empty()).map(str::to_owned);
-            let mode = if opened == As::Before { None } else { chosen("mode") };
+            // Of another day it goes on in the mode of the person's own
+            // settings, and in one chosen here where that lets it do less than
+            // its profile.
+            let narrower = |mode: &String| agent.as_deref().and_then(agent_of).is_some_and(|agent| crate::profiles::access::lets_less(agent, mode));
+            let mode = chosen("mode").filter(|mode| opened != As::Before || narrower(mode));
             let driver: Box<dyn drive::Driver> = match agent.as_deref() {
                 _ if talk.head.flag("play") => Box::new(play::load("/dev/null")?.1),
                 Some("claude") => {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
                     // Opening never starts the agent: the next message does,
-                    // with the model and effort chosen, and after a reboot in
-                    // the mode of the person's own settings (rule 7).
+                    // with the model and effort chosen (rule 7).
                     // One that was taken up again without an effort works as
                     // hard as its profile says.
                     let effort = chosen("effort").or_else(|| crate::profiles::effort(crate::agents::Agent::Claude));

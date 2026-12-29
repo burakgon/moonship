@@ -368,6 +368,17 @@ class ChatFootTest {
         assertEquals("a computer of before says no reason", null to true, told("locked" to true).option("model")!!.let { it.why to it.locked })
     }
 
+    /** What the chats of its account begin with is said by a computer that knows it; the mode that holds can be made it. */
+    @Test fun theModeThatHoldsCanBeWhatTheChatsOfItsAccountBeginWith() {
+        fun told(value: String, begins: JSONObject?) = Access.of(state(mode(value).apply { getJSONArray("options").getJSONObject(0).putOpt("begins", begins) }))!!
+        val work = JSONObject().put("access", "full").put("of", "Work")
+        assertNull("a computer of before", told("default", null).beginning)
+        assertNull(told("default", JSONObject().put("access", "full")).beginning)
+        assertEquals(Access.Beginning("ask", "Work", false), told("default", work).beginning)
+        assertEquals(Access.Beginning("full", "Work", true), told("bypass", work).beginning)
+        assertEquals(Access.Beginning("ask", "Work", false), told("default", JSONObject(work.toString()).put("access", "")).beginning)
+    }
+
     @Test fun anAgentIsUsedUpByWhatHoldsForItsOwnModelAlone() {
         fun week(scope: String, used: Double, resets: Long? = 900) = PlanWindow(PlanWindow.Kind.Week, scope, used, resets, false)
         fun plan(vararg windows: PlanWindow, show: Int? = null) = PlanReading("Max", windows.toList(), show)

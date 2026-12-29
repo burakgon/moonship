@@ -22,6 +22,7 @@
 use crate::agents::{Agent, OFFERED};
 use std::path::{Path, PathBuf};
 
+pub mod access;
 pub mod elsewhere;
 
 /// What a profile may say, in the order the file is written in.
@@ -167,13 +168,16 @@ pub fn chat_takes_arguments(agent: Agent) -> bool {
 /// take every option with what follows it but those the chat sets itself,
 /// and no word before the first option, which would be a message. An agent
 /// over ACP takes them all, before what starts its ACP mode. Codex's chats
-/// share one server, and Antigravity's and OpenCode's take none.
+/// share one server, and Antigravity's and OpenCode's take none. What a chat
+/// may do unasked is told it by the mode it begins in (`access`), never by one
+/// of these: Claude Code takes its flag for everything over any mode.
 pub fn chat_words(agent: Agent, words: &[String]) -> Vec<String> {
-    const OWN: [&str; 27] = [
+    const OWN: [&str; 29] = [
         "-p", "--print", "--input-format", "--output-format", "--json-schema", "--verbose", "--include-partial-messages",
         "--replay-user-messages", "--permission-prompt-tool", "--permission-mode", "--thinking-display", "--resume", "-r",
         "--continue", "-c", "--session-id", "--fork-session", "--no-session-persistence", "--model", "--effort", "--from-pr",
-        "--teleport", "--remote", "--help", "-h", "--version", "-v",
+        "--teleport", "--remote", "--help", "-h", "--version", "-v", "--dangerously-skip-permissions",
+        "--allow-dangerously-skip-permissions",
     ];
     // What a chat with Pi sets itself, and what would make it no chat.
     const PI: [&str; 22] = [
@@ -307,6 +311,12 @@ impl Profile {
         Err(format!("{} did not start: {} {has} no value on this computer, locked by a test build of Moonship. Give {them} again on the Agents page.", self.title(), crate::versions::and(&unkept)))
     }
 
+    /// What it has its agent do unasked, as `access` names it, where its
+    /// arguments say so.
+    pub fn access(&self) -> Option<&'static str> {
+        access::said(self.agent, &crate::settings::words(&self.arguments)?)
+    }
+
     /// What it adds to the environment: its home, then what it names.
     pub fn variables(&self) -> Vec<(String, String)> {
         let home = home_variable(self.agent).zip(self.lives()).map(|(name, home)| (name.to_owned(), home.to_string_lossy().into_owned()));
@@ -322,13 +332,15 @@ impl Profile {
     }
 
     /// The same for a start that was given `extras` of its own: they follow
-    /// the profile's arguments.
+    /// the profile's arguments, and stand for them in what the agent may do.
     pub fn environment_with(&self, extras: &str) -> Vec<(String, String)> {
         let mut env = self.variables();
         let keep = env.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(",");
         env.push((VARIABLE.to_owned(), self.id()));
         env.extend(self.runs().map(|program| (PROGRAM.to_owned(), program.to_string_lossy().into_owned())));
-        let arguments = [self.arguments.as_str(), extras].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+        let says = |line: &str| access::said(self.agent, &crate::settings::words(line).unwrap_or_default()).is_some();
+        let own = if says(extras) { access::written(self.agent, &self.arguments, "").ok() } else { None };
+        let arguments = [own.as_deref().unwrap_or(&self.arguments), extras].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
         env.extend((!arguments.is_empty()).then_some((ARGUMENTS.to_owned(), arguments)));
         env.push((KEEP.to_owned(), keep));
         env
@@ -1018,6 +1030,12 @@ pub fn changed(text: &str, id: &str, key: &str, value: &str) -> Result<String, S
             return with(&new, id, "secret", &join(&rest));
         }
         "sign-in" => return with(text, id, "home", &sign_in(text, id, value)?),
+        // What it may do unasked stands in its arguments.
+        "access" => {
+            let (agent, _) = named(id).ok_or_else(|| format!("not a profile: {id:?}"))?;
+            let arguments = Profiles::parse(text).of(id).map(|profile| profile.arguments.clone()).unwrap_or_default();
+            return with(text, id, "arguments", &access::written(agent, &arguments, value)?);
+        }
         _ => {}
     }
     with(text, id, key, value)
@@ -1409,6 +1427,10 @@ impl Profiles {
             if !profile.colour.is_empty() {
                 after += &format!(r#","colour":{}"#, quoted(&profile.colour));
             }
+            // Since 0.54, what its arguments have it do unasked.
+            if let Some(access) = profile.access() {
+                after += &format!(r#","access":"{access}""#);
+            }
             format!(
                 r#"{{"id":{},"agent":{},"title":{},"name":{},"program":{},"home":{},"arguments":{},"environment":[{}],"model":{},"effort":{},"signIn":{},"usageOf":{}{after}}}"#,
                 quoted(&profile.id()), quoted(profile.agent.name()), quoted(&profile.title()), quoted(&profile.name), quoted(&profile.program), quoted(&profile.home),
@@ -1422,7 +1444,7 @@ impl Profiles {
     }
 }
 
-const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name> [like <id>] [<key> <value>]...\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles set <id> fallback [<id>]\nmoonship profiles set <id> hidden yes|no\nmoonship profiles set <id> colour [<colour>]\nmoonship profiles remove <id>\nmoonship profiles copy <id> --to <computer>\nmoonship profiles always [<folder> [profile <id>|none] [place folder|branch|none]] [--json]\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort,\nfallback, hidden, colour.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.\nfallback: the profile a start goes to while this one's plan is used up.\nhidden yes leaves it out of every picker; it stays set up and signed in.\ncolour: blue, orange, purple, teal, red, green, pink or yellow.\nalways: what a project starts with in place of the default of all projects, until none.\nlike <id> gives a profile all of that one's but its name, then what follows.\ncopy makes the same profile on a connected computer: its settings, not its\nsign-in, and neither what may be a key nor a path of this one.";
+const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name> [like <id>] [<key> <value>]...\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles set <id> access [ask|edits|auto|full]\nmoonship profiles set <id> fallback [<id>]\nmoonship profiles set <id> hidden yes|no\nmoonship profiles set <id> colour [<colour>]\nmoonship profiles remove <id>\nmoonship profiles copy <id> --to <computer>\nmoonship profiles always [<folder> [profile <id>|none] [place folder|branch|none]] [--json]\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort,\nfallback, hidden, colour.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.\naccess: what its chats and Terminals begin with. ask before edits, accept edits,\nauto, or full access; none for the agent's own. It is kept in its arguments.\nfallback: the profile a start goes to while this one's plan is used up.\nhidden yes leaves it out of every picker; it stays set up and signed in.\ncolour: blue, orange, purple, teal, red, green, pink or yellow.\nalways: what a project starts with in place of the default of all projects, until none.\nlike <id> gives a profile all of that one's but its name, then what follows.\ncopy makes the same profile on a connected computer: its settings, not its\nsign-in, and neither what may be a key nor a path of this one.";
 
 /// Makes another profile of `agent`, called `name`, whole as `said` says
 /// (see `made`), in one write or not at all, and tells its id.
@@ -1965,7 +1987,8 @@ mod tests {
         let words = |line: &str| crate::settings::words(line).unwrap();
         let kept = chat_words(Agent::Claude, &words("fix --chrome --model opus --add-dir /a /b -p --mcp-config=x.json --resume abc --settings '{\"a\": 1}' -- later"));
         assert_eq!(kept, ["--chrome", "--add-dir", "/a", "/b", "--mcp-config=x.json", "--settings", "{\"a\": 1}"]);
-        assert_eq!(chat_words(Agent::Claude, &words("--permission-mode=plan --dangerously-skip-permissions")), ["--dangerously-skip-permissions"]);
+        // What it may do is its mode's to say.
+        assert_eq!(chat_words(Agent::Claude, &words("--permission-mode=plan --dangerously-skip-permissions --chrome")), ["--chrome"]);
         for agent in [Agent::Codex, Agent::Antigravity, Agent::OpenCode] {
             assert_eq!(chat_words(agent, &words("--yolo -c a=b")), [""; 0], "{agent:?}");
         }

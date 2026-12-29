@@ -69,6 +69,9 @@
     <string name="access_auto_line">Neyin güvenli olduğuna kendisi karar verir, gerisini sorar.</string>
     <string name="access_full_line">Dosyaları değiştirir ve komutları sormadan çalıştırır.</string>
     <string name="access_plan">Önce Planla</string>
+    <string name="access_begins">%1$s İçin Varsayılan</string>
+    <string name="access_begins_line">%1$s ile açılan yeni sohbetler ve Terminaller “%2$s” ile başlar.</string>
+    <string name="access_begins_make">“%1$s” Varsayılan Olsun</string>
     <string name="access_plan_line">Plan yapar; siz onaylayana kadar hiçbir şeyi değiştirmez.</string>
     <string name="access_full_title">Tam erişim verilsin mi?</string>
     <string name="access_full_body">%1$s, siz başka bir şey seçene kadar dosyaları değiştirir ve her komutu size sormadan çalıştırır.</string>

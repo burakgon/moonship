@@ -6,6 +6,7 @@
 //! agent's own program signs in on each computer by itself, and nothing
 //! here reads, sends or keeps a login.
 
+use super::access;
 use crate::agents::Agent;
 use crate::chat::js::J;
 
@@ -126,11 +127,16 @@ impl Along {
         }
         if !profile.arguments.is_empty() {
             let words = crate::settings::words(profile.arguments).unwrap_or_default();
-            match words.iter().find_map(|word| leads(word)) {
-                _ if says_a_key(&words) => along.stays.push(("Its arguments".to_owned(), Why::Key)),
-                Some(why) => along.stays.push((profile.arguments.to_owned(), why)),
-                None => along.says.push(("arguments", profile.arguments.to_owned())),
-            }
+            let stays = match words.iter().find_map(|word| leads(word)) {
+                _ if says_a_key(&words) => Some(("Its arguments".to_owned(), Why::Key)),
+                Some(why) => Some((access::written(profile.agent, profile.arguments, "").unwrap_or_else(|_| profile.arguments.to_owned()), why)),
+                None => None,
+            };
+            // What it may do unasked goes along all the same.
+            let access = access::said(profile.agent, &words).and_then(|access| access::written(profile.agent, "", access).ok());
+            let goes = if stays.is_some() { access } else { Some(profile.arguments.to_owned()) };
+            along.says.extend(goes.map(|arguments| ("arguments", arguments)));
+            along.stays.extend(stays);
         }
         for variable in profile.variables {
             // Whose home it names is said by its sign-in.

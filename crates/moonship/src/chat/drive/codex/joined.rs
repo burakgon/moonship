@@ -259,6 +259,9 @@ pub struct Joined {
     /// next turn, which begins with it (0.29).
     access: String,
     access_next: Option<String>,
+    /// What its profile has a conversation begin with, while nothing else is
+    /// chosen for it. One that Codex has already keeps what it had there.
+    begins: Option<&'static str>,
     /// How much it thinks in its default mode, which another keeps to itself.
     base: J,
     elsewhere: Elsewhere,
@@ -319,6 +322,7 @@ impl Joined {
     /// them again is not new. Nothing happens before `start`.
     pub fn own(chat: &str, folder: &str, session: &str, chosen: Chosen, known: &[J]) -> Joined {
         let mut joined = Joined::with(Holder::Chat(Box::new(Own::new(chat, folder, chosen))), session, folder);
+        joined.begins = crate::profiles::access::begins(crate::agents::Agent::Codex).filter(|access| policy_of(access).is_some());
         joined.knows(&J::Null);
         let mut before: Option<&J> = None;
         for item in known {
@@ -402,6 +406,7 @@ impl Joined {
             mode: String::new(),
             access: String::new(),
             access_next: None,
+            begins: None,
             base: J::Null,
             elsewhere: Elsewhere::default(),
             context: None,
@@ -763,6 +768,7 @@ impl Joined {
             }
         };
         let thread = started.get("thread").cloned().unwrap_or_default();
+        self.access_next = self.access_due().map(str::to_owned);
         self.session = thread.str("id").unwrap_or_default().to_owned();
         self.stands_in(thread.str("cwd"));
         self.events.push(Event::Session(self.session.clone()));
@@ -1755,6 +1761,16 @@ impl Joined {
         }
     }
 
+    /// What it may do unasked from its next turn on, where Codex does not have
+    /// it so yet: chosen here, or what its profile has a new one begin with. A
+    /// copy has what the conversation had that it is of, but for one of what
+    /// was before its first turn, which begins anew.
+    fn access_due(&self) -> Option<&str> {
+        let anew = self.session.is_empty() && self.fork.as_ref().is_none_or(|fork| fork.at.is_none());
+        let begins = self.begins.filter(|_| anew);
+        self.access_next.as_deref().or(begins)
+    }
+
     /// Tells `params` what the person chose Codex may do unasked, or what
     /// the thread had before Plan First where that was Codex's own.
     fn chosen_again(&mut self, params: &mut J) {
@@ -1902,7 +1918,7 @@ impl Joined {
         // What Codex may do unasked, in the words every agent's are said in,
         // and planning first, a switch beside them (0.29). As T3 Code's
         // `CodexAdapter.ts` and Orca's `codex-permission-policy.ts` map them.
-        let access = self.access_next.clone().unwrap_or_else(|| self.access.clone());
+        let access = self.access_due().unwrap_or(&self.access).to_owned();
         let mut modes: Vec<J> = ACCESS.iter().map(|(id, _, about)| crate::chat::drive::access_choice(id, id, about)).collect();
         modes.push(crate::chat::drive::plan_choice("plan", "Plans first and changes nothing"));
         let held = if access.is_empty() { "default".to_owned() } else { access.clone() };
@@ -2490,6 +2506,10 @@ impl Driver for Joined {
             "clear" if self.own_ref().is_none() => Err(open::in_the_terminal().why),
             "clear" if self.active => Err("Begin anew once it is quiet.".into()),
             "clear" => {
+                // The chat goes on with what it may do now.
+                if self.access_next.is_none() && policy_of(&self.access).is_some() {
+                    self.access_next = Some(self.access.clone());
+                }
                 self.session.clear();
                 self.context = None;
                 self.events.push(Event::Session(String::new()));
@@ -2553,12 +2573,5 @@ fn policy_of(access: &str) -> Option<(&'static str, &'static str, &'static str)>
 /// sandbox are; "" where they are a mix of Codex's own.
 fn access_of(approval: &J, reviewer: Option<&str>, sandbox: &J) -> &'static str {
     let sandbox = sandbox.str("type").or_else(|| sandbox.as_str()).unwrap_or_default();
-    let reviewed = matches!(reviewer, Some("auto_review" | "guardian_subagent"));
-    match (approval.as_str(), sandbox) {
-        (Some("never"), "dangerFullAccess" | "danger-full-access") => "full",
-        (Some("on-request" | "untrusted"), "readOnly" | "read-only") if !reviewed => "ask",
-        (Some("on-request"), "workspaceWrite" | "workspace-write") if reviewed => "auto",
-        (Some("on-request"), "workspaceWrite" | "workspace-write") => "edits",
-        _ => "",
-    }
+    approval.as_str().and_then(|approval| crate::profiles::access::of_codex(approval, reviewer, sandbox)).unwrap_or_default()
 }

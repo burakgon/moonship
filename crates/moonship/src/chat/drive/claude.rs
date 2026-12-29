@@ -168,6 +168,9 @@ pub struct Claude {
     models: Vec<J>,
     commands: Vec<J>,
     current_mode: String,
+    /// The mode its profile has it begin in (`profiles::access`), while none
+    /// is chosen here.
+    begins: Option<String>,
     /// The request for another one that it did not answer yet, with what it was
     /// in before.
     mode_asked: Option<(String, (Option<String>, String))>,
@@ -315,6 +318,7 @@ impl Claude {
             commands: Vec::new(),
             mode_asked: None,
             current_mode: String::new(),
+            begins: crate::profiles::access::claudes_mode(),
             answering: None,
             before_plan: None,
             window: None,
@@ -541,8 +545,8 @@ impl Claude {
             "stdio",
             "--thinking-display",
             "summarized",
-            // So that Full access can be chosen later; the mode stays what
-            // the person's settings or the chat say.
+            // So that Full access can be chosen later; the mode is what the
+            // chat or its profile says, and else the person's settings.
             "--allow-dangerously-skip-permissions",
         ]);
         if let Some(model) = &self.model {
@@ -551,8 +555,11 @@ impl Claude {
         if let Some(effort) = &self.effort {
             command.args(["--effort", effort]);
         }
-        if let Some(mode) = &self.mode {
-            command.args(["--permission-mode", mode]);
+        // Told as what it is from now on, until it says so itself.
+        self.mode_asked = None;
+        self.current_mode = self.mode.clone().or_else(|| self.begins.clone()).unwrap_or_default();
+        if !self.current_mode.is_empty() {
+            command.args(["--permission-mode", &self.current_mode]);
         }
         if let Some(fork) = self.fork.clone().filter(|_| !self.begun) {
             // A copy of another conversation up to an answer, made under
@@ -701,9 +708,6 @@ impl Claude {
         self.commands = answer.arr("commands").to_vec();
         self.told_of_itself(&answer);
         self.begins_with_switches(&answer);
-        if let Some(mode) = answer.str("current_permission_mode") {
-            self.current_mode = told_mode(mode);
-        }
         self.told_mode(&answer);
         self.events.push(Event::State(J::obj().with("phase", J::Null).with("options", self.options()).with("can", Self::can())));
         self.told_at_its_start();
@@ -711,6 +715,13 @@ impl Claude {
             self.let_go();
         }
         self.looks(None);
+    }
+
+    /// Asks it to go on in `mode`.
+    fn asks_for_mode(&mut self, mode: &str) {
+        let before = (self.mode.clone(), self.current_mode.clone());
+        self.control("set_permission_mode", J::obj().with("mode", mode));
+        self.mode_asked = Some((format!("m{}", self.requests), before));
     }
 
     /// Whether it took the mode it was asked for: one it does not take it is
@@ -757,6 +768,38 @@ impl Claude {
         }
     }
 
+    /// The mode it is in, or begins in with the next message.
+    fn mode_now(&self) -> String {
+        let is = Some(&self.current_mode).filter(|mode| !mode.is_empty());
+        is.or(self.mode.as_ref()).or(self.begins.as_ref()).map_or_else(|| "default".into(), Clone::clone)
+    }
+
+    /// The mode it goes back to once a plan is agreed: the one before, else
+    /// the one it would have begun in.
+    fn after_plan(&self) -> String {
+        let one = [&self.before_plan, &self.mode, &self.begins].into_iter().flatten().find(|mode| !mode.is_empty() && *mode != "plan");
+        one.map_or_else(|| "default".into(), Clone::clone)
+    }
+
+    /// Claude Code says that it is in `mode`. It changes that by itself, too:
+    /// as it goes to plan something first, and by an answer that let it do more
+    /// in this conversation, which holds then as if it was chosen here.
+    fn is_in(&mut self, mode: String) {
+        if mode == self.current_mode {
+            return;
+        }
+        let before = std::mem::replace(&mut self.current_mode, mode.clone());
+        if mode == "plan" {
+            self.before_plan = Some(before).filter(|before| !before.is_empty()).or(self.before_plan.take());
+        } else if !before.is_empty() && before != "plan" {
+            self.mode = Some(mode.clone());
+            self.events.push(Event::Chosen("mode", mode));
+        }
+        if self.ready {
+            self.events.push(Event::State(J::obj().with("options", self.options())));
+        }
+    }
+
     /// The model, its effort and the mode, as Claude lists them.
     fn options(&self) -> J {
         let model = self.model.clone().unwrap_or_else(|| "default".into());
@@ -772,8 +815,7 @@ impl Claude {
         };
         let mut options = vec![model_option(&model, &shown, &self.models)];
         options.extend(effort_option(found, self.effort.as_deref().unwrap_or_default(), self.switches.level.as_deref()));
-        let mode = self.mode.clone().unwrap_or_else(|| if self.current_mode.is_empty() { "default".into() } else { self.current_mode.clone() });
-        options.push(mode_option(&mode, found, self.before_plan.as_deref(), None));
+        options.push(mode_option(&self.mode_now(), found, Some(&self.after_plan()), None));
         // Whether it thinks before it answers (0.29): on, as Claude Code
         // begins, until it is turned off.
         let thinking = if self.parity.thinking == Some(false) { "off" } else { "on" };
@@ -791,9 +833,6 @@ impl Claude {
                 if let Some(session) = frame.str("session_id").filter(|s| *s != self.session) {
                     self.session = session.to_owned();
                     self.events.push(Event::Session(self.session.clone()));
-                }
-                if let Some(mode) = frame.str("permissionMode") {
-                    self.current_mode = told_mode(mode);
                 }
                 if let Some(model) = frame.str("model").filter(|m| Some(*m) != self.answering.as_deref()) {
                     self.answering = Some(model.to_owned());
@@ -2104,12 +2143,15 @@ impl Driver for Claude {
         if info.tool == "ExitPlanMode" && choice != "deny" {
             // Claude stays in plan mode after an approved plan until told
             // (orca.md, trap 4).
-            let back = self.before_plan.clone().unwrap_or_else(|| "default".into());
-            self.control("set_permission_mode", J::obj().with("mode", back.as_str()));
+            let back = self.after_plan();
+            self.asks_for_mode(&back);
             self.current_mode = back.clone();
-            // The mode it went back to is the chat's mode from now on.
-            self.mode = Some(back.clone());
-            self.events.push(Event::Chosen("mode", back));
+            // The mode it went back to is the chat's mode from now on, unless
+            // Claude went to plan by itself where none was chosen.
+            if self.mode.is_some() {
+                self.mode = Some(back.clone());
+                self.events.push(Event::Chosen("mode", back));
+            }
             self.events.push(Event::State(J::obj().with("options", self.options())));
         }
         self.asks.remove(id);
@@ -2165,13 +2207,11 @@ impl Driver for Claude {
                 }
             }
             "mode" => {
-                if value == "plan" && self.current_mode != "plan" {
-                    self.before_plan = Some(self.current_mode.clone());
+                if value == "plan" && self.mode_now() != "plan" {
+                    self.before_plan = Some(self.mode_now());
                 }
                 if live {
-                    let before = (self.mode.clone(), self.current_mode.clone());
-                    self.control("set_permission_mode", J::obj().with("mode", value.as_str()));
-                    self.mode_asked = Some((format!("m{}", self.requests), before));
+                    self.asks_for_mode(&value);
                 }
                 self.current_mode = value.clone();
                 self.mode = Some(value);
@@ -2296,7 +2336,11 @@ impl Driver for Claude {
         // The chat and its Terminal are one conversation.
         crate::claude::background::stays_here(&mut command, &how);
         command.args(how);
-        let mode = if self.current_mode.is_empty() { self.mode.as_ref() } else { Some(&self.current_mode) };
+        let mode = [Some(&self.current_mode).filter(|mode| !mode.is_empty()), self.mode.as_ref(), self.begins.as_ref()].into_iter().flatten().next();
+        // What its profile lets it do can still be chosen there.
+        if self.begins.as_deref() == Some("bypassPermissions") && mode != self.begins.as_ref() {
+            command.arg("--allow-dangerously-skip-permissions");
+        }
         for (flag, chosen) in [("--model", self.model.as_ref()), ("--effort", self.effort.as_ref()), ("--permission-mode", mode)] {
             if let Some(chosen) = chosen {
                 command.args([flag, chosen]);
