@@ -98,6 +98,8 @@ pub(super) struct Starting {
     pub(super) auto: bool,
     declined: bool,
     pub(super) watched: Option<super::begins::Watched>,
+    /// What the page that is asked for is to have on it, once it is there.
+    pub(super) brings: Option<(Instant, super::linked::Bringing)>,
     /// The draft whose page was put away last, by its number, and what that
     /// was for: what is still being said there is for it.
     put_down: Option<(u64, Aim)>,
@@ -496,7 +498,11 @@ impl Viewer {
     fn compose(&mut self, view: View, aim: Aim, source: Option<Source>, to: To) {
         if let Some(there) = source.as_ref().and_then(|source| self.window_of_page(&source.id)) {
             let computer = self.connection.name().to_owned();
-            return self.lead(view, there, &computer, move |there, view| there.compose(view, aim, source, to));
+            let brings = self.starting.brings.take();
+            return self.lead(view, there, &computer, move |there, view| {
+                there.starting.brings = brings;
+                there.compose(view, aim, source, to);
+            });
         }
         let Some(bar) = &self.bar else { return };
         // On a computer that was lost the card says so, and what is written
@@ -545,6 +551,7 @@ impl Viewer {
         self.lay_page(view, there);
         self.ask_places(view, true);
         view.request_frame();
+        self.bring_to_page(view);
     }
 
     /// Where another window has the project that was chosen on the page, it
@@ -953,7 +960,11 @@ impl Viewer {
             view.tool_tip(card.tip(mouse.x, mouse.y, &world, room).as_deref());
         }
         self.copy_told(view, event);
+        let menu = matches!((event, &outcome), (Event::Mouse(mouse), crate::app::new_workspace::Outcome::Stay) if mouse.kind == MouseKind::Down && mouse.second());
         self.new_work_outcome(view, outcome);
+        if menu {
+            self.words_menu(view);
+        }
         true
     }
 
@@ -1345,6 +1356,7 @@ impl Viewer {
 
     /// Takes what came in from the workers.
     pub(super) fn tend_starts(&mut self, view: View) {
+        self.follow_ours(view);
         // Later than this whoever asked has gone on with something else.
         let early = self.starting.early.take().filter(|(since, _)| since.elapsed() < Duration::from_secs(10));
         if let Some((since, of)) = early {

@@ -256,6 +256,15 @@ impl super::Talks {
         Some(message)
     }
 
+    /// The model the chat of `terminal` has chosen: none where it has its
+    /// agent's own.
+    pub fn model_of(&self, route: &Connection, terminal: u32) -> Option<String> {
+        let talks = self.talks.borrow();
+        let talk = talks.iter().find(|t| t.terminal == terminal && t.route.same(route))?;
+        let option = talk.conv.state.arr("options").iter().find(|option| option.str("id") == Some("model"))?;
+        option.str("value").filter(|value| !value.is_empty() && *value != "default").map(str::to_owned)
+    }
+
     /// Does action `id` of message `item` of the chat of `terminal`, as a
     /// press on its row does: what it asks of the window.
     pub fn press_on(&mut self, route: &Connection, terminal: u32, item: &str, id: &str) -> Vec<Want> {

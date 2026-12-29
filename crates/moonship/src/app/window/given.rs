@@ -73,6 +73,9 @@ impl Viewer {
     /// given: one of this computer, which comes in front for it where
     /// another is. Of several given at once it is that of the last.
     pub(super) fn open_folder(&mut self, view: View, path: &str) {
+        if crate::app::new_workspace::linked::ours(path) {
+            return self.open_ours(view, path);
+        }
         if !self.main() {
             let path = path.to_owned();
             return self.have_main(view, false, move |main, view| main.open_folder(view, &path));

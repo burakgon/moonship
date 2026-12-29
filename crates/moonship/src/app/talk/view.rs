@@ -281,6 +281,8 @@ pub enum Hit {
     Jump,
     /// A button of the small bar at the words chosen (0.53).
     Chosen(super::chosen_bar::Does),
+    /// The foot of the box under a step, to be pulled (0.54).
+    Grip(String),
     Text(Point),
     /// A part of the head, the rail, the strip or the card about the
     /// conversation.
@@ -595,6 +597,8 @@ pub struct Talk {
     pub(super) chosen_bar: super::chosen_bar::ChosenBar,
     /// The row that was right-clicked last, and its kind.
     kind_there: Option<(String, crate::settings::hides::RowKind)>,
+    /// The box that is pulled higher or lower.
+    pub(super) pulled: Option<super::grip::Pulled>,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -916,6 +920,7 @@ impl Talk {
             into: None,
             chosen_bar: Default::default(),
             kind_there: None,
+            pulled: None,
         }
     }
 
@@ -1784,7 +1789,7 @@ impl Talk {
     }
 
     /// Asks for all of an item, unless that is on its way.
-    fn ask_whole(&mut self, id: &str) {
+    pub(super) fn ask_whole(&mut self, id: &str) {
         if !self.asked.iter().any(|(_, request)| request.str("do") == Some("item") && request.str("id") == Some(id)) {
             self.ask(J::obj().with("do", "item").with("id", id));
         }
@@ -2088,7 +2093,7 @@ impl Talk {
             Hit::Read(spot) => self.read_press(spot),
             Hit::Plan(spot) => self.note_press(spot),
             Hit::Chosen(does) => self.chosen_does(*does),
-            Hit::Text(_) => {}
+            Hit::Text(_) | Hit::Grip(_) => {}
         }
     }
 
@@ -2166,6 +2171,9 @@ impl Talk {
     /// The words or the lines go on by words or lines, and what the press
     /// took stays in.
     pub fn mouse_drag(&mut self, frame: &Frame, x: f64, y: f64) -> bool {
+        if self.pulls_grip(frame, y) {
+            return true;
+        }
         let chooses = self.choose_on(frame, x, y);
         if chooses {
             self.pulls(frame, x, y);
@@ -2201,7 +2209,7 @@ impl Talk {
     pub fn mouse_up(&mut self, hit: Option<Hit>) {
         self.moving = None;
         self.note_left();
-        if self.chose_lines() {
+        if self.leaves_grip() || self.chose_lines() {
             return;
         }
         if self.selecting.take().is_some() {
@@ -2436,6 +2444,7 @@ impl Talk {
                     Some(Hit::Drawing(_, press)) => Some(&press.mark),
                     Some(Hit::Part(id, press)) if *id == row.id => Some(&press.mark),
                     Some(Hit::Page(_, page)) => Some(&page.file),
+                    Some(Hit::Grip(id)) if *id == row.id => Some(id),
                     _ => None,
                 },
                 stopped: if let Some(Hit::Web(id, page)) = &hover { (*id == row.id).then_some(page.at) } else { None },
@@ -3199,6 +3208,9 @@ pub(super) fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Optio
         }
         return Some(Hit::Text(place(laid, k, tx, ty, pans)));
     }
+    if let Some(grip) = super::grip::at(row, y) {
+        return Some(grip);
+    }
     if matches!(row.body, Body::Box { .. }) && row.part == 1 {
         return feed::in_box(row, y).map(Hit::Act);
     }
@@ -3505,6 +3517,10 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                     _ if line.look.is_empty() => p.text(place, &line.text, Style::Printed, Align::Start, c.secondary),
                     _ => printed::paint(p, t, &line.look, c.secondary, place),
                 }
+            }
+            // Its foot can be pulled: a short line there says so.
+            if row.part == 1 && near.code == Some(row.id.as_str()) {
+                p.fill(Rect { x: r.x + (r.width - px(34.)) / 2, y: r.y + r.height - px(6.), width: px(34.), height: px(3.) }, 1.5, [c.tertiary[0], c.tertiary[1], c.tertiary[2], 255]);
             }
             copies(p);
         }

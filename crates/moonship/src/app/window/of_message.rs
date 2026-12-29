@@ -13,6 +13,8 @@ use crate::app::talk::under::{Message, Of, PlanFile};
 
 /// The word of the one that is not the row's.
 const REPEAT: &str = "repeat-as-task";
+const NEW_WORK: &str = "new-work-with";
+const LINK: &str = "copy-as-link";
 
 impl Viewer {
     /// The menu of message `item` of the chat of `terminal`, where the
@@ -127,9 +129,16 @@ impl Viewer {
         for action in &message.actions {
             menu.add(action.title(), Offer::Message(terminal, message.item.clone(), action.id.clone()));
         }
-        if message.of == Of::Said && self.repeats(message) {
+        let has = !message.words.trim().is_empty();
+        if has && message.of != Of::Note {
             menu.rule();
+            menu.add("New Work with This…", Offer::Message(terminal, message.item.clone(), NEW_WORK.into()));
+        }
+        if message.of == Of::Said && self.repeats(message) {
             menu.add("Repeat This…", Offer::Message(terminal, message.item.clone(), REPEAT.into()));
+        }
+        if message.of == Of::Said && has && message.words.chars().count() <= crate::app::new_workspace::linked::MOST {
+            menu.add("Copy as a Link", Offer::Message(terminal, message.item.clone(), LINK.into()));
         }
         if message.of == Of::Answer && let Some(title) = self.reads_item(terminal, &message.item) {
             menu.add(title, Offer::Message(terminal, message.item.clone(), super::aloud::ALOUD.into()));
@@ -165,6 +174,8 @@ impl Viewer {
                 self.repeat_as_task(view, from);
             }
             super::aloud::ALOUD => self.read_item(view, terminal, item),
+            NEW_WORK => self.new_work_with(view, terminal, item),
+            LINK => self.copy_as_link(view, terminal, item),
             // The row's own: as a press on it, and what that asks of the
             // window. Its actions ask nothing else of it.
             _ => {

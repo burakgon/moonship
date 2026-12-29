@@ -258,6 +258,11 @@ fn main() -> ExitCode {
         ["app"] => app::window::run_app(app::window::Mode::Normal),
         ["app", "--control"] => app::window::run_app(app::window::Mode::Control),
         ["app", "--control", "--window-input"] => app::window::run_app(app::window::Mode::WindowInput),
+        // As the system starts it for one of Moonship's own links.
+        ["app", link] if link.contains("://") => {
+            app::window::linked::at_start(link);
+            app::window::run_app(app::window::Mode::Normal)
+        }
         ["app", id] => app_window(id, false),
         ["app", id, "--control"] => app_window(id, true),
         ["attach", id] => match id.parse() {

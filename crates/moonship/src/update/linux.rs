@@ -521,7 +521,7 @@ pub fn install_package() -> Result<(), String> {
         .replace(char::from(96), "\\\\\u{60}")
         .replace('%', "%%");
     let desktop = format!(
-        "[Desktop Entry]\nType=Application\nName=Moonship\nComment=Terminals and coding agents\nExec=\"{quoted}\" app\nIcon=moonship\nTerminal=false\nCategories=System;TerminalEmulator;Development;\nStartupWMClass=moonship\n"
+        "[Desktop Entry]\nType=Application\nName=Moonship\nComment=Terminals and coding agents\nExec=\"{quoted}\" app %u\nIcon=moonship\nTerminal=false\nCategories=System;TerminalEmulator;Development;\nMimeType=x-scheme-handler/moonship;\nStartupWMClass=moonship\n"
     );
     fs::write(stage.0.join("app"), desktop).map_err(fail)?;
     fs::rename(stage.0.join("app"), launcher).map_err(fail)?;

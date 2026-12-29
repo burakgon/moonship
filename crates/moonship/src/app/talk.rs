@@ -53,6 +53,7 @@ mod in_front;
 mod in_place;
 mod in_turn;
 mod keyed;
+mod grip;
 mod landed;
 mod leads;
 mod led_back;
@@ -1037,6 +1038,7 @@ impl Talks {
                         (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::InFiles(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Load(_) | Hit::Drawing(..) | Hit::Part(..) | Hit::Jump | Hit::Chosen(_) | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
                         (None, Some(Hit::Page(_, page))) => if talk.page_opens(&page.file) { Pointer::Link } else { Pointer::Arrow },
                         (None, Some(Hit::Web(id, page))) => if talk.page_ended(id, page) { Pointer::Link } else { Pointer::Arrow },
+                        (None, Some(Hit::Grip(_))) => Pointer::ResizeDown,
                         (None, Some(Hit::Text(_))) => Pointer::Text,
                         (None, None) => Pointer::Arrow,
                     });
@@ -1167,7 +1169,10 @@ impl Talks {
                 } else {
                     let hit = talk.hit(&frame, m.x, m.y).map(|hit| with_key(hit, m.modifiers));
                     match m.kind {
-                        MouseKind::Down if m.button == 0 => talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0, m.clicks),
+                        MouseKind::Down if m.button == 0 => match hit {
+                            Some(Hit::Grip(id)) => talk.takes_grip(&id, m.y, m.clicks),
+                            hit => talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0, m.clicks),
+                        },
                         MouseKind::Dragged => {
                             if !talk.mouse_drag(&frame, m.x, m.y) {
                                 return Some(None);

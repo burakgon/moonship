@@ -134,7 +134,7 @@ impl NewWorkspace {
         }
         // Words that wait under those on the page are named before what it
         // makes: nothing else shows that they are not lost.
-        let waits = |note: &Says| self.kept_note.as_ref().is_some_and(|(kept, _)| *kept == note.words);
+        let waits = |note: &Says| self.link_says().is_some() || self.kept_note.as_ref().is_some_and(|(kept, _)| *kept == note.words);
         note.filter(|note| note.stops() || says.words.is_empty() || self.with_others() || waits(note)).unwrap_or(says)
     }
 

@@ -205,6 +205,9 @@ impl Viewer {
         if is_file(uri) {
             return self.open_named(view, beside, uri);
         }
+        if crate::app::new_workspace::linked::ours(uri) {
+            return self.open_ours(view, uri);
+        }
         // The browser of another computer reaches its servers as they are.
         if how == Open::Moonship && self.browses_there() && is_page(uri) && self.has_place_for_a_page() {
             return self.open_link_here(view, beside, uri);
@@ -250,7 +253,7 @@ impl Viewer {
                     menu.add(how.title(), Offer::Link(beside, uri.clone(), how));
                 }
             }
-        } else if uri.split(':').next().is_some_and(|scheme| scheme.eq_ignore_ascii_case("mailto")) {
+        } else if crate::app::new_workspace::linked::ours(&uri) || uri.split(':').next().is_some_and(|scheme| scheme.eq_ignore_ascii_case("mailto")) {
             menu.add("Open Link", Offer::Link(beside, uri.clone(), Open::Browser));
         }
         menu.add("Copy Link", Offer::Copy(uri));

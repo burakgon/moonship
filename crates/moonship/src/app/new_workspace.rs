@@ -47,6 +47,7 @@ mod drafts;
 pub use drafts::{Draft, Drafts, Drawer, Of};
 use drafts::Set;
 mod lead;
+pub mod linked;
 mod list;
 mod options;
 pub(crate) use options::is_pull_base;
@@ -547,6 +548,8 @@ pub struct NewWorkspace {
     /// What is said of what was written before, and whether something is
     /// wrong with it.
     kept_note: Option<(String, bool)>,
+    /// What is said of a link that filled this in, until its words are gone.
+    linked: Vec<String>,
     hover: Option<Part>,
     held: Option<Part>,
     focus: Part,
@@ -739,6 +742,7 @@ impl NewWorkspace {
             branches: None,
             says: None,
             kept_note: None,
+            linked: Vec::new(),
             hover: None,
             held: None,
             focus: Part::Words,
@@ -879,6 +883,7 @@ impl NewWorkspace {
         std::mem::swap(&mut next.asked, &mut self.asked);
         std::mem::swap(&mut next.unanswered, &mut self.unanswered);
         (next.kept_note, next.scrolled, next.before_over) = (self.kept_note.take(), self.scrolled, self.before_over);
+        next.linked = std::mem::take(&mut self.linked);
         *self = next;
     }
 
@@ -1275,6 +1280,62 @@ impl NewWorkspace {
     /// is wrong with it.
     pub fn tell_kept(&mut self, note: Option<(String, bool)>) {
         self.kept_note = note;
+    }
+
+    /// Has what a link fills in: its words in place of those there, its agent
+    /// and model where this computer has them. All else stays. `unknown` is
+    /// the project it names, where there is none of that name.
+    pub fn fill_in(&mut self, link: &linked::Linked, unknown: Option<&str>) {
+        self.composer.set(&link.words);
+        self.composer.find_places();
+        self.linked = vec!["Filled in by a link. Read it before you start.".into()];
+        match link.hidden {
+            0 => {}
+            1 => self.linked.push("1 hidden character was removed.".into()),
+            n => self.linked.push(format!("{n} hidden characters were removed.")),
+        }
+        if let Some(name) = unknown {
+            self.linked.push(format!("No project here is called “{}”.", visible(name)));
+        }
+        let Some(agent) = &link.agent else { return };
+        let named = Agent::named(agent).map_or(agent.as_str(), |agent| agent.name());
+        // The account that is chosen stays where it is one of that agent.
+        let id = self.profiles.as_ref().map(|profiles| {
+            let of = |profile: &&Profile| profile.agent.name() == named;
+            profiles.iter().filter(of).find(|profile| profile.id == self.profile).or_else(|| profiles.iter().find(of)).map(|profile| profile.id.clone())
+        });
+        match id {
+            Some(Some(id)) if id == self.profile => {}
+            Some(Some(id)) => self.change(Change::Profile(id)),
+            None if self.agents.iter().any(|one| one == named) => self.change(Change::Agent(named.to_owned())),
+            _ => return self.linked.push(format!("“{}” is not set up here.", visible(agent))),
+        }
+        if let Some(model) = &link.model {
+            self.change(Change::Model(model.clone()));
+        }
+    }
+
+    /// Has these words under what is on it, the cursor behind them.
+    pub fn add_under(&mut self, words: &str) {
+        let there = self.composer.text().trim_end().to_owned();
+        self.composer.set(&if there.is_empty() { words.to_owned() } else { format!("{there}\n\n{words}") });
+        self.composer.find_places();
+    }
+
+    /// What is said of the link that filled this in.
+    fn link_says(&self) -> Option<String> {
+        (!self.linked.is_empty() && !self.composer.text().trim().is_empty()).then(|| self.linked.join(" "))
+    }
+
+    /// The link that fills in what is on it, without its files: none where
+    /// there are no words, or too many.
+    pub fn as_link(&self, world: &World<'_>) -> Option<String> {
+        let chosen = self.chosen();
+        let project = match (&self.aim.kind, &self.aim.on) {
+            (Kind::Existing, On::Project(root)) => world.find(&self.aim.at).and_then(|there| there.name_of(root)),
+            _ => None,
+        };
+        linked::made(self.composer.text(), &self.agent, &chosen.model, &project.unwrap_or_default())
     }
 
     /// The row of the list the page is of: the work whose folder was chosen
@@ -2105,6 +2166,9 @@ impl NewWorkspace {
         // What several cost is said with whatever else there is to say.
         let at_once = self.at_once();
         let with = |says: &str| at_once.as_ref().map_or_else(|| says.to_owned(), |at_once| format!("{at_once} {says}"));
+        if let Some(says) = self.link_says() {
+            return Some(Says::plain(with(&says)));
+        }
         if let Some((says, wrong)) = &self.kept_note {
             return Some(if *wrong { Says::warns(with(says)) } else { Says::plain(with(says)) });
         }
@@ -3361,6 +3425,7 @@ mod tests {
             branches: None,
             says: None,
             kept_note: None,
+            linked: Vec::new(),
             hover: None,
             held: None,
             focus: Part::Words,

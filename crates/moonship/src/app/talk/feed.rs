@@ -1260,7 +1260,8 @@ impl<'a> Builder<'a> {
             (Files, By) => 6.,
             (Foot, By | Bubble | Files) => 8.,
             // Several sent one after the other are one group.
-            (Bubble, By | Bubble | Files) => 8.,
+            (Bubble, By | Bubble | Files) => 5.,
+            (Below, By | Bubble | Files) => 8.,
             (_, By | Bubble | Files) => 22.,
             (_, Foot) => 4.,
             (_, Pictures) => 6.,

@@ -235,6 +235,7 @@ methods! {
     fn array_object_at(index: usize) -> Id = Instance c"NSArray" c"objectAtIndex:";
     fn item_string_for_type(kind: Id) -> Id = Instance c"NSPasteboardItem" c"stringForType:";
     fn url_path() -> Id = Instance c"NSURL" c"path";
+    fn absolute_string() -> Id = Instance c"NSURL" c"absoluteString";
     fn is_file_url() -> bool = Instance c"NSURL" c"isFileURL";
     fn clear_contents() -> isize = Instance c"NSPasteboard" c"clearContents";
     fn set_string_for_type(string: Id, kind: Id) -> bool = Instance c"NSPasteboard" c"setString:forType:";
@@ -2739,6 +2740,9 @@ extern "C" fn open_urls(_: Id, _: Sel, _: Id, urls: Id) {
             let url = array_object_at(urls, i);
             if is_file_url(url) && !url_path(url).is_null() {
                 paths.push(string_of(url_path(url)));
+            } else if !is_file_url(url) {
+                // One of the application's own links.
+                paths.push(string_of(absolute_string(url)));
             }
         }
     }

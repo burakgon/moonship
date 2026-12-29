@@ -838,7 +838,10 @@ impl Talk {
                         side.talk.end_selecting();
                         if on.is_none() {
                             let hit = side.talk.hit(&frame, m.x, m.y).map(|hit| super::with_key(hit, m.modifiers));
-                            side.talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0, m.clicks);
+                            match hit {
+                                Some(Hit::Grip(id)) => side.talk.takes_grip(&id, m.y, m.clicks),
+                                hit => side.talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0, m.clicks),
+                            }
                         }
                     }
                     MouseKind::Dragged => {
@@ -937,6 +940,7 @@ impl Talk {
         let hit = if on.is_some() { None } else { side.talk.hit(frame, x, y) };
         desktop::window::set_pointer(match (&on, &hit) {
             (Some(_), _) => Pointer::Link,
+            (None, Some(Hit::Grip(_))) => Pointer::ResizeDown,
             (None, Some(Hit::Text(_))) => Pointer::Text,
             (None, Some(_)) => Pointer::Link,
             (None, None) => Pointer::Arrow,

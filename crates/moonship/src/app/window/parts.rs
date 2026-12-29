@@ -190,7 +190,7 @@ impl Viewer {
             Matter::Delete(deletion) => deletion.goes(route, goes),
             Matter::Ship(asking) => asking.connection.same(route) && goes.workspace(&asking.id),
             Matter::Keep(keeping) => keeping.route.same(route) && goes.workspace(&keeping.id),
-            Matter::Quit | Matter::RemoveProject(_) | Matter::Remove(_) | Matter::Update { .. } | Matter::Browser(_) | Matter::ForgetKey(_) | Matter::RemovePhone(_) | Matter::ResetKeys | Matter::Again(_) | Matter::Mcp(_) | Matter::TakeOut(_) | Matter::DeleteConversation(..) | Matter::Told => false,
+            Matter::Quit | Matter::RemoveProject(_) | Matter::Remove(_) | Matter::Update { .. } | Matter::Browser(_) | Matter::ForgetKey(_) | Matter::RemovePhone(_) | Matter::ResetKeys | Matter::Again(_) | Matter::Mcp(_) | Matter::TakeOut(_) | Matter::DeleteConversation(..) | Matter::Fill(_) | Matter::Told => false,
         };
         if about {
             self.confirmation = None;

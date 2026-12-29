@@ -86,6 +86,19 @@ cat > "$made/Moonship.app/Contents/Info.plist" <<PLIST
 	<string>$version</string>
 	<key>CFBundleVersion</key>
 	<string>$version</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>com.bgnresearch.moonship</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>moonship</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>

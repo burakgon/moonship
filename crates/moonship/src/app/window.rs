@@ -53,6 +53,7 @@ mod resuming;
 mod upkeep;
 mod removing;
 mod link;
+pub mod linked;
 mod sleeping;
 mod links;
 mod confirm;
