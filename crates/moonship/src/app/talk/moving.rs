@@ -31,6 +31,8 @@ pub(super) enum Moving {
     /// The pointer that chooses words is held past the edge, at a place in
     /// pixels: since when it went on last.
     Pulled(f64, f64, Instant),
+    /// The one that chooses words in the field is held past its lines.
+    Field,
 }
 
 #[derive(Debug)]
@@ -132,6 +134,15 @@ impl Talk {
         self.moving = (past_edge(frame, y) != 0.).then_some(Moving::Pulled(x, y, since));
     }
 
+    /// The same of the field and its lines, once the pointer moved in it.
+    pub(super) fn pulls_field(&mut self) {
+        if self.field().pulls() {
+            self.moving = Some(Moving::Field);
+        } else {
+            self.moving.take_if(|moving| matches!(moving, Moving::Field));
+        }
+    }
+
     /// Whether it goes on by itself: another frame is due.
     pub fn moves_on(&self) -> bool {
         self.moving.is_some() || self.place.rising.on_its_way()
@@ -159,6 +170,11 @@ impl Talk {
                 let passed = std::mem::replace(at, Instant::now()).elapsed().min(LATE);
                 self.moves(frame, pull_pace(past_edge(frame, y) / LINE) * LINE * passed.as_secs_f64());
                 self.choose_on(frame, x, y);
+            }
+            Some(Moving::Field) => {
+                let place = self.field_place();
+                self.field().goes_on(place, frame.scale);
+                self.pulls_field();
             }
         }
     }

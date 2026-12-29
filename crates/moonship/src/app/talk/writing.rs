@@ -805,7 +805,7 @@ impl Talk {
                 self.composer.warning = error.or(self.composer.warning.take());
                 true
             }
-            "waited" | "shorten" => {
+            "waited" | "shorten" | "begins" => {
                 self.composer.warning = error.or(self.composer.warning.take());
                 true
             }
@@ -2480,7 +2480,8 @@ impl Talk {
                 at.is_some() || self.dock.card.contains(m.x, m.y)
             }
             MouseKind::Dragged if self.field().field.dragging => {
-                self.field().mouse(m, place, scale);
+                self.field().mouse_on(m, place, scale);
+                self.pulls_field();
                 true
             }
             MouseKind::Dragged if self.composer.drag.is_some() => {
@@ -2581,6 +2582,7 @@ impl Talk {
                 if let Some(access) = super::access::Access::of(&self.chosen_state()).filter(|a| !a.locked) {
                     let mut lines = access.menu();
                     lines.extend(access.plan_rows("fold:plan"));
+                    lines.extend(access.begin_rows());
                     self.wants.push(Want::Pick(self.terminal, lines, Some(self.dock.access)));
                 }
             }
@@ -2763,6 +2765,7 @@ impl Talk {
                 if let Some((_, on, _)) = &access.plan {
                     lines.push(("Plan First".to_owned(), *on, "fold:plan".to_owned()));
                 }
+                lines.extend(access.begin_rows());
             }
             None => {
                 if let Some(mode) = shown("mode") {
@@ -2790,6 +2793,11 @@ impl Talk {
             ("access", _) => {
                 let id = key.strip_prefix("access:").unwrap_or_default().to_owned();
                 self.choose("mode", &id);
+            }
+            // What every new chat of its profile may do from now on.
+            ("begins", _) => {
+                let access = key.strip_prefix("begins:").unwrap_or_default().to_owned();
+                self.ask(J::obj().with("do", "begins").with("access", access));
             }
             ("look", _) => self.look_offer(key),
             ("over", _) => self.glance_picked(key),

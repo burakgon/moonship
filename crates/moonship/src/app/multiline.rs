@@ -9,6 +9,7 @@ pub(super) mod pieces;
 use super::{
     card::{Paint, tint},
     glyphs::Style,
+    pane::pull_pace,
     renderer::Align,
     sidebar::Rect,
     text_field::TextField,
@@ -25,37 +26,42 @@ use std::{
     cell::{Cell, Ref, RefCell},
     ops::Range,
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 /// How its text looks: the letters, how far apart the lines are and how far
-/// they keep from the edges of the field, in points. And how much it holds,
-/// in bytes.
+/// they keep from the edges of the field, and at their end from the bar that
+/// says where one is in them, in points. And how much it holds, in bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Look {
     style: Style,
     line: f64,
     inset: (f64, f64),
+    bar: f64,
     most: usize,
 }
 
-const MESSAGE: Look = Look { style: Style::Entry, line: 21., inset: (12., 9.), most: crate::consult::QUESTION };
-const COMMIT: Look = Look { style: Style::Quiet, line: 18., inset: (11., 9.), most: crate::projects::TEXT };
-const TITLE: Look = Look { style: Style::Headline, line: 22., inset: (4., 2.), most: 512 };
+const MESSAGE: Look = Look { style: Style::Entry, line: 21., inset: (12., 9.), bar: 0., most: crate::consult::QUESTION };
+const COMMIT: Look = Look { style: Style::Quiet, line: 18., inset: (11., 9.), bar: 0., most: crate::projects::TEXT };
+const TITLE: Look = Look { style: Style::Headline, line: 22., inset: (4., 2.), bar: 0., most: 512 };
 const BODY: Look = Look { inset: (4., 2.), ..COMMIT };
 /// What a person writes to an agent in a chat: as it will read, and as much
 /// as a message may hold.
-const CHAT: Look = Look { style: Style::Body, line: 21., inset: (0., 0.), most: 1 << 20 };
+const CHAT: Look = Look { style: Style::Body, line: 21., inset: (0., 0.), bar: 8., most: 1 << 20 };
 /// An answer of one's own to a question, written in the chat's field under
 /// its card: as the field's own words read, and as much as an answer holds.
 const ANSWER: Look = Look { most: 1 << 16, ..CHAT };
 /// What is given to be read as it is, or what a program said: in letters of
 /// one width, as much as a file of settings holds.
-const CODE: Look = Look { style: Style::Mono, line: 18., inset: (10., 8.), most: 1 << 18 };
+const CODE: Look = Look { style: Style::Mono, line: 18., inset: (10., 8.), bar: 0., most: 1 << 18 };
 
 /// How long after a step of a list Shift+Tab, or Tab, is still the list's
 /// though it has nowhere further to go: held or pressed once too often it is
 /// not to change what an agent may do.
-const STEPS: std::time::Duration = std::time::Duration::from_secs(1);
+const STEPS: Duration = Duration::from_secs(1);
+/// The longest step that lines moved under a held pointer make in a frame that
+/// came late.
+const LATE: Duration = Duration::from_millis(100);
 
 pub(super) fn width(s: &str) -> f64 {
     Style::Entry.wide(s)
@@ -90,6 +96,8 @@ pub struct Editor {
     reveal: Cell<bool>,
     column: Option<f64>,
     layout: RefCell<Layout>,
+    /// The same at a width it was only measured at, and is not drawn in.
+    measured: RefCell<Layout>,
     undo: Vec<TextField>,
     redo: Vec<TextField>,
     run: Run,
@@ -97,7 +105,7 @@ pub struct Editor {
     changes: u64,
     look: Look,
     /// When Tab or Shift+Tab last moved something in the text.
-    stepped: Option<std::time::Instant>,
+    stepped: Option<Instant>,
     /// How long the text was, and where the caret, as a row that closes a
     /// block of code was typed: with both the same it was just typed.
     closed: Option<(usize, usize)>,
@@ -117,6 +125,11 @@ pub struct Editor {
     pub wrong: Vec<(Range<usize>, String)>,
     /// The thing that is held and moved to another place among the words.
     carried: Option<moved::Carried>,
+    /// Where the bar is held that says where one is in the words, in pixels
+    /// from its top; and where a pointer is that chooses words past those in
+    /// sight, and since when they went on last.
+    bar: Option<f64>,
+    pulled: Option<(f64, f64, Instant)>,
     /// Its own among all fields, by which what is said into it finds it.
     pub number: u64,
 }
@@ -140,7 +153,7 @@ impl Area {
             r: Rect {
                 x: r.x + dx,
                 y: r.y + y,
-                width: (r.width - 2 * dx).max(1),
+                width: (r.width - 2 * dx - (scale * look.bar).round() as i32).max(1),
                 height: (r.height - 2 * y).max(1),
             },
             line: line.max(1),
@@ -149,6 +162,12 @@ impl Area {
     }
     fn page(self) -> f64 {
         (self.r.height as f64 / self.line as f64).max(1.)
+    }
+    /// How far a pointer at `y`, in pixels, is past the lines in sight, in
+    /// lines: less than nothing over them.
+    fn past(self, y: f64) -> f64 {
+        let (top, bottom) = (f64::from(self.r.y), f64::from(self.r.y + self.r.height - 1));
+        (y - y.clamp(top, bottom)) / f64::from(self.line)
     }
 }
 
@@ -250,6 +269,7 @@ impl Editor {
             reveal: Cell::new(true),
             column: None,
             layout: RefCell::default(),
+            measured: RefCell::default(),
             undo: vec![],
             redo: vec![],
             run: Run::default(),
@@ -264,6 +284,8 @@ impl Editor {
             over: Cell::new(None),
             wrong: Vec::new(),
             carried: None,
+            bar: None,
+            pulled: None,
             number: NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
@@ -405,11 +427,12 @@ impl Editor {
         let px = |n: f64| (scale * n).round() as i32;
         self.rows(width, scale) as i32 * px(self.look.line).max(1) + 2 * px(self.look.inset.1)
     }
-    fn layout(&self, a: Area) -> (Ref<'_, Layout>, usize) {
+    /// Where the caret stands in what is laid out: while words are heard,
+    /// after them.
+    fn caret(&self) -> usize {
         let f = &self.field;
         let heard = self.heard.as_ref().map_or("", |h| h.text.as_str());
-        // While words are heard, the caret stands after them.
-        let cursor = if heard.is_empty() {
+        if heard.is_empty() {
             f.cursor
                 + f.composing
                     .chars()
@@ -418,60 +441,72 @@ impl Editor {
                     .sum::<usize>()
         } else {
             f.cursor + f.composing.len() + heard.len()
-        };
-        let told = self.things();
-        {
-            let mut cached = self.layout.borrow_mut();
-            if cached.room != a.r.width
-                || cached.scale != a.scale
-                || cached.marked != marks::shown_now()
-                || !f.composing.is_empty()
-                || !heard.is_empty()
-                || cached.text != f.value
-                || !Rc::ptr_eq(&cached.told, &told)
-            {
-                let mut text = f.value.clone();
-                text.insert_str(f.cursor, &f.composing);
-                text.insert_str(f.cursor + f.composing.len(), heard);
-                let (style, room) = (self.look.style, (a.r.width as f64 / a.scale - 3.).max(3.));
-                // Behind the caret all stands further on by what is not
-                // written yet.
-                let mut laid = pieces::laid(&told, style, room);
-                for laid in laid.iter_mut().filter(|laid| laid.piece.at.start >= f.cursor) {
-                    let by = f.composing.len() + heard.len();
-                    laid.piece.at = laid.piece.at.start + by..laid.piece.at.end + by;
-                }
-                // A message to an agent is Markdown.
-                let marks = if style == Style::Body { marks::of(&text) } else { Vec::new() };
-                let rows = Among { text: &text, laid: &laid, style, marks: &marks }.lines(room);
-                *cached = Layout {
-                    text,
-                    room: a.r.width,
-                    scale: a.scale,
-                    rows,
-                    style: Some(style),
-                    told,
-                    laid,
-                    marks,
-                    marked: marks::shown_now(),
-                };
-                self.reveal.set(true);
-            }
-            let row = cached.row(cursor);
-            let max = (cached.rows.len() as f64 - a.page()).max(0.);
-            let mut top = self.offset.get().clamp(0., max);
-            if self.reveal.replace(false) {
-                top = top.clamp(
-                    (row as f64 + 1. - a.page().floor()).max(0.).min(max),
-                    row as f64,
-                );
-            }
-            self.offset.set(top);
         }
-        (self.layout.borrow(), cursor)
     }
+    /// Lays what is written out in `kept`, `width` pixels wide, where that is
+    /// not of now. Whether its words or its width are others than before.
+    fn lay(&self, kept: &RefCell<Layout>, width: i32, scale: f64) -> bool {
+        let f = &self.field;
+        let heard = self.heard.as_ref().map_or("", |h| h.text.as_str());
+        let told = self.things();
+        let mut cached = kept.borrow_mut();
+        let resized = cached.room != width || cached.scale != scale;
+        if !resized && cached.marked == marks::shown_now() && f.composing.is_empty() && heard.is_empty() && cached.text == f.value && cached.style.is_some() && Rc::ptr_eq(&cached.told, &told) {
+            return false;
+        }
+        let mut text = f.value.clone();
+        text.insert_str(f.cursor, &f.composing);
+        text.insert_str(f.cursor + f.composing.len(), heard);
+        let (style, room) = (self.look.style, (f64::from(width) / scale - 3.).max(3.));
+        // Behind the caret all stands further on by what is not
+        // written yet.
+        let mut laid = pieces::laid(&told, style, room);
+        for laid in laid.iter_mut().filter(|laid| laid.piece.at.start >= f.cursor) {
+            let by = f.composing.len() + heard.len();
+            laid.piece.at = laid.piece.at.start + by..laid.piece.at.end + by;
+        }
+        // A message to an agent is Markdown.
+        let marks = if style == Style::Body { marks::of(&text) } else { Vec::new() };
+        let rows = Among { text: &text, laid: &laid, style, marks: &marks }.lines(room);
+        let other = resized || cached.style.is_none() || !f.composing.is_empty() || cached.text != text;
+        *cached = Layout { text, room: width, scale, rows, style: Some(style), told, laid, marks, marked: marks::shown_now() };
+        other
+    }
+    fn layout(&self, a: Area) -> (Ref<'_, Layout>, usize) {
+        let cursor = self.caret();
+        if self.lay(&self.layout, a.r.width, a.scale) {
+            self.reveal.set(true);
+        }
+        let laid = self.layout.borrow();
+        let row = laid.row(cursor);
+        let max = (laid.rows.len() as f64 - a.page()).max(0.);
+        let mut top = self.offset.get().clamp(0., max);
+        if self.reveal.replace(false) {
+            top = top.clamp(
+                (row as f64 + 1. - a.page().floor()).max(0.).min(max),
+                row as f64,
+            );
+        }
+        self.offset.set(top);
+        (laid, cursor)
+    }
+    /// How many rows its words take so wide. Only asked, it moves none of
+    /// them: what is in sight is settled where they are drawn, which is higher
+    /// than this knows.
     pub fn rows(&self, width: i32, scale: f64) -> usize {
-        self.layout(self.area(Rect {width, height: 0, ..Rect::default()},scale)).0.rows.len()
+        let room = self.area(Rect { width, height: 0, ..Rect::default() }, scale).r.width;
+        let drawn = {
+            let layout = self.layout.borrow();
+            layout.room == room && layout.scale == scale
+        };
+        if !drawn {
+            self.lay(&self.measured, room, scale);
+            return self.measured.borrow().rows.len();
+        }
+        if self.lay(&self.layout, room, scale) {
+            self.reveal.set(true);
+        }
+        self.layout.borrow().rows.len()
     }
     /// Whether it has more lines than `rect` shows.
     pub fn overflows(&self, rect: Rect, scale: f64) -> bool {
@@ -647,7 +682,7 @@ impl Editor {
         let code = code::moves(text, from, to, out);
         let held = code.is_some() || lists::inside(text, self.field.cursor) && self.stepped.is_some_and(|at| at.elapsed() < STEPS);
         let Some(edit) = code.or_else(|| lists::moves(text, from, to, out)) else { return held };
-        self.stepped = Some(std::time::Instant::now());
+        self.stepped = Some(Instant::now());
         self.step(edit)
     }
     /// Whether an arrow that goes on from here, down or to the right, has no
@@ -731,13 +766,89 @@ impl Editor {
         }
         more
     }
+    /// The bar at its right that says where one is in its words, with `rows` of
+    /// them, where it does not show all: its place in pixels, how far it can go
+    /// there, and how far its words can, in lines.
+    fn bar(&self, rect: Rect, a: Area, rows: usize) -> Option<(Rect, f64, f64)> {
+        let max = rows as f64 - a.page();
+        let px = |n: f64| (a.scale * n).round() as i32;
+        (max > 0.).then(|| {
+            let height = ((f64::from(a.r.height) * a.page() / rows as f64).round() as i32).max(px(15.)).min(a.r.height);
+            let room = f64::from(a.r.height - height);
+            let y = a.r.y + (room * self.offset.get() / max).round() as i32;
+            (Rect { x: rect.x + rect.width - px(7.), y, width: px(3.), height }, room, max)
+        })
+    }
+    /// That bar, where a point of `rect` is on it or beside it at the end of
+    /// the lines, over none of their letters.
+    fn bar_at(&self, x: f64, y: f64, rect: Rect, scale: f64) -> Option<Rect> {
+        let a = self.area(rect, scale);
+        let rows = self.layout(a).0.rows.len();
+        let (bar, ..) = self.bar(rect, a, rows)?;
+        let from = (f64::from(bar.x) - 4. * scale).max(f64::from(a.r.x + a.r.width) - 3. * scale);
+        (x >= from && rect.contains(x, y)).then_some(bar)
+    }
+    /// Whether a press there takes the bar, and not a place in the words.
+    pub fn on_bar(&self, x: f64, y: f64, rect: Rect, scale: f64) -> bool {
+        self.bar_at(x, y, rect, scale).is_some()
+    }
+    /// The words go where the bar is, held `at` so far from its top, with the
+    /// pointer at `y`.
+    fn bar_goes(&self, at: f64, y: f64, rect: Rect, scale: f64) {
+        let a = self.area(rect, scale);
+        let rows = self.layout(a).0.rows.len();
+        if let Some((_, room, max)) = self.bar(rect, a, rows).filter(|(_, room, _)| *room > 0.) {
+            self.offset.set(((y - at - f64::from(a.r.y)) / room * max).clamp(0., max));
+        }
+    }
+    /// The pointer in one whose lines are moved by `goes_on` with every frame:
+    /// held past those in sight, it goes on choosing.
+    pub fn mouse_on(&mut self, m: &Mouse, rect: Rect, scale: f64) -> bool {
+        let a = self.area(rect, scale);
+        let chooses = m.kind == MouseKind::Dragged && self.field.dragging && self.bar.is_none();
+        let past = if chooses { a.past(m.y) } else { 0. };
+        let since = self.pulled.map_or_else(Instant::now, |(.., since)| since);
+        self.pulled = (past != 0.).then_some((m.x, m.y, since));
+        self.mouse(&Mouse { y: m.y - past * f64::from(a.line), ..*m }, rect, scale)
+    }
+    /// Whether a pointer is held past its lines in sight.
+    pub fn pulls(&self) -> bool {
+        self.pulled.is_some()
+    }
+    /// Moves its lines by as much as is due now under a pointer that is held
+    /// past them, and chooses on to there.
+    pub fn goes_on(&mut self, rect: Rect, scale: f64) {
+        // Another may have let go of it meanwhile.
+        self.pulled.take_if(|_| !self.field.dragging);
+        let Some((x, y, since)) = self.pulled else { return };
+        let a = self.area(rect, scale);
+        let rows = self.layout(a).0.rows.len() as f64;
+        let (past, passed) = (a.past(y), since.elapsed().min(LATE).as_secs_f64());
+        self.offset.set((self.offset.get() + pull_pace(past) * passed).clamp(0., (rows - a.page()).max(0.)));
+        self.pulled = Some((x, y, Instant::now()));
+        self.mouse(&Mouse { kind: MouseKind::Dragged, button: 0, x, y: y - past * f64::from(a.line), modifiers: 0, clicks: 1 }, rect, scale);
+    }
     pub fn mouse(&mut self, m: &Mouse, rect: Rect, scale: f64) -> bool {
         if m.button != 0 {
             return false;
         }
         if m.kind == MouseKind::Up && self.field.dragging {
             self.field.dragging = false;
+            (self.bar, self.pulled) = (None, None);
             self.lets_go();
+            return true;
+        }
+        if m.kind == MouseKind::Down {
+            // The bar is taken where it is pressed; beside it, it comes there.
+            self.bar = self.bar_at(m.x, m.y, rect, scale).map(|bar| {
+                let (at, high) = (m.y - f64::from(bar.y), f64::from(bar.height));
+                if (0. ..high).contains(&at) { at } else { high / 2. }
+            });
+            self.field.dragging |= self.bar.is_some();
+        }
+        if let Some(at) = self.bar.filter(|_| self.field.dragging) {
+            self.carried = None;
+            self.bar_goes(at, m.y, rect, scale);
             return true;
         }
         if m.kind == MouseKind::Down {
@@ -756,6 +867,9 @@ impl Editor {
         let at = self.unheard(l.pos(i.min(l.rows.len() - 1), m.x - a.r.x as f64));
         drop(l);
         self.changed();
+        // What is pressed is in sight: nothing moves under the pointer, but
+        // where it is held past the lines, by `goes_on`.
+        self.reveal.set(drag && self.pulled.is_none());
         self.run.end();
         self.field.dragging = true;
         if drag && self.carried.is_some() {
@@ -1076,22 +1190,8 @@ impl Editor {
             }
         }
         p.marks.push(super::renderer::Mark::Clip(page));
-        let max = l.rows.len() as f64 - a.page();
-        if max > 0. {
-            let h = ((a.r.height as f64 * a.page() / l.rows.len() as f64).round() as i32)
-                .max(p.px(15.))
-                .min(a.r.height);
-            let offset = ((a.r.height - h) as f64 * top / max).round() as i32;
-            p.fill(
-                Rect {
-                    x: rect.x + rect.width - p.px(7.),
-                    y: a.r.y + offset,
-                    width: p.px(3.),
-                    height: h,
-                },
-                1.5,
-                tint(theme.chrome.secondary, 110),
-            );
+        if let Some((bar, ..)) = self.bar(rect, a, l.rows.len()) {
+            p.fill(bar, 1.5, tint(theme.chrome.secondary, if self.bar.is_some() && self.field.dragging { 190 } else { 110 }));
         }
         if let Some(at) = said_at {
             super::voice::at_caret(p, theme, at, rect, l.text.is_empty());
@@ -1283,6 +1383,108 @@ mod tests {
         assert_eq!(at(MouseKind::Dragged, 3, 1, "th"), "three four");
         assert_eq!(at(MouseKind::Dragged, 3, 2, "f"), "three four\nfive six");
         assert_eq!(at(MouseKind::Dragged, 3, 0, "o"), "one two\nthree four");
+    }
+    /// A press took its line to the top of the field, and so did a letter
+    /// written there: asked how high it is to be, the field took itself for
+    /// one line high.
+    #[test]
+    fn a_line_in_sight_stays_where_it_is_pressed_and_written_in() {
+        let mut editor = Editor::chat((1..=40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n"));
+        let line = editor.look.line as i32;
+        let r = Rect { x: 0, y: 0, width: 800, height: 10 * line + 2 * editor.look.inset.1 as i32 };
+        // As it is painted: its height asked for first, at both widths it may
+        // have.
+        let top = |editor: &Editor| {
+            assert_eq!((editor.rows(800, 1.), editor.rows(760, 1.)), (40, 40));
+            editor.layout(editor.area(r, 1.));
+            editor.offset.get()
+        };
+        let press = |editor: &mut Editor, y: f64| {
+            for kind in [MouseKind::Down, MouseKind::Up] {
+                editor.mouse(&Mouse { kind, button: 0, x: 30., y: f64::from(editor.area(r, 1.).r.y) + y * f64::from(line), modifiers: 0, clicks: 1 }, r, 1.);
+            }
+        };
+        assert_eq!(top(&editor), 30., "it opens where one writes on");
+        editor.scroll(1000., true, r, 1.);
+        assert_eq!(top(&editor), 0., "and stays where it is scrolled to");
+        press(&mut editor, 7.5);
+        assert_eq!((top(&editor), &editor.field.value[..editor.field.cursor].lines().count()), (0., &8));
+        assert!(editor.insert("x"));
+        assert_eq!(top(&editor), 0.);
+        // A line cut by the edge is whole once it is written in, and not
+        // before: nothing moves under the pointer.
+        editor.scroll(-f64::from(line) * 12.5, true, r, 1.);
+        press(&mut editor, 0.2);
+        assert_eq!(top(&editor), 12.5);
+        assert!(editor.insert("x"));
+        assert_eq!(top(&editor), 12.);
+        // What one writes in comes into sight by as little as it takes.
+        editor.scroll(1000., true, r, 1.);
+        assert_eq!(top(&editor), 0.);
+        assert!(editor.insert("x"));
+        assert_eq!(top(&editor), 3.);
+    }
+    /// The bar beside a long text was drawn and could not be taken, and lay
+    /// over the last letters of its lines.
+    #[test]
+    fn the_bar_beside_the_words_is_taken_by_the_pointer_and_none_of_the_words_with_it() {
+        let mut editor = Editor::chat((1..=40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n"));
+        let r = Rect { x: 100, y: 50, width: 800, height: 210 };
+        let does = |editor: &mut Editor, kind: MouseKind, x: f64, y: f64| editor.mouse(&Mouse { kind, button: 0, x, y, modifiers: 0, clicks: 1 }, r, 1.);
+        editor.scroll(1000., true, r, 1.);
+        let a = editor.area(r, 1.);
+        let (bar, ..) = editor.bar(r, a, 40).unwrap();
+        assert_eq!((bar.y, bar.height, a.r.x + a.r.width), (50, 53, 892));
+        assert!(!editor.on_bar(888., 60., r, 1.) && editor.on_bar(890., 60., r, 1.) && editor.on_bar(899., 250., r, 1.));
+        let (caret, wrote) = (editor.field.cursor, editor.field.value.clone());
+        // Held in its middle it goes with the pointer, also past the field,
+        // and no caret comes with it.
+        assert!(does(&mut editor, MouseKind::Down, 894., 70.) && editor.offset.get() == 0.);
+        assert!(does(&mut editor, MouseKind::Dragged, 700., 148.5));
+        assert_eq!(editor.offset.get(), 15.);
+        assert!(does(&mut editor, MouseKind::Dragged, 894., 900.) && editor.offset.get() == 30.);
+        assert!(does(&mut editor, MouseKind::Up, 894., 900.) && !editor.field.dragging && !does(&mut editor, MouseKind::Dragged, 894., 60.));
+        // Pressed beside it, it comes there; and the words are as they were.
+        assert!(does(&mut editor, MouseKind::Down, 894., 60.) && editor.offset.get() == 0.);
+        does(&mut editor, MouseKind::Up, 894., 60.);
+        assert_eq!((editor.field.cursor, editor.field.selection(), &editor.field.value), (caret, None, &wrote));
+        // Where all is in sight there is none, and that place is the words'.
+        let mut short = Editor::chat("one".into());
+        assert!(!short.on_bar(894., 60., r, 1.) && does(&mut short, MouseKind::Down, 894., 60.) && short.field.cursor == 3);
+    }
+    /// Held still past the last line, the pointer chose nothing more.
+    #[test]
+    fn choosing_goes_on_under_a_pointer_that_is_held_past_the_words_and_stops_at_their_end() {
+        let mut editor = Editor::chat((1..=40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n"));
+        let r = Rect { x: 0, y: 100, width: 800, height: 210 };
+        let does = |editor: &mut Editor, kind: MouseKind, y: f64| editor.mouse_on(&Mouse { kind, button: 0, x: 400., y, modifiers: 0, clicks: 1 }, r, 1.);
+        let lines = |editor: &Editor| editor.field.selection().map_or(0, |(from, to)| editor.field.value[from..to].lines().count());
+        editor.scroll(1000., true, r, 1.);
+        assert!(does(&mut editor, MouseKind::Down, 110.) && does(&mut editor, MouseKind::Dragged, 300.) && !editor.pulls());
+        assert_eq!((lines(&editor), editor.offset.get()), (10, 0.));
+        assert!(does(&mut editor, MouseKind::Dragged, 360.) && editor.pulls());
+        assert_eq!((lines(&editor), editor.offset.get()), (10, 0.), "the pointer alone moves nothing");
+        let late = |editor: &mut Editor| {
+            let (x, y, since) = editor.pulled.unwrap();
+            editor.pulled = Some((x, y, since - LATE));
+            editor.goes_on(r, 1.);
+            editor.offset.get()
+        };
+        // Two and a half lines out: 45 or so a second, and faster further out.
+        let one = late(&mut editor);
+        assert!((4. ..5.).contains(&one) && lines(&editor) == 11 + one as usize - 1 + usize::from(one.fract() > 0.), "{one} {}", lines(&editor));
+        while late(&mut editor) < 30. {}
+        assert_eq!(lines(&editor), 40, "no further than the end");
+        // Back among them it stands still again, and lets go with the button.
+        assert!(does(&mut editor, MouseKind::Dragged, 200.) && !editor.pulls());
+        does(&mut editor, MouseKind::Dragged, 40.);
+        assert!(late(&mut editor) < 30. && does(&mut editor, MouseKind::Up, 40.) && !editor.pulls() && !editor.field.dragging);
+        // Nor does it go on where something else took the pointer from it.
+        does(&mut editor, MouseKind::Down, 200.);
+        does(&mut editor, MouseKind::Dragged, 400.);
+        editor.field.dragging = false;
+        editor.goes_on(r, 1.);
+        assert!(!editor.pulls());
     }
     /// On a page higher than its window the field, and what stands under it,
     /// ran over the line at the window's foot.

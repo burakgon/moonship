@@ -22,6 +22,73 @@ const RESTS: &str = r#"{"agent":"claude","name":"Claude Code"}
 {"after":0,"set":[{"id":"i1","kind":"user","text":"Go on with the bench","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-80000,"ms":72000,"end":"done"},{"id":"i3","kind":"text","turn":"i2","text":"Done."}]}
 "#;
 
+/// The menu of what an agent may do ends with what the chats of its account
+/// begin with: ticked where that is the one in force. A computer of before
+/// does not say it, and has no such row.
+#[test]
+fn what_an_agent_may_do_can_be_made_what_the_chats_of_its_account_begin_with() {
+    let row = |access: &str| format!("Make This the Default for Work · New chats and Terminals of Work begin with {access}");
+    for (begins, last) in [("", None), (r#""begins":{"access":"full","of":"Work"},"#, Some((false, "Ask Before Edits"))), (r#""begins":{"access":"ask","of":"Work"},"#, Some((true, "Ask Before Edits")))] {
+        let host = Client::new();
+        play(&host, &RESTS.replace(r#""value":"default","shown""#, &format!(r#"{begins}"value":"default","shown""#)));
+        let mut app = open(&host);
+        until(|| !access(&mut app).is_empty());
+        let menu = app.menu_from("talk-dock access");
+        match last {
+            None => assert!(menu.iter().all(|line| !line.contains("Default for")), "{menu:?}"),
+            Some((ticked, access)) => {
+                assert_eq!(menu.last(), Some(&row(access)), "{menu:?}");
+                let holds = app.scene().lines().any(|line| line.starts_with("context-holds ") && line.ends_with(&row(access)));
+                assert_eq!(holds, ticked, "{}", app.scene());
+            }
+        }
+    }
+}
+
+/// The owner's words, 29 December 2026: "Chat modunda uzun bir prompt
+/// editlerken üstlerden bir yere tıkladığım zaman chat kayıyor."
+#[test]
+fn a_press_near_the_top_of_a_long_message_moves_neither_its_words_nor_the_chat() {
+    let host = Client::new();
+    let talked: String = (4..40).map(|n| format!(r#",{{"id":"i{n}","kind":"text","turn":"i2","text":"Frame {n} was drawn."}}"#)).collect();
+    play(&host, &RESTS.replace(r#""text":"Done."}]"#, &format!(r#""text":"Done."}}{talked}]"#)));
+    let mut app = open(&host);
+    app.ask("resize 1100 760");
+    until(|| app.scene().contains("Frame 39 was drawn"));
+    for n in 1..=40 {
+        app.ask(&format!("commit Frame {n} is measured once more"));
+        press(&mut app, RETURN, SHIFT, ["\r"; 3]);
+    }
+    let place = |app: &mut App| -> Vec<i32> {
+        let scene = app.scene();
+        let line = scene.lines().find_map(|line| line.strip_prefix("talk-composer 1 ")).unwrap_or_default();
+        line.split(' ').take(4).filter_map(|word| word.parse().ok()).collect()
+    };
+    until(|| place(&mut app)[3] > 400);
+    let field = place(&mut app);
+    // To its beginning, and a press on its third line: one writes there.
+    app.ask(&format!("wheel {} {} 200", field[0] + 60, field[1] + 60));
+    let stood = |app: &mut App| {
+        let scene = app.scene();
+        let rest: Vec<String> = scene.lines().filter(|line| line.starts_with("talk-text ") || line.starts_with("talk-feed ") || line.starts_with("talk-dock ")).map(str::to_owned).collect();
+        (place(app), rest)
+    };
+    let before = stood(&mut app);
+    let (x, y) = (field[0] + 100, field[1] + 2 * 42 + 20);
+    app.ask(&format!("mouse down 0 {x} {y}"));
+    app.ask(&format!("mouse up 0 {x} {y}"));
+    assert_eq!(stood(&mut app), before);
+    app.ask("commit X");
+    assert_eq!(stood(&mut app), before);
+    // The press was on the line that was under the pointer.
+    let third = |app: &mut App| written(&app.scene()).and_then(|words| words.split('⏎').nth(2).map(str::to_owned)).unwrap_or_default();
+    assert!(third(&mut app).contains("3 is measured") && third(&mut app).contains('X'), "{}", app.scene());
+    app.ask(&format!("mouse down 0 {x} {y}"));
+    app.ask(&format!("mouse up 0 {x} {y}"));
+    app.ask("commit Y");
+    assert!(third(&mut app).contains("XY") || third(&mut app).contains("YX"), "{}", app.scene());
+}
+
 fn enter(app: &mut App, held: usize) {
     press(app, RETURN, held, ["\r"; 3]);
 }
