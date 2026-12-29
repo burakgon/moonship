@@ -101,6 +101,9 @@ pub struct Composer {
     pub menu: Option<Menu>,
     /// The sign whose menu Esc closed.
     shut: Option<Shut>,
+    /// The skill whose words are asked for: its file, and the word that stands
+    /// for it, with where that was.
+    pub saying: Option<(String, usize, String)>,
     /// The name after an "@" that is looked for, past its blanks too.
     search: Option<Search>,
     /// What an "@" names beside files, and whether one began since that was
@@ -329,6 +332,7 @@ impl Composer {
             asked: None,
             menu: None,
             shut: None,
+            saying: None,
             search: None,
             others: std::rc::Rc::default(),
             asks_others: false,
@@ -648,7 +652,7 @@ impl Composer {
     /// `paths`, by their ways from `folder`, and the commands the chat in
     /// front has, by `facts`, where there is one.
     pub fn knows(&mut self, paths: Option<Paths>, folder: &str, facts: Option<&super::slash::Facts<'_>>) {
-        let facts = facts.filter(|_| self.text().contains('/'));
+        let facts = facts.filter(|_| self.text().contains(['/', ':']));
         let Some(known) = Known::anew(&self.known, paths, folder, self.commands.as_deref().unwrap_or_default(), facts, self.elsewhere.as_ref()) else { return };
         self.known = std::rc::Rc::new(known);
         self.editor.named_by(self.known.clone());
@@ -794,6 +798,7 @@ impl Composer {
             Naming::File => self.named_by_at(files, &query, lately),
             Naming::Command => Some(super::slash::offered(agents, facts, &query)),
             Naming::Within => Some(super::slash::within(agents, facts, &query)).filter(|rows| !rows.is_empty()),
+            Naming::Skill => Some(super::slash::skills(agents, facts, &query)).filter(|rows| !rows.is_empty()),
         };
         let Some(items) = items else {
             self.menu = None;
@@ -835,8 +840,15 @@ impl Composer {
         let menu = self.menu.take()?;
         let row = menu.lit()?.clone();
         // Only where what it was opened for still stands.
-        if !self.text().get(menu.at..self.editor.field.cursor).is_some_and(|named| named.starts_with(['@', '/'])) {
+        if !self.text().get(menu.at..self.editor.field.cursor).is_some_and(|named| named.starts_with(['@', '/', ':'])) {
             return None;
+        }
+        // Its word stays until what takes its place is read, and has no list
+        // meanwhile.
+        if row.does == Does::Say {
+            self.shut = Some(Shut::new(menu.at, &self.editor.field.value));
+            self.saying = row.file.clone().map(|file| (file, menu.at, self.text()[menu.at..self.editor.field.cursor].to_owned()));
+            return Some(row);
         }
         let mut puts = row.puts.clone();
         if on && puts.ends_with("/ ") {
@@ -852,6 +864,17 @@ impl Composer {
         }
         self.editor.put(from..end, &puts);
         Some(row)
+    }
+
+    /// What the file of a skill says has come: it stands where its word did,
+    /// where that is there still. Whether it does.
+    pub fn says_skill(&mut self, file: &str, text: &str) -> bool {
+        let Some((_, at, word)) = self.saying.take_if(|(of, ..)| of == file) else { return false };
+        let here = |at: usize| self.text().get(at..).is_some_and(|rest| rest.starts_with(&word));
+        // What was written before it meanwhile moved it.
+        let Some(at) = Some(at).filter(|at| here(*at)).or_else(|| self.text().find(&word)) else { return false };
+        self.shut = None;
+        self.editor.put(at..at + word.len(), text)
     }
 
     /// How many rows the field takes for `editor`'s words, `width` points
@@ -897,6 +920,9 @@ pub enum Naming {
     /// What the agent can be told of within a message, after a "/" that
     /// begins a word further on.
     Within,
+    /// A skill whose words come into the field, after a ":" that begins a
+    /// word.
+    Skill,
 }
 
 /// What is being named at the cursor of a field, if anything is: where its
@@ -911,6 +937,10 @@ pub fn token_in(f: &TextField) -> Option<(Naming, usize, String)> {
     let word = &before[start..];
     if let Some(query) = word.strip_prefix('@') {
         return Some((Naming::File, start, query.to_owned()));
+    }
+    if let Some(query) = word.strip_prefix(':') {
+        let named = !query.contains(|c: char| !(c.is_alphanumeric() || "-_:.".contains(c))) && !query.starts_with([':', '.']) && after.chars().next().is_none_or(char::is_whitespace);
+        return named.then(|| (Naming::Skill, start, query.to_owned()));
     }
     let query = word.strip_prefix('/')?;
     if start == 0 {
@@ -1176,6 +1206,13 @@ impl Composer {
         if editor.field.value.is_empty() && editor.field.composing.is_empty() && editor.heard.is_none() {
             // Behind the caret, not under it.
             p.text(Rect { x: field.x + px(4.), width: field.width - px(4.), height: px(ROW), ..field }, shown.placeholder, Style::Body, Align::Start, c.tertiary);
+        }
+        // Files held over it: how many come in once they are let go.
+        let held = desktop::drag::held();
+        if held > 0 && shown.field.is_none() {
+            let r = Rect { x: card.x + card.width - px(56.), y: card.y + px(8.), width: px(46.), height: px(24.) };
+            p.fill(r, 12., tint(t.blue(), 0xff));
+            p.text(r, &format!("+{held}"), Style::Strong, Align::Center, [255; 3]);
         }
         // What was sent and waits for its files stands back.
         if self.once.is_some() && shown.field.is_none() {
@@ -1708,6 +1745,35 @@ mod tests {
         c.editor.field.set_cursor(10, false);
         c.follow(Err(Names::Coming), &[], &facts);
         assert!(c.menu.is_none());
+    }
+
+    #[test]
+    fn a_colon_and_a_name_bring_what_a_skill_says_into_the_field() {
+        let state = J::parse(r#"{"can":[]}"#).unwrap();
+        let facts = super::super::slash::Facts { agent: "claude", state: &state };
+        let of = |name: &str, path: Option<&str>| super::super::slash::Told { file: path.map(str::to_owned), ..told(name, "", "", "project") };
+        let mut c = Composer::new(None);
+        c.commands = Some(vec![of("/tidy", Some("/p/tidy/SKILL.md")), of("/tides", None), of("/review", Some("/p/review/SKILL.md"))]);
+        for (words, offers) in [(":", 2), ("Do :ti", 1), ("Do :", 2), (":)", 0), ("a:ti", 0), ("at 12:30", 0), ("::ti", 0), ("```\n:ti", 0)] {
+            c.set(words);
+            c.follow(Err(Names::Coming), &[], &facts);
+            assert_eq!(names(&c).len(), offers, "{words}");
+        }
+        c.set("Do :ti");
+        c.follow(Err(Names::Coming), &[], &facts);
+        assert!(c.row_lit());
+        assert_eq!(c.accept(false).map(|row| row.does), Some(Does::Say));
+        assert_eq!(c.text(), "Do :ti");
+        // It stands where its word is by then, and only once.
+        c.editor.field.set_cursor(0, false);
+        c.editor.insert("Then ");
+        assert!(!c.says_skill("/p/other", "No") && c.says_skill("/p/tidy/SKILL.md", "Sort the list."));
+        assert_eq!(c.text(), "Then Do Sort the list.");
+        assert!(!c.says_skill("/p/tidy/SKILL.md", "Sort the list."));
+        // A face is no name: Return sends it.
+        c.set("Thanks :r");
+        c.follow(Err(Names::Coming), &[], &facts);
+        assert!(!c.row_lit() && c.menu.is_some());
     }
 
     /// Before the files are read Return is the list's, and sends no half of

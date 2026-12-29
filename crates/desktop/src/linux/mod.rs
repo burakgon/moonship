@@ -85,6 +85,7 @@ pub fn autoreleasepool<T>(body: impl FnOnce() -> T) -> T {
 pub mod browser;
 pub mod canvas;
 pub mod color;
+pub mod drag;
 pub mod font;
 pub mod graphics;
 pub mod notify;

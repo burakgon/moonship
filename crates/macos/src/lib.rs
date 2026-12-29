@@ -19,6 +19,7 @@ pub mod color;
 pub mod direct;
 mod dispatch;
 mod dl;
+pub mod drag;
 pub mod font;
 mod frame;
 pub mod frameworks;

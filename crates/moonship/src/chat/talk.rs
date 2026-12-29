@@ -2809,7 +2809,11 @@ impl Talk {
                         return String::new();
                     }
                     let follows = self.told.flag("follows");
-                    match super::asked::commands(&mut self.later, &self.head, follows, &key, driver.commands()) {
+                    let result = match request.str("path") {
+                        Some(path) => super::asked::said_in(&mut self.later, &self.head, &key, driver.commands(), path),
+                        None => super::asked::commands(&mut self.later, &self.head, follows, &key, driver.commands()),
+                    };
+                    match result {
                         Some(result) => result,
                         None => return String::new(),
                     }

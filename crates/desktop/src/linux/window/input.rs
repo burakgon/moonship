@@ -69,6 +69,8 @@ library!(c"libgtk-4.so.1",
     gtk_im_context_filter_keypress(im:Ptr,event:Ptr) -> i32;
     gtk_drop_target_new(ty:usize,actions:u32) -> Ptr;
     gtk_drop_target_set_gtypes(target:Ptr,types:*const usize,count:usize);
+    gtk_drop_target_set_preload(target:Ptr,preload:i32);
+    gtk_drop_target_get_value(target:Ptr) -> *const Value;
     gdk_file_list_get_type() -> usize;
     gdk_file_list_get_files(files:Ptr) -> *mut Node;
     g_file_get_path(file:Ptr) -> *mut c_char;
@@ -149,6 +151,11 @@ pub(super) unsafe fn install(s: &State) {
         let kinds = [gdk_file_list_get_type(), 64];
         gtk_drop_target_set_gtypes(target, kinds.as_ptr(), kinds.len());
         connect(target, c"drop", dropped as *const ());
+        // What is held is read as it comes over the window, to say how many
+        // files it is.
+        gtk_drop_target_set_preload(target, 1);
+        connect(target, c"notify::value", held as *const ());
+        connect(target, c"leave", no_more_held as *const ());
         gtk_widget_add_controller(s.area, target);
     }
 }
@@ -1603,8 +1610,37 @@ extern "C" fn pinch(g: Ptr, apart: f64, window: Ptr) {
     let (x, y) = if unsafe { gtk_gesture_get_bounding_box_center(g, &raw mut x, &raw mut y) } != 0 { (x * scale, y * scale) } else { s.pointer.get() };
     emit(Event::Pinch(Pinch { by, x, y }));
 }
+extern "C" fn held(target: Ptr, _: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    // SAFETY: the target's own value, null where nothing is read, and the
+    // list in it, both its while this runs.
+    let files = unsafe {
+        let value = gtk_drop_target_get_value(target);
+        if value.is_null() || (*value).kind == 64 {
+            0
+        } else {
+            let mut file = gdk_file_list_get_files(g_value_get_boxed(value));
+            let mut files = 0;
+            while !file.is_null() {
+                files += 1;
+                file = (*file).next;
+            }
+            files
+        }
+    };
+    crate::drag::hold(files);
+    here().request_frame();
+}
+
+extern "C" fn no_more_held(_: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    crate::drag::hold(0);
+    here().request_frame();
+}
+
 extern "C" fn dropped(_: Ptr, value: *const Value, x: f64, y: f64, window: Ptr) -> i32 {
     let Some(_here) = Here::of(window) else { return 0 };
+    crate::drag::hold(0);
     let mut items = Vec::new();
     // SAFETY: GTK owns the GValue and list through this callback.
     unsafe {

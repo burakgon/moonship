@@ -60,6 +60,8 @@ pub enum Does {
     /// This command of Moonship's is done, and the message stays without
     /// its word.
     Run(&'static str),
+    /// What its file says takes the place of its word, once that is read.
+    Say,
 }
 
 /// One thing the menu offers.
@@ -138,6 +140,10 @@ impl Menu {
     /// Whether Return takes the lit row. A name that stands whole within a
     /// message already is the message's, and Return sends that.
     pub fn takes_row(&self) -> bool {
+        // Two signs are a face as well as the beginning of a skill's name.
+        if self.naming == Naming::Skill && self.query.chars().count() < 2 && self.chosen == 0 {
+            return false;
+        }
         self.lit().is_some_and(|row| self.naming != Naming::Within || row.does != Does::Write || row.puts.trim_end().strip_prefix('/') != Some(self.query.as_str()))
     }
 

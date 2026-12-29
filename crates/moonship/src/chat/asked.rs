@@ -371,6 +371,23 @@ pub fn commands(later: &mut Later, head: &J, follows: bool, key: &str, told: J) 
     None
 }
 
+/// What the file of one of those says, for the field: `path` is as the list
+/// tells it, and no other file is read.
+pub fn said_in(later: &mut Later, head: &J, key: &str, told: J, path: &str) -> Option<Result<J, String>> {
+    let (agent, folder, path) = (head.str("agent").unwrap_or_default().to_owned(), head.str("folder").unwrap_or_default().to_owned(), path.to_owned());
+    later.job("commands", key, false, move || {
+        let mut all = told.as_arr().to_vec();
+        if agent == "claude" {
+            all = holds::joined(all, holds::commands("claude", &folder, &Homes::here()));
+        }
+        if !all.iter().any(|one| one.str("path") == Some(path.as_str())) {
+            return Err("The agent has no such skill here.".into());
+        }
+        Ok(J::obj().with("path", path.as_str()).with("text", holds::said::said_in(std::path::Path::new(&path))?))
+    });
+    None
+}
+
 /// What a driver's `asks` says of a request it does not know.
 pub const NOT_HERE: &str = "This agent cannot do that from a chat.";
 

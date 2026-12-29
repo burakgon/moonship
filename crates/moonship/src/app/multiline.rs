@@ -3,6 +3,7 @@
 pub(super) mod code;
 mod lists;
 mod marks;
+mod moved;
 pub(super) mod pieces;
 
 use super::{
@@ -107,6 +108,8 @@ pub struct Editor {
     over: Cell<Option<usize>>,
     /// The words that are marked as not known, and where each stood.
     pub wrong: Vec<(Range<usize>, String)>,
+    /// The thing that is held and moved to another place among the words.
+    carried: Option<moved::Carried>,
     /// Its own among all fields, by which what is said into it finds it.
     pub number: u64,
 }
@@ -253,6 +256,7 @@ impl Editor {
             told: RefCell::default(),
             over: Cell::new(None),
             wrong: Vec::new(),
+            carried: None,
             number: NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
@@ -723,7 +727,12 @@ impl Editor {
         }
         if m.kind == MouseKind::Up && self.field.dragging {
             self.field.dragging = false;
+            self.lets_go();
             return true;
+        }
+        if m.kind == MouseKind::Down {
+            let thing = if m.clicks < 2 && m.modifiers & modifiers::SHIFT == 0 && self.heard.is_none() { self.thing_at(m.x, m.y, rect, scale) } else { None };
+            self.carried = thing.map(|thing| moved::Carried::new(thing.at, (m.x, m.y)));
         }
         let drag = m.kind == MouseKind::Dragged && self.field.dragging;
         if !drag && !(m.kind == MouseKind::Down && rect.contains(m.x, m.y)) {
@@ -739,6 +748,10 @@ impl Editor {
         self.changed();
         self.run.end();
         self.field.dragging = true;
+        if drag && self.carried.is_some() {
+            self.carries(at, (m.x, m.y), scale);
+            return true;
+        }
         if drag { self.field.drag_to(at) } else { self.field.press_at(at, m.modifiers & modifiers::SHIFT != 0, m.clicks) }
         self.whole_things();
         true

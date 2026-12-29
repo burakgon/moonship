@@ -2300,6 +2300,7 @@ impl Viewer {
                 }
                 super::talk::Want::Clipboard(_) | super::talk::Want::Words(_) => {}
                 super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),
+                super::talk::Want::DragOut(paths) => self.drag_out(view, paths),
                 super::talk::Want::CopyPicture(bytes) => self.copy_picture(view, bytes),
                 super::talk::Want::SavePicture(name, bytes) => self.save_picture(view, &name, bytes),
                 super::talk::Want::Reading(read) => self.reading_asks(view, read),
@@ -3798,6 +3799,15 @@ impl Viewer {
             self.links_opened.push(uri.to_owned());
         } else if let Err(reason) = native::open_url(uri) {
             eprintln!("moonship: {reason}");
+        }
+    }
+
+    /// Files of a chat are dragged out, to where they are let go.
+    fn drag_out(&mut self, view: View, paths: Vec<String>) {
+        if self.control {
+            self.links_opened.extend(paths.into_iter().map(|path| format!("dragged {path}")));
+        } else {
+            desktop::drag::files(view, &paths);
         }
     }
 

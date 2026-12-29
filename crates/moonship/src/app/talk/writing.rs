@@ -310,6 +310,12 @@ impl Talk {
             Some(Does::Send) if !again && !on => {
                 self.send(!self.return_adds() && self.working());
             }
+            Some(Does::Say) => {
+                if let Some((file, ..)) = &self.composer.saying {
+                    let request = J::obj().with("do", "commands").with("path", file.as_str());
+                    self.ask(request);
+                }
+            }
             Some(Does::Run(name)) if !again => {
                 self.after_edit();
                 self.does_within(name);
@@ -841,6 +847,21 @@ impl Talk {
                     self.messages_told(answer);
                 } else {
                     self.find_told(request, answer);
+                }
+                true
+            }
+            "commands" if request.str("path").is_some() => {
+                match (answer.str("text"), error) {
+                    (Some(text), None) => {
+                        if self.composer.says_skill(request.str("path").unwrap_or_default(), text) {
+                            self.after_edit();
+                        }
+                    }
+                    // A program of before lists its commands instead.
+                    (_, error) => {
+                        self.composer.saying = None;
+                        self.composer.warning = Some(error.unwrap_or_else(|| "Moonship there cannot read a skill yet: its “/” name works.".into()));
+                    }
                 }
                 true
             }
@@ -2457,6 +2478,9 @@ impl Talk {
             }
             MouseKind::Up if m.button == 0 => {
                 if self.field().field.dragging {
+                    if self.field().carrying() {
+                        self.thing_pressed = None;
+                    }
                     self.field().mouse(m, place, scale);
                     self.pressed_elsewhere();
                     // Pressed and let go on one thing, with nothing chosen: it

@@ -861,6 +861,10 @@ impl View {
         let (_here, s) = self.enter()?;
         Some(act(&s))
     }
+    /// The window itself, for what GTK is asked of it.
+    pub(super) fn native(self) -> Option<Ptr> {
+        self.at(|s| s.native)
+    }
     pub fn browser(self, action: &str) -> Result<String, String> {
         self.at(|s| super::browser::call(s.overlay, action)).unwrap_or_else(closed)
     }

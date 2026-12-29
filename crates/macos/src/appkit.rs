@@ -3172,6 +3172,7 @@ callbacks! {
     fn smart_magnify(event: Id) = Instance c"NSResponder" c"smartMagnifyWithEvent:";
     fn paste(sender: Id) = Instance c"NSTextView" c"paste:";
     fn dragging_entered(sender: Id) -> usize = Protocol c"NSDraggingDestination" c"draggingEntered:";
+    fn dragging_exited(sender: Id) = Protocol c"NSDraggingDestination" c"draggingExited:";
     fn perform_drag_operation(sender: Id) -> bool = Protocol c"NSDraggingDestination" c"performDragOperation:";
     fn copy(sender: Id) = Instance c"NSTextView" c"copy:";
     fn view_did_change_effective_appearance() = Instance c"NSView" c"viewDidChangeEffectiveAppearance";
@@ -3660,12 +3661,24 @@ const FILE_URL: &str = "public.file-url";
 /// `NSDragOperationCopy`: what is dropped is copied, the pointer says.
 const DRAG_COPY: usize = 1;
 
-extern "C" fn dragging_entered(_: Id, _: Sel, _: Id) -> usize {
+extern "C" fn dragging_entered(this: Id, _: Sel, sender: Id) -> usize {
+    // SAFETY: a live dragging session, whose pasteboard is read within the
+    // pool.
+    let items = objc::autoreleasepool(|| unsafe { dropped_items(dragging_pasteboard(sender)) });
+    crate::drag::hold(items.iter().filter(|item| matches!(item, Dropped::File(_))).count());
+    View(this).request_frame();
     DRAG_COPY
+}
+
+extern "C" fn dragging_exited(this: Id, _: Sel, _: Id) {
+    crate::drag::hold(0);
+    View(this).request_frame();
 }
 
 /// Takes what is dropped: each item a file, by its path, or text.
 extern "C" fn perform_drag_operation(this: Id, _: Sel, sender: Id) -> bool {
+    crate::drag::hold(0);
+    View(this).request_frame();
     let scale = state_of(this).size.get().2;
     // SAFETY: a live dragging session, whose pasteboard and location are
     // read within the pool; the view is live.

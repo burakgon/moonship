@@ -161,7 +161,7 @@ fn nearest(rows: Vec<Row>, typed: &str, about: bool) -> Vec<Row> {
     let mut found: Vec<(u32, Row)> = rows
         .into_iter()
         .filter_map(|row| {
-            let of_name = nearest::score(row.name.trim_start_matches('/'), typed, &name);
+            let of_name = nearest::score(row.name.trim_start_matches(['/', ':']), typed, &name);
             let of_about = if about && long { [row.aside.as_str(), row.whole.as_str()].into_iter().filter_map(|words| nearest::score(words, typed, &ABOUT)).min() } else { None };
             Some((of_name.into_iter().chain(of_about).min()?, row))
         })
@@ -207,6 +207,13 @@ pub fn within(agents: &[Told], facts: &Facts<'_>, typed: &str) -> Vec<Row> {
     let given = agents.iter().filter(|told| told.given()).map(|told| Row { puts: format!("{} ", told.name), does: Does::Write, ..told.row(facts) });
     let done = ours(agents, facts).into_iter().filter_map(|row| Some(Row { hint: String::new(), puts: String::new(), does: Does::Run(WITHIN.into_iter().find(|name| *name == row.name)?), ..row }));
     nearest(given.chain(done).collect(), typed, false)
+}
+
+/// What it offers for a ":" that begins a word: the skills and commands that
+/// a file gives, whose words come into the field in its place.
+pub fn skills(agents: &[Told], facts: &Facts<'_>, typed: &str) -> Vec<Row> {
+    let rows = agents.iter().filter(|told| told.given() && told.file.is_some()).map(|told| Row { hint: String::new(), puts: String::new(), does: Does::Say, name: format!(":{}", told.name.trim_start_matches(['/', '$'])), ..told.row(facts) });
+    nearest(rows.collect(), typed, true)
 }
 
 /// The choice of the "mode" option that is planning first, where the

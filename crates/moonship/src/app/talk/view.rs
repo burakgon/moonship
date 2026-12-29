@@ -494,7 +494,7 @@ pub struct Talk {
     pub(super) pressed_below: Option<(String, Instant)>,
     /// What was just taken out of those that wait, or dismissed.
     pub(super) taken: Vec<super::taken::Taken>,
-    pressed: Option<Hit>,
+    pub(super) pressed: Option<Hit>,
     pub selection: Option<(Point, Point)>,
     /// What a press took and still holds, for a drag to go on from.
     selecting: Option<(Grain, (Point, Point))>,
@@ -599,6 +599,8 @@ pub struct Talk {
     kind_there: Option<(String, crate::settings::hides::RowKind)>,
     /// The box that is pulled higher or lower.
     pub(super) pulled: Option<super::grip::Pulled>,
+    /// Where the pointer was first moved with a picture or a file held.
+    pub(super) drag_from: Option<(f64, f64)>,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -619,6 +621,8 @@ const START_AGAIN: &str = "start-again";
 pub enum Want {
     /// A link pressed in the chat of a Terminal.
     Open(u32, String),
+    /// Files dragged out of a chat, to where they are let go (0.54).
+    DragOut(Vec<String>),
     /// A page an MCP server asked for: it opens in the person's own browser,
     /// where they are signed in, wherever it is.
     OpenOutside(u32, String),
@@ -921,6 +925,7 @@ impl Talk {
             chosen_bar: Default::default(),
             kind_there: None,
             pulled: None,
+            drag_from: None,
         }
     }
 
@@ -2100,6 +2105,7 @@ impl Talk {
     /// A press: in text it begins a selection, of the word there with the
     /// second click and of the line with the third.
     pub fn mouse_down(&mut self, hit: Option<Hit>, shift: bool, clicks: usize) {
+        self.drag_from = None;
         match hit {
             Some(Hit::Text(point)) => {
                 self.read_pressed();
@@ -2171,7 +2177,7 @@ impl Talk {
     /// The words or the lines go on by words or lines, and what the press
     /// took stays in.
     pub fn mouse_drag(&mut self, frame: &Frame, x: f64, y: f64) -> bool {
-        if self.pulls_grip(frame, y) {
+        if self.pulls_grip(frame.scale, y) || self.drags_out(frame.scale, x, y) {
             return true;
         }
         let chooses = self.choose_on(frame, x, y);
@@ -2208,6 +2214,7 @@ impl Talk {
 
     pub fn mouse_up(&mut self, hit: Option<Hit>) {
         self.moving = None;
+        self.drag_from = None;
         self.note_left();
         if self.leaves_grip() || self.chose_lines() {
             return;

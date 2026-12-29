@@ -380,6 +380,10 @@ impl Talk {
 
     /// Where the file of a picture is, on the computer of its chat, as far as
     /// that is told: of one its agent looked at, where it looked.
+    pub(super) fn picture_path(&self, id: &str, n: usize) -> Option<String> {
+        self.path_of(&Which::Picture(id.to_owned(), n))
+    }
+
     fn path_of(&self, which: &Which) -> Option<String> {
         let Which::Picture(id, n) = which else { return None };
         let item = self.conv.get(id)?;
