@@ -312,6 +312,10 @@ pub const TABLE: &[Line] = &[
     // person's to allow, for every computer: a program asks how it stands,
     // and has it looked at.
     Line { tag: Request::SETUP_TAG, words: &["*"], least: 1, only: Some(set_up_by_a_person), need: Need::Person(SET_UP) },
+    // alerts. Who is told what every agent here says, and that somebody is
+    // at the desk: an address of its own would carry a program all of it.
+    line(Request::LIST_TAG, &["alerts"], 1, Need::Person(crate::alerts::CANNOT)),
+    line(Request::LIST_TAG, &["used"], 1, Need::Person("say that somebody uses a window")),
     // projects. A project's settings, variables, place, setup and files, asked of
     // this computer's Core by the command that does them, or of another
     // computer itself.
@@ -1033,6 +1037,12 @@ mod tests {
         let projects = |w: &[&str]| Request::Projects(crate::projects::Call(words(w)));
         assert_eq!(need(&Request::List(words(&["archive", "ws"]))), Need::Person("archive a workspace"));
         assert_eq!(need(&Request::List(words(&["rows"]))), Need::Anyone);
+        // Which phones hear of the agents here, every word of it.
+        for asked in [&["alerts"][..], &["alerts", "add", "{}"], &["alerts", "change", "p", "{}"], &["alerts", "remove", "p"], &["alerts", "test", "p"], &["alerts", "later"]] {
+            assert_eq!(need(&Request::List(words(asked))), Need::Person(crate::alerts::CANNOT), "{asked:?}");
+            assert!(for_program(&Request::List(words(asked)), Who::Program(Some(3))).is_err());
+        }
+        assert!(for_program(&Request::List(words(&["used"])), Who::Program(Some(3))).is_err());
         assert_eq!(need(&Request::List(words(&["done", "3"]))), Need::Own("put away another Terminal's row"));
         assert_eq!(need(&Request::List(words(&["unseen", "3"]))), Need::Person("mark an answer unread"));
         for how in ["on", "off"] {

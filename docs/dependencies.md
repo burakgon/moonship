@@ -102,6 +102,13 @@ starts the system OpenSSH client. The desktop ships no SSH library.
 
 ## Declined
 
+### chacha20poly1305
+
+- **What it does:** the cipher that locks an alert for a phone ([ADR-0086](adr/0086-a-computer-sends-its-alerts-itself-through-a-relay-that-cannot-read-them.md)).
+- **What it would add:** itself, `chacha20`, `poly1305`, `aead` and the crates of traits and helpers under them.
+- **Why we write it ourselves:** one thing is locked with it, 2 KB at most and never in a hurry, and it takes some 180 lines. RFC 8439 has an example for every part, and the tests hold ours to each. The phones open its boxes with ciphers that are not ours, so a mistake would show there.
+- **The one trap:** two boxes with the same key and the same count give away what both say. The count only rises, and is on disk before a box leaves.
+
 ### libc
 
 - **What it does:** declarations of the C library's functions, types and constants.

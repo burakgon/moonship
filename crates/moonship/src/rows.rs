@@ -285,6 +285,10 @@ impl Rows {
         kept.chain(self.stands.iter().flat_map(|(&id, stands)| stands.lines(id))).chain(cut).collect()
     }
 
+    pub fn muted(&self, row: &Row) -> bool {
+        self.muted.contains(row)
+    }
+
     /// Notes that the person looked at a row at `now`. Whether that is
     /// news worth telling: a minute is close enough for a day.
     pub fn touch(&mut self, row: Row, now: u64) -> bool {

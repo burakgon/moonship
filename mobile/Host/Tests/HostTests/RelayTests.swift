@@ -73,7 +73,7 @@ private let testEnvironment = ProcessInfo.processInfo.environment
     var told = TerminalRelay.environment(of: places.merging(others) { $1 })
     #expect(told.removeValue(forKey: "PATH") == "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin")
     // And that its person asks, as the far end hears it of a window.
-    #expect(told.removeValue(forKey: "MOONSHIP_BRIDGE_GATES") == "4")
+    #expect(told.removeValue(forKey: "MOONSHIP_BRIDGE_GATES") == "5")
     #expect(told == places)
 }
 

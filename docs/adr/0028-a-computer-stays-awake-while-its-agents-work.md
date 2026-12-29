@@ -22,5 +22,5 @@ From 0.26 the computer that runs an agent keeps itself from idle sleep while the
 ## Consequences
 
 - It is on by default. A laptop on battery stays awake as long as an agent works there.
-- An agent that waits for an answer does not work: the computer may sleep while it waits, and the question is there when it wakes.
+- An agent that waits for an answer does not work: the computer may sleep while it waits, and the question is there when it wakes. A question that went to a phone keeps it awake for half an hour more, for the answer (ADR-0086).
 - The hold is each computer's own: a window that shows another computer keeps neither of them awake by showing it.

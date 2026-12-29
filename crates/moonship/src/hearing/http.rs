@@ -7,7 +7,7 @@
 //! as it comes, with its status and headers, whatever they are: a server of
 //! tools may go on with one for as long as it likes.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
@@ -49,12 +49,23 @@ impl Fault {
     }
 }
 
+/// The system's own on macOS, whatever else is on the way there.
+const CURL: &str = if cfg!(target_os = "macos") { "/usr/bin/curl" } else { "curl" };
+
+/// Whether this computer has it.
+pub fn has_curl() -> bool {
+    if cfg!(target_os = "macos") { std::path::Path::new(CURL).is_file() } else { crate::agents::on_path(CURL) }
+}
+
 /// One request: where, its headers and the parts of its body, each a line
 /// of curl's settings.
 #[derive(Default)]
 pub struct Call {
     lines: Vec<String>,
     pub seconds: u64,
+    /// The most bytes an answer may have, where whoever answers is not to be
+    /// trusted with this computer's memory: past them curl is ended.
+    pub most: Option<usize>,
 }
 
 /// A value as curl's settings quote it: backslashes and quotes escaped,
@@ -77,7 +88,7 @@ fn quoted(value: &str) -> String {
 
 impl Call {
     pub fn to(url: &str) -> Call {
-        let mut call = Call { lines: Vec::new(), seconds: 60 };
+        let mut call = Call { lines: Vec::new(), seconds: 60, most: None };
         call.lines.push(format!("url = {}", quoted(url)));
         call
     }
@@ -130,8 +141,7 @@ impl Call {
     /// curl begun with these settings, `more` of its own, and `seconds` at
     /// most for all of it.
     fn curl(&self, more: &[&str], seconds: u64, end: &str) -> std::io::Result<Child> {
-        let curl = if cfg!(target_os = "macos") { "/usr/bin/curl" } else { "curl" };
-        let mut child = Command::new(curl)
+        let mut child = Command::new(CURL)
             .args(["--disable", "--globoff", "--silent", "--show-error", "--proto", "=https,http", "--connect-timeout", "10"])
             .args(more)
             .arg("--max-time")
@@ -162,17 +172,29 @@ impl Call {
         Ok(answer)
     }
 
+    /// A body of JSON, as it is: never a file, whatever it begins with. It is
+    /// sent at once: an older curl waits a second for leave to send a longer
+    /// one.
+    pub fn json(mut self, body: &str) -> Call {
+        self.lines.push(format!("data-raw = {}", quoted(body)));
+        self.header("Content-Type", "application/json").header("Expect", "")
+    }
+
     /// Runs it: what the service answered, when it was a success.
     pub fn run(self) -> Result<Vec<u8>, Fault> {
-        let child = self.curl(&[], self.seconds.max(5), "write-out = \"\\n%{http_code}\"\n").map_err(|e| Fault::Unreached(format!("curl: {e}")))?;
-        let out = child.wait_with_output().map_err(|e| Fault::Unreached(format!("curl: {e}")))?;
-        let mut body = out.stdout;
+        let mut child = self.curl(&[], self.seconds.max(5), "write-out = \"\\n%{http_code}\"\n").map_err(|e| Fault::Unreached(format!("curl: {e}")))?;
+        // The status comes after the answer: a line end and three digits.
+        let most = self.most.map(|most| most + "\n200".len());
+        let wrote = answered(&mut child, most);
+        let ended = child.wait();
+        let (body, why) = wrote.map_err(|e| Fault::Unreached(format!("curl: {e}")))?;
+        let Some(mut body) = body else { return Err(Fault::Garbled) };
         // The last line is the status curl was told to write.
         let cut = body.iter().rposition(|&b| b == b'\n').unwrap_or(0);
         let code: u16 = std::str::from_utf8(body.get(cut..).unwrap_or_default()).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         body.truncate(cut);
-        if code == 0 || !out.status.success() {
-            let why = String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("curl: ").to_owned();
+        if code == 0 || !ended.map_err(|e| Fault::Unreached(format!("curl: {e}")))?.success() {
+            let why = String::from_utf8_lossy(&why).trim().trim_start_matches("curl: ").to_owned();
             return Err(Fault::Unreached(if why.is_empty() { "no answer".into() } else { why }));
         }
         match code {
@@ -253,6 +275,32 @@ impl Drop for Answer {
     }
 }
 
+/// What curl wrote, and why it failed where it did; no answer where that is
+/// longer than `most`, for which curl is ended there and then.
+fn answered(child: &mut Child, most: Option<usize>) -> io::Result<(Option<Vec<u8>>, Vec<u8>)> {
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    std::thread::scope(|scope| {
+        // Read beside the answer: curl would wait for room to write in.
+        let why = scope.spawn(move || {
+            let mut why = Vec::new();
+            err.map(|mut err| err.read_to_end(&mut why)).transpose().map(|_| why)
+        });
+        let mut said = Vec::new();
+        let read = match (out, most) {
+            (Some(out), Some(most)) => out.take(most as u64 + 1).read_to_end(&mut said),
+            (Some(mut out), None) => out.read_to_end(&mut said),
+            (None, _) => Ok(0),
+        };
+        let long = most.is_some_and(|most| said.len() > most);
+        if long || read.is_err() {
+            let _ = child.kill();
+        }
+        let why = why.join().unwrap_or_else(|_| Ok(Vec::new()));
+        read?;
+        Ok(((!long).then_some(said), why?))
+    })
+}
+
 /// The message of an error a service answered with, as JSON or as text.
 pub fn said(body: &[u8]) -> String {
     let text = String::from_utf8_lossy(body);
@@ -274,8 +322,53 @@ pub fn time_for(bytes: usize) -> Duration {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use std::thread::JoinHandle;
+
+    /// A service on this computer that takes one request and answers with
+    /// `parts`, as many of them as are taken: its port, and how many bytes
+    /// that were.
+    pub fn service(parts: impl Iterator<Item = Vec<u8>> + Send + 'static) -> (u16, JoinHandle<usize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let answers = move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut asked = Vec::new();
+            while !asked.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                asked.push(byte[0].to_ascii_lowercase());
+            }
+            let head = String::from_utf8(asked).unwrap();
+            let length = head.lines().find_map(|line| line.strip_prefix("content-length: ")).map_or(0, |length| length.parse().unwrap());
+            stream.read_exact(&mut vec![0; length]).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
+            parts.take_while(|part| stream.write_all(part).is_ok()).map(|part| part.len()).sum()
+        };
+        (port, std::thread::spawn(answers))
+    }
+
+    /// The security kind: whoever answers cannot fill this computer's
+    /// memory. One byte more than is taken, and curl is ended, however much
+    /// is still to come.
+    #[test]
+    fn an_answer_longer_than_is_taken_is_none_and_ends_curl() {
+        let ask = |most: Option<usize>, parts: usize, more: usize| {
+            let (port, given) = service(std::iter::repeat_n(vec![b'0'; 4096], parts).chain([vec![b'0'; more]]));
+            let mut call = Call::to(&format!("http://127.0.0.1:{port}/"));
+            call.most = most;
+            (call.run().map(|answer| answer.len()), given.join().unwrap())
+        };
+        assert_eq!(ask(Some(8192), 2, 0), (Ok(8192), 8192));
+        assert_eq!(ask(Some(8192), 2, 1).0, Err(Fault::Garbled));
+        // No limit, as for what was heard in a recording.
+        assert_eq!(ask(None, 25, 7), (Ok(102_407), 102_407));
+        let (answer, given) = ask(Some(64 << 10), 64 << 10, 0);
+        assert_eq!(answer, Err(Fault::Garbled));
+        assert!(given < 64 << 20, "{given} of 256 MiB were taken");
+    }
+
 
     #[test]
     fn a_value_never_ends_its_line_in_curls_settings() {
@@ -284,5 +377,7 @@ mod tests {
         assert_eq!(call.lines.len(), 3);
         assert!(call.lines.iter().all(|line| !line.contains('\n')));
         assert!(call.lines[2].starts_with("form-string = "));
+        let call = Call::to("https://a.example/v1").json("{\"a\":\"@/etc/passwd \\\"\\n\"}");
+        assert_eq!(call.lines[1], "data-raw = \"{\\\"a\\\":\\\"@/etc/passwd \\\\\\\"\\\\n\\\"}\"");
     }
 }

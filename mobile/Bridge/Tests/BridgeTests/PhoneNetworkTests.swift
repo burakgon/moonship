@@ -271,7 +271,7 @@ import Testing
     /// serves this phone, and of nothing else that runs there.
     @Test func theFarEndIsToldThatThisPhoneJudgesWhatIsAPersons() throws {
         let bridge = DesktopTool.bridge.command
-        #expect(bridge.hasPrefix("exec /usr/bin/env MOONSHIP_BRIDGE_GATES=4 /bin/sh -c 'for p in /Applications/"))
+        #expect(bridge.hasPrefix("exec /usr/bin/env MOONSHIP_BRIDGE_GATES=5 /bin/sh -c 'for p in /Applications/"))
         #expect(bridge.hasSuffix(" moonship bridge serve"))
         let through = DesktopTool.through(try ThroughRequest("studio", .terminal), phone: id)
         for other in [DesktopTool.network, through] {

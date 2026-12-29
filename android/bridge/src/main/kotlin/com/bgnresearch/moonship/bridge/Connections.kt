@@ -227,7 +227,7 @@ object Desktop {
 
     /** The computer's end of the wire. It does what is a person's alone only for one who says how many of those requests they judge (`bridge::GATES` there): all of them,
      * for no program runs here that could ask in a person's name. A Moonship of before does not know the word. */
-    const val BRIDGE = "exec /usr/bin/env MOONSHIP_BRIDGE_GATES=4 ${SHELL}bridge serve"
+    const val BRIDGE = "exec /usr/bin/env MOONSHIP_BRIDGE_GATES=5 ${SHELL}bridge serve"
     const val BROWSER = PREFIX + "browser status"
     const val SKILL = PREFIX + "skill status"
     internal fun command(arguments: String) = PREFIX + arguments

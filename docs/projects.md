@@ -1649,6 +1649,25 @@ and the awake flag once more: `kept ROW` for each that no rule marks as Done,
 reader passes by a line whose first word it does not know. A window offers **Mark
 as Unread** and **Never Mark as Done by Itself** where a computer tells this part.
 
+The same request carries what a phone says of its alerts, in the words
+`alerts`, `alerts add`, `alerts change`, `alerts remove` and `alerts test`,
+and what a window says: `alerts stop` for a phone, and `used`, at most once
+a minute, while somebody uses it. The answer to all but `used` is how the
+alerts are: what the computer is called, whether it can send, its quiet
+hours, and each phone. An older Core answers with its list of commands, and
+the phone says to update Moonship there. Only a person may ask any of it. So
+the far end of a Bridge takes the words that begin with `alerts` only from a
+sender that says that it keeps its programs out of them, with
+`MOONSHIP_BRIDGE_GATES` at 5 or more, as the phones and Direct do. The far end
+puts the phone it let in into `alerts add`, whatever the phone says there: the
+certificate that Direct checked (`MOONSHIP_PHONE_PIN`), or the name this
+computer keeps a phone under that signed in over SSH. No phone asks for it yet:
+their builds name no relay, and without one they show nothing of it.
+What lies in the box of an alert is in `crates/moonship/src/alerts/sealed.rs`,
+and `crates/moonship/tests/alerts/boxes.json` has boxes for whatever else
+opens or locks them to be held to
+([ADR-0086](adr/0086-a-computer-sends-its-alerts-itself-through-a-relay-that-cannot-read-them.md)).
+
 Versions before 0.16 don’t read `restore.projects.names`. If you go back to
 one, it calls a workspace by its branch and leaves out those that share a
 folder. Their open Terminals then belong to the folder’s own workspace.

@@ -91,6 +91,7 @@ mod forward;
 mod network;
 mod allowing;
 mod phones;
+mod hands;
 mod temp;
 mod arriving;
 mod turning;
@@ -605,6 +606,7 @@ fn open(
         // until `visible off` simulates hiding/minimization.
         visible: control,
         heard: None,
+        hands: Default::default(),
         away: false,
         pointer: Pointer::Arrow,
         link: None,
@@ -1313,6 +1315,8 @@ pub(super) struct Viewer {
     key: bool,
     visible: bool,
     heard: Option<u32>,
+    /// Whether somebody is at the window.
+    hands: hands::Hands,
     /// Another window took the keys from this one, so none of its Terminals
     /// shows where they would go.
     away: bool,
@@ -1668,6 +1672,7 @@ impl Handler for Viewer {
         if matches!(event, Event::Wake) && (self.showing_identity || self.connection.identity_notice().is_some()) {
             view.request_frame();
         }
+        self.note_use(view, &event);
         let looked_at = self.panes.get(self.focused).map(|pane| pane.id);
         // Hit-test the screen the pointer actually entered. A resize can
         // be answered before the rest of this event has been handled.
@@ -4229,14 +4234,14 @@ impl Viewer {
     /// Tells the programs that keys go to them, or no longer do, as the
     /// window comes to the front or goes to the back, or keys go to another
     /// Pane; the Core tells those that asked. What the user looks at so,
-    /// they have seen: it waits in no Attention strip. Whether the Sidebar
-    /// changed.
+    /// they have seen: it waits in no Attention strip. With nobody at the
+    /// window nobody has. Whether the Sidebar changed.
     fn tell_focus(&mut self, view: View) -> bool {
         let front = self.in_front(view);
         let now = self.panes.get(self.focused).map(|pane| pane.id).filter(|_| front);
         let mut changed = false;
         if let Some(bar) = &mut self.bar {
-            changed = bar.look(now);
+            changed = bar.look(now.filter(|_| self.hands.sees(Instant::now())));
             if let Some(id) = bar.seen() {
                 // Not by asking for it as the front once more: another may
                 // have been asked for since that this window has not heard

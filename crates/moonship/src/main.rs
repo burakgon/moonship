@@ -14,6 +14,7 @@ macro_rules! eprintln {
 
 mod again;
 mod agents;
+mod alerts;
 mod antigravity;
 mod app;
 mod asleep;

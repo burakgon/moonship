@@ -140,17 +140,18 @@ impl Workspace {
         Path::new(&self.folder).file_name().and_then(|p| p.to_str()).unwrap_or("/")
     }
 
+    /// What its project and it are called, `named` being the name the
+    /// project's settings give it (0.29).
+    fn names<'a>(&'a self, checkout: &'a Checkout, named: Option<&'a str>) -> (&'a str, &'a str) {
+        let project = named.filter(|name| !name.is_empty()).unwrap_or_else(|| Path::new(&checkout.root).file_name().and_then(|p| p.to_str()).unwrap_or("/"));
+        let name = [self.title.as_str(), checkout.branch.as_str()].into_iter().find(|name| !name.is_empty()).unwrap_or_else(|| self.basename());
+        (project, name)
+    }
+
     fn json(&self, terminals: &[u32], flags: &str, checkout: &Checkout, named: Option<&str>) -> String {
         let Checkout { git, root, branch, .. } = checkout;
-        // Since 0.29 a project goes by the name its settings give it.
-        let project = quoted(named.filter(|name| !name.is_empty()).unwrap_or_else(|| Path::new(root).file_name().and_then(|p| p.to_str()).unwrap_or("/")));
-        let name = if !self.title.is_empty() {
-            quoted(&self.title)
-        } else if branch.is_empty() {
-            quoted(self.basename())
-        } else {
-            quoted(branch)
-        };
+        let (project, name) = self.names(checkout, named);
+        let (project, name) = (quoted(project), quoted(name));
         let (id, root, folder, branch) = (quoted(&self.id), quoted(root), quoted(&self.folder), quoted(branch));
         let terminals = terminals.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
         format!(
@@ -180,6 +181,36 @@ impl Checkout {
             None => (false, (folder.to_owned(), String::new())),
         };
         Self { git, work: project.is_some(), root: project.unwrap_or(root), branch }
+    }
+}
+
+/// A workspace, to be called as the lists call it. Its folder is looked
+/// into for that, which may be on a disk that does not answer: never on the
+/// Core's own thread.
+#[derive(Debug, Clone)]
+pub(crate) struct Place {
+    folder: String,
+    title: String,
+    additional: bool,
+    temp: bool,
+    /// The project it is a work of, where Moonship laid it out.
+    project: Option<String>,
+}
+
+impl Place {
+    /// What its project is called, and its row: nothing for a project's own
+    /// folder and for a temp project, whose agents have rows of their own.
+    pub(crate) fn names(self) -> (String, Option<String>) {
+        let Place { folder, title, additional, temp, project } = self;
+        let w = Workspace { id: String::new(), folder, title, additional, temp };
+        if w.temp {
+            return (w.title, None);
+        }
+        let checkout = Checkout::read(&w.folder, project);
+        let marks = super::settings::told().marks;
+        let (project, name) = w.names(&checkout, marks.get(&checkout.root).map(|(name, ..)| name.as_str()));
+        let own = !w.additional && checkout.root == w.folder || name == project;
+        (project.to_owned(), (!own).then(|| name.to_owned()))
     }
 }
 
@@ -1755,6 +1786,12 @@ impl Catalog {
         self.data.workspaces.iter().chain(&self.temps).find(|w| w.id == id).map(|w| w.title.clone()).ok_or(STALE.into())
     }
 
+    /// A workspace, for what says its names outside the Core's loop.
+    pub fn called(&self, id: &str) -> Option<Place> {
+        let w = self.data.workspaces.iter().chain(&self.temps).find(|w| w.id == id)?;
+        Some(Place { folder: w.folder.clone(), title: w.title.clone(), additional: w.additional, temp: w.temp, project: self.repositories.kept().work_root(&w.id, &w.folder).map(str::to_owned) })
+    }
+
     /// The row a repository is told with, and its folder, where `id` is
     /// that of one and not of a row.
     fn repository(&self, id: &str) -> Option<(&str, &str)> {
@@ -1901,6 +1938,34 @@ mod tests {
             let bytes = w.finish();
             assert!(Snapshot::read(&mut Reader(&bytes[5..])).unwrap() == told, "order {order}, ports {ports}, repositories {repositories}, {can:?}");
         }
+    }
+
+    #[test]
+    fn a_place_is_called_as_its_row_and_a_projects_own_folder_has_none() {
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("moonship-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (main, beside) = (dir.join("orbit"), dir.join("elsewhere/retry"));
+        let private = main.join(".git/worktrees/retry");
+        for folder in [&private, &beside] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(private.join("HEAD"), "ref: refs/heads/fix-retry\n").unwrap();
+        std::fs::write(private.join("commondir"), "../..\n").unwrap();
+        std::fs::write(private.join("gitdir"), format!("{}\n", beside.join(".git").display())).unwrap();
+        std::fs::write(beside.join(".git"), format!("gitdir: {}\n", private.display())).unwrap();
+        let place = |folder: &Path, title: &str, additional: bool, temp: bool| Place { folder: folder.to_str().unwrap().into(), title: title.into(), additional, temp, project: None }.names();
+        let own = ("orbit".to_owned(), None);
+        assert_eq!(place(&main, "", false, false), own);
+        // The project's folder shared by a workspace of its own name, a
+        // checkout beside it by its branch, and by the name it was given.
+        assert_eq!(place(&main, "Fix the flaky retry test", true, false), ("orbit".into(), Some("Fix the flaky retry test".into())));
+        assert_eq!(place(&beside, "", false, false), ("orbit".into(), Some("fix-retry".into())));
+        assert_eq!(place(&beside, "Retry", false, false), ("orbit".into(), Some("Retry".into())));
+        // A temp project goes by its name; a folder that is gone by its own.
+        assert_eq!(place(&main, "Notes", false, true), ("Notes".into(), None));
+        assert_eq!(place(&dir.join("gone"), "", false, false), ("gone".into(), None));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A list from a later version, with a section this one does not know

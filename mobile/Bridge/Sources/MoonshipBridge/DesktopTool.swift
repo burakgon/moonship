@@ -36,7 +36,7 @@ enum DesktopTool {
     /// Whatever this phone asks its person asked: no program runs on it that
     /// could. The far end is told so, and serves what is a person's alone.
     private var judges: String {
-        if case .bridge = self { "/usr/bin/env MOONSHIP_BRIDGE_GATES=4 " } else { "" }
+        if case .bridge = self { "/usr/bin/env MOONSHIP_BRIDGE_GATES=5 " } else { "" }
     }
 
     var command: String {

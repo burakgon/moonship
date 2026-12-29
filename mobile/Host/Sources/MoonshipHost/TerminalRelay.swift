@@ -50,7 +50,7 @@ struct TerminalRelay: Sendable {
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
         // Whatever a phone asks its person asked: no program runs on it that
         // could. So it may ask what is a person's alone (`bridge::GATES`).
-        env["MOONSHIP_BRIDGE_GATES"] = "4"
+        env["MOONSHIP_BRIDGE_GATES"] = "5"
         return env
     }
 

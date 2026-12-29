@@ -272,6 +272,10 @@ impl Notices {
         self.list.iter()
     }
 
+    pub fn get(&self, number: u64) -> Option<&Notice> {
+        self.list.iter().rev().find(|notice| notice.number == number)
+    }
+
     /// A revision no window saw: after each one before, and after those
     /// of a Core before this one, whose were seconds of the clock at most.
     fn changed(&mut self) {

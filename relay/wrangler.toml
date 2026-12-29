@@ -1,0 +1,21 @@
+# How Cloudflare runs the relay. No account and no key stands here: README.md
+# says which it is given, and how.
+name = "moonship-relay"
+main = "worker.mjs"
+compatibility_date = "2026-10-01"
+preview_urls = false
+
+# Nothing is written down: no request, and nothing that went wrong.
+[observability]
+enabled = false
+
+# At most so many alerts a minute to one address, and requests from one network.
+[[ratelimits]]
+name = "PHONES"
+namespace_id = "1"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "NETWORKS"
+namespace_id = "2"
+simple = { limit = 60, period = 60 }

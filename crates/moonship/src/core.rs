@@ -4,6 +4,7 @@
 //! (ADR-0005). One thread, one kernel event queue.
 
 mod agent_tab;
+mod alerts;
 mod around;
 mod begin;
 mod carried;
@@ -318,6 +319,8 @@ enum Source {
     SetUp,
     /// What there is to bring by itself was looked for.
     UpdatesDue,
+    /// The relay answered an alert to a phone.
+    Alerts,
 }
 
 struct Core {
@@ -437,6 +440,8 @@ struct Core {
     updates: updates::Updates,
     signing: signing::Signing,
     set_up: setup::SetUp,
+    /// The phones told of them while Moonship is closed there.
+    phones: alerts::Phones,
     /// The agent each Terminal opened as `install:NAME` installs: a second
     /// install of one waits until its first ended.
     installs: BTreeMap<u32, String>,
@@ -1531,6 +1536,7 @@ impl Core {
             updates: updates::Updates::default(),
             signing: signing::Signing::default(),
             set_up: setup::SetUp::default(),
+            phones: alerts::Phones::new(),
             installs: BTreeMap::new(),
             runs: BTreeMap::new(),
             placing: BTreeMap::new(),
@@ -1546,6 +1552,7 @@ impl Core {
         core.list = list::List::load(core.owner);
         core.updates = updates::Updates::load(core.owner);
         core.signing = signing::Signing::load(core.owner);
+        core.phones.load(core.owner);
         // A file of this Keeper's is this Core's to keep; one of another's
         // waits to be restored.
         core.kept = match core.restore_path.as_deref().and_then(restore::read) {
@@ -1565,6 +1572,9 @@ impl Core {
         }
         if let Some(fd) = core.projects.branches() {
             core.watch(fd, Source::Branches)?;
+        }
+        if let Some(fd) = core.phones.fd() {
+            core.watch(fd, Source::Alerts)?;
         }
         Ok(core)
     }
@@ -1601,6 +1611,7 @@ impl Core {
             self.tend_helpers();
             self.tend_updates();
             self.tend_set_up();
+            self.tend_alerts();
             // Any agent at work keeps the computer awake, as the list shows
             // it, and so does what one left running as it ended its turn: one
             // that waits for the person or rests does not.
@@ -1648,6 +1659,7 @@ impl Core {
             (sys::EVFILT_READ, Some(Source::Branches)) => self.projects.branches_read(&self.kq),
             (sys::EVFILT_READ, Some(Source::SetUp)) => self.set_up_done(),
             (sys::EVFILT_READ, Some(Source::UpdatesDue)) => self.updates_found(),
+            (sys::EVFILT_READ, Some(Source::Alerts)) => self.phones.wakes(),
             (sys::EVFILT_VNODE, _) => self.projects.head_event(fd),
             // A program that told how to resume it ended; once the grace
             // is over, it is forgotten. Nobody joins it any more.
@@ -1670,6 +1682,7 @@ impl Core {
             (sys::EVFILT_TIMER, _) if ev.ident == signing::TIMER => self.sign_in_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == pages::TIMER => self.window_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == KEEP => self.restore_changed = true,
+            (sys::EVFILT_TIMER, _) if ev.ident == alerts::TIMER => self.phones.wakes(),
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
         }
@@ -1712,9 +1725,9 @@ impl Core {
     fn serve_inbox(&mut self, fd: RawFd) {
         loop {
             // A client waiting on a Handoff, on agents that are set up or on
-            // an in-progress Find is answered before anything it asked after
-            // it.
-            if self.handoff == Some(Some(fd)) || self.set_up.awaited_by(fd) || self.finds.iter().any(|find| find.client == fd) {
+            // an in-progress Find or a test of a phone's alerts is answered
+            // before anything it asked after it.
+            if self.handoff == Some(Some(fd)) || self.set_up.awaited_by(fd) || self.finds.iter().any(|find| find.client == fd) || self.phones.waits(fd) {
                 return;
             }
             let Some(client) = self.clients.get_mut(&fd) else { return };
@@ -1732,6 +1745,7 @@ impl Core {
             let reply = match request {
                 Some(Request::Handoff) => self.begin_handoff(fd),
                 Some(Request::Wait { id }) => self.wait(fd, id),
+                Some(Request::List(words)) if words.first().is_some_and(|word| word == "alerts") => self.alerts_request(fd, &words),
                 Some(Request::Attach { id }) => self.attach(fd, id),
                 Some(Request::Sidebar) => self.follow(fd),
                 Some(Request::FarEnd { told }) => self.far_end(fd, &told),
@@ -2379,6 +2393,7 @@ impl Core {
         self.window_gone(fd);
         self.gate_left(fd);
         self.finds.retain(|find| find.client != fd);
+        self.phones.drop_client(fd);
         if self.handoff == Some(Some(fd)) {
             self.handoff = Some(None); // never answer whoever gets this number next
         }
@@ -3485,6 +3500,7 @@ impl Core {
         for (_, fd) in std::mem::take(&mut self.listening) {
             self.send(fd, &Reply::Done);
         }
+        self.hand_over_alerts();
         let far_ends = self.far_ends.clone();
         let none_begins = far_ends.none_begins();
         let state = self.state(requester).encode();

@@ -29,7 +29,7 @@ use std::io;
 /// could pass a program's request. A later release that makes another tag
 /// a person's alone adds it to `PERSONS` with the next number, and raises
 /// `GATES` to it.
-pub const GATES: u32 = 4;
+pub const GATES: u32 = 5;
 /// The words about MCP servers, but for their list, are a person's in a tag
 /// that is anyone's: from this number on a sender judges them.
 pub const GATE_MCP: u32 = 2;
@@ -75,10 +75,128 @@ pub fn judged(needs: u32, cannot: &str, older: &str, told: Option<&str>, who: cr
     if told.and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0) >= needs { Ok(()) } else { Err(older.to_owned()) }
 }
 
+/// From which number of gates on a sender judges the alerts of phones too,
+/// which are a person's among the requests of the list, everyone's else.
+const ALERTS: u32 = 5;
+
+/// Whether the far end serves a request of the list: not one that says which
+/// phones get alerts, from a sender that does not say it judges them. A
+/// computer before 0.30 says nothing and passes on what its programs ask.
+/// Through a phone nobody asks but its person: its app says so, and Direct
+/// for the phones it lets in.
+pub fn list_served(frame: &[u8], told: Option<&str>) -> Result<(), String> {
+    let judged = told.and_then(|told| told.trim().parse::<u32>().ok()).unwrap_or(0);
+    let alerts = || matches!(Request::decode(frame), Some(Request::List(words)) if words.first().is_some_and(|word| word == "alerts"));
+    if judged < ALERTS && alerts() {
+        return Err("What you connect from has an older Moonship: update Moonship there to change which phones get alerts here.".into());
+    }
+    Ok(())
+}
+
+/// Who the phone is that a far end serves, by what let it in and not by what
+/// it says: over Direct the mark of the certificate that was checked, in
+/// base64; over SSH the phone that this connection is known to be of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Marked {
+    Direct(String),
+    Device(String),
+}
+
+impl Marked {
+    pub fn of(connection: &crate::network::connection::Connection) -> Option<Self> {
+        use crate::network::connection::Connection;
+        match connection {
+            Connection::Direct(pin) => {
+                let bytes: Option<Vec<u8>> = (0..pin.len()).step_by(2).map(|at| u8::from_str_radix(pin.get(at..at + 2)?, 16).ok()).collect();
+                bytes.map(|bytes| Self::Direct(crate::hearing::base64(&bytes)))
+            }
+            Connection::Ssh(_) => connection.told().map(Self::Device),
+        }
+    }
+}
+
+/// Puts that into what a phone says of itself as it asks for alerts, whatever
+/// it says there or leaves out: its alerts are those of the phone that was let
+/// in, and end with its access.
+pub fn marked(words: &mut [String], phone: Option<&Marked>) {
+    if let (Some(phone), [alerts, add, says]) = (phone, words)
+        && alerts == "alerts"
+        && add == "add"
+        && let Some(mut said) = crate::chat::js::J::parse(says)
+    {
+        match phone {
+            Marked::Direct(mark) => said.set("direct", mark.as_str()),
+            Marked::Device(id) => said.set("device", id.as_str()),
+        }
+        *says = said.text();
+    }
+}
+
 #[cfg(test)]
 mod gates {
     use super::*;
     use crate::who::Who;
+
+    #[test]
+    fn a_sender_that_passes_on_a_programs_alerts_changes_none_here() {
+        let frame = |words: &[&str]| Request::List(words.iter().map(|word| (*word).to_owned()).collect()).encode()[4..].to_vec();
+        for asked in [&["alerts"][..], &["alerts", "add", "{}"], &["alerts", "remove", "p"]] {
+            // Silent, as before 0.30, too: what asks there is not known.
+            for told in [None, Some("1"), Some("4"), Some("0"), Some("")] {
+                assert!(list_served(&frame(asked), told).unwrap_err().contains("update Moonship there"), "{asked:?} {told:?}");
+            }
+            for told in [GATES, GATES + 1] {
+                assert_eq!(list_served(&frame(asked), Some(&told.to_string())), Ok(()), "{asked:?} {told:?}");
+            }
+        }
+        // The rest of the list is served as before, whoever asks.
+        for asked in [&["rows"][..], &["notifications"], &["used"], &["read", "all"], &[]] {
+            for told in [None, Some("1")] {
+                assert_eq!(list_served(&frame(asked), told), Ok(()), "{asked:?} {told:?}");
+            }
+        }
+    }
+
+    /// A phone that did not say it could turn no alerts on.
+    #[test]
+    fn both_phones_and_direct_say_that_they_judge_alerts() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (file, times) in [
+            ("mobile/Host/Sources/MoonshipHost/TerminalRelay.swift", 1),
+            ("mobile/Bridge/Sources/MoonshipBridge/DesktopTool.swift", 1),
+            ("android/bridge/src/main/kotlin/com/bgnresearch/moonship/bridge/Connections.kt", 1),
+        ] {
+            let text = std::fs::read_to_string(root.join(file)).unwrap_or_else(|why| panic!("{file}: {why}"));
+            let said: Vec<u32> = text.split(GATES_VAR).skip(1).map(|rest| rest.chars().skip_while(|c| !c.is_ascii_digit()).take_while(char::is_ascii_digit).collect::<String>().parse().unwrap()).collect();
+            assert!(said.len() == times && said.iter().all(|said| *said >= ALERTS), "{file}: {said:?}");
+        }
+        let direct = std::fs::read_to_string(root.join("mobile/Host/Sources/MoonshipHost/TerminalRelay.swift")).unwrap();
+        assert!(direct.contains(crate::network::connection::PIN_VAR), "Direct names the certificate it checked");
+    }
+
+    /// The security kind: a phone that Direct let in cannot keep its alerts
+    /// from Revoke by saying another mark than its own, or none.
+    #[test]
+    fn a_phone_that_direct_let_in_has_the_mark_direct_checked() {
+        let marked = |words: &[&str], direct: Option<&str>| {
+            let mut words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+            super::marked(&mut words, direct.map(|mark| Marked::Direct(mark.to_owned())).as_ref());
+            words
+        };
+        let own = "q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA=";
+        let says = |phone: &str| crate::chat::js::J::parse(phone).unwrap();
+        for said in [r#"{"phone":"p"}"#, r#"{"direct":"CQkJ","phone":"p"}"#, r#"{"phone":"p","direct":""}"#, r#"{"dir\u0065ct":5,"phone":"p"}"#] {
+            let words = marked(&["alerts", "add", said], Some(own));
+            assert_eq!((says(&words[2]).str("direct"), says(&words[2]).str("phone")), (Some(own), Some("p")), "{said}");
+            // One that came another way says it itself.
+            assert_eq!(marked(&["alerts", "add", said], None)[2], said);
+        }
+        // What the Core cannot read goes to it as it came, and is refused
+        // there, as a mark said twice is; nothing else changes.
+        for words in [&["alerts", "add", "[]"][..], &["alerts", "add", "{"], &["alerts", "add", r#"{"direct":"CQkJ","direct":"Bw=="}"#], &["alerts", "add"], &["alerts", "add", "{}", "{}"], &["alerts", "change", "p", "{}"], &["notify", "add", "{}"], &["alerts"], &[]] {
+            assert_eq!(marked(words, Some(own)), words, "{words:?}");
+        }
+    }
 
     #[test]
     fn a_sender_that_does_not_judge_a_persons_request_is_never_served_one() {

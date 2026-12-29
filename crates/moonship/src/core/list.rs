@@ -26,7 +26,7 @@ const POSTS: usize = 30;
 #[derive(Default)]
 pub(super) struct List {
     pub(super) rows: Rows,
-    notices: Notices,
+    pub(super) notices: Notices,
     /// How many times each Terminal's agent came to need the person, as
     /// last heard: one more is a notification.
     heard: BTreeMap<u32, u64>,
@@ -177,7 +177,8 @@ impl Core {
             return;
         }
         let about = crate::notifications::clip(&self.about(&new.workspace, new.terminal), crate::notifications::TITLE);
-        self.list.notices.post(new, about, false, seconds());
+        let number = self.list.notices.post(new, about, false, seconds());
+        self.phones.posted(number);
     }
 
     /// Tells once of files of the projects that were damaged, whatever the
@@ -671,6 +672,7 @@ impl Core {
                     }
                     done(&self.list.rows.stands(id, crate::rows::Stands::read(says.iter().copied())).to_string())
                 }
+                ["used"] => self.used(),
                 // A client tells the kinds it knows (0.31); one that does not
                 // is told of the first kinds alone, its count with them.
                 ["notifications"] => self.notices_told(crate::notifications::MOST, None),
@@ -839,7 +841,8 @@ impl Core {
                             new.terminal = if self.terminals.contains_key(&id) { id } else { 0 };
                             new.workspace = self.layout.workspaces.get(&id).cloned().unwrap_or_default();
                             if listed(new.kind) {
-                                self.list.notices.post(new, crate::notifications::program_about(id), false, now);
+                                let number = self.list.notices.post(new, crate::notifications::program_about(id), false, now);
+                                self.phones.posted(number);
                             }
                         }
                     }

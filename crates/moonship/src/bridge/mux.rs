@@ -229,6 +229,12 @@ fn told_gates() -> Option<&'static str> {
     TOLD.get_or_init(|| std::env::var(super::GATES_VAR).ok()).as_deref()
 }
 
+/// The phone that this end serves, by what let it in. Asked each time: one
+/// that came over SSH says who it is on another channel, at any time.
+fn told_phone() -> Option<super::Marked> {
+    super::Marked::of(&crate::network::connection::Connection::mine()?)
+}
+
 /// Who started this far end, as this computer's Core tells it: asked once,
 /// on the first of a person's requests. sshd and Direct are a person's; a
 /// Terminal's program is not, whatever it sets.
@@ -1103,10 +1109,12 @@ impl Link<'_> {
                             Ok(Some(frame)) => {
                                 // A person's request from a sender that does not
                                 // judge it: refused, whatever it is.
-                                if let Some(&tag) = frame.first()
-                                    && super::PERSONS.iter().any(|(of, _)| *of == tag)
-                                    && let Err(reason) = super::served(tag, told_gates(), started_by())
-                                {
+                                let served = match frame.first() {
+                                    Some(&Request::LIST_TAG) => super::list_served(&frame, told_gates()),
+                                    Some(&tag) if super::PERSONS.iter().any(|(of, _)| *of == tag) => super::served(tag, told_gates(), started_by()),
+                                    _ => Ok(()),
+                                };
+                                if let Err(reason) = served {
                                     self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
                                     self.remove(id, false);
                                     let (read, mut write) = UnixStream::pair()?;
@@ -1554,6 +1562,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         ) => {}
         // Neither protocol allows a Bridge to act as the running Helper.
         Request::Consult(_) | Request::LegacyConsult(_) => return Err(invalid()),
+        Request::List(words) => super::marked(words, told_phone().as_ref()),
         Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } | Request::Review(_) | Request::Record(_) | Request::Workspace(_) | Request::Projects(_) | Request::Document(_) => return Err(invalid()),
         // An agent asks for a page on the computer it runs on.
         Request::Browser { words, .. } if words.first().is_none_or(|word| word == "do") => return Err(invalid()),

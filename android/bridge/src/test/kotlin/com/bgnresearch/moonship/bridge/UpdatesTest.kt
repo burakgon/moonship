@@ -110,9 +110,9 @@ class UpdatesTest {
 
     /** A Moonship serves what is a person's alone to the end that says it judges those requests, and to `bridge serve` alone is it said. */
     @Test fun theCommandOfABridgeSaysThatThisPhoneJudgesWhatIsAPersonsAlone() {
-        assertTrue(Desktop.BRIDGE, Desktop.BRIDGE.startsWith("exec /usr/bin/env MOONSHIP_BRIDGE_GATES=4 /bin/sh -c 'for p in ") && Desktop.BRIDGE.endsWith("' moonship bridge serve"))
+        assertTrue(Desktop.BRIDGE, Desktop.BRIDGE.startsWith("exec /usr/bin/env MOONSHIP_BRIDGE_GATES=5 /bin/sh -c 'for p in ") && Desktop.BRIDGE.endsWith("' moonship bridge serve"))
         for (other in listOf(Desktop.BROWSER, Desktop.SKILL, Desktop.command("network phone"))) assertTrue(other, other.startsWith("exec /bin/sh -c 'for p in ") && "GATES" !in other)
-        assertEquals(Desktop.command("bridge serve").removePrefix("exec "), Desktop.BRIDGE.removePrefix("exec /usr/bin/env MOONSHIP_BRIDGE_GATES=4 "))
+        assertEquals(Desktop.command("bridge serve").removePrefix("exec "), Desktop.BRIDGE.removePrefix("exec /usr/bin/env MOONSHIP_BRIDGE_GATES=5 "))
     }
 
     /** They stand at the very end of the list's answer, behind the Helpers that a chat shows and the agents asleep, each part closed by the awake flag. */

@@ -155,18 +155,22 @@ enum Told {
     Works(bool),
     /// Whether any window or phone follows the Core (0.31).
     Followed(bool),
+    /// Until when a question that went to a phone is waited for.
+    Awaited(Option<Instant>),
     /// What the settings say: when, and whether the screen stays on.
     Mode(crate::settings::Awake, bool),
 }
 
 /// Whether the hold is to be on, from what was told and when: on while
-/// any agent works and the settings let it, with `always` also while a
-/// window or a phone follows the Core, and `after` more once the last of
-/// them stopped or left. Never with no agent at work and none following.
+/// any agent works and the settings let it, for some time after a question
+/// went to a phone, as an answer finds no computer that sleeps, with
+/// `always` also while a window or a phone follows the Core, and `after`
+/// more once the last of them stopped or left. Never with none of these.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct State {
     works: bool,
     followed: bool,
+    awaited: Option<Instant>,
     mode: crate::settings::Awake,
     screen: bool,
     after: Duration,
@@ -177,13 +181,14 @@ struct State {
 
 impl State {
     fn new((mode, screen): (crate::settings::Awake, bool), after: Duration) -> Self {
-        State { works: false, followed: false, mode, screen, after, stopped: None, held: false }
+        State { works: false, followed: false, awaited: None, mode, screen, after, stopped: None, held: false }
     }
 
     fn tell(&mut self, told: Told, now: Instant) {
         match told {
             Told::Works(works) => self.works = works,
             Told::Followed(followed) => self.followed = followed,
+            Told::Awaited(until) => self.awaited = until,
             Told::Mode(mode, screen) => (self.mode, self.screen) = (mode, screen),
         }
         self.settle(now);
@@ -194,12 +199,13 @@ impl State {
         use crate::settings::Awake;
         match self.mode {
             Awake::Off => false,
-            Awake::Agents => self.works,
-            Awake::Always => self.works || self.followed,
+            Awake::Agents => self.works || self.awaited.is_some(),
+            Awake::Always => self.works || self.awaited.is_some() || self.followed,
         }
     }
 
     fn settle(&mut self, now: Instant) {
+        self.awaited = self.awaited.filter(|until| *until > now);
         if self.mode == crate::settings::Awake::Off {
             (self.held, self.stopped) = (false, None);
         } else if self.wanted() {
@@ -214,7 +220,8 @@ impl State {
 
     /// How long until the hold may end by itself.
     fn wait(&self, now: Instant) -> Option<Duration> {
-        self.stopped.filter(|_| self.held).map(|since| (since + self.after).saturating_duration_since(now))
+        let ends = self.stopped.filter(|_| self.held).map(|since| since + self.after);
+        [ends, self.awaited].into_iter().flatten().min().map(|at| at.saturating_duration_since(now))
     }
 }
 
@@ -225,6 +232,8 @@ pub struct Keeping {
     tell: Sender<Told>,
     works: bool,
     followed: bool,
+    /// The second until which a question on a phone is waited for.
+    awaited: Option<u64>,
     /// The process that holds, for the Core to end before it hands over.
     held: Arc<AtomicU32>,
     /// What holds, while the thread has it.
@@ -320,7 +329,7 @@ impl Keeping {
             }
             keep.lock().unwrap_or_else(PoisonError::into_inner).end();
         });
-        Keeping { tell, works: false, followed: false, held, hold, ended, holding, wake, told: false, mode: modes, told_mode }
+        Keeping { tell, works: false, followed: false, awaited: None, held, hold, ended, holding, wake, told: false, mode: modes, told_mode }
     }
 
     /// What the Core watches to hear that the hold began or ended.
@@ -369,12 +378,27 @@ impl Keeping {
         }
     }
 
+    /// Until which second a question that went to a phone is waited for:
+    /// told only when that changes.
+    pub fn awaited(&mut self, until: Option<u64>) {
+        if until != self.awaited {
+            self.awaited = until;
+            self.tell_awaited();
+        }
+    }
+
+    fn tell_awaited(&self) {
+        let left = self.awaited.map(|until| Duration::from_secs(until.saturating_sub(crate::core::seconds())));
+        let _ = self.tell.send(Told::Awaited(left.map(|left| Instant::now() + left)));
+    }
+
     /// Tells again what was told last, for the hold to be as it says: after
     /// a Handoff that did not happen.
     pub fn again(&self) {
         self.ended.store(false, Ordering::SeqCst);
         let _ = self.tell.send(Told::Works(self.works));
         let _ = self.tell.send(Told::Followed(self.followed));
+        self.tell_awaited();
     }
 
     /// Ends the hold at once, before the Core executes another program in
@@ -491,6 +515,42 @@ mod tests {
         state.tell(Told::Mode(Awake::Agents, false), at(700));
         state.tell(Told::Followed(true), at(701));
         assert!(!state.held);
+    }
+
+    #[test]
+    fn a_question_on_a_phone_holds_until_its_time_or_its_answer_and_never_with_never() {
+        use crate::settings::Awake;
+        let (start, after) = (Instant::now(), Duration::from_secs(60));
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut state = State::new((Awake::Agents, false), after);
+        // The agent asks, and its question goes to a phone.
+        state.tell(Told::Works(true), at(0));
+        state.tell(Told::Works(false), at(10));
+        state.tell(Told::Awaited(Some(at(1811))), at(11));
+        for second in [70, 600, 1810] {
+            state.settle(at(second));
+            assert!(state.held, "{second}");
+        }
+        assert_eq!(state.wait(at(1810)), Some(Duration::from_secs(1)));
+        // Nobody answered: a minute more, then it sleeps.
+        state.settle(at(1811));
+        assert_eq!((state.held, state.wait(at(1811))), (true, Some(after)));
+        state.settle(at(1871));
+        assert!(!state.held && state.wait(at(1871)).is_none());
+        // Answered: the agent works, or it is over as with any other.
+        state.tell(Told::Awaited(Some(at(4000))), at(2000));
+        assert!(state.held);
+        state.tell(Told::Awaited(None), at(2100));
+        assert_eq!(state.wait(at(2100)), Some(after));
+        state.settle(at(2160));
+        assert!(!state.held);
+        // Never is never, and nothing is looked at all the time for it.
+        state.tell(Told::Mode(Awake::Off, false), at(3000));
+        state.tell(Told::Awaited(Some(at(3100))), at(3001));
+        assert!(!state.held);
+        assert_eq!(state.wait(at(3001)), Some(Duration::from_secs(99)));
+        state.settle(at(3100));
+        assert_eq!(state.wait(at(3100)), None);
     }
 
     #[test]

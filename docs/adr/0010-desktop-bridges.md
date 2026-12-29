@@ -99,7 +99,8 @@ that a live peer will accept input are distinct events. Separate time to
 a useful image from time to a confirmed live screen. Mutations such as
 opening a shell or sending keys must never ride replayable early data.
 See [RFC 9001 on replay attacks](https://www.rfc-editor.org/rfc/rfc9001.html#section-9.2).
-Mobile clients and a public relay are outside this release.
+No relay stands between two computers. The one that hands alerts to a
+closed phone can neither read them nor reach a computer (ADR-0086).
 
 ## Multiple computers in one Sidebar
 

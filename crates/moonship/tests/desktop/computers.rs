@@ -1539,3 +1539,20 @@ fn a_name_that_another_computer_refuses_is_said_in_front() {
     // it was read anew.
     see(&mut app, "\nworkspace studio.Pick_the_colours ");
 }
+
+/// Each computer of the window hears that somebody is at it, by which it
+/// leaves the phones alone at first.
+#[test]
+fn every_computer_of_a_window_hears_that_it_is_used() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.ask("focus in");
+    // Each writes it down with what a phone asks of it.
+    let phone = format!(r#"{{"phone":"{}","name":"iPhone","key":"{}=","relay":"http://127.0.0.1:9","address":"{}","until":4000000000,"kinds":"asks"}}"#, "4f".repeat(16), "A".repeat(43), "a".repeat(40));
+    for host in [&pair.here, &pair.there] {
+        until(|| {
+            host.ok(&["list", "alerts", "add", &phone]);
+            std::fs::read_to_string(host.0.join("state/alerts")).is_ok_and(|kept| kept.contains("\"used\":"))
+        });
+    }
+}

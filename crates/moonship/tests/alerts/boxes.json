@@ -1,0 +1,172 @@
+{
+ "about": [
+  "Boxes an alert to a phone travels in, which the tests of the Core, of the iPhone and of Android all open. Made with another program's cipher than Moonship's own.",
+  "Each of `boxes`: `box` (base64) opens with `key` (base64) to `text`, filled with spaces to 512, 1,024 or 2,048 bytes. The names, computers and keys are made up.",
+  "A box is one byte (1), twelve that no other box of its key has, the cipher of ChaCha20-Poly1305 (RFC 8439), and its tag of sixteen; the first byte is the data beside it.",
+  "None of `refused` opens with its key: a phone shows its neutral words then.",
+  "Each of `marks`: the first sixteen bytes, as 32 lower-case hex digits, of HMAC-SHA256 of the UTF-8 of `of` with `key`."
+ ],
+ "boxes": [
+  {
+   "name": "a question for approval",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "text": "{\"what\":\"notice\",\"number\":412,\"at\":1766500000,\"computer\":\"studio\",\"kind\":\"asks\",\"why\":\"permission\",\"agent\":\"Claude Code\",\"title\":\"Claude Code needs your approval\",\"project\":\"orbit\",\"row\":\"Fix the flaky retry test\",\"words\":\"Run cargo bench --bench retry?\",\"terminal\":12,\"keeper\":\"ZxIAAECGwMSaRgYA\",\"workspace\":\"7f3a90c1d2e4f506\"}",
+   "box": "AQAGRp9VDipBQyF9aHDceoNWXP0/yaT+T8loyEuYPdCN2Icx+0Vi6kNZVyKta/HXWWBgfdaSvzQpBV83xj/Uvz6elmEkN9noJSUIHlCHnBc/3c/05s5cU8VW9kbd21syOVc4CX5ZYqpmR5j9oEr7nBDs1ZLoOiGXJnELiFTm3MR+9Em50JAbEtZX17HNqcXuvT8HKY5fYl7n0n1Gb3hNW6TInzYpN1e0+vCKb95bKcEyqLwJyP45JiWRS0HmQ4pwsPL6O2cFmXsrtpjyUF3KnYMWkbNuafS7rVW0mvZR2gNiIFAQkw+PFlt/DFg6Ksj1U5GgBzNRmZ7sR1K82FQymIiqVVzH3z5hjf5sMLN7lKd+Enhzmx16jxyhOtPVgtwqi+iABrl3XvQgpUDFHyXzymCQ5axq5C6rPQuwOjJnNksc7whGY9Yx1B18Ti+T3qlVy3YRpRancuTUXKRhhDAdEFl3/C9apHoZYw8SDqFKs3lcTAOpkbELJgj7t+BNuGyQ4JxilHMmoYAkUtyYb5cIg0FT2ohblgzGeuKraPiZldSYE6G6xDiep3gaRFZkvuoub0HqmjD4yfwCUojp6nZy79Ia17xN/EY8yDhElLziWqzsVHWOeg86LmpeG9QsCxTPDV9xL9iwMVl0297Jp12/42XGC2WBhhjKejKH5andXDH1qBI+f4g1e2Mfc35CIwOYhvRbq9T2/2PC95F8jQ=="
+  },
+  {
+   "name": "a question, while three other conversations wait",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "text": "{\"what\":\"notice\",\"number\":415,\"at\":1766500040,\"computer\":\"studio\",\"kind\":\"asks\",\"why\":\"question\",\"agent\":\"Codex\",\"title\":\"Codex asks you\",\"project\":\"orbit\",\"row\":\"skip-idle-frames\",\"words\":\"Which of the two should stay?\",\"terminal\":15,\"keeper\":\"ZxIAAECGwMSaRgYA\",\"workspace\":\"0c11aa77be920d3f\",\"more\":3}",
+   "box": "AQAGRp9VHWyCZf/z/Z5Vyd4bvxAd0yy3FTTsbpIgT462wXP862Zl83weFI+myA7JRaEhU9KxDRbmSDFchvS6ZnrSOO2btuhBAtX1r2qsdDs0jCCoD49ZQMaGGgCwvKdWc4YxoQeAcoAsFtD9kSE2uv7IpPqfWONcKXjVE3efYBCwji3XcHaUMLTeJOc8NoauhqMFyFoal0O+YHGq8J0uURz/os6LTQqE/swGPA4xw1u1w+PgpTt+BhFIGog7An8iwtcCAGF/xaq9I832A2OjZUVtNiJcvZ48OMq7Ku8pXlg6dc5dhuO72wQJilxinAHlR67fJZaeVDKQS1/boG49J3ku0yy78uQd5EEpUtRc+VKwkuoc5UT+3DlNATu4KtBMdfES+EUS8YzjUTaeOzkPlqMzqZp7ECr4++5Bd0qgiVKY1JRupiJpFiEcMcG7aCWG28VemvOvu6fghgGEMlEfcYtxbhgwM1n/ZrPnFgbywX05TRz12JPJrrfFdcNy9jE3zES4y4GJ2gjhwqzbNt91RAP8iZouvERs859Bld1yOVoQYZD+XUdadCf9ooxkb6ANRA9iVRWRZpT3DBCdUhOYmc5jLrrCRsbkpwT5jlfvW5BijGhFWAst+Vh6TSpqxHFVAPicoOvPfOa5lXQPc0PEC2ASB7b9Qx0HOUeCpguG5P47baeJhArHMY07XG382coHwCG2MdFyvlg2lOs3mg=="
+  },
+  {
+   "name": "finished, with letters of more than one byte",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "text": "{\"what\":\"notice\",\"number\":420,\"at\":1766500300,\"computer\":\"Çağrı’nın Mac’i\",\"kind\":\"done\",\"agent\":\"Claude Code\",\"title\":\"Claude Code finished\",\"project\":\"günlük\",\"row\":\"Şifre sıfırlama e-postası 🌙\",\"words\":\"Üç dosya değişti, testler geçti. “İyi” 日本語\",\"terminal\":12,\"keeper\":\"ZxIAAECGwMSaRgYA\",\"workspace\":\"7f3a90c1d2e4f506\"}",
+   "box": "AQAGRp9VLK7DCPIBVLDpm/AjxD4tyZGwZ6tM3s56rEWdQjCiBg4tovJT/Mq0xIWIoDDWSf+vQfTR9zlAXLk93lnXtE8u/FxclyOqE5alqvlb+06HJRPT56hh4eqFmzt1M/Fz9ii9p0XbaSF5qXihah44hle9VSpasduK+qGugKDzUfjGsmumkXxKLplTLxaQ5m9gjhlgRWojn/JLoMBM6g9d8RVkH3vHGKFhA67yD/AnFE02YOu+bAZ865ozlDLkdOQ4tk1P7U4Iru2TeB8rbZUqo4GSSWlqaJ+hBvSxA5Oy8GH5lOolBnH00AH9bNgtTp76Za0w7nlRbf5piFZw2O9btzZeu4uu7OYHVC7gqutqQtBvhJTjZEsfzTNmB8YF9wPa8jeuu9Kf9bUWun64b4EXRiqfrn8wUyGkCJA25BVCMuglywt4kU8a7MnoqorMCK4Alq+Znv5z6AXQCQhplfPTWNonIhql1naoiAwJVN6ClltnLUnYjtFTNSR/pJ/CRa7Aijt52BdH+yjhgkSq6l7W/QVEwp15l91/md9BEKFQ+x56g9CnWlgyu8RKjOak6VAn5BuAmd5BvyVYUZ2vn7psGWSsfRzgUYeHcZKdzooC4/Ds0ldy90684JhLbV4ZDVw1Yj/pR/xmGeFNeMyPy840HAbZ5DQEI3hou7oo7Hj3Si0QXNJv5fWvzh2K9Qpoc3lVeutVxVz+SYZsnA=="
+  },
+  {
+   "name": "a first line that needs the middle size",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "text": "{\"what\":\"notice\",\"number\":421,\"at\":1766500360,\"computer\":\"studio\",\"kind\":\"failed\",\"agent\":\"Pi\",\"title\":\"Pi stopped with an error\",\"project\":\"orbit\",\"row\":\"Retry the upload\",\"words\":\"error: could not compile `orbit` (lib) due to 3 previous errors; error: could not compile `orbit` (lib) due to 3 previous errors; error: could not compile `orbit` (lib) due to 3 previous errors; error: could not compile `orbit` (lib) due to 3 previous errors; error: could not compile `orbit` (lib) due to 3 previous errors; error: could not compile `orbit` (lib) due to 3 previous errors; error: could not compile `orbit` (lib) due to 3 previous errors; error: could not compile `orbit` (lib) due to 3 previous errors; error: could not compile `orbit` (lib) due to 3 previous errors;\",\"terminal\":9,\"keeper\":\"ZxIAAECGwMSaRgYA\"}",
+   "box": "AQAGRp9VO/EEvYXKP1uyF435+hk5bSUdKOHfQm2iLelTyyRAhF6PG3zpe9XK8zgSzAYqrJYdwqIJ+qibsAJgFNRiSR10IlEsHVvOPcIwgJD6gog7jAEMQOErAkKxf1ls2Pto495CEiFwSwDwyI93rB8FT+KwzCagGCq9tGZNUrwZTJ4bMDZrM5fApy9t0HkhDLhgFmTAFeickwqJ/OkPMJEB2V/TbxBlZ4q5FcEDNEZdqKiBj4y8uUzR+FnghYt9nZWwyXNxJ9AGe1NZ6uYooyrIu7dXIBrsjYfxjSeGzkaR8majyoI62VzNrTkL+Q/G12pt/xpPxquMtYKg6wxfldJZLjQ3UewnAYpfBtOIjndxZfwuZrzWseGltl+WmjoVyY1ujOt7pKqM1/F9gUWt77ShBjRaOkXN3KzCuDlzSKA2VFTYj8mbux3KeDxmMMM+WCt47r1oL3RhcPDFKmmq7zS8MUSMIKBKwFAei1P4SYOLgw/wZjXLJdEbq5nGaTdB6kkrKEtMUdjarSLZVXFRp6NvBVLlP3X7fQNkDoZ37jgByJN7NW3TXFNDnUIlgUvUOYj4RN5waWE+0Jj0ZQqAoC/ifznKUFYTJJsV8azRlKiHdWBha9LZE+XBkH8QO+ME/+BZzE2x9qLRBmSa4g32X3aK6hbq15wBq+KMQlLRior6AWgU1BwNcStF0gsS0Z6J4Zd2UMhRt0RfUllzA30lT0QNTuUoSHqDyjHCDlee9x6MGKXSvMelH1/DVwBdHZRdh/xkKlwTebDm6glvG8Q9o9llvh6g8QetxsbFZLuxPYpsKPaBGm1149qUu+Iv96Bdn48FxbmG2cy78hFd8bIu1fR0M+9o1/ktY6B8Dg4subQ5ziFOFFgjZqF5apmnYaCvFLS5ixIVOtyr50a9OseqQLlxT56M66xHl2jWWKvFNg0DhYEwYwWOyIStwfZEh2OzBgmehwIBltDIDknxhbAM404u6wlRUD5cnEwjY/gkAUt5DJmtqnb+pwEA9UO3nZTVt3btiFd5i0QaikzF7OvmUyMTjaOcruOQgC7NeiFC7TK3h/8UslrJQ6/jYdI6Em1Te+F8+BzEYEkoYt4XZLRT7renLPQS/8luQKBBsWo7s1Ecp84kt6XdjDbBJCDNiKcmA2uc7T09Dl+rpKgsAJoCopL0K8XtJ5S4yUfB2aEhTVpdbQNws8RADIBfp1wkKjXp/43YOPIww/6tW6N9tSqlqYp1y0EqIz2EkNKEWzLPZTnLJKhniVzVNEv33ZMzqfTQObylmQWSl63x55qmEGdg78lznDCbYVOGwCQh+jjoDjgp0LeMU3M4e/A2BjhaSd9t8NWOTNju8FKCiiM1J2gYYMWB/J6gCmiJ4POUa7N0WRohGkkFdhYBGZ7bua1n"
+  },
+  {
+   "name": "the longest first line, with quotes and backslashes",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "text": "{\"what\":\"notice\",\"number\":422,\"at\":1766500420,\"computer\":\"studio\",\"kind\":\"asks\",\"why\":\"permission\",\"agent\":\"Antigravity\",\"title\":\"Antigravity needs your approval\",\"project\":\"orbit\",\"row\":\"Paths on Windows\",\"words\":\"Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"? Run \\\"C:\\\\\\\\tools\\\\\\\\orbit.exe\\\" --out \\\"D:\\\\\\\\\\\"\",\"terminal\":21,\"keeper\":\"ZxIAAECGwMSaRgYA\"}",
+   "box": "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"
+  },
+  {
+   "name": "a plan's stop",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "text": "{\"what\":\"notice\",\"number\":430,\"at\":1766503600,\"computer\":\"studio\",\"kind\":\"limit\",\"agent\":\"Claude Code\",\"title\":\"Claude Code reached its 5-hour limit\",\"project\":\"orbit\",\"row\":\"Fix the flaky retry test\",\"words\":\"Goes on by itself at 14:20\",\"terminal\":12,\"keeper\":\"ZxIAAECGwMSaRgYA\",\"workspace\":\"7f3a90c1d2e4f506\"}",
+   "box": "AQAGRp9VWnWGLJX//uySNVGT2N9hH3iwe1IivD9cnLnct0K5LZdvx7JhIlo0fIzDfCR+dnvstDkpWagJnrLm5wC2VRb7k5d4VCha7Jmq6yb7T+pPyRKdL6ObkZPScFQj2GMvYcHCSweLazKJgvkQdC/KWm0BvsXH5koTBR8Ojp20TxxIb0ev55RreEqDDCkR4HLCPkwcCC0xHvGdkGVvxBUxT+d+FD6iZG1JaoYlVlNzs9LDUPXyh0egMHL8KpTkEMVIRws9Q+ZMgOAlQIhHTyRXwiKgiAYbO7g9JOKXa3xR4gV/Pvx9Oja3QygYsgK4/MKUoCB5MStjxYhHqiu6rHiFO7ZECcpyRDCPoFhh1wOTomVrTsD73E6b4Ey4NxFoxfM/gq0ntvtMQu0vlGyZ5pgDpcmb0/BU0HzjSTEcg8rSPBHGlq0fXLMgKGCEQusmlxV8aGcDpHZKOoz/jfVPKwktwftEqPMDgbEuuPwT5Trh7tREVikLkax1khdjpL6k/mIEoEPQhQwJMX5+71B7iWsCbI0R0132DL9z/JyJytElLP6kenaCQ+0rEaGnC1urqXWmzaJBTkkWKvR7MG5kvqcTZMjom/dXwU+zawPAaNH2Hfz35YbSIn8A3fnEqBiZBKDGRodwnPgj/dgByC7SxJWxXIeYDyoXEamjV43CIdiXhuAOQAhD6M0CW/a1CGWR3J/xDuHN+5vpQaJ+Fg=="
+  },
+  {
+   "name": "of no agent and no Terminal",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "text": "{\"what\":\"notice\",\"number\":433,\"at\":1766503700,\"computer\":\"studio\",\"kind\":\"checks\",\"title\":\"Checks failed on #42\",\"project\":\"orbit\",\"row\":\"Fix the flaky retry test\",\"words\":\"unit (ubuntu-latest)\",\"workspace\":\"7f3a90c1d2e4f506\"}",
+   "box": "AQAGRp9VabfHu1XyofwG7AtZB5Rb34IU4ftcXx1JLPQtkHncht0LBGDncnWLoJNQxYRWrlS9TWrAT4xFNUGB+5JMjqmEKWwDYzq5KfyqC4pzn4y4F1A5sX2InLXJjywJTNiEfZCVODHYj/jXAaq2LvPtF8/bYeYXDbcUQumeCGdg08yWLg1Ghhguc1aFCcQr9PKjG0nIJplnnYtjp9ROWaxNwRIYlR3gt6p4jzwPKSWimPs0ckm43k0pln8SA4jlQAbSywr7evDmCRXwklDxj8e69kKjGeNXDBjMz72E9UXKH73mOCIoz/1WbQkvz4cgoP7h/68wLVrDNb51uJwPaLXA/jzvZBOi54+h9xRglzH6NW15NSfiP6l8ut5HJYBQMOkVx0DUccSYRwHm7EbvH+xLp6HOck+4ju1a8h5OGhCYEaWGDPsD6ScIoRfY4CriVZSpbCVxiev7Y7QlgsgsgVWs49zTy9Er2S3HwwaA04q8Ay5V4lJeBPSAd3oOOK4FlR/m6MnjycOZwQTXrX3rPaq83HNtAjaHcgvzZ73j8j8+HdnOgPrMXuCSN8nf9GYKD44DTiOjyBDyc3F+Mdb0xmfR877bIrfMyj0ZsPr87YmmY6hALlomhQOr4h+5+zyQOcmXpPDaeEeF23LZQuIMQhKNiIsbP6ErDRft/s9zLtUTuUwmIcVD2C2vf7CemEmMw9piXH/eGti6ATIkGw=="
+  },
+  {
+   "name": "answered at the computer",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "text": "{\"what\":\"answered\",\"number\":412,\"at\":1766500100,\"computer\":\"studio\",\"kind\":\"asks\",\"agent\":\"Claude Code\",\"title\":\"Answered on studio\",\"project\":\"orbit\",\"row\":\"Fix the flaky retry test\",\"terminal\":12,\"keeper\":\"ZxIAAECGwMSaRgYA\",\"workspace\":\"7f3a90c1d2e4f506\"}",
+   "box": "AQAGRp9VePoIpiureR7s1QqEHENqPtuk/lgnzLHgxiGJ9YZcHw9Q9R4q2aKqRsyol/XNwrzJUMsb9WWPR+fENaKxFePdLm+pscaBWCxePCiiGkMCEIpG/wG7xqj38NfKAOtFPFx0hf9T78o5jFUWuyPNvCpHVZnCpauQBF8GCNivCm9SeF1nXoqBu9BH7hb+cp1FPfhCspGzxInGIntdsFadLS9ymnmgXcnNkpdweV/FCyRMKSYXuo1F/UpQQfo/9eVnGE7NarJEqb5z1SfyOtqYVjp6EQhQ7DxmLmbgbMZYDDTZENrbc+vZRjNLE+kdSCkMgUlu3Chg9MiSXpCsG6DGBpzmqCrKDPZK/H76njOwqgzzt7GUvkqz4BgISoCeIGah71+Al94vgAxEdk1HG6+j+2imDixrnHLBKoP+GVQIFsAXJhk9Mqz37gou8SpX1+AacFSnIBcK9LqAfmz7h/ZpXLI8AtJ1LIGl4ZA3suvRwaNR2ZBbm+4jdJTzNrxMSHAPnX+R0S5ac6xvXbO3hLyUBtQESpu42AizISo2JRUc5rVdz/+fGdE+fk+C+aG2pw26XcOjJP9bK9lkVN2YoXD8RhoObypp+Hlk/0dsOMHkTQrrtc2b4z/gK/uYv2ct2sAIlcK04flUz7MZS6itNzdwysXKoXXFqT77hMuNTpNl44AX+KRKHKwJEXiOBzEP/WrUFj63/Z8l0CjItQ=="
+  },
+  {
+   "name": "a test",
+   "key": "8rJb7WITeydi9w8w5h/cwQYOu+67Fij+tgiNS4KEpjE=",
+   "text": "{\"what\":\"test\",\"at\":1766500200,\"computer\":\"workshop\",\"title\":\"Moonship\",\"words\":\"Alerts from workshop arrive here.\"}",
+   "box": "AQAGRp9ViDxJqCY5ttVJhKNTxAZAVz0Qs+FI2w/dkMcrTjR7aBNH8DMS0/EzVuAhGtlS/IxzVZeYhJETRqAuSseojTC23sQjDVUmSzDV6dB6ITWip1nLsXZgGMBEz4fvuW4BC9ExWdK2dFP+7dr+BOwCk5a0fNv5lztmlALPCYGmy2O/CgtIJ3kiC3z7r+NlkrfBoOeyzwaLonhbe4onnNjVG+Du4dOlNNo+Pf7DikuqSymM6E/LflyR4vXb8VzghWT1xK0XyZLI+uJ2/s2tgLN6hdQ/kEguENJ3DN/TkZIrquMMYI3odDTqZp/cChAhHX6ZBUfHioa5egskjIc42ZtDi2U0YCg8jeYVOyBt3ivINkU1ESTtZO1OaVySY2exn62o/idNz0HBy94kMyvJkQkVYbchmOKRI6cVjGMYN8zjnAZmGHbvFn+PLSTpLcpQMFn0BqIlq96qsjGPff7nx6DaTgCd6SCYK2kXmU5CZMSQLXSynGWsfbjTJzjNhFDoRL+RXK3Ud4KXQbjkIXbtzmQ3DGSO5ZdpAsuCSTRrXuBRfJRlwcbTMcHyYseZCXnoFvLtxDO+AGNXamVbnQM/gec11Tp5hKUvZbQu0GLmOKJp9tL6MEdqTl3+AxfT8LCO/uxp4bFJCxAMHwazo5rVmtVlz3M+CRYNCf8rtv90EvBQnde0hOT9Xs3dJddSMdoX2bDGQvzzuG/9GxEseQ=="
+  },
+  {
+   "name": "the address ends in a week",
+   "key": "8rJb7WITeydi9w8w5h/cwQYOu+67Fij+tgiNS4KEpjE=",
+   "text": "{\"what\":\"renew\",\"at\":1773700000,\"computer\":\"workshop\",\"title\":\"Moonship\",\"words\":\"Open Moonship once to keep its alerts.\"}",
+   "box": "AQAGRp9Vl36Kp4EeHVHV8mSgdEV/q7QA3SKagaUm2H446jyy8FuBOS7kXirAjJ/C9NQCEvUj1tl9WOUB9nHhS/Q1fczV8Gf3xPPfuY/VkPw1Aaw+K53VH4KSOWkt1rfCHiU85dJZeNTa3tStD12HVUp4A5C7xtsTucE/i/+62mjs+T6B4Tx84/BpGm1b+IWkH+4oHtqY2h5z3KvvT2gTbZFwr8TIbE5V01T0z6Yo8ZyK8mUibXljbwdt77+jThvpT9Nh8oYUdexLALCquz7YxLIsBN2ehW9l3KYQTRA5yMv2SzOuaUNZX4U3AHZRARcHSMaYbruk5vAbx3yaOOTO754sJRmvfKeUZEjP7lnakCLOQsqPbYOvK5K80mITeFY43q1JFwI5jRX6EKSLw3BGgvmOBDGp+EJPXeO6QF08czP4Y0rV7It2X9QTeaz4Mj04wykATxlmGTcMNFFCymUzZ5dLfHVT1VQgSKtndJV2hZmDEgcUMD2+/J3QOFFVuDb7FiEzng6HOM6BjEuf/cYrGshCw3Arv18KQpxoDnauM1tveSd6CfviZH2pgAr1At0unUk5VlZw57hMdT+u9+xDrFftsSeJV3BcJZrDYWYTUSRU3/ygDHu3F04kh5X8EWNg08sJxE5naOKkLT+wZmJveDxTKput+oURKKsNTWAaGxRhTfuS5/qofyYyi+W2CcujIyC6KR4yWUQnFBDiiA=="
+  },
+  {
+   "name": "from a later Moonship: words and members of then",
+   "key": "8rJb7WITeydi9w8w5h/cwQYOu+67Fij+tgiNS4KEpjE=",
+   "text": "{\"what\":\"digest\",\"number\":9,\"at\":1799999999,\"computer\":\"workshop\",\"kind\":\"weather\",\"title\":\"Three agents finished\",\"words\":\"Open Moonship to see them.\",\"later\":{\"list\":[1,2,{\"deep\":null}],\"yes\":true}}",
+   "box": "AQAGRp9VpsDLlVZ2Rbp4IKBvEK+Q+fw8lxLJMzDaHzuIX7OmxMJ+qRPBhx1Qc9YnbryvtogyQZNQMzHN5Jg/W9ayRNfhLmr1zqbVsUe25JXaebN51Iq1VoBbZ0kyObpvKHCm7TbjDxBSqDfj6f+qZW8I0uu7akYjrzBtpqrThDsCnfaFDHouO8KJLO+rRPaK9uK1wESKApkbCHg13NUUnWze1LALBewrYJjsEQ3jePppGJNi/OUcjLkC9NF+my5RvQRcVk/j8fnBw1l6t9NyWxAbHyBrA9UBwDLQeZeNMbtmPGtAob+PvGWV2JgL/akyk4AB2Ix2BdMX/Z+TwsZmTBwdjEBzUUHmIpr2C2STkgsM4XiDa+nbizrwo6ACf+L8zgWWYJamjpz24rmwVq6xS+fNxig833oevW3VsM8eS+OCe4JqOFbVvSoHjy8wVfpTaLHNShz9mvyuSUlK7hbypt4WbRaZNuzhS97QkjAzWa00pTzxOhqdVniUlejNv7BbXeKLvxejcFd0aCNfj4sAaYahud8JVvx5YWnhLdRwu0TQteQxovCAB4HkyzoMk43wMyDb1v0ZZS559yffIzikI4f4ipnQhWBxn2XKkwHp9bEIFilSa7PrignGSECrEeqdI2ooBN8RZ7TsuE2OTTkyysYfoAKhWbMIv1eVCB3AaLQbSp4vaojh0Evf6L7aB1he4u2/3uMVu5JgIk+7FA=="
+  },
+  {
+   "name": "a text of 512 bytes with nothing to fill",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "text": "{\"what\":\"notice\",\"number\":440,\"at\":1766504000,\"computer\":\"studio\",\"kind\":\"done\",\"agent\":\"Claude Code\",\"title\":\"Claude Code finished\",\"project\":\"orbit\",\"row\":\"Fix the flaky retry test\",\"words\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"terminal\":12,\"keeper\":\"ZxIAAECGwMSaRgYA\"}",
+   "box": "AQAGRp9VtgMMAAAAB59ZCN17QK+fYDzJ+1a6khI5YGmhoxWUnj8+SfRtO7HJMlW3Yg/Mc5USKDN2H1lutpCK/iyh/keIJ27SXZGxbIARYJN5cvrcdNDT1IfIHKB9MjpcBjDAL6GnqFCjdToqxDQeeICRhLmXokzFQv+t+bGSv5/ZQjtbZTKf4TR0vWoO8JKA/LvhqOPgkTO3OWrzOVmhjh1XFs6xAHjgkgWC0hePGn7EhB5fsQly7zM7uLpSvhI5vEgC5S9kfkAcLwsg6fc+xmPOThnHhUtLPnXPATyhU+Xnija9DgrcPOYtTtu/pcWpz+fER/pIf2XtqNAR5gvqQhZ4/9lbRa16aTQRnVSDpZiUyGFw648fe2l6mDmQmkml8UNEzS2D6HsN/Td2uJu91katnQseAYUcCzqjQhOk9DaLiHVF3olBESj2Rqupfv9srCh0ngzP4WBgaaxQ0QbAQc55tT+hoNt8tKqLfiYQubIzNNcaw4F43ArjwH/DtQzA6i7vHjldCUqVSQNbsW5hhVTlYonXaf2nKyp8f/tenflROiQZe1l1iTABzS1LgnliPPF3TOpRzwMN9LZUGFe4Z44//gibfyYZF1qd+93mEYcXiOPkr5zUVyOJYTCmgxHGhLfEebtkIrd+TFY15IKc6RJggpo0O32Ff4JkkhuSrjsGILJo8gcgS+VhgvLEIoEy2lxjnxJyiarXJvMXWw=="
+  }
+ ],
+ "refused": [
+  {
+   "name": "one bit of the cipher is another",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "box": "AQAGRp9VDipBQyF9aHDceoNWXP0/yaT+T8loyEuYPdCN2Icx+0Vi6kNZVyKta/HXWWBgfdaSvzQpBV83xj/Uvz6elmEkN9noJSUIHlCHnBc/3c/05s5cU8VW9kbd21syOVc4CX5ZYqpmR5j9oEr7nBDs1ZLoOiGXJnELiFTm3MR+9Em50JAbEtZX17HNqcXuvT8HKY5fYl7n0n1Gb3hNW6TInzYpN1e0+vCKb95bKcEyqLwJyP45JiWRS0HmQ4pwsPL6O2cFmXsqtpjyUF3KnYMWkbNuafS7rVW0mvZR2gNiIFAQkw+PFlt/DFg6Ksj1U5GgBzNRmZ7sR1K82FQymIiqVVzH3z5hjf5sMLN7lKd+Enhzmx16jxyhOtPVgtwqi+iABrl3XvQgpUDFHyXzymCQ5axq5C6rPQuwOjJnNksc7whGY9Yx1B18Ti+T3qlVy3YRpRancuTUXKRhhDAdEFl3/C9apHoZYw8SDqFKs3lcTAOpkbELJgj7t+BNuGyQ4JxilHMmoYAkUtyYb5cIg0FT2ohblgzGeuKraPiZldSYE6G6xDiep3gaRFZkvuoub0HqmjD4yfwCUojp6nZy79Ia17xN/EY8yDhElLziWqzsVHWOeg86LmpeG9QsCxTPDV9xL9iwMVl0297Jp12/42XGC2WBhhjKejKH5andXDH1qBI+f4g1e2Mfc35CIwOYhvRbq9T2/2PC95F8jQ=="
+  },
+  {
+   "name": "one bit of the tag is another",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "box": "AQAGRp9VDipBQyF9aHDceoNWXP0/yaT+T8loyEuYPdCN2Icx+0Vi6kNZVyKta/HXWWBgfdaSvzQpBV83xj/Uvz6elmEkN9noJSUIHlCHnBc/3c/05s5cU8VW9kbd21syOVc4CX5ZYqpmR5j9oEr7nBDs1ZLoOiGXJnELiFTm3MR+9Em50JAbEtZX17HNqcXuvT8HKY5fYl7n0n1Gb3hNW6TInzYpN1e0+vCKb95bKcEyqLwJyP45JiWRS0HmQ4pwsPL6O2cFmXsrtpjyUF3KnYMWkbNuafS7rVW0mvZR2gNiIFAQkw+PFlt/DFg6Ksj1U5GgBzNRmZ7sR1K82FQymIiqVVzH3z5hjf5sMLN7lKd+Enhzmx16jxyhOtPVgtwqi+iABrl3XvQgpUDFHyXzymCQ5axq5C6rPQuwOjJnNksc7whGY9Yx1B18Ti+T3qlVy3YRpRancuTUXKRhhDAdEFl3/C9apHoZYw8SDqFKs3lcTAOpkbELJgj7t+BNuGyQ4JxilHMmoYAkUtyYb5cIg0FT2ohblgzGeuKraPiZldSYE6G6xDiep3gaRFZkvuoub0HqmjD4yfwCUojp6nZy79Ia17xN/EY8yDhElLziWqzsVHWOeg86LmpeG9QsCxTPDV9xL9iwMVl0297Jp12/42XGC2WBhhjKejKH5andXDH1qBI+f4g1e2Mfc35CIwOYhvRbq9T2/2PC95F8jA=="
+  },
+  {
+   "name": "one bit of what makes it another box is another",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "box": "AQAGRp9UDipBQyF9aHDceoNWXP0/yaT+T8loyEuYPdCN2Icx+0Vi6kNZVyKta/HXWWBgfdaSvzQpBV83xj/Uvz6elmEkN9noJSUIHlCHnBc/3c/05s5cU8VW9kbd21syOVc4CX5ZYqpmR5j9oEr7nBDs1ZLoOiGXJnELiFTm3MR+9Em50JAbEtZX17HNqcXuvT8HKY5fYl7n0n1Gb3hNW6TInzYpN1e0+vCKb95bKcEyqLwJyP45JiWRS0HmQ4pwsPL6O2cFmXsrtpjyUF3KnYMWkbNuafS7rVW0mvZR2gNiIFAQkw+PFlt/DFg6Ksj1U5GgBzNRmZ7sR1K82FQymIiqVVzH3z5hjf5sMLN7lKd+Enhzmx16jxyhOtPVgtwqi+iABrl3XvQgpUDFHyXzymCQ5axq5C6rPQuwOjJnNksc7whGY9Yx1B18Ti+T3qlVy3YRpRancuTUXKRhhDAdEFl3/C9apHoZYw8SDqFKs3lcTAOpkbELJgj7t+BNuGyQ4JxilHMmoYAkUtyYb5cIg0FT2ohblgzGeuKraPiZldSYE6G6xDiep3gaRFZkvuoub0HqmjD4yfwCUojp6nZy79Ia17xN/EY8yDhElLziWqzsVHWOeg86LmpeG9QsCxTPDV9xL9iwMVl0297Jp12/42XGC2WBhhjKejKH5andXDH1qBI+f4g1e2Mfc35CIwOYhvRbq9T2/2PC95F8jQ=="
+  },
+  {
+   "name": "the key of another computer",
+   "key": "8rJb7WITeydi9w8w5h/cwQYOu+67Fij+tgiNS4KEpjE=",
+   "box": "AQAGRp9VDipBQyF9aHDceoNWXP0/yaT+T8loyEuYPdCN2Icx+0Vi6kNZVyKta/HXWWBgfdaSvzQpBV83xj/Uvz6elmEkN9noJSUIHlCHnBc/3c/05s5cU8VW9kbd21syOVc4CX5ZYqpmR5j9oEr7nBDs1ZLoOiGXJnELiFTm3MR+9Em50JAbEtZX17HNqcXuvT8HKY5fYl7n0n1Gb3hNW6TInzYpN1e0+vCKb95bKcEyqLwJyP45JiWRS0HmQ4pwsPL6O2cFmXsrtpjyUF3KnYMWkbNuafS7rVW0mvZR2gNiIFAQkw+PFlt/DFg6Ksj1U5GgBzNRmZ7sR1K82FQymIiqVVzH3z5hjf5sMLN7lKd+Enhzmx16jxyhOtPVgtwqi+iABrl3XvQgpUDFHyXzymCQ5axq5C6rPQuwOjJnNksc7whGY9Yx1B18Ti+T3qlVy3YRpRancuTUXKRhhDAdEFl3/C9apHoZYw8SDqFKs3lcTAOpkbELJgj7t+BNuGyQ4JxilHMmoYAkUtyYb5cIg0FT2ohblgzGeuKraPiZldSYE6G6xDiep3gaRFZkvuoub0HqmjD4yfwCUojp6nZy79Ia17xN/EY8yDhElLziWqzsVHWOeg86LmpeG9QsCxTPDV9xL9iwMVl0297Jp12/42XGC2WBhhjKejKH5andXDH1qBI+f4g1e2Mfc35CIwOYhvRbq9T2/2PC95F8jQ=="
+  },
+  {
+   "name": "a byte short",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "box": "AQAGRp9VDipBQyF9aHDceoNWXP0/yaT+T8loyEuYPdCN2Icx+0Vi6kNZVyKta/HXWWBgfdaSvzQpBV83xj/Uvz6elmEkN9noJSUIHlCHnBc/3c/05s5cU8VW9kbd21syOVc4CX5ZYqpmR5j9oEr7nBDs1ZLoOiGXJnELiFTm3MR+9Em50JAbEtZX17HNqcXuvT8HKY5fYl7n0n1Gb3hNW6TInzYpN1e0+vCKb95bKcEyqLwJyP45JiWRS0HmQ4pwsPL6O2cFmXsrtpjyUF3KnYMWkbNuafS7rVW0mvZR2gNiIFAQkw+PFlt/DFg6Ksj1U5GgBzNRmZ7sR1K82FQymIiqVVzH3z5hjf5sMLN7lKd+Enhzmx16jxyhOtPVgtwqi+iABrl3XvQgpUDFHyXzymCQ5axq5C6rPQuwOjJnNksc7whGY9Yx1B18Ti+T3qlVy3YRpRancuTUXKRhhDAdEFl3/C9apHoZYw8SDqFKs3lcTAOpkbELJgj7t+BNuGyQ4JxilHMmoYAkUtyYb5cIg0FT2ohblgzGeuKraPiZldSYE6G6xDiep3gaRFZkvuoub0HqmjD4yfwCUojp6nZy79Ia17xN/EY8yDhElLziWqzsVHWOeg86LmpeG9QsCxTPDV9xL9iwMVl0297Jp12/42XGC2WBhhjKejKH5andXDH1qBI+f4g1e2Mfc35CIwOYhvRbq9T2/2PC95F8"
+  },
+  {
+   "name": "a byte more",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "box": "AQAGRp9VDipBQyF9aHDceoNWXP0/yaT+T8loyEuYPdCN2Icx+0Vi6kNZVyKta/HXWWBgfdaSvzQpBV83xj/Uvz6elmEkN9noJSUIHlCHnBc/3c/05s5cU8VW9kbd21syOVc4CX5ZYqpmR5j9oEr7nBDs1ZLoOiGXJnELiFTm3MR+9Em50JAbEtZX17HNqcXuvT8HKY5fYl7n0n1Gb3hNW6TInzYpN1e0+vCKb95bKcEyqLwJyP45JiWRS0HmQ4pwsPL6O2cFmXsrtpjyUF3KnYMWkbNuafS7rVW0mvZR2gNiIFAQkw+PFlt/DFg6Ksj1U5GgBzNRmZ7sR1K82FQymIiqVVzH3z5hjf5sMLN7lKd+Enhzmx16jxyhOtPVgtwqi+iABrl3XvQgpUDFHyXzymCQ5axq5C6rPQuwOjJnNksc7whGY9Yx1B18Ti+T3qlVy3YRpRancuTUXKRhhDAdEFl3/C9apHoZYw8SDqFKs3lcTAOpkbELJgj7t+BNuGyQ4JxilHMmoYAkUtyYb5cIg0FT2ohblgzGeuKraPiZldSYE6G6xDiep3gaRFZkvuoub0HqmjD4yfwCUojp6nZy79Ia17xN/EY8yDhElLziWqzsVHWOeg86LmpeG9QsCxTPDV9xL9iwMVl0297Jp12/42XGC2WBhhjKejKH5andXDH1qBI+f4g1e2Mfc35CIwOYhvRbq9T2/2PC95F8jQA="
+  },
+  {
+   "name": "another first byte than the one it was locked with",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "box": "AgAGRp9VDipBQyF9aHDceoNWXP0/yaT+T8loyEuYPdCN2Icx+0Vi6kNZVyKta/HXWWBgfdaSvzQpBV83xj/Uvz6elmEkN9noJSUIHlCHnBc/3c/05s5cU8VW9kbd21syOVc4CX5ZYqpmR5j9oEr7nBDs1ZLoOiGXJnELiFTm3MR+9Em50JAbEtZX17HNqcXuvT8HKY5fYl7n0n1Gb3hNW6TInzYpN1e0+vCKb95bKcEyqLwJyP45JiWRS0HmQ4pwsPL6O2cFmXsrtpjyUF3KnYMWkbNuafS7rVW0mvZR2gNiIFAQkw+PFlt/DFg6Ksj1U5GgBzNRmZ7sR1K82FQymIiqVVzH3z5hjf5sMLN7lKd+Enhzmx16jxyhOtPVgtwqi+iABrl3XvQgpUDFHyXzymCQ5axq5C6rPQuwOjJnNksc7whGY9Yx1B18Ti+T3qlVy3YRpRancuTUXKRhhDAdEFl3/C9apHoZYw8SDqFKs3lcTAOpkbELJgj7t+BNuGyQ4JxilHMmoYAkUtyYb5cIg0FT2ohblgzGeuKraPiZldSYE6G6xDiep3gaRFZkvuoub0HqmjD4yfwCUojp6nZy79Ia17xN/EY8yDhElLziWqzsVHWOeg86LmpeG9QsCxTPDV9xL9iwMVl0297Jp12/42XGC2WBhhjKejKH5andXDH1qBI+f4g1e2Mfc35CIwOYhvRbq9T2/2PC95F8jQ=="
+  },
+  {
+   "name": "a box of another kind, locked as such",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "box": "AgAGRp9VtgMRAAAACRpFxfNSe2dfhnYIbMPs+6XXo9WuWyp8dgmbTHTaht5WO9WgPAOztHJhZCqVBXpS5dueAzDLbUQ2swbd7DaWFwDbN/Mm7geftQ5v1dSM2d6z7MAS0QBKBNNTxHjYCJueX+hiFtg61sK3YBCkOovUffdu+OwItfE2FmIr3bNXrQhz8A/HRMTFFfaQNwYnMSilegRX+UP0kW3iLHSoxwCceQ35qRcb0f9kD2zgupLZd/mNbWcYyidRK5d3MaIDhRuflquXYtHhRkDWQv/2JoNk0rXL3pm+P2jyViVEEEk0eurK3WsJxwTQD1RFdThjQIFRb5f8Emz+liaFYBDNKjiOWrC6hBgA58rps7B7cj51whNlzfTZ5ROWHQY4/xIY9LF07ogHtqpjZ7a85n7bqLCyIXNdNFMfWAjypijzLS8S9D2gDuN27B8iVlvmucW4DNuJr8tl523HI99gOA+dvN4b9VP6A5YN58pn5vQslF6xql/hy54zAG0QFckXR9M5mvtcFLT9/yoQkVsfRmwl2MS81K1Z7D8Y40Gu8zefQkIh41zL9JZ6kKE0Ru0M91UMwRcLdyHc5plwHb5/QkYyYF0DwSRNmNqZmBlyVGahgL99w8rbv9Da7DtytZhrPMtAxxPp4/19DdVZ8TryOuaG/b3PpE3YE51wbjwtDFijqZM3vNCuRkftqb1x6foHjjhlF/1A7Q=="
+  },
+  {
+   "name": "shorter than a tag",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "box": "AQAGRp9VDipBQyF9aHDceoNWXP0="
+  },
+  {
+   "name": "nothing",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "box": ""
+  },
+  {
+   "name": "not base64",
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "box": "An agent asks you"
+  }
+ ],
+ "marks": [
+  {
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "of": "terminal 12 ZxIAAECGwMSaRgYA",
+   "mark": "242911d75827555b8c5aade48b0932dc"
+  },
+  {
+   "key": "8rJb7WITeydi9w8w5h/cwQYOu+67Fij+tgiNS4KEpjE=",
+   "of": "terminal 12 ZxIAAECGwMSaRgYA",
+   "mark": "432068101859f4f9ef8e04ddc205725b"
+  },
+  {
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "of": "terminal 15 ZxIAAECGwMSaRgYA",
+   "mark": "c15029857525f746c5ce431ec33af892"
+  },
+  {
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "of": "notice https://github.com/orbit/orbit/pull/42",
+   "mark": "698ff79228a6b640a8297a70b64244aa"
+  },
+  {
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "of": "notice 433",
+   "mark": "67876a5fe83b34a86ff08287b9def562"
+  },
+  {
+   "key": "cO5LRFuBWLgKPbN/HWipC4A+SNeJ5pdjoL9GNPaABHw=",
+   "of": "test",
+   "mark": "7691f8ea2341edd2fa9996802e4934b0"
+  }
+ ]
+}
