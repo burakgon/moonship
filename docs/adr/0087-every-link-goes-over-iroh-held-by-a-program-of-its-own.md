@@ -49,7 +49,7 @@ Between two Moonships themselves, over such lines, before and after `pace.rs` an
 
 ## Consequences
 
-- A computer listens on UDP port 47762, or any other one where that is taken, as long as somebody may come in or a computer is saved. Whoever has no key that is on the list is refused before a byte is read of them.
+- A computer listens on UDP port 47762, or any other one where that is taken, as long as somebody may come in or a computer is saved. Whoever has no key that is on the list is refused before a byte is read of them. Where sixteen knock at once, the next ones have to show first that they are where they say, and no more than 256 are heard at a time.
 - A computer that was connected over SSH once comes in by its own key from then on. Taking its SSH key out of `authorized_keys` alone no longer shuts it out: it stands on the map of Computers and Phones as one that may work here, with **Remove…**, and `moonship link remove NAME` does the same.
 - macOS asks once whether Moonship may find devices on the local network. The program runs below one of Moonship's own, so that it is Moonship the question names.
 - The app for a Mac grows by 4.7 MB, the Linux package by 6.9 MB before it is packed. A program that stands alone on a server carries the helper within itself, packed, as such a one brings itself a single file when it is updated; that is 3 MB more to send there and 10 MB more on its disk.
