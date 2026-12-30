@@ -25,6 +25,74 @@ fn shared_folder_separate_conversation_inherits_its_openers_workspace() {
     assert_eq!(ms.ok(&["projects", "list"]), list);
 }
 
+/// An agent writes its question to a file in a scratch folder and asks from
+/// there. That folder is no project: the tab stands beside the agent's own.
+/// A folder of something else in the list is that one's, and what a person
+/// runs in a folder still adds it.
+#[test]
+fn what_an_agent_opens_in_a_tab_stands_beside_it_wherever_its_shell_is() {
+    let ms = Moonship::with_agents();
+    std::fs::write(ms.dir.join("bin/codex"), "#!/bin/sh\ncat >/dev/null\necho 'received'\n").unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
+    let dir = ms.dir.canonicalize().unwrap();
+    let [orbit, notes, scratch, plain] = ["orbit", "notes", "scratch/critics", "plain"].map(|name| {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+        dir.join(name)
+    });
+    let git = |args: &[&str]| {
+        let done = Command::new("git").arg("-C").arg(&orbit).args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"]).args(args).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "Begin"]);
+    git(&["worktree", "add", "-q", "../faster"]);
+    for folder in [&orbit, &notes] {
+        ms.ok(&["projects", "add", folder.to_str().unwrap()]);
+    }
+    // The Terminals of the row of this folder, or None where the list has none.
+    let of = |name: &str| {
+        let list = ms.ok(&["projects", "list"]);
+        let (_, row) = list.split_once(&format!(r#""folder":"{}","git""#, dir.join(name).display()))?;
+        let (_, terminals) = row.split_once(r#""terminals":["#).unwrap();
+        Some(terminals.split(']').next().unwrap().to_owned())
+    };
+    let open = |folder: &std::path::Path, script: &str| {
+        let opened = ms.command(&["open", "--", "sh", "-c", script]).current_dir(folder).output().unwrap();
+        assert!(opened.status.success(), "{opened:?}");
+        String::from_utf8(opened.stdout).unwrap().trim().to_owned()
+    };
+    let agent = open(&orbit, r#"printf '\033]7501;state=working:app=test-agent\007'; while read -r line; do eval "$line"; done"#);
+    let deadline = patience();
+    while !ms.ok(&["status"]).starts_with(&format!("{agent}\t")) {
+        assert!(Instant::now() < deadline, "the Agent never reported");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let ask = |folder: &std::path::Path, key: &str| {
+        let asked = ms.command(&["ask", "--tab", "--parent", &agent, "--async", "--key", key, "codex", "Read notes."]).current_dir(folder).output().unwrap();
+        assert!(asked.status.success(), "{asked:?}");
+    };
+    ask(&scratch, "scratch");
+    assert_eq!((of("orbit"), of("scratch/critics")), (Some("1,2".into()), None));
+    ask(&notes, "notes");
+    assert_eq!((of("orbit"), of("notes")), (Some("1,2".into()), Some("3".into())));
+    // Its worktree is a row of that project, which no other project is.
+    ask(&dir.join("faster"), "worktree");
+    assert_eq!((of("orbit"), of("faster")), (Some("1,2".into()), Some("4".into())));
+
+    // The same for a program of its own that it opens in a tab.
+    let tab = |shell: &str, folder: &std::path::Path, id: &str| {
+        ms.ok(&["write", shell, &format!("cd '{}' && moonship open --tab -- cat\r", folder.display())]);
+        ms.wait_for_screen(shell, |rows| rows.iter().any(|row| row.trim() == id));
+    };
+    tab(&agent, &scratch, "5");
+    assert_eq!((of("orbit"), of("scratch/critics")), (Some("1,2,5".into()), None));
+    assert!(ms.ok(&["layout"]).contains("tab 5\n"));
+    let shell = open(&orbit, "exec sh -i");
+    assert_eq!(shell, "6");
+    tab(&shell, &plain, "7");
+    assert_eq!((of("orbit"), of("plain")), (Some("1,2,5,6".into()), Some("7".into())));
+}
+
 #[test]
 fn a_delegated_tab_returns_to_its_opener_without_changing_focus_or_running_twice() {
     let ms = Moonship::with_agents();

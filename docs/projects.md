@@ -42,7 +42,9 @@ With no word for an agent the button only makes, clones or adds the project, and
 the page stays on it. With words, or with **Terminal** chosen, [the work begins
 with it](#make-or-clone-the-project-first). Nothing is made before you press.
 
-You can also run a command in a folder: that adds it.
+You can also run a command in a folder: that adds it. An agent that does so adds
+nothing: what it opens stands beside it in its own workspace, unless the folder
+is of something else you have in the list.
 
 A command you run in your home folder, Desktop, Documents, Downloads or the
 folder your projects are in adds nothing to the list: it runs [without a

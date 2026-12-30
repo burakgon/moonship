@@ -73,7 +73,7 @@ fn a_forged_environment_has_only_discovery_and_cannot_list_another_agents_inbox(
 }
 
 #[test]
-fn the_same_call_starts_one_visible_tab_and_only_its_opener_can_collect_the_result() {
+fn the_same_call_starts_one_visible_helper_and_only_its_opener_can_collect_the_result() {
     let ms = Moonship::with_agents();
     std::fs::write(
         ms.dir.join("bin/codex"),
@@ -130,7 +130,7 @@ fn the_same_call_starts_one_visible_tab_and_only_its_opener_can_collect_the_resu
         "run\n"
     );
     let layout = ms.ok(&["layout"]);
-    assert!(!layout.contains("helper "), "{layout}");
+    assert_eq!(layout.matches("helper ").count(), 1, "{layout}");
     let arg = format!(r#"{{"id":"{receipt}"}}"#);
     let (_, other) = send(
         &ms,

@@ -48,6 +48,7 @@ const REVISIONS: &[&str] = &[
     include_str!("../../skills/moonship-v10.md"),
     include_str!("../../skills/moonship-v11.md"),
     include_str!("../../skills/moonship-v12.md"),
+    include_str!("../../skills/moonship-v13.md"),
 ];
 pub const SKILL_VERSION: usize = REVISIONS.len();
 

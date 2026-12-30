@@ -423,16 +423,17 @@ pub struct Topic {
 pub const TOPICS: &[Topic] = &[
     Topic {
         key: "agents",
-        description: "Choose an agent, ask for advice or delegate work in a visible tab",
+        description: "Choose an agent, ask for advice or delegate work to a Helper the user can follow",
         commands: &[
             "agents --json",
-            "ask --tab --async --json --key KEY NAME MESSAGE",
-            "assign --tab --async --json --key KEY NAME TASK",
+            "ask --async --json --key KEY NAME MESSAGE",
+            "assign --async --json --key KEY NAME TASK",
+            "ask --async --json --key KEY NAME - < BRIEF.md",
             "ask --async --json @NUMBER FOLLOW_UP",
             "inbox --wait 30 --json",
             "status",
         ],
-        detail: "Pick an available program. Use --model MODEL before NAME for a specific model. Reuse the same key after an uncertain delivery. Only a Helper marked accepting takes a follow-up. An interactive agent can report questions without accepting messages.",
+        detail: "Pick an available program. It opens as a Helper under your Terminal and works in the folder you run the command in: run it in the project's folder, never in a scratch folder, and give a brief you wrote elsewhere with -. Add --tab only when the user asks for a tab of its own. Use --model MODEL before NAME for a specific model. Reuse the same key after an uncertain delivery. Only a Helper marked accepting takes a follow-up. An interactive agent can report questions without accepting messages.",
     },
     Topic {
         key: "inbox",
@@ -484,7 +485,7 @@ pub const TOPICS: &[Topic] = &[
         key: "terminals",
         description: "Run an interactive program, inspect output or wait for completion",
         commands: &[
-            "open --tab -- PROGRAM ARGS",
+            "open -- PROGRAM ARGS",
             "open --parent ID -- PROGRAM ARGS",
             "read ID",
             "read ID --all",
@@ -497,7 +498,7 @@ pub const TOPICS: &[Topic] = &[
             "wake ID",
             "close ID",
         ],
-        detail: "Use open for a program with its own interactive UI. Follow status and output separately. It has no receipt. Prefer a tracked Ask or Task for requests to another agent. Sleep ends a quiet agent and keeps its Terminal and conversation. Wake or a chat message brings it back. Use sleep only when the user asks for it.",
+        detail: "Use open for a program with its own interactive UI. It opens under your Terminal, in the folder you run the command in. Add --tab only when the user asks for a tab of its own. Follow status and output separately. It has no receipt. Prefer a tracked Ask or Task for requests to another agent. Sleep ends a quiet agent and keeps its Terminal and conversation. Wake or a chat message brings it back. Use sleep only when the user asks for it.",
     },
     Topic {
         key: "layout",

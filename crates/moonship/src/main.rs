@@ -466,11 +466,12 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          for, unless --anyway; --everywhere on
                                          this and every connected computer
        moonship ask [options] <agent|@id> <question|->
-                                         ask in a new Helper or continue in one;
+                                         ask in a new Helper, which works in this
+                                         folder, or continue in one;
                                          a profile's id asks its agent as that
                                          profile sets it up: claude@work
                                          options before the target: --async, --key <key>,
-                                         --tab for a new tracked conversation in a tab,
+                                         --tab for a tab of its own instead of a Helper,
                                          --model <name>, --parent <id>, --timeout <seconds>,
                                          --json. Use - to read a message from stdin
        moonship assign [options] <agent|@id> <task|->

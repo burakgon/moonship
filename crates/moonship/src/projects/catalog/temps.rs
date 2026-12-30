@@ -148,13 +148,22 @@ impl Catalog {
     /// there, or one for this worktree of a saved project. Nobody asked for a
     /// project, so that none is saved: it is without one else.
     pub fn at(&mut self, cwd: &str) -> Result<String, String> {
-        let (folder, own) = self.reads().and_then(|()| self.real(cwd))?;
+        match self.known_at(cwd)? {
+            Some(row) => Ok(row),
+            None => self.temp(cwd),
+        }
+    }
+
+    /// The row of a saved project that `cwd` is of, one made now for a
+    /// worktree of it that had none. None where nobody saved a project there.
+    pub fn known_at(&mut self, cwd: &str) -> Result<Option<String>, String> {
+        let (_, own) = self.reads().and_then(|()| self.real(cwd))?;
         let root = checkout::project(&own);
         let known = |root: &String| self.data.workspaces.iter().any(|w| w.folder == *root || self.known(w) == Some(root));
-        if self.row_at(&own).is_some() || root.is_some_and(|root| root != own && known(&root)) {
-            return self.save_folder(cwd);
+        if self.row_at(&own).is_none() && !root.is_some_and(|root| root != own && known(&root)) {
+            return Ok(None);
         }
-        self.temp(&folder)
+        self.save_folder(cwd).map(Some)
     }
 
     /// Nothing is taken for none of the saved projects while these cannot be

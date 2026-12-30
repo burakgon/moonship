@@ -362,6 +362,29 @@ impl Core {
         parent.and_then(|p| self.layout.workspaces.get(&p)).cloned().or_else(|| self.projects.remember(folder).ok())
     }
 
+    /// The workspace of a tab that the agent in Terminal `opener` opens in
+    /// `folder`: its own, unless the folder is of something else the user has
+    /// in the list. An agent's shell stands in scratch folders and clones too,
+    /// and nobody asked for a project there.
+    pub(super) fn workspace_beside(&mut self, opener: u32, folder: &str) -> Option<String> {
+        let Some(own) = self.layout.workspaces.get(&opener).cloned() else { return self.projects.at(folder).ok() };
+        // Another repository of its project is its own, and so is another row
+        // of the folder it is in.
+        if self.projects.project_for(&own, folder).is_some() {
+            return Some(own);
+        }
+        let there = self.projects.known_at(folder).ok().flatten();
+        there.filter(|there| self.projects.folder(there) != self.projects.folder(&own)).or(Some(own))
+    }
+
+    /// The Terminal of the agent that asks on `client`, where one does: none
+    /// for a person, at a shell of a Terminal too.
+    pub(super) fn agent_asks(&self, client: RawFd) -> Option<u32> {
+        let id = self.who_asks(client).terminal()?;
+        let t = self.terminals.get(&id)?;
+        (t.typed.agent.is_some() || agent(id, t, &self.layout).is_some()).then_some(id)
+    }
+
     /// A workspace of its own in a folder another one has, begun with
     /// `program` of `profile`. With nothing open in it no list shows it, so
     /// what cannot start leaves none.

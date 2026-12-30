@@ -1826,9 +1826,12 @@ impl Core {
                 // before a first Status. A stale inherited id opens a Tab.
                 let parent = env.iter().find_map(|pair| pair.strip_prefix("MOONSHIP_TERMINAL="))
                     .and_then(|id| id.parse().ok()).filter(|id| self.terminals.contains_key(id));
-                let reply = self.open_at(&argv, &cwd, &env, parent, false);
-                // A tab of one's own, not a Helper an agent opens.
-                if let (Reply::Opened { id }, None) = (&reply, parent) {
+                // A tab an agent opens stands beside its own.
+                let opener = if parent.is_none() { self.agent_asks(client) } else { None };
+                let workspace = opener.and_then(|opener| self.workspace_beside(opener, &cwd));
+                let reply = self.open_at(&argv, &cwd, &env, parent, workspace.as_deref(), false);
+                // A tab of one's own, not what an agent opens.
+                if let (Reply::Opened { id }, None, None) = (&reply, parent, opener) {
                     self.note_tab(*id, crate::projects::started::profile_of(&argv));
                 }
                 reply
@@ -1851,7 +1854,7 @@ impl Core {
                     return Reply::Failed { reason: format!("no terminal {parent}") };
                 };
                 let folder = (focus && !t.ended).then(|| sys::folder(t.pid)).flatten().unwrap_or(cwd);
-                self.open_at(&argv, &folder, &env, Some(parent), focus)
+                self.open_at(&argv, &folder, &env, Some(parent), None, focus)
             }
             Request::Read { id, history } => match self.terminals.get(&id) {
                 Some(t) if history => Reply::Screen { rows: [t.screen.history(), t.screen.rows()].concat() },
@@ -3235,8 +3238,8 @@ impl Core {
         }
     }
 
-    fn open_at(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, focus: bool) -> Reply {
-        match self.open(argv, cwd, env, parent) {
+    fn open_at(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, workspace: Option<&str>, focus: bool) -> Reply {
+        match self.open_in(argv, cwd, env, parent, workspace, None) {
             Ok(id) => {
                 if focus {
                     let _ = self.layout.focus(id);
@@ -3246,10 +3249,6 @@ impl Core {
             }
             Err(e) => Reply::Failed { reason: e.to_string() },
         }
-    }
-
-    fn open(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>) -> io::Result<u32> {
-        self.open_in(argv, cwd, env, parent, None, None)
     }
 
     /// Workspaces and interactive Helpers name the checked agent by its

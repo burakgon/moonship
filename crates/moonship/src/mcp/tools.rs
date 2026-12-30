@@ -38,7 +38,7 @@ const DELEGATE: &[Field] = &[
     Field::new(
         "tab",
         Boolean,
-        "Open a visible tab (default). False opens an attached Helper. Omit for @number.",
+        "Default false: a Helper under your Terminal, which the user can follow. True opens a tab of its own, only when the user asks for one. Omit for @number.",
     )
     .optional(),
 ];
@@ -336,7 +336,7 @@ fn run(scope: &Scope, name: &str, a: &Args<'_>) -> Result<Output, String> {
                 cwd,
                 parent,
             };
-            consult::json(&client.submit(question, a.flag("tab", !agent.starts_with('@')))?)
+            consult::json(&client.submit(question, a.flag("tab", false))?)
         }
         "history" => page(
             parent,

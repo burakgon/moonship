@@ -451,13 +451,12 @@ impl Core {
                 return Err("invalid Helper environment".into());
             }
             let argv = [self.exe.display().to_string(), "consult-helper".into()];
-            // A conversation can be a separate tab and still belong to
-            // its opener's workspace. Preserve explicitly different CLI
-            // directories.
-            let workspace = if tab && (user || self.layout.folder(parent) == Some(question.cwd.as_str())) {
-                self.layout.workspaces.get(&parent).cloned()
-            } else {
-                None
+            // A conversation can be a separate tab and still belong to its
+            // opener's workspace, whatever folder an agent asked from.
+            let workspace = match tab {
+                true if user => self.layout.workspaces.get(&parent).cloned(),
+                true => self.workspace_beside(parent, &question.cwd),
+                false => None,
             };
             // Asked through a profile, it answers from that one's home.
             // Else an agent asked by one of its own kind answers from the
