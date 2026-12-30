@@ -69,7 +69,7 @@ cargo $verb --locked --release --manifest-path "$root/draw/Cargo.toml" -p "$pack
 }
 # Its notices, for the bundle's Resources and the Linux package: those of
 # the very crates it was built from.
-python3 -I "$root/tools/draw-notices.py" --check
+python3 -I "$root/tools/crate-notices.py" draw --check
 case $target in
 *-ios*)
     # One object, where its two functions alone have names.

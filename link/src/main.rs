@@ -1,0 +1,126 @@
+//! `moonship-link`: holds the one endpoint of this computer. Moonship begins
+//! it where a phone or another computer is connected, and ends it where none
+//! is; nobody else has to know that it is there.
+//!
+//! `moonship-link run HOME RUNTIME PROGRAM VERSION`: what it keeps is in HOME,
+//! it is asked in RUNTIME, and PROGRAM is the Moonship that does the work of
+//! each stream.
+
+#[path = "helper/guests.rs"]
+mod guests;
+#[path = "helper/home.rs"]
+mod home;
+#[path = "helper/local.rs"]
+mod local;
+#[path = "helper/rooms.rs"]
+mod rooms;
+
+use guests::Guests;
+use home::Home;
+use local::{Door, Local};
+use moonship_link::road::{Road, Settings};
+use moonship_link::way::{Name, is_name};
+use rooms::Rooms;
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::Notify;
+
+fn main() -> ExitCode {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let [run, home, runtime, program, version] = words.as_slice() else { return usage() };
+    if run != "run" {
+        return usage();
+    }
+    let runtime_folder = PathBuf::from(runtime);
+    let built = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build();
+    let done = built.map_err(|why| why.to_string()).and_then(|threads| {
+        threads.block_on(run_until_told(PathBuf::from(home), runtime_folder, PathBuf::from(program), version.clone()))
+    });
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("moonship-link: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn usage() -> ExitCode {
+    eprintln!("moonship-link: Moonship begins this by itself, where a phone or another computer is connected.");
+    ExitCode::from(2)
+}
+
+async fn run_until_told(home: PathBuf, runtime: PathBuf, program: PathBuf, version: String) -> Result<(), String> {
+    let folder = home;
+    let words = |why: std::io::Error| why.to_string();
+    // Another one has the key: it is asked instead of this one.
+    let Some(home) = Home::take(&folder, &version).map_err(words)? else { return Ok(()) };
+    let plan = home.plan();
+    let port = std::fs::read_to_string(folder.join("port")).ok().and_then(|port| port.trim().parse().ok());
+    let settings = Settings {
+        secret: home.secret().map_err(words)?,
+        // Once found on another port than the usual one it stays there: that
+        // is where the others look for it.
+        port: port.unwrap_or(plan.port),
+        relay: plan.relay.clone(),
+        mapper: plan.mapper && !plan.alone,
+        alone: plan.alone,
+    };
+    let guests = folder.join("in");
+    let rooms = Rooms::new(Guests::new(guests), program, runtime.join("link-screens"));
+    let road = Road::begin(settings, Some(Arc::new(rooms))).await?;
+    if port != Some(road.port()) {
+        let _ = std::fs::write(folder.join("port"), format!("{}\n", road.port()));
+    }
+    let names = if plan.alone { Vec::new() } else { names(road.port()) };
+    let local = Arc::new(Local { road: road.clone(), names, version, leave: Notify::new() });
+    let door = Door::open(&runtime).map_err(words)?;
+    let told = async {
+        let (Ok(mut end), Ok(mut stop)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else {
+            return std::future::pending().await;
+        };
+        tokio::select! { _ = end.recv() => {}, _ = stop.recv() => {} }
+    };
+    let look = async {
+        let mut turn = 0_u32;
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            road.sort_out();
+            turn += 1;
+            // What it stands on is gone, or a person set something else:
+            // Moonship begins it anew where it is needed.
+            if !home.is_ours() || !door.stands() || turn.is_multiple_of(4) && home.plan() != plan {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        () = door.serve(local.clone()) => {}
+        () = local.leave.notified() => {}
+        () = told => {}
+        () = look => {}
+    }
+    drop(door);
+    road.close().await;
+    Ok(())
+}
+
+/// What this computer is called in its own network, where a name leads to it
+/// with no server that knows it: by that it is found after its address
+/// changed.
+fn names(port: u16) -> Vec<Name> {
+    let said = |program: &str, words: &[&str]| {
+        let said = Command::new(program).args(words).output().ok()?;
+        Some(String::from_utf8(said.stdout).ok()?.trim().to_owned())
+    };
+    let name = if cfg!(target_os = "macos") {
+        said("/usr/sbin/scutil", &["--get", "LocalHostName"])
+    } else {
+        std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|name| name.trim().to_owned())
+    };
+    let name = name.map(|name| name.split('.').next().unwrap_or_default().to_owned());
+    name.filter(|name| is_name(name) && name != "localhost").map(|name| (format!("{name}.local"), port)).into_iter().collect()
+}

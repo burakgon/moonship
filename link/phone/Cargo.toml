@@ -1,0 +1,14 @@
+[package]
+name = "moonship-link-phone"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+rust-version = "1.99"
+publish = false
+
+[lib]
+name = "moonship_link_phone"
+crate-type = ["staticlib"]
+
+[dependencies]
+moonship-link = { path = "..", default-features = false }
