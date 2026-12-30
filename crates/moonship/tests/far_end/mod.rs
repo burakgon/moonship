@@ -155,7 +155,12 @@ fn a_sign_in_that_cannot_be_read_from_the_background_loses_nothing_that_was_read
     let read = String::from_utf8(read.stdout).unwrap();
     assert!(read.contains(LEFT), "{read}");
     // A reading of long ago, as after a night at the login window.
-    let plans = |pair: &Client| -> Vec<(PathBuf, String)> { std::fs::read_dir(pair.0.join("r/plans")).unwrap().flatten().map(|file| (file.path(), std::fs::read_to_string(file.path()).unwrap())).collect() };
+    type Files = Vec<(PathBuf, String)>;
+    let files = |pair: &Client| -> (Files, Files) { std::fs::read_dir(pair.0.join("r/plans")).unwrap().flatten().map(|file| (file.path(), std::fs::read_to_string(file.path()).unwrap())).partition(|(file, _)| file.extension().is_none()) };
+    let plans = |pair: &Client| files(pair).0;
+    // Beside it stands who was signed in.
+    let known = files(&there).1;
+    assert_eq!(known.len(), 1, "{known:?}");
     let [(file, text)] = &plans(&there)[..] else { panic!("{:?}", plans(&there)) };
     let long_ago = text.split_once('\n').map(|(_, rest)| format!("1766000000\n{rest}")).unwrap();
     std::fs::write(file, &long_ago).unwrap();
@@ -173,7 +178,7 @@ fn a_sign_in_that_cannot_be_read_from_the_background_loses_nothing_that_was_read
         }
         let told = pair.run(&["--on", "studio", "usage", "--json", "claude"]);
         assert!(told.contains(r#""problem":"failed","why":"This Mac’s keychain is locked, so Claude Code’s sign-in cannot be read. Log in at the Mac, then refresh.""#), "{told}");
-        assert_eq!(plans(&pair.there), kept.map(|kept| (file.clone(), kept)).into_iter().collect::<Vec<_>>());
+        assert_eq!(files(&pair.there), (kept.map(|kept| (file.clone(), kept)).into_iter().collect(), known.clone()));
     }
     // One in the login that is signed out is, and is kept so.
     std::fs::write(pair.there.0.join("signed-out"), "").unwrap();

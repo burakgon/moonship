@@ -282,6 +282,12 @@ def own_iphone():
     return said
 
 
+def numbered():
+    """Keys of the iPhone's own table that have their places numbered. Swift asks for them without numbers, and finds none of these."""
+    rows = re.findall(r'^"((?:[^"\\]|\\.)*)" = ', (OWN_IPHONE / "tr.lproj/Localizable.strings").read_text(encoding="utf-8"), re.M)
+    return [key for key in rows if re.search(r"%\d\$", key)]
+
+
 def two():
     """English that rightly has more than one Turkish: "ENGLISH | why"."""
     rows = (line.rpartition(" | ") for line in TWO.read_text(encoding="utf-8").split("\n") if line and not line.startswith("#"))
@@ -320,7 +326,11 @@ def main():
         print("The same English has more than one Turkish. Choose one for both phones, or give it a line in")
         print(f"{TWO.relative_to(HERE)} with why it is rightly two:")
         print("\n".join("  " + line for line in own))
-    if apart or missing or own:
+    unfound = numbered()
+    if unfound:
+        print("The iPhone does not find these: write %@ in the key, and the numbers (%1$@) in the Turkish alone:")
+        print("\n".join("  " + key for key in unfound))
+    if apart or missing or own or unfound:
         raise SystemExit(1)
     print(f"Turkish • {len(ours)} rows, the same on both phones, and none missing; their own sentences alike")
 
