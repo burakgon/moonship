@@ -186,7 +186,8 @@ import Testing
         let question = NetworkQuestion(
             .init(
                 id: try told("id"), name: try told("name"), model: try told("model"), kind: .phone,
-                system: try told("system"), app: try told("app"), key: try told("key"), direct: try told("direct")),
+                system: try told("system"), app: try told("app"), key: try told("key"), direct: try told("direct"),
+                link: try told("link")),
             [
                 .use(["studio", "mac-mini"]), .useAll, .leave(["studio"]), .name(given), .answer(7, yes: true), .join,
             ])
@@ -213,8 +214,11 @@ import Testing
         #expect(whole.known?.computers.map(\.yours) == [true, true, false])
         #expect(whole.known?.computers.map { $0.installation?.count } == [16, 16, nil])
         #expect(whole.asks.map(\.phone) == ["Pixel 10"] && whole.asks.map(\.you) == [false])
+        let way = try #require(whole.here.link)
+        #expect(way.at == ["192.0.2.1:47762", "[2001:db8::7]:47762"] && way.names == ["macbook-pro.local:47762"])
+        #expect(way.relay == "https://relay.example")
         let alone = try NetworkAnswer(reading: example("answer-alone"))
-        #expect(alone.known?.computers.isEmpty == true)
+        #expect(alone.known?.computers.isEmpty == true && alone.here.link == nil)
         let removed = try NetworkAnswer(reading: example("answer-removed"))
         #expect(removed.known == nil && removed.here.name == "MacBook Pro")
         let failed = try NetworkAnswer(reading: example("answer-failed"))

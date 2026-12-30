@@ -23,16 +23,23 @@ actor HostRuntime {
     private let store: HostStore
     private var current: HostStore.Settings?
     private var listeners = [String: LinkListener]()
+    /// Where what carries the road hands on what is for the window, and what
+    /// listens there.
+    private var road: String?
+    private var handedOn: LinkListener?
     private var lastAddresses: Set<String> = []
     private var tailAddress: String?
     private var nextCheck = ContinuousClock.now
     private var stopped = false
     private let status: @Sendable ([String]) -> Void
 
-    init(store: HostStore, status: @escaping @Sendable ([String]) -> Void = { _ in }) {
+    init(store: HostStore, road: String? = nil, status: @escaping @Sendable ([String]) -> Void = { _ in }) {
         self.store = store
+        self.road = road
         self.status = status
     }
+
+    func listen(at road: String) { self.road = road }
 
     func stop() {
         stopped = true
@@ -42,6 +49,8 @@ actor HostRuntime {
     private func closeAll() {
         for listener in listeners.values { listener.stop() }
         listeners.removeAll()
+        handedOn?.stop()
+        handedOn = nil
         status([])
     }
 
@@ -75,6 +84,7 @@ actor HostRuntime {
             current = settings
         }
         guard settings.enabled != false else { return }
+        await takeHandedOn(settings)
         if settings.addresses.contains("tailscale"), lastAddresses != available || nextCheck <= .now {
             tailAddress = await Tailscale.address()
             lastAddresses = available
@@ -125,6 +135,27 @@ actor HostRuntime {
             } catch { listener.stop() }
         }
         status(listeners.keys.sorted())
+    }
+
+    /// Of the road only the screens are for this process: all else is done by
+    /// what carries it.
+    private func takeHandedOn(_ settings: HostStore.Settings) async {
+        if let handedOn, !handedOn.stopped { return handedOn.revalidate(settings: settings) }
+        handedOn = nil
+        guard let road else { return }
+        let store = store
+        let media = media
+        let listener = try? LinkListener(store: store, path: road) { channel, stream, pin in
+            let effective = try store.settings()
+            guard [.displays, .video, .input].contains(channel), effective.allows(channel) else {
+                try await stream.reply(Data([0]))
+                return
+            }
+            try await media.handle(channel, stream: stream, pin: pin, settings: effective)
+        }
+        guard let listener, (try? await listener.start()) != nil else { return }
+        guard !stopped, !Task.isCancelled, handedOn == nil else { return listener.stop() }
+        handedOn = listener
     }
 
     private static func handle(

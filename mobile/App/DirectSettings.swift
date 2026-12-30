@@ -5,12 +5,19 @@ import SwiftUI
 /// How a computer stands with Moonship Direct.
 enum DirectStand: Equatable {
     case unpaired, paired
+    /// The road leads there (ADR-0087): it knows this device's key, and nobody
+    /// has to pair the two.
+    case on
     /// Paired, and left aside: SSH alone is used.
     case off
     /// Its access has run out, and is given anew by pairing again.
     case expired
 
     init(_ profile: Profile) {
+        guard profile.link == nil else {
+            self = profile.connects == .ssh ? .off : .on
+            return
+        }
         guard let access = profile.directAccess else {
             self = .unpaired
             return
@@ -22,6 +29,7 @@ enum DirectStand: Equatable {
         switch self {
         case .unpaired: String(localized: "Not paired")
         case .paired: String(localized: "Paired")
+        case .on: String(localized: "On")
         case .off: String(localized: "Off")
         case .expired: String(localized: "Expired")
         }
@@ -48,6 +56,8 @@ struct DirectSettings: View {
     private enum Action { case pair, check, remove }
 
     private var access: DirectAccess? { host.profile.directAccess }
+    /// The computer knows this device's key, and the road leads there.
+    private var known: Bool { host.profile.link != nil }
     private var stand: DirectStand { DirectStand(host.profile) }
     private var live: Bool { host.online && host.directDestination != nil }
     /// The computer can be asked over SSH: to let this device in, or no more.
@@ -60,7 +70,7 @@ struct DirectSettings: View {
     var body: some View {
         Form {
             Section { state }
-            if let access, access.ticket.valid {
+            if let access, access.ticket.valid || known {
                 Section {
                     // Another way would cut the one a step is asked by.
                     choices(access).disabled(busy != nil)
@@ -70,6 +80,8 @@ struct DirectSettings: View {
                             .foregroundStyle(Ink.waitingText).accessibilityIdentifier("direct-hint")
                     }
                 }
+            } else if known {
+                Section { overRoad.disabled(busy != nil) }
             } else {
                 Section {
                     pairing
@@ -77,7 +89,15 @@ struct DirectSettings: View {
                     said([.pair])
                 }
             }
-            if let access {
+            if known {
+                if let access = host.profile.activeDirect {
+                    Section {
+                        check(access)
+                    } footer: {
+                        said([.check])
+                    }
+                }
+            } else if let access {
                 Section {
                     LabeledContent("Access Ends") {
                         Text(access.expires.formatted(date: .long, time: .omitted))
@@ -130,7 +150,8 @@ struct DirectSettings: View {
             LabeledContent("Transport") {
                 Text(
                     verbatim: live
-                        ? "QUIC · " + String(localized: "direct") : host.throughName ?? host.transportName)
+                        ? "QUIC · " + (host.overRelay ? String(localized: "relay") : String(localized: "direct"))
+                        : host.throughName ?? host.transportName)
             }
             .accessibilityIdentifier("transport-status")
             if let latency = host.latency {
@@ -180,8 +201,22 @@ struct DirectSettings: View {
         }
     }
 
+    /// Nothing but the road and a sign-in: which of them is used.
+    private var overRoad: some View {
+        Picker(
+            "Use",
+            selection: Binding(
+                get: { host.profile.connects },
+                set: { mode in change { $0.overSSH = mode == .ssh ? true : nil } })
+        ) {
+            Text("Automatic").tag(DirectAccess.Mode.automatic)
+            Text("SSH Only").tag(DirectAccess.Mode.ssh)
+        }
+        .accessibilityIdentifier("direct-use")
+    }
+
     private func useAddress() {
-        guard var next = access, next.ticket.valid, next.mode != .ssh, valid else { return }
+        guard var next = access, next.ticket.valid || known, next.mode != .ssh, valid else { return }
         fleet.forms[.direct(host.id)] = nil
         guard written != next.preferred else { return }
         next.preferred = written
@@ -190,18 +225,22 @@ struct DirectSettings: View {
 
     /// Keeps it, and connects anew by it; a computer that was let go stays so.
     private func use(_ access: DirectAccess?) {
+        if access == nil, host.profile.direct != nil { AgentAlerts.shared.revoked(host.id) }
+        change { $0.direct = access }
+    }
+
+    private func change(_ edit: (inout Profile) -> Void) {
         guard fleet.computers.contains(where: { $0 === host }) else { return }
-        let old = host.profile.direct
+        let old = (host.profile.direct, host.profile.overSSH)
         let pending = host.requestDirect
         host.requestDirect = false
-        if access == nil, old != nil { AgentAlerts.shared.revoked(host.id) }
-        host.profile.direct = access
+        edit(&host.profile)
         (found, problem) = (nil, nil)
         do {
             try fleet.save()
             if host.state != .idle { host.connect() }
         } catch {
-            host.profile.direct = old
+            (host.profile.direct, host.profile.overSSH) = old
             host.requestDirect = pending
             problem = error.localizedDescription
         }
@@ -328,15 +367,23 @@ struct DirectSettings: View {
         defer { busy = nil }
         var asked = access
         asked.preferred = written
-        for route in asked.routes(host.profile.routes) {
-            let place = DirectDestination(
-                host: route.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), ticket: access.ticket)
+        var places = access.ticket.road == nil ? [] : [DirectDestination.road(access.ticket)]
+        if access.ticket.direct {
+            places += asked.routes(host.profile.routes).map {
+                DirectDestination(
+                    host: $0.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), ticket: access.ticket)
+            }
+        }
+        for place in places {
             if let time = try? await place.ping() {
                 found = time
                 host.directAnswered()
                 return
             }
         }
-        problem = String(localized: "Direct did not answer. Check the address, and UDP on the Mac.")
+        problem =
+            known
+            ? String(localized: "No answer: the computer was not reached.")
+            : String(localized: "Direct did not answer. Check the address, and UDP on the Mac.")
     }
 }

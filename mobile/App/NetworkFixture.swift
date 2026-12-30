@@ -2,6 +2,7 @@
     import CryptoKit
     import Foundation
     import MoonshipBridge
+    import MoonshipLink
 
     /// A computer that says what it is connected with, for pictures and tests:
     /// it is asked in the app's own words and answers in those of the program,
@@ -52,6 +53,8 @@
         var failed = [[String: String]]()
         /// Its list of projects has no number: its Moonship knows of no phones.
         var older = false
+        /// Where the road finds it, as it says that; nil: it knows no road.
+        var link: RoadWay?
         private(set) var revision: UInt64 = 1
         var number: UInt64? { older ? nil : revision }
         /// What it was told with each question, the last one last.
@@ -70,7 +73,7 @@
         static let passage: Passage? = {
             let nobody = Computer(Profile(name: "", endpoint: Endpoint(host: "", user: "")))
             guard let access = try? DirectAccess.sample("paired", for: nobody) else { return nil }
-            return .direct(host: "", ticket: access.ticket)
+            return .direct(host: "nowhere.invalid", ticket: access.ticket)
         }()
 
         /// Something was changed there, by a person at it or by another phone.
@@ -117,13 +120,12 @@
         /// What it says now, read as the app reads the real one.
         func answer() throws -> NetworkAnswer {
             func digits(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
-            var said: [String: Any] = [
-                "network": 1, "revision": revision,
-                "here": [
-                    "id": digits(Self.installation(of: name)), "name": name, "kind": kind, "system": system,
-                    "moonship": ComputerStand.phone,
-                ],
+            var here: [String: Any] = [
+                "id": digits(Self.installation(of: name)), "name": name, "kind": kind, "system": system,
+                "moonship": ComputerStand.phone,
             ]
+            if let link { here["link"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(link)) }
+            var said: [String: Any] = ["network": 1, "revision": revision, "here": here]
             if let phone {
                 said["you"] = ["name": phone, "all": all] as [String: Any]
                 said["computers"] = rows.map { row in

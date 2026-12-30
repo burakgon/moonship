@@ -2117,6 +2117,9 @@ final class Flows: XCTestCase {
             "-MoonshipTestHost", "-MoonshipTestList", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR",
         ]
         app.launchEnvironment["MS_TEST_TAILNET"] = network
+        // With MS_TEST_LINK, too, the computer leads the app over the road.
+        let roads = ProcessInfo.processInfo.environment["MS_TEST_ROAD"] != nil
+        if roads { app.launchArguments.append("-MoonshipTestRoad") }
         launch(for: app.buttons["new-workspace"].firstMatch)
         openComputers()
         XCTAssertTrue(element("computers-tailscale").waitForExistence(timeout: 6), app.debugDescription)
@@ -2144,6 +2147,15 @@ final class Flows: XCTestCase {
         XCTAssertTrue(said("· Moonship ").waitForExistence(timeout: 25), app.debugDescription)
         XCTAssertFalse(app.buttons["computer-act"].exists, app.debugDescription)
         capture("Computers after the sign-in", fold: false)
+        if roads {
+            // It is found there by a door into that network, for the name that
+            // the app knows it by is in no other.
+            element("computer-Studio").tap()
+            visibleButton("direct-settings").tap()
+            XCTAssertTrue(cardRow("transport-status", says: "QUIC", timeout: 20), app.debugDescription)
+            capture("Over the road in the network", fold: false)
+            for _ in 1...2 { app.buttons["BackButton"].firstMatch.tap() }
+        }
         button("computers-tailscale").tap()
         button("tailscale-add").tap()
         XCTAssertTrue(button("nearby-studio").waitForExistence(timeout: 8), app.debugDescription)
@@ -3948,6 +3960,49 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.buttons["direct-pair"].firstMatch.waitForExistence(timeout: 14), app.debugDescription)
         XCTAssertTrue(cardRow("direct-status", says: "Not paired"), app.debugDescription)
         XCTAssertFalse(app.buttons["direct-remove"].exists)
+    }
+
+    /// The computer says where the road finds it (ADR-0087), and the work goes
+    /// over to that by itself. It goes on after nothing answers there over SSH
+    /// any more and after the app was away, and is there again once the app
+    /// was started anew (MS_TEST_LINK=PROGRAM).
+    func testTheRoadCarriesTheWorkAndNobodyMissesSSH() throws {
+        let folder = try XCTUnwrap(ProcessInfo.processInfo.environment["MS_TEST_ROAD"])
+        try start(arguments: ["-MoonshipTestRoad"])
+        connectSimulatedKeyboard()
+        directSettings()
+        XCTAssertTrue(cardRow("transport-status", says: "QUIC", timeout: 14), app.debugDescription)
+        XCTAssertTrue(cardRow("direct-status", says: "On"), app.debugDescription)
+        visibleButton("direct-check").tap()
+        XCTAssertTrue(cardRow("direct-check", says: " ms"), app.debugDescription)
+        capture("Over the road")
+        homeTab("agents")
+        openShellWorkspace()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        /// The shell says it, and not only the command that is typed.
+        func answers(_ number: Int) {
+            button("keyboard").tap()
+            XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5), app.debugDescription)
+            app.typeText("echo road-$((\(number)+1))\n")
+            let shown = NSPredicate(format: "value CONTAINS %@", "road-\(number + 1)")
+            wait(for: [expectation(for: shown, evaluatedWith: grid)], timeout: 8)
+            button("keyboard").tap()
+        }
+        answers(41)
+        let server = try XCTUnwrap(
+            pid_t(String(contentsOfFile: folder + "/pid", encoding: .utf8).trimmingCharacters(in: .newlines)))
+        XCTAssertEqual(kill(server, SIGTERM), 0)
+        answers(51)
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 6)
+        app.activate()
+        XCTAssertTrue(button("keyboard").wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        answers(61)
+        app.terminate()
+        try start(arguments: ["-MoonshipTestRoad"])
+        answers(71)
+        directSettings()
+        XCTAssertTrue(cardRow("transport-status", says: "QUIC"), app.debugDescription)
     }
 
     /// A second connection is kept ready from the computer's page alone, and

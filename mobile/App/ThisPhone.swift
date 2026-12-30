@@ -21,11 +21,15 @@ final class ThisPhone {
         /// for those that are reached by Moonship Direct.
         let key: Credential
         let direct: Data
+        /// Another for all of them, by which it is known on the road
+        /// (ADR-0087): an app that was here before that makes it then.
+        var link: Data?
 
         static func made() throws -> Self {
             let id = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
             return Self(
-                id: id, name: nil, key: try Credential.generate(), direct: P256.Signing.PrivateKey().rawRepresentation)
+                id: id, name: nil, key: try Credential.generate(), direct: P256.Signing.PrivateKey().rawRepresentation,
+                link: PhoneRoad.key())
         }
     }
 
@@ -85,6 +89,17 @@ final class ThisPhone {
         try P256.Signing.PrivateKey(rawRepresentation: known().direct)
     }
 
+    /// The key of the road, by which every computer lets it in wherever it is.
+    func linkKey() throws -> Data {
+        var next = try known()
+        if let link = next.link, link.count == 32 { return link }
+        let made = PhoneRoad.key()
+        next.link = made
+        try store.save(next)
+        record = next
+        return made
+    }
+
     /// The most characters that a computer keeps of a name.
     static let longest = 64
 
@@ -107,7 +122,7 @@ final class ThisPhone {
         return .init(
             id: record.id, name: name, model: model, kind: kind,
             system: UIDevice.current.systemName + " " + UIDevice.current.systemVersion, app: ComputerStand.phone,
-            key: key, direct: direct.base64EncodedString())
+            key: key, direct: direct.base64EncodedString(), link: (try? linkKey()).flatMap(PhoneRoad.id))
     }
 
     /// Whether a computer has it under this name, or under it with the number

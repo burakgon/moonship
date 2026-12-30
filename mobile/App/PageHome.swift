@@ -129,7 +129,7 @@ extension Computer {
         let limit = ContinuousClock.now + .seconds(20)
         while true {
             if online && !checking {
-                if let ssh, ssh.active { return .itself(.ssh(ssh)) }
+                if directDestination?.byRoad != true, let ssh, ssh.active { return .itself(.ssh(ssh)) }
                 if let crossing { return .through(crossing.way) }
                 if let directDestination {
                     return .itself(.direct(host: directDestination.host, ticket: directDestination.ticket))

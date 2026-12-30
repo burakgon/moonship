@@ -41,7 +41,7 @@ enum AppInventory {
         var route: DirectDestination?
         let connection = host.connectionID
         let apps: [DevelopmentServer]
-        if let ssh = host.ssh, ssh.active {
+        if host.directDestination?.byRoad != true, let ssh = host.ssh, ssh.active {
             var query = command
             #if DEBUG && targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("-MoonshipTestHost") {

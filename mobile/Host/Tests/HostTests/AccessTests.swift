@@ -36,7 +36,7 @@ import Testing
         defer { fixture.clean() }
         let store = fixture.store
         let identity = try store.identity()
-        let pin = fixture.ticket.identity.pin
+        let pin = fixture.ticket.pin
         #expect(store.allowed(pin))
         #expect(!store.allowed(pin.dropLast()))
         let expires = TimeInterval(fixture.grant.expires) - Date().timeIntervalSince1970
@@ -51,10 +51,10 @@ import Testing
         try store.configure(updated)
         #expect(try store.settings() == updated)
         #expect(try store.identity() == identity)
-        #expect(!store.allowed(pin) && store.allowed(second.identity.pin))
+        #expect(!store.allowed(pin) && store.allowed(second.pin))
         try store.revoke(nil)
         #expect(try store.members().isEmpty)
-        #expect(!store.allowed(second.identity.pin))
+        #expect(!store.allowed(second.pin))
         #expect(throws: (any Error).self) { try store.grant(Data(repeating: 0, count: 65)) }
         #expect(try store.members().isEmpty)
     }
@@ -63,7 +63,7 @@ import Testing
         let fixture = try Fixture()
         defer { fixture.clean() }
         let store = fixture.store
-        let pin = fixture.ticket.identity.pin
+        let pin = fixture.ticket.pin
         let manager = FileManager.default
         let path = store.home.appending(path: "members.json")
         for name in ["settings.json", "host.json", "members.json", "changes.lock"] {
@@ -76,13 +76,13 @@ import Testing
         let fresh = try store.grant(fixture.key.publicKey.x963Representation)
         let other = try LinkTicket(grant: fresh, key: fixture.key)
         #expect(try store.members().count == 1)
-        #expect(store.allowed(other.identity.pin))
+        #expect(store.allowed(other.pin))
         try manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
-        #expect(!store.allowed(other.identity.pin))
+        #expect(!store.allowed(other.pin))
         #expect(throws: LinkFailure.untrusted) { try store.members() }
         try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
         try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.home.path)
-        #expect(!store.allowed(other.identity.pin))
+        #expect(!store.allowed(other.pin))
         #expect(throws: LinkFailure.untrusted) { try store.identity() }
     }
 

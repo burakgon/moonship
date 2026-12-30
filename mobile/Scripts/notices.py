@@ -49,6 +49,7 @@ entries.append((mobile.parent / "LICENSE-UNICODE").read_text().strip())
 entries.append((mobile.parent / "LICENSE-T3CODE").read_text().strip())
 entries.append((mobile.parent / "LICENSE-ORCA").read_text().strip())
 entries.append((mobile.parent / "draw/NOTICES.txt").read_text().strip())
+entries.append((mobile.parent / "link/NOTICES.txt").read_text().strip())
 entries.append((mobile.parent / "tailnet/NOTICES.txt").read_text().strip())
 body = "\n\n————————————————\n\n".join(entries)
 actual = "\n".join(line.rstrip() for line in body.splitlines()) + "\n"

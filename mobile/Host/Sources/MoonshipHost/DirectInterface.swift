@@ -20,6 +20,9 @@ struct DirectRequest: Decodable {
         case set
         /// Has macOS ask the person for `access`.
         case allow
+        /// Moonship's helper for the road hands on at the socket `at` what a
+        /// phone wants of the screens.
+        case road
     }
 
     let wish: Wish
@@ -27,6 +30,7 @@ struct DirectRequest: Decodable {
     var digits: String?
     var yes: Bool?
     var access: HostAccess?
+    var at: String?
     var on: Bool?
     /// `local`, `tailscale` or an address, and whether it is chosen: `yes`.
     var network: String?
@@ -39,7 +43,7 @@ struct DirectRequest: Decodable {
 
     private enum CodingKeys: String, CodingKey {
         case wish = "do"
-        case over, digits, yes, access, on, network, port, announce, screens, input, web
+        case over, digits, yes, access, at, on, network, port, announce, screens, input, web
         case directory = "tailscale_list"
     }
 }
@@ -173,6 +177,11 @@ final class DirectInterface {
         case .allow:
             guard let access = request.access else { return nil }
             console.ask(for: access)
+            return written(settings())
+        case .road:
+            // What a socket's name has room for.
+            guard let at = request.at, at.hasPrefix("/"), at.utf8.count < 104 else { return nil }
+            console.listen(at: at)
             return written(settings())
         }
         return written(joining())

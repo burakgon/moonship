@@ -4,10 +4,22 @@ import Network
 import Security
 import Synchronization
 
-/// One reader, one ordered writer. Reads pull from Network.framework on
-/// demand. The synchronous Bridge writer has a bounded outstanding budget.
+/// One reader, one ordered writer. Reads pull from what carries it on demand.
+/// The synchronous Bridge writer has a bounded outstanding budget.
 public final class DirectStream: Sendable {
-    private let wire: NWConnection
+    /// Given for a host: the computer is found by its key, wherever it is.
+    public static let anywhere = ""
+
+    /// What carries it.
+    private enum Wire: Sendable {
+        /// Moonship Direct's own connection.
+        case direct(NWConnection)
+        /// A socket of this computer, to what carries the road: it says first
+        /// by which key the other side is known.
+        case local(NWConnection)
+        case road(any RoadStream)
+    }
+    private let wire: Wire
     private let ended: @Sendable () -> Void
     private let queue = DispatchQueue(label: "Moonship Direct", qos: .userInitiated)
     private struct State {
@@ -17,10 +29,17 @@ public final class DirectStream: Sendable {
         var terminalBlocks = false
         var workspace = false
         var saysWho = false
+        var key: Data?
         var waiter: CheckedContinuation<Void, any Error>?
     }
     private let state = Mutex(State())
-    public var active: Bool { !state.withLock { $0.closed } && wire.state == .ready }
+    private var socket: NWConnection? {
+        switch wire {
+        case .direct(let socket), .local(let socket): socket
+        case .road: nil
+        }
+    }
+    public var active: Bool { !state.withLock { $0.closed } && (socket.map { $0.state == .ready } ?? true) }
 
     var usesTerminalBlocks: Bool { state.withLock { $0.terminalBlocks } }
     public var offersFileAccess: Bool { state.withLock { $0.workspace } }
@@ -28,8 +47,11 @@ public final class DirectStream: Sendable {
     /// is.
     var saysWho: Bool { state.withLock { $0.saysWho } }
 
+    /// By which the other side is known: the hash of its certificate, or its
+    /// key where it came by the road.
     public var peerPin: Data? {
-        guard let meta = wire.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata else {
+        guard case .direct(let socket) = wire else { return state.withLock { $0.key } }
+        guard let meta = socket.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata else {
             return nil
         }
         let pin = Mutex<Data?>(nil)
@@ -44,7 +66,12 @@ public final class DirectStream: Sendable {
     }
 
     public convenience init(accepting connection: NWConnection) { self.init(connection) {} }
-    init(_ connection: NWConnection, ended: @escaping @Sendable () -> Void) { (wire, self.ended) = (connection, ended) }
+    /// One that what carries the road hands on, on this computer.
+    public convenience init(handedOn socket: NWConnection) { self.init(.local(socket)) {} }
+    convenience init(_ connection: NWConnection, ended: @escaping @Sendable () -> Void) {
+        self.init(.direct(connection), ended: ended)
+    }
+    private init(_ wire: Wire, ended: @escaping @Sendable () -> Void) { (self.wire, self.ended) = (wire, ended) }
     deinit { close() }
 
     public static func dial(
@@ -52,15 +79,19 @@ public final class DirectStream: Sendable {
         opening: Data = Data(), blocks: Bool = false, timeout: Duration = .seconds(2),
         minimumReplyTime: Duration = .zero
     ) async throws -> DirectStream {
-        guard ticket.valid else { throw LinkFailure.expired }
-        guard !host.isEmpty, host.utf8.count <= 255, !host.utf8.contains(0) else { throw LinkFailure.invalid }
+        guard host != anywhere else {
+            return try await byRoad(
+                ticket, channel: channel, opening: opening, timeout: timeout, minimumReplyTime: minimumReplyTime)
+        }
+        guard ticket.direct, let identity = ticket.identity else { throw LinkFailure.expired }
+        guard host.utf8.count <= 255, !host.utf8.contains(0) else { throw LinkFailure.invalid }
         let from = try await Departure.to(host, port: port ?? ticket.port, datagrams: true)
         guard let port = NWEndpoint.Port(rawValue: from.port), port != .any else { throw LinkFailure.invalid }
         let timeout = from.own ? max(timeout, .seconds(4)) : timeout
         // Negotiate in the existing authenticated handshake. Older peers
         // continue speaking the original byte stream without another dial.
         let terminal = blocks || channel == .terminal || channel == .resume
-        let params = try LinkSecurity.parameters(identity: ticket.identity, terminalBlocks: terminal) {
+        let params = try LinkSecurity.parameters(identity: identity, terminalBlocks: terminal) {
             [pin = ticket.server] in $0 == pin
         }
         let stream = DirectStream(NWConnection(host: .init(from.host), port: port, using: params), ended: from.ended)
@@ -75,16 +106,7 @@ public final class DirectStream: Sendable {
             guard remaining > .zero else { throw LinkFailure.timeout }
             try await stream.limited(to: remaining) {
                 try await stream.send(channel.preface + opening)
-                switch try await stream.read(count: 1).first {
-                case 1: break
-                case let answer? where channel == .reach:
-                    throw ReachFailure(FarPlace.Answer(rawValue: answer) ?? .refused)
-                case 0 where channel == .through:
-                    throw WayRefused(try await stream.message(Refusal.self, maximum: 4096).why)
-                case 2: throw LinkFailure.changedKeeper
-                case 3: throw LinkFailure.changedHost
-                default: throw LinkFailure.rejected
-                }
+                try await stream.answered(on: channel)
             }
             return stream
         } catch {
@@ -93,11 +115,50 @@ public final class DirectStream: Sendable {
         }
     }
 
+    /// By the road: whoever carries it knows how long the computer may take
+    /// to be reached and to say something.
+    private static func byRoad(
+        _ ticket: LinkTicket, channel: LinkChannel, opening: Data, timeout: Duration, minimumReplyTime: Duration
+    ) async throws -> DirectStream {
+        guard let way = ticket.road else { throw LinkFailure.expired }
+        guard opening.count <= 4096 else { throw LinkFailure.invalid }
+        let answers = max(timeout, minimumReplyTime)
+        let carried = try await Roads.open(way, channel: channel, opening: opening, within: timeout, answers: answers)
+        let stream = DirectStream(.road(carried)) {}
+        stream.state.withLock { $0.workspace = true }
+        do {
+            try Task.checkCancellation()
+            try await stream.limited(to: answers) { try await stream.answered(on: channel) }
+            return stream
+        } catch {
+            stream.close()
+            throw error
+        }
+    }
+
+    /// The first byte of the other side: that the stream stands, or why not.
+    private func answered(on channel: LinkChannel) async throws {
+        switch try await read(count: 1).first {
+        case 1: break
+        case let answer? where channel == .reach:
+            throw ReachFailure(FarPlace.Answer(rawValue: answer) ?? .refused)
+        case 0 where channel == .through:
+            throw WayRefused(try await message(Refusal.self, maximum: 4096).why)
+        case 2: throw LinkFailure.changedKeeper
+        case 3: throw LinkFailure.changedHost
+        default: throw LinkFailure.rejected
+        }
+    }
+
     private struct Refusal: Decodable, Sendable { let why: String }
 
     public func accept(timeout: Duration = .seconds(5)) async throws -> LinkChannel {
         try await limited(to: timeout) { [self] in
             try await start()
+            if case .local = wire {
+                let key = try await read(count: 32)
+                state.withLock { $0.key = key }
+            }
             let data = try await read(count: LinkChannel.length)
             let channel = try LinkChannel.parse(data)
             guard !usesTerminalBlocks || [.terminal, .resume, .through].contains(channel) else {
@@ -125,6 +186,7 @@ public final class DirectStream: Sendable {
     }
 
     func start(pairing: Bool = false) async throws {
+        guard let socket else { return }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, any Error>) in
                 let ok = state.withLock { state in
@@ -136,11 +198,18 @@ public final class DirectStream: Sendable {
                     waiter.resume(throwing: LinkFailure.disconnected)
                     return
                 }
-                wire.stateUpdateHandler = { [weak self] status in
-                    guard let self else { return }
+                socket.stateUpdateHandler = { [weak self, weak socket] status in
+                    guard let self, let socket else { return }
                     switch status {
                     case .ready:
-                        let meta = wire.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata
+                        if case .local = wire {
+                            state.withLock { state in
+                                defer { state.waiter = nil }
+                                return state.waiter
+                            }?.resume()
+                            return
+                        }
+                        let meta = socket.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata
                         let negotiated = meta?.negotiatedALPN
                         let workspace = negotiated == LinkSecurity.workspaceALPN
                         let blocks = workspace || negotiated == LinkSecurity.terminalALPN
@@ -167,7 +236,7 @@ public final class DirectStream: Sendable {
                     default: break
                     }
                 }
-                wire.start(queue: queue)
+                socket.start(queue: queue)
             }
         } onCancel: {
             self.close()
@@ -186,7 +255,10 @@ public final class DirectStream: Sendable {
             return (true, waiting)
         }
         guard result.0 else { return }
-        wire.forceCancel()
+        switch wire {
+        case .direct(let socket), .local(let socket): socket.forceCancel()
+        case .road(let stream): stream.end()
+        }
         ended()
         result.1?.resume(throwing: reason)
     }
@@ -207,7 +279,16 @@ public final class DirectStream: Sendable {
         defer { state.withLock { $0.receiving = false } }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { completion in
-                wire.receive(minimumIncompleteLength: minimum, maximumLength: maximum) { bytes, _, _, error in
+                if case .road(let stream) = wire {
+                    stream.receive(most: maximum) { taken in
+                        switch taken {
+                        case .success(let bytes) where !bytes.isEmpty: completion.resume(returning: bytes)
+                        case .success: completion.resume(throwing: LinkFailure.disconnected)
+                        case .failure(let why): completion.resume(throwing: why)
+                        }
+                    }
+                }
+                socket?.receive(minimumIncompleteLength: minimum, maximumLength: maximum) { bytes, _, _, error in
                     if let bytes, !bytes.isEmpty {
                         completion.resume(returning: bytes)
                     } else {
@@ -230,9 +311,20 @@ public final class DirectStream: Sendable {
         return bytes
     }
 
+    /// The road says by itself that both sides are there.
     public func stayActive() {
-        let meta = wire.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata
+        guard case .direct(let socket) = wire else { return }
+        let meta = socket.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata
         meta?.keepAlive = .seconds(12)
+    }
+
+    /// Hands bytes to what carries them, in the order of the calls.
+    private func hand(_ data: Data, _ done: @escaping @Sendable ((any Error)?) -> Void) {
+        switch wire {
+        case .direct(let socket), .local(let socket):
+            socket.send(content: data, completion: .contentProcessed { done($0) })
+        case .road(let stream): stream.send(data) { done($0) }
+        }
     }
 
     public func videoFrame() async throws -> VideoFrame {
@@ -251,11 +343,9 @@ public final class DirectStream: Sendable {
         guard !state.withLock({ $0.closed }) else { throw LinkFailure.disconnected }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, any Error>) in
-                wire.send(
-                    content: data,
-                    completion: .contentProcessed { error in
-                        if let error { completion.resume(throwing: error) } else { completion.resume() }
-                    })
+                hand(data) { error in
+                    if let error { completion.resume(throwing: error) } else { completion.resume() }
+                }
             }
         } onCancel: {
             self.close()
@@ -263,8 +353,8 @@ public final class DirectStream: Sendable {
     }
 
     // Wait for the peer to finish reading the last reply before cancelling
-    // the underlying QUIC connection. A send completion alone only means
-    // Network.framework accepted the bytes.
+    // what carries it. A send completion alone only means that the bytes
+    // were accepted here.
     public func reply(_ data: Data) async throws {
         try await send(data)
         _ = try? await limited(to: .seconds(2)) { try await self.receive(maximum: 1) }
@@ -275,8 +365,10 @@ public final class DirectStream: Sendable {
     /// close it here before would drop what is still on its way.
     public func finish() async throws {
         guard !state.withLock({ $0.closed }) else { throw LinkFailure.disconnected }
+        if case .road(let stream) = wire { return stream.finish() }
+        guard let socket else { return }
         try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, any Error>) in
-            wire.send(
+            socket.send(
                 content: nil, contentContext: .finalMessage, isComplete: true,
                 completion: .contentProcessed { error in
                     if let error { completion.resume(throwing: error) } else { completion.resume() }
@@ -297,12 +389,10 @@ public final class DirectStream: Sendable {
             close(.overflow)
             return
         }
-        wire.send(
-            content: data,
-            completion: .contentProcessed { [weak self] error in
-                guard let self else { return }
-                state.withLock { $0.pending -= size }
-                if error != nil { close() }
-            })
+        hand(data) { [weak self] error in
+            guard let self else { return }
+            state.withLock { $0.pending -= size }
+            if error != nil { close() }
+        }
     }
 }

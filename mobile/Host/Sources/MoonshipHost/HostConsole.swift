@@ -24,6 +24,8 @@ final class HostConsole {
     private var monitor: Task<Void, Never>?
     private var lease: HostLease?
     private var runtime: HostRuntime?
+    /// Where what carries the road hands on what is for this window.
+    private var road: String?
     private var generation = UUID()
 
     #if DEBUG
@@ -159,7 +161,7 @@ final class HostConsole {
         _ = try TerminalRelay.installed()
         shutdown()
         let token = generation
-        let runtime = HostRuntime(store: store) { [weak self] hosts in
+        let runtime = HostRuntime(store: store, road: road) { [weak self] hosts in
             Task { @MainActor in
                 guard let self, token == self.generation else { return }
                 if self.bound != hosts {
@@ -176,6 +178,12 @@ final class HostConsole {
                 shutdown()
             }
         }
+    }
+
+    func listen(at road: String) {
+        guard self.road != road else { return }
+        self.road = road
+        if let runtime { Task { await runtime.listen(at: road) } }
     }
 
     func shutdown() {

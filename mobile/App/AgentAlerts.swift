@@ -450,7 +450,7 @@ final class AgentAlerts {
             guard let relay = ways.relay, on, allowed != false, let address = book.address else { return }
             var state = try await ask(host)
             guard on, let mine = try key(for: host) else { return }
-            let mark = host.profile.activeDirect?.ticket.identity.pin
+            let mark = host.profile.activeDirect?.ticket.identity?.pin
             let entry = state.phones.first { $0.id == mine.phone }
             let told = book.told[id]
             // Only the person turns on again what was stopped there.

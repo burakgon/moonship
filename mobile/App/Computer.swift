@@ -234,7 +234,19 @@ final class Computer: Identifiable {
         if let crossingFiles { return crossingFiles }
         return ssh
     }
-    var transportName: String { directDestination != nil ? "Direct · QUIC" : profile.usesMosh ? "Mosh" : "SSH" }
+    var transportName: String {
+        guard directDestination != nil else { return profile.usesMosh ? "Mosh" : "SSH" }
+        return overRelay ? "Relay · QUIC" : "Direct · QUIC"
+    }
+    /// A relay hands on what this phone and the computer say to each other: no
+    /// way leads from the one to the other yet.
+    var overRelay: Bool {
+        guard directDestination?.byRoad == true, let id = profile.link?.id else { return false }
+        return PhoneRoad.shared.ways()[id]?.hasPrefix("http") == true
+    }
+    /// The road found it nowhere the last time, on the network that this phone
+    /// is on: a sign-in does not wait for it as long.
+    @ObservationIgnored private var roadSilent = false
     /// What it says of this phone and of its other computers.
     let neighbours = Neighbours()
     /// It does not let this phone in any more: the phone was removed there, or
@@ -332,6 +344,8 @@ final class Computer: Identifiable {
     @ObservationIgnored private var temporaryCredential: Credential?
     /// What it was signed in with last, where that is not kept.
     var login: Credential? { temporaryCredential }
+    /// Its sign-in is kept on this phone.
+    var keepsLogin: Bool { ((try? Vault.read(Credential.self, profile.key)) ?? nil) != nil }
     @ObservationIgnored private var pendingStorage: Bool?
     @ObservationIgnored private var userStopped = false
     @ObservationIgnored var constrainedPath = false {
@@ -634,6 +648,16 @@ final class Computer: Identifiable {
         }
     }
 
+    /// A sign-in of its own, for what only that does while the road carries the
+    /// work. The caller closes it.
+    func signsIn() async -> SSHSession? {
+        guard directDestination?.byRoad == true, profile.connects == .automatic, !profile.endpoint.fingerprints.isEmpty,
+            let login = temporaryCredential ?? (try? Vault.read(Credential.self, profile.key)) ?? nil,
+            let path = try? await connectionRoute()
+        else { return nil }
+        return try? await SSHSession.connect(routes: connectionAddresses, using: login, via: path).0
+    }
+
     /// The connection that questions about this phone and ways on to other
     /// computers go over: none, where this one is itself reached through another.
     var passage: Passage? {
@@ -699,9 +723,12 @@ final class Computer: Identifiable {
         }
     }
 
-    /// By itself: Moonship Direct where it has that, else the login.
+    /// By itself: the road or Moonship Direct where it has one, else the login.
     private func ownWay(_ credential: Credential?, routes: [Endpoint], token: UUID) async throws -> Found {
         let automatic = pendingStorage == nil
+        if automatic, let access = profile.activeDirect, access.ticket.road != nil {
+            return try await byRoad(access, credential, routes: routes, token: token)
+        }
         if automatic, let access = profile.activeDirect {
             // A computer that stops at this very moment closes the way as one
             // does that turns the phone away: that is asked twice.
@@ -718,25 +745,83 @@ final class Computer: Identifiable {
                 try await Task.sleep(for: .milliseconds(600))
             }
         }
-        if automatic, !Task.isCancelled, token == generation, profile.activeDirect?.mode == .automatic,
-            let tools = ssh, tools.active, let endpoint = toolsEndpoint, routes.contains(endpoint),
-            tools.account.matches(endpoint), await tools.responds(withinMilliseconds: toolsProbeLimit)
-        {
-            // The listener can be down while the pinned SSH login
-            // still works. Open a new channel on that login. The
-            // ordinary greeting checks still precede any input.
-            return .login(tools, endpoint)
-        }
+        if let kept = await keptLogin(for: routes, token: token) { return kept }
         guard !Task.isCancelled, token == generation else { throw CancellationError() }
         if ssh != nil { teardown(keepingMosh: profile.usesMosh) }
         if automatic, let access = profile.directAccess, access.mode == .direct {
             guard access.ticket.valid else { throw TurnedAway() }
             throw BridgeFailure.disconnected
         }
+        return try await signIn(credential, routes: routes)
+    }
+
+    /// The listener can be down while the pinned SSH login still works. Open a
+    /// new channel on that login. The ordinary greeting checks still precede
+    /// any input.
+    private func keptLogin(for routes: [Endpoint], token: UUID) async -> Found? {
+        guard pendingStorage == nil, !Task.isCancelled, token == generation, profile.activeDirect?.mode == .automatic,
+            let tools = ssh, tools.active, let endpoint = toolsEndpoint, routes.contains(endpoint),
+            tools.account.matches(endpoint), await tools.responds(withinMilliseconds: toolsProbeLimit)
+        else { return nil }
+        return .login(tools, endpoint)
+    }
+
+    private func signIn(_ credential: Credential?, routes: [Endpoint]) async throws -> Found {
         guard let credential else { throw BridgeFailure.disconnected }
         let path = try await connectionRoute()
         let (session, route) = try await SSHSession.connect(routes: routes, using: credential, via: path)
         return .login(session, route)
+    }
+
+    /// The road finds it wherever it is (ADR-0087). Where that takes longer
+    /// than it does as a rule a sign-in begins beside it: its Moonship may be
+    /// an older one again, or nothing but SSH gets through. Which of the two
+    /// is there first is taken, and the work goes over to the road later.
+    private func byRoad(
+        _ access: DirectAccess, _ credential: Credential?, routes: [Endpoint], token: UUID
+    ) async throws -> Found {
+        // That another Moonship answers there is for a person to decide, and
+        // nothing that a sign-in would mend.
+        typealias Answer = Result<Found, any Error>
+        let signs = credential != nil && access.mode == .automatic
+        let road: Race<Answer>.Way = { [self] in
+            for turn in 0..<2 {
+                do {
+                    let (direct, refused) = try await DirectConnection.reach(
+                        using: access, destinations: access.routes(routes), keeper: profile.keeper,
+                        selected: showing && !background ? selected : nil, budget: .seconds(3))
+                    if let direct {
+                        roadSilent = false
+                        return .success(.direct(direct))
+                    }
+                    // A computer that stops at this very moment closes the way
+                    // as one does that turns the phone away: that is asked twice.
+                    guard refused, !signs else { break }
+                    if turn > 0 { throw TurnedAway() }
+                    try await Task.sleep(for: .milliseconds(600))
+                } catch let error as BridgeFailure where error == .changedDevice || error == .changedKeeper {
+                    return .failure(error)
+                }
+            }
+            roadSilent = true
+            throw BridgeFailure.disconnected
+        }
+        guard signs else { return try await road().get() }
+        if let kept = await keptLogin(for: routes, token: token) { return kept }
+        guard !Task.isCancelled, token == generation else { throw CancellationError() }
+        if ssh != nil { teardown(keepingMosh: profile.usesMosh) }
+        let login: Race<Answer>.Way = { [self] in .success(try await signIn(credential, routes: routes)) }
+        return try await Race<Answer>(
+            headStart: .milliseconds(roadSilent ? 300 : 1200), discard: { if case .success(let found) = $0 { found.close() } }
+        ).run([road, login], telling: 1).get()
+    }
+
+    /// How long a way to it may take that is tried beside the one it has.
+    private func budget(for access: DirectAccess, hasLogin: Bool, ready: Bool, switchingAddress: Bool) -> Duration {
+        guard access.ticket.road == nil else { return .seconds(3) }
+        return DirectConnection.handshakeBudget(
+            for: access.mode, rtt: roundTrips.percentile(90), hasLogin: hasLogin, ready: ready,
+            switchingAddress: switchingAddress)
     }
 
     private func run(_ credential: Credential?, token: UUID) async {
@@ -808,7 +893,13 @@ final class Computer: Identifiable {
                 // must never overwrite a working credential.
                 if let remember = pendingStorage, let credential, let session {
                     do {
-                        if remember { try Vault.save(credential, profile.key) } else { try Vault.delete(profile.key) }
+                        if remember {
+                            try Vault.save(credential, profile.key)
+                        } else {
+                            // Whoever does not keep it is asked for it again.
+                            try Vault.delete(profile.key)
+                            profile.link = nil
+                        }
                         pendingStorage = nil
                         // Saving a login and connecting on launch are independent preferences.
                         changed?()
@@ -886,9 +977,8 @@ final class Computer: Identifiable {
                                 candidate = try await DirectConnection.open(
                                     using: access, destinations: access.routes(routes), keeper: proof.keeper,
                                     selected: selected,
-                                    budget: DirectConnection.handshakeBudget(
-                                        for: access.mode, rtt: roundTrips.percentile(90),
-                                        hasLogin: credential != nil, ready: tools?.active == true,
+                                    budget: budget(
+                                        for: access, hasLogin: credential != nil, ready: tools?.active == true,
                                         switchingAddress: access.routes(routes).count > 1),
                                     replacingSilentPath: true)
                             } catch {
@@ -1008,7 +1098,11 @@ final class Computer: Identifiable {
                                 projects.refresh(on: self)
                             }
                         }
-                        if directDestination != nil, let credential, showing, !background, online {
+                        if directDestination?.byRoad == true {
+                            // All goes by the road. The sign-in that was there
+                            // before stays until nothing uses it any more.
+                            if let ssh, !ssh.hasChannels { ssh.close() }
+                        } else if directDestination != nil, let credential, showing, !background, online {
                             if ssh == nil, toolsRetry.due() {
                                 startTools(using: credential, routes: connectionAddresses)
                             } else if let ssh, let proof = client.greeting, activeProbe == nil,
@@ -1055,7 +1149,9 @@ final class Computer: Identifiable {
                             }
                         }
                         if recovered?.reusedLogin == true { standby.switched() }
-                        if directDestination != nil, let credential, profile.activeDirect?.mode == .automatic {
+                        if let directDestination, !directDestination.byRoad, let credential,
+                            profile.activeDirect?.mode == .automatic
+                        {
                             if ssh != nil && returning == nil {
                                 checkTools(using: credential, proof: hello, previous: previousCheck)
                             } else {
@@ -2078,6 +2174,7 @@ final class Computer: Identifiable {
 
     func retryIfWaiting() {
         if !userStopped && !background {
+            roadSilent = false
             if state == .suspended {
                 connect()
             } else if online, !checking {

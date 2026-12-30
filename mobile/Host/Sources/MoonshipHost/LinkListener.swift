@@ -3,11 +3,16 @@ import MoonshipLink
 import Network
 import Synchronization
 
-/// A listener is bound to a single, explicitly selected unicast address.
+/// A listener is bound to a single, explicitly selected unicast address, or
+/// to a socket that only this account can open: by that what carries the road
+/// (ADR-0087) hands on what a phone wants of this Mac's screens, which are for
+/// Moonship's window alone to see. It has asked who comes, and says it.
 final class LinkListener: Sendable {
     typealias Handler = @Sendable (LinkChannel, DirectStream, Data) async throws -> Void
     private let socket: NWListener
     private let store: HostStore
+    /// The file of such a socket.
+    private let path: String?
     private let handler: Handler
     private let queue = DispatchQueue(label: "Moonship listener", qos: .userInitiated)
     private struct State {
@@ -31,6 +36,7 @@ final class LinkListener: Sendable {
         else { throw LinkFailure.invalid }
         self.store = store
         self.handler = handler
+        path = nil
         let params = try LinkSecurity.parameters(
             identity: store.identity(), terminalBlocks: terminalBlocks, workspace: workspace
         ) {
@@ -46,6 +52,18 @@ final class LinkListener: Sendable {
         if advertise {
             socket.service = .init(name: nil, type: "_moonship._udp")
         }
+    }
+
+    init(store: HostStore, path: String, handler: @escaping Handler) throws {
+        self.store = store
+        self.handler = handler
+        self.path = path
+        // One that a Moonship left behind that was ended by force.
+        unlink(path)
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .unix(path: path)
+        socket = try NWListener(using: params)
+        socket.newConnectionLimit = NWListener.InfiniteConnectionLimit
     }
 
     func start() async throws -> UInt16 {
@@ -64,10 +82,11 @@ final class LinkListener: Sendable {
                     guard let self else { return }
                     switch status {
                     case .ready:
-                        guard let port = socket.port?.rawValue else {
+                        guard let port = path == nil ? socket.port?.rawValue : 0 else {
                             stop()
                             return
                         }
+                        if let path { chmod(path, 0o600) }
                         let pending = state.withLock {
                             let pending = $0.start
                             $0.boundPort = port
@@ -84,7 +103,8 @@ final class LinkListener: Sendable {
                         connection.forceCancel()
                         return
                     }
-                    let stream = DirectStream(accepting: connection)
+                    let stream =
+                        path == nil ? DirectStream(accepting: connection) : DirectStream(handedOn: connection)
                     let id = ObjectIdentifier(stream)
                     guard
                         state.withLock({ state in
@@ -106,7 +126,7 @@ final class LinkListener: Sendable {
                         }
                         do {
                             let channel = try await stream.accept()
-                            guard let pin = stream.peerPin, self.store.allowed(pin) else { return }
+                            guard let pin = stream.peerPin, self.path != nil || self.store.allowed(pin) else { return }
                             self.state.withLock { $0.channels[id] = channel }
                             try await self.handler(channel, stream, pin)
                         } catch {
@@ -127,12 +147,12 @@ final class LinkListener: Sendable {
     }
 
     func revalidate(settings: HostStore.Settings? = nil) {
-        let members = Set((try? store.members().map(\.pin)) ?? [])
+        let members = path == nil ? Set((try? store.members().map(\.pin)) ?? []) : nil
         let active = state.withLock { state in
             state.streams.map { ($0.value, state.channels[$0.key]) }
         }
         for (stream, channel) in active {
-            if let pin = stream.peerPin, !members.contains(pin) { stream.close() }
+            if let members, let pin = stream.peerPin, !members.contains(pin) { stream.close() }
             if let settings, let channel, !settings.allows(channel) { stream.close() }
         }
     }
@@ -145,6 +165,7 @@ final class LinkListener: Sendable {
         }
         guard !previous.closed else { return }
         socket.cancel()
+        if let path { unlink(path) }
         previous.start?.resume(throwing: LinkFailure.unavailable)
         for stream in previous.streams.values { stream.close() }
     }

@@ -95,6 +95,7 @@ file resume.rs
 file review/files.rs
 file review/record.rs
 file review/tools.rs
+file road/
 file runtime.rs
 file settings.rs
 file settings/card.rs
@@ -127,6 +128,7 @@ Updated the following files
 # ssh says it, or the shell of another computer, and Moonship only reads it.
 Authenticated to
 For Moonship:
+%s%s 0 battery
 Connection to
 Connection closed
 Connection reset

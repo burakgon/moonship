@@ -18,13 +18,14 @@ unset CODEX_HOME CODEX_THREAD_ID OPENCODE_CONFIG_DIR PI_CODING_AGENT_DIR
 export MOONSHIP_TEST_SYSTEM_BIN="$dir/system-bin"
 cleanup() {
     if [[ -n "$listener" ]]; then kill "$listener" 2>/dev/null || true; fi
+    if [[ -n "$job" ]]; then launchctl bootout "$job" 2>/dev/null || true; fi
     if [[ -n "${MS_TEST_MUX_BIN:-}" && -S "$dir/tmux-$(id -u)/default" ]]; then
         HOME="$dir" "$MS_TEST_MUX_BIN/tmux" -S "$dir/tmux-$(id -u)/default" kill-server >/dev/null 2>&1 || true
     fi
     HOME="$dir" "$bin" shutdown >/dev/null 2>&1 || true
     rm -rf "$dir"
 }
-listener=
+listener= job=
 trap cleanup EXIT
 if [[ -z "${MS_TEST_BIN:-}" ]]; then
     cargo +1.100.1 build --release -p moonship
@@ -127,6 +128,16 @@ printf ' MOONSHIP_TEST_SYSTEM_BIN=%s' "$MOONSHIP_TEST_SYSTEM_BIN" >>"$dir/config
 printf ' MOONSHIP_PULL_WATCH=off' >>"$dir/configuration"
 export MOONSHIP_PULL_WATCH=off
 if [[ "${MS_TEST_STAND_INS:-}" == 1 ]]; then printf ' TMPDIR=%s/tmp' "$dir" >>"$dir/configuration"; fi
+# MS_TEST_LINK=PROGRAM: what carries the road (tools/link.sh), with a key and a
+# port of this lab's own; without it this computer knows no road. A flow reads
+# the lab's folder, and ends its SSH server by the number that lies there.
+export MOONSHIP_LINK_PROGRAM="${MS_TEST_LINK:-$dir/no-road}"
+printf ' MOONSHIP_LINK_PROGRAM=%s' "$MOONSHIP_LINK_PROGRAM" >>"$dir/configuration"
+if [[ -n "${MS_TEST_LINK:-}" ]]; then
+    export TEST_RUNNER_MS_TEST_ROAD="$dir"
+    mkdir -p "$dir/config/link"
+    printf '{"port":0,"alone":true}\n' >"$dir/config/link/settings.json"
+fi
 # Keep desktop skill and hook reads and writes in the disposable HOME.
 printf ' HOME=%s ZDOTDIR=%s CODEX_HOME=%s/.codex CLAUDE_CONFIG_DIR=%s/.claude OPENCODE_CONFIG_DIR=%s/.config/opencode PI_CODING_AGENT_DIR=%s/.pi/agent' \
     "$dir" "$dir" "$dir" "$dir" "$dir" "$dir" >>"$dir/configuration"
@@ -299,13 +310,38 @@ elif [[ -n "$fixture_path" ]]; then
     printf ' "PATH=%s/usr/bin:/bin:/usr/sbin:/sbin"' "$fixture_path" >>"$dir/configuration"
 fi
 printf '\n' >>"$dir/configuration"
-/usr/sbin/sshd -D -e -f "$dir/configuration" >"$dir/log" 2>&1 &
-listener=$!
-for _ in {1..100}; do
-    if grep -q 'Server listening' "$dir/log"; then break; fi
-    if ! kill -0 "$listener" 2>/dev/null; then cat "$dir/log"; exit 1; fi
-    sleep .05
-done
+if [[ -n "${MS_TEST_LINK:-}" && "$(uname)" == Darwin ]]; then
+    # A phone is shown the way only where a person signs in, and nobody in one
+    # of Moonship's Terminals is taken for one: the system begins this server,
+    # as it does a real one, also where the test was begun in a Terminal.
+    label="com.bgnresearch.moonship-check.$$"
+    cat >"$dir/server.plist" <<JOB
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$label</string>
+<key>ProgramArguments</key><array><string>/usr/sbin/sshd</string><string>-D</string><string>-e</string><string>-f</string><string>$dir/configuration</string></array>
+<key>RunAtLoad</key><true/>
+<key>ProcessType</key><string>Interactive</string>
+<key>StandardErrorPath</key><string>$dir/log</string>
+</dict></plist>
+JOB
+    job="gui/$(id -u)/$label"
+    launchctl bootstrap "gui/$(id -u)" "$dir/server.plist"
+    for _ in {1..100}; do
+        if grep -qs 'Server listening' "$dir/log"; then break; fi
+        sleep .05
+    done
+    listener=$(cat "$dir/pid") || { cat "$dir/log"; exit 1; }
+else
+    /usr/sbin/sshd -D -e -f "$dir/configuration" >"$dir/log" 2>&1 &
+    listener=$!
+    for _ in {1..100}; do
+        if grep -q 'Server listening' "$dir/log"; then break; fi
+        if ! kill -0 "$listener" 2>/dev/null; then cat "$dir/log"; exit 1; fi
+        sleep .05
+    done
+fi
 export MS_TEST_PORT="$port" MS_TEST_DIR="$dir" MS_TEST_HOST_KEY="$(ssh-keygen -lf "$dir/host.pub" | awk '{print $2}')" MS_TEST_BIN="$bin"
 export MS_TEST_USER="$(id -un)"
 # Read whole before it runs, and nothing after it: a lab stands for hours, and

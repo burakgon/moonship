@@ -1,5 +1,6 @@
 import Foundation
 import MoonshipBridge
+import MoonshipLink
 import Security
 
 enum ConnectionMode: String, Codable, Identifiable, CaseIterable {
@@ -78,6 +79,10 @@ struct Profile: Identifiable, Equatable, Codable {
     var firstSession: String?
     var standby: Bool?
     var direct: DirectAccess?
+    /// Where it is found by the road (ADR-0087), as it said itself.
+    var link: RoadWay?
+    /// A person wants SSH alone for it, where no pairing says so.
+    var overSSH: Bool?
     /// The ways to it over other computers of this phone. Without an address
     /// of its own it is reached by these alone.
     var through: [Way]?

@@ -47,7 +47,7 @@ struct IntegratedDirectTests {
         try store.configure(prefs)
         #expect(try store.prepare() == prefs)
         #expect(try store.identity().pin == fixture.ticket.server)
-        #expect(store.allowed(fixture.ticket.identity.pin))
+        #expect(store.allowed(fixture.ticket.pin))
     }
 
     private func begin(_ fixture: Fixture) async throws -> (HostPairing, LinkInvitation) {
@@ -101,7 +101,7 @@ struct IntegratedDirectTests {
         let (ticket, installation) = try await client.value
         #expect(ticket.valid && ticket.server == fixture.ticket.server)
         #expect(installation == Data(repeating: 3, count: 16))
-        #expect(fixture.store.allowed(ticket.identity.pin))
+        #expect(fixture.store.allowed(ticket.pin))
         #expect(try fixture.store.members().count == 2)
         let listener = try fixture.listener()
         defer { listener.stop() }
@@ -110,8 +110,8 @@ struct IntegratedDirectTests {
         defer { session.close() }
         try await session.send(Data([5]))
         #expect(try await session.read(count: 1) == Data([5]))
-        try fixture.store.revoke(ticket.identity.pin)
-        #expect(!fixture.store.allowed(ticket.identity.pin))
+        try fixture.store.revoke(ticket.pin)
+        #expect(!fixture.store.allowed(ticket.pin))
     }
 
     /// The card of Moonship's window, from the code to the phone that gets in,
@@ -167,8 +167,8 @@ struct IntegratedDirectTests {
         let (ticket, _) = try await client.value
         #expect(ticket.port == 50321)
         let done = try await comes("done")
-        #expect(done.phone == ticket.identity.pin.map { String(format: "%02x", $0) }.joined())
-        #expect(fixture.store.allowed(ticket.identity.pin))
+        #expect(done.phone == ticket.pin.map { String(format: "%02x", $0) }.joined())
+        #expect(fixture.store.allowed(ticket.pin))
         #expect(try ask(#"{"do":"end"}"#).stage == "none")
         // A press on Cancel while the digits stand lets nobody in.
         _ = try ask(#"{"do":"begin"}"#)
@@ -342,9 +342,9 @@ struct IntegratedDirectTests {
         let key = P256.Signing.PrivateKey()
         let grant = try fixture.store.grant(key.publicKey.x963Representation, pending: true)
         let ticket = try LinkTicket(grant: grant, key: key)
-        #expect(!fixture.store.allowed(ticket.identity.pin))
+        #expect(!fixture.store.allowed(ticket.pin))
         try fixture.store.setEnabled(false)
         #expect(throws: LinkFailure.rejected) { try fixture.store.accept(grant) }
-        #expect(!fixture.store.allowed(ticket.identity.pin))
+        #expect(!fixture.store.allowed(ticket.pin))
     }
 }

@@ -339,8 +339,8 @@ import Testing
                 == ["The disk is full. Make room, then try again.", "Disk dolu. Yer açın, sonra yeniden deneyin."])
         // Two that end the update of a computer by way of another.
         #expect(
-            says(.failed("There is no room for Moonship on studio. It needs 26 MB"), kind: .moonship).last
-                == "studio bilgisayarında Moonship için yer yok. 26 MB gerekiyor.")
+            says(.failed("There is no room for Moonship on studio. It needs 60 MB"), kind: .moonship).last
+                == "studio bilgisayarında Moonship için yer yok. 60 MB gerekiyor.")
         let broke = "The connection to studio broke on the way. The Moonship that was there goes on"
         let cut = "studio bilgisayarıyla bağlantı yarıda kesildi. Oradaki Moonship çalışmayı sürdürüyor."
         #expect(says(.failed(broke), kind: .moonship) == [broke + ".", cut])

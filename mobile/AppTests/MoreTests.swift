@@ -404,8 +404,8 @@ import UIKit
         host.profile.direct = try DirectAccess.sample("paired", for: host)
         host.profile.endpoint.user = "other"
         #expect(DirectStand(host.profile) == .unpaired)
-        let words = [DirectStand.unpaired, .paired, .off, .expired].map(\.words)
-        #expect(Set(words).count == 4 && words.allSatisfy { !$0.isEmpty })
+        let words = [DirectStand.unpaired, .paired, .on, .off, .expired].map(\.words)
+        #expect(Set(words).count == 5 && words.allSatisfy { !$0.isEmpty })
     }
 
     // MARK: Pull requests and projects

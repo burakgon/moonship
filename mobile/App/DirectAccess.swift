@@ -10,7 +10,7 @@ struct DirectAccess: Codable, Equatable, Sendable {
     enum Mode: String, Codable, Sendable, CaseIterable {
         case automatic, direct, ssh
     }
-    let ticket: LinkTicket
+    var ticket: LinkTicket
     let user: String
     let device: Data
     var preferred: String = ""
@@ -56,7 +56,7 @@ struct DirectAccess: Codable, Equatable, Sendable {
     }
 
     func revoke(on session: SSHSession) async throws {
-        let id = ticket.identity.pin.base64EncodedString()
+        let id = ticket.pin.base64EncodedString()
         _ = try await session.run("exec \(Self.helper) revoke '\(id)'", limit: 1024, seconds: 8)
     }
 
@@ -83,17 +83,38 @@ extension Profile {
         }
         return direct
     }
+    /// What a person chose for its connection.
+    var connects: DirectAccess.Mode { directAccess?.mode ?? (overSSH == true ? .ssh : .automatic) }
+    /// Where the road finds it: what it said of itself, and the addresses that
+    /// this phone knows it by.
+    var road: RoadWay? {
+        guard route == nil, mode == .moonship, byItself, installation?.count == 16, let link else { return nil }
+        let own = [directAccess?.preferred ?? ""] + routes.map(\.host)
+        return own.reduce(link) { $0.known(also: $1) }
+    }
+    /// What lets this phone in without a sign-in: the road, on which the
+    /// computer knows its key, and Moonship Direct.
     var activeDirect: DirectAccess? {
-        guard let directAccess, directAccess.mode != .ssh, directAccess.ticket.valid else { return nil }
-        return directAccess
+        guard connects != .ssh else { return nil }
+        let road = road
+        var access = directAccess
+        if access == nil, let road, let installation {
+            access = DirectAccess(ticket: LinkTicket(road: road), user: endpoint.user, device: installation)
+        }
+        access?.ticket.road = road
+        return access.flatMap { $0.ticket.valid ? $0 : nil }
     }
     /// The computer let this phone in for a time that is over.
-    var lapsed: Bool { directAccess.map { $0.mode != .ssh && !$0.ticket.valid } ?? false }
+    var lapsed: Bool { road == nil && directAccess.map { $0.mode != .ssh && !$0.ticket.valid } ?? false }
 }
 
 struct DirectDestination: Equatable, Sendable {
     let host: String
     let ticket: LinkTicket
+
+    /// The computer itself, wherever it is.
+    static func road(_ ticket: LinkTicket) -> Self { Self(host: DirectStream.anywhere, ticket: ticket) }
+    var byRoad: Bool { host == DirectStream.anywhere }
 
     func open(_ channel: LinkChannel, opening: Data = Data(), timeout: Duration = .seconds(3)) async throws
         -> DirectStream
@@ -241,18 +262,29 @@ struct DirectConnection: Sendable {
     ) async throws -> (Self?, refused: Bool) {
         let start = ContinuousClock.now
         let timeout = budget
-        return try await withThrowingTaskGroup(of: (Self?, refused: Bool).self) { group in
+        // The road goes before the addresses that Moonship Direct is asked at:
+        // those are for a computer whose Moonship is older than the road.
+        var tries = [(route: Endpoint, destination: DirectDestination, after: Duration)]()
+        if access.ticket.road != nil, let first = endpoints.first {
+            tries.append((first, .road(access.ticket), .zero))
+        }
+        let ahead = Duration.milliseconds(tries.isEmpty ? 0 : 700)
+        if access.ticket.direct {
             for (index, route) in endpoints.prefix(2).enumerated() {
+                let host = route.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+                tries.append((route, DirectDestination(host: host, ticket: access.ticket), ahead + .milliseconds(index * 65)))
+            }
+        }
+        return try await withThrowingTaskGroup(of: (Self?, refused: Bool).self) { group in
+            for (route, destination, after) in tries {
                 group.addTask {
                     // On a confirmed gap there is no reason to give the
                     // unresponsive address a head start. Ordinary opens
                     // still prefer the user's first route.
-                    if index > 0 && !replacingSilentPath { try await Task.sleep(for: .milliseconds(65)) }
-                    let host = route.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-                    let destination = DirectDestination(host: host, ticket: access.ticket)
+                    if after > .zero && !replacingSilentPath { try await Task.sleep(for: after) }
                     do {
                         let pipe = try await DirectPipe.connect(
-                            to: host, ticket: access.ticket, device: access.device,
+                            to: destination.host, ticket: access.ticket, device: access.device,
                             keeper: keeper, selected: selected, timeout: timeout,
                             minimumReplyTime: access.mode == .automatic ? min(timeout, .milliseconds(400)) : .zero)
                         guard !Task.isCancelled else {

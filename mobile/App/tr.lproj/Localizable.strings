@@ -1895,6 +1895,7 @@
 "checks passed" = "denetimler geçti";
 "checks running" = "denetimler sürüyor";
 "direct" = "doğrudan";
+"relay" = "aktarıcı üzerinden";
 "draft" = "taslak";
 "should be updated" = "güncellenmeli";
 "up to date" = "güncel";

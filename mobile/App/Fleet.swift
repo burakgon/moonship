@@ -438,7 +438,7 @@ final class Fleet {
             // Before a computer is tried: some are reached that way alone.
             PhoneTailnet.shared.begin()
             // Made once, before a computer asks who this is.
-            _ = try? ThisPhone.shared.known()
+            if let key = try? ThisPhone.shared.linkKey() { PhoneRoad.shared.begin(key) }
             settleDeparted()
             forgetIssues()
             restoreNewWork()
@@ -462,6 +462,7 @@ final class Fleet {
                 Task { @MainActor in
                     guard let self, !self.finished else { return }
                     PhoneTailnet.shared.woken()
+                    PhoneRoad.shared.changed(wasAway: false)
                     for host in self.computers {
                         host.constrainedPath = constrained
                         if available && !self.locked { host.retryIfWaiting() }
@@ -533,7 +534,7 @@ final class Fleet {
             access.preferred = offer.host
         }
         profile.direct = access
-        guard profile.canSave, profile.activeDirect == access else { throw BridgeFailure.malformed }
+        guard profile.canSave, profile.directAccess == access else { throw BridgeFailure.malformed }
         // Commit to this device before moving the active view to a new transport.
         var profiles = computers.map(\.profile)
         if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
@@ -806,6 +807,8 @@ final class Fleet {
                 behindLock = over?.returns == true ? over : nil
             }
         case .active:
+            // What passed over the app, as a banner, left it running.
+            PhoneRoad.shared.changed(wasAway: suspended)
             suspended = false
             PhoneTailnet.shared.woken()
             if let pendingClose { run(pendingClose) }

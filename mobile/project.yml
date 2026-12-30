@@ -55,6 +55,7 @@ targets:
         buildPhase: resources
       - path: Engine/MoonshipVT.h
       - path: ../tailnet/ios/MoonshipTailnet.h
+      - path: ../link/phone/include/moonship_link.h
     dependencies:
       - package: MoonshipBridge
         product: MoonshipBridge
@@ -89,7 +90,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: Moonship
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SWIFT_OBJC_BRIDGING_HEADER: App/Libraries.h
-        OTHER_LDFLAGS: "$(inherited) -lmoonship_mobile -lmoonship_draw -lmoonship_tailnet -lresolv"
+        OTHER_LDFLAGS: "$(inherited) -lmoonship_mobile -lmoonship_draw -lmoonship_tailnet -lmoonship_link -lresolv -framework SystemConfiguration"
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/../target/aarch64-apple-ios/release"
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/../target/aarch64-apple-ios-sim/release"
   # Opens the box an alert came in and writes its words. It has nothing of the

@@ -164,7 +164,7 @@ struct LinkTests {
         #expect(throws: (any Error).self) { try LinkTicket(grant: first.grant, key: other.key) }
         let joined = try await DirectStream.dial("127.0.0.1", ticket: first.ticket, channel: .latency, port: port)
         defer { joined.close() }
-        try first.store.revoke(first.ticket.identity.pin)
+        try first.store.revoke(first.ticket.pin)
         listener.revalidate()
         await #expect(throws: (any Error).self) {
             try await joined.limited(to: .seconds(1)) { try await joined.receive() }
@@ -195,7 +195,7 @@ struct LinkTests {
             } catch { return error }
         }
         #expect(await failure(first.ticket) == nil)
-        try first.store.revoke(first.ticket.identity.pin)
+        try first.store.revoke(first.ticket.pin)
         listener.revalidate()
         for _ in 0..<3 { #expect(LinkFailure.refusesKey(try #require(await failure(first.ticket)))) }
         #expect(!LinkFailure.refusesKey(try #require(await failure(other.ticket))))

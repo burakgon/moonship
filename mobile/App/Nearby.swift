@@ -258,8 +258,11 @@ enum ComputerDirectory {
         let peers: [TailComputer]
         if let service = host.ssh, service.active {
             peers = try await parse(service.run(status, limit: 4 << 20, seconds: 7))
+        } else if let service = await host.signsIn() {
+            defer { service.close() }
+            peers = try await parse(service.run(status, limit: 4 << 20, seconds: 7))
         } else {
-            (peers, _) = try await host.readPairedService { direct in
+            (peers, _) = try await host.readPairedService(byDirect: true) { direct in
                 let stream = try await direct.open(.directory)
                 defer { stream.close() }
                 return try await stream.limited(to: .seconds(6)) { try await stream.message([TailComputer].self) }

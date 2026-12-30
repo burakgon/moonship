@@ -15,19 +15,22 @@ final class Race<Value: Sendable> {
     private var tasks = [Task<Void, Never>]()
     private var failures = [Int: any Error]()
     private var begun = 0
+    private var telling = 0
 
     init(headStart: Duration, discard: @escaping (Value) -> Void) {
         self.headStart = headStart
         self.discard = discard
     }
 
-    /// Where none comes through, the first one's failure is what is thrown.
-    func run(_ ways: [Way]) async throws -> Value {
+    /// Where none comes through, one's failure is what is thrown: the first's,
+    /// where it is not said whose.
+    func run(_ ways: [Way], telling: Int = 0) async throws -> Value {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { caller in
                 guard !Task.isCancelled, !ways.isEmpty else { return caller.resume(throwing: CancellationError()) }
                 self.caller = caller
                 self.ways = ways
+                self.telling = telling
                 begin(0)
             }
         } onCancel: {
@@ -54,7 +57,7 @@ final class Race<Value: Sendable> {
         } catch {
             failures[index] = error
             begin(index + 1)
-            if failures.count == ways.count, let first = failures[0] { end(.failure(first)) }
+            if failures.count == ways.count, let why = failures[telling] { end(.failure(why)) }
         }
     }
 

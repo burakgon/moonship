@@ -57,6 +57,17 @@
             }
             let id = UUID(uuid: hash.withUnsafeBytes { $0.loadUnaligned(as: uuid_t.self) })
             var profile = Profile(id: id, name: f.name, endpoint: endpoint, mode: f.mode ?? .moonship)
+            if let key = try? ThisPhone.shared.linkKey() { PhoneRoad.shared.begin(key) }
+            // -MoonshipTestRoad: its sign-in is kept, so it may lead this phone
+            // by the road (ADR-0087), and where that finds it is known at the
+            // next launch, as in the app.
+            let keepsRoad = arguments.contains("-MoonshipTestRoad")
+            let roads = URL.temporaryDirectory.appending(path: "TestRoad.json")
+            if keepsRoad, let kept = try? JSONDecoder().decode(Profile.self, from: Data(contentsOf: roads)),
+                kept.id == id
+            {
+                (profile.link, profile.installation, profile.keeper) = (kept.link, kept.installation, kept.keeper)
+            }
             // -MoonshipTestKeepTab: it begins on the tab it was left on, as the app does.
             let keepsTab = arguments.contains("-MoonshipTestKeepTab")
             let left = URL.temporaryDirectory.appending(path: "TestTab.json")
@@ -67,6 +78,14 @@
                 profile.talkForm = kept.talkForm
             }
             let host = add(profile)
+            if keepsRoad {
+                Task { [weak host] in
+                    while let profile = host?.profile {
+                        try? JSONEncoder().encode(profile).write(to: roads, options: .atomic)
+                        try? await Task.sleep(for: .milliseconds(300))
+                    }
+                }
+            }
             if keepsTab {
                 let changed = host.changed
                 host.changed = { [weak host] in
@@ -146,7 +165,9 @@
             }
             show(host)
             if ProcessInfo.processInfo.arguments.contains("-MoonshipTestList") { compactColumn = .sidebar }
-            host.connect(credential: login)
+            // One that is known from the launch before comes back by itself, as
+            // in the app: with a sign-in from a person it would be SSH alone.
+            if profile.link != nil { host.connect() } else { host.connect(credential: login, remember: keepsRoad) }
             // -MoonshipTestChat: open the first Terminal that holds a chat, once it is listed.
             if ProcessInfo.processInfo.arguments.contains("-MoonshipTestChat") {
                 Task { @MainActor [weak self, weak host] in

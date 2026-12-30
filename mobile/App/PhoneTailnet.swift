@@ -171,6 +171,12 @@ final class PhoneTailnet {
     /// Whether `host` is a computer that is reached in a Tailscale network.
     nonisolated static func leads(to host: String) -> Bool { TailnetLibrary.has(host) }
 
+    /// A port of this phone that leads to one of that computer, for datagrams:
+    /// it closes once nothing has gone through it for minutes.
+    nonisolated static func door(to host: String, port: UInt16) async -> UInt16? {
+        try? await TailnetLibrary.open(host, port: port, datagrams: true)
+    }
+
     private static let vault = "tailnet"
 
     private func pause(_ paused: Bool) {

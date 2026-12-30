@@ -69,11 +69,15 @@ public struct LinkGrant: Codable, Sendable {
     }
 }
 
+/// What lets this device in at a computer: what Moonship Direct gave it, for a
+/// time, or that the computer knows its key, where the road leads there.
 public struct LinkTicket: Codable, Sendable, Equatable {
-    public let identity: DeviceIdentity
+    /// None where it was never connected by Moonship Direct.
+    public let identity: DeviceIdentity?
     public let server: Data
     public let port: UInt16
     public let expires: Int64
+    public var road: RoadWay?
 
     public init(grant: LinkGrant, key: P256.Signing.PrivateKey) throws {
         guard grant.version == LinkGrant.version, grant.server.count == 32, grant.port > 0 else {
@@ -86,8 +90,26 @@ public struct LinkTicket: Codable, Sendable, Equatable {
         expires = grant.expires
     }
 
-    public var valid: Bool {
-        expires > Int64(Date().timeIntervalSince1970) && server.count == 32 && port > 0
+    public init(road: RoadWay) {
+        (identity, server, port, expires) = (nil, Data(), 0, 0)
+        self.road = road
+    }
+
+    /// Moonship Direct lets it in at an address of the computer.
+    public var direct: Bool {
+        identity != nil && expires > Int64(Date().timeIntervalSince1970) && server.count == 32 && port > 0
+    }
+
+    public var valid: Bool { road != nil || direct }
+
+    /// By which the computer knows whom Moonship Direct let in: nothing where
+    /// it let nobody in.
+    public var pin: Data { identity?.pin ?? Data() }
+
+    /// Where the computer is now says nothing of who it is.
+    public static func == (a: Self, b: Self) -> Bool {
+        a.identity == b.identity && a.server == b.server && a.port == b.port && a.expires == b.expires
+            && a.road?.id == b.road?.id
     }
 }
 

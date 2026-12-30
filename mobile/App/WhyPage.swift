@@ -11,7 +11,9 @@ struct WhyPage: View {
     private var moonship: Bool { profile.mode == .moonship }
     /// It lets this phone in by its code: also where that has run out, and
     /// nothing else may be used.
-    private var coded: Bool { profile.activeDirect != nil || profile.directAccess?.mode == .direct }
+    private var coded: Bool {
+        profile.directAccess.map { $0.mode == .direct || $0.mode == .automatic && $0.ticket.direct } ?? false
+    }
 
     var body: some View {
         Form {
@@ -114,7 +116,7 @@ struct WhyPage: View {
             if let hop = host.hop { point("\(hop.profile.name) is connected with it") }
         } else {
             point("The phone and the computer are on one network, or both on Tailscale")
-            if moonship && profile.directAccess != nil {
+            if moonship && (profile.directAccess != nil || profile.link != nil) {
                 point("Settings › Computers and Phones lists this phone")
             }
             if profile.triesSSH { point("On a Mac: Remote Login is on") }

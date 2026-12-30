@@ -16,30 +16,35 @@ extension Computer {
 
     var pairedDestinations: [DirectDestination] {
         guard !inBackground, let pairing = profile.activeDirect else { return [] }
-        return pairing.routes(profile.routes).filter(\.valid).prefix(2).map {
-            DirectDestination(
-                host: $0.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), ticket: pairing.ticket)
-        }
+        let road = pairing.ticket.road == nil ? [] : [DirectDestination.road(pairing.ticket)]
+        guard pairing.ticket.direct else { return road }
+        return road
+            + pairing.routes(profile.routes).filter(\.valid).prefix(2).map {
+                DirectDestination(
+                    host: $0.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), ticket: pairing.ticket)
+            }
     }
 
-    var canRequestVideo: Bool { canInspectServices && !pairedDestinations.isEmpty }
+    var canRequestVideo: Bool { canInspectServices && hasScreens && !pairedDestinations.isEmpty }
 
     var serviceName: String { canInteract ? transportName : "Direct · QUIC" }
 
     /// Race only the two saved routes to the same pinned computer. A
     /// Tailscale response or a Bonjour offer must never add an address.
+    /// `byDirect`: only Moonship Direct itself answers this.
     func readPairedService<Value: Sendable>(
-        _ read: @escaping @Sendable (DirectDestination) async throws -> Value
+        byDirect: Bool = false, _ read: @escaping @Sendable (DirectDestination) async throws -> Value
     ) async throws -> (Value, DirectDestination) {
         guard canInspectServices else { throw LinkFailure.untrusted }
         let id = connectionID
-        let choices = directDestination.map { [$0] } ?? pairedDestinations
+        let choices = (directDestination.map { [$0] } ?? pairedDestinations).filter { !byDirect || !$0.byRoad }
         typealias Answer = Result<(Value, DirectDestination), any Error>
         let answer = await withTaskGroup(of: Answer.self) { group -> Answer in
+            let head = choices.first?.byRoad == true ? 700 : 65
             for (index, route) in choices.enumerated() {
                 group.addTask {
                     do {
-                        if index > 0 { try await Task.sleep(for: .milliseconds(65)) }
+                        if index > 0 { try await Task.sleep(for: .milliseconds(head)) }
                         try Task.checkCancellation()
                         let value = try await read(route)
                         return .success((value, route))
@@ -106,7 +111,7 @@ struct VideoRoutes: Sendable {
         return try await withThrowingTaskGroup(of: Channel?.self) { group in
             for (i, route) in [selected, other].enumerated() {
                 group.addTask {
-                    if i == 1 { try await Task.sleep(for: .milliseconds(65)) }
+                    if i == 1 { try await Task.sleep(for: .milliseconds(selected.byRoad ? 700 : 65)) }
                     do {
                         let stream = try await route.open(.video, timeout: timeout)
                         guard !Task.isCancelled else {

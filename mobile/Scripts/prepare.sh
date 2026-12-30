@@ -15,6 +15,10 @@ cargo +"$toolchain" build --offline --locked --release -p moonship-mobile --targ
 for product in ios:aarch64-apple-ios ios-simulator:aarch64-apple-ios-sim; do
     RUSTUP_TOOLCHAIN="$toolchain" sh tools/draw.sh "target/${product#*:}/release" "${product%%:*}"
 done
+# What carries the links with computers.
+for product in ios:aarch64-apple-ios ios-simulator:aarch64-apple-ios-sim; do
+    RUSTUP_TOOLCHAIN="$toolchain" sh tools/link.sh "target/${product#*:}/release" "${product%%:*}"
+done
 
 # The person's Tailscale network inside the app. Its modules are fetched the
 # first time, and are those that go.sum names.

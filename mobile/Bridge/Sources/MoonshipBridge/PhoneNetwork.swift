@@ -20,10 +20,13 @@ public struct NetworkQuestion: Encodable, Equatable, Sendable {
         /// The public halves of the keys that the app has for all computers:
         /// as a line of OpenSSH, and as X9.63 in Base64.
         public let key, direct: String
+        /// By which it is known on the road (ADR-0087), and comes in from then
+        /// on.
+        public let link: String?
 
         public init(
             id: String, name: String, model: String, kind: Kind, system: String, app: String, key: String,
-            direct: String
+            direct: String, link: String? = nil
         ) {
             self.id = id
             self.name = name
@@ -33,6 +36,7 @@ public struct NetworkQuestion: Encodable, Equatable, Sendable {
             self.app = app
             self.key = key
             self.direct = direct
+            self.link = link
         }
 
         public static func isID(_ text: String) -> Bool {
@@ -123,6 +127,9 @@ public struct NetworkAnswer: Decodable, Equatable, Sendable {
         public let id: Data?
         public let name, system, moonship: String
         public let kind: Kind
+        /// Where it is found on the road from now on. Nil says nothing: it is
+        /// told the next time.
+        public let link: RoadWay?
     }
 
     /// This phone, as the computer keeps it.
@@ -234,11 +241,12 @@ extension LinkMessage {
 }
 
 extension NetworkAnswer.Here {
-    private enum Key: String, CodingKey { case id, name, kind, system, moonship }
+    private enum Key: String, CodingKey { case id, name, kind, system, moonship, link }
 
     public init(from decoder: any Decoder) throws {
         let list = try decoder.container(keyedBy: Key.self)
         name = try list.shown(.name)
+        link = try? list.decode(RoadWay.self, forKey: .link)
         id = list.installation(.id)
         kind = list.word(.kind) ?? .desktop
         system = list.text(.system)

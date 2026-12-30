@@ -348,6 +348,7 @@ extension Computer {
         let account = draft.endpoint.user != profile.endpoint.user
         let sessions = account || draft.mode != profile.mode || draft.defaultSession != profile.defaultSession
         // Another account's sign-in is not this one's.
+        let signsIn = keepsLogin || login != nil
         if account { try Vault.delete(profile.key) }
         if moved { disconnect() }
         // Changes from other windows and from the last handshake stay.
@@ -362,8 +363,12 @@ extension Computer {
         next.mode = draft.mode
         next.firstSession = draft.firstSession
         next.mosh = draft.mosh
+        // Another computer may answer there: it says anew where the road finds
+        // it. One without another way in keeps what it has.
+        if moved, signsIn || next.directAccess != nil { next.link = nil }
         if account {
             next.direct = nil
+            (next.link, next.overSSH) = (nil, nil)
             next.installation = nil
             (next.through, next.phone, next.draftAccount) = (nil, nil, nil)
         }

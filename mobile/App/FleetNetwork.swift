@@ -99,6 +99,10 @@ extension Fleet {
             return scheduleSave()
         }
         if hop.profile.kind != answer.here.kind.rawValue { hop.profile.kind = answer.here.kind.rawValue }
+        // From now on the road leads there, also from another network: the
+        // computer has this phone's key. Not where a person signs in anew each
+        // time: that would be saved with it.
+        if let link = answer.here.link, hop.profile.link != link, hop.comesBack { hop.profile.link = link }
         for case .name(let name) in question.changes { kept.told = name == ThisPhone.shared.model ? nil : name }
         if let name = kept.given(known.you.name, to: ThisPhone.shared.name, asked: question.changes) {
             try? ThisPhone.shared.call(name)
@@ -635,6 +639,9 @@ extension Computer {
     var listsThisPhone: Bool {
         !forgot && !neighbours.forgot && (profile.phone?.called != nil || profile.directAccess != nil)
     }
+
+    /// A person let this phone connect to it without being asked again.
+    var comesBack: Bool { profile.link != nil || profile.directAccess != nil || keepsLogin }
 
     /// What it runs, once it has said so itself or the one that leads to it has.
     private var system: String? {
