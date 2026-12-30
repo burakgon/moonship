@@ -27,7 +27,7 @@ One short run on this Mac: the tests that open no window, some three thousand, i
 
 The result belongs to the content of the files it is made from, not to the commit. What passed when a branch was brought onto main (`tools/land.py`) is not run again, and neither is what passed on the commit under the version's own, as long as that changes nothing but numbers and notes.
 
-The tests that open windows and begin agents are for whoever changes what they are about: run those by their names, once, while you work on it (`cargo test -p moonship --test bridges desktop::opening`). No release and no landing waits for them, and nothing is tried on GitHub's machines. That keeps a version a matter of minutes, and a fault that slips through is mended by the next one, as quickly.
+The tests that open windows and begin agents are for whoever changes what they are about: run those by their names, once, while you work on it (`cargo test -p moonship --test bridges desktop::opening`). Every test there is takes about six minutes on a Linux computer with 24 processors, each as a program of its own: `cargo nextest run --workspace -j 48` ([cargo-nextest](https://nexte.st), `.config/nextest.toml`). No release and no landing waits for them, and nothing is tried on GitHub's machines. That keeps a version a matter of minutes, and a fault that slips through is mended by the next one, as quickly.
 
 The version's commit goes onto main first. Others may land on top of it while the release is still being made: it stays the commit that was tried. The files lie in a draft that nobody sees until the last step. That step compares every size and sum with GitHub's, sets the tag and opens the release.
 

@@ -22,6 +22,25 @@ final class PatientApplication: XCUIApplication {
     }
 }
 
+/// XCTest looks for what is waited for after a whole second, also where it stands there already, and once a second from
+/// then on: a third of the time of every flow went to that. These look at once, and ten times a second.
+extension XCUIElement {
+    @nonobjc func waitForExistence(timeout: TimeInterval) -> Bool { comes(within: timeout) { exists } }
+    @nonobjc func waitForNonExistence(timeout: TimeInterval) -> Bool { comes(within: timeout) { !exists } }
+    func wait<Value: Equatable>(
+        for what: KeyPath<XCUIElement, Value>, toEqual value: Value, timeout: TimeInterval
+    ) -> Bool { comes(within: timeout) { exists && self[keyPath: what] == value } }
+
+    private func comes(within seconds: TimeInterval, _ met: () -> Bool) -> Bool {
+        let end = Date() + seconds
+        while !met() {
+            guard Date() < end else { return false }
+            RunLoop.current.run(until: Date() + 0.1)
+        }
+        return true
+    }
+}
+
 /// Only run by Scripts/ui.sh against the isolated server. A missing test
 /// card fails before any input can be sent to the computer.
 @MainActor
@@ -62,14 +81,9 @@ final class Flows: XCTestCase {
                 "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraLarge.rawValue,
             ]
         }
-        app.launch()
         // The tabs' strip, in the bar or in a Duo cover's first row (0.33).
         let tabs = element("workspace-tabs")
-        // Installed anew while something of it stands on the lock screen, the app is started by the system as well, without
-        // what a test tells it: then it knows no computer.
-        if !(list ? app.buttons["new-workspace"].firstMatch : tabs).waitForExistence(timeout: 12), element("welcome-pair").exists {
-            app.launch()
-        }
+        launch(for: list ? app.buttons["new-workspace"].firstMatch : tabs)
         if list {
             XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 12), app.debugDescription)
             return
@@ -82,6 +96,15 @@ final class Flows: XCTestCase {
         if drafts { return }
         // The keys come once the terminal takes them.
         XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// Launches the app that knows a computer, until `first` is in sight. Installed anew while something of it stands on the lock
+    /// screen, it is started by the system as well, without what a test tells it: then it knows none, and is launched once more.
+    private func launch(for first: XCUIElement) {
+        app.launch()
+        let stranger = element("welcome-pair")
+        for _ in 0..<60 where !first.exists && !stranger.exists { RunLoop.current.run(until: Date() + 0.2) }
+        if !first.exists && stranger.exists { app.launch() }
     }
 
     /// One of More's rows on its first page, wherever More was left: on a
@@ -1960,7 +1983,7 @@ final class Flows: XCTestCase {
         app.launchArguments = [
             "-MoonshipTestHost", "-MoonshipTestSignIn", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
         ]
-        app.launch()
+        launch(for: app.buttons["sign-in-ssh"].firstMatch)
         button("sign-in-ssh").tap()
         let field = app.secureTextFields["ssh-password"]
         XCTAssertTrue(field.waitForExistence(timeout: 6))
@@ -2094,7 +2117,7 @@ final class Flows: XCTestCase {
             "-MoonshipTestHost", "-MoonshipTestList", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR",
         ]
         app.launchEnvironment["MS_TEST_TAILNET"] = network
-        app.launch()
+        launch(for: app.buttons["new-workspace"].firstMatch)
         openComputers()
         XCTAssertTrue(element("computers-tailscale").waitForExistence(timeout: 6), app.debugDescription)
         capture("Computers before the sign-in", fold: false)
@@ -2607,7 +2630,7 @@ final class Flows: XCTestCase {
             "-MoonshipTestHost", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-MoonshipTestOpen",
             "sheet:new-workspace,sheet:start-folders",
         ]
-        app.launch()
+        launch(for: app.buttons["start-folder-Projects"].firstMatch)
         XCTAssertTrue(button("start-folder-Projects").waitForExistence(timeout: 15), app.debugDescription)
         button("start-folder-Projects").tap()
         XCTAssertTrue(button("start-folder-Config").waitForExistence(timeout: 6), app.debugDescription)
@@ -3157,7 +3180,7 @@ final class Flows: XCTestCase {
                 "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraLarge.rawValue,
             ]
         }
-        app.launch()
+        launch(for: app.buttons["keyboard"].firstMatch)
         XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
         connectSimulatedKeyboard()
         openComputers()
@@ -3847,8 +3870,8 @@ final class Flows: XCTestCase {
                 "-MoonshipTestHost", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-MoonshipTestDirect",
                 "-MoonshipTestOpen", "net:\(state),sheet:screens,wait:3000",
             ]
-            app.launch()
             let close = app.buttons["live-close"].firstMatch
+            launch(for: close)
             XCTAssertTrue(close.waitForExistence(timeout: 20), app.debugDescription)
             // The session under it has a line that says the same.
             let said = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words))
@@ -4289,7 +4312,7 @@ final class Flows: XCTestCase {
         app.launchArguments = [
             "-MoonshipTestHost", "-MoonshipTestFirstSignIn", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
         ]
-        app.launch()
+        launch(for: app.buttons["keyboard"].firstMatch)
         XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
         connectSimulatedKeyboard()
         directSettings()
@@ -5569,10 +5592,11 @@ final class Flows: XCTestCase {
         XCTAssertTrue(holds(says, "Couldn’t clone it", timeout: 60), app.debugDescription)
         XCTAssertTrue(holds(field, "Read it") && holds(field, "And run it"), app.debugDescription)
         capture("Not cloned", fold: false)
+        // The computer takes the row of one away a moment after it said why.
         showList()
         for name in ["slow", "broken"] {
             XCTAssertTrue(
-                app.buttons["workspace-row-" + name].firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
+                app.buttons["workspace-row-" + name].firstMatch.waitForNonExistence(timeout: 20), app.debugDescription)
         }
     }
 

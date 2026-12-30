@@ -90,7 +90,7 @@ import UIKit
         window.isHidden = false
         defer { window.isHidden = true }
         marks.read(true)
-        for _ in 0..<100 where marks.views.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        _ = try await comes { !marks.views.isEmpty }
         let lines = try #require(marks.views.values.first).lines
         #expect(lines.count >= 3 && lines[0].from == 0 && lines.last?.from == code.utf16.count - 1)
         #expect(lines[1].words.minX - lines[0].words.minX > 10 && lines.last?.words.minX == lines[0].words.minX)

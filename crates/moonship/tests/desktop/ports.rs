@@ -43,12 +43,14 @@ fn orbit(host: &Client, names: &[&str]) -> Vec<Made> {
     }).collect()
 }
 
-/// One test with servers at a time, until its own are gone. Each test has a
-/// Core of its own, and two Cores that do not know of each other give their
-/// first workspaces the same ten.
-fn turn() -> std::sync::MutexGuard<'static, ()> {
-    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// One test with servers at a time, until its own are gone, also where each
+/// test is a program of its own (cargo-nextest): the turn is a lock on this
+/// file. Each test has a Core of its own, and two Cores that do not know of
+/// each other give their first workspaces the same ten.
+fn turn() -> std::fs::File {
+    let turn = std::fs::File::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/desktop/ports.rs")).unwrap();
+    turn.lock().unwrap();
+    turn
 }
 
 struct Made {

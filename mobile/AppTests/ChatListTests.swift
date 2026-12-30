@@ -571,7 +571,7 @@ import UIKit
                 window.isHidden = true
                 window.rootViewController = nil
             }
-            for _ in 0..<100 where told.of.count < steps.count { try await Task.sleep(for: .milliseconds(20)) }
+            _ = try await comes { told.of.count >= steps.count }
             for item in steps {
                 let whole = height(ChatListColumn { row(item) }.dynamicTypeSize(type))
                 let own = try #require(told.of[item.id])

@@ -633,7 +633,7 @@ struct EngineTests {
             terminal.isFinding = true
             terminal.query = words
             terminal.find(fresh: true)
-            for _ in 0..<200 where terminal.match == nil { try await Task.sleep(for: .milliseconds(10)) }
+            _ = try await comes { terminal.match != nil }
             #expect(terminal.showingHistory && terminal.match != nil)
         }
         try await found("row 40 ")
@@ -704,7 +704,7 @@ struct EngineTests {
         terminal.draft = "one\ntwo"
         #expect(!terminal.takesLines && !terminal.canInsertDraft)
         func waits(for wanted: Bool) async throws {
-            for _ in 0..<100 where terminal.takesLines != wanted { try await Task.sleep(for: .milliseconds(20)) }
+            _ = try await comes { terminal.takesLines == wanted }
             #expect(terminal.takesLines == wanted && terminal.canInsertDraft == wanted)
         }
         terminal.ingest(.output(Data("\u{1b}[?2004h".utf8)))
@@ -2159,7 +2159,7 @@ struct EngineTests {
         terminal.jumpPrompt(forward: false)
         #expect(terminal.historyTop == 0)
         terminal.bottom()
-        for _ in 0..<30 where screen.columns != 36 { try await Task.sleep(for: .milliseconds(15)) }
+        _ = try await comes { screen.columns == 36 }
         #expect(terminal.visible === screen && screen.columns == 36 && screen.rows == 7)
         #expect(pipe.received.isEmpty)
     }

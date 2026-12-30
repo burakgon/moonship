@@ -102,7 +102,7 @@ import UIKit
         window.isHidden = false
         defer { window.isHidden = true }
         marks.read(true)
-        for _ in 0..<100 where marks.views.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        _ = try await comes { !marks.views.isEmpty }
         let view = try #require(marks.views[.init(row: "a", path: [0])])
         #expect(view.lines.map(\.from).prefix(4) == [0, 3, 4, 22] && view.lines.count == 6)
         var last = CGRect.zero

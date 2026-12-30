@@ -48,7 +48,7 @@ import UIKit
         let data = Self.png(2000, 1000)
         let shelf = ChatShelf { _, _ in (data, data.count, "image/png") }
         shelf.want(picture)
-        for _ in 0..<500 where shelf.tiles.isEmpty { try await Task.sleep(for: .milliseconds(4)) }
+        _ = try await comes { !shelf.tiles.isEmpty }
         #expect(shelf.tiles[picture.id]?.size.width == 1440)
     }
 
@@ -62,7 +62,7 @@ import UIKit
         }
         for n in 0..<20 {
             shelf.want(one(n))
-            for _ in 0..<500 where shelf.tiles[one(n).id] == nil { try await Task.sleep(for: .milliseconds(4)) }
+            _ = try await comes { shelf.tiles[one(n).id] != nil }
             #expect(shelf.tiles[one(n).id] != nil)
             shelf.want(one(0))
         }
@@ -132,7 +132,7 @@ import UIKit
         }
         for one in [map, page, large, none] { web.load(one) }
         #expect(web.loads.count == 4)
-        for _ in 0..<500 where !web.loads.isEmpty { try await Task.sleep(for: .milliseconds(4)) }
+        _ = try await comes { web.loads.isEmpty }
         let here = try #require(web.here[map])
         #expect(here.size == CGSize(width: 64, height: 48) && here.file.lastPathComponent == "map.png" && here.bytes == data.count)
         #expect(ChatPicture(map, here).id == map.absoluteString)

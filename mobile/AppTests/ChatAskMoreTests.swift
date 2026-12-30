@@ -237,7 +237,8 @@ import UIKit
         #expect(told.answers == ["a": ["1"]] && told.notes == ["a": "A deep one"] && told.files == ["a": ["ring.png"]])
         // The same file, under the same key: the computer holds it once.
         #expect(Set(talk.asked("file").compactMap { $0["key"] as? String }).count == 1 && talk.files.count == 1)
-        #expect(talk.feed.attached.isEmpty && talk.feed.writing.answers.isEmpty)
+        // The computer has the answer a moment before the phone knows.
+        try await talk.until { talk.feed.attached.isEmpty && talk.feed.writing.answers.isEmpty }
     }
 
     @Test func aQuestionThatGoesLeavesWordsAndFilesInTheFieldAsAMessage() async throws {

@@ -312,7 +312,7 @@ import Testing
         ear.hears("", "mend it")
         #expect(UIApplication.shared.isIdleTimerDisabled)
         talk = nil
-        for _ in 0..<40 where ear.cancelled == 0 { try await Task.sleep(for: .milliseconds(25)) }
+        _ = try await comes { ear.cancelled != 0 }
         #expect(ear.cancelled == 1 && Talk.now == nil && field.spoken.text == "Mend it")
         #expect(!UIApplication.shared.isIdleTimerDisabled)
     }

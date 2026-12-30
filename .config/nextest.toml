@@ -1,0 +1,11 @@
+# How cargo-nextest runs the tests: each is a program of its own, and many
+# wait for a clock, so twice as many at once as there are processors do no
+# harm. One that waits a real minute begins first; one that stands still for
+# four minutes is ended.
+[profile.default]
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 4 }
+
+[[profile.default.overrides]]
+filter = 'test(/a_page_that_is_not_there_yet_opens_once_it_is|a_follower_whose_words_wait_for_|the_words_of_a_run_that_ended_unseen_never_go_by_themselves/)'
+priority = 100

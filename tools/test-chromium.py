@@ -918,8 +918,8 @@ def exercise(home, cli, httpd, listener, window_input=False):
                 ("manage-extensions", "chrome://extensions/"),
             ]:
                 opened = open_extension_page(command, destination)
-                tabs = run("list")
-                assert len(tabs) == 2 and any(t["page"] == opened and t["url"] == destination for t in tabs)
+                # The list follows what the window knows: a moment later on a busy computer.
+                retry(lambda: [t["url"] for t in run("list") if t["page"] == opened] == [destination] and len(run("list")) == 2)
                 # Chromium's own screen can still settle its address.
                 retry(lambda: run("wait", str(opened), deny=None) is None)
                 if destination.startswith("chrome://"):

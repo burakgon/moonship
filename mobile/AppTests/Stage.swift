@@ -81,6 +81,28 @@ import XCTest
             self.fleet.locked && self.over == nil && self.fields.isEmpty
         }
         XCTAssertNil(fleet.panel)
+        await drawn()
+    }
+
+    /// Two pictures were drawn since: of what changes twice within one, SwiftUI tells the app the first change alone.
+    private func drawn() async {
+        await withCheckedContinuation { done in
+            CADisplayLink(target: Pictures(2) { done.resume() }, selector: #selector(Pictures.next)).add(to: .main, forMode: .common)
+        }
+    }
+
+    private final class Pictures: NSObject {
+        private var left: Int
+        private let over: () -> Void
+
+        init(_ count: Int, over: @escaping () -> Void) { (left, self.over) = (count, over) }
+
+        @objc func next(_ link: CADisplayLink) {
+            left -= 1
+            guard left == 0 else { return }
+            link.invalidate()
+            over()
+        }
     }
 
     /// It is come back to, and unlocked.
@@ -302,8 +324,7 @@ import XCTest
     }
 
     func until(_ otherwise: @autoclosure () -> String, line: UInt = #line, _ met: () -> Bool) async throws {
-        for _ in 0..<200 where !met() { try await Task.sleep(for: .milliseconds(50)) }
-        guard met() else {
+        guard try await comes(met) else {
             XCTFail(otherwise(), line: line)
             throw CancellationError()
         }

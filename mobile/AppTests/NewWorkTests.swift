@@ -784,16 +784,16 @@ import Testing
         fleet.startWork(on: host, in: try item("notes", on: host))
         #expect(draft.reading == 0)
         finish.yield()
-        for _ in 0..<200 where !read { try await Task.sleep(for: .milliseconds(5)) }
+        _ = try await comes { read }
         #expect(read && draft.files.isEmpty)
         fleet.leaveNewWork()
         // It may come to them a moment after it was read.
-        for _ in 0..<200 where draft.files.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        _ = try await comes { !draft.files.isEmpty }
         #expect(draft.words == "Look at this" && draft.files.map(\.name) == ["late.png"] && draft.reading == 0)
 
         // One that can't be read says so, also where another came after it.
         draft.target().take([{ throw Unreadable() }, { Attachment(bytes: Data([2]), name: "b.png") }])
-        for _ in 0..<200 where draft.problem == nil { try await Task.sleep(for: .milliseconds(5)) }
+        _ = try await comes { draft.problem != nil }
         #expect(draft.problem == "No such photo." && draft.files.map(\.name) == ["late.png", "b.png"])
         #expect(draft.reading == 0)
 
@@ -811,7 +811,7 @@ import Testing
         draft.stopReading()
         #expect(draft.reading == 0 && StartNow(fleet).ready)
         end.yield()
-        for _ in 0..<200 where !read { try await Task.sleep(for: .milliseconds(5)) }
+        _ = try await comes { read }
         #expect(draft.files.map(\.name) == ["late.png", "b.png"] && draft.reading == 0)
     }
 
@@ -826,7 +826,7 @@ import Testing
         feed.target().take([late])
         #expect(feed.reading == 1 && feed.attached.isEmpty)
         finish.yield()
-        for _ in 0..<200 where feed.reading > 0 { try await Task.sleep(for: .milliseconds(5)) }
+        _ = try await comes { feed.reading <= 0 }
         #expect(feed.reading == 0 && feed.attached.map(\.name) == ["late.png"])
         feed.target().take([late])
         feed.stopReading()
@@ -2255,7 +2255,7 @@ import Testing
         #expect(fleet.startDraft.back == .list && fleet.newWork)
         fleet.compactColumn = .sidebar
         #expect(fleet.newWork)
-        for _ in 0..<50 where fleet.newWork { try await Task.sleep(for: .milliseconds(100)) }
+        _ = try await comes { !fleet.newWork }
         #expect(!fleet.newWork)
 
         // Any session that comes in front takes its place, and the words stay.

@@ -508,7 +508,7 @@ import UIKit
         }
         func sees(_ shelf: ChatShelf) async throws {
             shelf.want(one)
-            for _ in 0..<500 where shelf.tiles[one.id] == nil { try await Task.sleep(for: .milliseconds(10)) }
+            _ = try await comes { shelf.tiles[one.id] != nil }
             #expect(shelf.tiles[one.id] != nil && shelf.files[one.id] != nil)
         }
         try await sees(shelf())

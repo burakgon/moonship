@@ -44,7 +44,10 @@ final class ClosingTests: XCTestCase {
             fleet.scene(.active)
             fleet.panel = nil
             fleet.closePages()
-            try await stage.until("Something stands over the window after \(what)") { stage.over == nil }
+            // The computer's word that it is closed comes a moment after it closed.
+            try await stage.until("Something stands over the window after \(what)") {
+                stage.over == nil && host.terminals[1]?.isClosing != true
+            }
         }
         // The app was left: its computer is looked for anew.
         try await stage.reach()
@@ -133,7 +136,7 @@ final class ClosingTests: XCTestCase {
             computer.keepsStill = true
             XCTAssertTrue(fleet.prepareClose(host, id: 1, helpers: []))
             fleet.finishClose()
-            for _ in 0..<400 where computer.closed.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+            _ = try await comes { !computer.closed.isEmpty }
             XCTAssertEqual(computer.closed, [[1]])
             host.disconnect()
             try await computer.connect()

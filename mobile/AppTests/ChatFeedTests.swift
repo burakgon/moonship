@@ -1404,7 +1404,7 @@ import Testing
     }
 
     private func waitFor(_ condition: () -> Bool) async throws {
-        for _ in 0..<100 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        _ = try await comes { condition() }
         #expect(condition())
     }
 

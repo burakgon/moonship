@@ -67,7 +67,7 @@ import Testing
 
     @Test func aVoiceThatSaysNothingIsGivenUp() async throws {
         let reading = reads(slow: .milliseconds(10), lost: .milliseconds(60))
-        for _ in 0..<100 where !reading.ended { try await Task.sleep(for: .milliseconds(20)) }
+        _ = try await comes { reading.ended }
         #expect(ends.all == [true] && reading.prepares)
     }
 

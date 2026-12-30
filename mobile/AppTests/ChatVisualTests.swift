@@ -71,7 +71,7 @@ import WebKit
 
     /// Longer than a chat is waited for: a view of the web takes its time on a machine that does much else.
     private func until(_ done: () -> Bool, _ place: SourceLocation = #_sourceLocation) async throws {
-        for _ in 0..<1_200 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+        _ = try await comes { done() }
         try #require(done(), sourceLocation: place)
     }
 

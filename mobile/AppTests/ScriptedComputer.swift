@@ -209,8 +209,7 @@ import Testing
 
     /// Waits for what the app does by itself.
     func until(_ done: () -> Bool, _ place: SourceLocation = #_sourceLocation) async throws {
-        for _ in 0..<2_000 where !done() { try await Task.sleep(for: .milliseconds(2)) }
-        try #require(done(), sourceLocation: place)
+        if try await !comes(done) { try #require(done(), sourceLocation: place) }
     }
 
     /// The files that were asked for meanwhile are here now.
@@ -579,4 +578,17 @@ import Testing
             data.prefix(4).enumerated().reduce(0) { $0 | UInt32($1.element) << (8 * UInt32($1.offset)) }
         }
     }
+}
+
+/// Looks until it is so, for as long as the app may need on a busy computer. After each look the app has as long for
+/// itself as that look took: to look at all that a page says takes longer than most of what the page has to do.
+@MainActor func comes(_ met: () -> Bool) async throws -> Bool {
+    let clock = ContinuousClock(), began = clock.now
+    for look in 0..<4_000 {
+        let before = clock.now
+        if met() { return true }
+        if look > 200, before - began > .seconds(20) { break }
+        try await Task.sleep(for: max(.milliseconds(2), clock.now - before))
+    }
+    return false
 }

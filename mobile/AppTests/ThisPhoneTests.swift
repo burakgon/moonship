@@ -142,7 +142,7 @@ import Testing
         ])
         #expect(other == "through")
         // What the other brings afterwards is put away.
-        for _ in 0..<200 where !log.away.contains("own") { try await Task.sleep(for: .milliseconds(10)) }
+        _ = try await comes { log.away.contains("own") }
         #expect(log.away.contains("own"))
     }
 
@@ -164,7 +164,7 @@ import Testing
         try await Task.sleep(for: .milliseconds(40))
         waiting.cancel()
         await #expect(throws: CancellationError.self) { try await waiting.value }
-        for _ in 0..<200 where log.away.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        _ = try await comes { !log.away.isEmpty }
         #expect(log.away == ["own"])
     }
 }

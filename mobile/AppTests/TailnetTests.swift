@@ -11,7 +11,7 @@ import Testing
         let tailnet = PhoneTailnet()
         tailnet.expectPage(for: .milliseconds(50))
         #expect(tailnet.signingIn && tailnet.trouble == nil)
-        for _ in 0..<200 where tailnet.signingIn { try await Task.sleep(for: .milliseconds(20)) }
+        _ = try await comes { !tailnet.signingIn }
         #expect(!tailnet.signingIn)
         #expect(tailnet.trouble == String(localized: "Tailscale could not be reached."))
         // Pressed once more it waits again, and says nothing of before.

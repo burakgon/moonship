@@ -32,7 +32,7 @@ import UIKit
         return fetched
     }
 
-    private func until(_ what: () -> Bool) async { for _ in 0..<500 where !what() { try? await Task.sleep(for: .milliseconds(4)) } }
+    private func until(_ what: () -> Bool) async { _ = try? await comes { what() } }
 
     @Test func aSentFileSaysWhatItIs() throws {
         let item = try #require(ChatItem(json: Self.message([

@@ -55,7 +55,7 @@ import Testing
     }
 
     private func until(_ met: () -> Bool, _ place: SourceLocation = #_sourceLocation) async throws {
-        for _ in 0..<400 where !met() { try await Task.sleep(for: .milliseconds(10)) }
+        _ = try await comes { met() }
         try #require(met(), sourceLocation: place)
     }
 

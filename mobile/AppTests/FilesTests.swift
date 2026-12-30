@@ -85,7 +85,7 @@ import Testing
 
 /// Waits until it holds, up to two seconds.
 @MainActor private func until(_ holds: () -> Bool) async {
-    for _ in 0..<400 where !holds() { try? await Task.sleep(for: .milliseconds(5)) }
+    _ = try? await comes { holds() }
 }
 
 private func profile(_ id: UUID = UUID()) -> Profile {

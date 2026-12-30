@@ -484,6 +484,15 @@ fn work_chat(host: &Client) -> App {
     app
 }
 
+/// Presses the model chip of the chat in front until its picker is open: the
+/// chip takes no press before the agent told its models.
+fn over_the_chip(app: &mut App) {
+    until(|| {
+        app.click("talk-dock model");
+        app.scene().contains("\nagent-picker fixed ")
+    });
+}
+
 /// What the model chip of the chat in front says: its model, its effort,
 /// who holds it and what that plan has left, as the chat and the window
 /// know them.
@@ -510,8 +519,7 @@ fn a_chats_model_chip_names_its_account_and_opens_the_picker_on_the_chats_own_mo
     assert!(chip.ends_with("% warning") || chip.ends_with("% plain"), "{chip}");
     // Its picker: whose chat and its plan; the chat's own models and
     // efforts, the one it holds ticked; what each window has left.
-    app.click("talk-dock model");
-    see(&mut app, "\nagent-picker fixed ");
+    over_the_chip(&mut app);
     reads(&mut app, "picker-held ", &format!("picker-held {id} Claude Code | Work | Max plan"));
     see(&mut app, "\npicker-meter Week ");
     see(&mut app, "\npicker-keys model\n");
@@ -544,8 +552,7 @@ fn a_chats_model_chip_names_its_account_and_opens_the_picker_on_the_chats_own_mo
     app.still();
     assert!(model_chip(&mut app).starts_with(&had), "{had}: {}", model_chip(&mut app));
     // Return takes the one shown, and the picker goes.
-    app.click("talk-dock model");
-    see(&mut app, "\nagent-picker fixed ");
+    over_the_chip(&mut app);
     assert_eq!(column(&mut app, "model"), held);
     send_key(&mut app, DOWN, 0);
     see(&mut app, "\npicker-lit model Haiku 5.5\n");
@@ -554,8 +561,7 @@ fn a_chats_model_chip_names_its_account_and_opens_the_picker_on_the_chats_own_mo
     until(|| model_chip(&mut app).starts_with("Haiku 5.5 | "));
     // A press on a model is the first step: the chat takes it, and the
     // picker stays, with the efforts of that model as the chat tells them.
-    app.click("talk-dock model");
-    see(&mut app, "\nagent-picker fixed ");
+    over_the_chip(&mut app);
     let most = |app: &mut App| column(app, "effort").iter().any(|effort| effort.trim_start_matches('*') == "Max");
     until(|| !most(&mut app));
     app.click("picker-model 0");
@@ -579,8 +585,7 @@ fn a_chats_model_chip_names_its_account_and_opens_the_picker_on_the_chats_own_mo
     until(|| model_chip(&mut app).starts_with("Haiku 5.5 | High | "));
     // Esc and Return put it away and choose nothing.
     for key in [ESCAPE, RETURN] {
-        app.click("talk-dock model");
-        see(&mut app, "\nagent-picker fixed ");
+        over_the_chip(&mut app);
         send_key(&mut app, key, 0);
         until(|| !app.scene().contains("\nagent-picker "));
     }
@@ -626,8 +631,7 @@ fn the_pages_chip_the_plus_and_a_chats_chip_open_the_one_picker_each_in_its_use(
     let id = line(&mut app, "talk-composer ").split(' ').nth(1).unwrap_or_default().to_owned();
     see(&mut app, &format!("\ntalk-caret {id} "));
     talking::stands(&mut app);
-    app.click("talk-dock model");
-    see(&mut app, "\nagent-picker fixed ");
+    over_the_chip(&mut app);
     assert_eq!(pickers(&mut app), 1, "{}", app.scene());
     reads(&mut app, "picker-held ", &format!("picker-held {id} Claude Code | Work | Max plan"));
     // One caret: while a picker stands, the chat's composer shows none,
@@ -656,16 +660,14 @@ fn the_chips_picker_goes_for_good_when_another_tab_comes_in_front_or_its_chat_cl
     // Another tab in front, from the command line: the picker goes, and
     // does not come back with the chat.
     talking::stands(&mut app);
-    app.click("talk-dock model");
-    see(&mut app, "\nagent-picker fixed ");
+    over_the_chip(&mut app);
     host.ok(&["focus", "1"]);
     until(|| pickers(&mut app) == 0);
     host.ok(&["focus", &id]);
     see(&mut app, &format!("\ntalk-caret {id} "));
     assert_eq!(pickers(&mut app), 0, "{}", app.scene());
     // Its chat closed: it goes.
-    app.click("talk-dock model");
-    see(&mut app, "\nagent-picker fixed ");
+    over_the_chip(&mut app);
     host.ok(&["close", &id]);
     until(|| pickers(&mut app) == 0 && !app.scene().contains("\ntalk-composer "));
 }
@@ -729,7 +731,7 @@ fn told_through(app: &mut App, size: [i32; 2]) -> (std::collections::BTreeSet<St
 /// Work, and the page of new work's chip.
 fn open_use(app: &mut App, use_: &str) {
     match use_ {
-        "fixed" => app.click("talk-dock model"),
+        "fixed" => over_the_chip(app),
         "open wide" => {
             until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
             let at = rows(app).iter().position(|row| row.trim_start_matches('*') == "Claude Code · Work").unwrap();

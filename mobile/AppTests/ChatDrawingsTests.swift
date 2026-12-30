@@ -21,7 +21,7 @@ import UIKit
         chat.say(String(decoding: line, as: UTF8.self))
     }
     private func until(_ what: () -> Bool, _ place: SourceLocation = #_sourceLocation) async throws {
-        for _ in 0..<2500 where !what() { try await Task.sleep(for: .milliseconds(4)) }
+        _ = try await comes { what() }
         #expect(what(), sourceLocation: place)
     }
     /// What comes of a text.

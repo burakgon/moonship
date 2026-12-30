@@ -268,7 +268,7 @@ import UIKit
 
         /// Until what was made without a start is there.
         func made() async throws {
-            for _ in 0..<400 where draft.making != nil { try await Task.sleep(for: .milliseconds(10)) }
+            _ = try await comes { draft.making == nil }
             try #require(draft.making == nil)
             await look()
         }
@@ -290,7 +290,7 @@ import UIKit
         }
 
         func opened(_ terminal: TerminalID) async throws {
-            for _ in 0..<400 where fleet.newWork { try await Task.sleep(for: .milliseconds(10)) }
+            _ = try await comes { !fleet.newWork }
             #expect(!fleet.newWork && fleet.current?.selected == terminal)
         }
     }

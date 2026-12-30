@@ -475,6 +475,8 @@ import Testing
         if window == nil {
             before = scene.keyWindow
             window = UIWindow(windowScene: scene)
+            // How much faster than for a person a sheet comes up and a page goes.
+            window?.layer.speed = 20
         }
         shown.terminal = terminal
         if window?.rootViewController == nil {
@@ -607,11 +609,10 @@ import Testing
     private func press(_ place: SourceLocation, _ meant: (NSObject) -> Bool) async throws -> Bool {
         Self.heard
         var control: NSObject?
-        for _ in 0..<1_000 {
+        _ = try await comes {
             control = Self.element(in: sight, meant)
-            if control?.accessibilityTraits.contains(.notEnabled) == false { break }
-            control = nil
-            try await Task.sleep(for: .milliseconds(4))
+            if control?.accessibilityTraits.contains(.notEnabled) != false { control = nil }
+            return control != nil
         }
         let found = try #require(control, "\(names)", sourceLocation: place)
         let stood = stands
@@ -629,19 +630,32 @@ import Testing
     /// What a view or an element says is in it.
     static func inside(_ element: NSObject) -> [NSObject] {
         var inside = (element.accessibilityElements ?? []).compactMap { $0 as? NSObject }
-        let count = element.accessibilityElementCount()
-        if inside.isEmpty, count > 0, count < 10_000 {
-            inside = (0..<count).compactMap { element.accessibilityElement(at: $0) as? NSObject }
+        let views = (element as? UIView)?.subviews ?? []
+        // A view that says nothing of its own counts what its views say, down to the last, at every depth.
+        if inside.isEmpty, views.isEmpty {
+            let count = element.accessibilityElementCount()
+            if count > 0, count < 10_000 {
+                inside = (0..<count).compactMap { element.accessibilityElement(at: $0) as? NSObject }
+            }
         }
-        return inside + ((element as? UIView)?.subviews ?? [])
+        return inside + views
     }
 
+    /// The first of what is in it that is meant. Each is looked at once: what a view holds for VoiceOver is mostly
+    /// among its views as well, and so at every depth.
     static func element(in element: NSObject?, _ meant: (NSObject) -> Bool) -> NSObject? {
-        // A row that went is kept, hidden, for the next one.
-        guard let element, (element as? UIView)?.isHidden != true else { return nil }
-        if meant(element) { return element }
-        for inner in inside(element) { if let found = Self.element(in: inner, meant) { return found } }
-        return nil
+        var met = Set<ObjectIdentifier>(), kept = [NSObject]()
+        func find(_ element: NSObject) -> NSObject? {
+            // A row that went is kept, hidden, for the next one.
+            guard (element as? UIView)?.isHidden != true, met.insert(ObjectIdentifier(element)).inserted else {
+                return nil
+            }
+            kept.append(element)
+            if meant(element) { return element }
+            for inner in inside(element) { if let found = find(inner) { return found } }
+            return nil
+        }
+        return element.flatMap(find)
     }
 
     private var names: String {

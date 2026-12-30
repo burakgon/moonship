@@ -159,7 +159,7 @@ final class WindowTests: XCTestCase {
         let question = UIAlertController(title: "Question", message: nil, preferredStyle: .alert)
         question.addTextField()
         root.present(question, animated: false)
-        for _ in 0..<80 where interior.isFirstResponder { try await Task.sleep(for: .milliseconds(50)) }
+        _ = try await comes { !interior.isFirstResponder }
         await drainFocusEvents()
         XCTAssertTrue(!interior.isFirstResponder && terminal.keyboard)
         root.dismiss(animated: false)
@@ -202,7 +202,7 @@ final class WindowTests: XCTestCase {
             fleet.shutdown()
         }
         func wait(for met: () -> Bool) async throws {
-            for _ in 0..<80 where !met() { try await Task.sleep(for: .milliseconds(50)) }
+            _ = try await comes { met() }
         }
         try await wait { terminal.inputOwner?.isFirstResponder == true }
         let input = try XCTUnwrap(terminal.inputOwner)
@@ -288,7 +288,7 @@ final class WindowTests: XCTestCase {
             return nil
         }
         func wait(for met: () -> Bool) async throws {
-            for _ in 0..<80 where !met() { try await Task.sleep(for: .milliseconds(50)) }
+            _ = try await comes { met() }
         }
         func write() async throws -> UIView {
             try await wait { field(in: root.view) != nil }
@@ -564,7 +564,7 @@ final class WindowTests: XCTestCase {
         XCTAssertTrue(terminal.pages.active)
         XCTAssertEqual(screen.rows, 12)
         terminal.finishPan()
-        for _ in 0..<30 where screen.rows != 27 { try await Task.sleep(for: .milliseconds(15)) }
+        _ = try await comes { screen.rows == 27 }
         XCTAssertEqual(terminal.historyTop, top)
         XCTAssertEqual(terminal.visible?.rows, 27)
         XCTAssertTrue(terminal.visible?.text.hasPrefix("line \(top)\n") == true)
@@ -629,7 +629,7 @@ final class WindowTests: XCTestCase {
             fleet.shutdown()
         }
         func measured(_ counts: [Int]) async throws {
-            for _ in 0..<80 where hosts.map(\.measuring) != counts { try await Task.sleep(for: .milliseconds(50)) }
+            _ = try await comes { hosts.map(\.measuring) == counts }
             XCTAssertEqual(hosts.map(\.measuring), counts)
         }
         try await measured([1, 0])

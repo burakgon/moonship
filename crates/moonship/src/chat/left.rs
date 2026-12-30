@@ -58,7 +58,10 @@ pub fn goes_on(agent: &str, session: &str, used: u64) -> Option<String> {
 
 /// Those of `agent` that went on as `session`.
 pub fn went_on_as(agent: &str, session: &str) -> Vec<String> {
-    let its = |path: PathBuf| Some(path.file_stem()?.to_str()?.strip_prefix(agent)?.strip_prefix('-')?.to_owned()).filter(|_| read(&path).is_some_and(|(to, _)| to == session));
+    let its = |path: PathBuf| {
+        let id = path.file_stem()?.to_str()?.strip_prefix(agent)?.strip_prefix('-')?;
+        (read(&path)?.0 == session).then(|| id.to_owned())
+    };
     let mut all: Vec<String> = files().filter_map(its).collect();
     all.sort();
     all

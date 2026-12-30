@@ -292,7 +292,7 @@ private enum Word: Equatable {
             host.bridge = bridge
             running = Task { try? await bridge.run(wire, device: nil, keeper: nil) { _ in } }
             wire.stream.continuation.yield(.bytes(Data("MOONBR01".utf8) + Data(0..<28)))
-            for _ in 0..<400 where !bridge.ready { try await Task.sleep(for: .milliseconds(5)) }
+            _ = try await comes { bridge.ready }
             try #require(bridge.ready)
             host.state = .online
             host.reconcile()
@@ -329,7 +329,7 @@ private enum Word: Equatable {
         }
 
         func until(_ condition: () -> Bool) async throws {
-            for _ in 0..<400 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
+            _ = try await comes { condition() }
             #expect(condition())
         }
     }

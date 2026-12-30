@@ -172,7 +172,7 @@ import WebKit
 
     /// Asked of the page in its frame, or of the document of a view itself.
     static func said(_ web: VisualWeb, _ what: String) async -> String? {
-        for _ in 0..<1_200 where web.frame == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        _ = try? await comes { web.frame != nil }
         guard let frame = web.frame else { return nil }
         return await said(web.web, what, in: frame)
     }
@@ -253,7 +253,7 @@ import WebKit
         web.loadHTMLString(
             "<img src='http://others.localhost:\(other.tcp)/'><img src='http://pages.localhost:\(other.tcp)/'><img src='http://pages.localhost:\(place.tcp)/'>",
             baseURL: nil)
-        for _ in 0..<500 where place.count == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        _ = try await comes { place.count != 0 }
         try await Task.sleep(for: .milliseconds(200))
         #expect(place.count > 0 && place.heard == ["pages"] && other.count == 0, "\(place.count) \(other.count)")
         web.removeFromSuperview()
@@ -267,7 +267,7 @@ import WebKit
         let page = "<a id=a href='https://orbit.example/a'>a</a><a id=b href='moonship://pair'>b</a><a id=c href='#c'>c</a>"
         let tells: (VisualWeb.Told) -> Void = { if case .link(let url) = $0 { led.append(url) } }
         let web = try await view(ChatVisualTests.document(page), runs: false, tells: tells)
-        for _ in 0..<1_200 where !web.isLoaded { try await Task.sleep(for: .milliseconds(10)) }
+        _ = try await comes { web.isLoaded }
         for name in ["b", "c", "a", "a"] {
             _ = await Self.said(web, "(document.getElementById('\(name)').click(), '')")
             // One that is clicked takes the place of one that is not answered yet.
@@ -302,7 +302,7 @@ import WebKit
         #expect(!all.contains("jsdelivr"))
         let web = try await view(
             ChatVisualTests.document("</iframe>\"><p id=out>x</p><script>parent.x = 1; document.body.dataset.done = 'yes'</script>", runs: true))
-        for _ in 0..<1_200 where !web.isLoaded { try await Task.sleep(for: .milliseconds(10)) }
+        _ = try await comes { web.isLoaded }
         let around = await Self.said(web.web, "[document.body.children.length, document.body.firstElementChild.sandbox.value, document.getElementById('out')].join(' ')")
         #expect(around == "1 allow-scripts ")
         #expect(await Self.said(web, "[self === top, parent === top, document.getElementById('out').textContent, origin].join(' ')") == "false true x null")
