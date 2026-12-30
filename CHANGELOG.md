@@ -1,5 +1,18 @@
 # Moonship release notes
 
+## 0.57.1 · 2026-12-31
+
+### The window
+
+- Dragging the tab of a helper no longer closes Moonship. A press on such a tab during which the pointer moved a little was enough for it, and since 0.56 helpers' tabs stay in the strip for good. Moving another tab beside a helper's closed it, too.
+- A helper with a page beside it can be zoomed, and parted from the page again, as any other tab can.
+
+### Projects, chats and agents
+
+- All that is open in a project stands in one strip of tabs. Work on a branch has the sign of a branch there, and the branch's name is written out: in the list under the name of the work, and at the right end of the tabs.
+- Why an agent asks for leave stands above the command now, and stays under its line once you answered. The row of a chat that waits, the bell and a notification say it, too.
+- A command of an agent for the built-in browser that said “Invalid argument” now and then, though it had been done, says what came of it.
+
 ## 0.57.0 · 2026-12-30
 
 ### Conversations
