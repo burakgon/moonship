@@ -178,7 +178,9 @@ fn here(terminal: u32, args: &[&str], timeout: Duration) -> Result<Vec<u8>, Opti
 /// What the browser answers there, or why it did not do what it was asked.
 pub(crate) fn told(s: &mut UnixStream, timeout: Duration) -> Result<Vec<u8>, String> {
     let mut read = || -> io::Result<(u8, Vec<u8>)> {
-        s.set_read_timeout(Some(timeout))?;
+        // macOS sets none where the other side has gone already: then all it
+        // said is there, and nothing is waited for.
+        let _ = s.set_read_timeout(Some(timeout));
         // A short write must not create a plausible but truncated file.
         let mut header = [0; 5];
         s.read_exact(&mut header)?;
@@ -332,6 +334,20 @@ fn request(stream: &mut UnixStream) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One that answered at once and has gone before its answer is looked for.
+    #[test]
+    fn an_answer_that_was_there_at_once_is_read() {
+        for shut in [true, false] {
+            let (mut mine, mut theirs) = UnixStream::pair().unwrap();
+            if shut {
+                mine.shutdown(Shutdown::Write).unwrap();
+            }
+            respond(&mut theirs, 0, b"[]").unwrap();
+            drop(theirs);
+            assert_eq!(told(&mut mine, Duration::from_secs(5)).as_deref(), Ok(&b"[]"[..]));
+        }
+    }
 
     /// Many commands, one after another and three at a time: each is heard
     /// to its end, and none is told its time was up.
