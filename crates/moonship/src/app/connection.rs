@@ -543,13 +543,14 @@ impl Connection {
                     let mut readings = route.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let reading = readings.entry(asked_of.clone()).or_default();
                     // A reading that failed where one stood leaves it,
-                    // said to be the last (0.31).
-                    let now = crate::core::seconds();
+                    // said to be the last (0.31): here, or as its computer
+                    // kept it and says when it failed (0.56.1).
                     let failed = matches!(told, Some(Told::Problem(crate::usage::Problem::Failed(_)))) && matches!(reading.0, Some(Told::Left(..)));
-                    match failed {
-                        true => drop(route.0.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(asked_of.clone(), now)),
-                        false if told.is_some() => drop(route.0.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&asked_of)),
-                        false => {}
+                    let since = parsed.as_ref().and_then(|answer| answer.num("failed")).map(|at| at as u64).or_else(|| failed.then(crate::core::seconds));
+                    match since {
+                        Some(at) => drop(route.0.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(asked_of.clone(), at)),
+                        None if told.is_some() => drop(route.0.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&asked_of)),
+                        None => {}
                     }
                     // What could not be read leaves what was.
                     if told.is_some() && !failed {

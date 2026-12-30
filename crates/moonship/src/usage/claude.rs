@@ -46,9 +46,13 @@ pub(super) fn read(mut command: Command, parent: &Path, limit: Duration, who: &m
     command.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config"]);
     let mut run = Run::start(command, parent, true)?.most(super::ANSWER_MOST);
     let until = Instant::now() + limit;
-    let ask = |id: &str, subtype: &str| J::obj().with("type", "control_request").with("request_id", id).with("request", J::obj().with("subtype", subtype)).text();
-    run.say(&J::obj().with("type", "control_request").with("request_id", "init").with("request", J::obj().with("subtype", "initialize").with("hooks", J::Null)).text());
-    run.say(&ask("usage", "get_usage"));
+    let ask = |id: &str, request: J| J::obj().with("type", "control_request").with("request_id", id).with("request", request).text();
+    run.say(&ask("init", J::obj().with("subtype", "initialize").with("hooks", J::Null)));
+    // Without what it makes of the week's conversations: it reads every
+    // record of the account for that, half a minute where there are 25 GB
+    // (2.1.358), and the limits wait for it. One that does not know the word
+    // passes over it.
+    run.say(&ask("usage", J::obj().with("subtype", "get_usage").with("skip_behaviors", true)));
     let mut account = Account::default();
     loop {
         let line = match run.line(until) {

@@ -166,6 +166,7 @@ junk) echo "$$" > "$LAB/pids"; echo 'Welcome to a program that is not Claude'; e
 esac
 echo "$$" > "$LAB/pids"
 while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$LAB/heard"
   case $line in
     *'"initialize"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"account":{"email":"someone@example.com","organization":"Example","subscriptionType":"max","tokenSource":"claude.ai","apiProvider":"firstParty"},"models":[]}}}' ;;
     *'"get_usage"'*) echo 'not JSON at all'; echo '{"type":"system","subtype":"status"}'; echo "$ANSWER" ;;
@@ -224,6 +225,9 @@ fn claude_code_is_asked_in_an_empty_folder_and_leaves_with_its_input() {
     assert_eq!(lab.said("args"), "-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources  --strict-mcp-config\ninput ended\n");
     let folder = lab.said("cwd");
     assert!(folder.starts_with(&format!("{}/usage-", lab.dir.join("run").display())), "{folder}");
+    // Without the week's conversations, whose records it would read whole.
+    let heard = lab.said("heard");
+    assert!(heard.contains(r#""request":{"subtype":"get_usage","skip_behaviors":true}"#), "{heard}");
     lab.all_gone();
 }
 
@@ -444,6 +448,30 @@ fn what_was_read_is_told_again_for_minutes_and_a_reading_that_failed_for_less() 
     assert!(young(1000, 956, false) && !young(1000, 955, false));
     // A clock set back makes nothing old.
     assert!(young(100, 200, true));
+}
+
+#[test]
+fn a_reading_that_failed_leaves_the_last_one_for_a_day_with_the_limits_that_have_not_started_anew() {
+    let day = 86_400;
+    let read = |windows: Vec<Window>| Kept { read: 1000, told: Ok(Usage { plan: "Max".into(), windows, ..Default::default() }), who: "someone@example.com".into(), failed: None };
+    let both = || vec![window(Kind::FiveHours, "", 12.0, Some(2000), false), window(Kind::Week, "", 76.0, Some(9 * day), true)];
+    let left = |kept: &Kept| kept.told.as_ref().unwrap().windows.iter().map(|window| window.kind).collect::<Vec<_>>();
+    // It stands, says since when and why, and is not asked at every look.
+    let last = read(both()).standing(1900, "No answer.").unwrap();
+    assert_eq!((last.read, left(&last), last.failed.clone()), (1000, vec![Kind::FiveHours, Kind::Week], Some((1900, "No answer.".to_owned()))));
+    assert!(last.young(1944) && !last.young(1945));
+    assert_eq!(answer_until(last.read, &last.told, "", &last.who, None, last.failed.as_ref()), format!(r#"{{"read":1000,{}"#, &last.json().replace(r#""account""#, r#""show":1,"account""#)[1..]));
+    assert!(last.json().ends_with(r#""account":"someone@example.com","failed":1900,"why":"No answer."}"#), "{}", last.json());
+    // Its five hours have started anew: nobody knows what is left of them.
+    let last = last.standing(2000, "No answer.").unwrap();
+    assert_eq!((left(&last), last.failed.map(|(at, _)| at)), (vec![Kind::Week], Some(2000)));
+    // Nothing of it is known any more, or it is of the day before.
+    assert!(read(vec![window(Kind::FiveHours, "", 12.0, Some(2000), false)]).standing(2000, "").is_none());
+    assert!(read(both()).standing(1000 + day - 1, "").is_some() && read(both()).standing(1000 + day, "").is_none());
+    assert!(Kept { read: 1000, told: Err(Problem::SignedOut), who: String::new(), failed: None }.standing(1001, "").is_none());
+    // What a person is told in a Terminal.
+    let told = answer_until(1000, &read(both()).told, "", "", None, Some(&(1900, "No answer.".to_owned())));
+    assert_eq!((last_words(&told, 1900, 0), last_words(&answer(1000, &read(both()).told, "", ""), 1900, 0)), ("  (read 00:16: No answer.)".to_owned(), String::new()));
 }
 
 #[test]

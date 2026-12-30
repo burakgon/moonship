@@ -227,6 +227,34 @@ fn two_profiles_of_one_folder_that_add_the_same_are_one_reading_whatever_program
 }
 
 #[test]
+fn a_claude_code_that_gives_no_answer_leaves_what_it_told_last_with_when_and_why() {
+    let ms = stand_ins();
+    // As one whose limits start anew far from now, and that ends where
+    // `gone` is.
+    let claude = CLAUDE.replace("2026-12-18T21:00:00+00:00", "2099-01-01T00:00:00+00:00").replace("while IFS=", "[ -e \"$HOME/gone\" ] && exit 0\nwhile IFS=");
+    write_program(&ms.dir.join("bin/claude"), claude.as_bytes());
+    let homes = || std::fs::read_to_string(ms.dir.join("home/claude.homes")).unwrap_or_default().lines().count();
+    let first = asked_as(&ms, &["--json", "claude"], &[]);
+    assert!(first.contains(r#""used":76"#) && !first.contains("failed"), "{first}");
+    std::fs::write(ms.dir.join("home/gone"), "").unwrap();
+    // Asked anew: what stands is the first one, with its own time.
+    let last = asked_as(&ms, &["--json", "claude"], &[]);
+    let (whole, rest) = last.split_once(r#","failed":"#).unwrap_or_else(|| panic!("{last}"));
+    assert_eq!(whole, first.trim_end().strip_suffix("}}").unwrap());
+    assert!(rest.trim_start_matches(|c: char| c.is_ascii_digit()) == ",\"why\":\"Claude Code ended without an answer.\"}}\n", "{rest}");
+    assert_eq!(homes(), 2);
+    // A window that starts anew gets the same, and nothing is run again.
+    assert_eq!(asked_as(&ms, &["--json", "--kept", "claude"], &[]), last);
+    let words = asked(&ms, &["--kept", "claude"]);
+    assert!(words.contains("week 24% left") && words.contains(" (read ") && words.ends_with(": Claude Code ended without an answer.)\n"), "{words}");
+    assert_eq!(homes(), 2);
+    // It answers again.
+    std::fs::remove_file(ms.dir.join("home/gone")).unwrap();
+    assert_eq!(asked(&ms, &["--json", "claude"]), unread(&first));
+    nothing_left(&ms);
+}
+
+#[test]
 fn every_agent_named_is_asked_by_its_own_program_and_told_in_one_object() {
     let ms = stand_ins();
     let began = Instant::now();

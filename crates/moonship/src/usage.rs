@@ -255,7 +255,8 @@ impl Usage {
         shown.and_then(|shown| self.windows.iter().position(|window| std::ptr::eq(window, shown)))
     }
 
-    /// One JSON object, compact: for the wire and a cache file.
+    /// One JSON object, compact, as the wire and its file have it.
+    #[cfg(test)]
     pub fn json(&self) -> String {
         self.to_j().text()
     }
@@ -317,7 +318,7 @@ impl Problem {
         }
     }
 
-    /// One JSON object, compact, as `Usage::json`.
+    /// One JSON object, compact, as a `Usage`'s.
     pub fn json(&self) -> String {
         self.to_j().text()
     }
@@ -344,10 +345,12 @@ impl Problem {
 }
 
 /// How long what was read is told again before the agent is asked anew, in
-/// seconds; and how long a reading that failed is: not asked at every look,
-/// and right again soon after a person has signed in.
+/// seconds; how long a reading that failed is: not asked at every look, and
+/// right again soon after a person has signed in; and how long the last
+/// reading stands where every one since has failed.
 const KEPT: u64 = 300;
 const KEPT_PROBLEM: u64 = 45;
+const KEPT_LAST: u64 = 86_400;
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -358,12 +361,65 @@ fn young(now: u64, read: u64, told: bool) -> bool {
     now.saturating_sub(read) < if told { KEPT } else { KEPT_PROBLEM }
 }
 
+/// A reading as it is kept: when it was made, what was told and who is
+/// signed in; and where the agent gave no answer since, when that was and
+/// why: what it told last stands.
+struct Kept {
+    read: u64,
+    told: Result<Usage, Problem>,
+    who: String,
+    failed: Option<(u64, String)>,
+}
+
+impl Kept {
+    /// Whether it is told again at `now`, before the agent is asked anew.
+    fn young(&self, now: u64) -> bool {
+        match &self.failed {
+            Some((at, _)) => young(now, *at, false),
+            None => young(now, self.read, self.told.is_ok()),
+        }
+    }
+
+    /// What of it stands where the agent gave no answer at `now`, for `why`:
+    /// for a day, the limits that have not started anew since.
+    fn standing(mut self, now: u64, why: &str) -> Option<Kept> {
+        let usage = self.told.as_mut().ok()?;
+        usage.windows.retain(|window| window.resets.is_none_or(|at| at > now));
+        let stands = !usage.windows.is_empty() && now.saturating_sub(self.read) < KEPT_LAST;
+        self.failed = Some((now, why.to_owned()));
+        stands.then_some(self)
+    }
+
+    /// As its file has it, after when it was read and the program asked last.
+    fn json(&self) -> String {
+        let mut told = match &self.told {
+            Ok(usage) => usage.to_j(),
+            Err(problem) => return problem.json(),
+        };
+        if !self.who.is_empty() {
+            told.set("account", self.who.as_str());
+        }
+        failed_since(&mut told, self.failed.as_ref());
+        told.text()
+    }
+}
+
+/// Says of a reading that it is the last: `failed`, when the agent gave no
+/// answer since, and `why`.
+fn failed_since(told: &mut J, failed: Option<&(u64, String)>) {
+    if let Some((at, why)) = failed {
+        told.set("failed", *at);
+        told.set("why", why.as_str());
+    }
+}
+
 /// What was told, with the time it was read, as one JSON object: a `Usage`'s
 /// with `read` first and, where it has windows, `show`, which of them to
 /// show beside a start with `model`, and `account`, who is signed in, where
 /// the agent's program told it, with `until`, when that login ends, where it
-/// told that; or a `Problem`'s with `read` first.
-fn answer_until(read: u64, told: &Result<Usage, Problem>, model: &str, who: &str, until: Option<u64>) -> String {
+/// told that; or a `Problem`'s with `read` first. The last reading says that
+/// it is, as `failed_since` has it.
+fn answer_until(read: u64, told: &Result<Usage, Problem>, model: &str, who: &str, until: Option<u64>, failed: Option<&(u64, String)>) -> String {
     let told = match told {
         Ok(usage) => {
             let mut told = usage.shown(model).map_or_else(|| usage.to_j(), |show| usage.to_j().with("show", show as u64));
@@ -373,6 +429,7 @@ fn answer_until(read: u64, told: &Result<Usage, Problem>, model: &str, who: &str
                     told.set("until", until);
                 }
             }
+            failed_since(&mut told, failed);
             told.text()
         }
         Err(problem) => problem.json(),
@@ -382,7 +439,7 @@ fn answer_until(read: u64, told: &Result<Usage, Problem>, model: &str, who: &str
 
 /// The same with nothing of when a login ends.
 fn answer(read: u64, told: &Result<Usage, Problem>, model: &str, who: &str) -> String {
-    answer_until(read, told, model, who, None)
+    answer_until(read, told, model, who, None, None)
 }
 
 /// An answer without who is signed in: for what prints it.
@@ -509,7 +566,7 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     let key = kept_as(runs.agent, &runs.env, &login);
     let (file, asking) = (folder.join(format!("{key:016x}")), folder.join(format!("{key:016x}.asking")));
     let ends = folder.join(format!("{key:016x}.ends"));
-    let answer = |read: u64, told: &Result<Usage, Problem>, model: &str, who: &str| answer_until(read, told, model, who, ends::kept(&ends));
+    let tell = |kept: &Kept| answer_until(kept.read, &kept.told, &runs.model, &kept.who, ends::kept(&ends), kept.failed.as_ref());
     // Read, with the program that was asked: what went wrong with that one,
     // or what it could not tell, is not the sign-in's, and is told only of
     // a profile that runs it. Who is signed in is kept with it, here alone.
@@ -517,14 +574,16 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
         let text = read_kept(&file)?;
         let (read, rest) = text.split_once('\n')?;
         let (program, told) = rest.split_once('\n')?;
-        let who = J::parse(told).and_then(|told| told.str("account").map(str::to_owned)).unwrap_or_default();
+        let (own, whole) = (program == runs.program, J::parse(told).unwrap_or_default());
+        let word = |name: &str| whole.str(name).unwrap_or_default().to_owned();
         let told = Usage::parse(told).map(Ok).or_else(|| Problem::parse(told).map(Err))?;
-        let fits = !matches!(told, Err(Problem::Failed(_) | Problem::Unsupported)) || program == runs.program;
-        fits.then_some((read.parse::<u64>().ok()?, told, who))
+        let fits = own || !matches!(told, Err(Problem::Failed(_) | Problem::Unsupported));
+        let failed = whole.num("failed").filter(|_| own).map(|at| (at as u64, word("why")));
+        fits.then_some(Kept { read: read.parse().ok()?, told, who: word("account"), failed })
     };
     let began = std::time::SystemTime::now();
-    if !fresh && let Some((read, told, who)) = kept().filter(|(read, told, _)| young(now(), *read, told.is_ok())) {
-        return Ok(answer(read, &told, &runs.model, &who));
+    if !fresh && let Some(kept) = kept().filter(|kept| kept.young(now())) {
+        return Ok(tell(&kept));
     }
     // One asks at a time: who comes while another asks is told what that
     // one reads, which is what was written since this one came.
@@ -535,11 +594,11 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     while waiting.elapsed() < patience {
         let opened = std::fs::OpenOptions::new().write(true).create_new(true).open(&asking);
         mine = opened.is_ok();
-        if waited && written_since() && let Some((read, told, who)) = kept() {
+        if waited && written_since() && let Some(kept) = kept() {
             if mine {
                 let _ = std::fs::remove_file(&asking);
             }
-            return Ok(answer(read, &told, &runs.model, &who));
+            return Ok(tell(&kept));
         }
         if mine || opened.is_err_and(|e| e.kind() != io::ErrorKind::AlreadyExists) {
             break;
@@ -565,14 +624,16 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
         if mine {
             let _ = std::fs::remove_file(&asking);
         }
-        let (read, told, who) = kept().filter(|(_, told, _)| told.is_ok()).unwrap_or((read, Err(problem), String::new()));
-        return Ok(answer(read, &told, &runs.model, &who));
+        return Ok(tell(&kept().filter(|kept| kept.told.is_ok()).unwrap_or(Kept { read, told: Err(problem), who: String::new(), failed: None })));
     }
-    let text = format!("{read}\n{}\n{}", runs.program, match &told {
-        Ok(usage) if !who.is_empty() => usage.to_j().with("account", who.as_str()).text(),
-        Ok(usage) => usage.json(),
-        Err(problem) => problem.json(),
-    });
+    // One that failed leaves what was read before it: a window that starts
+    // anew would have nothing to show else, until one comes right (0.56.1).
+    let last = match &told {
+        Err(Problem::Failed(why)) => kept().and_then(|last| last.standing(read, why)),
+        _ => None,
+    };
+    let kept = last.unwrap_or(Kept { read, told, who, failed: None });
+    let text = format!("{}\n{}\n{}", kept.read, runs.program, kept.json());
     let partial = folder.join(format!("{key:016x}.{}", std::process::id()));
     if std::fs::write(&partial, text).and_then(|()| std::fs::rename(&partial, &file)).is_err() {
         let _ = std::fs::remove_file(&partial);
@@ -580,7 +641,7 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     if mine {
         let _ = std::fs::remove_file(&asking);
     }
-    Ok(answer(read, &told, &runs.model, &who))
+    Ok(tell(&kept))
 }
 
 /// What is told in place of "signed out" by one that asked in the background
@@ -1000,12 +1061,22 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     let width = wanted.iter().map(|(_, title)| title.chars().count()).max().unwrap_or(0);
     for ((_, title), told) in wanted.iter().zip(&answers) {
         let words = match Usage::parse(told) {
-            Some(usage) => line(&usage, clock, east),
+            Some(usage) => line(&usage, clock, east) + &last_words(told, clock, east),
             None => Problem::parse(told).map_or_else(|| "said nothing Moonship reads".to_owned(), |problem| problem.words().to_owned()),
         };
         println!("{title:width$}  {words}");
     }
     Ok(())
+}
+
+/// What a person is told after the last reading, where the agent gave no
+/// answer since: `  (read 11:20: Claude Code did not answer within 20 seconds.)`.
+fn last_words(told: &str, now: u64, offset: i64) -> String {
+    let told = J::parse(told).unwrap_or_default();
+    match (told.num("failed"), told.num("read"), told.str("why")) {
+        (Some(_), Some(read), Some(why)) => format!("  (read {}: {why})", when(read as u64, now, offset)),
+        _ => String::new(),
+    }
 }
 
 /// A plan and its windows for a person, the tightest first:

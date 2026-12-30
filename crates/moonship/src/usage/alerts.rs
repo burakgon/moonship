@@ -235,6 +235,15 @@ fn now() -> u64 {
     super::now()
 }
 
+/// The reading an answer of `usage::of` holds, and when it was made; none
+/// where it is the last one told again, as none came since: nothing is new in
+/// it, and a limit it has no more did not renew.
+fn reading(answer: &str, start: u64) -> Option<(Usage, u64)> {
+    let whole = crate::chat::js::J::parse(answer).filter(|told| told.get("failed").is_none())?;
+    let read = whole.num("read").filter(|read| read.is_finite() && *read > 0.0).map_or(start, |read| read as u64);
+    Some((Usage::parse(answer)?, read))
+}
+
 fn watch(first: u64) {
     // Not at the very start: a Core that just came up has other work.
     std::thread::sleep(Duration::from_secs(first));
@@ -255,8 +264,7 @@ fn watch(first: u64) {
                 // Fresh where a reset it waited for has passed.
                 let fresh = state.get(&profile.id).is_some_and(|seen| seen.windows.values().any(|&(at, _)| at <= start));
                 let Ok(answer) = super::of(&profile.id, fresh) else { continue };
-                let Some(usage) = Usage::parse(&answer) else { continue };
-                let read = crate::chat::js::J::parse(&answer).and_then(|j| j.num("read")).filter(|read| read.is_finite() && *read > 0.0).map_or(start, |read| read as u64);
+                let Some((usage, read)) = reading(&answer, start) else { continue };
                 let (told, seen) = judge(state.get(&profile.id), &profile.id, &profile.title, &usage, read, rings.renewed_when, rings.resets_when);
                 news.extend(told);
                 state.insert(profile.id.clone(), seen);
@@ -284,6 +292,18 @@ mod tests {
     fn usage(windows: &[(Kind, &str, f32, u64)], banked: Option<Banked>) -> Usage {
         let windows = windows.iter().map(|&(kind, scope, used, at)| Window { kind, scope: scope.into(), used, resets: Some(at), binds: false }).collect();
         Usage { plan: "Max".into(), windows, banked, ..Usage::default() }
+    }
+
+    #[test]
+    fn the_last_reading_told_again_as_none_came_since_is_no_news() {
+        let answer = |more: &str| format!(r#"{{"read":70,"plan":"Max","windows":[{{"kind":"week","scope":"","used":100,"resets":900,"binds":true}}]{more}}}"#);
+        assert_eq!(reading(&answer(""), 80), Some((usage_of(&answer("")), 70)));
+        assert_eq!(reading(&answer(r#","failed":75,"why":"Claude Code did not answer within 20 seconds.""#), 80), None);
+        assert_eq!(reading(r#"{"read":70,"problem":"signed out"}"#, 80), None);
+    }
+
+    fn usage_of(answer: &str) -> Usage {
+        Usage::parse(answer).unwrap()
     }
 
     #[test]
