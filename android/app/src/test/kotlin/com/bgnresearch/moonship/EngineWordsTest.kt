@@ -227,6 +227,24 @@ class EngineWordsTest {
         assertEquals("cargo bench ile başlayan komutlara her zaman izin ver", words.say("Always allow commands that begin with cargo bench"))
     }
 
+    /** What a row and a notification say of one that waits (`chat::show::wants`): why and what in one line, each as the table says it. */
+    @Test fun whyAndWhatInOneLineAreEachSaid() {
+        for ((english, turkish) in listOf(
+            "To fetch the index · Run cargo add rand?" to "To fetch the index · cargo add rand çalıştırılsın mı?",
+            "It may then use the network. · Allow more access?" to "Ardından ağı kullanabilir. · Daha geniş erişime izin verilsin mi?",
+            "Path is outside the project · Read /etc/hosts?" to "Path is outside the project · /etc/hosts okunsun mu?",
+            "Files the issue · Use linear · create_issue?" to "Files the issue · linear · create_issue kullanılsın mı?",
+            "Red · Blue · Run make?" to "Red · Blue · make çalıştırılsın mı?",
+            // The question first, where it says itself what it is about.
+            "Allow access to e.com? · It may then use the network." to "e.com adresine erişilsin mi? · Ardından ağı kullanabilir.",
+            // Without a question of the table's it stays as it came.
+            "Which color? · Red · Blue" to "Which color? · Red · Blue",
+        )) {
+            assertEquals(turkish, words.say(english))
+            assertEquals(turkish, words.sentences(english))
+        }
+    }
+
     /** A note of taking back (`chat/talk/back.rs`) is made of sentences the table holds one by one. */
     @Test fun aNoteOfSeveralSentencesIsSaidSentenceBySentence() {
         assertEquals("“Fix the parser.” öncesine dönüldü. Dosyalar da geri alındı. O kontrol noktasında bu klasörün içinde olan bir depo, " +

@@ -185,9 +185,10 @@ when the connection is lost first, the phone says that it was not closed.
 port of its server, such as “Dev · 21340”, also when it was started on the
 computer, and **Open** shows its page.
 
-An alert has what the agent asks (0.54): **Allow**, **Don't Allow** or an answer
-of your own, without going into the app. What deletes something is never allowed
-from there, and with Moonship locked an alert names nothing. While Moonship is
+An alert has what the agent asks and why it does (0.54): **Allow**, **Don't
+Allow** or an answer of your own, without going into the app. What deletes
+something is never allowed from there, and with Moonship locked an alert names
+nothing. While Moonship is
 awake the agents at work stand on the Lock Screen and in the Dynamic Island.
 Widgets for the Home Screen and the Lock Screen show who waits for you, who works
 and what your plans have left, and say as of when they know it.

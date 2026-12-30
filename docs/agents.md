@@ -18,6 +18,8 @@ Every agent has a row in the list, under its project, by what its conversation i
 
 Press **⌘J** on Mac or **Ctrl+Shift+J** on Linux to go to the next agent that waits. When one starts to wait and you are not looking at it, Moonship plays a short sound, sends a notification and puts a number on the Dock icon. Settings › Notifications says what rings.
 
+The row, the notification, the bell and your phones say what a chat's agent asks and why, in its own words, so that you know before you go there: “The tests need the network · Run npm ci?”.
+
 Claude Code, Codex, OpenCode, Pi and Antigravity report this by themselves. Any program can: print `OSC 7501`, the protocol they use.
 
 ## As a chat or in a terminal

@@ -84,7 +84,7 @@ With a hardware keyboard, Ctrl+Shift (or Meta) with a key: T for a new tab, W to
 
 Tap the row that waits and answer in its Terminal or its chat. The number on **Notifications** counts what you have not read. Turn on **Notifications** in Settings to hear a sound when an agent starts waiting or is done while the app is open.
 
-An alert has what the agent asks (0.54): allow it, don't, or answer in words of your own, without going into the app. What deletes something is never allowed from there, and with **Lock Moonship** on an alert names nothing. **Show Agents at Work** keeps what they do among your notifications and on the lock screen. **Alerts While Moonship Is Closed** keeps a light connection to your computers for them: it is off at first, and the page says what it costs in battery. Two widgets show who waits for you, who works and what your plans have left, and say as of when they know it. **New Work** is a tile of the quick settings, too.
+An alert has what the agent asks and why it does (0.54): allow it, don't, or answer in words of your own, without going into the app. What deletes something is never allowed from there, and with **Lock Moonship** on an alert names nothing. **Show Agents at Work** keeps what they do among your notifications and on the lock screen. **Alerts While Moonship Is Closed** keeps a light connection to your computers for them: it is off at first, and the page says what it costs in battery. Two widgets show who waits for you, who works and what your plans have left, and say as of when they know it. **New Work** is a tile of the quick settings, too.
 
 ## Chat
 

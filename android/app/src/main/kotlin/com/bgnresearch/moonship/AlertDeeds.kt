@@ -4,8 +4,22 @@ import com.bgnresearch.moonship.bridge.ChatItem
 
 /** What can be done about an alert without opening the app. */
 internal sealed interface AlertDeed {
-    /** The card's own two answers, to card [ask]; its [words] stand whole in the alert. */
-    data class Decide(val ask: String, val yes: String, val yesName: String, val no: String, val noName: String, val words: String) : AlertDeed
+    /** The card's own two answers, to card [ask]. What it [asks], [why] and its [words] stand whole in the alert. */
+    data class Decide(val ask: String, val yes: String, val yesName: String, val no: String, val noName: String, val asks: String, val why: String, val words: String) : AlertDeed {
+        /** All that is shown of it, by which the card is known again. */
+        val shown get() = "$asks\n$why\n$words"
+
+        /** What stands in the one line that is seen beside the answers: what they allow goes first, and why that is asked after it. */
+        fun line(says: EngineWords?): String {
+            val asked = if (asks == RUN) "Run ${words.substringBefore('\n')}?" else asks
+            return listOf(says?.say(asked) ?: asked, told(AskedFor.why(why), says).replace('\n', ' ')).filter { it.isNotBlank() }.joinToString(" · ")
+        }
+
+        /** The whole of it, as the card has it: why it is asked before what is asked for, whose words are not the computer's. */
+        fun whole(says: EngineWords?): String = listOf(says?.say(asks) ?: asks, told(why, says), words).filter { it.isNotBlank() }.joinToString("\n")
+
+        private fun told(text: String, says: EngineWords?) = says?.lines(text) ?: text
+    }
     /** Words go into the conversation. */
     data object Reply : AlertDeed
     /** Only the app shows all there is to see. */
@@ -15,6 +29,8 @@ internal sealed interface AlertDeed {
         /** What stands whole in an alert is no longer than this. */
         private const val MOST = 320
         private const val LINES = 6
+        /** The computer's question for a command. */
+        private const val RUN = "Run this command?"
 
         private val SEEN_WHOLE_IN_THE_APP = listOf("trust", "cut", "partial", "diff", "plan", "folders", "folder", "drawn")
 
@@ -32,9 +48,10 @@ internal sealed interface AlertDeed {
             val code = visible(raw, breaks = false)
             // Signs nobody can see are shown as such in the app alone.
             if (code != raw || code.isBlank() || destroys(code)) return Open
-            val words = listOf(code, json.optString("what"), json.optString("where"), json.optString("why")).filter { it.isNotBlank() }.distinct().joinToString("\n") { visible(it, breaks = false) }
-            if (words.length > MOST || words.lines().size > LINES) return Open
-            return Decide(item.id, yes.optString("id"), yes.optString("name"), no.optString("id"), no.optString("name"), words)
+            val words = listOf(code, json.optString("what"), json.optString("where")).filter { it.isNotBlank() }.distinct().joinToString("\n") { visible(it, breaks = false) }
+            val decide = Decide(item.id, yes.optString("id"), yes.optString("name"), no.optString("id"), no.optString("name"), visible(item.title, breaks = false),
+                visible(json.optString("why").trim(), breaks = false), words)
+            return if (decide.shown.length > MOST || decide.shown.lines().size > LINES) Open else decide
         }
 
         /** Whether [code] may take something away for good, or does what cannot be seen in it. Rather one too many: such a card is only answered in the app. */

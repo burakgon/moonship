@@ -689,6 +689,33 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(ChatWords([:]).sender("Pull requests") == "Pull requests")
     }
 
+    /// What a row and a notification say of one that waits (`chat::show::wants`): why and what in one
+    /// line, each as the table says it.
+    @Test func whyAndWhatInOneLineAreEachSaid() throws {
+        let words = try turkish
+        for (english, said) in [
+            ("To fetch the index · Run cargo add rand?", "To fetch the index · cargo add rand çalıştırılsın mı?"),
+            (
+                "It may then use the network. · Allow more access?",
+                "Ardından ağı kullanabilir. · Daha geniş erişime izin verilsin mi?"
+            ),
+            ("Path is outside the project · Read /etc/hosts?", "Path is outside the project · /etc/hosts okunsun mu?"),
+            ("Files the issue · Use linear · create_issue?", "Files the issue · linear · create_issue kullanılsın mı?"),
+            ("Red · Blue · Run make?", "Red · Blue · make çalıştırılsın mı?"),
+            // The question first, where it says itself what it is about.
+            (
+                "Allow access to e.com? · It may then use the network.",
+                "e.com adresine erişilsin mi? · Ardından ağı kullanabilir."
+            ),
+            // Without a question of the table's it stays as it came.
+            ("Which color? · Red · Blue", "Which color? · Red · Blue"),
+        ] {
+            #expect(words.local(english) == said)
+            #expect(words.sentences(english) == said)
+        }
+        #expect(ChatWords([:]).local("Why · Run make?") == "Why · Run make?")
+    }
+
     /// Who sent a message, as the computer names it (`chat::sender`).
     @Test func aMessagesSenderIsTheComputersName() throws {
         func sender(_ json: [String: Any]) throws -> String? {

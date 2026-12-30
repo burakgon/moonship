@@ -192,7 +192,27 @@ public struct ChatWords: Sendable {
 
     public func local(_ english: String) -> String {
         if let local = whole[english] { return local }
-        return placed(english, in: patterns) ?? english
+        return asked(english) ?? placed(english, in: patterns) ?? english
+    }
+
+    /// What an agent asks for with why, as its computer tells that in one line: "It needs the network · Run npm ci?",
+    /// or the question first where it says itself what it is about. Each of the two as the table says it; nil of any
+    /// other line, and where the question is none of the table's.
+    private func asked(_ english: String) -> String? {
+        let apart = " · "
+        func question(_ words: Substring) -> String? {
+            guard words.hasSuffix("?") else { return nil }
+            let said = local(String(words))
+            return said == words ? nil : said
+        }
+        var from = english.startIndex
+        while let gap = english.range(of: apart, range: from..<english.endIndex) {
+            let (first, last) = (english[..<gap.lowerBound], english[gap.upperBound...])
+            if let asks = question(last) { return sentences(String(first)) + apart + asks }
+            if let asks = question(first) { return asks + apart + sentences(String(last)) }
+            from = gap.upperBound
+        }
+        return nil
     }
 
     /// What the agent says a conversation stands at ("Recap: …"): its own words as they
@@ -286,6 +306,7 @@ public struct ChatWords: Sendable {
             let told = english.components(separatedBy: "\n").map(sentences).joined(separator: "\n")
             return told == english ? local(english) : told
         }
+        if let asks = asked(english) { return asks }
         let parts = Self.sentences(of: english)
         if parts.count > 1, let local = placed(english, in: across) { return local }
         // Where a row has the words before the colon they are no name:

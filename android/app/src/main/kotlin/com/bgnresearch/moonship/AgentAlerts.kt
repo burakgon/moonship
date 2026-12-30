@@ -21,8 +21,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** The words of an alert, in the phone's language, whoever heard it. */
-internal data class AlertWords(val title: String, val text: String)
+/** The words of an alert, in the phone's language, whoever heard it, and what else waits ([more]). */
+internal data class AlertWords(val title: String, val text: String, val more: String = "")
 
 /** What the system shows of agents while the app is out of sight: that one waits, is done, failed or is stopped by its plan, each kind on a channel of its own. An alert of the same
  * conversation takes the place of the one before, however it came here. */
@@ -77,8 +77,7 @@ internal class AgentAlerts(private val app: MoonshipApp) {
             AlertKind.Limit -> R.string.push_limit
         }, news.agent)
         val more = if (news.more > 0) app.resources.getQuantityString(R.plurals.push_more, news.more, news.more) else ""
-        val text = listOf(say(news.words), more).filter { it.isNotEmpty() }.joinToString("\n")
-        post(tag, kind, AlertWords(visibleText(title), text.lines().joinToString("\n", transform = ::visibleText)), listOfNotNull(computer, news.project.ifEmpty { null }, news.row.ifEmpty { null }).joinToString(" · ").ifEmpty { null }, lead, place, deed, silent = quiet)
+        post(tag, kind, AlertWords(visibleText(title), say(news.words).lines().joinToString("\n", transform = ::visibleText), more), listOfNotNull(computer, news.project.ifEmpty { null }, news.row.ifEmpty { null }).joinToString(" · ").ifEmpty { null }, lead, place, deed, silent = quiet)
     }
 
     /** Words of the app alone, with nothing in them of an agent, a computer or a project. */
@@ -97,18 +96,19 @@ internal class AgentAlerts(private val app: MoonshipApp) {
         channels()
         val locked = app.settings.locked
         val opens = if (lead.terminal > 0) opens(lead, tag) else starts()
-        val built = Notification.Builder(app, channel(kind)).setSmallIcon(R.drawable.moonship_mono).setContentTitle(said.title).setContentText(said.text)
+        val decide = (deed as? AlertDeed.Decide)?.takeIf { !locked }
+        fun withMore(text: String) = if (said.more.isEmpty()) text else "$text\n${said.more}"
+        val built = Notification.Builder(app, channel(kind)).setSmallIcon(R.drawable.moonship_mono).setContentTitle(said.title).setContentText(withMore(decide?.line(app.engineWords()) ?: said.text))
             .setContentIntent(opens).setAutoCancel(true).setCategory(if (kind == AlertKind.Done) Notification.CATEGORY_STATUS else Notification.CATEGORY_MESSAGE)
             .setWhen(System.currentTimeMillis()).setShowWhen(true).setVisibility(Notification.VISIBILITY_PRIVATE).hushed(silent)
             .setPublicVersion(Notification.Builder(app, channel(kind)).setSmallIcon(R.drawable.moonship_mono).setContentTitle(app.getString(R.string.app_name))
                 .setContentText(app.getString(NEUTRAL.getValue(kind))).build())
         if (beside != null && !locked) built.setSubText(visibleText(beside))
-        val whole = if (deed is AlertDeed.Decide && !locked) "${said.text}\n${deed.words}" else said.text
-        built.setStyle(Notification.BigTextStyle().bigText(whole))
+        built.setStyle(Notification.BigTextStyle().bigText(withMore(decide?.whole(app.engineWords()) ?: said.text)))
         if (!locked && place.chat.isNotEmpty()) when (deed) {
             is AlertDeed.Decide -> {
-                built.addAction(action(say(deed.yesName), acts(place, "yes") { putExtra(ASK, deed.ask).putExtra(CHOICE, deed.yes).putExtra(WORDS, deed.words) }))
-                built.addAction(action(say(deed.noName), acts(place, "no") { putExtra(ASK, deed.ask).putExtra(CHOICE, deed.no).putExtra(WORDS, deed.words) }))
+                built.addAction(action(say(deed.yesName), acts(place, "yes") { putExtra(ASK, deed.ask).putExtra(CHOICE, deed.yes).putExtra(WORDS, deed.shown) }))
+                built.addAction(action(say(deed.noName), acts(place, "no") { putExtra(ASK, deed.ask).putExtra(CHOICE, deed.no).putExtra(WORDS, deed.shown) }))
             }
             AlertDeed.Reply -> built.addAction(action(app.getString(R.string.alert_reply), acts(place, "reply", fills = true) { putExtra(KEY, UUID.randomUUID().toString()) },
                 RemoteInput.Builder(REPLY).setLabel(app.getString(R.string.alert_reply_to, said.title.take(40))).build()))
@@ -164,8 +164,9 @@ internal class AgentAlerts(private val app: MoonshipApp) {
     }
 }
 
-/** The engine's fixed words as this phone says them, for what is told outside of the app's pages. */
-internal fun Context.engineWords(text: String): String = if (text.isEmpty()) text else EngineWords.of(this, resources.configuration.locales[0].language)?.say(text) ?: text
+/** The engine's fixed words as this phone says them, for what is told outside of the app's pages; null where it says them as they are. */
+internal fun Context.engineWords(): EngineWords? = EngineWords.of(this, resources.configuration.locales[0].language)
+internal fun Context.engineWords(text: String): String = if (text.isEmpty()) text else engineWords()?.say(text) ?: text
 
 /** A button of an alert was pressed, or words were written there. */
 class AlertDeedReceiver : BroadcastReceiver() {

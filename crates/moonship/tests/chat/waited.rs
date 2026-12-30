@@ -31,9 +31,9 @@ fn a_message_that_is_waited_for_prints_its_answer_and_ends_as_its_turn_did() {
     let session = logged(&ms, "--session-id ").split("--session-id ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap().to_owned();
     assert_eq!(sends(&ms, &[&format!("claude:{}", &session[..8]), "--wait", "by its name"]), done("You said: by its name"));
 
-    // It asks something: that is a person's to answer.
+    // It asks something, and says why: that is a person's to answer.
     let (asks, why, code) = sends(&ms, &[&id, "--wait", "approve the bench"]);
-    assert_eq!((asks.as_str(), why.as_str(), code), ("? Run this command?\n    cargo bench idle_frames\n  Answer in a window or on a phone.\n", "", Some(2)));
+    assert_eq!((asks.as_str(), why.as_str(), code), ("? Run this command?\n  Run the benchmark\n    cargo bench idle_frames\n  Answer in a window or on a phone.\n", "", Some(2)));
     let card = card_id(&client.until(|l| l.contains(r#""kind":"ask""#)).join("\n"));
     ms.ok(&["chat", "answer", &id, &card, "allow"]);
     client.until(|l| l.contains("Finished."));

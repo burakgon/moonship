@@ -294,6 +294,8 @@
 "Write %@?" = "%@ yazılsın mı?";
 "Fetch %@?" = "%@ getirilsin mi?";
 "Search the web for %@?" = "Web’de aransın mı: %@?";
+"Read %@?" = "%@ okunsun mu?";
+"Use %@?" = "%@ kullanılsın mı?";
 "Needs your answer" = "Yanıtınızı bekliyor";
 "Not signed in" = "Giriş yapılmamış";
 "Sub-agents work in the background" = "Alt ajanlar arka planda çalışıyor";

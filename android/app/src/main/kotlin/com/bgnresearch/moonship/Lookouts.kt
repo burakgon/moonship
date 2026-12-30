@@ -246,7 +246,7 @@ internal class Lookouts(val app: MoonshipApp, private val scope: CoroutineScope)
             val card = openAsks(line.state?.asks.orEmpty(), line.items).firstOrNull { it.id == ask } ?: return@within Result(R.string.alert_answered, true)
             val deed = AlertDeed.of(card) as? AlertDeed.Decide
             // Only what stood in the alert is allowed, to the letter.
-            if (deed == null || deed.words != shown || choice != if (yes) deed.yes else deed.no) return@within Result(R.string.alert_changed, false)
+            if (deed == null || deed.shown != shown || choice != if (yes) deed.yes else deed.no) return@within Result(R.string.alert_changed, false)
             try {
                 withTimeout(12_000) { line.answer(ask, choice) }
                 Result(if (yes) R.string.alert_allowed else R.string.alert_denied, true)

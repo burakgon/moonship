@@ -38,17 +38,18 @@ internal class AskedFor(
         }
 
         /** The reason a card gives, without that: it stands over what is asked. */
-        fun why(card: JSONObject): String? {
-            val why = (card.opt("why") as? String).orEmpty()
-            return (if (first(card) == null) why else why.substringAfter('\n', "")).ifEmpty { null }
-        }
+        fun why(card: JSONObject): String? = why((card.opt("why") as? String).orEmpty()).ifEmpty { null }
+
+        /** The same of the [words] of one. */
+        fun why(words: String): String = if (first(words) == null) words else words.substringAfter('\n', "")
 
         /** The same of a card that was answered: it stays under the line that leaves, as the command alone says nothing of what it was for. None of one whose
          * words are not its agent's: of a sign-in, or of the question whether a folder is trusted. */
         fun stays(card: JSONObject): String? =
             if (card.optString("state") != "answered" || card.optString("of") != "allow" || card.optBoolean("trust") || card.has("signs")) null else why(card)?.trim()?.ifEmpty { null }
 
-        private fun first(card: JSONObject): String? = (card.opt("why") as? String)?.substringBefore('\n')?.takeIf { it == WHOSE || it.startsWith("$WHOSE: ") }
+        private fun first(card: JSONObject): String? = (card.opt("why") as? String)?.let(::first)
+        private fun first(words: String): String? = words.substringBefore('\n').takeIf { it == WHOSE || it.startsWith("$WHOSE: ") }
     }
 }
 

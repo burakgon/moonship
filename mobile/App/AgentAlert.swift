@@ -115,7 +115,8 @@ struct AlertCard: Codable, Equatable, Sendable {
             let what = item["diff"] != nil ? item["what"]?.string : item["code"]?.string ?? item["what"]?.string
             let asked = ChatVisible.text(what ?? "", breaks: item["code"] != nil)
             let whose = item["why"]?.string.map { ChatVisible.text(ChatWords.local($0)) } ?? ""
-            words = [title, asked, whose].filter { !$0.isEmpty }.joined(separator: "\n")
+            // Why before what, as on the card.
+            words = [title, whose, asked].filter { !$0.isEmpty }.joined(separator: "\n")
             guard Self.isWhole(item), Self.fits(words), !Self.destroys(what ?? "") else { return }
             let choices = item["choices"]?.array ?? []
             let yes = choices.filter { $0["no"]?.bool != true && $0["standing"]?.bool != true }

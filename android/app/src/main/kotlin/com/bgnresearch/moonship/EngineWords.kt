@@ -92,6 +92,7 @@ internal class EngineWords(table: String) {
     fun say(text: String): String {
         if (text.isEmpty()) return text
         whole[text]?.let { return it }
+        asked(text)?.let { return it }
         for (key in placed) {
             val found = key.key.matchEntire(text) ?: continue
             // A sender inside a sentence: "Bunu bir Terminal’deki bir program gönderdi."
@@ -99,6 +100,21 @@ internal class EngineWords(table: String) {
             return key.fill(found) { place -> maker(place) ?: place.takeIf { it.endsWith('.') }?.let(whole::get) ?: place }
         }
         return text
+    }
+
+    /** What an agent asks for with why, as its computer tells that in one line: "It needs the network · Run npm ci?", or the question first where it says
+     * itself what it is about. Each of the two as the table says it; null for any other line, and where the question is none of the table's. */
+    private fun asked(text: String): String? {
+        fun question(words: String) = if (words.endsWith('?')) say(words).takeIf { it != words } else null
+        var at = text.indexOf(APART)
+        while (at >= 0) {
+            val first = text.substring(0, at)
+            val last = text.substring(at + APART.length)
+            question(last)?.let { return sentences(first) + APART + it }
+            question(first)?.let { return it + APART + sentences(last) }
+            at = text.indexOf(APART, at + APART.length)
+        }
+        return null
     }
 
     /** What the agent says a conversation stands at ("Recap: …"): its own words as they are, though one of them may be a sentence of the table, behind the
@@ -136,6 +152,7 @@ internal class EngineWords(table: String) {
             val told = text.split('\n').joinToString("\n", transform = ::sentences)
             return if (told == text) say(text) else told
         }
+        asked(text)?.let { return it }
         val parts = text.split(BREAK)
         if (parts.size > 1) together(text)?.let { return it }
         // Where a row has the words before the colon they are no name: "server could not be taken back: …"
@@ -182,6 +199,8 @@ internal class EngineWords(table: String) {
     }
 
     companion object {
+        /** What stands between why an agent asks and what for. */
+        private const val APART = " · "
         /** Where one sentence ends and the next begins: after its stop, before the spaces and a capital, a digit or a quote. */
         private val BREAK = Regex("(?<=[.!?])(?= +[\\p{Lu}\\d“\"])")
         /** A name and what is said of it: "server: No space left on the disk." */

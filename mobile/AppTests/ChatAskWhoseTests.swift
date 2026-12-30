@@ -82,6 +82,22 @@ import Testing
         for more in others { #expect(try stays(more) == nil, "\(more)") }
     }
 
+    /// A notification has why it is asked where the card has it: before the command.
+    @Test func aNotificationSaysWhyBeforeWhat() throws {
+        func alert(_ why: String) throws -> AlertCard {
+            let json = card("allow", why: why).merging(["kind": "ask", "state": "open"]) { $1 }
+            let item = try #require(ChatItem(json: json))
+            return try #require(AlertCard(item))
+        }
+        let title = ChatWords.local("Run this command?")
+        let asks = try alert("To measure it\nTwice")
+        #expect(asks.words == title + "\nTo measure it\nTwice\ncargo bench")
+        #expect(asks.yes == "allow" && asks.no == "deny")
+        #expect(try alert("").words == title + "\ncargo bench")
+        // What has no room there is answered in the app.
+        #expect(try alert(String(repeating: "word ", count: 60)).yes == nil)
+    }
+
     @Test(arguments: ["allow", "choose"])
     func aPressOnItGoesToTheStepOfTheSubAgent(of: String) async throws {
         let talk = try await ScriptedChat()

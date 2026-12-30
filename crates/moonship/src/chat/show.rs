@@ -9,6 +9,11 @@ use std::io::{self, Write};
 
 /// How many of the files a turn changed are named.
 const NAMED: usize = 4;
+/// How many letters of what goes on its Status says, of what is asked with
+/// why, and of the reason in that.
+const SAYS: usize = 200;
+const ASKS: usize = 360;
+const WHY: usize = 200;
 
 #[derive(Debug, Default)]
 pub struct Show {
@@ -107,11 +112,25 @@ impl Show {
     }
 
     /// Tells the Terminal's Status, when it changed: a chat that waits
-    /// names what it is asked.
+    /// names what it is asked, and why.
     pub fn status(&mut self, state: &J, last_end: Option<&str>, ask: Option<&J>, words: Option<&str>, left: usize) {
         if self.paused {
             return;
         }
+        let report = self.report(state, last_end, ask, words, left);
+        if report != self.status {
+            let mut out = io::stdout().lock();
+            let _ = out.write_all(report.as_bytes());
+            let _ = out.flush();
+            self.status = report;
+        }
+    }
+
+    /// The same as a report of the protocol, which takes no sign of control in
+    /// what is said: with a tab of a command's in it all of it was passed by,
+    /// and the chat stood as one at work while it waited.
+    fn report(&self, state: &J, last_end: Option<&str>, ask: Option<&J>, words: Option<&str>, left: usize) -> String {
+        let line = |said: &str, most: usize| crate::resume::encoded(said.chars().map(|c| if c.is_control() { ' ' } else { c }).take(most).collect::<String>().as_bytes());
         // What comes before the agent speaks for the chat while it goes on,
         // and once it failed: the clone of its repository, a new workspace's
         // setup.
@@ -119,22 +138,14 @@ impl Show {
         let clones = state.get("clone").and_then(|clone| clone.str("folder")).map(|folder| format!("Cloning {}", folder.rsplit('/').next().unwrap_or(folder)));
         let before = clones.as_deref().or_else(|| of_setup("doing")).map(|doing| ("working", doing)).or_else(|| of_setup("failed").map(|failed| ("error", failed)));
         if let Some((status, msg)) = before {
-            let msg = crate::resume::encoded(msg.chars().take(200).collect::<String>().as_bytes());
-            let report = format!("\x1b]7501;state={status}:app={}:msg={msg}\x1b\\", self.app);
-            if report != self.status {
-                let mut out = io::stdout().lock();
-                let _ = out.write_all(report.as_bytes());
-                let _ = out.flush();
-                self.status = report;
-            }
-            return;
+            return format!("\x1b]7501;state={status}:app={}:msg={}\x1b\\", self.app, line(msg, SAYS));
         }
         let stop = crate::plan_stop::PlanStop::of_state(state);
         let phase = state.str("phase").unwrap_or("quiet");
         let (status, kind, msg) = match phase {
             "asking" => {
                 let kind = if ask.is_some_and(|a| matches!(a.str("of"), Some("choose" | "secret")) || super::form::is(a)) { "question" } else { "permission" };
-                ("blocked", kind, ask.map(asked).unwrap_or_else(|| "Needs your answer".to_owned()))
+                ("blocked", kind, ask.map(wants).unwrap_or_else(|| "Needs your answer".to_owned()))
             }
             "working" | "starting" | "compacting" | "stopping" => {
                 ("working", "", state.get("turn").and_then(|t| t.str("doing")).unwrap_or("Thinking").to_owned())
@@ -161,7 +172,7 @@ impl Show {
             },
         };
         let kind = if kind.is_empty() { String::new() } else { format!(":kind={kind}") };
-        let msg = crate::resume::encoded(msg.chars().take(200).collect::<String>().as_bytes());
+        let msg = line(&msg, if phase == "asking" { ASKS } else { SAYS });
         // That its plan stopped it is no failure: told beside the error a
         // reader of before shows as it did (0.29).
         let plan = match stop {
@@ -170,13 +181,7 @@ impl Show {
         };
         // Its agent works at nothing yet, and changes no files.
         let starts = if phase == "starting" { ":starts=1" } else { "" };
-        let report = format!("\x1b]7501;state={status}{kind}:app={}:msg={msg}{plan}{starts}\x1b\\", self.app);
-        if report != self.status {
-            let mut out = io::stdout().lock();
-            let _ = out.write_all(report.as_bytes());
-            let _ = out.flush();
-            self.status = report;
-        }
+        format!("\x1b]7501;state={status}{kind}:app={}:msg={msg}{plan}{starts}\x1b\\", self.app)
     }
 
     /// Tells the Terminal how this conversation opens again: signed with
@@ -521,9 +526,59 @@ fn unmarked(words: &str) -> String {
     text.replace("**", "").replace("__", "").replace('`', "")
 }
 
-/// What a card asks, in one short line for the list, ⌘J, alerts and
-/// phones: "Run cargo bench idle_frames?", "Edit src/render.rs?", "Fetch
-/// example.com?", or the question itself; never only that something is.
+/// The questions that Moonship words, which name no more than the kind of what
+/// is asked for.
+const OURS: [&str; 12] = [
+    "Run this command?",
+    "Make this edit?",
+    "Make these edits?",
+    "Edit this notebook?",
+    "Write this file?",
+    "Read this file?",
+    "Fetch this page?",
+    "Search the web?",
+    "Use this tool?",
+    "Allow more access?",
+    "Send these answers?",
+    "Start on this plan?",
+];
+
+/// What a card asks and why, in one line for the list, ⌘J, the notifications
+/// and the phones, closed ones too. Where Moonship words the question the
+/// reason goes first ("It needs the network · Run npm ci?"): a row has room
+/// for little more, and a command alone says nothing of what it is for. A
+/// question that says itself what it is about goes before it.
+pub fn wants(ask: &J) -> String {
+    let (asked, why) = (asked(ask), in_a_line(super::reason::of(ask)));
+    if why.is_empty() {
+        asked
+    } else if OURS.contains(&ask.str("title").unwrap_or_default()) {
+        format!("{why} · {asked}")
+    } else {
+        format!("{asked} · {why}")
+    }
+}
+
+/// A reason of several lines in one, without its marks, and of a long one the
+/// beginning.
+fn in_a_line(why: &str) -> String {
+    let mut line = String::new();
+    for part in why.lines().map(|part| unmarked(part.trim())).filter(|part| !part.is_empty()) {
+        if !line.is_empty() {
+            line += if line.ends_with(['.', '!', '?', ':', ';', ',', '…']) { " " } else { ". " };
+        }
+        line += &part;
+    }
+    let Some((end, _)) = line.char_indices().nth(WHY) else { return line };
+    // At the end of a word, where one is near.
+    let cut = &line[..end];
+    let cut = cut.rsplit_once(' ').map_or(cut, |(words, _)| if words.len() * 2 > cut.len() { words } else { cut });
+    format!("{}…", cut.trim_end_matches(|c: char| !c.is_alphanumeric()))
+}
+
+/// What a card asks, in one short line: "Run cargo bench idle_frames?", "Edit
+/// src/render.rs?", "Fetch example.com?", or the question itself; never only
+/// that something is.
 pub fn asked(ask: &J) -> String {
     let first = |text: &str| -> String {
         let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
@@ -553,6 +608,8 @@ pub fn asked(ask: &J) -> String {
         ("Run this command?", Some(code), _) => format!("Run {code}?"),
         ("Make this edit?" | "Make these edits?" | "Edit this notebook?", _, Some(what)) => format!("Edit {what}?"),
         ("Write this file?", _, Some(what)) => format!("Write {what}?"),
+        ("Read this file?", _, Some(what)) => format!("Read {what}?"),
+        ("Use this tool?", _, Some(what)) => format!("Use {what}?"),
         ("Fetch this page?", _, Some(what)) => format!("Fetch {}?", host(&what)),
         ("Search the web?", _, Some(what)) => format!("Search the web for {what}?"),
         _ => first(title),
@@ -644,6 +701,50 @@ mod tests {
         assert_eq!(read(""), read(r#","ran":{"line":"sorted"}"#));
     }
 
+    /// As the Terminal hears of a card: what its row, a notification and the
+    /// phones say.
+    fn heard(card: &str) -> Option<(vt::Status, Option<vt::Kind>, Option<String>)> {
+        let report = Show::new("codex", false).report(&J::obj().with("phase", "asking"), None, Some(&J::parse(card).unwrap()), None, 0);
+        let mut screen = vt::Screen::new(80, 24);
+        screen.feed(report.as_bytes());
+        screen.records().first().map(|told| (told.status, told.kind, told.msg.clone()))
+    }
+
+    #[test]
+    fn a_waiting_chat_says_why_beside_what() {
+        let says = |card: &str| {
+            let (status, kind, says) = heard(&format!(r#"{{"of":"allow",{card}}}"#)).expect("a report that the Terminal takes");
+            assert_eq!((status, kind), (vt::Status::Blocked, Some(vt::Kind::Permission)));
+            says.unwrap()
+        };
+        // Behind the reason where the question is Moonship's.
+        assert_eq!(says(r#""title":"Run this command?","code":"node --input-type=module -e '\nimport'","why":"The sandbox blocks **Chromium**. May I run `the check` outside it?""#), "The sandbox blocks Chromium. May I run the check outside it? · Run node --input-type=module -e '?");
+        assert_eq!(says(r#""title":"Run this command?","code":"npm ci","why":"For a sub-agent: Setup\nInstall what it needs\n\nGoes on in the background.""#), "Install what it needs. Goes on in the background. · Run npm ci?");
+        assert_eq!(says(r#""title":"Allow more access?","why":"To fetch the index.\nIt may then use the network.""#), "To fetch the index. It may then use the network. · Allow more access?");
+        assert_eq!(says(r#""title":"Read this file?","what":"/etc/hosts","why":"Path is outside the project""#), "Path is outside the project · Read /etc/hosts?");
+        // Before it where that says itself what it is about.
+        assert_eq!(says(r#""title":"Which color?","why":"Red · Blue""#), "Which color? · Red · Blue");
+        assert_eq!(says(r#""title":"Allow access to crates.io?","code":"cargo add rand","why":"It needs the index""#), "Allow access to crates.io? · It needs the index");
+        // Without one, or with one of Moonship's own, it says what alone.
+        assert_eq!(says(r#""title":"Run this command?","code":"npm ci""#), "Run npm ci?");
+        assert_eq!(says(r#""title":"Do you trust this folder?","trust":true,"what":"/w","why":"It can change files here.""#), "Do you trust this folder?");
+        // Both of them, however long they are.
+        let long = says(&format!(r#""title":"Run this command?","code":"{}","why":"{}""#, "x".repeat(300), "word ".repeat(80)));
+        let (why, what) = long.split_once(" · ").unwrap();
+        assert_eq!((why.chars().count(), why.ends_with("word…"), what.chars().count()), (200, true, 125));
+    }
+
+    /// One tab in a command, and nobody was told that the chat waits.
+    #[test]
+    fn a_chat_that_waits_is_heard_of_whatever_signs_are_in_what_it_asks() {
+        let card = r#"{"of":"allow","title":"Run this command?","code":"awk -F'\t' '{print $1}'\u001b[0m a.tsv","why":"To read\tthe first\u0007 column"}"#;
+        assert_eq!(heard(card).and_then(|(.., says)| says).as_deref(), Some("To read the first  column · Run awk -F' ' '{print $1}' [0m a.tsv?"));
+        let working = J::obj().with("phase", "working").with("turn", J::obj().with("doing", "Running awk\t-F"));
+        let mut screen = vt::Screen::new(80, 24);
+        screen.feed(Show::new("codex", false).report(&working, None, None, None, 0).as_bytes());
+        assert_eq!(screen.records().first().and_then(|told| told.msg.as_deref()), Some("Running awk -F"));
+    }
+
     #[test]
     fn a_waiting_chat_names_what_it_is_asked() {
         let card = |text: &str| asked(&J::parse(text).unwrap());
@@ -653,6 +754,8 @@ mod tests {
         assert_eq!(card(r#"{"of":"allow","title":"Run this command?","code":"cargo bench idle_frames\nmore"}"#), "Run cargo bench idle_frames?");
         assert_eq!(card(r#"{"of":"allow","title":"Make this edit?","what":"src/render.rs"}"#), "Edit src/render.rs?");
         assert_eq!(card(r#"{"of":"allow","title":"Write this file?","what":"notes.md"}"#), "Write notes.md?");
+        assert_eq!(card(r#"{"of":"allow","title":"Read this file?","what":"/etc/hosts"}"#), "Read /etc/hosts?");
+        assert_eq!(card(r#"{"of":"allow","title":"Use this tool?","what":"linear · create_issue","code":"{}"}"#), "Use linear · create_issue?");
         assert_eq!(card(r#"{"of":"allow","title":"Fetch this page?","what":"https://example.com/a?b"}"#), "Fetch example.com?");
         assert_eq!(card(r#"{"of":"choose","title":"Which color?\nRed or blue"}"#), "Which color?");
         assert_eq!(card(r#"{"of":"secret","title":"npm token","what":"Update Moonship on this device to give it here."}"#), "Asks for npm token");

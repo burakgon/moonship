@@ -176,8 +176,8 @@ fn an_approval_shows_the_command_and_claudes_standing_answer_in_words_for_this_c
     let (ms, id, mut client) = claude_chat();
     send(&mut client, "approve the bench");
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
-    // The list, ⌘J and phones are told what is asked.
-    let waits = format!("{id}\tblocked\tpermission\tclaude\tRun cargo bench idle_frames?");
+    // The list, ⌘J and phones are told what is asked, and why.
+    let waits = format!("{id}\tblocked\tpermission\tclaude\tRun the benchmark · Run cargo bench idle_frames?");
     let deadline = patience();
     while !ms.ok(&["status"]).contains(&waits) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["status"]));

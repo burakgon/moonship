@@ -133,6 +133,9 @@ import Testing
         agent(9, "working", "Running the migration")
         host.layout.chats = [8: "0123456789abcdef0123456789abcdef"]
         #expect(host.says(8, words: words) == "cargo bench çalıştırılsın mı?")
+        // Why it asks is the agent's own, and stands before that.
+        agent(8, "blocked", "To measure it · Run cargo bench?")
+        #expect(host.says(8, words: words) == "To measure it · cargo bench çalıştırılsın mı?")
         #expect(host.says(9, words: words) == "Running the migration")
     }
 
