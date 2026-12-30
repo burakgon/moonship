@@ -923,6 +923,7 @@ pub fn keys(view: View, has: bool) {
     let came = REGISTER.with_borrow_mut(|register| {
         let before = register.keys;
         register.keys = if has { Some(view) } else { before.filter(|front| *front != view) };
+        crate::crash::in_front(register.keys.is_some());
         has && before.is_none()
     });
     // Those that stand beside it keep up again with what they show.

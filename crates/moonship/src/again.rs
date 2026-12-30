@@ -181,6 +181,17 @@ fn read(keeper: Keeper) -> io::Result<Held> {
     Ok(held)
 }
 
+/// What opens the App in `bundle` once a process is gone, whose number and
+/// more follow: a program of its own, which outlives this one. `behind` leaves
+/// in front what a person works in.
+pub fn helper(bundle: &Path, behind: bool) -> std::process::Command {
+    use std::os::unix::process::CommandExt;
+    let mut helper = std::process::Command::new(bundle.join(if cfg!(target_os = "linux") { "bin/moonship" } else { "Contents/MacOS/moonship" }));
+    helper.arg("relaunch").args(behind.then_some("--behind")).process_group(0);
+    helper.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    helper
+}
+
 /// `moonship relaunch <pid> <bundle> <keeper> <started>`, which the App
 /// starts as it quits to start the Terminals again: once the App, process
 /// `pid`, is gone, ends that Keeper, which is of another login, and its Core;

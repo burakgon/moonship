@@ -579,6 +579,10 @@ fn open(
         (role == Role::Main && crate::bridge::selected().is_none()).then(|| Updater::new(settings.updates, first)).flatten().unzip();
     // Only what the App runs from as a bundle can be opened anew.
     let again = updater.as_ref().map(|_| again::Again::at_start()).unwrap_or_default();
+    let came_back = !control && updater.is_some() && crate::crash::came_back();
+    if let Some(updater) = updater.as_ref().filter(|_| !control) {
+        crate::crash::opens_again(updater.bundle());
+    }
     let option = settings.option;
     let keymap = Rc::new(super::shortcuts::of_settings(&settings));
     let applied = settings.clone();
@@ -770,6 +774,7 @@ fn open(
         writing: Default::default(),
         welcome: welcome::at_first_start(),
         role,
+        came_back,
         regained: false,
         gave_front: false,
         among: Default::default(),
@@ -1595,6 +1600,8 @@ pub(super) struct Viewer {
     /// The updates of the bundle the App runs from, if it is one that
     /// updates (ADR-0007).
     updater: Option<Updater>,
+    /// A panic ended the App a moment ago, and it opened again: to be said.
+    came_back: bool,
     /// A newer Moonship that a person had put here from elsewhere.
     adopts: adopting::Adopts,
     /// What the App has a helper do once it has quit: the bundle it opens
@@ -5117,6 +5124,9 @@ impl Viewer {
     /// Shows where an update stands; once one is installed, opens the App
     /// anew from it, the Terminals already in it.
     fn follow_update(&mut self, view: View) {
+        if std::mem::take(&mut self.came_back) {
+            self.toast(view, Some(icons::Icon::Problem), "An error closed Moonship, and it opened again. What ran in your terminals went on.", None);
+        }
         let (Some(updater), Some(bar)) = (&self.updater, &mut self.bar) else { return };
         let stage = updater.stage();
         if bar.show_update(stage.shown()) {
@@ -5141,26 +5151,15 @@ impl Viewer {
     /// Quits, and has a helper open the App in `bundle` once it has; before
     /// that it ends `keeper`, where one of another login is to end.
     fn open_anew(&mut self, view: View, bundle: &std::path::Path, keeper: Option<crate::bridge::Keeper>) -> std::io::Result<()> {
-        use std::os::unix::process::CommandExt;
         let keeper = keeper.map(|keeper| [keeper.pid.to_string(), keeper.started.to_string()]);
         let words: Vec<std::ffi::OsString> = std::iter::once(bundle.into()).chain(keeper.into_iter().flatten().map(Into::into)).collect();
         self.relaunched = Some(words.clone());
         if self.control {
             return Ok(());
         }
-        let helper = bundle.join(if cfg!(target_os = "linux") { "bin/moonship" } else { "Contents/MacOS/moonship" });
         // Where a person works in another program, it comes back behind that.
         let behind = self.adopts.waited() && windows::front().is_none();
-        std::process::Command::new(helper)
-            .arg("relaunch")
-            .args(behind.then_some("--behind"))
-            .arg(std::process::id().to_string())
-            .args(words)
-            .process_group(0)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()?;
+        crate::again::helper(bundle, behind).arg(std::process::id().to_string()).args(words).spawn()?;
         self.quit(view);
         Ok(())
     }

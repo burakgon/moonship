@@ -1,14 +1,30 @@
 //! What a crash leaves behind: a report of its own, in
 //! `~/Library/Logs/Moonship`, which never leaves the Mac. macOS keeps a
 //! report of every process that dies, but not what a panic said, nor where
-//! in the source it was.
+//! in the source it was. And the App, which a panic took from under somebody's
+//! hands, opens again.
 
 use std::panic::PanicHookInfo;
-use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The most reports kept: past them the oldest go.
 const KEPT: usize = 20;
+
+/// The bundle of the App that runs here, and since when: nothing where it is
+/// not to come back.
+static RUNS: OnceLock<(PathBuf, Instant)> = OnceLock::new();
+/// Whether a person has a window of it before them.
+static IN_FRONT: AtomicBool = AtomicBool::new(false);
+
+/// An App that ends sooner than this after it began, or after the one before
+/// it ended so, stays closed: it would end again, over and over.
+const RAN: Duration = Duration::from_secs(60);
+const BEFORE: Duration = Duration::from_secs(600);
+/// How long after a report an App that begins is the one that came back.
+const JUST: Duration = Duration::from_secs(60);
 
 /// What a shell says of a command that wrote to a reader that had gone:
 /// 128 and SIGPIPE's number.
@@ -23,15 +39,51 @@ pub fn report_panics(role: &'static str) {
         if role == "cli" && reader_left(said(info)) {
             std::process::exit(READER_LEFT);
         }
-        if let Some(home) = std::env::var_os("HOME") {
-            let _ = write(
-                &Path::new(&home).join(if cfg!(target_os = "linux") { ".local/state/moonship/logs" } else { "Library/Logs/Moonship" }),
-                role,
-                info,
-            );
+        if let Some(logs) = logs() {
+            let before = last(&logs, role);
+            let _ = write(&logs, role, info);
+            if let Some((bundle, since)) = RUNS.get()
+                && comes_back(since.elapsed(), before)
+            {
+                let behind = !IN_FRONT.load(Ordering::Relaxed);
+                let _ = crate::again::helper(bundle, behind).arg(std::process::id().to_string()).arg(bundle).spawn();
+            }
         }
         previous(info);
     }));
+}
+
+fn logs() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| Path::new(&home).join(if cfg!(target_os = "linux") { ".local/state/moonship/logs" } else { "Library/Logs/Moonship" }))
+}
+
+/// This process is the App in `bundle`: a panic that ends it from now on has
+/// it opened again, and what the Keeper holds is there as it was.
+pub fn opens_again(bundle: &Path) {
+    let _ = RUNS.set((bundle.to_owned(), Instant::now()));
+}
+
+/// Whether a person has a window of the App before them, or works in another
+/// program: it comes back in front, or behind that one.
+pub fn in_front(front: bool) {
+    IN_FRONT.store(front, Ordering::Relaxed);
+}
+
+fn comes_back(ran: Duration, before: Option<Duration>) -> bool {
+    ran >= RAN && before.is_none_or(|ago| ago >= BEFORE)
+}
+
+/// How long ago the last panic of a process of this role was.
+fn last(logs: &Path, role: &str) -> Option<Duration> {
+    let of = format!("-{role}-");
+    let named = std::fs::read_dir(logs).ok()?.flatten().filter(|entry| entry.file_name().to_string_lossy().contains(&of));
+    let at = named.filter_map(|entry| entry.metadata().ok()?.modified().ok()).max()?;
+    Some(at.elapsed().unwrap_or_default())
+}
+
+/// Whether the App that begins now is one that came back.
+pub fn came_back() -> bool {
+    logs().and_then(|logs| last(&logs, "app")).is_some_and(|ago| ago < JUST)
 }
 
 fn said<'a>(info: &'a PanicHookInfo<'_>) -> &'a str {
@@ -82,10 +134,48 @@ pub fn civil(days: u64) -> (u64, u64, u64) {
     (yoe + era * 400 + u64::from(month <= 2), month, day)
 }
 
-/// Crashes this process at once if `MOONSHIP_CRASH` names its role: to see
-/// what a crash leaves behind.
+/// Crashes this process if `MOONSHIP_CRASH` names its role, at once or, as in
+/// `app@70`, after so many seconds: to see what a crash leaves behind, and
+/// that the App opens again.
 pub fn if_asked(role: &str) {
-    if std::env::var_os("MOONSHIP_CRASH").is_some_and(|asked| asked == role) {
-        panic!("a crash MOONSHIP_CRASH asked for");
+    let Some(asked) = std::env::var_os("MOONSHIP_CRASH") else { return };
+    let asked = asked.to_string_lossy();
+    let (of, after) = asked.split_once('@').unwrap_or((&asked, ""));
+    if of != role {
+        return;
+    }
+    match after.parse() {
+        Ok(seconds) => drop(std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(seconds));
+            crash();
+        })),
+        Err(_) => crash(),
+    }
+}
+
+fn crash() {
+    panic!("a crash MOONSHIP_CRASH asked for");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_app_comes_back_after_a_panic_but_not_over_and_over() {
+        let logs = std::env::temp_dir().join(format!("ms-crash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&logs);
+        assert_eq!(last(&logs, "app"), None);
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("2026-12-31-000144.112-cli-41.txt"), "").unwrap();
+        assert_eq!(last(&logs, "app"), None);
+        std::fs::write(logs.join("2026-12-31-000145.112-app-42.txt"), "").unwrap();
+        assert!(last(&logs, "app").is_some_and(|ago| ago < JUST));
+        let _ = std::fs::remove_dir_all(&logs);
+
+        let minutes = |of: u64| Duration::from_secs(of * 60);
+        assert!(comes_back(minutes(5), None) && comes_back(minutes(5), Some(minutes(30))));
+        assert!(!comes_back(Duration::from_secs(3), None), "it ends as it opens");
+        assert!(!comes_back(minutes(5), Some(minutes(5))), "it came back five minutes ago");
     }
 }
