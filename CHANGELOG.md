@@ -1,5 +1,15 @@
 # Moonship release notes
 
+## 0.56.2 · 2026-12-30
+
+### Conversations
+
+- A message its agent never began with is sent again as you wrote it, and stands in the chat once. Where the turn failed at once, as with an account that was signed out, a plan that was used up or a service with too much to do, Continue told the agent to “go on where you left off”. With nothing to go on with it looked for something, and could take what another agent does in the same folder for its own work. Where something was under way, Continue goes on with that as before.
+
+### Linux
+
+- A chat of a Moonship that was started over SSH asks for no password in its Terminal any more. It asked at every turn, to keep the computer awake, where nobody read it, and each question counted as a failed sign-in, of which three can lock your account for ten minutes.
+
 ## 0.56.1 · 2026-12-30
 
 ### Usage
