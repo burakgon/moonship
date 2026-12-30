@@ -87,6 +87,7 @@ pub(crate) use kept::beside::{Told as AtWork, left_open};
 pub mod unseen;
 mod unsent;
 pub(crate) mod visuals;
+pub(crate) mod left;
 mod went;
 mod whole;
 mod brief;
@@ -366,6 +367,7 @@ pub fn sweep_daily(restore: Option<std::path::PathBuf>) {
                 let saved = restore.as_deref().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
                 journal::sweep(&saved);
                 crate::conversations::moved::sweep();
+                left::sweep();
                 visuals::sweep();
             }
             // Of keys, those a day old.

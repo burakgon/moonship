@@ -1216,7 +1216,9 @@ moonship projects remove FOLDER [--look | KEY]
   branch it was on, where its agent wrote that down, as Claude Code and Codex
   do. `"wentOn":{"to":"Work","of":"account"}` (from 0.54) is on one that goes on
   under another account or, with `"of":"computer"`, on another computer, for as
-  long as nothing was said here since. `"journal":true` is on a chat
+  long as nothing was said here since. One that was gone back in goes on as a
+  copy, and is listed once (from 0.55.1): what was said after that point is found
+  by `--with`, and goes to the Trash with the copy. `"journal":true` is on a chat
   known only from Moonship's own journal of it (`gemini`, `qwen`, `auggie`,
   `kimi`, `cline`, `droid`): its `id` is the chat's, and it opens as a chat
   alone.

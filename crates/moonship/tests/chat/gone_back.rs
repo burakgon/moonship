@@ -46,6 +46,13 @@ fn transcripts(ms: &Moonship) -> usize {
     std::fs::read_dir(ms.dir.join("home/.claude/projects/stand-in")).unwrap().count()
 }
 
+/// The conversations of Claude Code's that are listed, the newest first: all of
+/// them, or those with `words` in what was said.
+fn listed(ms: &Moonship, words: Option<&str>) -> Vec<String> {
+    let all = ms.ok(&[&["projects", "conversations"][..], &words.map_or_else(Vec::new, |words| vec!["--with", words])[..]].concat());
+    all.split(r#"{"agent":"claude","id":""#).skip(1).filter_map(|one| one.split('"').next()).map(str::to_owned).collect()
+}
+
 /// The conversation the Terminal began with.
 pub(super) fn began_with(ms: &Moonship) -> String {
     log(ms).lines().find_map(|l| l.strip_prefix("interactive ")).unwrap().to_owned()
@@ -101,6 +108,29 @@ fn a_conversation_goes_back_in_its_terminal_and_undo_opens_the_one_it_was() {
     let (_, again) = Client::reach(&ms, &id);
     let again = again.join("\n");
     assert!(again.contains("the third") && again.contains("and on") && !again.contains("Went back"), "{again}");
+}
+
+/// The one it was and the copy are one conversation in the list, where it goes
+/// on; what was said in the one it was is found by its words still.
+#[test]
+fn a_conversation_that_was_gone_back_in_is_listed_once() {
+    let ms = agents();
+    std::fs::write(ms.dir.join("home/own-folders"), "").unwrap();
+    let (_, mut client, first) = said(&ms, &["the second", "the third"]);
+    let old = began_with(&ms);
+    assert_eq!(listed(&ms, None), [old.as_str()]);
+    let to = |client: &mut Client, words: &str| {
+        let answer = back(client, &message(&first, words)).pop().unwrap();
+        field(&answer, "session").unwrap_or_else(|| panic!("{answer}"))
+    };
+    let copy = to(&mut client, "the second");
+    assert_eq!(listed(&ms, None), [copy.as_str()]);
+    assert!(client.ask_lines(r#"{"do":"undo"}"#).last().unwrap().contains(r#""ok":true"#));
+    assert_eq!(listed(&ms, None), [old.as_str()]);
+    let copy = to(&mut client, "the third");
+    client.ask(&format!(r#"{{"do":"send","text":"another third","for":"{copy}"}}"#));
+    client.until(|l| l.contains("Terminal answer to: another third"));
+    assert_eq!((listed(&ms, None), listed(&ms, Some("\"to: the third\""))), (vec![copy], vec![old]));
 }
 
 /// A message makes a going back final, one typed in the Terminal too: Undo

@@ -125,6 +125,7 @@ impl Went {
         unsent::write(&path, &self.json(true).text())?;
         if self.from != to {
             forget(agent, &self.from);
+            super::left::note(agent, &self.from, to);
         }
         Ok(())
     }

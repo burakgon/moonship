@@ -35,6 +35,8 @@ const WITHIN: &str = "within";
 #[derive(Debug, Default)]
 pub(super) struct Rewinds {
     asked: Vec<(String, Option<J>)>,
+    /// The conversation that goes on in a copy of it with the next message.
+    pub was: Option<String>,
 }
 
 /// The id by which Claude Code knows a message of the person's: the one it was
@@ -145,6 +147,7 @@ impl Claude {
             Ok(None) => return Some(Err("Nothing was said in that conversation.".into())),
             Err(why) => return Some(Err(why)),
         }
+        crate::chat::left::note("claude", session, &new);
         self.rest();
         self.guesses_no_more();
         self.leaves_copy();

@@ -2098,6 +2098,11 @@ or thirty days: the next follower has the note with `undo`, or a note `cut-…` 
 conversation is as it was.", its files put back. Where the program opens the copy after all, later than it was waited
 for, the note with `undo` says so then.
 
+The copy is called as the conversation was (0.55.1), also where its agent made that name itself: Claude Code makes one
+for a first message alone. To their person the two are one. `<state>/chats/left/AGENT-SESSION.json` of the one it was
+says what the copy is called by its agent, and `projects conversations` lists that one alone, for as long as nothing is
+said in the other. A chat of its own that goes on in a copy keeps the same.
+
 A Helper's chat takes `send`, `stop`, `answer`, `option` with "mode", `drop`, `go`, `draft` and what reads. A message is
 words alone, at most 16 KB, and so is an answer: files and longer words are refused, and stay with the client. It goes to the
 Helper's record at once, whatever its `when`, and waits there while a turn runs, asks or is held. `edit`, `move` and `now`

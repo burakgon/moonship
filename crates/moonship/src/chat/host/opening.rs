@@ -267,6 +267,7 @@ impl Host {
             What::Undo(files) => {
                 if let Some(went) = self.opens.went.take() {
                     went.over(&agent);
+                    crate::chat::left::undone(&agent, &went.from, went.to.as_deref());
                 }
                 self.talk.undid_there(files.map(|files| files.joined(&[])).as_ref());
                 J::obj().with("session", session)

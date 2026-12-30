@@ -2484,7 +2484,14 @@ impl Driver for Claude {
         self.guesses_no_more();
         self.leaves_copy();
         let fork = super::back::Fork { from: source, at, whole: false };
+        // Its own goes on as that copy; one it was to be a fork of does not.
+        if self.begun {
+            self.rewinds.was = Some(self.session.clone());
+        }
         self.session = uuid_of(&crate::chat::journal_id());
+        if let Some(was) = &self.rewinds.was {
+            crate::chat::left::note("claude", was, &self.session);
+        }
         self.begun = false;
         self.resume = false;
         self.fresh = false;
@@ -2510,6 +2517,7 @@ impl Driver for Claude {
         self.leaves_copy();
         self.session = session.to_owned();
         self.begun = was.str("begun") == Some("yes");
+        self.rewinds.was = None;
         self.fork = super::back::Fork::of(was.get("fork"));
         self.resume = self.begun || transcript(&self.session).is_some();
         Ok(())

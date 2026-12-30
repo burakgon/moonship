@@ -484,7 +484,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # the hook a moment later.
     my $goes_on = sub {
         my ($to) = @_;
-        ($session, $file) = ($to, "$home/projects/stand-in/$to.jsonl");
+        ($session, $file) = ($to, "$place/$to.jsonl");
         $last = $ends->();
         logged("session $session");
         $record->(sessionSince => int(Time::HiRes::time() * 1000));
@@ -710,7 +710,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         return $answers->(error => 'Not enough messages to compact.') if $asked->{do} eq 'compact' && $told_to{few};
         if ($asked->{do} eq 'compact') { logged('mod compacts', $asked->{words} // ''); $answers->(ok => {}); return $compacts->() }
         my $to = $asked->{id} // sprintf('%08x-3333-4333-8333-%012x', $$, int(Time::HiRes::time() * 1000));
-        return $answers->(error => "no conversation $to") if $asked->{id} && !-e "$home/projects/stand-in/$to.jsonl";
+        return $answers->(error => "no conversation $to") if $asked->{id} && !-e "$place/$to.jsonl";
         logged('mod shows', $asked->{id} // 'a new one');
         select undef, undef, undef, 2.5 if delete $told_to{heavy};
         # What stands in the prompt, and what was put aside, stay there.
@@ -887,7 +887,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             # file tells which session it has now.
             my $job = $jobs[$shown];
             $job->{session} = $session = sprintf('%08x-4444-4444-8444-%012x', $job->{pid}, time);
-            $file = "$home/projects/stand-in/$session.jsonl";
+            $file = "$place/$session.jsonl";
             delete @$job{qw(from moved)}; $keeps->($job);
             print "\e]7501;state=working:app=claude-code\e\\";
             $written->($job);
@@ -952,7 +952,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if ($line =~ m{^/resume (\S+)$}) {
             my $to = $1;
             logged("resume $to");
-            if ($told_to{stuck} || !-e "$home/projects/stand-in/$to.jsonl") { $back->(); $draw->(); $say->("No conversation found with session ID: $to"); next }
+            if ($told_to{stuck} || !-e "$place/$to.jsonl") { $back->(); $draw->(); $say->("No conversation found with session ID: $to"); next }
             select undef, undef, undef, 2.5 if delete $told_to{heavy};
             if (delete $told_to{hook}) { $back->(); $draw->(); select undef, undef, undef, 11 }
             $changes->(); $goes_on->($to); $back->(); $draw->(); $say->('resumed'); next;

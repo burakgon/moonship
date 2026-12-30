@@ -5,7 +5,7 @@
 //! and so does every other conversation.
 use super::look::record;
 use super::{Conversation, Elsewhere, find_in, moved, places, title};
-use crate::chat::journal;
+use crate::chat::{journal, left};
 use std::path::{Path, PathBuf};
 
 /// Why one that is open here is not deleted: its program would write it anew.
@@ -26,9 +26,20 @@ pub fn delete(c: &Conversation, others: &[Elsewhere], trash: impl Fn(&Path) -> R
     let main = record(c).ok_or_else(|| shared(c.agent))?;
     // What it was before it went on in another folder is listed no more, but
     // is there still: its words are this conversation's too.
-    let was = moved::was(c.agent, &c.id);
+    let mut was = moved::was(c.agent, &c.id);
     let mut records = vec![(c.id.clone(), main.to_owned())];
-    records.extend(was.iter().filter_map(|id| Some((id.clone(), earlier(c, id, others)?))));
+    records.extend(was.iter().filter_map(|id| Some((id.clone(), earlier(c, id, others)?.file))));
+    // So are those that were gone back in until it was this one, but for one
+    // that is a conversation of its own by now.
+    let mut next = [&[c.id.clone()][..], &was[..]].concat();
+    while let Some(now) = next.pop() {
+        for id in left::went_on_as(c.agent, &now) {
+            let Some(before) = earlier(c, &id, others).filter(|before| !was.contains(&id) && !before.running && left::goes_on(c.agent, &id, before.used).is_some()) else { continue };
+            records.push((id.clone(), before.file));
+            was.push(id.clone());
+            next.push(id);
+        }
+    }
     let chats = if c.only_here() { Vec::new() } else { journal::of_sessions(c.agent, &[&[c.id.clone()][..], &was[..]].concat()) };
     if chats.iter().any(|(chat, _)| journal::held(chat)) {
         return Err(RUNNING.into());
@@ -75,10 +86,10 @@ fn beside(agent: &str, id: &str, path: &Path) -> Vec<PathBuf> {
     all
 }
 
-/// The record of what `c` was as `id`, in the same folder of its agent.
-fn earlier(c: &Conversation, id: &str, others: &[Elsewhere]) -> Option<PathBuf> {
+/// What `c` was as `id`, in the same folder of its agent.
+fn earlier(c: &Conversation, id: &str, others: &[Elsewhere]) -> Option<Conversation> {
     let there = |(agent, home, profile): super::Place| if agent.name == c.agent && profile == c.profile { find_in(agent, &home?, &profile, id) } else { None };
-    places(others).into_iter().find_map(there).map(|found| found.file).filter(|file| *file != c.file)
+    places(others).into_iter().find_map(there).filter(|found| found.file != c.file)
 }
 
 #[cfg(test)]

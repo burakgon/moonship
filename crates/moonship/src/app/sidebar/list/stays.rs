@@ -606,6 +606,8 @@ fn a_failure_that_was_marked_as_done_is_no_sign_of_its_shut_project() {
 #[test]
 fn mine_today_has_nothing_that_a_program_began() {
     let mut bar = orbit_and_atlas();
+    // Now: ten minutes ago was yesterday, a while after midnight.
+    [(Of::Terminal, "1"), (Of::Workspace, "id-orbit"), (Of::Project, "/code/orbit")].into_iter().for_each(|(kind, key)| told(&mut bar, kind, key, 0));
     opens(&mut bar, "atlas", 3);
     told(&mut bar, Of::Terminal, "3", 0);
     a_task_ran_in(&mut bar);

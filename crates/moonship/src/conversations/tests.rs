@@ -562,6 +562,32 @@ fn another_accounts_conversations_are_listed_with_the_profile_that_keeps_them_an
     assert!(theirs.json(true, Some(7)).ends_with(r#","chat":true,"terminal":7,"profile":"claude@work"}"#), "{}", theirs.json(true, Some(7)));
 }
 
+/// Going back in a Terminal has its agent go on in a copy: each time the list
+/// had one more row of the same name.
+#[test]
+fn one_that_was_gone_back_in_is_listed_once_where_it_goes_on() {
+    let id = |name: &str| format!("{name}-{}", std::process::id());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let one = |agent: &'static str, name: &str, used: u64| Conversation { agent, id: id(name), title: "Fix it".into(), folder: "/w/o".into(), used, branch: String::new(), running: false, profile: String::new(), file: PathBuf::new(), journal: None };
+    let listed = |mut all: Vec<Conversation>| {
+        once(&mut all);
+        all.into_iter().map(|c| c.id).collect::<Vec<_>>()
+    };
+    crate::chat::left::note("claude", &id("first"), &id("second"));
+    crate::chat::left::note("claude", &id("second"), &id("third"));
+    let all = || vec![one("claude", "third", now + 90_000), one("claude", "second", now), one("codex", "first", now), one("claude", "first", now - 90_000)];
+    assert_eq!(listed(all()), [id("third"), id("first")]);
+    // Nothing was said in the copy yet, so that there is none.
+    assert_eq!(listed(all().split_off(1)), [id("second"), id("first")]);
+    // One a program has open, and one that something was said in since.
+    let (mut open, mut said) = (all(), all());
+    open[1].running = true;
+    said[3].used = now + 300_000;
+    assert_eq!(listed(open), [id("third"), id("second"), id("first")]);
+    assert_eq!(listed(said), [id("third"), id("first"), id("first")]);
+    [id("first"), id("second")].iter().for_each(|one| crate::chat::left::back("claude", one));
+}
+
 #[test]
 fn a_conversation_is_told_with_where_it_is_open() {
     let c = Conversation { agent: "claude", id: ONE.into(), title: "Fix \"it\" 🚀".into(), folder: "/w/o".into(), used: 1_797_000_000_000, branch: String::new(), running: true, profile: String::new(), file: PathBuf::new(), journal: None };

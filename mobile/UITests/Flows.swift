@@ -1,13 +1,36 @@
 import XCTest
 
+/// Just put on a simulator, or on one that has just started, the app takes a few
+/// seconds over its first launch, and XCTest waits four for it: it is launched
+/// again then, and only the third time that it does not come counts.
+@MainActor
+final class PatientApplication: XCUIApplication {
+    /// Whose failures these are: an expected one ends a flow that stops at its first, and it would count as passed.
+    weak var flow: XCTestCase?
+
+    override func launch() {
+        guard let flow else { return super.launch() }
+        let (stops, slow) = (!flow.continueAfterFailure, XCTExpectedFailure.Options())
+        slow.isStrict = false
+        for _ in 0..<2 {
+            flow.continueAfterFailure = true
+            XCTExpectFailure("The simulator took too long over the app's launch.", options: slow) { super.launch() }
+            flow.continueAfterFailure = !stops
+            if wait(for: .runningForeground, timeout: 10) { return }
+        }
+        super.launch()
+    }
+}
+
 /// Only run by Scripts/ui.sh against the isolated server. A missing test
 /// card fails before any input can be sent to the computer.
 @MainActor
 final class Flows: XCTestCase {
-    private let app = XCUIApplication()
+    private let app = PatientApplication()
 
     /// Held upright: what ran before may have left the device on its side.
     override func setUp() async throws {
+        app.flow = self
         XCUIDevice.shared.orientation = .portrait
         // The computer's card, also for an app that is installed anew as a run begins and has lost its own copy.
         app.launchEnvironment["MS_TEST_CARD"] = ProcessInfo.processInfo.environment["MS_TEST_CARD"]

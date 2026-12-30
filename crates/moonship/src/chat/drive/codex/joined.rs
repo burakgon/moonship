@@ -275,6 +275,9 @@ pub struct Joined {
     /// Codex makes it as the next message is taken. A side question's is
     /// not kept in Codex's list.
     fork: Option<crate::chat::drive::back::Fork>,
+    /// The conversation that goes on as that one after a going back: none of
+    /// a chat that is a fork of another.
+    was: Option<String>,
     side: bool,
     /// Its plan used up, and until when where Codex told it, as last told
     /// the chat.
@@ -415,6 +418,7 @@ impl Joined {
             over: false,
             notes: 0,
             fork: None,
+            was: None,
             side: false,
             limit: None,
             shows: None,
@@ -770,6 +774,9 @@ impl Joined {
         let thread = started.get("thread").cloned().unwrap_or_default();
         self.access_next = self.access_due().map(str::to_owned);
         self.session = thread.str("id").unwrap_or_default().to_owned();
+        if let Some(was) = self.was.take() {
+            crate::chat::left::note("codex", &was, &self.session);
+        }
         self.stands_in(thread.str("cwd"));
         self.events.push(Event::Session(self.session.clone()));
         // The access chosen before it began, for a chat that opens it again.
@@ -2070,6 +2077,9 @@ impl Driver for Joined {
         };
         let at = back.previous.as_deref().and_then(|turn| turn.strip_prefix("t-")).map(str::to_owned);
         let fork = crate::chat::drive::back::Fork { from, at, whole: false };
+        if !self.session.is_empty() {
+            self.was = Some(self.session.clone());
+        }
         self.session.clear();
         self.events.push(Event::Session(String::new()));
         self.events.push(Event::Head(J::obj().with("fork", fork.json())));
@@ -2083,6 +2093,7 @@ impl Driver for Joined {
             return Err("Codex is working: stop it first.".into());
         }
         self.session = was.str("session").unwrap_or_default().to_owned();
+        self.was = None;
         self.fork = crate::chat::drive::back::Fork::of(was.get("fork"));
         // Joined again, so that the server has it loaded.
         if !self.session.is_empty() && self.socket.is_some() {
@@ -2529,6 +2540,7 @@ impl Driver for Joined {
                 self.events.push(Event::Session(String::new()));
                 // The copy it was to go on in after a going back is not of
                 // this one.
+                self.was = None;
                 if self.fork.take().is_some() {
                     self.events.push(Event::Head(J::obj().with("fork", J::Null)));
                 }

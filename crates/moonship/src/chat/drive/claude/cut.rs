@@ -45,14 +45,24 @@ struct Row<'a> {
     session: Result<(usize, usize), usize>,
 }
 
+/// What a conversation is called.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Names {
+    /// As its person gave it a name (`/rename`).
+    given: Option<String>,
+    /// As Claude Code calls it by itself: after its first message, and never
+    /// again in a copy that has messages already.
+    made: Option<String>,
+}
+
 /// Copies what came before record `message` of the transcript `file` into
 /// one of the conversation `session`, in the same folder, under the name the
-/// conversation was given. None where nothing was said before it.
+/// conversation has. None where nothing was said before it.
 pub fn before(file: &Path, message: &str, session: &str) -> io::Result<Option<PathBuf>> {
     let bytes = std::fs::read(file)?;
-    let (mut rows, name) = up_to(&bytes, message)?;
+    let (mut rows, names) = up_to(&bytes, message)?;
     let above = rows.pop().and_then(|row| row.parent);
-    copy(file, &rows, above, session, name.as_deref())
+    copy(file, &rows, above, session, &names)
 }
 
 /// Copies the conversation as it stood while the transcript `file` was `size`
@@ -62,8 +72,8 @@ pub fn before(file: &Path, message: &str, session: &str) -> io::Result<Option<Pa
 pub fn as_it_stood(file: &Path, size: u64, session: &str) -> io::Result<Option<PathBuf>> {
     let bytes = std::fs::read(file)?;
     let last = stood(&bytes, size).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "nothing was said in it"))?;
-    let (rows, name) = up_to(&bytes, &last)?;
-    copy(file, &rows, Some(last), session, name.as_deref())
+    let (rows, names) = up_to(&bytes, &last)?;
+    copy(file, &rows, Some(last), session, &names)
 }
 
 /// The record that the conversation ended with then.
@@ -93,7 +103,8 @@ fn stood(bytes: &[u8], size: u64) -> Option<String> {
 /// The same with record `last` as the end of it, where Claude Code makes no
 /// such copy itself: where the conversation was compacted, or `last` is no
 /// answer, but what a tool gave before a message that was read midway. None
-/// where it does.
+/// where it does. It goes on beside the other, so the name that Claude Code
+/// made for that one is not its own.
 pub fn up_to_it(file: &Path, last: &str, session: &str) -> io::Result<Option<PathBuf>> {
     let bytes = std::fs::read(file)?;
     let is = |line: &str, key: &str, value: &str| line.contains(value) && json::parse_lenient(line).is_some_and(|record| record.get(key).and_then(Value::as_str) == Some(value));
@@ -101,9 +112,9 @@ pub fn up_to_it(file: &Path, last: &str, session: &str) -> io::Result<Option<Pat
     if !lines(&bytes).any(|line| is(line, "subtype", "compact_boundary")) && lines(&bytes).any(answer) {
         return Ok(None);
     }
-    let (rows, name) = up_to(&bytes, last)?;
+    let (rows, names) = up_to(&bytes, last)?;
     let last = rows.last().map(|row| row.uuid.clone());
-    copy(file, &rows, last, session, name.as_deref())
+    copy(file, &rows, last, session, &Names { made: None, ..names })
 }
 
 fn lines(bytes: &[u8]) -> impl Iterator<Item = &str> {
@@ -111,15 +122,13 @@ fn lines(bytes: &[u8]) -> impl Iterator<Item = &str> {
 }
 
 /// The records of a transcript up to and with record `last`, or the message
-/// that was sent with that id, and the name the conversation was given, which
-/// may stand after it.
-fn up_to<'a>(bytes: &'a [u8], last: &str) -> io::Result<(Vec<Row<'a>>, Option<String>)> {
-    let (mut rows, mut found, mut name) = (Vec::new(), false, None);
+/// that was sent with that id, and what the conversation is called, which may
+/// stand after it.
+fn up_to<'a>(bytes: &'a [u8], last: &str) -> io::Result<(Vec<Row<'a>>, Names)> {
+    let (mut rows, mut found, mut names) = (Vec::new(), false, Names::default());
     for line in lines(bytes) {
         let Some(record) = json::parse_lenient(line) else { continue };
-        if let Some(given) = given(&record) {
-            name = Some(given);
-        }
+        names.take(&record);
         if found {
             continue;
         }
@@ -130,11 +139,11 @@ fn up_to<'a>(bytes: &'a [u8], last: &str) -> io::Result<(Vec<Row<'a>>, Option<St
     if !found {
         return Err(io::Error::new(io::ErrorKind::NotFound, "the transcript has no such message"));
     }
-    Ok((rows, name))
+    Ok((rows, names))
 }
 
 /// Writes the line of records from `above` up, and what hangs beside it.
-fn copy(file: &Path, rows: &[Row], above: Option<String>, session: &str, name: Option<&str>) -> io::Result<Option<PathBuf>> {
+fn copy(file: &Path, rows: &[Row], above: Option<String>, session: &str, names: &Names) -> io::Result<Option<PathBuf>> {
     let kept = kept(rows, above);
     let kept: Vec<&Row> = rows.iter().filter(|row| kept.contains(row.uuid.as_str())).collect();
     if !kept.iter().any(|row| row.said) {
@@ -142,7 +151,7 @@ fn copy(file: &Path, rows: &[Row], above: Option<String>, session: &str, name: O
     }
     let path = file.with_file_name(format!("{session}.jsonl"));
     let made = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
-    let written = write(made, &kept, session, name);
+    let written = write(made, &kept, session, names);
     if written.is_err() {
         let _ = std::fs::remove_file(&path);
     }
@@ -171,7 +180,7 @@ fn kept<'a>(rows: &'a [Row], above: Option<String>) -> HashSet<&'a str> {
     kept
 }
 
-fn write(made: std::fs::File, kept: &[&Row], session: &str, name: Option<&str>) -> io::Result<()> {
+fn write(made: std::fs::File, kept: &[&Row], session: &str, names: &Names) -> io::Result<()> {
     let mut to = BufWriter::new(made);
     let id = format!("\"{session}\"");
     for row in kept {
@@ -181,17 +190,29 @@ fn write(made: std::fs::File, kept: &[&Row], session: &str, name: Option<&str>) 
         };
         writeln!(to, "{before}{id}{after}")?;
     }
-    if let Some(name) = name {
-        let named = |kind: &str, key: &str| crate::chat::js::J::obj().with("type", kind).with(key, name).with("sessionId", session).text();
-        writeln!(to, "{}\n{}", named("custom-title", "customTitle"), named("agent-name", "agentName"))?;
+    let named = |kind: &str, key: &str, name: &str| crate::chat::js::J::obj().with("type", kind).with(key, name).with("sessionId", session).text();
+    if let Some(name) = &names.made {
+        writeln!(to, "{}", named("ai-title", "aiTitle", name))?;
+    }
+    if let Some(name) = &names.given {
+        writeln!(to, "{}\n{}", named("custom-title", "customTitle", name), named("agent-name", "agentName", name))?;
     }
     to.flush()
 }
 
-/// The name a line gives the conversation (`/rename`).
-fn given(record: &Value) -> Option<String> {
-    let text = |key: &str| record.get(key).and_then(Value::as_str);
-    (text("type") == Some("custom-title")).then(|| text("customTitle").map(str::to_owned))?
+impl Names {
+    /// What `record` says of them: the last of each kind counts.
+    fn take(&mut self, record: &Value) {
+        let text = |key: &str| record.get(key).and_then(Value::as_str);
+        let (name, key) = match text("type") {
+            Some("custom-title") => (&mut self.given, "customTitle"),
+            Some("ai-title") => (&mut self.made, "aiTitle"),
+            _ => return,
+        };
+        if let Some(said) = text(key) {
+            *name = Some(said.to_owned());
+        }
+    }
 }
 
 /// The record on `line`; none where the line is no record.
@@ -461,6 +482,28 @@ mod tests {
         let text = std::fs::read_to_string(copy).unwrap();
         let last: Vec<&str> = text.lines().skip(2).collect();
         assert_eq!(last, [format!(r#"{{"type":"custom-title","customTitle":"the \"orbit\" one","sessionId":"{NEW}"}}"#), format!(r#"{{"type":"agent-name","agentName":"the \"orbit\" one","sessionId":"{NEW}"}}"#)]);
+    }
+
+    /// Claude Code calls a conversation after its first message alone. A copy
+    /// that went on without the name was "Claude Code" from then on.
+    #[test]
+    fn a_name_claude_code_made_goes_on_with_the_conversation_and_not_with_a_fork() {
+        let made = |name: &str| format!(r#"{{"type":"ai-title","aiTitle":"{name}","sessionId":"{OLD}"}}"#);
+        let mut lines = vec![says("u1", "", "one"), made("Early"), answers("a1", "u1", "msg_1"), says("u2", "a1", "two"), answers("a2", "u2", "msg_2"), made("Login rework")];
+        let after = |lines: &[String], copy: &PathBuf| std::fs::read_to_string(copy).unwrap().lines().skip(lines.iter().filter(|l| l.contains("\"uuid\"")).count()).map(str::to_owned).collect::<Vec<_>>();
+        let named = format!(r#"{{"type":"ai-title","aiTitle":"Login rework","sessionId":"{NEW}"}}"#);
+        let kept = Kept::new("made", &lines);
+        assert_eq!(after(&lines[..3], &before(&kept.file(), "u2", NEW).unwrap().unwrap()), [named.as_str()]);
+        // With one that its person gave it, that one still goes before it.
+        lines.push(format!(r#"{{"type":"custom-title","customTitle":"Mine","sessionId":"{OLD}"}}"#));
+        let kept = Kept::new("made-given", &lines);
+        let copy = before(&kept.file(), "u2", NEW).unwrap().unwrap();
+        assert_eq!(after(&lines[..3], &copy), [named, format!(r#"{{"type":"custom-title","customTitle":"Mine","sessionId":"{NEW}"}}"#), format!(r#"{{"type":"agent-name","agentName":"Mine","sessionId":"{NEW}"}}"#)]);
+        assert_eq!(crate::conversations::claude::named(&copy), Some((true, "Mine".into())));
+        // A copy in the middle of a turn is another conversation beside it.
+        let kept = Kept::new("made-fork", &lines);
+        let fork = up_to_it(&kept.file(), "u2", NEW).unwrap().unwrap();
+        assert!(!std::fs::read_to_string(fork).unwrap().contains("ai-title"));
     }
 
     #[test]

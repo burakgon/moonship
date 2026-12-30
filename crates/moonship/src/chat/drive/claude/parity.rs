@@ -310,6 +310,7 @@ impl Claude {
         self.events.push(Event::Session(self.session.clone()));
         self.events.push(Event::Chosen("begun", "no".into()));
         // The copy it was to go on in after a going back is not of this one.
+        self.rewinds.was = None;
         if self.fork.take().is_some() {
             self.events.push(Event::Head(J::obj().with("fork", J::Null)));
         }
@@ -331,6 +332,7 @@ impl Claude {
         self.session = if crate::resume::uuid(session) { session.to_owned() } else { super::uuid_of(&crate::chat::journal_id()) };
         self.begun = super::transcript(&self.session).is_some();
         // A copy it was to begin as is begun, or the one it was is left.
+        self.rewinds.was = None;
         if self.fork.take().is_some() {
             self.events.push(Event::Head(J::obj().with("fork", J::Null)));
         }

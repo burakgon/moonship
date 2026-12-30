@@ -279,8 +279,17 @@ fn memo() -> std::sync::MutexGuard<'static, Memo> {
 /// whether an agent's database could not be read.
 pub fn list(others: &[Elsewhere]) -> (Vec<Conversation>, bool) {
     let mut memo = memo();
-    let all = list_in(&places(others), &crate::chat::journal::folders(), &mut memo);
+    let mut all = list_in(&places(others), &crate::chat::journal::folders(), &mut memo);
+    once(&mut all);
     (all, memo.unread)
+}
+
+/// One that was gone back in goes on as a copy up to there: it is listed once,
+/// where it goes on. What was said after that is found by its words still
+/// ([`said::search`]). One that a program has open is listed for itself.
+fn once(all: &mut Vec<Conversation>) {
+    let there: HashSet<(&str, String)> = all.iter().map(|c| (c.agent, c.id.clone())).collect();
+    all.retain(|c| c.running || crate::chat::left::goes_on(c.agent, &c.id, c.used).is_none_or(|now| !there.contains(&(c.agent, now))));
 }
 
 /// Each folder here that an agent worked in, by its newest conversations: with
