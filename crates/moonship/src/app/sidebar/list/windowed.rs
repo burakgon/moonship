@@ -19,9 +19,9 @@ impl Entry {
         let window = if heading { self.project_windowed.then_some(OWN) } else { self.elsewhere };
         let (name, more) = match heading {
             // Its first row is of a folder that is not the project's.
-            true if !self.own || self.temp => (self.heading(), ["", "", ""]),
-            true => (self.heading(), [self.aside.as_str(), "", &self.folder]),
-            false => (self.name.as_str(), [self.aside.as_str(), &self.issue, &self.folder]),
+            true if !self.own || self.temp => (self.heading(), ["", "", "", ""]),
+            true => (self.heading(), [self.aside.as_str(), "", "", &self.folder]),
+            false => (self.name.as_str(), [self.aside.as_str(), self.on.as_str(), &self.issue, &self.folder]),
         };
         let said = [name].into_iter().chain(more).chain(window);
         said.filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ")
@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn a_question_keeps_its_line_and_the_tip_tells_of_the_window_too() {
         let mut bar = every_kind();
-        assert_eq!((told(&bar, "asks"), tip(&bar, "workspace local.asks")), (None, "asks · orbit · /ws/asks\nClaude Code · Allow edit?".into()));
+        assert_eq!((told(&bar, "asks"), tip(&bar, "workspace local.asks")), (None, "asks · orbit · ms/asks · /ws/asks\nClaude Code · Allow edit?".into()));
         bar.tell_windows(["work", "asks", "failed", "notes"].map(own).into_iter().chain([project("lumen")]).collect::<Vec<_>>());
         for name in ["work", "asks", "failed", "lumen"] {
             assert_eq!(told(&bar, name).as_deref(), Some("In its own window"), "{name}");
@@ -204,7 +204,7 @@ mod tests {
         for asks in ["Allow edit?", "No such model"] {
             assert!(words(&bar).iter().any(|(word, ..)| word == asks));
         }
-        assert_eq!(tip(&bar, "workspace local.asks"), "asks · orbit · /ws/asks · In its own window\nClaude Code · Allow edit?");
+        assert_eq!(tip(&bar, "workspace local.asks"), "asks · orbit · ms/asks · /ws/asks · In its own window\nClaude Code · Allow edit?");
         assert_eq!(tip(&bar, "temp local.notes"), "notes · /home/notes · In its own window");
         assert_eq!(tip(&bar, "project local.lumen"), "lumen · In its own window");
         assert_eq!(tip(&bar, "workspace local.orbit"), "orbit · next · /code/orbit");
@@ -302,7 +302,7 @@ mod tests {
         see(&mut bar);
         assert_eq!(places(&bar), stood);
         assert_eq!(["work", "empty", "asks"].map(|name| told(&bar, name)), [MAIN; 3].map(|words| Some(words.to_owned())));
-        assert_eq!((told(&bar, "orbit"), tip(&bar, "workspace local.asks")), (None, "asks · orbit · /ws/asks · In the main window\nClaude Code · Allow edit?".into()));
+        assert_eq!((told(&bar, "orbit"), tip(&bar, "workspace local.asks")), (None, "asks · orbit · ms/asks · /ws/asks · In the main window\nClaude Code · Allow edit?".into()));
         let tertiary = Theme::named("dark").unwrap().chrome.tertiary;
         let now = words(&bar);
         assert_eq!(said.iter().filter(|word| !now.contains(word)).collect::<Vec<_>>(), [] as [&(String, i32, i32, Style, Rgb); 0]);

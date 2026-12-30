@@ -178,7 +178,7 @@ internal object KitGallery {
         TabChip(4, TAB, Status.Done, AgentProgram.Codex, tag = "tab-4"),
         TabChip(5, "Bench", Status.Limit, tag = "tab-5"),
         TabChip(6, "Release notes", Status.Failed, tag = "tab-6"),
-        TabChip(7, "Helper", agent = AgentProgram.Antigravity, tag = "tab-7"),
+        TabChip(7, "Helper", agent = AgentProgram.Antigravity, value = "on ms/flaky-test", tag = "tab-7", branch = true),
         TabChip(8, "pane.rs", icon = G.FileText, unsaved = true, value = "Not saved", tag = "tab-8"),
         TabChip(9, "localhost:5173", icon = G.Globe, tag = "tab-9"),
     )
@@ -385,7 +385,7 @@ internal object KitGallery {
     private fun workspace(rows: MenuRows) = with(rows) {
         val turkish = t(com.bgnresearch.moonship.R.string.kit_done) == "Bitti"
         fun say(english: String, words: String) = if (turkish) words else english
-        trio {
+        trio("ms/flaky-test", G.GitBranch) {
             item(say("Changes", "Değişiklikler"), G.Diff, "menu-changes") {}
             item(say("Files", "Dosyalar"), G.Folder, "menu-files") {}
             item("Pull Request", G.GitPullRequest, "menu-pull") {}

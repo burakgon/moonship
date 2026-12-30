@@ -13,6 +13,7 @@ use super::*;
 use self::roots::{Reading, Root};
 use crate::app::card::{self, Paint, tint};
 use crate::app::icons::Icon;
+use crate::app::sidebar::list::cut_middle;
 use crate::app::text_field::visible;
 use crate::review::files::{self, Act, Answer, Call, Catalog, Issue, Kind};
 use std::{
@@ -32,6 +33,11 @@ const SHARE: u32 = 50;
 const WRITING_SHARE: u32 = 20;
 const WRITING: Duration = Duration::from_secs(2);
 const LONGEST: Duration = Duration::from_secs(600);
+
+/// A branch's sign before its name in the head, and the least of a long name
+/// that can be read.
+const SIGN: f64 = 14.;
+const READ: f64 = 72.;
 
 #[derive(Clone)]
 struct Source {
@@ -1004,6 +1010,9 @@ impl Explorer {
             f.describe(&l, out);
             return self.describe_told(&l, out);
         }
+        if let (_, name, Some((r, on))) = self.titled(l.title, scale) {
+            let _ = writeln!(out, "files head {r} {name} on {on}");
+        }
         if self.loading() {
             let _ = writeln!(out, "explorer loading {}", l.list);
         }
@@ -1097,6 +1106,22 @@ impl Explorer {
         (cut || row.path != label).then(|| self.told_path(&row.path))
     }
 
+    /// What the head says: the folder's name, for those of several
+    /// repositories stand in the tree, and after it which branch its files are
+    /// of, whose name gives way last: a worktree is mostly called after it.
+    fn titled(&self, title: Rect, scale: f64) -> (Rect, &str, Option<(Rect, String)>) {
+        let px = |n: f64| (scale * n).round() as i32;
+        let wide = |style: Style, text: &str| (style.wide(text) * scale).ceil() as i32 + 1;
+        let name = self.alone().and_then(|root| Path::new(root.top()).file_name()?.to_str()).unwrap_or("Files");
+        let Some(on) = self.source.as_ref().and_then(|source| source.branch.as_deref()).filter(|on| !on.is_empty()).map(visible) else { return (title, name, None) };
+        let least = px(10. + SIGN) + wide(Style::Note, &on).min(px(READ));
+        let width = wide(Style::Heading, name).min((title.width - least).max(0));
+        let from = width + px(10.);
+        let r = Rect { x: title.x + from, width: (title.width - from).max(0), ..title };
+        let said = cut_middle(Style::Note, &on, r.width - px(SIGN), scale).into_owned();
+        (Rect { width, ..title }, name, Some((r, said)))
+    }
+
     pub(super) fn draw(
         &self,
         view: View,
@@ -1117,9 +1142,12 @@ impl Explorer {
             }
             return;
         }
-        // The folder's name; those of several repositories stand in the tree.
-        let name = self.alone().and_then(|root| Path::new(root.top()).file_name()?.to_str()).unwrap_or("Files");
-        p.text(layout.title, name, Style::Heading, Align::Start, c.label);
+        let (r, name, on) = self.titled(layout.title, scale);
+        p.text(r, name, Style::Heading, Align::Start, c.label);
+        if let Some((r, branch)) = on {
+            p.sized(Rect { width: px(12.), ..r }, Icon::Branch, 11., c.tertiary);
+            p.text(Rect { x: r.x + px(SIGN), width: r.width - px(SIGN), ..r }, &branch, Style::Note, Align::Start, c.tertiary);
+        }
         // The window's one empty state: red only where the folder could not
         // be read.
         if self.rows.is_empty() && self.manage.naming_at(0).is_none() {

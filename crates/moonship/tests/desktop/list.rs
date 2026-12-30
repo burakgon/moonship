@@ -973,9 +973,11 @@ fn a_command_over_a_card_of_the_list_is_the_cards_and_closes_no_tab_behind_it() 
     let mut app = window(&host, "1280 800");
     until(|| rows(&mut app).contains(&"Search".to_owned()));
     let tabs = |app: &mut App| app.scene().lines().filter(|line| line.starts_with("tab ")).map(str::to_owned).collect::<Vec<_>>();
-    // A shell at its prompt, which closes with no question.
+    // A shell at its prompt, which closes with no question. It stands after
+    // the tabs of all that is open in the project, those on its branches too.
+    until(|| tabs(&mut app).len() == 3);
     app.ask("command 2");
-    until(|| tabs(&mut app).len() == 2 && tabs(&mut app)[1].ends_with(" front sh"));
+    until(|| tabs(&mut app).len() == 4 && tabs(&mut app)[3].ends_with(" front sh"));
     let before = tabs(&mut app);
     app.ask("command 304");
     see(&mut app, "\narchived popover ");

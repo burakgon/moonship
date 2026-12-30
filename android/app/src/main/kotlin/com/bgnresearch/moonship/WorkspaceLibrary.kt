@@ -20,12 +20,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** What comes in front once [front] has closed, of what is still [there], by the tabs as they stood [before]: the other pane of its Split, or the tab that opened it
- * as a helper; then the nearest tab of its strip, and then the nearest of its project. The next one before the last, as they move up. */
+ * as a helper; then the nearest tab of its folder, and then the nearest of its strip. The next one before the last, as they move up. */
 internal fun ProjectListing.comesAfter(front: Int, before: Sidebar, there: Set<Int>): Int? {
     before.rows.firstOrNull { front in it.ids }?.ids?.firstOrNull { it in there }?.let { return it }
     before.parents[front]?.takeIf { it in there }?.let { return it }
     val order = before.ordered
-    for (tabs in listOfNotNull(strip(front, order), beside(front, order))) {
+    for (tabs in listOfNotNull(folder(front, order), strip(front, order))) {
         val at = tabs.indexOf(front)
         if (at < 0) continue
         tabs.withIndex().filter { it.value in there }.minWithOrNull(compareBy({ abs(it.index - at) }, { -it.index }))?.let { return it.value }
@@ -177,7 +177,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
         firsts(listing.workspaces.filter { it.id.isNotEmpty() }, listing.temps, ordered, parents) { id -> host.facts[id]?.let(Tab::isAgent) == true }
     }
     val active get() = host.selected?.let(listing::workspace)
-    /** The tabs of the strip: what is open in the folder of the one in front, whatever each was begun as. */
+    /** The tabs of the strip: what is open in the project of the one in front, on a branch or not. The files after them are those of its folder. */
     val tabs: List<Int> get() = if (host.profile.isBridge) host.selected?.let { listing.strip(it, layout.first) ?: listOf(it) }.orEmpty() else host.sidebar.ordered
     val documents by derivedStateOf {
         val workspace = active

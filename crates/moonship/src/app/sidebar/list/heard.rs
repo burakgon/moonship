@@ -89,7 +89,10 @@ impl Bar {
                 let group = &self.list.groups[at];
                 together(&["Project", entry.heading(), self.computer_of(at).unwrap_or_default(), said(group.sum(first).state)]).replacen("Project, ", "Project ", 1)
             }
-            _ => together(&[&entry.name, said(entry.state), &entry.line]),
+            _ => {
+                let on = self.list.on(kind).map(|on| if on == NO_BRANCH { on.to_owned() } else { format!("on {on}") }).unwrap_or_default();
+                together(&[&entry.name, &on, said(entry.state), &entry.line])
+            }
         })
     }
 }
@@ -115,5 +118,18 @@ mod tests {
         }
         assert!(bar.give_list_keys(true));
         assert_eq!(bar.read_out().iter().filter(|(heard, _)| heard.keys).count(), 1);
+    }
+
+    #[test]
+    fn a_row_in_a_folder_of_its_own_says_its_branch_after_its_name() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[2]), ("orbit", "/ws/moves", "Move the tests", "", &[3])]);
+        for id in 1..=3 {
+            agent(&mut bar, id, "working", "");
+        }
+        shown(&mut bar);
+        let all = bar.read_out();
+        for says in ["Flaky test, on ms/flaky-test, at work", "Move the tests, No branch, at work"] {
+            assert!(all.iter().any(|(heard, _)| heard.name.starts_with(says)), "{says}: {:#?}", all.iter().map(|(heard, _)| &heard.name).collect::<Vec<_>>());
+        }
     }
 }

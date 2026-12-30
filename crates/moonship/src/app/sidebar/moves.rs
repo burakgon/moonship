@@ -27,6 +27,8 @@ pub struct Moves {
 
 /// What a menu says of a workspace with nothing else to show.
 pub const ALONE: &str = "There is no other tab to show beside it";
+/// What it says where those beside it have other files.
+pub const APART: &str = "The other tabs work in another folder";
 /// Why a side is not offered: the tab stands on it already.
 pub const THERE: &str = "It stands there already";
 
@@ -36,9 +38,10 @@ impl Bar {
         self.shown.iter().find(|shown| shown.id == id).map(|shown| shown.part).or_else(|| self.browsers.slots.iter().find(|slot| slot.key == id).map(|slot| slot.frame))
     }
 
-    /// The other tabs of the workspace `id` is in, each by its panes.
+    /// The other tabs of the folder `id` is in, each by its panes: beside
+    /// one of another branch it does not go.
     fn other_tabs(&self, id: u32) -> Vec<Vec<u32>> {
-        self.workspace_tabs().into_iter().filter(|tab| !tab.contains(&id)).collect()
+        self.workspace_tabs().into_iter().filter(|tab| !tab.contains(&id) && self.in_one_folder(id, tab[0])).collect()
     }
 
     /// The pane of `tab` a move goes beside: a Terminal, the one used last.
@@ -76,7 +79,7 @@ impl Bar {
         // none.
         let page_alone = self.browsers.page(id).is_some() && self.other_tabs(id).iter().flatten().all(|&other| self.browsers.page(other).is_some());
         let why = if alone {
-            Err(ALONE)
+            Err(if self.workspace_tabs().iter().all(|tab| tab.contains(&id)) { ALONE } else { APART })
         } else if self.is_elsewhere(id) {
             Err("This page is open in another window")
         } else if page_alone {
@@ -110,7 +113,7 @@ impl Bar {
             let others: Vec<u32> = split.iter().copied().filter(|&other| other != id).collect();
             self.beside_in(&others)
         } else {
-            let front = self.selection().map(|front| self.split_of(front)).filter(|tab| !tab.contains(&id));
+            let front = self.selection().map(|front| self.split_of(front)).filter(|tab| !tab.contains(&id) && self.in_one_folder(id, tab[0]));
             match front {
                 Some(tab) => {
                     let target = self.beside_in(&tab);

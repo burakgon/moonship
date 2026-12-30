@@ -279,13 +279,15 @@ private final class ListCasesMarker {}
     }
 
     /// What stands at the head of a row, as the cases tell it: an agent by its
-    /// own word, with the branch it is alone on.
+    /// own word, and which branch it says it works on.
     private static func mark(_ look: RowLook) -> String {
-        switch look.head {
-        case .agent(let program, _): itself(program ?? "moonship") + (look.apart ? "+branch" : "")
-        case .branch: "branch"
-        case .shell: "shell"
-        }
+        let head =
+            switch look.head {
+            case .agent(let program, _): itself(program ?? "moonship")
+            case .branch: "branch"
+            case .shell: "shell"
+            }
+        return head + (look.on.map { "+" + $0 } ?? "")
     }
 
     /// A row as the cases tell it. The words the app translates are said in

@@ -1032,11 +1032,13 @@ private struct InboxLine: View {
         HStack(spacing: 6) {
             // Told apart by its shape too, for whom the ink says little.
             if fresh && plain { beside(Circle().fill(Brand.blue).frame(width: 8, height: 8)) }
+            if row.apart {
+                beside(
+                    Image(systemName: "arrow.triangle.branch").font(.caption)
+                        .foregroundStyle(fresh ? Ink.secondary : Ink.tertiary))
+            }
             Text(verbatim: row.title).font(.body.weight(fresh && plain ? .bold : .medium))
                 .foregroundStyle(fresh ? Color.primary : Ink.secondary)
-            if row.apart {
-                beside(Image(systemName: "arrow.triangle.branch").font(.caption).foregroundStyle(.tertiary))
-            }
             if row.muted { beside(Image(systemName: "bell.slash").font(.footnote).foregroundStyle(.tertiary)) }
         }
     }

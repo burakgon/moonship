@@ -46,26 +46,28 @@ class ProjectDirectoryTest {
         Unit
     }
 
-    /** What is open in one folder of a project stands in one strip, whatever each was begun as: four sessions, each begun with New Work in the project's own folder,
-     * had a strip of one tab each. */
-    @Test fun theTabsOfAFolderStandInOneStrip() {
+    /** What is open in a project stands in one strip, on a branch or not: in the list its rows stand beside each other, and a press on one of them changed all the
+     * tabs. Beside each other in one folder stand those with the same files, whatever each was begun as. */
+    @Test fun theTabsOfAProjectStandInOneStrip() {
         fun row(id: String, folder: String, vararg terminals: Int, root: String = "/orbit", temp: Boolean = false) =
             WorkspaceInfo(id, root.drop(1), root, id, folder, "main", terminals.toList(), temp = temp)
         val listing = ProjectListing(listOf(row("main", "/orbit", 48), row("tests", "/orbit", 42, 45), row("bench", "/orbit", 43), row("apart", "/orbit-apart", 50, 51),
             row("notes", "/notes", 60, root = "/notes"), row("quick", "/tmp/quick", 70, root = "/tmp/quick", temp = true), row("", "/home", 80, 81, root = "/home")))
         // As they stand on the computer, and not as their rows come.
         val order = listOf(42, 50, 43, 60, 48, 45, 70, 81, 80, 51)
-        for (terminal in listOf(42, 43, 45, 48)) assertEquals("$terminal", listOf(42, 43, 48, 45), listing.strip(terminal, order))
-        assertEquals("work in a folder of its own", listOf(50, 51), listing.strip(50, order))
+        val all = listOf(42, 50, 43, 48, 45, 51)
+        for (terminal in all) assertEquals("$terminal", all, listing.strip(terminal, order))
         assertEquals("another project", listOf(60), listing.strip(60, order))
         assertEquals("a session without a project", listOf(70), listing.strip(70, order))
         assertEquals("a folder of no project", listOf(80, 81), listing.strip(81, order))
         assertNull(listing.strip(99, order))
+        for (terminal in listOf(42, 43, 45, 48)) assertEquals("$terminal", listOf(42, 43, 48, 45), listing.folder(terminal, order))
+        assertEquals("on a branch, in a folder of its own", listOf(50, 51), listing.folder(50, order))
+        assertEquals(listOf(70), listing.folder(70, order))
+        assertNull(listing.folder(99, order))
         // One that closed is there no more, though the rows still say so.
-        assertEquals(listOf(43, 48), listing.strip(43, listOf(43, 48, 50)))
-        assertEquals("all of the project", listOf(42, 50, 43, 48, 45, 51), listing.beside(43, order))
-        assertNull(listing.beside(70, order))
-        assertNull(listing.beside(80, order))
+        assertEquals(listOf(43, 48, 50), listing.strip(43, listOf(43, 48, 50)))
+        assertEquals(listOf(43, 48), listing.folder(43, listOf(43, 48, 50)))
     }
 
     /** What has a workspace's ports: the first that a Terminal's programs have; one of no Terminal, and what is no port, are left out. */

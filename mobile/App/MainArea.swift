@@ -374,6 +374,17 @@ struct SessionMenu: View, Equatable {
     var body: some View {
         let item = host.projects.row(for: terminal.id)?.workspace
         let pull = item.flatMap { host.projects.request(of: $0, on: host) }
+        // Which branch this is on stands over what is done there. A heading of
+        // the buttons beside each other is not shown: it is a line of its own.
+        if let on = item?.branchOn {
+            Section {
+                Label {
+                    Text(verbatim: on)
+                } icon: {
+                    Image(systemName: "arrow.triangle.branch")
+                }
+            }
+        }
         ControlGroup {
             Button("Changes", systemImage: "plusminus") { fleet.open(.changes, of: terminal.id, on: host) }
                 .accessibilityIdentifier("workspace-changes")

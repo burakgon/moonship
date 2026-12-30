@@ -656,14 +656,20 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
   back to the tab you used last there. With none open they open its page.
 - The **+** beside the tabs opens a terminal, an agent or the browser in the
   same workspace, in its folder, wherever a shell has gone since.
-- The tabs over the work are all that is open in its folder, however each was
-  begun: work started with words, which has a row of its own in the list, and
-  what you opened with the **+** stand in one strip. A workspace with a folder of
-  its own has its own tabs. When you close one, what stood beside it comes, never
-  the conversation of another project. With the last one of a project closed its
-  [page](#start-a-workspace) comes, for what is next there. As long as you do
-  nothing on it, it makes way for whatever you open elsewhere, and **Undo** brings
-  the tab back.
+- The tabs over the work are all that is open in its project, as they are rows
+  beside each other in the list: work started with words, what you opened with
+  the **+**, and work on a branch in a folder of its own. The tab of such a one
+  has the sign of a branch before its name, and its tip names the branch. Files
+  and Changes, at the right and as tabs, are those of the folder of the tab in
+  front. A split takes only tabs that work in the same folder.
+- Which branch the tab in front works on stands at the right end of the tabs,
+  always at the same place: `main`, or the one it has for itself. A press on it
+  opens Files and Changes, which say it at their head.
+- When you close a tab, what stood beside it comes, one of the same folder before
+  the others, and never the conversation of another project. With the last one of
+  a project closed its [page](#start-a-workspace) comes, for what is next there.
+  As long as you do nothing on it, it makes way for whatever you open elsewhere,
+  and **Undo** brings the tab back.
 - **Close** in the menu of a conversation's row closes it, as the cross of its
   tab does. **Close** and **Rename…** are there for what is on another computer
   too, and leave you where you are. A tab you close can come back for eight
@@ -726,10 +732,11 @@ and it stays so: shut until you write there, or open for twelve hours, also afte
 a restart.
 
 A row says what its conversation is called, and at its end how it goes or how long
-ago you wrote there. A second line stands under it only for a question, and for an
+ago you wrote there. Under the name of work on a branch in a folder of its own
+stands which branch that is. One more line is there only for a question, and for an
 answer or a failure you have not looked at. Once you have, its row is as any other,
 and the chat still says what went wrong and what helps. What an agent does just now
-is in the row’s tip, with its branch and its issue.
+is in the row’s tip, with its issue.
 
 An agent that another one asked for help has a row of its own under the one that
 asked, and a tab right after its tab, from the moment it is opened until it is
@@ -754,8 +761,8 @@ All that is in a project stands one step in under its name. What stands before a
 name says what it is:
 
 - **The mark of an agent**: a conversation with it. Those in the project’s own
-  folder stand beside each other, however they were opened. A small branch after
-  the name says that the conversation works on a branch of its own.
+  folder stand beside each other, however they were opened. One that works on a
+  branch of its own says which, in a small line under its name.
 - **A branch**: a branch with several conversations, or with none yet. They stand
   a step further in, under it.
 - **A prompt**: terminals without an agent, in a folder of their own.

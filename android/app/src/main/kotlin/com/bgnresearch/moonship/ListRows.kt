@@ -346,8 +346,9 @@ internal class TaskRow(computer: String, val entry: Entry) : Row(computer, "w/" 
         val one = agent ?: return entry.time.ago.takeUnless { entry.branches }
         return if (!one.signal.rests) one.since else (if (entry.agents.size > 1 && one.time != NEVER) one.time else entry.time).ago
     }
-    /** It is a conversation on a branch of its own: the branch's mark stands after its name. */
-    val apart get() = entry.workspace.apart && agent?.talks == true
+    /** The branch it works on in a folder of its own, in a line under its name, where that is not the branch's already. Empty where Git stands on none, as in the middle of a rebase: the
+     * line says that, and the row stays as high. */
+    val on: String? get() = entry.workspace.takeIf { it.apart }?.branchOn?.takeIf { it.isEmpty() || it != entry.name }
 
     /** With one agent back to the tab used last there, or to the agent, once that wants the person; where others have rows of their own, each leads to its own. Without a tab it is
      * the project's page, to begin there. */

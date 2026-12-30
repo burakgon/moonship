@@ -18,8 +18,9 @@ internal class MenuRows(private val say: (Int, Array<out Any>) -> String) {
     /** The app's words, as a page says them outside a menu. */
     fun t(@StringRes key: Int, vararg values: Any): String = say(key, values)
 
-    /** The things done most, side by side at the top, each with its icon over its word: three of them, or as many as there are now. */
-    fun trio(rows: MenuGroup.() -> Unit) { said += MenuGroup(null, beside = true).apply(rows) }
+    /** The things done most, side by side at the top, each with its icon over its word: three of them, or as many as there are now. [heading] is what they are about,
+     * and [sign] stands before it. */
+    fun trio(heading: String? = null, sign: G? = null, rows: MenuGroup.() -> Unit) { said += MenuGroup(heading, beside = true, quiet = true, sign = sign).apply(rows) }
 
     /** Rows that belong together. [heading] is what the menu asks, where it is a question ("Snooze until"), or what its rows are about.
      * [apart]: they are about something else than the rest, and come after all of it. [quiet]: the heading asks nothing and names nothing, it only tells something of what
@@ -49,7 +50,7 @@ internal class MenuRows(private val say: (Int, Array<out Any>) -> String) {
     }
 }
 
-internal class MenuGroup(val heading: String?, val beside: Boolean, val apart: Boolean = false, val quiet: Boolean = false) {
+internal class MenuGroup(val heading: String?, val beside: Boolean, val apart: Boolean = false, val quiet: Boolean = false, val sign: G? = null) {
     private val said = mutableListOf<MenuRow>()
     val rows: List<MenuRow> get() = said.sortedBy(MenuRow::danger)
 

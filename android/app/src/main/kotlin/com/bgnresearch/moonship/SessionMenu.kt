@@ -31,6 +31,8 @@ internal class SessionOffers(
     /** A Moonship's tab and not a shell over plain SSH: it has a name, and its folder may have changes. */
     val named: Boolean = true,
     val changed: String? = null, val files: Boolean = true,
+    /** The branch its folder is on; none where that is on none. */
+    val branch: String? = null,
     /** The pull request in a few words; none where there is none. */
     val pull: String? = null,
     val screens: Boolean = false,
@@ -49,7 +51,7 @@ internal class SessionOffers(
 /** "…" of a session, one menu for a chat, a Terminal and a file: the workspace's places, what belongs to what is in front, and its name
  * and its end. A chat has About, where all of it stands that its agent tells. [actions] are the project's own, where there are any. */
 internal fun MenuRows.sessionRows(can: SessionOffers, actions: (MenuRows.() -> Unit)?, act: (SessionAct) -> Unit) {
-    trio {
+    trio(can.branch, G.GitBranch) {
         if (can.named) item(t(R.string.changes), G.Diff, "workspace-changes", can.changed) { act(SessionAct.Changes) }
         if (can.files) item(t(R.string.files), G.Folder, "workspace-files") { act(SessionAct.Files) }
         if (can.pull != null) item(t(R.string.pull_menu), G.GitPullRequest, "workspace-pull", can.pull) { act(SessionAct.Pull) }
@@ -121,6 +123,7 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
     return SessionOffers(
         file = document != null, chat = document == null && room != null, finds = room?.hello?.find == true, named = !session.raw,
         changed = host.projects.active?.let { changedWords(host.ships.looksOf(it).values) },
+        branch = ws?.branchOn?.let(::visibleText)?.ifEmpty { null },
         files = host.canUseFiles || !session.raw, pull = ws?.let { row -> host.request(row)?.let { pullWords(it, row.called(it.number, it.of), watched = host.board.pulls[it.of] != null) } },
         screens = host.canReadVideo,
         turn = if (document == null) state.fleet.turnOffer(host, session.id) else null, computer = host.profile.name,

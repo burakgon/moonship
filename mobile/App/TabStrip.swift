@@ -13,10 +13,10 @@ extension Computer {
         !agent.isEmpty && (projects.catalog?.chatAgents ?? []).contains(AgentName.chatName(agent))
     }
 
-    /// The tabs beside the one in front: the Terminals open in its folder in
-    /// the computer's order, in a folder of no project as well. The keys go
-    /// round the same. A wide screen keeps a Split's panes together under one
-    /// tab.
+    /// The tabs beside the one in front: the Terminals open in its project in
+    /// the computer's order, those on a branch too, and in a folder of no project
+    /// all there. The keys go round the same. A wide screen keeps a Split's panes
+    /// together under one tab.
     var tabOrder: [TerminalID] {
         guard let selected, !comes(in: selected) else { return selected.map { [$0] } ?? layout.ordered }
         return projects.strip(with: selected, in: layout.ordered) ?? layout.ordered
@@ -24,18 +24,15 @@ extension Computer {
 
     /// What comes in front once `front` has closed, of what is still `there`,
     /// by the tabs as they stood `before`: the other pane of its Split, or who
-    /// opened it as a helper; then the nearest tab of its strip, and then the
-    /// nearest of its project. The next one before the last, as they move up.
+    /// opened it as a helper; then the nearest tab of its folder, and then the
+    /// nearest of its strip. The next one before the last, as they move up.
     func comes(after front: TerminalID, before: Sidebar, there: Set<TerminalID>) -> TerminalID? {
         if let pane = before.rows.first(where: { $0.ids.contains(front) })?.ids.first(where: there.contains) {
             return pane
         }
         if let opener = before.parents[front], there.contains(opener) { return opener }
         let order = before.ordered
-        let whole = projects.row(for: front)?.workspace.map { item in
-            Set(projects.group(of: item.root)?.workspaces.flatMap(\.terminals) ?? [])
-        }
-        for tabs in [projects.strip(with: front, in: order), whole.map { order.filter($0.contains) }] {
+        for tabs in [projects.folder(with: front, in: order), projects.strip(with: front, in: order)] {
             guard let tabs, let at = tabs.firstIndex(of: front) else { continue }
             let nearest = tabs.enumerated().filter { there.contains($1) }.min { one, other in
                 let (near, far) = (abs(one.offset - at), abs(other.offset - at))
@@ -171,10 +168,14 @@ struct TabStrip: View {
         let terminals = tabs.compactMap { tab -> TabChips<Chip>.Item? in
             guard let terminal = host.terminals[tab.target] else { return nil }
             let sign = host.sign(of: terminal)
+            // On a branch in a folder of its own, beside its project's.
+            let apart = host.projects.row(for: tab.target)?.workspace.flatMap { $0.isApart ? $0 : nil }
+            let on = apart?.branchOn.map { String(localized: "on \($0)") }
             return TabChips<Chip>.Item(
                 id: .terminal(tab.id), title: title(tab, terminal), sign: sign.sign, agent: sign.agent,
-                shell: sign.shell, testID: "workspace-tab-\(tab.id)", value: host.subtitle(of: tab.target),
-                number: numbers[tab.id])
+                shell: sign.shell, testID: "workspace-tab-\(tab.id)",
+                value: [on, host.subtitle(of: tab.target)].compactMap(\.self).joined(separator: ", "),
+                branch: apart != nil, number: numbers[tab.id])
         }
         let files = files
         return terminals

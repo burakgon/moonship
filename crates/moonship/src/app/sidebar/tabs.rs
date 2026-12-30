@@ -1,8 +1,9 @@
-//! The strip along the top of the card: the tabs of the workspace in front,
-//! and of all others in its folder. A tab shows one Terminal, browser page or
-//! Helper, or the Panes of a Split, a page beside a Terminal among them; open
-//! files and the review of changes come after them.
+//! The strip along the top of the card: the tabs of the project in front, a
+//! branch's with its sign. A tab shows one Terminal, browser page or Helper,
+//! or the Panes of a Split, a page beside a Terminal among them; open files
+//! and the review of changes, those of the folder in front, come after them.
 use super::*;
+use crate::app::projects::Workspace;
 use std::fmt::Write as _;
 
 /// What a tab shows.
@@ -45,6 +46,8 @@ const FEW: usize = 3;
 const MOST: f64 = 220.0;
 const AROUND: f64 = 62.0;
 const GAP: f64 = 4.0;
+/// How wide a branch's sign is before the name of its tab.
+const BRANCH: f64 = 15.;
 /// How the button with the tabs there is no room for counts them: "+3".
 const MORE_STYLE: Style = Style::Pill;
 const FORMS: [(bool, &str); 2] = [(true, "Chat"), (false, "Terminal")];
@@ -69,14 +72,23 @@ fn fit(ideal: &[i32], available: i32) -> Vec<i32> {
 
 impl Bar {
     /// The workspaces of this window whose tabs stand in one strip with those
-    /// of `id`: work begun in a folder is beside what else goes on there, and
-    /// in the list its conversations are equals.
+    /// of `id`: what is open in a project is a row beside the others in the
+    /// list, on a branch or not, and a tab beside them here.
     pub(super) fn strip_of<'a>(&'a self, id: &'a str) -> Vec<&'a str> {
-        let Some(ws) = self.projects.workspaces.iter().find(|ws| ws.id == id) else { return vec![id] };
-        self.projects.workspaces.iter().filter(|other| other.id == id || ws.stands_with(other) && self.here(&other.id)).map(|other| other.id.as_str()).collect()
+        self.alike(id, Workspace::stands_with)
     }
 
-    /// The tabs of the folder in front: each with its Panes, and right after
+    /// Those of them in the same folder.
+    pub(super) fn folder_of<'a>(&'a self, id: &'a str) -> Vec<&'a str> {
+        self.alike(id, Workspace::shares_folder)
+    }
+
+    fn alike<'a>(&'a self, id: &'a str, of: fn(&Workspace, &Workspace) -> bool) -> Vec<&'a str> {
+        let Some(ws) = self.projects.workspaces.iter().find(|ws| ws.id == id) else { return vec![id] };
+        self.projects.workspaces.iter().filter(|other| other.id == id || of(ws, other) && self.here(&other.id)).map(|other| other.id.as_str()).collect()
+    }
+
+    /// The tabs of the project in front: each with its Panes, and right after
     /// it the Helpers opened from it, for as long as they are open.
     pub(super) fn workspace_tabs(&self) -> Vec<Vec<u32>> {
         let mut tabs = Vec::new();
@@ -129,9 +141,16 @@ impl Bar {
         self.workspace_tabs().iter().map(|ids| self.tab_choice(ids)).collect()
     }
 
-    /// Whether two Terminals, Helpers or pages stand in one strip.
-    pub fn in_one_strip(&self, a: u32, b: u32) -> bool {
-        matches!((self.workspace_id(a), self.workspace_id(b)), (Some(a), Some(b)) if a == b || self.strip_of(a).contains(&b))
+    /// Whether two Terminals, Helpers or pages stand in one folder.
+    pub fn in_one_folder(&self, a: u32, b: u32) -> bool {
+        matches!((self.workspace_id(a), self.workspace_id(b)), (Some(a), Some(b)) if a == b || self.folder_of(a).contains(&b))
+    }
+
+    /// The branch of a tab in a folder of its own, which its project's others
+    /// do not stand in.
+    pub(super) fn branch_of(&self, id: u32) -> Option<&str> {
+        let ws = self.workspace_id(id).and_then(|id| self.projects.workspaces.iter().find(|ws| ws.id == id))?;
+        (!ws.temp && ws.folder != ws.root).then(|| list::branch_of(ws).unwrap_or_default())
     }
 
     pub(super) fn strip(&self) -> Rect {
@@ -209,12 +228,16 @@ impl Bar {
             }
         } else if self.panel_fits() || panes {
             // What the panel's button tells never takes the room of a tab,
-            // beside the buttons that open and split one.
+            // beside the buttons that open and split one. The branch before it
+            // leaves two or three of them so much that they can be read.
             let needs = (tabs.len() + self.documents.len()).min(2) as i32 * px(LEAST + GAP) + (1 + i32::from(panes)) * (side + px(GAP));
-            let width = Some(self.pill_width()).filter(|width| end - width - px(GAP) - x - tile >= needs).unwrap_or(side);
-            end -= width;
-            strip.actions.push((Button::Panel, Rect { width, ..square(end) }));
-            end -= px(GAP);
+            let forms = if panes && self.form.is_some() { self.forms_wide() + px(GAP) } else { 0 };
+            let folded = if panes { self.folded_room() } else { 0 };
+            let beside = tile + forms + folded + side + px(super::actions::NAMED) + 2 * px(GAP);
+            let told = Some(self.pill_width()).filter(|width| end - width - px(GAP) - x - tile >= needs).unwrap_or(side);
+            let (width, kept) = self.pill_on(end - x - beside).unwrap_or((told, told));
+            strip.actions.push((Button::Panel, Rect { width, ..square(end - width) }));
+            end -= kept + px(GAP);
         }
         let mut tabs: Vec<_> = tabs.into_iter().map(Tab::Panes).collect();
         tabs.extend(self.documents.iter().map(|document| Tab::File(document.key)));
@@ -281,7 +304,8 @@ impl Bar {
             Tab::Panes(ids) if self.browsers.page(ids[0]).is_none() && self.tab_hue(ids).is_some() => px(crate::app::new_tab::MARK),
             _ => 0,
         };
-        let ideal: Vec<_> = tabs.iter().map(|tab| (self.wide(Style::Tab, &self.tab_title(tab)) + who(tab) + px(AROUND)).clamp(px(LEAST), px(MOST)) + px(GAP)).collect();
+        let sign = |tab: &Tab| matches!(tab, Tab::Panes(ids) if self.branch_of(ids[0]).is_some()).then(|| px(BRANCH)).unwrap_or_default();
+        let ideal: Vec<_> = tabs.iter().map(|tab| (self.wide(Style::Tab, &self.tab_title(tab)) + sign(tab) + who(tab) + px(AROUND)).clamp(px(LEAST), px(MOST)) + px(GAP)).collect();
         let fits = |space: i32| {
             // Beside the page's own tab a tab reads, or it is one press away.
             if page && space < px(LEAST) {
@@ -537,10 +561,12 @@ impl Bar {
                 // nothing else (0.55).
                 let who = self.profile_of(ids[0]).map(|profile| super::super::text_field::visible(self.foot.who(profile))).unwrap_or_default();
                 let asleep = self.speaks(ids).and_then(|id| self.asleep_since(id)).or_else(|| self.page_there_tip(ids[0])).unwrap_or_default();
-                if folder.is_empty() && profile.is_empty() && who.is_empty() && asleep.is_empty() {
+                // Which branch it stands on, where that is not its project's.
+                let branch = self.branch_of(ids[0]).filter(|branch| !branch.is_empty()).map(|branch| format!("On {branch}")).unwrap_or_default();
+                if [profile, &who, &branch, &folder, &asleep].iter().all(|said| said.is_empty()) {
                     return Some(title);
                 }
-                Some(Cow::Owned([title.as_ref(), profile, &who, &folder, &asleep].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ")))
+                Some(Cow::Owned([title.as_ref(), profile, &who, &branch, &folder, &asleep].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ")))
             }
             Tab::File(_) => self.document_tip(x, y).map(Cow::Borrowed),
         }
@@ -593,11 +619,17 @@ impl Bar {
     }
 
     /// The icon and name of a tab, in its colors: a page's with the agents
-    /// that work with it, in grey after its title.
+    /// that work with it, in grey after its title. A branch's has its sign
+    /// before the name, where the tab has room for more than that.
     pub(super) fn tab_face(&self, ids: &[u32], r: Rect, ink: Rgb, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-        let x = r.x + self.px(32.);
+        let mut x = r.x + self.px(32.);
         let title = self.tab_title(&Tab::Panes(ids.to_vec())).into_owned();
         let end = r.x + r.width - self.px(10.);
+        if self.branch_of(ids[0]).is_some() && end - x > self.px(40.) {
+            let mut p = Paint { marks, scale: self.scale };
+            p.sized(Rect { x, width: p.px(11.), ..r }, Icon::Branch, 11., theme.chrome.secondary);
+            x += p.px(BRANCH);
+        }
         if let [key] = ids[..]
             && self.browsers.page(key).is_some()
         {
@@ -764,7 +796,7 @@ impl Bar {
         for (button, rect) in &self.tabs.actions {
             if *button != Button::Sidebar || !self.listed() {
                 let words = match button {
-                    Button::Panel if rect.width > self.px(size::TAB) => self.pill_words(),
+                    Button::Panel if rect.width > self.px(size::TAB) => self.pill_words(*rect),
                     Button::Form(form) if self.form == Some(*form) => " shown".into(),
                     Button::Run | Button::OpenIn | Button::Folded => self.action_words(*button),
                     Button::More => format!(" +{}", self.tabs.more.len()),
@@ -780,7 +812,6 @@ impl Bar {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::projects::Workspace;
 
     /// Orbit with Terminals 1 and 2, the first in front, and Atlas with 9.
     fn orbit() -> Bar {
@@ -844,31 +875,46 @@ mod tests {
         assert_eq!(tip(&bar), "Fix the login · /code/orbit");
     }
 
-    /// Work begun in the project's own folder is a row of its own and stands in
-    /// the strip of that folder; a branch in another folder has its own strip,
-    /// and what is in no project stands alone.
+    /// Work begun in the project's own folder, and work on a branch in a folder
+    /// of its own, are rows beside each other in the list and tabs beside each
+    /// other here; what is in no project stands alone.
     #[test]
-    fn what_is_open_in_one_folder_of_a_project_stands_in_one_strip() {
+    fn what_is_open_in_a_project_stands_in_one_strip_a_branch_with_its_sign() {
         let mut bar = orbit();
         for (id, folder, temp, terminals) in [("colours", "/code/orbit", false, vec![3, 4]), ("branch", "/code/orbit-fix", false, vec![5]), ("temp", "/code/orbit", true, vec![6])] {
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
             let of = bar.projects.workspaces[0].clone();
-            bar.projects.workspaces.push(Workspace { id: id.into(), added: bar.projects.workspaces.len(), folder: folder.into(), name: id.into(), own: false, temp, terminals, ..of });
+            bar.projects.workspaces.push(Workspace { id: id.into(), added: bar.projects.workspaces.len(), folder: folder.into(), name: id.into(), branch: "ada/fix".into(), own: false, temp, terminals, ..of });
         }
         bar.projects.index();
         let strip = |bar: &mut Bar, id: u32| {
             bar.look_at(id);
             bar.workspace_tabs()
         };
-        let one = [vec![1], vec![2], vec![3], vec![4]];
-        for id in 1..=4 {
+        let one = [vec![1], vec![2], vec![3], vec![4], vec![5]];
+        for id in 1..=5 {
             assert_eq!(strip(&mut bar, id), one, "{id}");
         }
-        assert_eq!((strip(&mut bar, 5), strip(&mut bar, 6), strip(&mut bar, 9)), (vec![vec![5]], vec![vec![6]], vec![vec![9]]));
-        assert!(bar.in_one_strip(1, 4) && bar.in_one_strip(4, 2) && !bar.in_one_strip(1, 5) && !bar.in_one_strip(6, 1) && !bar.in_one_strip(1, 9));
+        assert_eq!((strip(&mut bar, 6), strip(&mut bar, 9)), (vec![vec![6]], vec![vec![9]]));
+        // Whose files are others is no place for a Pane, nor for a page.
+        assert!(bar.in_one_folder(1, 4) && bar.in_one_folder(4, 2) && !bar.in_one_folder(1, 5) && !bar.in_one_folder(6, 1) && !bar.in_one_folder(1, 9));
+        bar.look_at(1);
+        assert_eq!([1, 5].map(|id| bar.tab_moves(id).right), [Ok(()), Err(moves::APART)]);
+        // The branch's says so before its name, and which it is in its tip.
+        assert_eq!([1, 3, 5, 6].map(|id| bar.branch_of(id)), [None, None, Some("ada/fix"), None]);
+        bar.lay_out((1800, 900), 1.0);
+        let theme = Theme::named("dark").unwrap();
+        let signs = |bar: &Bar, id: u32| {
+            let mut marks = Vec::new();
+            bar.tab_face(&[id], bar.tab_rect(id).unwrap(), theme.chrome.label, &theme, &mut marks);
+            marks.iter().filter(|mark| matches!(mark, Mark::Icon { icon: Icon::Branch, .. })).count()
+        };
+        assert_eq!([1, 3, 5].map(|id| signs(&bar, id)), [0, 0, 1]);
+        let tab = bar.tab_rect(5).unwrap();
+        assert!(bar.tab_tip(f64::from(tab.x + 4), f64::from(tab.y + 4)).unwrap().contains(" · On ada/fix"));
         // As the window has them, not by which work was begun first.
         bar.sidebar.rows.rotate_right(4);
-        assert_eq!(strip(&mut bar, 1), [vec![3], vec![4], vec![1], vec![2]]);
+        assert_eq!(strip(&mut bar, 1), [vec![3], vec![4], vec![5], vec![1], vec![2]]);
     }
 
     #[test]

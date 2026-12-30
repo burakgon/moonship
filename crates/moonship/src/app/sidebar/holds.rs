@@ -688,7 +688,7 @@ mod tests {
         // Alone, the main window has it all.
         let (listed, bar) = see(&MAIN, &[]);
         assert_eq!(listed, lit(&all, "workspace orbit"));
-        assert_eq!((bar.focus(), bar.workspace_tabs(), source(&bar)), (Some(1), vec![vec![1], vec![2]], Some("id-orbit")));
+        assert_eq!((bar.focus(), bar.workspace_tabs(), source(&bar)), (Some(1), vec![vec![4], vec![1], vec![2], vec![3]], Some("id-orbit")));
         // Nothing moves in its list as others open, nor in its numbers; in
         // front is the first of what stayed.
         let open = [orbit.clone(), port.clone(), api.clone()];
@@ -701,7 +701,7 @@ mod tests {
         let (listed, bar) = see(&orbit, &open);
         assert_eq!(listed, lit(&all[..4], "workspace orbit"));
         assert_eq!(numbers(&bar), ["id-orbit", "id-skip", "start 7", "id-fix"]);
-        assert_eq!((bar.focus(), bar.workspace_tabs(), source(&bar)), (Some(1), vec![vec![1], vec![2]], Some("id-orbit")));
+        assert_eq!((bar.focus(), bar.workspace_tabs(), source(&bar)), (Some(1), vec![vec![4], vec![1], vec![2], vec![3]], Some("id-orbit")));
         // A workspace's: its row under the heading of its project.
         let (listed, bar) = see(&port, &open);
         assert_eq!(listed, ["project atlas", "workspace port*"]);
@@ -738,7 +738,7 @@ mod tests {
         assert_eq!(bar.workspace_tabs(), Vec::<Vec<u32>>::new());
         bar.show_new_work(Some(Page { of: Some("id-atlas".into()), behind: false }));
         assert!(rows(&mut bar).contains(&"workspace atlas*".to_owned()));
-        assert_eq!(bar.workspace_tabs(), [vec![5]]);
+        assert_eq!(bar.workspace_tabs(), [vec![5], vec![6]]);
         bar.show_new_work(None);
         // Each has one: none is left to offer.
         bar.tell_windows(vec![orbit.clone(), atlas]);
@@ -784,7 +784,7 @@ mod tests {
         tell(&core, &mut main);
         tell(&core, &mut other);
         assert_eq!((main.focus(), other.focus()), (Some(8), Some(9)));
-        assert_eq!(other.workspace_tabs(), [vec![3], vec![9]]);
+        assert_eq!(other.workspace_tabs(), [vec![4], vec![1], vec![2], vec![3], vec![9]]);
         // Looking at what is in another window is no way to have it here.
         main.look_at(9);
         assert_eq!((main.focus(), main.asked_for(9)), (Some(8), None));

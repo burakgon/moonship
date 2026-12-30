@@ -98,6 +98,8 @@ struct TabChips<ID: Hashable>: View {
         var symbol: String?
         /// What goes on there, which VoiceOver says after the name.
         var value: String?
+        /// It is on a branch of its own, whose sign stands before the name.
+        var branch = false
         /// The number that leads to it with ⌘, in place of its sign while that is held.
         var number: Int?
     }
@@ -202,6 +204,7 @@ struct TabChips<ID: Hashable>: View {
                 } else {
                     TabSign(sign: tab.sign, agent: tab.agent, shell: tab.shell, symbol: tab.symbol)
                 }
+                if tab.branch { ListMark(program: nil, branch: true, size: 13).foregroundStyle(Ink.secondary) }
                 Text(verbatim: tab.title)
                     .font(.footnote.weight(on ? .semibold : .regular))
                     .lineLimit(1).truncationMode(.middle)

@@ -193,14 +193,12 @@ fn rows(bar: &Bar) -> Vec<String> {
                 let state = if group.lost() { "lost" } else { says.state.word() };
                 let mark = match says.lead {
                     // By the word it has for itself.
-                    Lead::Agent(who, ..) => {
-                        let word = crate::agents::Agent::offered(who).map_or(who, |agent| agent.word());
-                        format!("{word}{}", if says.apart { "+branch" } else { "" })
-                    }
-                    Lead::Branch => "branch".into(),
-                    Lead::Shell => "shell".into(),
-                    Lead::Page => "page".into(),
+                    Lead::Agent(who, ..) => crate::agents::Agent::offered(who).map_or(who, |agent| agent.word()),
+                    Lead::Branch => "branch",
+                    Lead::Shell => "shell",
+                    Lead::Page => "page",
                 };
+                let mark = says.on.map_or_else(|| mark.to_owned(), |on| format!("{mark}+{on}"));
                 vec![deep, what.into(), says.name.into(), state.into(), says.age.into(), says.line.unwrap_or_default().into(), mark, number(says.pull)]
             }
             _ => return None,

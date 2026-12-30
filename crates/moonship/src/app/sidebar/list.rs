@@ -15,6 +15,7 @@ pub mod by_keys;
 mod cases;
 mod drawers;
 mod drawing;
+pub(in crate::app) use drawing::cut_middle;
 mod heard;
 pub mod kept;
 pub(in crate::app::sidebar) mod layout;
@@ -218,6 +219,9 @@ pub struct Entry {
     /// It works in a folder of its own, and not in its project's: on a branch
     /// of its own, whose mark and pull request its row tells.
     apart: bool,
+    /// The branch it is on there, as its row says it under its name. Work in
+    /// the project's own folder says none.
+    on: String,
     /// The issue it works on, as its branch or its name tells it: "#31".
     issue: String,
     /// What the one agent says that asks most of the user, for how long, and
@@ -960,6 +964,17 @@ pub(super) fn branch_name(ws: &Workspace) -> &str {
     if ws.named || ws.on().is_empty() { &ws.name } else { ws.on() }
 }
 
+/// What a row says where Git stands on no branch in a folder of its own, as in the
+/// middle of a rebase: it stays as high as it is.
+const NO_BRANCH: &str = "No branch";
+
+/// The branch a workspace is on, by its name: of a piece of work in several
+/// repositories that are no more on one, that of the first.
+pub(super) fn branch_of(ws: &Workspace) -> Option<&str> {
+    let each = ws.repositories.iter().filter(|_| ws.folder != ws.root).map(|one| one.branch.as_str());
+    std::iter::once(ws.on()).chain(each).find(|branch| !branch.is_empty())
+}
+
 /// How much two names have in common from the start.
 fn alike(a: &str, b: &str) -> usize {
     a.char_indices().zip(b.chars()).take_while(|((_, one), other)| one == other).last().map_or(0, |((at, c), _)| at + c.len_utf8())
@@ -1267,6 +1282,7 @@ impl Bar {
             aside: if temp { String::new() } else { self.called(&start.root, &start.project) },
             folder: String::new(),
             apart: false,
+            on: String::new(),
             issue: String::new(),
             line: start.failed.clone().or_else(|| start.far.clone()).unwrap_or_else(|| "Starting…".into()),
             told: start.failed.is_some(),
@@ -1335,6 +1351,7 @@ impl Bar {
             aside: String::new(),
             folder: self.abbreviate(&one.folder),
             apart: false,
+            on: String::new(),
             issue: String::new(),
             line,
             told: failed,
@@ -1488,6 +1505,7 @@ impl Bar {
             },
             folder: self.abbreviate(&ws.folder),
             apart: ws.folder != ws.root,
+            on: if ws.temp || ws.folder == ws.root { String::new() } else { super::super::text_field::visible(branch_of(ws).unwrap_or(NO_BRANCH)) },
             issue: issue.map(|issue| format!("#{issue}")).unwrap_or_default(),
             line: if leaving {
                 "Deleting…".into()
@@ -2033,6 +2051,11 @@ impl Bar {
             return;
         }
         self.describe_windowed(out);
+        for place in &self.list.places {
+            if let Some((on, (group, entry))) = self.list.on(place.kind).zip(self.list.entry(place.kind)) {
+                let _ = writeln!(out, "row-on {}.{} {} {on}", group.name, word(&entry.name), place.rect);
+            }
+        }
         self.describe_keyed(out);
         for (rect, action) in self.fixed() {
             let (name, text) = match action {
@@ -2367,9 +2390,9 @@ mod tests {
         let rows = shown(&mut bar);
         let placed: Vec<_> = rows.iter().map(|(name, x, height, _)| (name.as_str(), *x, *height)).collect();
         // The project's own folder is its heading, and what is in it stands a
-        // step in, in one column. A second line is for what is said to the
-        // person.
-        assert_eq!(placed, [("workspace orbit", 10, 30), ("agent 3", 36, 28), ("workspace Flaky_test", 36, 42), ("agent 1", 36, 28), ("agent 4", 36, 28), ("agent 6", 36, 28)]);
+        // step in, in one column. A line under a name is for the branch it is
+        // on, and one more for what is said to the person.
+        assert_eq!(placed, [("workspace orbit", 10, 30), ("agent 3", 36, 28), ("workspace Flaky_test", 36, 56), ("agent 1", 36, 28), ("agent 4", 36, 28), ("agent 6", 36, 28)]);
         assert_eq!(rows[3].3, "quiet front - Claude Code | Looks right");
         assert_eq!(rows[4].3, "quiet back - Codex | ");
         assert_eq!(rows[5].3, "quiet back - Claude Code | Ended");
@@ -2547,7 +2570,7 @@ mod tests {
             (words, icons)
         };
         let (still, signs) = drawn(&bar);
-        assert_eq!((still.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), signs), (vec!["#128", "Flaky test"], vec![Icon::Claude, Icon::Spinner(0), Icon::Close, Icon::Branch]));
+        assert_eq!((still.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), signs), (vec!["#128", "Flaky test", "ms/flaky-test"], vec![Icon::Claude, Icon::Spinner(0), Icon::Close, Icon::Branch]));
         // Under the pointer its buttons stand there; what it is stays told.
         bar.pointer = middle(&bar, "workspace local.Flaky_test");
         assert_eq!(drawn(&bar), (still[1..].to_vec(), vec![Icon::Claude, Icon::Branch, Icon::Check, Icon::Clock]));
@@ -2836,12 +2859,12 @@ mod tests {
         agent(&mut bar, 3, "working", "Second opinion");
         let rows = |bar: &mut Bar| shown(bar).into_iter().map(|(name, x, height, _)| (name, x, height)).collect::<Vec<_>>();
         let row = |name: &str, x, height| (name.to_owned(), x, height);
-        assert_eq!(rows(&mut bar)[1..3], [row("workspace Flaky_test", 36, 28), row("helper 3", 62, 28)]);
+        assert_eq!(rows(&mut bar)[1..3], [row("workspace Flaky_test", 36, 42), row("helper 3", 62, 28)]);
         // With two of them the branch has a row for itself, by its own name,
         // which says nothing to the person. They stand under it, and a Helper
         // under the one that opened it.
         agent(&mut bar, 2, "blocked", "Which port?");
-        let under = [row("workspace ms/flaky-test", 36, 28), row("agent 1", 62, 28), row("helper 3", 88, 28), row("agent 2", 62, 42), row("workspace Plain", 36, 28)];
+        let under = [row("workspace ms/flaky-test", 36, 28), row("agent 1", 62, 28), row("helper 3", 88, 28), row("agent 2", 62, 42), row("workspace Plain", 36, 42)];
         assert_eq!(rows(&mut bar)[1..], under);
         // A press on each leads to its own, and one on the branch to the one
         // they were in last.
@@ -2851,6 +2874,54 @@ mod tests {
         // The room at the left of a row is the row's.
         let agent = bar.list.places.iter().find(|place| matches!(place.kind, Kind::Agent(..))).unwrap().rect;
         assert_eq!(bar.list_action_at(12., f64::from(agent.y + agent.height / 2)), goes_to(1));
+    }
+
+    /// On a branch in a folder of its own: which one, its name does not say.
+    #[test]
+    fn a_row_says_the_branch_it_is_on_under_its_name_unless_that_is_its_name() {
+        let mut bar = listing(&[
+            ("orbit", "", "orbit", "next", &[1]),
+            ("orbit", "/code/orbit", "Beside it", "next", &[2]),
+            ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[3]),
+            ("orbit", "/ws/plain", "ms/plain", "ms/plain", &[4]),
+            ("orbit", "/ws/moves", "Move the tests", "", &[5]),
+        ]);
+        for id in 1..=5 {
+            agent(&mut bar, id, "idle", "Ready");
+        }
+        wrote(&mut bar, &[1, 2, 3, 4, 5].map(|id| (id, 60)));
+        bar.projects.workspaces[1].own = false;
+        bar.projects.workspaces[4].git = true;
+        let height = |bar: &mut Bar, row: &str| {
+            let rows = shown(bar);
+            rows.iter().find(|(name, ..)| name == row).unwrap_or_else(|| panic!("{row}: {rows:?}")).2
+        };
+        let said = |bar: &Bar| -> Vec<String> {
+            let scene = bar.describe();
+            scene.lines().filter_map(|line| line.strip_prefix("row-on ")).map(|line| line.splitn(6, ' ').enumerate().filter(|(at, _)| matches!(at, 0 | 5)).map(|(_, word)| word).collect::<Vec<_>>().join(" ")).collect()
+        };
+        assert_eq!(["agent 1", "workspace Beside_it", "workspace Flaky_test", "workspace ms/plain", "workspace Move_the_tests"].map(|row| height(&mut bar, row)), [28, 28, 42, 28, 42]);
+        // Git stands on none in the middle of a rebase: the row keeps its line.
+        assert_eq!(said(&bar), ["local.Flaky_test ms/flaky-test", "local.Move_the_tests No branch"]);
+        // What is said to the person has a line of its own under that.
+        agent(&mut bar, 3, "blocked", "Allow edit?");
+        assert_eq!(height(&mut bar, "workspace Flaky_test"), 56);
+        let theme = Theme::named("dark").unwrap();
+        let row = bar.list.places.iter().find(|place| bar.list.on(place.kind) == Some("ms/flaky-test")).unwrap().rect;
+        let mut marks = vec![];
+        bar.list_marks(&theme, &mut marks);
+        let words: Vec<_> = marks.iter().filter_map(|mark| if let Mark::Label { text, y, .. } = mark { (row.y..row.y + row.height).contains(y).then(|| (text.to_string(), y - row.y)) } else { None }).collect();
+        let at = |word: &str| words.iter().find(|(text, _)| text == word).unwrap().1;
+        assert!(at("Flaky test") < at("ms/flaky-test") && at("ms/flaky-test") < at("Allow edit?"), "{words:?}");
+        // In several repositories it is the one all are on, or else the
+        // first's.
+        let of = |name: &str, branch: &str| crate::app::projects::Repository { name: name.into(), branch: branch.into(), ..Default::default() };
+        bar.projects.workspaces[4].git = false;
+        for (branches, says) in [(["ms/a", "ms/a"], "ms/a"), (["ms/a", "ms/b"], "ms/a"), (["", "ms/b"], "ms/b")] {
+            bar.projects.workspaces[4].repositories = vec![of("web", branches[0]), of("api", branches[1])];
+            shown(&mut bar);
+            assert_eq!(said(&bar)[1], format!("local.Move_the_tests {says}"));
+        }
     }
 
     /// Where a picture of another app's window goes while a shell is in
@@ -2947,11 +3018,13 @@ mod tests {
         let (x, y) = middle(&bar, "project-sign local.orbit").unwrap();
         assert_eq!(bar.list_tip(x, y).as_deref(), Some("Go to Flaky test · Allow edit?"));
         assert_eq!(bar.heading_at(x, y).map(|heading| heading.root).as_deref(), Some("/code/orbit"));
-        // It is drawn once, where it is pressed, with the pointer on the row
-        // and without: what comes in under the pointer stands beside it.
+        // It is drawn once in the list, where it is pressed, with the pointer
+        // on the row and without: what comes in under the pointer stands
+        // beside it.
+        let side = bar.width() as i32;
         let signs = |bar: &Bar| {
             let marks = bar.marks(&Theme::named("dark").unwrap());
-            marks.iter().filter_map(|mark| if let Mark::Icon { icon: Icon::Question, x, .. } = mark { Some(*x) } else { None }).collect::<Vec<_>>()
+            marks.iter().filter_map(|mark| if let Mark::Icon { icon: Icon::Question, x, .. } = mark { (*x < side).then_some(*x) } else { None }).collect::<Vec<_>>()
         };
         let still = signs(&bar);
         assert_eq!(still.len(), 1);

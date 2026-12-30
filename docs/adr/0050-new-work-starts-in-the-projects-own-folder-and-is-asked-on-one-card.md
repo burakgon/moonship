@@ -73,3 +73,24 @@ Work begun with words in a project's own folder is a row of its own, and it had 
 - **One row for the folder again, with all of it as its tabs**: the words that name a piece of work would go out of the list, and with them the way to find it.
 - **A strip for each piece of work, with the others named beside it**: two kinds of tabs in one line, to say that they are apart, which nobody had asked.
 - **One strip for one folder, a row for each piece of work** (chosen).
+
+## Addendum, 2026-12-30: what is open in a project stands in one strip, and a branch says its name
+
+One strip for one folder left one kind of work out: that on a branch, in a folder of its own. In the list its row stood beside the project's other conversations as one of them, with a sign after its name that was small and pale. Over the work it had a strip of its own. Its person had four conversations in a project, one of them on a branch, saw four rows and three tabs, and asked why that one looked as if it had been taken out of the others and why the list did not say so. The strip went by the folder and the list by the project, and nobody could see which of the two a tab was missing by.
+
+- **The strip has everything that is open in the project of what is in front**, on a branch or not, in the order of the window's tabs. A press on any row of a project changes which tab is in front and never which tabs there are. What is in no project stands alone, as before, and a window of its own for one workspace has only that one's tabs.
+- **A tab on a branch has its sign before its name**, in the window and on both phones: there it is read with the name, and is not cut away with its end.
+- **Which branch it is stands there in words.** A sign says that there is a branch and not which one, and its person said at once that nobody would know. In the list the branch has a small line under the name of the work, which keeps the whole width for its own name; where that is the branch's already, there is none. Over the work one place says it, whatever is in front: the end of the strip in the window, in the button that opens the panel, with `main` too, and the head of that panel once it is open, over Changes as over Files; on a phone the head of the session's menu.
+- **No tab moves for it.** The end of the strip keeps the room of the longest branch name among its tabs, a name there has a sixth of the strip at the most, cut in its middle, and where two or three tabs could not be read beside it there is only the icon, whose tip says the branch.
+- **What needs the same files still goes by the folder**: a split, a page of the browser beside a Terminal, the files that are open and the review of changes. The menu of a tab says so where the only tabs beside it are of another folder.
+- **What closes gives way to the nearest of its own folder first**, then to the nearest in the strip: whoever closes one of two tabs on a branch goes on with the other.
+- **"+" opens beside what is in front**, in its folder and on its branch, as before.
+
+### Considered options
+
+- **Leave the strips apart, and show it in the list**, as a heading for each branch or a line between them: it would explain a difference that nobody had asked for, with a row more for every branch that has one conversation.
+- **Groups in the strip, with a line between the folders**: two kinds of tabs in one line again, and the least room where there are the most tabs.
+- **The files of all folders in one strip, too**: two files of the same name from two branches, side by side, are the mistake that a folder of its own is there to prevent.
+- **The sign alone, with the branch in the tip**: built first. A tip is found by who looks for it, and a phone has none.
+- **The branch's name in the tab, or after the name in the row**: it takes the room of the words by which the work is known, and every other tab of the project gets smaller for it.
+- **One strip for one project, a branch with its sign there and its name in the list and over the work** (chosen).

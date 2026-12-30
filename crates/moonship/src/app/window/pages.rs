@@ -308,6 +308,8 @@ impl Viewer {
         let front = bar.browsers.active == Some(number);
         let order = bar.tab_order();
         let at = order.iter().position(|&id| id == key);
+        // Those of its own folder come before the others of the strip.
+        let of_its: Vec<bool> = order.iter().map(|&id| bar.in_one_folder(id, key)).collect();
         // As a tab it opens again between the same two.
         let between = at.map(|at| at.checked_sub(1).map_or(Place::First, |before| Place::After(order[before])));
         if hide {
@@ -320,7 +322,10 @@ impl Viewer {
             let next = match dock {
                 Dock::Beside(terminal) => Some(terminal),
                 // One that another window shows would come over with that.
-                Dock::Tab(_) => at.and_then(|at| order[at + 1..].iter().chain(order[..at].iter().rev()).copied().find(|&id| !bar.is_elsewhere(id))),
+                Dock::Tab(_) => at.and_then(|at| {
+                    let near = || (at + 1..order.len()).chain((0..at).rev());
+                    near().filter(|&i| of_its[i]).chain(near()).map(|i| order[i]).find(|&id| !bar.is_elsewhere(id))
+                }),
             };
             match next.filter(|&id| bar.has_terminal(id)) {
                 Some(id) => self.comes_in_front(view, id),
@@ -361,7 +366,7 @@ impl Viewer {
             // From a page back to its Terminal; else to the page used last
             // here, or a new one.
             Command::Browser if bar.browsers.active.is_some() => {
-                if let Some(id) = bar.focus().filter(|&id| bar.in_one_strip(id, here)) {
+                if let Some(id) = bar.focus().filter(|&id| bar.in_one_folder(id, here)) {
                     self.look_at(view, id);
                 }
             }

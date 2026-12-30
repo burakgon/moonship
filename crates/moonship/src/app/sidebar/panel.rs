@@ -1,9 +1,11 @@
 //! The panel at the right tells what changed in the workspace in front, or
 //! lists its files. What is in it belongs to the window; its place, its
 //! width and the choice between the two are here.
+use super::list::{branch_of, cut_middle};
 use super::*;
 use crate::app::projects::Workspace;
 use crate::app::shipping::{Pill, Pulse};
+use crate::app::text_field::visible;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Panel {
@@ -52,6 +54,14 @@ const CARD: f64 = 420.0;
 /// window.
 const TERMINAL: f64 = 640.0;
 const PILL_GAP: f64 = 8.0;
+/// The panel's icon in its button, with the room around it, where that says
+/// something before it.
+const PILL_ICON: f64 = 10. + 16. + 10.;
+/// A branch's sign before its name there, and the least and the most of that:
+/// no more than a sixth of the strip.
+const SIGN: f64 = 12. + 4.;
+const READ: f64 = 72.;
+const NAMED: f64 = 240.;
 
 impl Bar {
     /// The room there is for a panel, in pixels.
@@ -265,15 +275,37 @@ impl Bar {
         matches!(self.pill.filter(|_| self.panel().is_none()), Some(Pill::Held(1.., _)))
     }
 
+    /// Which branch what is in front is on, by its name: the one place over the
+    /// work that says it, whatever the work is. The panel says it itself while
+    /// it is open.
+    fn pill_branch(&self) -> Option<String> {
+        let ws = self.workspace_in_front().filter(|_| self.panel().is_none() && self.new_work.is_none())?;
+        branch_of(ws).map(visible)
+    }
+
     /// How wide the panel's button is, with what it says beside its icon.
     pub(super) fn pill_width(&self) -> i32 {
-        let parts = self.pill_parts();
-        if parts.is_empty() {
-            return self.px(size::TAB);
-        }
-        let texts: i32 = parts.iter().map(|(text, _)| self.pill_text(text) + self.px(PILL_GAP)).sum();
-        let mark = if self.pill_mark() { self.px(14. + 5.) } else { 0 };
-        self.px(10. + 16. + 10.) + texts + mark
+        if self.pill_parts().is_empty() { self.px(size::TAB) } else { self.pill_least() }
+    }
+
+    fn pill_least(&self) -> i32 {
+        let texts: i32 = self.pill_parts().iter().map(|(text, _)| self.pill_text(text) + self.px(PILL_GAP)).sum();
+        self.px(PILL_ICON) + texts + if self.pill_mark() { self.px(14. + 5.) } else { 0 }
+    }
+
+    /// The same with the branch before that, of whose name as much is said as
+    /// there is room for in `most`, and the room it keeps: that of the longest
+    /// name among the tabs of the strip, so that they stay where they are as
+    /// another comes to the front. None where the name could not be read.
+    pub(super) fn pill_on(&self, most: i32) -> Option<(i32, i32)> {
+        let name = self.pill_branch()?;
+        let beside = self.pill_least() + self.px(SIGN + PILL_GAP);
+        let wide = |name: &str| self.pill_text(name).min(self.px(NAMED)).min((self.strip().width / 6).max(self.px(READ)));
+        let said = wide(&name).min(most - beside);
+        let there = self.workspace_in_front().map(|ws| self.strip_of(&ws.id)).unwrap_or_default();
+        let names = there.into_iter().filter_map(|id| branch_of(self.projects.find(id)?));
+        let kept = names.map(|name| wide(&visible(name))).max().unwrap_or(0).min(most - beside).max(said);
+        (said >= wide(&name).min(self.px(READ))).then_some((beside + said, beside + kept))
     }
 
     fn pill_text(&self, text: &str) -> i32 {
@@ -288,6 +320,13 @@ impl Bar {
             p.fill(r, 8., c.hover);
         }
         let mut x = r.x + p.px(10.);
+        let left = r.width - self.pill_least();
+        if let Some(name) = self.pill_branch().filter(|_| left > 0) {
+            p.sized(Rect { x, width: p.px(12.), ..r }, Icon::Branch, 12., c.tertiary);
+            let named = Rect { x: x + p.px(SIGN), width: left - p.px(SIGN + PILL_GAP), ..r };
+            p.text(named, &cut_middle(Style::Pill, &name, named.width, self.scale), Style::Pill, Align::Start, if over { c.label } else { c.secondary });
+            x += left;
+        }
         if self.pill_mark() {
             p.sized(Rect { x, width: p.px(14.), ..r }, Icon::Warn, 14., c.status[4]);
             x += p.px(14. + 5.);
@@ -300,8 +339,16 @@ impl Bar {
         p.sized(Rect { x, width: p.px(16.), ..r }, Icon::Panel, 16., if over { c.label } else { c.secondary });
     }
 
-    pub(super) fn pill_words(&self) -> String {
-        self.pill_parts().into_iter().map(|(text, _)| format!(" {text}")).collect()
+    pub(super) fn pill_words(&self, r: Rect) -> String {
+        let on = self.pill_branch().filter(|_| r.width > self.pill_least()).map(|name| format!(" on {name}"));
+        on.into_iter().chain(self.pill_parts().into_iter().map(|(text, _)| format!(" {text}"))).collect()
+    }
+
+    /// What the pointer resting on it says: the branch whole, which it may have
+    /// cut or had no room for.
+    pub(super) fn pill_tip(&self, button: Button) -> Option<String> {
+        let name = self.pill_branch().filter(|_| button == Button::Panel)?;
+        Some(format!("On {name}\n{}", button.tip()))
     }
 
     pub(super) fn panel_texts() -> impl Iterator<Item = (Style, String)> {

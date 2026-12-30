@@ -146,9 +146,11 @@ private fun chip(host: Computer, tab: ShownTab): TabChip<String>? {
     val status = Status.of(speaks.signal)
     val name = visibleText(session.tabTitle)
     val until = if (status == Status.Limit) speaks.plan?.let { planWords(it, System.currentTimeMillis()) } else null
+    val apart = host.projects.listing.workspace(tab.target)?.takeIf { it.apart }
+    val on = apart?.let { visibleText(it.branchOn) }?.takeIf { it.isNotEmpty() }?.let { t(R.string.list_branch, it) }
     return TabChip(tab.chipId, if (tab.panes.size > 1) "$name +${tab.panes.size - 1}" else name, status, agent,
         bareShell(speaks.signal, agent, speaks.id in host.sidebar.chats, facts.status, facts.conversation),
-        value = listOfNotNull(until, agent?.label?.takeIf { it != name }).joinToString(", "), tag = "workspace-tab-${tab.id}")
+        value = listOfNotNull(until, agent?.label?.takeIf { it != name }, on).joinToString(", "), tag = "workspace-tab-${tab.id}", branch = apart != null)
 }
 
 /** A file's tab: its name, as much of its folder as tells it from another of that name, and whether it is saved. */

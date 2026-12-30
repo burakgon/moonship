@@ -130,8 +130,12 @@ internal fun MenuPopup(open: Boolean, dismiss: () -> Unit, modifier: Modifier = 
             }
             groups.forEachIndexed { index, group ->
                 Plate(index + shown - groups.size, shown) {
-                    if (group.heading != null) NameText(group.heading, Modifier.padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 4.dp).then(if (group.quiet) Modifier else Modifier.semantics { heading() }),
-                        color = ink.muted, style = if (group.quiet) Type.second else Type.second.copy(fontWeight = FontWeight.Bold))
+                    if (group.heading != null) Row(Modifier.padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (group.sign != null) Glyph(group.sign, tint = ink.muted, size = 14.dp.grown())
+                        NameText(group.heading, if (group.quiet) Modifier else Modifier.semantics { heading() },
+                            color = ink.muted, style = if (group.quiet) Type.second else Type.second.copy(fontWeight = FontWeight.Bold))
+                    }
                     fun press(row: MenuRow) {
                         // On its way out it is still seen for a moment, and takes no second press.
                         if (!open) return

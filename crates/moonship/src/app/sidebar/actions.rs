@@ -17,7 +17,7 @@ const CARET: f64 = 18.0;
 const PAD: f64 = 8.0;
 /// What the tabs keep before the controls say their names: two or three
 /// tabs that can be read.
-const NAMED: f64 = 320.0;
+pub(super) const NAMED: f64 = 320.0;
 /// The room of the mark before the action's name, with the gap after it.
 const MARK: f64 = 16.0 + 6.0;
 

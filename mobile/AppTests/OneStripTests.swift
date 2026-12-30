@@ -4,9 +4,9 @@ import Testing
 @testable import Moonship
 @testable import MoonshipBridge
 
-/// What is open in one folder are the tabs of one strip, whatever each was begun as; what comes in
-/// front once one has closed; and a chat nothing was said in, which another conversation can take
-/// the place of (0.55).
+/// What is open in a project are the tabs of one strip, on a branch or not; what comes in front once
+/// one has closed; and a chat nothing was said in, which another conversation can take the place of
+/// (0.55).
 @MainActor @Suite(.serialized) struct OneStripTests {
     private static let orbit = "/Users/ada/Developer/orbit", ledger = "/Users/ada/Developer/ledger"
 
@@ -42,18 +42,20 @@ import Testing
         #expect(Set(walk.mac.projects.rows.flatMap(\.terminals)) == Set(open))
     }
 
-    @Test func whatIsOpenInOneFolderIsOneStripWhateverItWasBegunAs() async throws {
+    @Test func whatIsOpenInAProjectIsOneStripOnABranchOrNot() async throws {
         let walk = try await stand()
         defer { walk.close() }
-        for id in [1, 2, 3, 4] as [TerminalID] {
+        for id in [1, 2, 3, 4, 5] as [TerminalID] {
             walk.mac.select(id)
-            #expect(walk.mac.tabOrder == [1, 3, 4, 2])
+            #expect(walk.mac.tabOrder == [1, 3, 4, 2, 5])
         }
-        // Work in a folder of its own has its own, and so has another project.
-        walk.mac.select(5)
-        #expect(walk.mac.tabOrder == [5])
+        // Another project has its own.
         walk.mac.select(6)
         #expect(walk.mac.tabOrder == [6])
+        // What stands beside each other in one folder, whatever each was begun as.
+        let projects = walk.mac.projects
+        #expect(projects.folder(with: 3, in: [1, 3, 4, 2, 5, 6]) == [1, 3, 4, 2])
+        #expect(projects.folder(with: 5, in: [1, 3, 4, 2, 5, 6]) == [5])
     }
 
     @Test func theNearestTabComesInFrontAndThenWhatIsLeftOfItsProject() async throws {

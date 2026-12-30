@@ -12,7 +12,7 @@ const USUAL_BRANCHES: [&str; 2] = ["main", "master"];
 const LOST: f64 = 0.5;
 const SHUT_TILE: f64 = 0.78;
 
-/// How wide a branch's mark is before its name, and the least of a long name
+/// How wide a branch's sign is before its name, and the least of a long name
 /// that is worth reading: cut to a letter or two it says nothing.
 const BRANCH: f64 = 14.;
 const READABLE: f64 = 64.;
@@ -68,9 +68,8 @@ pub(super) struct Said<'a> {
     /// Since when it goes so, or when the person last wrote there.
     pub age: &'a str,
     pub lead: Lead<'a>,
-    /// It is a conversation on a branch of its own: the branch's mark stands
-    /// after its name.
-    pub apart: bool,
+    /// The branch it works on in a folder of its own, in a line under its name.
+    pub on: Option<&'a str>,
     pub pull: Option<&'a crate::app::pull_marks::Mark>,
     /// Where the person put it: drawn back, with its mark at its end.
     put: Option<Put>,
@@ -109,10 +108,10 @@ pub(super) fn wide(style: Style, text: &str, scale: f64) -> i32 {
     (style.wide(text) * scale).ceil() as i32
 }
 
-/// A computer's name in the room there is, cut in its middle: two of them can
-/// begin alike, and two can end so.
-fn cut_middle(name: &str, room: i32, scale: f64) -> Cow<'_, str> {
-    if wide(Style::Note, name, scale) <= room {
+/// The name of a computer or a branch in the room there is, cut in its middle:
+/// two of them can begin alike, and two can end so.
+pub(in crate::app) fn cut_middle(style: Style, name: &str, room: i32, scale: f64) -> Cow<'_, str> {
+    if wide(style, name, scale) <= room {
         return Cow::Borrowed(name);
     }
     let letters: Vec<&str> = vt::graphemes(name).collect();
@@ -120,7 +119,7 @@ fn cut_middle(name: &str, room: i32, scale: f64) -> Cow<'_, str> {
         let first = (kept as f64 * 0.4).round() as usize;
         format!("{}…{}", letters[..first].concat(), letters[letters.len() - (kept - first)..].concat())
     };
-    let kept = (2..letters.len()).rev().find(|&kept| wide(Style::Note, &cut(kept), scale) <= room);
+    let kept = (2..letters.len()).rev().find(|&kept| wide(style, &cut(kept), scale) <= room);
     Cow::Owned(kept.map_or_else(|| "…".to_owned(), cut))
 }
 
@@ -436,7 +435,7 @@ impl Bar {
         }
         let mut x = after + p.px(8.);
         if let Some(computer) = computer.filter(|_| end - x > p.px(30.)) {
-            let said = cut_middle(computer, end - x - screen, self.scale);
+            let said = cut_middle(Style::Note, computer, end - x - screen, self.scale);
             let width = wide(Style::Note, &said, self.scale) + 1;
             if !entry.temp {
                 p.sized(Rect { x, width: p.px(12.), ..line }, if group.lost() { Icon::Unreached } else { Icon::Monitor }, 12., c.tertiary);
@@ -451,7 +450,7 @@ impl Bar {
         } else if let Some(branch) = says.branch.filter(|branch| end - x - p.px(BRANCH) >= (wide(Style::Note, branch, self.scale) + 1).min(p.px(READABLE))) {
             let (at, room) = (x + p.px(BRANCH), end - x - p.px(BRANCH));
             p.sized(Rect { x, width: p.px(12.), ..line }, Icon::Branch, 11., c.tertiary);
-            p.text(Rect { x: at, width: room, ..line }, &cut_middle(branch, room, self.scale), Style::Note, Align::Start, c.tertiary);
+            p.text(Rect { x: at, width: room, ..line }, &cut_middle(Style::Note, branch, room, self.scale), Style::Note, Align::Start, c.tertiary);
         }
         if let Some(why) = self.list.second(place.kind) {
             let x = r.x + p.px(WORDS);
@@ -502,7 +501,7 @@ impl Bar {
                     inferred,
                     age: if entry.branches() { "" } else if state.signed() { age } else { ago },
                     lead,
-                    apart: entry.apart && first.is_some_and(|first| !first.rings),
+                    on: self.list.on(kind),
                     pull: self.pull_shown(&entry.workspace).filter(|_| entry.apart),
                     put: entry.put.map(|mark| mark.put),
                     pinned: entry.lifted,
@@ -527,7 +526,7 @@ impl Bar {
             inferred: agent.inferred,
             age: if agent.state.signed() { &agent.age } else { &agent.ago },
             lead: lead(agent),
-            apart: false,
+            on: None,
             pull: None,
             put: entry.put_of(agent).filter(|_| own).map(|mark| mark.put),
             pinned: own && agent.pinned,
@@ -554,7 +553,7 @@ impl Bar {
             inferred: false,
             age: "",
             lead: Lead::Agent("", Icon::Agent, None),
-            apart: false,
+            on: None,
             pull: None,
             put: None,
             pinned: false,
@@ -578,7 +577,7 @@ impl Bar {
         let asks = said.state == State::Waiting;
         let rests = !said.state.signed() || said.put.is_some() && !asks;
         let (x, right) = (r.x + p.px(WORDS), r.x + r.width - p.px(10.));
-        let upper = self.upper(r, said.line.is_some());
+        let upper = self.upper(r, usize::from(said.on.is_some()) + usize::from(said.line.is_some()));
         // A snoozed one tells when it comes back, in place of how long ago it
         // was.
         let until = match said.put {
@@ -630,10 +629,9 @@ impl Bar {
         if let Some(team) = team {
             self.team_marks(said.team.0, team, said.team.1, theme, p);
         }
-        // After its name stand its branch's mark, a pin where it is pinned,
-        // muted a bell struck through, and a pencil where words wait in its
-        // field.
-        let signs = [(said.apart, Icon::Branch), (said.pinned, Icon::Pin), (said.muted, Icon::Muted), (said.draft, Icon::Pencil)];
+        // After its name stand a pin where it is pinned, muted a bell struck
+        // through, and a pencil where words wait in its field.
+        let signs = [(said.pinned, Icon::Pin), (said.muted, Icon::Muted), (said.draft, Icon::Pencil)];
         let room = end - x - p.px(AFTER * signs.iter().filter(|(told, _)| *told).count() as f64);
         let room = said.elsewhere.map_or(room, |words| self.beside_words(words, (Style::Tab, said.name, said.shared), room, taken));
         let ink = if rests && !said.front { c.secondary } else { c.label };
@@ -646,8 +644,20 @@ impl Bar {
         if let Some(words) = said.elsewhere.filter(|_| end - from >= p.px(26.)) {
             p.text(Rect { x: from, width: end - from, ..upper }, words, Style::Note, Align::Start, c.tertiary);
         }
+        // Which branch it works on, with its sign unless that is the row's own.
+        // Those that Moonship names begin alike, so a long one is cut in its
+        // middle.
+        let mut lower = Rect { x, y: r.y + p.px(22.), width: right - x, height: p.px(15.) };
+        if let Some(on) = said.on {
+            let sign = if said.lead == Lead::Branch { 0 } else { p.px(BRANCH) };
+            let named = Rect { x: x + sign, width: lower.width - sign, ..lower };
+            if sign > 0 {
+                p.sized(Rect { width: p.px(11.), ..lower }, Icon::Branch, 11., c.tertiary);
+            }
+            p.text(named, &cut_middle(Style::Note, on, named.width, self.scale), Style::Note, Align::Start, c.tertiary);
+            lower.y += p.px(layout::UNDER);
+        }
         let Some(line) = said.line else { return };
-        let lower = Rect { x, y: r.y + p.px(22.), width: right - x, height: p.px(15.) };
         let width = if age.is_empty() { 0 } else { wide(Style::Age, age, self.scale) + 1 };
         p.text(Rect { x: right - width, width, ..lower }, age, Style::Age, Align::End, c.tertiary);
         let ink = match said.state {

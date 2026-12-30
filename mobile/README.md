@@ -100,15 +100,15 @@ Every conversation begins with its agent's mark, in the colour of its account
 where that is not the one new work starts with there. It is called the same
 here, on its tab and over its chat. At its end stands how it goes: a ring while
 it works, amber when it waits for you, a green check when it is done and
-unread, red when it failed; or how long ago you wrote there. It has a second
-line only for what is said to you: a question, an answer you have not read, a
-failure. A Helper an agent opened hangs under it.
+unread, red when it failed; or how long ago you wrote there. Under its name
+stand the branch it works on, where that is one of its own, and what is said to
+you: a question, an answer you have not read, a failure. A Helper an agent
+opened hangs under it.
 
 Conversations in the project's own folder all stand at one level, and one you
-close leaves the list. A branch stays, for its files. A conversation on a branch
-of its own has the sign of a branch after its name. A branch with
-several has a row, called what you called that work or else what the branch is,
-with its conversations under it. Beside the project's name stands the branch of
+close leaves the list. A branch stays, for its files. A branch with several
+conversations has a row, called what you called that work or else what the
+branch is, with them under it. Beside the project's name stands the branch of
 its folder, where that is not main or master.
 
 With several computers each project has its computer's name beside its own. A
@@ -158,8 +158,9 @@ keys' place. A quick swipe over it sends nothing. Several lines you paste wait
 in a field there until you send them. A conversation between agents
 (`moonship ask`) is a tab you read and answer like any other.
 
-The tabs run along the top. **+** lists every profile of the agents on that
-computer, each with what its plan has left, then Terminal and Browser. A tap
+The tabs run along the top: all that is open in the project, work on a branch
+with the sign of one before its name. **+** lists every profile of the agents on
+that computer, each with what its plan has left, then Terminal and Browser. A tap
 starts a profile as it is set up. Where its plan is used up, the one its row
 names starts in its place, and the new tab says so. **Open with Options…**
 asks first, in one sheet that opens on the project's default agent, else the
@@ -172,7 +173,8 @@ where its agent can be one, and a long press opens it in a Terminal. From two
 letters on, **Said in conversations** stands under the titles, with each line
 that has the words, who said it and where. The computer does the searching.
 
-**…** holds Changes, Files, Pull Request and Find, then Browser, Screens and
+**…** says at its head which branch the session works on, `main` or one of its
+own. It holds Changes, Files, Pull Request and Find, then Browser, Screens and
 Full Screen, or a chat's Actions and About, then Rename Tab…, Copy Terminal
 Number, Put to Sleep and Close Tab. The number is what one agent asks another
 by, as in `moonship ask @20`. Closing asks only when something would be lost:

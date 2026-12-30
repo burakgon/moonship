@@ -5112,6 +5112,12 @@ final class Flows: XCTestCase {
         button("sign-orbit").tap()
         XCTAssertTrue(failed.waitForExistence(timeout: 10), app.debugDescription)
         sleep(2)
+        // Its menu says at its head which branch it works on.
+        sessionMenu().tap()
+        capture("Its menu", fold: false)
+        let on = app.cells.descendants(matching: .any)["ms/flaky-test"].firstMatch
+        XCTAssertTrue(on.waitForExistence(timeout: 5), app.debugDescription)
+        dismissMenu()
         showList()
         counted(agentRows, 5)
         // Its name goes back to where one was, opens it and never folds it.

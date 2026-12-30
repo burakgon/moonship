@@ -705,10 +705,7 @@ extension ListPage {
         } else {
             look.head = entry.apart ? .branch : .shell
         }
-        if row.kind == .task, entry.apart, let branch = entry.row.workspace?.on {
-            look.branch = ReviewSource.visible(branch)
-            look.apart = agent?.talks == true
-        }
+        if row.kind == .task, entry.apart { look.branch = entry.row.workspace?.branchSaid }
         look.pinned = row.pinned
         look.shared = agent?.shared ?? 0
         look.state = its?.state ?? entry.state

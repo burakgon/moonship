@@ -109,9 +109,10 @@ internal object ListSize {
     val end = 34.dp
     /** Between the words and the column at the end. */
     val apart = 12.dp
-    /** A row of two lines, and one of a Helper; any other is as high as a finger needs it. */
+    /** A row of two lines, and one of a Helper; any other is as high as a finger needs it. And what one more line adds. */
     val tall = 56.dp
     val low = 48.dp
+    val under = 19.dp
     /** Over an open project, and between one and those that are shut. */
     val between = 14.dp
     val corner = 12.dp
@@ -256,16 +257,16 @@ private class NameEnd {
 
 /** The words of a row in their columns: the [name] with how it goes at the end of its line ([end]), and under it what was said with since
  * when ([age]). Where nothing is said the name stands in the middle, beside the row's mark; a [line] without words keeps its room there, so
- * that the row does not grow with the first ones. Right after the name stands what marks it ([after]), which keeps its room; [beside] is
+ * that the row does not grow with the first ones. Right [before] and [after] the name stands what marks it, which keeps its room; [beside] is
  * there only where the name leaves room for all of it. A row that [holds] it always shows it: the name gives way to it there, down to a bit
  * more than half of the line. [style] is the name's. */
 @Composable
-internal fun RowWords(style: TextStyle, name: @Composable (laid: (TextLayoutResult) -> Unit) -> Unit, after: @Composable () -> Unit = {},
+internal fun RowWords(style: TextStyle, name: @Composable (laid: (TextLayoutResult) -> Unit) -> Unit, before: @Composable () -> Unit = {}, after: @Composable () -> Unit = {},
     beside: @Composable () -> Unit = {}, holds: Boolean = false, end: @Composable () -> Unit = {}, line: @Composable () -> Unit = {}, age: @Composable () -> Unit = {}) {
     val seen = remember { NameEnd() }
     val least = ListSize.end.grown()
     val large = largeText
-    Layout(contents = listOf({ name(seen::laid) }, after, beside, end, line, age)) { parts, space ->
+    Layout(contents = listOf({ name(seen::laid) }, after, beside, end, line, age, before)) { parts, space ->
         val whole = Constraints()
         val ends = parts[3].map { it.measure(whole) }
         val since = parts[5].map { it.measure(whole) }
@@ -273,14 +274,16 @@ internal fun RowWords(style: TextStyle, name: @Composable (laid: (TextLayoutResu
         val apart = ListSize.apart.roundToPx()
         val between = 6.dp.roundToPx()
         val marks = parts[1].map { it.measure(whole) }
+        val lead = parts[6].firstOrNull()?.measure(whole)
+        val from = if (lead == null) 0 else lead.width + between
         val room = space.maxWidth - maxOf(column, ends.maxOfOrNull { it.width } ?: 0) - apart
         val next = parts[2].firstOrNull()
-        val before = if (holds) between else apart
-        val wants = if (next == null) 0 else before + next.maxIntrinsicWidth(Constraints.Infinity)
+        val off = if (holds) between else apart
+        val wants = if (next == null) 0 else off + next.maxIntrinsicWidth(Constraints.Infinity)
         val most = if (holds) maxOf(room - wants, room * 11 / 20) else room
-        val called = parts[0].first().measure(Constraints(maxWidth = (most - marks.sumOf { it.width + between }).coerceAtLeast(0)))
-        val used = seen.of(called) + marks.sumOf { it.width + between }
-        val aside = next?.takeIf { holds || used + wants <= room }?.measure(Constraints(maxWidth = (room - used - before).coerceAtLeast(0)))
+        val called = parts[0].first().measure(Constraints(maxWidth = (most - from - marks.sumOf { it.width + between }).coerceAtLeast(0)))
+        val used = from + seen.of(called) + marks.sumOf { it.width + between }
+        val aside = next?.takeIf { holds || used + wants <= room }?.measure(Constraints(maxWidth = (room - used - off).coerceAtLeast(0)))
         val said = parts[4].map { it.measure(Constraints(maxWidth = (space.maxWidth - column - apart).coerceAtLeast(0))) }
         val free = if (large) 6.dp.roundToPx() else 0
         val high = called.height + maxOf(said.maxOfOrNull { it.height } ?: 0, since.maxOfOrNull { it.height } ?: 0)
@@ -289,14 +292,15 @@ internal fun RowWords(style: TextStyle, name: @Composable (laid: (TextLayoutResu
         // Its sign stands over since when, or beside the name.
         val over = if (says || since.isNotEmpty()) free else top
         layout(space.maxWidth, high + free * 2) {
-            called.placeRelative(0, top)
-            var x = seen.of(called)
+            lead?.placeRelative(0, top + seen.middle - lead.height / 2)
+            called.placeRelative(from, top)
+            var x = from + seen.of(called)
             for (mark in marks) {
                 x += between
                 mark.placeRelative(x, top + seen.middle - mark.height / 2)
                 x += mark.width
             }
-            aside?.placeRelative(x + before, top + called[FirstBaseline] - aside[FirstBaseline])
+            aside?.placeRelative(x + off, top + called[FirstBaseline] - aside[FirstBaseline])
             val first = style.lineHeight.roundToPx()
             for (one in ends) one.placeRelative(space.maxWidth - one.width, over + (first - one.height) / 2)
             for (one in said) one.placeRelative(0, free + called.height)
@@ -416,15 +420,12 @@ private fun OnComputer(name: String, lost: Boolean) = Row(verticalAlignment = Al
     Text(name, color = ink.quiet, style = ListType.line, maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis)
 }
 
-/** The branch of a project's own folder: that mark and its name, cut in its middle. */
+/** A branch, of a project's own folder beside its name or of a piece of work under that: its mark, unless the row has that for its own, and its name, cut in its middle. */
 @Composable
-private fun OnBranch(name: String) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-    BranchMark()
+private fun OnBranch(name: String, marked: Boolean = true) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (marked) Glyph(G.GitBranch, tint = ink.quiet, size = 13.dp.grown())
     Text(name, color = ink.quiet, style = ListType.line, maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis)
 }
-
-@Composable
-private fun BranchMark() = Glyph(G.GitBranch, tint = ink.quiet, size = 13.dp.grown())
 
 /** Why something stands over others that were written in later. */
 @Composable
@@ -516,15 +517,15 @@ private fun SignTo(page: ListPage, host: Computer, sign: Sum, wants: Leads, tag:
     }
 }
 
-/** What a row of the list says. Its [name], right [after] it what marks that, and at the end of that line its [marks], since when ([age]) and how it goes ([sign]). Where something is
- * said to the person that is a [line] of its own, with since when at the end of it. Where the name, which is so [wide], would be cut to a few letters since when goes before that, if
- * there is a sign. */
+/** What a row of the list says. Its [name], right [after] it what marks that, and at the end of that line its [marks], since when ([age]) and how it goes ([sign]). Under it the branch it
+ * works [on]; and where something is said to the person that is a [line] of its own, with since when at the end of it. Where the name, which is so [wide], would be cut to a few letters
+ * since when goes before that, if there is a sign. */
 @Composable
 private fun WorkWords(name: @Composable (laid: (TextLayoutResult) -> Unit) -> Unit, wide: () -> Int = { 0 }, after: (@Composable () -> Unit)? = null, marks: (@Composable () -> Unit)? = null,
-    age: (@Composable () -> Unit)? = null, sign: (@Composable () -> Unit)? = null, line: (@Composable () -> Unit)? = null) {
+    age: (@Composable () -> Unit)? = null, sign: (@Composable () -> Unit)? = null, on: (@Composable () -> Unit)? = null, line: (@Composable () -> Unit)? = null) {
     val seen = remember { NameEnd() }
     val large = largeText
-    Layout(contents = listOf({ name(seen::laid) }, marks ?: {}, age ?: {}, sign ?: {}, line ?: {}, after ?: {})) { parts, space ->
+    Layout(contents = listOf({ name(seen::laid) }, marks ?: {}, age ?: {}, sign ?: {}, line ?: {}, after ?: {}, on ?: {})) { parts, space ->
         val whole = Constraints()
         val gap = ListSize.beside.roundToPx()
         val apart = ListSize.gap.roundToPx()
@@ -532,6 +533,7 @@ private fun WorkWords(name: @Composable (laid: (TextLayoutResult) -> Unit) -> Un
         val signs = parts[3].firstOrNull()?.measure(whole)
         val aside = parts[1].firstOrNull()?.measure(whole)
         val next = parts[5].firstOrNull()?.measure(whole)
+        val branch = parts[6].firstOrNull()?.measure(Constraints(maxWidth = space.maxWidth))
         var since = parts[2].firstOrNull()?.measure(whole)
         val said = parts[4].firstOrNull()
         fun ends() = listOfNotNull(aside, since.takeIf { said == null }, signs).filter { it.width > 0 }
@@ -542,9 +544,10 @@ private fun WorkWords(name: @Composable (laid: (TextLayoutResult) -> Unit) -> Un
         val called = parts[0].first().measure(Constraints(maxWidth = room()))
         val under = said?.measure(Constraints(maxWidth = (space.maxWidth - (since?.let { it.width + apart } ?: 0)).coerceAtLeast(0)))
         val edge = if (large) 6.dp.roundToPx() else 0
-        val high = maxOf(called.height + (under?.height ?: 0), ends().maxOfOrNull { it.height } ?: 0) + edge * 2
+        val named = called.height + (branch?.height ?: 0)
+        val high = maxOf(named + (under?.height ?: 0), ends().maxOfOrNull { it.height } ?: 0) + edge * 2
         layout(space.maxWidth, high) {
-            val top = (high - called.height - (under?.height ?: 0)) / 2
+            val top = (high - named - (under?.height ?: 0)) / 2
             called.placeRelative(0, top)
             next?.placeRelative(seen.of(called) + between, top + seen.middle - next.height / 2)
             // What stands at the end is of the first line, however many the name has.
@@ -555,28 +558,24 @@ private fun WorkWords(name: @Composable (laid: (TextLayoutResult) -> Unit) -> Un
                 one.placeRelative(x, top + (first - one.height) / 2)
                 x -= gap
             }
-            under?.placeRelative(0, top + called.height)
-            if (under != null) since?.let { it.placeRelative(space.maxWidth - it.width, top + called.height + under[FirstBaseline] - it[FirstBaseline]) }
+            branch?.placeRelative(0, top + called.height)
+            under?.placeRelative(0, top + named)
+            if (under != null) since?.let { it.placeRelative(space.maxWidth - it.width, top + named + under[FirstBaseline] - it[FirstBaseline]) }
         }
     }
 }
 
-/** An agent's row, or that of the piece of work it is the first of: its one name, bright while it goes on or is what is open beside the list, with a branch's mark after it where it is
- * [apart] on one of its own and a pin where it is [pinned]; how it goes and since when; and under it what is said to the person. One that is snoozed is quiet until its time, and says
- * when that is. */
+/** An agent's row, or that of the piece of work it is the first of: its one name, bright while it goes on or is what is open beside the list, with a pin after it where it is [pinned]; how
+ * it goes and since when; and under it the branch it works [on], with its mark unless that is the row's own ([forked]), and what is said to the person. One that is snoozed is quiet until
+ * its time, and says when that is. */
 @Composable
-private fun NameAndNews(page: ListPage, host: Computer, name: String, shared: Int = 0, lit: Boolean, apart: Boolean = false, pinned: Boolean = false, muted: Boolean, pull: PullNote?,
-    signal: Signal, tells: Said, since: Long?, until: String?, draft: Boolean = false) {
+private fun NameAndNews(page: ListPage, host: Computer, name: String, shared: Int = 0, lit: Boolean, on: String? = null, forked: Boolean = false, pinned: Boolean = false, muted: Boolean,
+    pull: PullNote?, signal: Signal, tells: Said, since: Long?, until: String?, draft: Boolean = false) {
     val rests = signal.rests || until != null
     val says = until ?: tells.takeUnless { it.isEmpty }?.let { said(host, it, page.now) }
     val measurer = rememberTextMeasurer()
     WorkWords({ laid -> RowName(name, shared, if (rests && !lit) ink.muted else ink.text, laid) }, wide = { measurer.measure(name, ListType.name, softWrap = false, maxLines = 1).size.width },
-        after = if (!apart && !pinned) null else ({
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (apart) BranchMark()
-                if (pinned) PinMark()
-            }
-        }),
+        after = if (pinned) ({ PinMark() }) else null, on = on?.let { branch -> { OnBranch(visibleText(branch).ifEmpty { t(R.string.changes_no_branch) }, marked = !forked) } },
         marks = if (!muted && pull == null && !draft) null else ({
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ListSize.beside)) {
                 if (draft) DraftMark()
@@ -681,11 +680,11 @@ private fun TaskLine(page: ListPage, host: Computer, row: TaskRow, gone: Boolean
     val tells = agent?.tells ?: Said()
     val draft = agent != null && host.board.drafts(agent.terminal)
     RowFrame(page, row.id, "workspace-" + ws.id.ifBlank { ws.folder },
-        told(name, row.pinned, agent?.made, visibleText(ws.on).takeIf { ws.apart }, pull, muted, row.signal, until ?: tells.words(page.now), row.since.takeIf { until == null }, page.now, draft),
-        high = if (until != null || !tells.isEmpty) ListSize.tall else ListSize.low, depth = row.depth, lit = lit, faded = faded(row, gone), press = press,
-        menu = taskRows(page, host, row), asks = snoozes(page, host, mark), swipe = swipe(page, host, row), end = restore(host, row, page.searching),
+        told(name, row.pinned, agent?.made, visibleText(ws.branchOn).takeIf { ws.apart }, pull, muted, row.signal, until ?: tells.words(page.now), row.since.takeIf { until == null }, page.now, draft),
+        high = if (until == null && tells.isEmpty) (if (row.on == null) ListSize.low else ListSize.tall) else ListSize.tall + if (row.on == null) 0.dp else ListSize.under,
+        depth = row.depth, lit = lit, faded = faded(row, gone), press = press, menu = taskRows(page, host, row), asks = snoozes(page, host, mark), swipe = swipe(page, host, row), end = restore(host, row, page.searching),
         mark = { RowHead(row.mark, rests = (row.signal.rests || until != null) && !lit) }) {
-        NameAndNews(page, host, name, agent?.shared ?: 0, lit, row.apart, row.pinned, muted, pull, row.signal, tells, row.since, until, draft)
+        NameAndNews(page, host, name, agent?.shared ?: 0, lit, row.on, row.mark == RowMark.Branch, row.pinned, muted, pull, row.signal, tells, row.since, until, draft)
     }
 }
 

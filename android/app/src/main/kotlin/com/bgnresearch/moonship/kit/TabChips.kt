@@ -63,11 +63,12 @@ import com.bgnresearch.moonship.t
 
 /** A tab as its chip shows it, whatever stands behind it: a Terminal, a chat, a file, a page.
  *
- * [id] is a number or a word, as a list's keys are. [icon] is a sign of its own, as a file has. [value] is what goes on there or
- * what else is to be known ("Not saved"), which TalkBack says after the name. */
+ * [id] is a number or a word, as a list's keys are. [icon] is a sign of its own, as a file has. [branch]: it is on a branch of its own,
+ * whose sign stands before the name. [value] is what goes on there or what else is to be known ("Not saved"), which TalkBack says after
+ * the name. */
 internal data class TabChip<T : Any>(
     val id: T, val title: String, val status: Status = Status.Idle, val agent: AgentProgram? = null, val shell: Boolean = false,
-    val icon: G? = null, val unsaved: Boolean = false, val value: String = "", val tag: String = "",
+    val icon: G? = null, val unsaved: Boolean = false, val value: String = "", val tag: String = "", val branch: Boolean = false,
 )
 
 /** What stands before a tab's name. */
@@ -138,8 +139,9 @@ internal fun <T : Any> TabChips(tabs: List<TabChip<T>>, open: T?, choose: (T) ->
     val measurer = rememberTextMeasurer()
     val names = remember(measurer, tabs.map { it.title }) { tabs.map { measurer.measure(it.title, NAME, softWrap = false, maxLines = 1).size.width } }
     val sign = SIGN.grown()
+    val fork = FORK.grown()
     val most = with(LocalDensity.current) {
-        val room = width - edge.roundToPx() * 2 - BETWEEN.roundToPx() * (tabs.size - 1) - tabs.sumOf { besideName(it, sign) }
+        val room = width - edge.roundToPx() * 2 - BETWEEN.roundToPx() * (tabs.size - 1) - tabs.sumOf { besideName(it, sign, fork) }
         // In a line that scrolls the open tab leaves the beginning of the next in sight, with the sign of how that one goes: on a narrow screen
         // it would look like the only one.
         val least = minOf(160.dp * fontScale.coerceIn(1f, 1.5f), (width.toDp() - edge * 2 - NEXT - CHIP * 2 - APART - sign).coerceAtLeast(48.dp))
@@ -156,6 +158,8 @@ private val NAME = Type.second.copy(fontWeight = FontWeight.SemiBold)
 /** On both sides of a chip's words. */
 private val CHIP = 12.dp
 private val SIGN = 14.dp
+/** A branch's. */
+private val FORK = 12.dp
 /** Unsaved words. */
 private val DOT = 7.dp
 /** Between a chip's sign, its name and its dot. */
@@ -166,8 +170,9 @@ private val BETWEEN = 2.dp
 private val NEXT = 72.dp
 
 /** What [tab]'s chip is wide without its name. */
-private fun Density.besideName(tab: TabChip<*>, sign: Dp): Int = CHIP.roundToPx() * 2 +
-    (if (tabMark(tab) == TabMark.None) 0 else sign.roundToPx() + APART.roundToPx()) + (if (tab.unsaved) DOT.roundToPx() + APART.roundToPx() else 0)
+private fun Density.besideName(tab: TabChip<*>, sign: Dp, fork: Dp): Int = CHIP.roundToPx() * 2 +
+    (if (tabMark(tab) == TabMark.None) 0 else sign.roundToPx() + APART.roundToPx()) + (if (tab.branch) fork.roundToPx() + APART.roundToPx() else 0) +
+    (if (tab.unsaved) DOT.roundToPx() + APART.roundToPx() else 0)
 
 private fun LazyListState.placed(at: Int) = layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }
 
@@ -194,6 +199,7 @@ private fun Chip(tab: TabChip<*>, on: Boolean, most: Dp, menu: (MenuRows.() -> U
             .indication(press, LocalIndication.current).padding(horizontal = CHIP),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(APART)) {
             TabSign(tab, tint, SIGN.grown())
+            if (tab.branch) Glyph(G.GitBranch, tint = ink.muted, size = FORK.grown())
             Text(tab.title, Modifier.widthIn(max = most).semantics {
                 contentDescription = listOf(tab.title, state, tab.value).filter(String::isNotEmpty).joinToString(", ")
             }, color = tint, style = if (on) NAME else NAME.copy(fontWeight = FontWeight.Medium), maxLines = 1,

@@ -232,8 +232,9 @@ private fun NewsLine(page: ListPage, ways: InboxWays, host: Computer, row: Inbox
             }
         }) {
         val style = if (fresh) ListType.name.copy(fontWeight = FontWeight.SemiBold) else ListType.name
-        RowWords(style, { laid -> RowName(row.title, 0, if (fresh) ink.text else ink.muted, laid, style) }, after = {
-            if (row.apart) Glyph(G.GitBranch, tint = ink.quiet, size = 13.dp.grown())
+        RowWords(style, { laid -> RowName(row.title, 0, if (fresh) ink.text else ink.muted, laid, style) }, before = {
+            if (row.apart) Glyph(G.GitBranch, tint = if (fresh) ink.muted else ink.quiet, size = 13.dp.grown())
+        }, after = {
             if (row.muted) Glyph(G.BellOff, tint = ink.quiet, size = 13.dp.grown())
         }, beside = { if (!large && place.isNotEmpty()) Text(place, color = ink.quiet, style = ListType.line, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             holds = true, end = { StatusGlyph(Status.of(row.sign), if (row.past) Modifier.ofThePast(ink.quiet) else Modifier, size = 20.dp.grown()) }, line = {

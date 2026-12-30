@@ -523,9 +523,15 @@ fn a_closed_panel_tells_the_lines_and_never_asks_github() {
     let mut ship = Ship::at_github("OPEN PENDING");
     ship.see("\nship pull ");
     let asked = ship.asked();
+    // Which branch it is stands there in words: at the head of the changes,
+    // in the button once they are closed, and at the head of the files.
+    let says = |scene: &str, line: &str| scene.lines().find_map(|told| told.strip_prefix(line)).unwrap_or_else(|| panic!("{line}: {scene}")).splitn(5, ' ').nth(4).unwrap_or_default().to_owned();
+    let branch = says(&ship.app.scene(), "ship branch ").split(' ').next().unwrap().to_owned();
+    assert_eq!(says(&ship.app.scene(), "button panel "), "");
     ship.app.ask("command 67");
     let scene = ship.app.scene();
     assert!(!scene.contains("\nship") && !scene.contains("\npanel "), "{scene}");
+    assert_eq!(says(&scene, "button panel "), format!("on {branch}"));
     ship.write("src/draw.rs", "one\ntwo\nthree\n");
     ship.stir();
     until(|| ship.app.scene().lines().any(|line| line.starts_with("button panel ") && line.ends_with(" +2")));
@@ -537,7 +543,8 @@ fn a_closed_panel_tells_the_lines_and_never_asks_github() {
     // From the files it turns to the changes first.
     ship.app.ask("command 67");
     ship.app.click("button files");
-    assert!(!ship.app.scene().contains("\nship"));
+    let scene = ship.app.scene();
+    assert!(!scene.contains("\nship") && says(&scene, "files head ").ends_with(&format!(" on {branch}")), "{scene}");
     ship.app.ask("command 67");
     assert!(ship.app.scene().contains("\nship branch "));
     // What is pushed while it is closed is asked about once somebody looks.

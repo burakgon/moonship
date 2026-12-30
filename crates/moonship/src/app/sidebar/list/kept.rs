@@ -233,7 +233,7 @@ fn write(all: &[Told], dated: bool) -> String {
         for entry in &group.rows {
             let line = Line::new("row").text(&entry.workspace).text(&entry.root).text(&entry.project).text(&entry.name).text(&entry.aside).text(&entry.folder).text(&entry.issue).text(&entry.letters);
             let line = line.number(entry.hue).number(entry.shared).maybe(entry.terminal).maybe(entry.last).times(entry.times).times(entry.whole).put(entry.put);
-            line.flags(&[entry.own, entry.temp, entry.apart, entry.archived, entry.pinned, entry.lifted, entry.muted]).number(entry.shells).end(&mut out);
+            line.flags(&[entry.own, entry.temp, entry.apart, entry.archived, entry.pinned, entry.lifted, entry.muted]).number(entry.shells).text(&entry.on).end(&mut out);
             let mut told = |line: Line, agent: &Agent| {
                 let line = line.number(agent.terminal).text(&agent.who).text(&agent.name).number(agent.shared).maybe(agent.hue).times(agent.times).put(agent.put);
                 // The first was whether its mark is told (0.50.0): it always is.
@@ -307,6 +307,8 @@ fn entry_from(fields: &mut Fields<'_>) -> Option<Entry> {
     let [own, temp, apart, archived, pinned, lifted, muted] = fields.flags()?;
     // Told since 0.50.2.
     let shells = fields.number().unwrap_or(0);
+    // Not told before its row said it.
+    let on = fields.text().unwrap_or_default();
     Some(Entry {
         workspace,
         root,
@@ -319,6 +321,7 @@ fn entry_from(fields: &mut Fields<'_>) -> Option<Entry> {
         aside,
         folder,
         apart,
+        on,
         issue,
         line: String::new(),
         told: false,
@@ -436,7 +439,7 @@ mod tests {
         let read = &all[0].group;
         let agents = |entry: &Entry| entry.agents.iter().map(|agent| (agent.terminal, agent.times, agent.put, agent.pinned)).collect::<Vec<_>>();
         let helpers = |entry: &Entry| entry.helpers.iter().map(|helper| (helper.under, helper.terminal, helper.name.clone(), helper.times)).collect::<Vec<_>>();
-        let rows = |group: &Group| group.rows.iter().map(|entry| (entry.name.clone(), entry.times, entry.last, agents(entry), helpers(entry))).collect::<Vec<_>>();
+        let rows = |group: &Group| group.rows.iter().map(|entry| (entry.name.clone(), entry.on.clone(), entry.times, entry.last, agents(entry), helpers(entry))).collect::<Vec<_>>();
         assert_eq!(rows(read), rows(&Group { rows: told.rows.iter().filter(|entry| entry.coming.is_none()).cloned().collect(), ..told.clone() }));
         assert_eq!(read.rows.iter().flat_map(helpers).map(|(under, id, ..)| (under, id)).collect::<Vec<_>>(), [(Some(3), 5)]);
         assert!(read.lost() && read.heard > 0 && read.rows.iter().all(|entry| !entry.state.signed() && entry.line.is_empty()));

@@ -72,11 +72,12 @@
 # that every conversation has one; that of a branch on work in a folder of its
 # own that has several agents, or none; that of a shell for shells alone and
 # for a program that is no agent and wants the person. So no row is without one.
-# A row of one agent on a branch of its own has its agent's, and the branch's
-# after its name. Here that is the agent's word for itself, with
-# +branch behind it for that; branch; shell; or -. What was asked for and is not
-# there yet, or could not be started, has the mark of the agent it is for (no
-# case says that: it is of the one window or phone that asked).
+# Here that is the agent's word for itself; branch; shell; or -. What was asked
+# for and is not there yet, or could not be started, has the mark of the agent it
+# is for (no case says that: it is of the one window or phone that asked).
+#
+# Work in a folder of its own says under its name which branch it is on, unless
+# the branch is what its row is called. Here +BRANCH behind its mark is that.
 #
 # What it is: a project (without one, "No Project"); a task, which is a
 # workspace of the project; an agent in the project's own folder, in work that
@@ -242,12 +243,12 @@ wrote	w6	2400	30
 wrote	w7	3000	3000
 front	5
 row	0	project	orbit	-	-	open	-	-	-	-
-row	1	task	Read the log and tell me what	working	now	-	claude-code+branch	-
-row	1	task	Fix the flaky bridge test	done	now	All 14 tests pass	claude-code+branch	-
-row	1	task	Second try	quiet	20m	-	claude-code+branch	-
-row	1	task	Notes for the release	quiet	30m	-	claude-code+branch	-
-row	1	task	Plain	quiet	40m	-	branch	-
-row	1	task	Put away	quiet	50m	-	branch	-
+row	1	task	Read the log and tell me what	working	now	-	claude-code+ms/read-the-log	-
+row	1	task	Fix the flaky bridge test	done	now	All 14 tests pass	claude-code+ms/can-you-look	-
+row	1	task	Second try	quiet	20m	-	claude-code+ms/i-want-to	-
+row	1	task	Notes for the release	quiet	30m	-	claude-code+ms/write-the-notes	-
+row	1	task	Plain	quiet	40m	-	branch+ms/plain	-
+row	1	task	Put away	quiet	50m	-	branch+ms/put-away	-
 press	project	orbit	tab	3
 press	task	w2	tab	1
 press	task	w6	tab	5
@@ -265,8 +266,8 @@ wrote	w1	60	0
 wrote	w2	120	120
 front	2
 row	0	project	orbit	-	-	open	-	-	-	-
-row	1	task	Fix the flaky bridge test	quiet	1m	-	claude-code+branch	-
-row	1	task	Read the log	waiting	1m	Which port?	claude-code+branch	-
+row	1	task	Fix the flaky bridge test	quiet	1m	-	claude-code+ms/can-you-look	-
+row	1	task	Read the log	waiting	1m	Which port?	claude-code+ms/read-the-log	-
 press	task	w1	tab	2
 press	task	w2	tab	3
 press	project	orbit	tab	1
@@ -312,7 +313,7 @@ row	0	project	atlas	-	-	open	-	-	-	-
 row	1	agent	Draw the maps	quiet	1h	-	claude-code	-
 row	0	project	orbit	-	-	open	-	-	-	-
 row	1	agent	Fix the list	quiet	2h	-	claude-code	-
-row	1	task	Fix the login	quiet	3h	-	branch	-
+row	1	task	Fix the login	quiet	3h	-	branch+ms/fix-the-login	-
 press	project	notes	page	notes
 press	project	orbit	tab	1
 press	task	w3	folder	w3
@@ -352,7 +353,7 @@ front	3
 row	0	project	atlas	-	-	open	-	-	-	-
 row	1	agent	Draw the maps	quiet	1h	-	claude-code	-
 row	0	project	orbit	-	-	open	-	-	-	-
-row	1	task	Try it on Linux	quiet	5h	-	claude-code+branch	-
+row	1	task	Try it on Linux	quiet	5h	-	claude-code+ms/try-it-on-linux	-
 row	2	helper	Second opinion	working	2m	-	codex	-
 
 case	a look is no use: neither where something stands nor how long ago it was goes by it
@@ -399,7 +400,7 @@ row	2	agent	Fix the flaky bridge test	working	1m	-	claude-code	-
 row	3	helper	Second opinion	working	-	-	codex	-
 row	2	agent	Second look	quiet	1m	-	codex	-
 row	2	agent	Try it out	waiting	2m	Which port?	pi	-
-row	1	task	Second try	quiet	2h	-	claude-code+branch	-
+row	1	task	Second try	quiet	2h	-	claude-code+ms/i-want-to	-
 row	2	agent	make all	waiting	-	Wants your attention	shell	-
 press	project	orbit	tab	2
 press	task	w2	tab	1
@@ -461,7 +462,7 @@ row	0	project	orbit	-	-	open	-	-	-	-
 row	1	task	Name the game	working	2m	-	claude-code	-
 row	2	helper	Second opinion	quiet	-	-	codex	-
 row	2	helper	Third opinion	done	1m	Five names	antigravity	-
-row	1	task	Try it on Linux	quiet	10m	-	claude-code+branch	-
+row	1	task	Try it on Linux	quiet	10m	-	claude-code+ms/try-it-on-linux	-
 row	2	helper	Review	waiting	-	Allow edit?	codex	-
 row	1	agent	Fix the list	quiet	2h	-	claude-code	-
 row	2	helper	Try it out	waiting	-	Which port?	codex	-
@@ -654,10 +655,10 @@ wrote	2	120	120
 wrote	w3	180	180
 front	1
 row	0	project	orbit	-	-	open	-	flight-colour	-	-
-row	1	task	Fix the flaky bridge test	working	-	-	claude-code+branch	-
+row	1	task	Fix the flaky bridge test	working	-	-	claude-code+ms/can-you-look	-
 row	1	agent	Fix the list	quiet	2m	-	claude-code	-
 row	0	project	atlas	-	-	open	-	-	-	-
-row	1	task	Other	quiet	3m	-	pi+branch	-
+row	1	task	Other	quiet	3m	-	pi+ms/other	-
 press	project	atlas	tab	3
 press	+	atlas	page	atlas
 
@@ -682,7 +683,7 @@ wrote	4	90000	90000
 front	1
 row	0	project	orbit	-	-	open	-	paid-plan	9	-
 row	1	agent	Fix the list	quiet	1m	-	claude-code	-
-row	1	task	Fix the flaky bridge test	quiet	2m	-	claude-code+branch	12
+row	1	task	Fix the flaky bridge test	quiet	2m	-	claude-code+ms/can-you-look	12
 row	1	task	Write the release notes	quiet	3m	-	claude-code	-
 row	0	project	atlas	-	1d	shut	-	paid-plan	-	-
 
@@ -857,7 +858,7 @@ wrote	2	120	120
 wrote	3	600	600
 wrote	4	300	300
 row	0	project	orbit	-	-	open	-	-	-	-
-row	1	task	Release	quiet	-	-	branch	-
+row	1	task	Release	quiet	-	-	branch+ms/release	-
 row	2	agent	Write the notes	quiet	1m	-	claude-code	-
 row	2	agent	Read them again	quiet	2m	-	codex	-
 row	1	agent	Make it a PDF	quiet	5m	-	claude-code	-

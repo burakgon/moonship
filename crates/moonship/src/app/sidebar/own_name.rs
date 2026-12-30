@@ -226,7 +226,7 @@ mod tests {
         let (x, y) = middle(name);
         assert_eq!(bar.button_at(x, y), Some(Button::OwnName));
         assert!(bar.point_at(Some((x, y))));
-        assert_eq!(bar.tip().as_deref(), Some("Fix the login · orbit · /w/fix"));
+        assert_eq!(bar.tip().as_deref(), Some("Fix the login · orbit · ms/fix · /w/fix"));
         assert!(!bar.moves_window(x, y));
         assert_eq!(bar.own_name(), Some(Shows::Row(Action::Open { computer: "local".into(), workspace: "fix".into(), terminal: None })));
         // With the list beside the card, that says it.
@@ -237,7 +237,7 @@ mod tests {
         let mut main = window(Holds::Everything, FIX, 1200);
         main.look_at(3);
         assert_eq!(says(&main), None);
-        assert_eq!(place(&main, "tab 3").unwrap().x, toggle.x + 28 + 6);
+        assert_eq!(place(&main, "tab 1").unwrap().x, toggle.x + 28 + 6);
     }
 
     #[test]

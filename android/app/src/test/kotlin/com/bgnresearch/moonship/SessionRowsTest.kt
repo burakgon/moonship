@@ -31,13 +31,15 @@ class SessionRowsTest {
     private val bench: MenuRows.() -> Unit = { group { item("Bench", tag = "action-run-bench") { ran += "bench" } } }
 
     @Test fun aTerminalsMenuHasTheWorkspacesPlacesThenItsOwnThenItsNameAndItsEnd() {
-        val rows = session(SessionOffers(changed = "+4 −1", pull = "#12", screens = true), bench)
+        val rows = session(SessionOffers(changed = "+4 −1", branch = "ms/fix-the-login", pull = "#12", screens = true), bench)
         assertEquals(listOf(
             listOf("workspace-changes", "workspace-files", "workspace-pull"),
             listOf("terminal-find", "workspace-browser", "workspace-screens", "workspace-full", "workspace-actions"),
             listOf("tab-rename", "tab-number", "tab-close"),
         ), tags(rows))
         assertTrue(rows.groups.first().beside)
+        // Which branch it works on stands over them.
+        assertEquals("ms/fix-the-login", rows.groups.first().heading)
         assertEquals("+4 −1", rows.row("workspace-changes").note)
         assertEquals("#12", rows.row("workspace-pull").note)
         assertEquals(listOf("tab-close"), rows.groups.flatMap { it.rows }.filter(MenuRow::danger).map(MenuRow::tag))

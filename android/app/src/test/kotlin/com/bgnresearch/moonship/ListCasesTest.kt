@@ -158,11 +158,11 @@ class ListCasesTest {
             fun pull() = row.pulls?.let { computer.pulls[it.id] }.orEmpty()
             fun mark(terminal: Int? = null) = when (val mark = row.mark) {
                 // Its agent's word for itself, where it has one; a chat that has not told whose it is is Moonship's.
-                is RowMark.Talk -> computer.facts.getValue(terminal!!).app.ifEmpty { mark.agent ?: "moonship" } + if ((row as? TaskRow)?.apart == true) "+branch" else ""
+                is RowMark.Talk -> computer.facts.getValue(terminal!!).app.ifEmpty { mark.agent ?: "moonship" }
                 RowMark.Branch -> "branch"
                 RowMark.Shell -> "shell"
                 null -> ""
-            }
+            } + (row as? TaskRow)?.on?.let { "+$it" }.orEmpty()
             fun on(on: ProjectRow.On?) = when (on) {
                 ProjectRow.On.Here -> "here"
                 ProjectRow.On.There -> computer.name

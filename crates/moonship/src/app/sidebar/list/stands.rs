@@ -188,10 +188,10 @@ impl Bar {
         (count > 0).then(|| Rect { x: row.x + row.width - self.px(BEFORE) - width, width, ..upper })
     }
 
-    /// The line of its name in a row, which is the whole of one that says
-    /// nothing under it.
-    pub(super) fn upper(&self, row: Rect, told: bool) -> Rect {
-        if told { Rect { y: row.y + self.px(4.), height: self.px(18.), ..row } } else { row }
+    /// The line of its name in a row, which is the whole of one that has no
+    /// line under it.
+    pub(super) fn upper(&self, row: Rect, lines: usize) -> Rect {
+        if lines > 0 { Rect { y: row.y + self.px(4.), height: self.px(18.), ..row } } else { row }
     }
 
     /// The number and its star, `over` which the pointer is or not, as a button
@@ -215,7 +215,7 @@ impl Bar {
                 _ => return None,
             };
             let (group, agent) = self.list.stands_of(place.kind)?;
-            let upper = self.upper(place.rect, self.list.second(place.kind).is_some());
+            let upper = self.upper(place.rect, self.list.lines(place.kind));
             self.team_rect(agent.stands.agents, place.rect, upper).filter(|_| group.connected()).map(|rect| Place { rect, kind })
         };
         places.iter().filter_map(number).collect()

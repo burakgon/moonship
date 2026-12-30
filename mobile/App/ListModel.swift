@@ -510,6 +510,16 @@ extension ProjectWorkspace {
     /// It works in a folder of its own, and not in its project's.
     var isApart: Bool { !folder.utf8.elementsEqual(root.utf8) }
 
+    /// The branch it is on, by its name: of a piece of work in several
+    /// repositories that are no more on one, that of the first.
+    var branchOn: String? {
+        let its = on.isEmpty && isApart ? repos.first { !$0.branch.isEmpty }?.branch ?? "" : on
+        return its.isEmpty ? nil : ReviewSource.visible(its)
+    }
+    /// The same as a row in a folder of its own says it. Where Git stands on
+    /// none, as in the middle of a rebase, it says that, and stays as high.
+    var branchSaid: String { branchOn ?? String(localized: "No branch") }
+
     /// Whether the branch it is on has a row for itself, since several
     /// conversations are on it, each with its own.
     func spreads(_ talks: Int) -> Bool { talks > 1 && isApart && name != project }

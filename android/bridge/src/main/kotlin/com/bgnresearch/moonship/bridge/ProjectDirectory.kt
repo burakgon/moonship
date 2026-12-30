@@ -62,6 +62,9 @@ data class WorkspaceInfo(
      * are on others. */
     val on: String get() = if (git) branch else repositories.filterNot { it.missing }.map { it.branch }.distinct().singleOrNull() ?: branch
 
+    /** The same by its name for a person: of a piece of work in several repositories that are no more on one, that of the first. */
+    val branchOn: String get() = on.ifEmpty { if (folder != root) repositories.firstNotNullOfOrNull { it.branch.ifEmpty { null } }.orEmpty() else "" }
+
     /** Every branch that something of it is on, to find it by. */
     val branches: List<String> get() = if (repositories.isEmpty()) listOf(branch) else repositories.map { it.branch }
 
@@ -188,19 +191,17 @@ class ProjectListing(
     /** The workspace a Terminal is open in; or where that is in no project its folder, which has no id among the [workspaces]. */
     fun workspace(terminal: Int): WorkspaceInfo? = membership[terminal]
 
-    /** The tabs that stand in one strip with [terminal], in the [order] of the computer's: all that is open in the same folder of its project, whatever each was
-     * begun as (0.55). Work in a folder of its own has a strip of its own, and so has a folder of no project. None where nothing here holds the Terminal. */
-    fun strip(terminal: Int, order: List<Int>): List<Int>? {
+    /** The tabs that stand in one strip with [terminal], in the [order] of the computer's: all that is open in its project, on a branch or not, as they are rows
+     * beside each other in the list. A folder of no project has a strip of its own. None where nothing here holds the Terminal. */
+    fun strip(terminal: Int, order: List<Int>): List<Int>? = open(terminal, order) { true }
+
+    /** Those of them in the same folder, whatever each was begun as (0.55). */
+    fun folder(terminal: Int, order: List<Int>): List<Int>? = open(terminal, order) { it.folder == workspace(terminal)?.folder }
+
+    private fun open(terminal: Int, order: List<Int>, there: (WorkspaceInfo) -> Boolean): List<Int>? {
         val here = workspace(terminal) ?: return null
         if (here.id.isEmpty() || here.temp) return here.terminals
-        val beside = projects[here.root].orEmpty().filter { it.folder == here.folder && it.id.isNotEmpty() && !it.temp }.flatMapTo(HashSet()) { it.terminals }
-        return order.filter { it in beside }
-    }
-
-    /** All that is open in the project of [terminal], in the [order] of the computer's; none for one of no project. */
-    fun beside(terminal: Int, order: List<Int>): List<Int>? {
-        val here = workspace(terminal)?.takeIf { it.id.isNotEmpty() && !it.temp } ?: return null
-        val all = projects[here.root].orEmpty().flatMapTo(HashSet()) { it.terminals }
+        val all = projects[here.root].orEmpty().filter { it.id.isNotEmpty() && !it.temp && there(it) }.flatMapTo(HashSet()) { it.terminals }
         return order.filter { it in all }
     }
 

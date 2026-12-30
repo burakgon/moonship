@@ -1286,7 +1286,7 @@ impl Bar {
             return None;
         }
         if let Some(button) = self.button_at(x, y) {
-            if let Some(tip) = self.action_tip(button).or_else(|| self.own_name_tip(button)).or_else(|| self.turned_tip(button)) {
+            if let Some(tip) = self.action_tip(button).or_else(|| self.own_name_tip(button)).or_else(|| self.turned_tip(button)).or_else(|| self.pill_tip(button)) {
                 return Some(Cow::Owned(tip));
             }
             return Some(button.tip());
@@ -1513,7 +1513,7 @@ impl Bar {
         // A page stands beside a Terminal, never beside another page.
         let page = self.browsers.page(drag.id).is_some();
         self.drop_on_pane(drag.id, (x, y)).filter(|drop| {
-            matches!(*drop, Drop::Pane { target, .. } if self.in_one_strip(drag.id, target) && !(page && self.browsers.page(target).is_some()) && !self.is_elsewhere(drag.id))
+            matches!(*drop, Drop::Pane { target, .. } if self.in_one_folder(drag.id, target) && !(page && self.browsers.page(target).is_some()) && !self.is_elsewhere(drag.id))
         })
     }
 
@@ -1620,15 +1620,15 @@ impl Bar {
         if moved && self.browsers.selection().is_some_and(|key| self.browsers.host(key) != self.focus()) {
             self.browsers.active = None;
         }
-        // The last Terminal of the strip in front went: the pages are its
+        // The last Terminal of the folder in front went: the pages are its
         // tabs now, and the one used last comes in front.
-        let strip: Vec<String> = front.iter().flat_map(|ws| self.strip_of(ws)).map(str::to_owned).collect();
-        let of_it = |id: Option<&str>| id.is_some_and(|id| strip.iter().any(|ws| ws == id));
-        if !strip.is_empty()
+        let folder: Vec<String> = front.iter().flat_map(|ws| self.folder_of(ws)).map(str::to_owned).collect();
+        let of_it = |id: Option<&str>| id.is_some_and(|id| folder.iter().any(|ws| ws == id));
+        if !folder.is_empty()
             && self.browsers.active.is_none()
             // One whose workspace is not known yet may be its new Terminal.
             && self.focus().is_none_or(|id| self.workspace_id(id).is_some_and(|other| !of_it(Some(other))))
-            && !strip.iter().any(|ws| self.terminal_in(ws))
+            && !folder.iter().any(|ws| self.terminal_in(ws))
             && let Some(key) = self.browsers.last_used(|key| of_it(self.workspace_id(key)))
             && let Some(page) = self.browsers.page(key)
         {
@@ -1852,7 +1852,7 @@ impl Bar {
     /// The page used last in the workspace in front.
     pub fn last_page(&self) -> Option<u32> {
         let front = self.selection()?;
-        let key = self.browsers.last_used(|key| self.in_one_strip(front, key))?;
+        let key = self.browsers.last_used(|key| self.in_one_folder(front, key))?;
         self.browsers.page(key)
     }
 
@@ -1956,8 +1956,8 @@ impl Bar {
 
     /// The Terminal a page of the workspace would stand beside.
     pub fn terminal_for(&self, key: u32) -> Option<u32> {
-        let focus = self.focus().filter(|&id| self.in_one_strip(id, key));
-        let opener = self.browsers.opener(key).filter(|&id| self.sidebar.contains(id) && self.in_one_strip(id, key));
+        let focus = self.focus().filter(|&id| self.in_one_folder(id, key));
+        let opener = self.browsers.opener(key).filter(|&id| self.sidebar.contains(id) && self.in_one_folder(id, key));
         focus.or(opener).or_else(|| {
             let ws = self.workspace_id(key)?;
             self.projects.workspaces.iter().find(|w| w.id == ws).and_then(|w| self.workspace_terminal(w))
@@ -2071,14 +2071,14 @@ impl Bar {
             return;
         }
         (self.front_at, self.left_unread) = (None, None);
-        if let Some(old) = self.selection().filter(|&old| !self.in_one_strip(old, key)) {
+        if let Some(old) = self.selection().filter(|&old| !self.in_one_folder(old, key)) {
             self.leave(old);
         }
         let id = if let Some(page) = self.browsers.page(key) {
             self.browsers.show(page);
             // A page of another workspace brings that workspace in front: its
             // Terminal keys went to last, if it has one.
-            let elsewhere = self.focus().is_none_or(|id| !self.in_one_strip(id, key));
+            let elsewhere = self.focus().is_none_or(|id| !self.in_one_folder(id, key));
             let terminal = self.browsers.host(key).or_else(|| if elsewhere { self.terminal_for(key) } else { self.focus() });
             let Some(id) = terminal else {
                 self.open_drawer_of(key);
@@ -3619,13 +3619,13 @@ mod tests {
         bar.lay_out((1800, 900), 1.0);
         assert_eq!((bar.selection(), bar.tab_order()), (Some(orbit), vec![1, 2, orbit]));
         assert_eq!(bar.last_page(), Some(700));
-        assert!(bar.in_one_strip(orbit, 1) && bar.in_one_strip(atlas, 3));
+        assert!(bar.in_one_folder(orbit, 1) && bar.in_one_folder(atlas, 3));
         // It stays where it was opened when its Terminal closes.
         bar.sidebar.rows.remove(0);
         bar.projects.workspaces[0].terminals.retain(|&id| id != 1);
         bar.projects.index();
         bar.lay_out((1800, 900), 1.0);
-        assert!(bar.in_one_strip(orbit, 2));
+        assert!(bar.in_one_folder(orbit, 2));
     }
 
     #[test]
@@ -3646,7 +3646,7 @@ mod tests {
         }
         bar.projects.index();
         bar.lay_out((1800, 900), 1.0);
-        assert!(bar.in_one_strip(page, 2));
+        assert!(bar.in_one_folder(page, 2));
         assert_eq!(bar.page_to_resume("read-orbit"), Some(page));
         bar.look_at(2);
         assert_eq!(bar.tab_order(), [2, page]);
@@ -4366,6 +4366,46 @@ mod tests {
         bar.lay_out((389, 700), 1.0);
         assert!(place(&bar, "tab 1").is_some() && place(&bar, "tab 2").is_some(), "{}", bar.describe());
         assert!(bar.describe().contains("\nbutton panel ") && !bar.describe().contains("+42"), "{}", bar.describe());
+    }
+
+    /// One place over the work says which branch that is on: the end of the
+    /// strip, whatever tab is in front.
+    #[test]
+    fn a_closed_panels_button_says_the_branch_in_front_and_no_tab_moves_as_another_comes_there() {
+        use super::super::{projects::Workspace, shipping::Pill};
+        let mut bar = window(&[1, 2], (1280, 800));
+        let own = &mut bar.projects.workspaces[0];
+        (own.git, own.branch, own.terminals) = (true, "main".into(), vec![1]);
+        let fix = Workspace { id: "fix".into(), added: 1, folder: "/Code/orbit-fix".into(), name: "Fix the login".into(), branch: "ms/fix-the-login-of-the-tests".into(), own: false, terminals: vec![2], ..own.clone() };
+        bar.projects.workspaces.push(fix);
+        bar.projects.index();
+        bar.lay_out((1280, 800), 1.0);
+        let button = |bar: &Bar| bar.describe().lines().find_map(|line| line.strip_prefix("button panel ")).map(|line| line.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()).unwrap();
+        assert_eq!((bar.panel().is_some(), button(&bar)), (true, String::new()), "an open panel says it itself");
+        bar.panel_open = Some(false);
+        let mut at = |id: u32| {
+            bar.look_at(id);
+            bar.lay_out((1280, 800), 1.0);
+            let (x, y) = middle(place(&bar, "button panel").unwrap());
+            bar.point_at(Some((x, y)));
+            let there = ["tab 1", "tab 2", "button new-tab"].map(|name| place(&bar, name).map(|r| (r.x, r.width)).unwrap());
+            (button(&bar), bar.tip().unwrap().into_owned(), there)
+        };
+        let (here, there) = (at(1), at(2));
+        assert_eq!((here.0.as_str(), there.0.as_str()), ("on main", "on ms/fix-the-login-of-the-tests"));
+        assert_eq!((here.1.lines().next(), there.1.lines().next()), (Some("On main"), Some("On ms/fix-the-login-of-the-tests")));
+        assert_eq!(here.2, there.2);
+        bar.pill = Some(Pill::Lines(42, 7));
+        bar.lay_out((1280, 800), 1.0);
+        assert_eq!(button(&bar), "on ms/fix-the-login-of-the-tests +42 −7");
+        // It gives way to the tabs, and its tip says it still.
+        bar.hide(true);
+        bar.lay_out((420, 700), 1.0);
+        assert!(!button(&bar).contains("on "), "{}", bar.describe());
+        assert!(place(&bar, "tab 1").is_some() && place(&bar, "tab 2").is_some());
+        let (x, y) = middle(place(&bar, "button panel").unwrap());
+        bar.point_at(Some((x, y)));
+        assert!(bar.tip().unwrap().starts_with("On ms/fix-the-login-of-the-tests\n"));
     }
 
     #[test]

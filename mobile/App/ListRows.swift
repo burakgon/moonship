@@ -17,9 +17,11 @@ struct ListMetrics {
     var shut: CGFloat { 44 * scale }
     var tile: CGFloat { 28 * signs }
     var project: CGFloat { 20 * scale }
-    /// A name alone, and one over what is said there.
+    /// A name alone, one over a line, and what a second line adds: which
+    /// branch it works on, and what is said there.
     var short: CGFloat { 42 * scale }
     var tall: CGFloat { 54 * scale }
+    var under: CGFloat { 20 * scale }
     /// The line of the older rows.
     var more: CGFloat { 38 * scale }
     /// One line by a name, a shell's or a session's, as the system's own rows stand.
@@ -28,8 +30,8 @@ struct ListMetrics {
     /// What stands at the head of a row and says what it is, and a Helper's.
     var head: CGFloat { 18 * signs }
     var helperHead: CGFloat { 15 * signs }
-    /// The mark of a branch, after a name.
-    var fork: CGFloat { 15 * signs }
+    /// The sign after a name.
+    var small: CGFloat { 15 * signs }
     var name: CGFloat { 17 * scale }
     var line: CGFloat { 15 * scale }
     var age: CGFloat { 12 * scale }
@@ -356,9 +358,6 @@ enum RowHead: Equatable {
 struct RowLook {
     var name: String
     var head = RowHead.shell
-    /// It is a conversation on a branch of its own: that one's mark stands
-    /// after its name.
-    var apart = false
     /// The person keeps it on top of its project: a pin stands after its name.
     var pinned = false
     /// How much of its name another one's there begins with too.
@@ -367,9 +366,10 @@ struct RowLook {
     /// What is said to the person: a second line.
     var line = ""
     var age: Int?
-    /// Its agent's name and the branch it has for itself, as they are said to
-    /// whom the marks say nothing.
-    var maker: String?, branch: String?
+    /// Its agent's name, as it is said to whom the mark says nothing.
+    var maker: String?
+    /// The branch it works on in a folder of its own.
+    var branch: String?
     var pull: PullNote?
     /// Words stand in its field that were not sent.
     var draft = false
@@ -380,9 +380,15 @@ struct RowLook {
     /// It is what the work beside the list shows.
     var lit = false
 
+    /// That branch in a line under its name, where the name does not say it.
+    var on: String? { branch == name ? nil : branch }
+
     /// What VoiceOver calls it.
     var spoken: String {
-        let on = branch.map { $0 == name ? String(localized: "Branch") : String(localized: "on \($0)") }
+        let none = String(localized: "No branch")
+        let on = branch.map { its in
+            its == name ? String(localized: "Branch") : its == none ? none : String(localized: "on \(its)")
+        }
         let kept = pinned ? String(localized: "Pinned") : nil
         return [name, kept, maker == name ? nil : maker, on, pull.map(PullMark.spoken), draft ? String(localized: "Unsent draft") : nil].compactMap { $0 }
             .joined(separator: ", ")
@@ -411,8 +417,9 @@ struct LitFace: View {
 }
 
 /// A row under a project: at its head what it is, its name, and at its end how
-/// it goes or how long ago the person wrote there. A second line stands under it
-/// only where something is said to the person.
+/// it goes or how long ago the person wrote there. Under the name stands which
+/// branch it works on, where that is one of its own, and what is said to the
+/// person.
 struct WorkRow: View {
     let look: RowLook
     let size: ListMetrics
@@ -460,12 +467,12 @@ struct WorkRow: View {
                 // Words have the whole width there, on two lines.
                 VStack(alignment: .leading, spacing: 4) {
                     name.lineLimit(2)
+                    if let on = look.on { works(on: on).lineLimit(2) }
                     if !look.line.isEmpty { line.lineLimit(3) }
-                    if !look.state.rests || look.age != nil || look.apart || look.pinned || look.pull != nil || look.draft {
+                    if !look.state.rests || look.age != nil || look.pinned || look.pull != nil || look.draft {
                         HStack(spacing: size.apart) {
                             sign
                             age
-                            fork
                             pin
                             pull
                             draft
@@ -474,42 +481,55 @@ struct WorkRow: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
-            } else if look.line.isEmpty {
-                HStack(spacing: size.apart) {
-                    called
-                    draft
-                    pull
-                    if tells { age }
-                    sign
-                }
-                .frame(minHeight: look.helper ? size.helper : size.short)
             } else {
                 VStack(spacing: 2) {
                     HStack(spacing: size.apart) {
                         called
                         draft
                         pull
+                        if look.line.isEmpty, tells { age }
                         sign
                     }
-                    HStack(spacing: size.apart) {
-                        line.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        age
+                    if let on = look.on {
+                        works(on: on).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if !look.line.isEmpty {
+                        HStack(spacing: size.apart) {
+                            line.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                            age
+                        }
                     }
                 }
-                .frame(minHeight: look.helper ? size.helperTall : size.tall)
+                .frame(minHeight: high)
             }
         }
     }
 
-    /// The name, which gives way to the signs after it: that of its branch, and
-    /// a pin.
+    private var high: CGFloat {
+        switch (look.on != nil, look.line.isEmpty) {
+        case (true, false): size.tall + size.under
+        case (false, true): look.helper ? size.helper : size.short
+        default: look.helper ? size.helperTall : size.tall
+        }
+    }
+
+    /// The name, which gives way to the pin after it.
     private var called: some View {
         HStack(spacing: size.near) {
             name.lineLimit(1).truncationMode(cut)
-            fork
             pin
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Which branch it works on, with that one's sign unless it is the row's own.
+    private func works(on branch: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: ComputerSign.gap) {
+            if look.head != .branch { ListMark(program: nil, branch: true, size: size.line) }
+            Text(verbatim: branch).font(.system(size: size.line))
+        }
+        .foregroundStyle(Ink.tertiary)
     }
 
     private var name: some View {
@@ -523,10 +543,7 @@ struct WorkRow: View {
     @ViewBuilder private var sign: some View {
         if !look.state.rests { StatusGlyph(state: .init(look.state), size: signed) }
     }
-    @ViewBuilder private var fork: some View {
-        if look.apart { ListMark(program: nil, branch: true, size: size.fork).foregroundStyle(Ink.tertiary) }
-    }
-    @ViewBuilder private var pin: some View { if look.pinned { PinSign(size: size.fork) } }
+    @ViewBuilder private var pin: some View { if look.pinned { PinSign(size: size.small) } }
     @ViewBuilder private var draft: some View {
         if look.draft { Image(systemName: "pencil").font(.system(size: size.line)).foregroundStyle(Ink.secondary) }
     }
@@ -534,7 +551,7 @@ struct WorkRow: View {
 
     /// The room the name has before all that is after it, but for the age.
     private var room: CGFloat {
-        let small = CGFloat([look.apart, look.pinned].count { $0 }) * (size.fork + size.near)
+        let small = look.pinned ? size.small + size.near : 0
         let ends = (look.state.rests ? 0 : signed + size.apart) + small + (look.draft ? size.line + size.apart : 0)
         let pull = look.pull.map { wide("#\($0.number)", size.line, .regular) + size.apart } ?? 0
         return size.width - size.words(look.deep) - size.outside - size.inside - ends - pull

@@ -101,11 +101,17 @@ impl Workspace {
         !self.temp && !self.main() && self.folder == self.root
     }
 
-    /// Whether `other` stands in the same folder of the same project. What is
-    /// open in one folder are the tabs of one strip, whatever each was begun
-    /// as. A folder without a project stands alone.
+    /// Whether `other` is of the same project. All that is open in one, in its
+    /// own folder and on its branches, are the tabs of one strip, as they are
+    /// rows beside each other in the list. What is in no project stands alone.
     pub fn stands_with(&self, other: &Workspace) -> bool {
-        self.id == other.id || !self.temp && !other.temp && self.root == other.root && self.folder == other.folder
+        self.id == other.id || !self.temp && !other.temp && self.root == other.root
+    }
+
+    /// Whether it stands in the same folder, too. A Pane goes beside another,
+    /// and a page beside a Terminal, only where both have the same files.
+    pub fn shares_folder(&self, other: &Workspace) -> bool {
+        self.stands_with(other) && self.folder == other.folder
     }
 
     /// A checkout beside the project's own folder, with its own branch; of

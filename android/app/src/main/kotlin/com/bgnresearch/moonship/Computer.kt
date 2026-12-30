@@ -897,7 +897,7 @@ internal class Computer(
         heardOf = profile.greeting
         val rows = projects.listing
         val next = gone?.let { rows.comesAfter(it, before, there) }
-        val emptied = gone?.takeIf { opening == null }?.let(rows::workspace)?.takeIf { it.id.isNotEmpty() && !it.temp && rows.beside(gone, before.ordered).orEmpty().none(there::contains) }
+        val emptied = gone?.takeIf { opening == null }?.let(rows::workspace)?.takeIf { it.id.isNotEmpty() && !it.temp && rows.strip(gone, before.ordered).orEmpty().none(there::contains) }
         sidebar = layout.byClock(layout.clock - clockAhead)
         looked.keep(sidebar.unseen)
         for ((id, room) in rooms) if (room.keeper == profile.greeting) sidebar.talks[id]?.let(room::goesOn)

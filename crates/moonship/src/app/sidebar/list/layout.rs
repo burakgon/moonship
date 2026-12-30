@@ -14,11 +14,12 @@ pub(in crate::app::sidebar) const WORDS: f64 = 36.;
 /// takes a conversation for one, and a step more what belongs to a row.
 pub(super) const STEP: f64 = 26.;
 /// How high a heading is while its drawer is open and while it is shut; a
-/// row, and one that says something to the person under its name.
+/// row; and each line under a name: the branch it is on, and what is said to
+/// the person.
 pub(super) const OPEN: f64 = 30.;
 const SHUT: f64 = 28.;
 const ROW: f64 = 28.;
-const TOLD: f64 = 42.;
+pub(super) const UNDER: f64 = 14.;
 /// The room over an open drawer, and over a shut one under an open one: what
 /// is shut stands close together.
 const OVER_OPEN: f64 = 9.;
@@ -80,6 +81,18 @@ impl List {
             _ => return None,
         };
         agent.told.then_some(&agent.line)
+    }
+
+    /// Which branch a row works on, in a line under its name: of work in a
+    /// folder of its own, where the name is not the branch's already.
+    pub(super) fn on(&self, kind: Kind) -> Option<&str> {
+        let (_, entry) = self.entry(kind).filter(|_| matches!(kind, Kind::Entry(..)))?;
+        (!entry.on.is_empty() && entry.on != entry.name).then_some(&entry.on)
+    }
+
+    /// How many lines stand under the name in a row.
+    pub(super) fn lines(&self, kind: Kind) -> usize {
+        usize::from(self.on(kind).is_some()) + usize::from(self.second(kind).is_some())
     }
 
     /// A row of a drawer, and those that belong to it, each with how many
@@ -202,7 +215,7 @@ impl Bar {
                 Some(false) => 0.,
             });
             before = Some(bright);
-            let height = if bright { OPEN } else { SHUT } + if self.list.second(kind).is_some() { TOLD - ROW } else { 0. };
+            let height = if bright { OPEN } else { SHUT } + UNDER * self.list.lines(kind) as f64;
             let heading = place(y, 10., height, kind);
             places.push(heading);
             places.extend(self.heading_places(&heading, !under.none(), open));
@@ -213,14 +226,14 @@ impl Bar {
             opened.insert((at, first));
             let rows = |lines: &[Kind]| -> Vec<(usize, f64, Kind)> {
                 let all = lines.iter().flat_map(|&line| self.list.rows_of(line));
-                all.map(|(deep, kind)| (deep, if self.list.second(kind).is_some() { TOLD } else { ROW }, kind)).collect()
+                all.map(|(deep, kind)| (deep, ROW + UNDER * self.list.lines(kind) as f64, kind)).collect()
             };
             for (deep, height, kind) in rows(&under.rows) {
                 row(&mut places, &mut y, deep, height, kind);
             }
             for &task in &under.tasks {
                 let failed = self.tasks.get(task).is_some_and(|task| task.failed);
-                row(&mut places, &mut y, 0, if failed { TOLD } else { ROW }, Kind::Task(at, task));
+                row(&mut places, &mut y, 0, if failed { ROW + UNDER } else { ROW }, Kind::Task(at, task));
             }
             if under.older > 0 {
                 row(&mut places, &mut y, 0, ROW - 1., Kind::Older(at, first));
