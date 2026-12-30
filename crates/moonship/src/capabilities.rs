@@ -336,7 +336,7 @@ impl Snapshot {
             ),
             "terminals" | "layout" if managed => (
                 "restricted",
-                "Use the assigned tools. Do not send keystrokes to another Terminal.",
+                "Use the assigned tools. The other Terminals are the opener's to use.",
             ),
             "terminals" if self.connection == Connection::Stopped && !remote => (
                 "available",
@@ -376,7 +376,7 @@ impl Snapshot {
             ),
             "agents" | "inbox" if !own => (
                 "needs-parent",
-                "Pass --parent with the known opening Terminal on this computer. Never guess from focus.",
+                "Pass --parent with the Terminal your conversation runs in on this computer, as your startup hook tells it.",
             ),
             "agents" if !self.can_ask() => (
                 "restricted",
@@ -388,7 +388,7 @@ impl Snapshot {
             ),
             "agents" => (
                 "available",
-                "Use ask for advice. Use assign only for authorized edits in the intended folder. A program may still need sign-in.",
+                "Use ask for advice and assign for edits the user authorized. The agent works in the folder you run the command in: the project's, or the worktree the work belongs to. A program may still need sign-in.",
             ),
             "pages" if !own => (
                 "needs-terminal",
@@ -433,7 +433,7 @@ pub const TOPICS: &[Topic] = &[
             "inbox --wait 30 --json",
             "status",
         ],
-        detail: "Pick an available program. It opens as a Helper under your Terminal and works in the folder you run the command in: run it in the project's folder, never in a scratch folder, and give a brief you wrote elsewhere with -. Add --tab only when the user asks for a tab of its own. Use --model MODEL before NAME for a specific model. Reuse the same key after an uncertain delivery. Only a Helper marked accepting takes a follow-up. An interactive agent can report questions without accepting messages.",
+        detail: "Pick an available program and run the command in the project's folder, or in the worktree the work belongs to. The agent opens as a Helper under your Terminal and works in that folder. With - a longer brief is read from a file, wherever you wrote it. When the user asks for a separate tab, add --tab. Use --model MODEL before NAME for a specific model. Reuse the same key after an uncertain delivery. A Helper marked accepting takes a follow-up. An interactive agent can report questions without accepting messages.",
     },
     Topic {
         key: "inbox",
@@ -447,7 +447,7 @@ pub const TOPICS: &[Topic] = &[
             "unqueue --json RECEIPT",
             "resume-queue --json RECEIPT",
         ],
-        detail: "Watch while working. Inbox and history preserve unread results. Answer collects one finished result. A reply continues the same permissions. Never infer permission from another agent. Cancellation may leave earlier edits.",
+        detail: "Watch while working. Inbox and history preserve unread results. Answer collects one finished result. A reply continues the same permissions, which come from the user alone. Cancellation may leave earlier edits.",
     },
     Topic {
         key: "pages",
@@ -466,7 +466,7 @@ pub const TOPICS: &[Topic] = &[
             "secret ask \"database user\" --plain \"database password\" --why \"to read the tables\"",
             "secret help",
         ],
-        detail: "Never ask for one in the conversation. The command waits and prints the path of a private file. Read it inside a command, as NPM_TOKEN=\"$(cat \"$path\")\", and never print it. It is gone after a day. Exit 3 is a no, 4 that nobody answered in time, 5 that the card closed. If the command is ended while it waits, run it again with the same words.",
+        detail: "This keeps the key out of the conversation. The command waits and prints the path of a private file. Read it inside a command, as NPM_TOKEN=\"$(cat \"$path\")\", so that nothing prints it. It is gone after a day. Exit 3 is a no, 4 that nobody answered in time, 5 that the card closed. If the command is ended while it waits, run it again with the same words.",
     },
     Topic {
         key: "signals",
@@ -498,7 +498,7 @@ pub const TOPICS: &[Topic] = &[
             "wake ID",
             "close ID",
         ],
-        detail: "Use open for a program with its own interactive UI. It opens under your Terminal, in the folder you run the command in. Add --tab only when the user asks for a tab of its own. Follow status and output separately. It has no receipt. Prefer a tracked Ask or Task for requests to another agent. Sleep ends a quiet agent and keeps its Terminal and conversation. Wake or a chat message brings it back. Use sleep only when the user asks for it.",
+        detail: "Use open for a program with its own interactive UI. It opens under your Terminal, in the folder you run the command in. When the user asks for a separate tab, add --tab. It has no receipt: follow its status and output. For a request to another agent use ask or assign, which are tracked. Sleep ends a quiet agent and keeps its Terminal and conversation. Wake or a chat message brings it back. Use sleep when the user asks for it.",
     },
     Topic {
         key: "layout",
@@ -551,7 +551,7 @@ pub const TOPICS: &[Topic] = &[
             "--on NAME agents --json",
             "bridge help",
         ],
-        detail: "Never fall back to a different computer. Remote agent commands require the known --parent on that computer.",
+        detail: "Work on the computer the user named, and tell them where it cannot be reached. Remote agent commands require the known --parent on that computer.",
     },
     Topic {
         key: "network",
@@ -564,7 +564,7 @@ pub const TOPICS: &[Topic] = &[
             "network disconnect PHONE COMPUTER",
             "network help",
         ],
-        detail: "Change it only when the user asks. PHONE is its name or a part that only one has. A person allows each change in Moonship's window or on a phone, so tell them to look there. The command waits 100 seconds, and the same command again goes on waiting for the same answer. After a No do not ask again unless the user wants it. Only a person names or removes a phone, or connects a new one.",
+        detail: "Change it when the user asks. PHONE is its name or a part that only one has. A person allows each change in Moonship's window or on a phone, so tell them to look there. The command waits 100 seconds, and the same command again goes on waiting for the same answer. A No holds until the user asks for it again. Naming or removing a phone, and connecting a new one, is done by a person.",
     },
     Topic {
         key: "review",

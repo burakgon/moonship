@@ -19,7 +19,7 @@ const ID: Field = Field::new(
 const MESSAGE: Field = Field::new(
     "message",
     Text,
-    "Self-contained request, up to 16 KiB. Include constraints. Do not send secrets.",
+    "Self-contained request, up to 16 KiB, with its constraints and without secrets.",
 );
 const DELEGATE: &[Field] = &[
     Field::new(
@@ -38,7 +38,7 @@ const DELEGATE: &[Field] = &[
     Field::new(
         "tab",
         Boolean,
-        "Default false: a Helper under your Terminal, which the user can follow. True opens a tab of its own, only when the user asks for one. Omit for @number.",
+        "Omit it: the agent opens as a Helper under your Terminal, where the user can follow it. True opens a separate tab, when the user asks for one.",
     )
     .optional(),
 ];
@@ -98,7 +98,7 @@ const HISTORY: Tool = Tool {
 };
 const REPLY: Tool = Tool {
     name: "reply",
-    purpose: "Answer a pending clarification from your agent. Preserves its permissions. Returns the new receipt. Never grant human approval.",
+    purpose: "Answer a pending clarification from your agent. Preserves its permissions. Returns the new receipt. Approvals are the user's to give.",
     fields: &[ID, MESSAGE, KEY],
     read_only: false,
 };
@@ -128,9 +128,9 @@ const RESUME: Tool = Tool {
     fields: &[ID],
     read_only: false,
 };
-const SIGNAL:Tool=Tool{name:"signal",purpose:"Say what waits for the user outside this conversation, such as a page to sign in at, a code from their phone or an approval in another program: it stands over the message field with a Done button until you resolve it. Or show and resolve a reminder for your own outstanding user questions while you work. Never use this to simulate an answer or approval, nor for a key or password: use moonship_secret.",fields:&[
+const SIGNAL:Tool=Tool{name:"signal",purpose:"Say what waits for the user outside this conversation, such as a page to sign in at, a code from their phone or an approval in another program: it stands over the message field with a Done button until you resolve it. Or show and resolve a reminder for your own outstanding user questions while you work. The answer and the approval are the user's own. For a key or password use moonship_secret.",fields:&[
  Field::new("action",Choice(&["open","resolve"]),"Open a new group or resolve all or part of an existing group."),
- Field::new("key",Text,"Unique opaque group id, up to 128 ASCII letters, digits, dots, underscores, hyphens and colons. Never send question text."),
+ Field::new("key",Text,"Unique opaque group id, up to 128 ASCII letters, digits, dots, underscores, hyphens and colons. The text of the question stays in your program."),
  Field::new("item",Integer(1,128),"With open, total questions (default 1). With resolve, 1-based question number. Omit to resolve the group, and with says.").optional(),
  Field::new("says",Text,"With open: what the user is to do elsewhere, in up to 200 letters, as \"Sign in at App Store Connect\". To be woken by their Done, run `moonship signal wait KEY` as a background command.").optional(),
  Field::new("url",Text,"With says: the page where they do it, starting with https:// or http://.").optional()

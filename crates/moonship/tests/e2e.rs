@@ -12477,7 +12477,7 @@ fn told_to_look(call: &str) -> String {
     told_where(
         "This computer runs Moonship. `moonship capabilities --json` tells as `terminal`\n\
          which Moonship Terminal you're running in, or null if you're in none.\n\n\
-         Your shell's MOONSHIP_TERMINAL can be another conversation's. Don't use it.",
+         Go by that: your shell's MOONSHIP_TERMINAL can be another conversation's.",
         call,
         "none",
     )
@@ -12486,32 +12486,34 @@ fn told_to_look(call: &str) -> String {
 fn told_where(place: &str, call: &str, names: &str) -> String {
     format!(
         "{place} Available agents here: {names}.\n\
-         Run `moonship capabilities --json` for verified actions and limits here.\n\
-         Run `moonship agents --json` to refresh. Use `moonship ask --json NAME \"question\"`\n\
-         for advice, then `moonship ask @NUMBER \"follow-up\"` with the returned terminal.\n\
-         When asked to delegate, use Moonship so the user can see and follow the work.\n\
-         Use `moonship assign` only for authorized edits. Each opens under your Terminal\n\
-         and works in the folder you run it in: run it in the project's folder, never in\n\
-         a scratch folder. `moonship ask NAME - < FILE` sends a brief you wrote elsewhere.\n\
-         Add --tab only when the user asks for a tab of its own.\n\
-         For parallel work, add --async and keep the receipt. Check `moonship inbox\n\
-         --wait 30 --json` for questions and results. Reply with `moonship reply\n\
-         RECEIPT TEXT` only within your authority. Collect with `moonship answer RECEIPT`.\n\
-         Keep tracking open work. Report questions only the user can answer.\n\
-         Agents you did not start may work in other projects. `moonship agents --json`\n\
-         tells each one's. Leave them alone unless the user names one.\n\
-         Use `moonship open -- <command>...` for a separate interactive program.\n\
-         Never ask for a key or a password in words. `moonship secret ask \"npm token\"\n\
-         --why \"to publish\"` asks on a private card and prints a file's path. For what\n\
-         the user does elsewhere, as a sign-in, see `moonship capabilities signals`.\n\n\
+         Run `moonship capabilities --json` for verified actions and limits here, and\n\
+         `moonship agents --json` for who is available now.\n\n\
+         When asked to delegate or for another agent's view, use Moonship so the user can\n\
+         see and follow the work. Run these in the project's folder:\n\n\
+         \x20   moonship ask --async --json NAME \"question\"          advice\n\
+         \x20   moonship assign --async --json NAME \"task\"           edits the user authorized\n\
+         \x20   moonship ask --async --json NAME - < /tmp/brief.md   a longer brief, from a file\n\
+         \x20   moonship ask --async --json @NUMBER \"follow-up\"      goes on with the same agent\n\
+         \x20   moonship inbox --wait 30 --json                      questions and results\n\
+         \x20   moonship reply RECEIPT \"text\"                       answers a question\n\
+         \x20   moonship answer RECEIPT                              collects a result\n\n\
+         Each agent opens under your Terminal, where the user can follow it, and works in\n\
+         the folder you run the command in. Keep each receipt until you have its result,\n\
+         and pass on to the user what is theirs to decide. Write to the agents you started\n\
+         and to one the user names: the others work for the user on something else.\n\
+         `moonship open -- <command>...` opens an interactive program the same way.\n\n\
+         When you need a key or a password, ask the user on a private card:\n\
+         `moonship secret ask \"npm token\" --why \"to publish\"` prints a file's path.\n\
+         For what the user does elsewhere, as a sign-in, see\n\
+         `moonship capabilities signals`.\n\n\
          The user reads your answers in Moonship's chat or in the terminal. The chat draws\n\
          Markdown tables, ```mermaid diagrams, TeX formulas ($$ on lines of their own),\n\
          remarks (a quote that begins with [!NOTE] or [!WARNING]), <details>, and pictures\n\
          by their absolute path; a press on src/app.rs:42 opens that line.\n\
          For a chart, a sortable table or a mock-up put a page into the answer: the skill\n\
          `visuals` where you have it, else `moonship chat show --help`.\n\
-         Use one where it is clearer than words, never to decorate, and say what matters in\n\
-         words too: the terminal shows plain text. `moonship skill show` has all of them.\n\n\
+         Use one where it is clearer than words alone, and say what matters in words too:\n\
+         the terminal shows plain text. `moonship skill show` has all of them.\n\n\
          For web links and local web apps, use `moonship browser open <url>`\n\
          to open Chromium inside Moonship. All agents can use all tabs. To work\n\
          on an existing page, use `moonship browser list` and its numeric page id.\n\
