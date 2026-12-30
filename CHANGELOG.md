@@ -1,5 +1,13 @@
 # Moonship release notes
 
+## 0.56.1 · 2026-12-30
+
+### Usage
+
+- What your plan has left is shown again at the bottom of the window for an account with many conversations. Claude Code read all of the last week’s before it told the limits, and where those were many gigabytes no answer came in time. Moonship asks for the limits alone now: the answer is there in a second, and your computer is spared that reading every ten minutes.
+- Where an agent gives no answer, what it told last stays, with when it was read, also after Moonship starts anew. A limit that has started anew since is left out, and after a day nothing of it is shown any more.
+- “moonship usage” says so too: after the last reading it tells when that was and why there is no newer one.
+
 ## 0.56.0 · 2026-12-30
 
 ### The list
