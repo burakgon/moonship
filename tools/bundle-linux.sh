@@ -39,6 +39,15 @@ if [ -x target/draw/linux-x86_64/moonship-draw ]; then
 else
     echo 'no target/draw/linux-x86_64/moonship-draw: this package draws no diagram and no formula' >&2
 fi
+# The program that carries the links between computers and phones, built by
+# tools/link.sh, the same way. Without it they are connected over SSH.
+if [ -x target/link/linux-x86_64/moonship-link ]; then
+    install -m 755 target/link/linux-x86_64/moonship-link "$root/bin/moonship-link"
+    install -m 644 target/link/linux-x86_64/LICENSE-moonship-link.txt "$root/"
+    python3 -I tools/test-link.py "$root/bin/moonship-link"
+else
+    echo 'no target/link/linux-x86_64/moonship-link: this package connects over SSH alone' >&2
+fi
 printf '%s\n' "$version" > "$root/VERSION"
 cp LICENSE LICENSE-UNICODE LICENSE-T3CODE LICENSE-ORCA CHANGELOG.md "$root/"
 mkdir -p "$root/docs/adr" "$root/tools"

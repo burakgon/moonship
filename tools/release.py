@@ -71,10 +71,12 @@ export CEF_SDK=/src/target/cef-sdk
 TAR_OPTIONS='--format=gnu --sort=name' sh tools/bundle-linux.sh signed
 cd target/linux-VERSION
 file=Moonship-VERSION-linux-x86_64.tar.xz
-# What the package leaves out without a word where it is not there: both helpers, for everyone to run.
-test "$(tar -tvf $file moonship/bin/moonship-hear moonship/bin/moonship-draw | tee /dev/stderr | grep -c '^-rwxr-xr-x ')" = 2
+# What the package leaves out without a word where it is not there: the three helpers, for everyone to run.
+test "$(tar -tvf $file moonship/bin/moonship-hear moonship/bin/moonship-draw moonship/bin/moonship-link | tee /dev/stderr | grep -c '^-rwxr-xr-x ')" = 3
 python3 -I /src/tools/test-linux-install.py $file
 """
+# The programs beside Moonship, and what each is made of.
+HELPERS = {"hear": ("tools/hear.sh", "hear"), "draw": ("tools/draw.sh", "tools/crate-notices.py", "draw"), "link": ("tools/link.sh", "tools/crate-notices.py", "link")}
 NO_KEY = "not in a trial: an installed Moonship for Linux takes nothing with another key than the releases'"
 
 
@@ -149,7 +151,7 @@ class Release:
             Step("mac-program", self.mac_program, ("version",), 240),
             Step("helpers", self.helpers, ("version",), 5),
             Step("earlier", self.earlier, ("version",), 30, line=True),
-            Step("list", self.list_programs, ("linux-programs", "mac-program"), 15, line=True),
+            Step("list", self.list_programs, ("linux-programs", "mac-program", "helpers"), 15, line=True),
             Step("parts", self.parts, ("mac-program", "helpers"), 90, line=True),
             Step("app", self.make_app, ("list", "parts"), 15, line=True),
             Step("app-tests", self.app_tests, ("app",), 150),
@@ -374,12 +376,11 @@ class Release:
             raise Stop("what was built says another version")
 
     def helpers(self, hand):
-        """The programs that hear and that draw, for this Mac and for the Linux package: built anew only where their sources or a compiler changed."""
-        with_sources = {"hear": ("tools/hear.sh", "hear"), "draw": ("tools/draw.sh", "tools/draw-notices.py", "draw")}
+        """The programs that hear, that draw and that carry the links, for this Mac and for the Linux package, and the last for a Moonship alone on other computers, too: built anew only where their sources or a compiler changed."""
         by = hand.run("xcrun", "clang", "--version") + hand.run("zig", "version") + hand.run("rustc", "--version")
 
         def one(what, target):
-            sources = [git(self.tree, "rev-parse", f"{self.commit}:{path}") for path in with_sources[what]]
+            sources = [git(self.tree, "rev-parse", f"{self.commit}:{path}") for path in HELPERS[what]]
             place = self.kept / f"{what}-{target}-{hashlib.sha256(json.dumps([sources, by]).encode()).hexdigest()[:16]}"
             if not place.exists():
                 new = place.with_suffix(".new")
@@ -388,23 +389,34 @@ class Release:
                 new.rename(place)
             return str(place)
 
-        targets = ("macos-arm64", "linux-x86_64")
-        places = hand.beside(*[lambda what=what, target=target: one(what, target) for what in with_sources for target in targets])
-        return {target: places[at::len(targets)] for at, target in enumerate(targets)}
+        # One after the other where they are built in one folder.
+        rows = [[("hear", "macos-arm64")], [("hear", "linux-x86_64")], [("draw", "macos-arm64")], [("draw", "linux-x86_64")], [("link", "macos-arm64"), ("link", "linux-x86_64"), ("link", "linux-aarch64")]]
+        places = hand.beside(*[lambda row=row: [one(*each) for each in row] for row in rows])
+        made = {}
+        for (what, target), place in zip(sum(rows, []), sum(places, [])):
+            made.setdefault(target, {})[what] = place
+        return made
 
     def list_programs(self, hand):
         """The three programs for other computers, packed, with the list that both packages have in them: Moonship takes nothing that differs from it."""
-        mac = self.made / "moonship-macos-arm64"
-        shutil.copy2(self.made / "moonship", mac)
-        hand.run("codesign", "--force", "--options", "runtime", "--timestamp", "--identifier", "com.bgnresearch.moonship.server", "--sign", IDENTITY, mac)
-        hand.run("codesign", "--verify", "--strict", mac)
+        def seal(name, program):
+            hand.run("codesign", "--force", "--options", "runtime", "--timestamp", "--identifier", f"com.bgnresearch.moonship.{name}", "--sign", IDENTITY, program)
+            hand.run("codesign", "--verify", "--strict", program)
 
-        def pack(name, program):
-            packed = self.files / f"moonship-server-{name}.gz"
+        def pack(name, built):
+            program, link, packed = self.made / f"moonship-{name}", self.made / f"moonship-link-{name}", self.files / f"moonship-server-{name}.gz"
+            shutil.copy2(built, program)
+            shutil.copy2(pathlib.Path(self.left("helpers")[name]["link"]) / "moonship-link", link)
+            # No second file lies beside a program alone: it has the one within that carries its links.
+            if name == "macos-arm64":
+                seal("link", link)
+            hand.run(PYTHON, "-I", self.tree / "tools/stamp.py", "--within", link, program)
+            if name == "macos-arm64":
+                seal("server", program)
             hand.run("/bin/sh", "-c", 'gzip -9 -n -c "$1" > "$2"', "_", program, packed)
             return f"{name} {packed.stat().st_size} {sha(packed)}\n"
 
-        programs = {"linux-x86_64": self.made / "linux-x86_64/moonship", "linux-aarch64": self.made / "linux-aarch64/moonship", "macos-arm64": mac}
+        programs = {"linux-x86_64": self.made / "linux-x86_64/moonship", "linux-aarch64": self.made / "linux-aarch64/moonship", "macos-arm64": self.made / "moonship"}
         listed = self.made / "servers.txt"
         listed.write_text("".join(hand.beside(*[lambda name=name, program=program: pack(name, program) for name, program in programs.items()])))
         self.there(hand, "put", listed, "servers")
@@ -416,7 +428,7 @@ class Release:
         """The App as it will be, but for the list in its program: all else in it is built and signed while Linux still compiles."""
         parts, notes = self.made / "parts", (self.files / "release-notes.md").read_text().rstrip("\n")
         parts.mkdir(exist_ok=True)
-        self.in_place(hand, lambda: hand.run("sh", "tools/bundle.sh", self.made / "moonship", parts, IDENTITY, *self.left("helpers")["macos-arm64"]))
+        self.in_place(hand, lambda: hand.run("sh", "tools/bundle.sh", self.made / "moonship", parts, IDENTITY, *[self.left("helpers")["macos-arm64"][what] for what in HELPERS]))
         # A window of before that is still open reads what is new from here, without a connection.
         info = parts / "Moonship.app/Contents/Info.plist"
         hand.run("/usr/bin/plutil", "-insert", "BGNMoonshipReleaseNotes", "-string", notes, info, quiet=True)
@@ -435,7 +447,7 @@ class Release:
             raise Stop("the app has another list than the programs that were packed")
 
     def app_tests(self, hand):
-        """Under the very signatures it is released with: the browser with its sandbox, an update of itself, hearing and drawing."""
+        """Under the very signatures it is released with: the browser with its sandbox, an update of itself, hearing, drawing and a link from one to the other."""
         # A copy: one that runs has its program linked a second time, and what is published is nobody's to run.
         own = self.made / "tests"
         shutil.rmtree(own, ignore_errors=True)
@@ -443,7 +455,7 @@ class Release:
         hand.run("cp", "-Rcp", self.app, own)
         self.in_place(hand, lambda: hand.beside(
             lambda: hand.run(PYTHON, "-I", self.tree / "tools/test-chromium.py", own / "Moonship.app"),
-            lambda: [hand.run(PYTHON, "-I", self.tree / f"tools/test-{what}.py", own / "Moonship.app") for what in ("update-delta", "hear", "draw")]))
+            lambda: [hand.run(PYTHON, "-I", self.tree / f"tools/test-{what}.py", own / "Moonship.app") for what in ("update-delta", *HELPERS)]))
         shutil.rmtree(own)
 
     def apple(self, hand):
@@ -510,8 +522,7 @@ class Release:
         hand.run("spctl", "--assess", "--type", "open", "--context", "context:primary-signature", "-vv", image)
 
     def linux_package(self, hand):
-        hear, draw = map(pathlib.Path, self.left("helpers")["linux-x86_64"])
-        hand.beside(lambda: self.there(hand, "put", *sorted(hear.iterdir()), "hear/linux-x86_64"), lambda: self.there(hand, "put", *sorted(draw.iterdir()), "draw/linux-x86_64"))
+        hand.beside(*[lambda what=what, place=place: self.there(hand, "put", *sorted(pathlib.Path(place).iterdir()), f"{what}/linux-x86_64") for what, place in self.left("helpers")["linux-x86_64"].items()])
         built, name = f"linux-{self.version}", f"Moonship-{self.version}-linux-x86_64.tar.xz"
         self.there(hand, "run", stdin=CLIENT)
         client = self.made / "client"
