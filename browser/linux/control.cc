@@ -221,9 +221,9 @@ bool Page::send(const char *method, const Json &params) {
     cancel("Chromium rejected the command");
   return sent;
 }
-// Tells once in each document that something was typed there. A page of
-// another computer can go on in another window, where it loads anew: what was
-// typed does not go along.
+// Tells once in each document that something was typed there. A page can go on
+// in another profile, or one of another computer in another window, where it
+// loads anew: what was typed does not go along.
 static const char typedScript[] =
     "(() => { const send = window.__moonshipTyped;"
     "if (typeof send !== 'function' || window.__moonshipTyping) return;"
@@ -235,8 +235,6 @@ static const char typedScript[] =
 void Page::startObserving() {
   send("Runtime.enable", Json::object());
   send("Network.enable", Json::object());
-  if (computer.empty())
-    return;
   // The script of a new document runs only while its page is observed.
   send("Page.enable", Json::object());
   send("Runtime.addBinding", obj({{"name", "__moonshipTyped"}}));

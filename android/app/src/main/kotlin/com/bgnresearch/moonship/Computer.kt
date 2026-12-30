@@ -138,6 +138,7 @@ internal class Computer(
     /** Its Moonship is being updated, or was a moment ago: where it is not reached meanwhile it comes back by itself ([FleetUpdates]). */
     var renews by mutableStateOf(false)
     val browser = WebBrowser(this)
+    val pageProfiles = PageProfiles(this)
     val pages = PageWays(this)
     val standby = Standby(this)
     val neighbours = Neighbourhood(this)

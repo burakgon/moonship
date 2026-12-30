@@ -491,7 +491,7 @@ final class Terminal: Identifiable {
         self.id = id
         self.host = host
         self.recovery = recovery
-        browser = Browser { [weak host] in host?.pageHome }
+        browser = Browser { [weak host] in host?.pageHome } profile: { [weak host] in host?.pageProfile(beside: id) }
         agent.owner = self
     }
 

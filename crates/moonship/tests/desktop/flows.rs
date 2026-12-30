@@ -135,6 +135,8 @@ mod own_window;
 mod pages;
 #[path = "pages_elsewhere.rs"]
 mod pages_elsewhere;
+#[path = "page_profiles.rs"]
+mod page_profiles;
 #[path = "ports.rs"]
 mod ports;
 #[path = "page_keys.rs"]

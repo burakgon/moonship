@@ -1,16 +1,16 @@
 package com.bgnresearch.moonship
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.webkit.WebView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.bgnresearch.moonship.bridge.BrowserProfiles
 import com.bgnresearch.moonship.bridge.PageWay
 import java.io.Closeable
 
-/** The pages that a person has open by way of a computer, in one window. */
+/** The pages that a person has open by way of a computer, in one window. Each is in one of the profiles of that computer's browser, and opens anew in another one at a press. */
 internal class WebBrowser(
     val host: Computer,
     /** What leads to the computer now: [PageHome] has the pages load by it. */
@@ -24,7 +24,9 @@ internal class WebBrowser(
     var selected by mutableStateOf<WebTab?>(null)
         private set
 
-    fun remember(address: WebAddress) {
+    /** Of what was open in Private nothing is remembered. */
+    fun remember(address: WebAddress, profile: String) {
+        if (profile == BrowserProfiles.SECRET) return
         recent.removeAll { it.url == address.url }
         recent.add(0, address)
         if (recent.size > 24) recent.removeAt(recent.lastIndex)
@@ -41,8 +43,32 @@ internal class WebBrowser(
         if (tabs.size >= MOST) return false
         val site = page.checked()
         add(WebTab(this, site, page), tabs.size)
-        remember(site)
+        remember(site, page.profile)
         return true
+    }
+
+    /** Has [tab] in another profile, at the address it is at and in its place. One that the person wrote something in stays, and the other opens beside it; false where there is no
+     * room for that. */
+    fun move(tab: WebTab, profile: String): Boolean {
+        if (tab !in tabs || tab.profile == profile) return true
+        val stays = tab.written
+        val there = tabs.firstOrNull { it.profile == profile && it.address.url == tab.address.url }
+        if (there == null && stays && tabs.size >= MOST) return false
+        val next = there ?: WebTab(this, tab.address, tab.saved(true).copy(profile = profile), tab.opener).also { add(it, tabs.indexOf(tab) + 1) }
+        choose(next)
+        if (stays) host.notice = R.string.web_profile_typed
+        else {
+            // A picture of it that is being drawn on is of the same page.
+            markup = markup?.let { (of, draft) -> (if (of == tab.id) next.id else of) to draft }
+            drop(tab)
+        }
+        return true
+    }
+
+    /** A profile is no more, or its pages know nobody from here on: they are closed. */
+    fun leave(profile: String) {
+        tabs.filter { it.profile == profile }.forEach(::drop)
+        closed.removeAll { it.profile == profile }
     }
 
     /** The web view of a page that [from] opens, in a tab beside it. */
@@ -64,24 +90,28 @@ internal class WebBrowser(
     }
 
     fun remove(tab: WebTab) {
+        if (tab !in tabs) return
+        if (tab.profile != BrowserProfiles.SECRET) {
+            closed.add(0, tab.saved(true))
+            if (closed.size > 24) closed.removeAt(closed.lastIndex)
+        }
+        drop(tab)
+    }
+
+    private fun drop(tab: WebTab) {
         val i = tabs.indexOf(tab)
-        if (i !in tabs.indices) return
         tabs.removeAt(i)
         // One that a page opened leads back to that page.
         if (selected === tab) selected = tab.opener?.takeIf { it in tabs } ?: tabs.getOrNull(minOf(i, tabs.lastIndex))
         if (markup?.first == tab.id) markup = null
-        closed.add(0, tab.saved(true))
-        if (closed.size > 24) closed.removeAt(closed.lastIndex)
         tab.close()
-        if (tabs.isEmpty()) PageHome.left(this)
+        PageHome.left(this)
     }
 
     /** The app is out of sight. */
-    @SuppressLint("RequiresFeature") // Only [PageHome] has one to give.
     fun pause() {
         tabs.toList().forEach(WebTab::pause)
-        // Chromium writes them down only now and then.
-        PageHome.store(this)?.cookieManager?.flush()
+        PageHome.writeDown(this)
     }
 
     /** The pages of another computer come. */

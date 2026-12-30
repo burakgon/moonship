@@ -1,7 +1,7 @@
 // A capture has one owner and no idle timer. Its pixels are the frames
 // Chromium already painted for the pane, so nothing is rendered twice.
 // User drafts stay local until an explicit, revision-specific share.
-#include "page.h"
+#include "profiles.h"
 #include "../Markup.h"
 
 #include <algorithm>
@@ -1639,34 +1639,37 @@ struct Closed {
   unsigned number;
   std::string address;
   GtkWidget *overlay;
-  std::string computer;
+  std::string profile;
 };
 static std::vector<Closed> closedTabs;
 
 static std::vector<Closed>::iterator lastClosed(GtkWidget *overlay, const std::string &computer) {
   auto found = std::find_if(closedTabs.rbegin(), closedTabs.rend(), [&](const Closed &tab) {
-    return tab.overlay == overlay && tab.computer == computer;
+    return tab.overlay == overlay && computerOf(tab.profile) == computer;
   });
   return found == closedTabs.rend() ? closedTabs.end() : std::prev(found.base());
 }
-// One that goes on in another window has not closed.
+// One that goes on elsewhere has not closed, and a private one leaves nothing
+// behind, not even its address.
 void rememberTab(const P &page) {
-  if (page->elsewhere || page->address.size() > 8192 || !webURL(page->address))
+  if (page->elsewhere || keepsNothing(page->profile) || page->address.size() > 8192 ||
+      !webURL(page->address))
     return;
   if (closedTabs.size() >= 10)
     closedTabs.erase(closedTabs.begin());
-  closedTabs.push_back({(unsigned)page->number, page->address, page->overlay, page->computer});
+  closedTabs.push_back({(unsigned)page->number, page->address, page->overlay, page->profile});
 }
 // The page that would open again: the number it had.
 std::string closedLast(GtkWidget *overlay, const std::string &computer) {
   auto last = lastClosed(overlay, computer);
   return last == closedTabs.end() ? "" : std::to_string(last->number);
 }
-std::string reopenAddress(GtkWidget *overlay, const std::string &computer) {
+std::string reopenAddress(GtkWidget *overlay, const std::string &computer, std::string &profile) {
   auto last = lastClosed(overlay, computer);
   if (last == closedTabs.end())
     return "";
   std::string address = last->address;
+  profile = last->profile;
   closedTabs.erase(last);
   return address;
 }

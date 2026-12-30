@@ -48,7 +48,7 @@ impl<'a> Agent<'a> {
 
     /// Why it does not go well.
     #[track_caller]
-    fn refused(&self, args: &str) -> String {
+    pub(super) fn refused(&self, args: &str) -> String {
         let (well, told) = self.browser(args);
         assert!(!well, "browser {args}: {told}");
         told.trim_end().trim_start_matches("moonship: ").to_owned()
@@ -559,11 +559,19 @@ fn a_page_taken_into_ones_own_profile_is_lost_to_its_computer_and_a_removed_comp
     let numbers = ["a", "b"].map(|path| agent.opens(&format!("http://localhost:3000/{path}")).0);
     until(|| shown(&mut app).len() == 2 && app.scene().contains("profile=@studio"));
     let key = pages(&mut app).into_iter().find(|(_, number, _)| *number == numbers[0]).unwrap().0;
-    app.menu_from(&format!("button {key}.page-menu"));
-    app.choose("Default");
+    // Studio's own profiles stand first, and the person's under them.
+    app.menu_from(&format!("button {key}.page-profile"));
+    let (this, here) = if cfg!(target_os = "macos") { ("This Mac", "this Mac") } else { ("This Computer", "this computer") };
+    see(&mut app, &format!(" On {this}\n"));
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("menu-caption ") && line.ends_with(" On studio")), "{scene}");
+    let rows: Vec<String> = scene.lines().filter(|line| line.starts_with("menu-row ") && line.ends_with(" Default")).map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" ")).collect();
+    assert_eq!(rows.len(), 2, "{scene}");
+    app.click(&rows[1]);
     until(|| agent.list() == [&*numbers[1]]);
     assert_eq!(agent.refused(&format!("text {}", numbers[0])), "No such page. Use browser list for open pages.");
     until(|| app.scene().contains(&format!("\nbrowser-page {key} profile=default ")));
+    until(|| app.scene().contains(&format!(" The page goes out from {here} now, and studio’s agents do not see it.")));
     assert_eq!(shown(&mut app).len(), 2);
 
     // It is in front, and its rows stay until one goes elsewhere. Its pages
@@ -625,7 +633,9 @@ fn settings_has_the_browser_of_another_computer_which_is_cleared_there_and_goes_
     see(&mut app, "Its page stays open, signed out.");
     see(&mut app, "Sign-ins of a browser on studio itself stay.");
     app.click("browser-clear clear");
-    until(|| matches!(&agent.list()[..], [page] if *page != number));
+    // Its page opened anew, and is the same one to the agent.
+    until(|| matches!(&pages(&mut app)[..], [(_, now, _)] if *now != number));
+    until(|| agent.list() == [&*number]);
     // What it kept went with its folder: it has another one.
     until(|| !app.ask("page computers").contains(&was));
     assert_ne!(folder(&mut app), was);

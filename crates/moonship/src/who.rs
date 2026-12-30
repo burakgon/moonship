@@ -386,6 +386,9 @@ pub const TABLE: &[Line] = &[
     // each word but `list`, which tells no value, is a person's.
     line(Request::PROFILES_TAG, &["mcp-access"], 1, Need::Person(crate::mcp_list::asked::CANNOT)),
     Line { tag: Request::PROFILES_TAG, words: &["mcp"], least: 1, only: Some(crate::mcp_list::asked::needs_person), need: Need::Person(crate::mcp_list::asked::CANNOT) },
+    // The browser's profiles: which there are, and which agents may use each.
+    // Their names are anyone's to read, and every change is a person's.
+    Line { tag: Request::PROFILES_TAG, words: &["browser"], least: 1, only: Some(crate::app::browser_profiles::needs_person), need: Need::Person(crate::app::browser_profiles::CANNOT) },
     // tasks. Only a person takes a run's turn: the clock's own run, which it
     // starts outside every Terminal, is one. A program's change of a task is
     // marked as a program's wherever it goes; the computer the tasks are on
@@ -1159,6 +1162,18 @@ mod tests {
         ] {
             for who in [Who::Program(Some(3)), Who::Program(None), Who::Multiplexed, Who::Unseen] {
                 assert!(for_program(&asks(words), who).is_err_and(|why| why.contains("change your MCP servers")), "{words:?}");
+            }
+        }
+    }
+
+    /// An agent reads which profiles the browser has, and lets nobody in.
+    #[test]
+    fn an_agent_changes_no_profile_of_the_browser() {
+        let asks = |words: &[&str]| Request::Profiles { words: words.iter().map(|word| (*word).to_owned()).collect() };
+        assert_eq!(for_program(&asks(&["browser", "list"]), Who::Program(Some(3))), Ok(None));
+        for words in [&["browser"][..], &["browser", "add", "Work"], &["browser", "agents", "default", "but"], &["browser", "opens", "codex", "p1"], &["browser", "remove", "p1"], &["browser", "later"]] {
+            for who in [Who::Program(Some(3)), Who::Program(None), Who::Multiplexed, Who::Unseen] {
+                assert!(for_program(&asks(words), who).is_err_and(|why| why.contains("change the browser's profiles")), "{words:?}");
             }
         }
     }

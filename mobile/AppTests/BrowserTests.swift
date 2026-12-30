@@ -14,7 +14,7 @@ import WebKit
     /// hears so at once.
     private static func home(away: Bool = false) -> PageHome {
         PageHome(
-            store: .nonPersistent(),
+            store: { _ in .nonPersistent() },
             road: PageRoad(seed: UUID()) {
                 if !away { try await Task.sleep(for: .seconds(600)) }
                 throw PageTrouble.away

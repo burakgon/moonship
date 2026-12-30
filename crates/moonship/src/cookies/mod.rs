@@ -1,7 +1,8 @@
 //! Sign-ins brought along from the person's own browsers: which browsers
 //! and profiles of theirs keep cookies, which sites those are for, and the
 //! cookies of the sites they choose, ready for a profile of Moonship's
-//! browser. Read as T3 Code (`apps/desktop/src/preview/BrowserImport`)
+//! browser; or all a Chromium profile has, for a profile of its own here
+//! (ADR-0088). Read as T3 Code (`apps/desktop/src/preview/BrowserImport`)
 //! and Orca (`src/main/browser/cookies`) read them; nothing is written to
 //! another browser's files, and a file is read only on the person's press.
 pub mod chromium;
@@ -10,6 +11,7 @@ pub mod firefox;
 pub mod keychain;
 pub mod safari;
 pub mod sqlite;
+pub mod storage;
 
 use std::path::{Path, PathBuf};
 
@@ -166,13 +168,16 @@ pub enum Failure {
     Unreadable(String),
 }
 
+/// Where the system keeps programs' keys, as a person knows it.
+const KEYCHAIN: &str = if cfg!(target_os = "macos") { "keychain" } else { "desktop's key ring" };
+
 impl Failure {
     pub fn words(&self, browser: &str) -> String {
         match self {
             Failure::NeedsFullDiskAccess => format!("macOS keeps {browser}'s cookies from apps without Full Disk Access."),
-            Failure::KeychainRefused => format!("The keychain did not give Moonship the key to {browser}'s cookies."),
-            Failure::KeychainMissing => format!("{browser} keeps no key for its cookies in the keychain."),
-            Failure::WrongKey => format!("The key from the keychain does not open {browser}'s cookies."),
+            Failure::KeychainRefused => format!("The {KEYCHAIN} did not give Moonship the key to {browser}'s cookies."),
+            Failure::KeychainMissing => format!("Moonship found no key to {browser}'s cookies in the {KEYCHAIN}."),
+            Failure::WrongKey => format!("The key from the {KEYCHAIN} does not open {browser}'s cookies."),
             Failure::Busy => format!("{browser} was writing its cookies each time Moonship read them."),
             Failure::Spent => format!("{}.", sqlite::SPENT),
             Failure::Unreadable(reason) => format!("Moonship could not read {browser}'s cookies: {reason}."),
@@ -225,16 +230,31 @@ const fn chromium(name: &'static str, service: &'static str, account: &'static s
     Browser { name, engine: Engine::Chromium { service, account, keyring }, mac, linux }
 }
 
-/// The browsers looked for, as T3 Code's `Sources.ts` lists them.
+/// The browsers looked for: those of T3 Code's `Sources.ts`, and what else is
+/// made of Chromium and keeps its cookies as that does. Each release channel
+/// has a folder of its own, and seals with the key of its browser.
 pub const BROWSERS: &[Browser] = &[
     chromium("Chrome", "Chrome Safe Storage", "Chrome", Some("chrome"), "Library/Application Support/Google/Chrome", ".config/google-chrome"),
+    chromium("Chrome Beta", "Chrome Safe Storage", "Chrome", Some("chrome"), "Library/Application Support/Google/Chrome Beta", ".config/google-chrome-beta"),
+    chromium("Chrome Dev", "Chrome Safe Storage", "Chrome", Some("chrome"), "Library/Application Support/Google/Chrome Dev", ".config/google-chrome-unstable"),
+    chromium("Chrome Canary", "Chrome Safe Storage", "Chrome", Some("chrome"), "Library/Application Support/Google/Chrome Canary", ".config/google-chrome-canary"),
+    chromium("Chrome for Testing", "Chromium Safe Storage", "Chromium", Some("chromium"), "Library/Application Support/Google/Chrome for Testing", ".config/google-chrome-for-testing"),
     chromium("Arc", "Arc Safe Storage", "Arc", None, "Library/Application Support/Arc/User Data", ""),
+    chromium("Dia", "Dia Safe Storage", "Dia", None, "Library/Application Support/Dia/User Data", ""),
     chromium("Brave", "Brave Safe Storage", "Brave", Some("brave"), "Library/Application Support/BraveSoftware/Brave-Browser", ".config/BraveSoftware/Brave-Browser"),
+    chromium("Brave Origin", "Brave Safe Storage", "Brave", Some("brave"), "Library/Application Support/BraveSoftware/Brave-Origin", ".config/BraveSoftware/Brave-Origin"),
+    chromium("Brave Beta", "Brave Safe Storage", "Brave", Some("brave"), "Library/Application Support/BraveSoftware/Brave-Browser-Beta", ".config/BraveSoftware/Brave-Browser-Beta"),
+    chromium("Brave Nightly", "Brave Safe Storage", "Brave", Some("brave"), "Library/Application Support/BraveSoftware/Brave-Browser-Nightly", ".config/BraveSoftware/Brave-Browser-Nightly"),
     chromium("Microsoft Edge", "Microsoft Edge Safe Storage", "Microsoft Edge", Some("msedge"), "Library/Application Support/Microsoft Edge", ".config/microsoft-edge"),
+    chromium("Microsoft Edge Beta", "Microsoft Edge Safe Storage", "Microsoft Edge", Some("msedge"), "Library/Application Support/Microsoft Edge Beta", ".config/microsoft-edge-beta"),
+    chromium("Microsoft Edge Dev", "Microsoft Edge Safe Storage", "Microsoft Edge", Some("msedge"), "Library/Application Support/Microsoft Edge Dev", ".config/microsoft-edge-dev"),
     chromium("Chromium", "Chromium Safe Storage", "Chromium", Some("chromium"), "Library/Application Support/Chromium", ".config/chromium"),
     chromium("Vivaldi", "Vivaldi Safe Storage", "Vivaldi", Some("chrome"), "Library/Application Support/Vivaldi", ".config/vivaldi"),
     chromium("Opera", "Opera Safe Storage", "Opera", Some("opera"), "Library/Application Support/com.operasoftware.Opera", ".config/opera"),
+    chromium("Opera GX", "Opera Safe Storage", "Opera", None, "Library/Application Support/com.operasoftware.OperaGX", ""),
     chromium("Helium", "Helium Storage Key", "Helium", Some("chromium"), "Library/Application Support/net.imput.helium", ".config/net.imput.helium"),
+    chromium("Comet", "Comet Safe Storage", "Comet", None, "Library/Application Support/Comet", ""),
+    chromium("ChatGPT Atlas", "ChatGPT Atlas Safe Storage", "ChatGPT Atlas", None, "Library/Application Support/com.openai.atlas/browser-data/host", ""),
     Browser { name: "Safari", engine: Engine::Safari, mac: "Library/Containers/com.apple.Safari/Data/Library/Cookies", linux: "" },
     Browser { name: "Firefox", engine: Engine::Firefox, mac: "Library/Application Support/Firefox", linux: ".mozilla/firefox" },
     Browser { name: "Zen", engine: Engine::Firefox, mac: "Library/Application Support/zen", linux: ".zen" },
@@ -263,6 +283,12 @@ impl Source {
     /// more than one.
     pub fn title(&self, alone: bool) -> String {
         if alone { self.browser.name.to_owned() } else { format!("{} · {}", self.browser.name, self.profile) }
+    }
+
+    /// The profile's folder in the browser's own, by which it is known again.
+    pub fn folder(&self) -> String {
+        let under = self.file.strip_prefix(&self.root).ok().and_then(|file| file.components().next());
+        under.map(|first| first.as_os_str().to_string_lossy().into_owned()).unwrap_or_default()
     }
 
     /// Whether macOS asks the person before Moonship can read its cookies.
@@ -299,8 +325,18 @@ pub fn place(control: bool, home: Option<std::ffi::OsString>, lab: Option<std::f
 /// The browsers of `home` that keep cookies, a profile each, in the order
 /// of `BROWSERS`.
 pub fn sources(home: &Path) -> Vec<Source> {
+    found(home, BROWSERS.iter())
+}
+
+/// Those of them made of Chromium: only these are looked for, as macOS asks
+/// before an app may look at Safari's.
+pub fn chromium_sources(home: &Path) -> Vec<Source> {
+    found(home, BROWSERS.iter().filter(|browser| matches!(browser.engine, Engine::Chromium { .. })))
+}
+
+fn found<'a>(home: &Path, browsers: impl Iterator<Item = &'a Browser>) -> Vec<Source> {
     let mut found = Vec::new();
-    for browser in BROWSERS {
+    for browser in browsers {
         let Some(root) = browser.root(home) else { continue };
         if !root.is_dir() {
             continue;
@@ -353,7 +389,21 @@ pub struct Read {
 /// Reads the cookies of `sites` in `source`, with the password of its key
 /// where it has one.
 pub fn read(source: &Source, sites: &[String], password: Option<&[u8]>) -> Result<Read, Failure> {
-    let wanted = |host: &str| sites.iter().any(|name| *name == site(host));
+    read_where(source, |host| sites.iter().any(|name| *name == site(host)), password)
+}
+
+/// The same of all its sites.
+pub fn read_all(source: &Source, password: Option<&[u8]>) -> Result<Read, Failure> {
+    read_where(source, |_| true, password)
+}
+
+/// Copies what the sites of a Chromium profile keep beside cookies into `to`,
+/// the folder of a profile that Chromium has not opened yet.
+pub fn copy_storage(source: &Source, to: &Path) {
+    storage::copy(&source.root.join(source.folder()), to);
+}
+
+fn read_where(source: &Source, wanted: impl Fn(&str) -> bool, password: Option<&[u8]>) -> Result<Read, Failure> {
     let (cookies, mut skipped_hosts) = match source.browser.engine {
         Engine::Chromium { .. } => chromium::read(&source.file, &wanted, password)?,
         Engine::Firefox => (firefox::read(&source.file, &wanted)?, Vec::new()),
@@ -452,6 +502,8 @@ mod tests {
         let found = sources(&home);
         let names: Vec<String> = found.iter().map(|source| source.title(false)).collect();
         assert_eq!(names, ["Chrome · Ada", "Chrome · Work", "Firefox · default-release"]);
+        assert_eq!(found.iter().map(Source::folder).collect::<Vec<_>>(), ["Default", "Profile 1", "Profiles"]);
+        assert_eq!(chromium_sources(&home), found[..2]);
 
         let chrome = &found[0];
         let sites = sites(chrome).unwrap();
@@ -476,6 +528,10 @@ mod tests {
         if cfg!(target_os = "macos") {
             assert_eq!(super::read(chrome, &chosen, Some(b"wrong")).err(), Some(Failure::WrongKey));
         }
+
+        // For a profile of its own all of them come along.
+        let all = read_all(chrome, Some(b"lab-password")).unwrap();
+        assert!(all.cookies.len() > read.cookies.len() && all.cookies.iter().any(|cookie| site(&cookie.host) == "example.co.uk"), "{}", all.cookies.len());
 
         let fx = &found[2];
         let read = read_firefox(fx);

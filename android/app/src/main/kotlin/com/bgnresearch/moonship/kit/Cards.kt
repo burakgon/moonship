@@ -164,9 +164,9 @@ internal fun OnOff(on: Boolean, modifier: Modifier = Modifier, name: String = ""
 
 /** What a card offers besides its rows, as its last one: "Show All". */
 @Composable
-internal fun CardPress(words: String, tag: String = "", onClick: () -> Unit) =
+internal fun CardPress(words: String, tag: String = "", tint: Color = Brand.word, onClick: () -> Unit) =
     Box(Modifier.fillMaxWidth().heightIn(min = Measure.target).clickable(role = Role.Button, onClick = onClick).tagged(tag).padding(horizontal = Measure.inset, vertical = 12.dp),
-        contentAlignment = Alignment.CenterStart) { NameText(words, color = Brand.word, style = Type.body) }
+        contentAlignment = Alignment.CenterStart) { NameText(words, color = tint, style = Type.body) }
 
 /** A row whose value is one of several, which a press opens in a menu at its end. */
 @Composable

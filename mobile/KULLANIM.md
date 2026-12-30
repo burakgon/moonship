@@ -690,11 +690,24 @@ satırını kaydırın.
 **Tarayıcı bilgisayarın ağından çıkar.** `localhost:3000` orada çalışan
 sunucudur; yalnızca onun ağının ya da VPN’inin ulaşabildiği bir sayfa da
 telefonda açılır. Hangi bilgisayar üzerinden gidildiği adresin altında yazar.
-Bir siteye bir kez giriş yaparsınız: girişler telefonda, her bilgisayar için
-ayrı tutulur. Bilgisayarın sayfasındaki **Tarayıcı Verilerini Temizle…**
-hepsinden çıkış yapar; bilgisayarı kaldırdığınızda da silinirler. Bilgisayar
-bağlı değilken sayfaları yerinde kalır; yüklenemeyen bir sayfa, bilgisayar
-döndüğünde kendiliğinden gelir.
+Bilgisayar bağlı değilken sayfaları yerinde kalır; yüklenemeyen bir sayfa,
+bilgisayar döndüğünde kendiliğinden gelir.
+
+**Başka bir tarayıcı profili tek dokunuş uzakta.** Adresin başındaki işaret,
+sayfanın tarayıcı profilidir: dokunup bir başkasını seçin, sayfa onda yeniden
+açılır. Bunlar bilgisayarın profilleridir, onun penceresinde gördüklerinizin
+aynısı: Varsayılan, hiçbir şeyi saklamayan Özel ve sizin ekledikleriniz. Aynı
+menüde **Kullanabilen Ajanlar**, **Bu Projede İş Kullan**, **Yeni Profil…** ve
+bilgisayarın sayfasında da bulunan **Tarayıcı Profilleri…** vardır. Orada bir
+profile ad ve renk verir, hangi ajanların kullanabileceğini, hangi projelerin ve
+ajanların sayfalarını hep onda açacağını seçersiniz. Değiştirdiğiniz şey
+bilgisayarda hemen değişir.
+
+Bir siteye bir kez giriş yaparsınız: girişler telefonda, her bilgisayarın her
+profili için ayrı tutulur; bilgisayardaki girişlerinizden de ayrıdır. Bir
+profilin sayfasındaki **Bu Telefonda Çıkış Yap…** o profildekileri, bilgisayarın
+sayfasındaki **Tarayıcı Verilerini Temizle…** hepsini kapatır; bilgisayarı
+kaldırdığınızda da silinirler.
 
 **…** menüsünde Yenile, Sayfada Bul ve Masaüstü Sitesi, sonra Paylaş… ve
 **İşaretle ve Ajana Gönder**, en sonda Sayfayı Kapat vardır. Bir sayfa

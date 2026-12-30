@@ -167,9 +167,9 @@ static NSString *const soundScript =
     @"    setTimeout(check, 0); return c; } }); }"
     @"})()";
 
-// Tells once in each document that the person typed there. A page of
-// another computer can go on in another window, where it loads anew: what
-// was typed does not go along.
+// Tells once in each document that the person typed there. A page can go on
+// in another profile, or one of another computer in another window, where it
+// loads anew: what was typed does not go along.
 static NSString *const typedScript =
     @"(() => { const send = window.__moonshipTyped; if (typeof send !== 'function' || window.__moonshipTyping) return;"
     @"window.__moonshipTyping = 1;"
@@ -930,11 +930,9 @@ void forgetDeadElementFolders(void) {
   [self inspection:@"Runtime.addBinding" params:@{@"name" : @"__moonshipSound"}];
   [self inspection:@"Page.addScriptToEvaluateOnNewDocument"
             params:@{@"source" : soundScript, @"runImmediately" : @YES}];
-  if (computerOf(self.profile).length) {
-    [self inspection:@"Runtime.addBinding" params:@{@"name" : @"__moonshipTyped"}];
-    [self inspection:@"Page.addScriptToEvaluateOnNewDocument"
-              params:@{@"source" : typedScript, @"runImmediately" : @YES}];
-  }
+  [self inspection:@"Runtime.addBinding" params:@{@"name" : @"__moonshipTyped"}];
+  [self inspection:@"Page.addScriptToEvaluateOnNewDocument"
+            params:@{@"source" : typedScript, @"runImmediately" : @YES}];
 }
 - (void)call:(NSString *)method params:(NSDictionary *)params done:(Completion)completion {
   if (!self.response || !host)

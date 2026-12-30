@@ -6,7 +6,7 @@
 //! Each list has the pages of its computer's browser (ADR-0073), also those
 //! that another window shows: they are quiet tabs here, and come over with a
 //! press.
-use super::browser_profiles::{DEFAULT, PRIVATE};
+use super::browser_profiles::{DEFAULT, PRIVATE, computer_of, there};
 use super::look::Floats;
 use super::shown::{Row, There};
 use super::sidebar::Rect;
@@ -120,7 +120,7 @@ impl PageState {
 impl PageState {
     /// The other computer whose browser the page is in.
     pub fn computer(&self) -> Option<&str> {
-        self.profile.strip_prefix('@')
+        computer_of(&self.profile)
     }
 }
 
@@ -382,7 +382,8 @@ impl Browsers {
             let own = self.pages.iter().chain(self.hidden.iter().map(|hidden| &hidden.page)).filter(|page| page.there.is_none() && !page.state.profile.is_empty());
             let port = |page: &Page| page.port.map(|port| format!(" · {port}")).unwrap_or_default();
             own.map(|page| {
-                let of = page.state.computer().unwrap_or("local");
+                let (of, profile) = there(&page.state.profile);
+                let of = of.unwrap_or("local");
                 let known = of == computer;
                 Row {
                     number: page.number,
@@ -390,9 +391,10 @@ impl Browsers {
                     url: page.address.clone(),
                     terminal: if known { page.opener } else { 0 },
                     workspace: page.workspace.clone().filter(|_| known).unwrap_or_default(),
-                    private: page.state.profile == PRIVATE,
+                    private: profile == PRIVATE,
                     typed: page.state.typed,
                     computer: of.to_owned(),
+                    profile: profile.to_owned(),
                 }
             }).collect()
         })

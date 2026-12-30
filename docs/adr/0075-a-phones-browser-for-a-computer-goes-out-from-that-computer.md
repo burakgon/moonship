@@ -31,3 +31,7 @@ To ask is right: only the person knows whether they want the page as their phone
 - An address that is typed without its scheme goes by `http` where hardly anything has a certificate: at a number, a name of one word, or one that ends in `.local`. Every other goes by `https`.
 - Android has one way out for all web views of an app. The pages of one computer load at a time there: those of another are put away, and come back as they are seen.
 - Two apps cannot listen at one port: where another app of the phone has the port that a sign-in comes back to, Moonship says so and names the other way.
+
+## Addendum, 2026-12-31 (0.59): one set of sign-ins for each profile
+
+The phone keeps sign-ins for each browser profile of a computer, where it kept one set for the computer ([ADR-0088](0088-a-person-chooses-a-pages-browser-profile-and-which-agents-may-use-it.md)). The way out stays one for the computer.

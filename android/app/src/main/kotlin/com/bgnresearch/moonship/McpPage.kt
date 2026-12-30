@@ -151,7 +151,7 @@ private fun LazyListScope.cardOf(group: McpGroup, turn: (McpRow, Boolean) -> Uni
     }
     card(group.id, apart = 0.dp) {
         for (row in group.rows) row(row.id) { ComputerRow(row, "mcp-${group.id}-${row.id}", { turn(row, it) }, update) }
-        if (group.all) row("all") { CardPress(t(R.string.mcp_put_all), "mcp-all-" + group.id, all) }
+        if (group.all) row("all") { CardPress(t(R.string.mcp_put_all), "mcp-all-" + group.id, onClick = all) }
     }
 }
 

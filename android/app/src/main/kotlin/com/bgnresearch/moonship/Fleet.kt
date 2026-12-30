@@ -311,6 +311,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         saved.add(value)
         list.watch(value)
         updates.watch(value)
+        value.pageProfiles.watch()
         if (app.push.able) value.scope.launch { androidx.compose.runtime.snapshotFlow { value.interactive to value.connectionId }.collect { (here, _) -> if (here) app.push.reached(value) } }
         value.network(connectivity?.activeNetwork != null, conserving, false)
         value.foreground(visible && !locked)

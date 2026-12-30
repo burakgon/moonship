@@ -92,7 +92,7 @@ impl Bar {
         let end = self.draw_page_marks(id, line, button.x - self.px(8.), theme, marks);
         let mark = Rect { x: line.x + self.px(12.), width: self.px(13.), ..line };
         if self.browsers.page(id).is_some() {
-            self.page_icon(id, mark, 13., theme, marks);
+            self.page_icon(id, mark, 13., true, theme, marks);
         } else {
             let (icon, ink) = self.icon(id, theme);
             Paint { marks, scale: self.scale }.sized(mark, icon, 13., ink);

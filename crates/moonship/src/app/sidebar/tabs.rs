@@ -275,14 +275,23 @@ impl Bar {
             strip.actions.push((Button::PageMenu(key), square(end)));
             end -= px(GAP);
         }
-        // Before it what fills the window with the page, and leads back,
-        // where a tab still has its room.
-        if let Some(key) = self.page_alone()
-            && end - x - 2 * (side + px(GAP)) - kept >= one_tab.min(px(LEAST + GAP) + more)
-        {
-            end -= side;
-            strip.actions.push((self.fill_button(key), square(end)));
-            end -= px(GAP);
+        // Before it what fills the window with the page, and leads back, and
+        // the profile the page is in: each where a tab still has its room,
+        // the profile first.
+        if let Some(key) = self.page_alone() {
+            let least = one_tab.min(px(LEAST + GAP) + more) + side + px(GAP) + kept;
+            let profile = self.profile_room(key, x, end, least);
+            let taken = profile.map_or(0, |width| width + px(GAP));
+            if end - taken - x - side - px(GAP) >= least {
+                end -= side;
+                strip.actions.push((self.fill_button(key), square(end)));
+                end -= px(GAP);
+            }
+            if let Some(width) = profile {
+                end -= width;
+                strip.actions.push((Button::PageProfile(key), Rect { width, ..square(end) }));
+                end -= px(GAP);
+            }
         }
         // What opens another stays in reach, however many there are, and so
         // does the page's own tab.
@@ -461,7 +470,7 @@ impl Bar {
         let agents = self.browsers.keys().map(|key| (Style::Tab, self.page_agents(key)));
         let lines = self.browsers.slots.iter().filter(|slot| slot.line > 0).map(|slot| (Style::Helper, self.name(slot.key).into_owned()));
         let forms = FORMS.map(|(_, name)| (FORM_STYLE, name.to_owned()));
-        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).chain(self.action_texts()).chain(self.own_name_texts()).chain(counts).collect()
+        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).chain(self.action_texts()).chain(self.profile_texts()).chain(self.own_name_texts()).chain(counts).collect()
     }
 
     /// Whether a tab is of what the card shows.
@@ -629,7 +638,7 @@ impl Bar {
         if let [key] = ids[..]
             && self.browsers.page(key).is_some()
         {
-            self.page_icon(key, Rect { x: r.x + self.px(10.), width: self.px(14.), ..r }, 14., theme, marks);
+            self.page_icon(key, Rect { x: r.x + self.px(10.), width: self.px(14.), ..r }, 14., true, theme, marks);
             let end = match self.tab_rect(key).filter(|tab| (tab.x, tab.y) == (r.x, r.y)) {
                 Some(tab) => self.page_tab_end(key, tab, end, theme, marks),
                 None => end,
@@ -740,6 +749,10 @@ impl Bar {
                 self.own_name_marks(r, theme, marks);
                 continue;
             }
+            if let Button::PageProfile(key) = button {
+                self.profile_marks(key, r, theme, marks);
+                continue;
+            }
             if matches!(button, Button::Turn | Button::TurnBack) {
                 self.turned_marks(button, r, theme, marks);
                 continue;
@@ -796,6 +809,7 @@ impl Bar {
                     Button::Form(form) if self.form == Some(*form) => " shown".into(),
                     Button::Run | Button::OpenIn | Button::Folded => self.action_words(*button),
                     Button::More => format!(" +{}", self.tabs.more.len()),
+                    Button::PageProfile(key) => self.profile_words(*key),
                     _ if self.lit.get() == Some(*button) => " open".into(),
                     _ => String::new(),
                 };

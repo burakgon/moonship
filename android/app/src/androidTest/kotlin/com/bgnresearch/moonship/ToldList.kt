@@ -83,6 +83,8 @@ internal class ToldComputer(val host: Computer) {
     val heard: MutableList<String> = Collections.synchronizedList(ArrayList())
     /** What it refuses with which words, by the first of those it was asked in. */
     val refuses: MutableMap<String, String> = Collections.synchronizedMap(HashMap())
+    /** The profiles of its browser; without them it is a Moonship of before those. */
+    @Volatile var browser: ToldProfiles? = null
     /** How much of the projects on their way is there. */
     @Volatile var percent = 43
 
@@ -119,10 +121,12 @@ internal class ToldComputer(val host: Computer) {
     fun wire() {
         val bridge = ToldWire { request, words ->
             val said = words.joinToString(" ")
-            if (words.first() == "coming") """{"version":1,"state":"cloning","percent":$percent}""" else {
+            // Asked in no words it tells the accounts of its agents.
+            if (words.isEmpty()) JSONObject().put("profiles", JSONArray(profiles.orEmpty().map { JSONObject().put("id", it.id).put("agent", it.agent).put("title", it.title).put("name", it.name) })).toString()
+            else if (words.first() == "coming") """{"version":1,"state":"cloning","percent":$percent}""" else {
                 heard += said
                 refuses[words.first()]?.let { throw ToldWire.No(it) }
-                if (request == ToldWire.PROJECTS) """{"version":1}""" else """{"done":true}"""
+                if (request == ToldWire.PROJECTS) """{"version":1}""" else if (words.first() == "browser") (browser ?: throw ToldWire.No("Unknown profile command.")).answer(words.drop(1)) else """{"done":true}"""
             }
         }.bridge()
         bridge.start()

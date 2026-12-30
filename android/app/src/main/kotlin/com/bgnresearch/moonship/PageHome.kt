@@ -9,6 +9,7 @@ import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewFeature
+import com.bgnresearch.moonship.bridge.BrowserProfiles
 import com.bgnresearch.moonship.bridge.DeviceKind
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
@@ -37,7 +38,10 @@ internal sealed interface PageProblem {
  * Android has it for the whole app, so the pages of one computer are put away before those of another load. All of it is used by the main thread. */
 @SuppressLint("RequiresFeature") // [leadBy] asks for what it takes, and nothing is done before it.
 internal object PageHome {
-    private class Home(val id: String, val door: PageDoor, val store: PageProfile)
+    private class Home(val id: String, val door: PageDoor) {
+        /** What the pages of each profile keep here, once one of them was open. */
+        val stores = HashMap<String, PageProfile>()
+    }
 
     /** A port at which nobody is. */
     private const val NOWHERE = "http://127.0.0.1:9"
@@ -53,17 +57,31 @@ internal object PageHome {
 
     fun came(browser: WebBrowser) { browsers += browser }
 
-    /** Its last page was closed. */
+    /** Pages of it were closed. What those of Private kept goes with the last of them, and the way with the last of all. */
     fun left(browser: WebBrowser) {
+        val id = browser.host.id
+        if (of(id).none { one -> one.tabs.any { it.profile == BrowserProfiles.SECRET } }) {
+            home?.takeIf { it.id == id }?.stores?.remove(BrowserProfiles.SECRET)?.loads(false)
+            PageStore.forgetSecret(browser.host.app, id)
+        }
+        if (browser.tabs.isNotEmpty()) return
         browsers -= browser
-        if (home?.id == browser.host.id && of(browser.host.id).isEmpty()) shut()
+        if (home?.id == id && of(id).isEmpty()) shut()
     }
 
     /** Whether a web view for [browser] loads by its own computer now. */
     fun leads(browser: WebBrowser) = home?.id == browser.host.id
 
-    /** What its pages keep on this phone. */
-    fun store(browser: WebBrowser): PageProfile? = home?.takeIf { leads(browser) }?.store
+    /** What its pages of a [profile] keep on this phone. */
+    fun store(browser: WebBrowser, profile: String): PageProfile? = home?.takeIf { leads(browser) }?.run {
+        stores.getOrPut(profile) { PageStore.of(browser.host.app, id, profile).also { it.loads(true) } }
+    }
+
+    /** Chromium writes what they keep down only now and then. */
+    fun writeDown(browser: WebBrowser) { home?.takeIf { leads(browser) }?.stores?.values?.forEach { it.cookieManager.flush() } }
+
+    /** Whether what goes on behind the pages may ask. */
+    private fun PageProfile.loads(on: Boolean) { serviceWorkerController.serviceWorkerWebSettings.blockNetworkLoads = !on }
 
     /** Why [place] did not come from its computer, where that is known. */
     fun trouble(browser: WebBrowser, place: WebAddress): PageTrouble? = home?.takeIf { leads(browser) }?.door?.trouble(place.host, place.port)
@@ -86,9 +104,7 @@ internal object PageHome {
         try {
             led = lead("socks5://127.0.0.1:${door.port}")
             if (!led) throw LinkException(Failure.Timeout)
-            val store = PageStore.of(browser.host.app, id)
-            store.serviceWorkerController.serviceWorkerWebSettings.blockNetworkLoads = false
-            home = Home(id, door, store)
+            home = Home(id, door)
             stands = true
         } finally { if (!stands) door.close() }
         // Its page was closed meanwhile.
@@ -114,7 +130,7 @@ internal object PageHome {
         val before = home ?: return
         home = null
         // What goes on behind the pages would ask by the next computer's way.
-        before.store.serviceWorkerController.serviceWorkerWebSettings.blockNetworkLoads = true
+        before.stores.values.forEach { it.loads(false) }
         before.door.close()
     }
 
@@ -126,35 +142,86 @@ internal object PageHome {
 
     /** All pages of a computer are closed, in every window. */
     fun close(id: String) = of(id).forEach(WebBrowser::close)
+
+    /** Those of one of its profiles are. */
+    fun close(id: String, profile: String) {
+        of(id).forEach { it.leave(profile) }
+        home?.takeIf { it.id == id }?.stores?.remove(profile)?.loads(false)
+    }
 }
 
-/** What the pages of a computer keep on this phone, such as sign-ins: one set for each computer, apart from every other one's and from the phone's own browser. The name it
- * has on this phone says nothing of the computer. */
+/** What the pages of a computer keep on this phone, such as sign-ins: one set for each profile of its browser, apart from every other one's, from those of the other computers and
+ * from the phone's own browser. The name it has on this phone says nothing of the computer. What Private keeps goes with its last page; where Android ended the app before that, soon
+ * after the next start. */
 @SuppressLint("RequiresFeature") // There is one only where [PageHome] was entered.
 internal object PageStore {
     private const val KEY = "pages."
+    /** Says that Private kept something here. */
+    private const val SECRET = "secret-pages"
     private var swept = false
+    /** What Private has for each computer. Its name stands nowhere else. */
+    private val secrets = HashMap<String, String>()
 
-    fun of(app: MoonshipApp, id: String): PageProfile {
+    private fun key(id: String, profile: String) = if (profile == BrowserProfiles.STANDARD) KEY + id else "$KEY$id/$profile"
+
+    fun of(app: MoonshipApp, id: String, profile: String = BrowserProfiles.STANDARD): PageProfile {
+        sweep(app)
         val file = app.settings.file
-        val name = file.getString(KEY + id, null) ?: UUID.randomUUID().toString().also { file.edit { putString(KEY + id, it) } }
-        if (!swept) {
-            swept = true
-            // What was still in use when it was to go, and what the pages of older versions left behind.
-            val known = file.all.filterKeys { it.startsWith(KEY) }.values
-            ProfileStore.getInstance().allProfileNames.filter { it != PageProfile.DEFAULT_PROFILE_NAME && it !in known }.forEach(::drop)
-        }
+        val name = if (profile == BrowserProfiles.SECRET) secrets.getOrPut(id) { UUID.randomUUID().toString().also { file.edit { putBoolean(SECRET, true) } } }
+            else file.getString(key(id, profile), null) ?: UUID.randomUUID().toString().also { file.edit { putString(key(id, profile), it) } }
         return ProfileStore.getInstance().getOrCreateProfile(name)
     }
 
-    /** Its pages are closed, and the next one knows nobody. */
+    /** What was still in use when it was to go goes now, and so does what the pages of older versions left behind. */
+    private fun sweep(app: MoonshipApp) {
+        if (swept) return
+        swept = true
+        val file = app.settings.file
+        val known = file.all.filterKeys { it.startsWith(KEY) }.values
+        ProfileStore.getInstance().allProfileNames.filter { it != PageProfile.DEFAULT_PROFILE_NAME && it !in known }.forEach(::drop)
+        file.edit { remove(SECRET) }
+    }
+
+    /** The app has begun: what Private left as Android ended it goes. */
+    fun begin(app: MoonshipApp) {
+        if (!app.settings.file.contains(SECRET) || !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        try { sweep(app) } catch (_: RuntimeException) {
+            // This phone has no web view now.
+            swept = false
+        }
+    }
+
+    /** The profiles besides Default whose pages may have left something here. */
+    fun kept(app: MoonshipApp, id: String): Set<String> = key(id, "").let { own -> app.settings.file.all.keys.filter { it.startsWith(own) }.mapTo(HashSet()) { it.removePrefix(own) } }
+
+    fun keeps(app: MoonshipApp, id: String, profile: String) = app.settings.file.contains(key(id, profile))
+
+    /** The pages of a computer are closed, and the next one knows nobody, whichever profile it is in. */
     fun clear(app: MoonshipApp, id: String) {
         PageHome.close(id)
-        val name = app.settings.file.getString(KEY + id, null) ?: return
-        app.settings.file.edit { remove(KEY + id) }
-        try { drop(name) } catch (_: RuntimeException) {
-            // This phone has no web view now. It goes as there is one again.
-        }
+        for (profile in kept(app, id) + BrowserProfiles.STANDARD) empty(app, key(id, profile))
+    }
+
+    /** The same for one of its profiles. */
+    fun clear(app: MoonshipApp, id: String, profile: String) {
+        PageHome.close(id, profile)
+        empty(app, key(id, profile))
+    }
+
+    /** The last page of Private was closed. */
+    fun forgetSecret(app: MoonshipApp, id: String) {
+        goes(secrets.remove(id) ?: return)
+        if (secrets.isEmpty()) app.settings.file.edit { remove(SECRET) }
+    }
+
+    private fun empty(app: MoonshipApp, key: String) {
+        val name = app.settings.file.getString(key, null) ?: return
+        app.settings.file.edit { remove(key) }
+        goes(name)
+    }
+
+    private fun goes(name: String) = try { drop(name) } catch (_: RuntimeException) {
+        // This phone has no web view now. It goes as there is one again.
     }
 
     private fun drop(name: String) {

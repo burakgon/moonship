@@ -12,8 +12,10 @@ use std::fmt::Write as _;
 use crate::app::browser_elements::{self, Destination, ElementsCard};
 use crate::app::browser_page::{self, BrowserPage, Facts, Step};
 use crate::app::browser_pane::number_there;
-use crate::app::browser_profiles::{DEFAULT, PRIVATE, Profiles, computer_of};
+use crate::app::browser_profiles::{DEFAULT, PRIVATE, Profiles, computer_of, said, there};
+use crate::app::shown;
 use crate::app::question::{Question, Tone, Words};
+use crate::app::icons::Icon;
 use crate::app::sidebar::{Button, Opening};
 use crate::app::talk::{Fill, Quote};
 use crate::cookies::{self, Failure, Site, Source};
@@ -80,6 +82,9 @@ pub(super) struct BrowserMore {
     /// The pictures handed to agents more than a day ago were let go of,
     /// once at the start.
     swept: bool,
+    /// What other computers were asked of their profiles.
+    pub(super) asking: Vec<super::profiles_there::Asking>,
+    pub(super) switching: super::page_profile::Switching,
 }
 
 /// What goes to another window with a page or an agent: the elements picked on
@@ -88,6 +93,13 @@ pub(super) struct BrowserMore {
 pub(super) struct Picked {
     elements: Vec<ElementsCard>,
     delivery: Option<Delivery>,
+}
+
+/// The accounts of the agents that a computer's list tells: those that are
+/// hidden from pickers are not offered here either.
+pub(super) fn accounts_of(bar: &Bar) -> Vec<browser_page::Account> {
+    let listed = bar.projects.profiles.iter().flatten().filter(|account| !account.hidden);
+    listed.map(|account| browser_page::Account { key: account.id.clone(), title: account.title.clone(), mark: Icon::agent(account.agent.name()) }).collect()
 }
 
 impl BrowserMore {
@@ -110,8 +122,23 @@ impl BrowserMore {
 pub(super) enum Do {
     /// A page opens again in a profile, by its number and the profile's id.
     Move(u32, String),
+    /// The same in a new one of a computer, `""` for this one.
+    New(u32, String),
+    /// The profiles of a computer change by the words of a request
+    /// (`browser_profiles::asked`).
+    Change(String, Vec<String>),
+    /// A profile of another browser of the person's, by its place in the list
+    /// read last, for a page, as one of a computer.
+    Bring(usize, u32, String),
+    /// Its sign-ins once more, for the profile a page is in.
+    Again(u32, String),
+    /// Settings, at a profile.
+    Settings(String),
     /// A project's profile, by its root: on or off.
     Project(String, String, bool),
+    /// Whether the pages of an agent's account always open in the profile that
+    /// Settings shows.
+    Opens(String, bool),
     /// Where elements go: a Terminal, and whether as a chat.
     Destination(u32, bool),
     /// The card of a page's elements, by its number.
@@ -126,14 +153,17 @@ pub(super) enum Do {
     Row(String, browser_page::Spot),
 }
 
-/// The questions before a profile's data goes.
+/// The questions before a profile's data goes, and before what a browser of
+/// the person's keeps is copied into one.
 pub(super) enum Asked {
     Clear(String),
     Delete(String),
+    Bring(Box<super::page_profile::Bring>),
 }
 
 impl Viewer {
-    /// Whether the browser here can do `word`: macOS's can, Linux's not yet.
+    /// Whether the browser here can do `word`: that of each system says what it
+    /// can.
     pub(super) fn browser_can(&mut self, view: View, word: &str) -> bool {
         self.has_browser() && self.browser_knows(view, word)
     }
@@ -150,6 +180,15 @@ impl Viewer {
         self.browser_more.features.as_deref().is_some_and(|said| said.split(' ').any(|w| w == word))
     }
 
+    /// Has the browser take cookies, as `import_words` writes them: it tells
+    /// once it has them. Else why it does not.
+    pub(super) fn give_cookies(&mut self, view: View, words: &str) -> Result<(), String> {
+        match self.browser(view, &format!("cookies {words}")) {
+            Ok(said) if said == "ok" => Ok(()),
+            Ok(why) | Err(why) => Err(if why.is_empty() { "The browser did not start.".into() } else { why }),
+        }
+    }
+
     pub(super) fn browser_profiles(&mut self) -> &mut Profiles {
         if let Some(kept) = Profiles::kept_since(&mut self.browser_more.kept) {
             self.browser_more.profiles = Some(kept);
@@ -164,6 +203,33 @@ impl Viewer {
         })
     }
 
+    /// They as their file says them now, to be changed: a phone or a window of
+    /// another computer may have changed them meanwhile.
+    pub(super) fn own_profiles(&mut self, view: View) -> &mut Profiles {
+        if let Some(new) = self.browser_profiles().look_again() {
+            self.take_up_profiles(view, &new);
+        }
+        self.browser_profiles()
+    }
+
+    /// What was changed from elsewhere holds in every window here from now on:
+    /// the pages of a profile that is gone close.
+    fn take_up_profiles(&mut self, view: View, new: &Profiles) {
+        let gone: Vec<String> = self.browser_profiles().ids().into_iter().filter(|id| !new.known(id)).collect();
+        new.share();
+        for id in gone {
+            self.close_pages_in(view, &id);
+        }
+        windows::wake_all();
+    }
+
+    /// The pages of a profile that is gone close, whatever their sites say.
+    pub(super) fn close_pages_in(&mut self, view: View, profile: &str) {
+        self.with_pages_in(view, profile, |there, view, page, _| {
+            let _ = there.browser(view, &format!("drop {page}"));
+        });
+    }
+
     /// This computer's name, as projects' profiles are kept by it: the
     /// browser is this computer's alone.
     fn here(&self) -> String {
@@ -175,6 +241,7 @@ impl Viewer {
     /// is one browser for all windows: one without this computer's list
     /// leaves that to those that have it.
     pub(super) fn sync_browser_profiles(&mut self, view: View) {
+        self.name_page_profiles(view);
         if !self.browser_knows(view, "profiles") {
             return;
         }
@@ -193,15 +260,7 @@ impl Viewer {
                 }
             }
         }
-        let profiles = self.browser_profiles();
-        let words = profiles.words(&terminals);
-        let names: Vec<(String, String, Option<[u8; 3]>)> = profiles.ids().into_iter().map(|id| (id.clone(), profiles.name(&id), profiles.colour(&id))).collect();
-        if let Some(bar) = &mut self.bar
-            && bar.browsers.profiles != names
-        {
-            bar.browsers.profiles = names;
-            view.request_frame();
-        }
+        let words = self.browser_profiles().words(&terminals);
         if !listed || words == self.browser_more.sent {
             return;
         }
@@ -226,7 +285,7 @@ impl Viewer {
 
     /// Keeps the profiles and tells the browser: what could not be kept is
     /// said on the bar.
-    fn keep_profiles(&mut self, view: View) {
+    pub(super) fn keep_profiles(&mut self, view: View) {
         if let Err(why) = self.browser_profiles().save()
             && let Some(bar) = &mut self.bar
         {
@@ -302,22 +361,25 @@ impl Viewer {
                 self.open_browser_page(view, profile, true);
             }
             Command::PrivateBrowser => {
-                // It would go out from here, and not from the computer whose
-                // workspace it is in.
-                if self.browses_there() {
+                if !self.browser_can(view, "profiles") {
                     return self.does_not_fit(view, command);
                 }
-                if !self.browser_can(view, "profiles") {
-                    return;
-                }
-                self.sync_browser_profiles(view);
                 let Some(bar) = &self.bar else { return };
                 let here = bar.selection().unwrap_or(0);
                 let from = bar.browsers.opener(here).unwrap_or(here);
-                if let Ok(number) = self.browser(view, &format!("new-in {PRIVATE} {from}"))
-                    && let Ok(number) = number.trim().parse()
-                {
-                    self.place_page(view, number, here, Opening::Tab);
+                // It goes out from the computer whose workspace it is in.
+                let computer = if self.browses_there() { self.connection.name().to_owned() } else { String::new() };
+                let opened = self.opens_page_in(view, &said(&computer, PRIVATE), from, None).and_then(|words| self.browser(view, &words));
+                match opened.map(|number| number.trim().parse()) {
+                    Ok(Ok(number)) => self.place_page(view, number, here, Opening::Tab),
+                    Ok(Err(_)) => {}
+                    Err(why) => self.toast_failed(view, why),
+                }
+            }
+            Command::SwitchBrowserProfile => {
+                let page = self.bar.as_ref().and_then(|bar| bar.browsers.key(bar.page_in_front()?));
+                if !page.is_some_and(|key| self.page_profile_menu(view, key)) {
+                    self.does_not_fit(view, command);
                 }
             }
             // With a Terminal in front, as after a paste: the page of its
@@ -361,8 +423,7 @@ impl Viewer {
         if !self.main() {
             return self.have_main(view, false, move |main, view| main.open_browser_page(view, profile, import));
         }
-        let own = self.browser_knows(view, "profiles");
-        if !own && !self.browser_keeps_some() {
+        if !self.browser_knows(view, "profiles") {
             return;
         }
         self.sync_browser_profiles(view);
@@ -373,10 +434,19 @@ impl Viewer {
         self.agent_picker = None;
         self.finding = None;
         self.browser_more.elements = None;
-        let profiles = self.browser_profiles();
-        let mut page = BrowserPage::new(profiles, own, profile.as_deref());
-        let outcome = if import { page.start_import() } else { browser_page::Outcome::Stay };
-        self.browser_more.page = Some(page);
+        self.renew_every_profiles(view, Duration::from_secs(5));
+        self.browser_more.page = Some(BrowserPage::new(self.browser_profiles(), None));
+        self.tell_browser_page();
+        let _ = self.browser_profiles();
+        let mut outcome = browser_page::Outcome::Stay;
+        if let (Some(page), Some(profiles)) = (&mut self.browser_more.page, &self.browser_more.profiles) {
+            if let Some(profile) = &profile {
+                page.choose(profiles, profile);
+            }
+            if import {
+                outcome = page.start_import();
+            }
+        }
         self.pressed = None;
         self.forget_pointer(view);
         self.page_outcome(view, outcome);
@@ -384,14 +454,47 @@ impl Viewer {
         self.tend_settings_pages(view);
     }
 
+    /// Has the page know the accounts of this computer's agents, and what the
+    /// others said of their profiles.
+    fn tell_browser_page(&mut self) {
+        if self.browser_more.page.is_none() {
+            return;
+        }
+        let accounts = self.local_bar().map(|(_, bar)| accounts_of(bar)).unwrap_or_default();
+        let there = super::profiles_there::all().into_iter().filter_map(|(computer, profiles)| Some(browser_page::There { accounts: accounts_of(self.list_named(&computer)?), computer, profiles }));
+        let there = there.collect();
+        if let Some(page) = &mut self.browser_more.page {
+            page.know(accounts, there);
+        }
+    }
+
+    /// Has the other computers change what the page says of theirs.
+    fn browser_page_asks(&mut self, view: View) {
+        let asks = self.browser_more.page.as_mut().map(|page| std::mem::take(&mut page.asks)).unwrap_or_default();
+        for (computer, words) in asks {
+            self.change_profiles(view, &computer, &words.iter().map(String::as_str).collect::<Vec<_>>(), None);
+        }
+    }
+
+    /// The same with the name of that profile ready to be typed over.
+    pub(super) fn name_profile(&mut self, view: View, profile: String) {
+        if !self.main() {
+            return self.have_main(view, false, move |main, view| main.name_profile(view, profile));
+        }
+        self.open_browser_page(view, Some(profile), false);
+        if let Some(page) = &mut self.browser_more.page {
+            page.name_it();
+        }
+    }
+
     /// The page in Settings' Browser section: made where it shows, kept in
     /// its place, put away where Settings shows another.
     pub(super) fn tend_browser_in_settings(&mut self, view: View, wanted: bool, place: Option<crate::app::settings_screen::Place>) {
-        // The last computer with a browser may go while Settings is open.
         self.browser_in_settings();
         match (self.browser_more.page.as_ref().map(|page| page.inside.is_some()), wanted) {
             (None, true) => self.open_browser_page(view, None, false),
             (Some(_), true) => {
+                self.tell_browser_page();
                 if let Some(mut page) = self.browser_more.page.take() {
                     page.inside = place;
                     page.settle(self.browser_profiles());
@@ -399,30 +502,34 @@ impl Viewer {
                 }
             }
             (Some(true), false) => {
-                let Some(mut page) = self.browser_more.page.take() else { return };
-                match page.leave(self.browser_profiles()) {
+                let mut profiles = self.own_profiles(view).clone();
+                let Some(page) = &mut self.browser_more.page else { return };
+                match page.leave(&mut profiles) {
                     Ok(false) => {}
-                    Ok(true) => self.keep_profiles(view),
+                    Ok(true) => {
+                        *self.browser_profiles() = profiles;
+                        self.keep_profiles(view);
+                    }
                     Err(why) => {
-                        let name = self.browser_profiles().name(&page.chosen);
+                        let name = page.title(&profiles, &page.chosen);
                         self.toast_failed(view, format!("{name} was not renamed. {why}"));
                     }
                 }
+                self.browser_page_asks(view);
+                self.browser_more.page = None;
             }
             _ => {}
         }
     }
 
-    /// Whether the browser of another computer keeps something here.
-    fn browser_keeps_some(&mut self) -> bool {
-        self.browser_there() && !self.browser_profiles().computers.is_empty()
+    /// Has Settings list the section Browser where there is a browser.
+    pub(super) fn browser_in_settings(&mut self) {
+        crate::app::settings_screen::BROWSER.store(self.browser_there(), std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Has Settings list the section Browser where it has something to show:
-    /// on a Mac its profiles.
-    pub(super) fn browser_in_settings(&mut self) {
-        let shows = cfg!(target_os = "macos") && self.browser_there() || self.browser_keeps_some();
-        crate::app::settings_screen::BROWSER.store(shows, std::sync::atomic::Ordering::Relaxed);
+    /// Whether Settings shows the profiles.
+    pub(super) fn browser_page_shown(&self) -> bool {
+        self.browser_more.page.is_some()
     }
 
     /// Whether a card of this part is over the window: pages hide under it.
@@ -451,7 +558,7 @@ impl Viewer {
 
     /// Does something with the pages of a profile in every window: there is
     /// one browser, and each window has pages of its own.
-    fn with_pages_in(&mut self, view: View, profile: &str, act: fn(&mut Viewer, View, u32, &str)) {
+    pub(super) fn with_pages_in(&mut self, view: View, profile: &str, act: fn(&mut Viewer, View, u32, &str)) {
         let profile = profile.to_owned();
         let every = move |there: &mut Viewer, view: View| there.pages_in(&profile).into_iter().for_each(|page| act(there, view, page, &profile));
         every(self, view);
@@ -504,6 +611,11 @@ impl Viewer {
             self.browser_more.swept = true;
             let _ = std::thread::Builder::new().name("handed pictures".into()).spawn(|| browser_elements::forget_old_handed(&std::env::temp_dir()));
         }
+        if let Some(new) = self.browser_profiles().renewed() {
+            self.take_up_profiles(view, &new);
+        }
+        self.tend_profiles_there(view);
+        self.tend_bringing(view);
         self.sync_browser_profiles(view);
         self.open_waiting_elements(view);
         let scale = self.glyphs.scale;
@@ -565,22 +677,30 @@ impl Viewer {
             Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Left => {}
             _ => return false,
         }
+        // What it changes it changes as the file says it now.
+        if matches!(event, Event::Key(_)) || matches!(event, Event::Mouse(mouse) if matches!(mouse.kind, MouseKind::Down | MouseKind::Up)) {
+            let _ = self.own_profiles(view);
+        }
+        let (size, scale) = (self.size, self.glyphs.scale);
+        self.with_browser_page(view, |page, profiles, facts| page.input(view, event, profiles, facts, size, scale));
+        true
+    }
+
+    /// Has the page do something with the profiles, and does what comes of it.
+    fn with_browser_page(&mut self, view: View, act: impl FnOnce(&mut BrowserPage, &mut Profiles, &Facts) -> browser_page::Outcome) {
         let (projects, pages) = self.page_lists();
         let here = self.here();
+        let imports = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "import"));
         let mut profiles = std::mem::take(self.browser_profiles());
-        let facts_imports = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "import"));
         let outcome = {
             let snapshot = Profiles::read(&profiles.text());
-            let facts = Facts { profiles: &snapshot, computer: &here, projects: &projects, pages: &pages, imports: facts_imports };
-            match &mut self.browser_more.page {
-                Some(page) => page.input(view, event, &mut profiles, &facts, self.size, self.glyphs.scale),
-                None => browser_page::Outcome::Stay,
-            }
+            let facts = Facts { profiles: &snapshot, computer: &here, projects: &projects, pages: &pages, imports };
+            self.browser_more.page.as_mut().map_or(browser_page::Outcome::Stay, |page| act(page, &mut profiles, &facts))
         };
         *self.browser_profiles() = profiles;
+        self.browser_page_asks(view);
         self.page_outcome(view, outcome);
         view.request_frame();
-        true
     }
 
     fn page_outcome(&mut self, view: View, outcome: browser_page::Outcome) {
@@ -590,6 +710,7 @@ impl Viewer {
             Outcome::Close => self.close_browser_page(view),
             Outcome::Changed => self.keep_profiles(view),
             Outcome::ProjectsMenu(under) => self.projects_menu(view, under),
+            Outcome::AgentsMenu(under) => self.openers_menu(view, under),
             Outcome::Clear(id) => self.ask_clear(view, id),
             Outcome::Delete(id) => self.ask_delete(view, id),
             Outcome::Find => self.find_browsers(view),
@@ -655,57 +776,82 @@ impl Viewer {
         self.offer_at(view, menu, Some(under));
     }
 
+    /// The menu of the accounts whose pages always open in the profile: each
+    /// ticked where they do.
+    fn openers_menu(&mut self, view: View, under: Rect) {
+        let _ = self.browser_profiles();
+        let (Some(page), Some(profiles)) = (&self.browser_more.page, &self.browser_more.profiles) else { return };
+        let mut menu = Menu::new();
+        for (key, title, on, other) in page.openers(profiles) {
+            let title = other.map_or(title.clone(), |other| format!("{title} (now {other})"));
+            menu.choose(title, on, Offer::Browser(Do::Opens(key, !on)));
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// How the page calls a profile, wherever that is.
+    fn profile_title(&mut self, id: &str) -> String {
+        let _ = self.browser_profiles();
+        match (&self.browser_more.page, &self.browser_more.profiles) {
+            (Some(page), Some(profiles)) => page.title(profiles, id),
+            _ => self.browser_profiles().name(id),
+        }
+    }
+
     fn ask_clear(&mut self, view: View, id: String) {
-        let name = self.browser_profiles().name(&id);
+        let name = self.profile_title(&id);
         let open = self.page_lists().1.iter().find(|(of, _)| *of == id).map_or(0, |(_, n)| *n);
-        let there = computer_of(&id).is_some();
-        let (title, lost) = if there {
-            (format!("Clear the data of {name}’s browser?"), "Its cookies, storage and cache go: every site signs you out there.".to_owned())
-        } else {
-            (format!("Clear the data of {name}?"), format!("Its cookies, storage and cache go: every site signs {name} out."))
+        let there = computer_of(&id).map(str::to_owned);
+        let lost = "Its cookies, storage and cache go: every site signs";
+        let (title, lost) = match &there {
+            Some(computer) if *computer == name => (format!("Clear the data of {name}’s browser?"), format!("{lost} you out there.")),
+            Some(computer) => (format!("Clear the data of {name} on {computer}?"), format!("{lost} you out there.")),
+            None => (format!("Clear the data of {name}?"), format!("{lost} {name} out.")),
         };
         let mut lines = vec![(Tone::Lost, lost)];
         if open > 0 {
             lines.push((Tone::Plain, if open == 1 { "Its page stays open, signed out.".to_owned() } else { format!("Its {open} pages stay open, signed out.") }));
         }
-        if there {
-            lines.push((Tone::Plain, format!("Sign-ins of a browser on {name} itself stay.")));
+        if let Some(computer) = there {
+            lines.push((Tone::Plain, format!("Sign-ins of a browser on {computer} itself stay.")));
         }
         let question = Question::new(Words { card: "browser-clear", cancel: "cancel", accept: "clear" }, title, lines, "Clear Data");
         self.ask(view, Matter::Browser(Asked::Clear(id)), question);
     }
 
     fn ask_delete(&mut self, view: View, id: String) {
-        let name = self.browser_profiles().name(&id);
+        let place = computer_of(&id).map(|computer| format!(" on {computer}")).unwrap_or_default();
+        let name = self.profile_title(&id);
         let open = self.page_lists().1.iter().find(|(of, _)| *of == id).map_or(0, |(_, n)| *n);
         let mut lines = vec![(Tone::Lost, "Its cookies, storage and cache go with it.".to_owned())];
         if open > 0 {
             lines.push((Tone::Lost, if open == 1 { "Its page closes.".to_owned() } else { format!("Its {open} pages close.") }));
         }
         lines.push((Tone::Plain, "Projects that used it open pages where new pages open.".into()));
-        let question = Question::new(Words { card: "browser-delete", cancel: "cancel", accept: "delete" }, format!("Delete {name}?"), lines, "Delete Profile");
+        let question = Question::new(Words { card: "browser-delete", cancel: "cancel", accept: "delete" }, format!("Delete {name}{place}?"), lines, "Delete Profile");
         self.ask(view, Matter::Browser(Asked::Delete(id)), question);
     }
 
-    /// What was answered yes to.
-    pub(super) fn browser_go_on(&mut self, view: View, asked: Asked) {
+    /// What was answered yes to, with the box under it ticked or not.
+    pub(super) fn browser_go_on(&mut self, view: View, asked: Asked, ticked: bool) {
         match asked {
+            Asked::Bring(what) => self.bring_now(view, *what, ticked),
             Asked::Clear(id) => {
-                let profiles = self.browser_profiles();
-                match computer_of(&id) {
-                    Some(computer) => profiles.sign_out(computer),
-                    None => profiles.clear(&id),
-                }
+                self.own_profiles(view).clear(&id);
                 self.keep_profiles(view);
                 self.sync_computers(view);
                 // Its pages open again in its new folder, as they were.
                 self.with_pages_in(view, &id, Viewer::move_page);
             }
             Asked::Delete(id) => {
+                // What it kept here goes as that computer says it is gone.
+                if let (Some(computer), its) = there(&id) {
+                    return self.change_profiles(view, computer, &["remove", its], None);
+                }
                 self.with_pages_in(view, &id, |there, view, page, _| {
                     let _ = there.browser(view, &format!("close {page}"));
                 });
-                self.browser_profiles().remove(&id);
+                self.own_profiles(view).remove(&id);
                 if let Some(page) = &mut self.browser_more.page {
                     let profiles = self.browser_more.profiles.as_ref();
                     if let Some(profiles) = profiles {
@@ -718,37 +864,40 @@ impl Viewer {
     }
 
     /// A page opens again in a profile, in its place and under its key.
-    fn move_page(&mut self, view: View, page: u32, profile: &str) {
-        let Ok(number) = self.browser(view, &format!("move {page} {profile}")) else { return };
-        let Ok(number) = number.trim().parse::<u32>() else { return };
+    pub(super) fn move_page(&mut self, view: View, page: u32, profile: &str) {
+        let (from, to) = (self.page_computer(page).to_owned(), computer_of(profile).unwrap_or_default().to_owned());
+        let stays = from == to;
+        let moved = self.browser(view, &format!("move {page} {profile}")).ok().and_then(|number| number.trim().parse::<u32>().ok());
+        let Some(number) = moved else { return self.toast_failed(view, "The page could not be opened in that profile.") };
+        if stays {
+            shown::turned(page, number);
+        }
         if let Some(bar) = self.page_bar(page) {
             bar.browsers.renumber(page, number);
         }
         self.ask_page_state(view, number);
         self.read_title(view, number);
         self.place();
+        // What is more about it than its sign-ins.
+        if !stays {
+            let words = match to.as_str() {
+                "" => format!("The page goes out from {} now, and {from}’s agents do not see it.", if cfg!(target_os = "macos") { "this Mac" } else { "this computer" }),
+                to => format!("The page goes out from {to} now."),
+            };
+            self.toast(view, Some(Icon::Browser), words, None);
+        }
         view.request_frame();
     }
 
     /// A choice of a menu of the Browser page: New Profile, of its "…", or
     /// what the menu of a row does.
     fn browser_page_chose(&mut self, view: View, spot: Option<browser_page::Spot>) {
-        let (projects, pages) = self.page_lists();
-        let here = self.here();
-        let imports = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "import"));
-        let mut profiles = std::mem::take(self.browser_profiles());
-        let outcome = {
-            let snapshot = Profiles::read(&profiles.text());
-            let facts = Facts { profiles: &snapshot, computer: &here, projects: &projects, pages: &pages, imports };
-            match (&mut self.browser_more.page, spot) {
-                (Some(page), None) => page.new_profile(&mut profiles, &facts, self.size, self.glyphs.scale),
-                (Some(page), Some(spot)) => page.row_chosen(spot, &mut profiles, &facts, self.size, self.glyphs.scale),
-                (None, _) => browser_page::Outcome::Stay,
-            }
-        };
-        *self.browser_profiles() = profiles;
-        self.page_outcome(view, outcome);
-        view.request_frame();
+        let _ = self.own_profiles(view);
+        let (size, scale) = (self.size, self.glyphs.scale);
+        self.with_browser_page(view, |page, profiles, facts| match spot {
+            None => page.new_profile(profiles, facts, size, scale),
+            Some(spot) => page.row_chosen(spot, profiles, facts, size, scale),
+        });
     }
 
     /// What the menu of the row chosen on the Browser page offers.
@@ -760,7 +909,7 @@ impl Viewer {
         let facts = Facts { profiles: &profiles, computer: &here, projects: &projects, pages: &pages, imports };
         let Some(page) = &self.browser_more.page else { return };
         let mut menu = Menu::new();
-        menu.caption(&profiles.name(&page.chosen));
+        menu.caption(&page.title(&profiles, &page.chosen));
         for (words, spot) in page.row_jobs(&facts, self.size, self.glyphs.scale) {
             let deletes = spot == browser_page::Spot::Delete;
             if deletes {
@@ -783,19 +932,28 @@ impl Viewer {
                     self.browser_page_chose(view, Some(spot));
                 }
             }
-            Do::Move(page, profile) => match self.browser_of(view, profile.strip_prefix('@').unwrap_or("local")) {
-                Ok(()) => self.move_page(view, page, &profile),
-                Err(why) => self.toast_failed(view, format!("The page could not be moved: {why}")),
-            },
+            Do::Move(page, profile) => self.switch_page(view, page, &profile),
+            Do::New(page, computer) => self.new_profile_for(view, page, &computer),
+            Do::Change(computer, words) => {
+                let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                self.change_profiles(view, &computer, &words, None);
+            }
+            Do::Bring(at, page, computer) => self.bring_profile(view, at, page, computer),
+            Do::Again(page, profile) => self.bring_again(view, Some(page), &profile),
+            Do::Settings(profile) => self.open_browser_page(view, Some(profile), false),
             Do::Project(root, profile, on) => {
                 let here = self.here();
-                let profiles = self.browser_profiles();
+                let profiles = self.own_profiles(view);
                 if on {
                     profiles.set_project(&here, &root, Some(&profile));
                 } else if profiles.of_project(&here, &root) == Some(profile.as_str()) {
                     profiles.set_project(&here, &root, None);
                 }
                 self.keep_profiles(view);
+            }
+            Do::Opens(key, on) => {
+                let _ = self.own_profiles(view);
+                self.with_browser_page(view, |page, profiles, _| page.opens(profiles, &key, on));
             }
             Do::Destination(terminal, chat) => {
                 let name = self.destination_name(terminal);
@@ -811,10 +969,7 @@ impl Viewer {
 
     /// The first rows of a page's menu this part adds: pointing at
     /// elements one after another, and sending those kept.
-    pub(super) fn pointing_items(&mut self, view: View, menu: &mut Menu, page: u32, key: u32) {
-        if !self.browser_can(view, "profiles") {
-            return;
-        }
+    pub(super) fn pointing_items(&mut self, menu: &mut Menu, page: u32, key: u32) {
         let state = self.bar.as_ref().and_then(|bar| bar.browsers.state(key).cloned()).unwrap_or_default();
         menu.add(if state.pointing { "Done Pointing" } else { "Point at Elements" }, Offer::Page(page, "pick-many"));
         if state.elements > 0 && !state.pointing {
@@ -825,53 +980,13 @@ impl Viewer {
 
     /// What finds in a page, loads it and plays it: rows of its menu.
     pub(super) fn browser_page_items(&mut self, view: View, menu: &mut Menu, page: u32, key: u32) {
-        if !self.browser_can(view, "profiles") {
-            return;
+        if self.browser_can(view, "find") {
+            menu.command("Find in Page…", Offer::Page(page, "find"), "f", COMMAND);
         }
-        let state = self.bar.as_ref().and_then(|bar| bar.browsers.state(key).cloned()).unwrap_or_default();
-        menu.command("Find in Page…", Offer::Page(page, "find"), "f", COMMAND);
-        menu.command("Reload Without Cache", Offer::Page(page, "reload-fresh"), "r", SHIFTED);
-        if state.muted {
-            menu.add("Unmute Page", Offer::Page(page, "unmute"));
-        } else {
-            menu.add("Mute Page", Offer::Page(page, "mute"));
+        if self.sounds() {
+            menu.command("Reload Without Cache", Offer::Page(page, "reload-fresh"), "r", SHIFTED);
         }
-    }
-
-    /// The profile a page is in, as a row of its menu that opens the
-    /// profiles it can move to, each by its name and the one it is in
-    /// ticked, and has that one's name at its end. In a workspace of another
-    /// computer that one's browser is the first of them: in any other the page
-    /// is one of this computer.
-    pub(super) fn profile_sub(&mut self, view: View, menu: &mut Menu, page: u32, key: u32) {
-        let own = self.browser_can(view, "profiles");
-        let there = self.browses_there().then(|| self.connection.name().to_owned());
-        if !own && there.is_none() {
-            return;
-        }
-        let state = self.bar.as_ref().and_then(|bar| bar.browsers.state(key).cloned()).unwrap_or_default();
-        let profiles = self.browser_profiles();
-        let now = if state.profile.is_empty() { DEFAULT.to_owned() } else { state.profile.clone() };
-        let mut name = profiles.name(&now);
-        let mut sub = Menu::new();
-        if let Some(computer) = &there {
-            let id = format!("@{computer}");
-            if id == now {
-                name.clone_from(computer);
-            }
-            sub.choose(computer, id == now, Offer::Browser(Do::Move(page, id)));
-            sub.rule();
-            sub.heading(format!("Goes out from here, and {computer}’s agents do not see it"));
-        }
-        for id in profiles.ids().into_iter().filter(|id| own || id == DEFAULT) {
-            sub.choose(profiles.name(&id), id == now, Offer::Browser(Do::Move(page, id)));
-        }
-        if own {
-            sub.rule();
-            sub.add("Browser Profiles…", Offer::Command(Command::BrowserProfiles));
-        }
-        menu.sub("Profile", sub);
-        menu.key(&name);
+        self.mute_item(menu, page, key);
     }
 
     /// Whether the browser tells of a page's sound.
@@ -958,7 +1073,7 @@ impl Viewer {
     /// Where other browsers are looked for, and their keys: the home
     /// folder and the keychain; under `--control` only a test's own, never
     /// the person's.
-    fn browsers_place(&self) -> (Option<PathBuf>, cookies::keychain::Keys) {
+    pub(super) fn browsers_place(&self) -> (Option<PathBuf>, cookies::keychain::Keys) {
         cookies::place(self.control, std::env::var_os("HOME"), std::env::var_os("MOONSHIP_BROWSER_HOME"))
     }
 
@@ -1047,17 +1162,26 @@ impl Viewer {
                 // imports still.
                 let Step::Importing { source, .. } = import.step else { return };
                 self.browser_more.skipped = (skipped, left);
-                if let Err(why) = self.browser(view, &format!("cookies {words}"))
+                if let Err(why) = self.give_cookies(view, &words)
                     && let Some(import) = self.browser_more.page.as_mut().and_then(|page| page.import.as_mut())
                 {
-                    import.step = Step::Failed { source: Some(source), failure: Failure::Unreadable(if why.is_empty() { "the browser did not start".into() } else { why }) };
+                    import.step = Step::Failed { source: Some(source), failure: Failure::Unreadable(why) };
                 }
             }
         }
     }
 
-    /// The browser gave the cookies to the profile.
+    /// The browser gave the cookies to the profile: it tells the first window,
+    /// whichever had it do that.
     fn imported(&mut self, view: View) {
+        if let Some(there) = super::page_profile::gives() {
+            if there == view {
+                self.sign_ins_came(view);
+            } else {
+                windows::have(there, |there, view| there.sign_ins_came(view));
+            }
+            return;
+        }
         let words = self.browser(view, "cookies-result").unwrap_or_default();
         let value = crate::json::parse(&words);
         let number = |name: &str| value.as_ref().and_then(|v| v.get(name)).and_then(|v| words.get(v.start..v.end)).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);

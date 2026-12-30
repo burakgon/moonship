@@ -517,7 +517,7 @@ The page of first steps, shown at a first start and from Help ▸ Welcome…: th
 _Avoid_: onboarding, wizard
 
 **Browser profile**:
-A set of browser pages that share cookies, storage and cache with each other and with no other, on a Mac. Always called by both words: a **Profile** is an Agent's.
+A set of browser pages that share cookies, storage and cache with each other and with no other, kept by the computer they were made on, and open to the agents the user chose (ADR-0088). Always called by both words: a **Profile** is an Agent's.
 _Avoid_: profile (alone), container, session
 
 **Browser of a computer**:
@@ -529,7 +529,7 @@ A page of the built-in Private **Browser profile**, which keeps nothing once its
 _Avoid_: incognito
 
 **Import Cookies**:
-Copying the cookies of the sites the user ticks from another browser of the Mac into a **Browser profile** (ADR-0039).
+Copying the cookies of the sites the user ticks from another browser of the computer into a **Browser profile** (ADR-0039). Not **From Your Browsers**, which has a whole profile of the user's Chrome or another Chromium browser as a **Browser profile** here (ADR-0088).
 
 **Elements card**:
 Where the elements the user pointed at in a page wait, each with its note, until they go into an Agent's field.

@@ -39,6 +39,9 @@ enum MoreRoute: Hashable {
     case why(UUID)
     case direct(UUID)
     case history(UUID)
+    /// The profiles of its browser, and one of them.
+    case pageProfiles(UUID)
+    case pageProfile(UUID, String)
     case tailscale
     /// The updates on every computer, with this one's in sight.
     case updates(UUID)
@@ -59,7 +62,7 @@ enum MoreRoute: Hashable {
     var computer: UUID? {
         switch self {
         case .computer(let id), .address(let id), .signIn(let id), .why(let id), .direct(let id), .history(let id),
-            .updates(let id):
+            .pageProfiles(let id), .pageProfile(let id, _), .updates(let id):
             id
         default: nil
         }
@@ -503,6 +506,8 @@ private struct MoreRoutePage: View {
         case .why(let id): OfComputer(id: id) { WhyPage(host: $0) }
         case .direct(let id): OfComputer(id: id) { DirectSettings(host: $0) }
         case .history(let id): OfComputer(id: id) { ConnectionHistory(host: $0) }
+        case .pageProfiles(let id): OfComputer(id: id) { PageProfilesPage(host: $0) }
+        case .pageProfile(let id, let profile): OfComputer(id: id) { PageProfilePage(host: $0, id: profile) }
         case .tailscale: TailnetPage()
         case .updates(let id): UpdatesPage(sought: id)
         case .diagnostics: DiagnosticsPage()

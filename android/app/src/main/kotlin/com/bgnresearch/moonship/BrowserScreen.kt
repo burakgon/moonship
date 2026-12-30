@@ -41,6 +41,7 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
     val back = waysBack(fleet)
     BackHandler { page.back(fleet) }
     LaunchedEffect(page, tab) { requester.requestFocus() }
+    FollowsPageProfiles(fleet, host)
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().onPreviewKeyEvent { page.shortcut(it.nativeKeyEvent, fleet) }
             .focusRequester(requester).focusable()) {
@@ -53,14 +54,16 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
                         onClick = tab::previous)
                     Tool(G.ChevronRight, t(R.string.web_forward), Modifier.testTag("web-forward").size(40.dp),
                         enabled = tab.next && tab.ready, onClick = tab::forward)
+                    val profiles = host.pageProfiles.list
                     Row(Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(20.dp)).background(ink.text.copy(alpha = .08f))
                         .clickable(role = Role.Button) { page.address(true) }.testTag("browser-location")
-                        .padding(start = 14.dp, top = 3.dp, end = 4.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
+                        .padding(start = if (profiles == null) 14.dp else 0.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        PageProfileSwitch(fleet, page)
+                        Column(Modifier.weight(1f).padding(vertical = 3.dp)) {
                             // Of a long name its end stays in sight: that is whose page it is.
                             Text(tab.address.authority, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.StartEllipsis, color = ink.text)
-                            Text(t(R.string.net_through, visibleText(host.profile.name)), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                color = ink.muted)
+                            Text(PageProfileWords.way(visibleText(host.profile.name), profiles?.get(tab.profile), appWords()), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, color = ink.muted)
                         }
                         if (browser.tabs.size > 1) Box(Modifier.padding(start = 6.dp).size(22.dp)
                             .border(1.5.dp, ink.muted, RoundedCornerShape(6.dp)).clickable { page.tool = BrowserTool.Tabs }
@@ -96,18 +99,20 @@ private fun EmptyBar(fleet: Fleet, page: BrowserPage) {
     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Tool(G.ArrowLeft, t(R.string.web_back), Modifier.testTag("browser-exit")) { fleet.back() }
         val hint = t(R.string.web_address_or_port)
-        androidx.compose.foundation.text.BasicTextField(page.edit, { page.edit = it.take(8192); page.problem = null },
-            Modifier.weight(1f).height(38.dp).focusRequester(focus).testTag("web-address")
-                .semantics { contentDescription = hint },
-            singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(color = ink.text, fontSize = 15.sp),
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(ink.tint),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
-                imeAction = androidx.compose.ui.text.input.ImeAction.Go),
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { page.visit(page.edit) })) { field ->
-            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(19.dp)).background(ink.text.copy(alpha = .08f)).padding(horizontal = 14.dp),
-                contentAlignment = Alignment.CenterStart) {
-                if (page.edit.isEmpty()) Text(hint, color = ink.quiet, fontSize = 15.sp)
-                field()
+        Row(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(20.dp)).background(ink.text.copy(alpha = .08f)), verticalAlignment = Alignment.CenterVertically) {
+            PageProfileSwitch(fleet, page)
+            androidx.compose.foundation.text.BasicTextField(page.edit, { page.edit = it.take(8192); page.problem = null },
+                Modifier.weight(1f).fillMaxHeight().focusRequester(focus).testTag("web-address")
+                    .semantics { contentDescription = hint },
+                singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(color = ink.text, fontSize = 15.sp),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(ink.tint),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { page.visit(page.edit) })) { field ->
+                Box(Modifier.fillMaxSize().padding(start = if (page.host.pageProfiles.list == null) 14.dp else 2.dp, end = 14.dp), contentAlignment = Alignment.CenterStart) {
+                    if (page.edit.isEmpty()) Text(hint, color = ink.quiet, fontSize = 15.sp)
+                    field()
+                }
             }
         }
         Spacer(Modifier.width(8.dp))

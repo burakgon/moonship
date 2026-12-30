@@ -52,13 +52,13 @@ pub const TOOLS: &[&Tool] = &[
     },
     &Tool {
         name: "browser_open",
-        purpose: "Open a user-authorized page without changing focus, in the browser profile of this Terminal's project unless another is named. Returns its page number.",
+        purpose: "Open a user-authorized page without changing focus, in the browser profile where your pages open unless another is named. Returns its page number.",
         fields: &[
             URL,
             Field::new(
                 "profile",
                 Text,
-                "A browser profile's name or id, as moonship browser profiles lists them. Omit for the project's own.",
+                "A browser profile's name or id, of those that are open to you: moonship browser profiles lists them. Omit for the one where your pages open.",
             )
             .optional(),
         ],

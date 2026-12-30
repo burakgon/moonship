@@ -12517,7 +12517,8 @@ fn told_where(place: &str, call: &str, names: &str) -> String {
          Use one where it is clearer than words alone, and say what matters in words too:\n\
          the terminal shows plain text. `moonship skill show` has all of them.\n\n\
          For web links and local web apps, use `moonship browser open <url>`\n\
-         to open Chromium inside Moonship. All agents can use all tabs. To work\n\
+         to open Chromium inside Moonship. You can use every tab in the browser profiles\n\
+         that are open to you: `moonship browser profiles` lists them. To work\n\
          on an existing page, use `moonship browser list` and its numeric page id.\n\
          See `moonship browser help` for controls.\n\n\
          The moonship skill ({call}) and `moonship skill show` give\n\

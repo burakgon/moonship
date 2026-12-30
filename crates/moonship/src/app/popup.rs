@@ -16,7 +16,7 @@ use super::{
     icons::Icon,
     look::{self, Float},
     renderer::{Align, Mark},
-    sidebar::Rect,
+    sidebar::{Rect, page_profile::Sign},
     text_keys,
     theme::{Rgb, Theme, scale},
 };
@@ -41,6 +41,8 @@ pub struct Row {
     pub tint: Option<Rgb>,
     /// The tile of the project it stands for: its letters and its hue.
     pub tile: Option<(String, usize)>,
+    /// The mark of the browser's profile it stands for.
+    pub sign: Option<Sign>,
     pub title: String,
     /// What it does, under the name, for a choice that needs saying.
     pub line: String,
@@ -66,10 +68,10 @@ pub struct Row {
 }
 
 impl Row {
-    /// Whether its tick stands at its end: a tile has the place before its
-    /// words.
+    /// Whether its tick stands at its end: a tile or a profile's mark has the
+    /// place before its words.
     fn ticks_at_end(&self) -> bool {
-        self.tick && self.tile.is_some()
+        self.tick && (self.tile.is_some() || self.sign.is_some())
     }
 }
 
@@ -80,6 +82,20 @@ pub enum Line {
     /// What the rows under it have in common.
     Caption(String),
     Rule,
+}
+
+/// The rows of a menu stand `by` numbers on, in another one, and those of its
+/// own sub-menus with them.
+pub fn moved(lines: &mut [Line], by: isize) {
+    for line in lines {
+        let Line::Row(row) = line else { continue };
+        for what in row.what.iter_mut().chain(row.aside.as_mut().map(|(_, what)| what)) {
+            if let What::Command(number) = what {
+                *number += by;
+            }
+        }
+        moved(&mut row.sub, by);
+    }
 }
 
 /// Where a menu opens: under a button, its left edge at the button's; or
@@ -263,7 +279,7 @@ impl Popup {
     pub fn lay_out(&self, size: (usize, usize), scale_: f64) -> Layout {
         let (w, h) = (size.0 as i32, size.1 as i32);
         let margin = px(8., scale_);
-        let lead = self.lines.iter().any(|line| matches!(line, Line::Row(row) if row.icon.is_some() || row.tile.is_some() || row.tick));
+        let lead = self.lines.iter().any(|line| matches!(line, Line::Row(row) if row.icon.is_some() || row.tile.is_some() || row.sign.is_some() || row.tick));
         let sub = matches!(self.anchor, Anchor::Beside(_) | Anchor::BesideStart(_));
         let width = wide(&self.lines, lead, self.two_lines, sub, scale_).min(w - 2 * margin).max(0);
         let pad = px(scale::MENU_PAD, scale_);
@@ -750,6 +766,7 @@ pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool
             p.fill(tile, 5., under);
             p.text(tile, letters, Style::Chip, Align::Center, ink);
         }
+        _ if let Some(sign) = &row.sign => sign.draw(p, lead_at, 16., if row.off { c.tertiary } else { c.secondary }),
         (Some(icon), _) => {
             let icon_ink = if row.off { c.tertiary } else if row.danger { ink } else { row.tint.unwrap_or(c.secondary) };
             p.sized(lead_at, icon, 15., icon_ink);

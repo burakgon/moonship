@@ -1486,6 +1486,10 @@ pub fn asked(words: &[String]) -> Result<String, String> {
         // a try takes seconds. The far end of a connection from before an
         // update alone hands a word of it on.
         ["mcp-access" | "mcp-place"] => return Ok(crate::mcp_list::path().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default()),
+        // The browser's profiles, which are another thing by the same name:
+        // which there are here and which agents may use each. An earlier
+        // Moonship refuses these words.
+        ["browser", words @ ..] => return crate::app::browser_profiles::asked(words),
         ["mcp", ..] => return Err("Moonship on that computer was updated while it was connected: reconnect it to see its MCP servers.".into()),
         _ => return Err(UNKNOWN.into()),
     };

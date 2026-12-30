@@ -146,20 +146,25 @@ typedef NS_ENUM(unsigned, PageNews) {
 void setProfiles(NSDictionary *list);
 NSString *profileFor(unsigned terminal, NSString *asked, NSString **error);
 NSString *profileNamed(NSString *name);
-// The browsers of other computers, each a profile "@NAME" apart from the
-// person's: its pages are on that computer's network, not on this one's.
+// The browsers of other computers, whose profiles are "@NAME" and "@NAME/ID"
+// apart from the person's: their pages are on that computer's network, not on
+// this one's.
 void setComputers(NSDictionary *list);
 // The computer whose browser a profile is, by its name: empty for this one.
 NSString *computerOf(NSString *profile);
+// Whether it is Private, of this computer or another.
+BOOL keepsNothing(NSString *profile);
 // A profile as the window names it: one of another computer's browser too,
 // which no agent here may name.
 NSString *profileOffered(NSString *name);
+// The folder a profile has, there or not yet: empty for Private.
+NSString *folderPath(NSString *profile);
 NSArray<NSString *> *foldersLeft(NSDictionary *list);
 void workUntil(BOOL (^done)(void));
 NSArray<NSDictionary *> *profileRows(void);
 cef_request_context_t *contextFor(NSString *profile);
 void pageGone(Page *page);
-void importCookies(NSString *profile, NSData *json);
+BOOL importCookies(NSString *profile, NSData *json);
 NSString *importResult(void);
 BOOL browserIsolated(void);
 NSString *chromiumRoot(NSString **error);

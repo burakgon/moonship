@@ -4,35 +4,51 @@ import MoonshipLink
 import WebKit
 
 /// What all pages of a computer's browser share: the way by which they load,
-/// which goes out from that computer, and what they keep on this phone, such
-/// as sign-ins: one set for each computer, apart from every other one's and
-/// from the phone's own browser.
+/// which goes out from that computer, and what the pages of each of its
+/// profiles keep on this phone, such as sign-ins: one set for each profile of
+/// each computer, apart from every other one's and from the phone's own
+/// browser.
 @MainActor
 final class PageHome {
     let road: PageRoad
-    let store: WKWebsiteDataStore
+    /// What the pages of a profile keep, once one of them was open.
+    private var stores = [String: WKWebsiteDataStore]()
+    private let keeps: @MainActor (String) -> WKWebsiteDataStore
     /// The other servers that run on the computer.
     private let servers: @MainActor () async -> [DevelopmentServer]
-    /// The port that the store goes by now.
-    private var stands: UInt16?
-    private var pages = 0
+    /// What the stores go by now.
+    private var door: (port: UInt16, proxy: ProxyConfiguration)?
+    /// The open pages of each profile.
+    private var pages = [String: Int]()
     private var asked: ContinuousClock.Instant?
 
+    /// `store` is asked once for what the pages of a profile keep.
     init(
-        store: WKWebsiteDataStore, road: PageRoad, servers: @escaping @MainActor () async -> [DevelopmentServer] = { [] }
+        store: @escaping @MainActor (String) -> WKWebsiteDataStore, road: PageRoad,
+        servers: @escaping @MainActor () async -> [DevelopmentServer] = { [] }
     ) {
-        self.store = store
+        keeps = store
         self.road = road
         self.servers = servers
         road.moved = { [weak self] in Task { try? await self?.open() } }
     }
 
-    /// The way stands, and the store goes by it.
+    /// What the pages of a profile keep. It goes by the way that stands, or by
+    /// none: a page asks for nothing before there is one.
+    func store(of profile: String) -> WKWebsiteDataStore {
+        if let store = stores[profile] { return store }
+        let store = keeps(profile)
+        if let door { store.proxyConfigurations = [door.proxy] }
+        stores[profile] = store
+        return store
+    }
+
+    /// The way stands, and every store goes by it.
     private func open() async throws {
         let door = try await road.door()
-        guard stands != door.port else { return }
-        store.proxyConfigurations = [door.proxy]
-        stands = door.port
+        guard self.door?.port != door.port else { return }
+        for store in stores.values { store.proxyConfigurations = [door.proxy] }
+        self.door = door
     }
 
     /// Where a web view asks for an address as it is on the computer. Nothing
@@ -63,7 +79,7 @@ final class PageHome {
     }
 
     /// Whether a web view gets this address from the computer as it stands.
-    func has(_ url: URL) -> Bool { Site.own(url).map { road.own($0.port) != nil } ?? (stands != nil) }
+    func has(_ url: URL) -> Bool { Site.own(url).map { road.own($0.port) != nil } ?? (door != nil) }
 
     /// Why an address did not come from the computer, where that is known.
     func trouble(at url: URL) -> PageTrouble? {
@@ -83,22 +99,23 @@ final class PageHome {
         }
     }
 
-    /// A page is there, and after the last one the way is closed.
-    func opened() { pages += 1 }
-    func closed() {
-        pages -= 1
-        if pages <= 0 { close() }
+    /// A page is there, and after the last one the way is closed. What the
+    /// pages of Private kept goes with the last of those.
+    func opened(in profile: String) { pages[profile, default: 0] += 1 }
+    func closed(in profile: String) {
+        let left = pages[profile, default: 0] - 1
+        pages[profile] = left > 0 ? left : nil
+        if left <= 0, profile == BrowserProfiles.secret { stores[profile] = nil }
+        if pages.isEmpty { close() }
     }
 
     func close() {
         road.close()
-        (stands, asked) = (nil, nil)
+        (door, asked) = (nil, nil)
     }
 
-    /// Everything that its pages keep here goes: the sign-ins too.
-    func clear() async {
-        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-    }
+    /// A profile is no more, or keeps nothing from here on.
+    func leave(_ profile: String) { stores[profile] = nil }
 }
 
 extension Computer {
@@ -160,7 +177,7 @@ extension Computer {
 
     func makePageHome() -> PageHome {
         PageHome(
-            store: WKWebsiteDataStore(forIdentifier: id),
+            store: { [pageProfiles] in pageProfiles.store(of: $0) },
             road: PageRoad(
                 seed: id,
                 way: { [weak self] in
@@ -173,20 +190,13 @@ extension Computer {
             })
     }
 
-    /// Its browser begins anew: no page is open, and none knows the person.
+    /// Its browser begins anew: no page is open, and none knows the person,
+    /// whichever profile it was in.
     func clearPages() {
         for browser in browsers { browser.reset() }
-        Task { await pageHome.clear() }
+        pageProfiles.clear()
     }
 
     /// Nothing that its pages kept stays on this phone.
-    static func forgetPages(of id: UUID) {
-        Task {
-            await WKWebsiteDataStore(forIdentifier: id).removeData(
-                ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-            // The system lets go of it once no page has it any more.
-            try? await Task.sleep(for: .seconds(2))
-            try? await WKWebsiteDataStore.remove(forIdentifier: id)
-        }
-    }
+    static func forgetPages(of id: UUID) { PageProfiles(of: id).forget() }
 }

@@ -199,23 +199,25 @@ def iphone():
 
 
 def silent():
-    """The files and the sentences no phone is told."""
-    files, left = [], set()
+    """The files and the sentences no phone is told, and the files among them it is told all the same."""
+    files, told, left = [], set(), set()
     for line in SILENT.read_text(encoding="utf-8").split("\n"):
         if line.startswith("file "):
             files.append(line[5:].split()[0])
+        elif line.startswith("told "):
+            told.add(line[5:].split()[0])
         elif line and not line.startswith("#"):
             left.add(line)
-    return tuple(files), left
+    return tuple(files), told, left
 
 
 def unsaid():
     """Each sentence no phone has a row for, once, with the place it is said at."""
-    files, left = silent()
+    files, told, left = silent()
     table, named = Table(android()), set()
     for path in sorted(SOURCE.rglob("*.rs")):
         name = path.relative_to(SOURCE).as_posix()
-        if name.startswith(files) or "tests" in path.parts or path.stem.endswith("tests"):
+        if name.startswith(files) and name not in told or "tests" in path.parts or path.stem.endswith("tests"):
             continue
         source = path.read_text(encoding="utf-8")
         found, code = strings(source)

@@ -21,6 +21,9 @@ struct BrowserView: View {
     @Environment(\.horizontalSizeClass) private var width
     /// What the system keeps free below the browser: its own room, or the keyboard.
     @State private var below: CGFloat = 0
+    /// A new profile is being named, and what is set of all of them is open.
+    @State private var naming = false
+    @State private var profiles = false
 
     init(host: Computer) {
         self.host = host
@@ -57,10 +60,25 @@ struct BrowserView: View {
         .toolbar { bar }
         .tint(.primary)
         .modifier(PageAsks(page: browser.capture == nil ? page : nil))
+        .modifier(NamesPageProfile(host: host, asks: $naming, made: browser.use))
+        .sheet(isPresented: $profiles) {
+            PageProfilesSheet(host: host).preferredColorScheme(theme.isDark ? .dark : .light)
+        }
         .fullScreenCover(item: picture) { capture in
             MarkupView(capture: capture, host: host, terminal: host.selectedTerminal)
                 .preferredColorScheme(theme.isDark ? .dark : .light)
         }
+        // They are changed on the computer and on other phones, too.
+        .task(id: host.connectionID) {
+            async let accounts: Void = host.readProfiles()
+            async let profiles: Void = host.readPageProfiles()
+            _ = await (accounts, profiles)
+        }
+    }
+
+    /// The profile of the page in sight, or of the next one, to be changed at a press.
+    private var profile: PageProfileSwitch {
+        PageProfileSwitch(host: host, browser: browser, new: { naming = true }, all: { profiles = true })
     }
 
     /// The picture of a page that is being marked up. As the app is locked it
@@ -124,12 +142,12 @@ struct BrowserView: View {
             }
             if !column, let page { PageHistory(page: page).background(under, in: .capsule) }
             if typing {
-                AddressField(browser: browser)
+                AddressField(browser: browser, head: profile)
                 GlassCircle("Cancel", systemImage: "xmark") { browser.stopWriting() }
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("browser-cancel")
             } else {
-                AddressButton(page: page, through: fleet.computerName(host)) { browser.startWriting() }
+                AddressButton(page: page, way: way, head: profile) { browser.startWriting() }
                     .background(under, in: .capsule)
             }
             if !column, let page {
@@ -140,6 +158,11 @@ struct BrowserView: View {
                 .background(under, in: .circle)
             }
         }
+    }
+
+    /// Whose page it is: through which computer it comes, and in which profile.
+    private var way: String {
+        PageProfileWords.way(fleet.computerName(host), host.pageProfiles.list?[browser.profile])
     }
 
     /// Behind each glass over a page: its lines are not read through the
@@ -153,6 +176,10 @@ struct BrowserView: View {
             reaching
         } else if let refusal = browser.refusal {
             if typing { NetLine(.failed, text: Text(verbatim: refusal)) } else { passing(Text(verbatim: refusal)) }
+        } else if let why = host.pageProfiles.refusal, !profiles {
+            passing(Text(verbatim: why))
+        } else if let said = browser.said {
+            passing(Text(verbatim: said), .noted)
         } else if let page, let trouble = page.trouble {
             switch trouble {
             case .freed:
@@ -175,10 +202,12 @@ struct BrowserView: View {
     }
 
     /// What is said over a page with no way on goes by itself.
-    private func passing(_ words: Text) -> some View {
-        NetLine(.failed, text: words).task {
+    private func passing(_ words: Text, _ state: NetLine.State = .failed) -> some View {
+        NetLine(state, text: words).task {
             try? await Task.sleep(for: NoticeLine.shown)
-            if !Task.isCancelled { browser.forget() }
+            guard !Task.isCancelled else { return }
+            browser.forget()
+            host.pageProfiles.refusal = nil
         }
     }
 
@@ -456,51 +485,55 @@ private struct PageHistory: View {
 
 // MARK: - The address
 
-/// Where the person is, by host and port; a press opens the field. With no
-/// page it is the field itself, waiting to be written in.
+/// Where the person is, by host and port, with the profile at its head; a
+/// press opens the field. With no page it is the field itself, waiting to be
+/// written in.
 private struct AddressButton: View {
     /// On a wide screen an address is no wider than it reads.
     static let width: CGFloat = 440
     let page: Page?
-    /// The computer whose browser it is.
-    let through: String
+    /// Whose page it is.
+    let way: String
+    let head: PageProfileSwitch
     let write: () -> Void
 
     var body: some View {
-        Button(action: write) {
-            Group {
-                if let page {
-                    VStack(spacing: 0) {
-                        // The end of a long host says whose it is.
-                        Text(verbatim: page.place).font(.callout).truncationMode(.head)
-                        Text("Through \(through)").font(.caption2).foregroundStyle(Ink.secondary)
-                            .truncationMode(.tail)
+        HStack(spacing: 0) {
+            head
+            Button(action: write) {
+                Group {
+                    if let page {
+                        VStack(spacing: 0) {
+                            // The end of a long host says whose it is.
+                            Text(verbatim: page.place).font(.callout).truncationMode(.head)
+                            Text(verbatim: way).font(.caption2).foregroundStyle(Ink.secondary).truncationMode(.tail)
+                        }
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        HStack(spacing: Measure.gap) {
+                            if !head.shown { Image(systemName: "magnifyingglass").frame(width: 20) }
+                            Text("Address or port")
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundStyle(Ink.secondary)
                     }
-                    .frame(maxWidth: .infinity)
-                } else {
-                    HStack(spacing: Measure.gap) {
-                        Image(systemName: "magnifyingglass").frame(width: 20)
-                        Text("Address or port")
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundStyle(Ink.secondary)
                 }
+                .lineLimit(1).minimumScaleFactor(0.75)
+                // It holds as much as a bar does: larger text is shown when it is held.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .padding(.leading, head.shown ? 0 : Measure.inset).padding(.trailing, Measure.inset)
+                .frame(minHeight: Measure.target).contentShape(.rect)
             }
-            .lineLimit(1).minimumScaleFactor(0.75)
-            // It holds as much as a bar does: larger text is shown when it is held.
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .padding(.horizontal, Measure.inset).frame(minHeight: Measure.target)
-            .overlay(alignment: .bottomLeading) { if let page { PageProgress(page: page) } }
-            .clipShape(.capsule).contentShape(.capsule)
+            .buttonStyle(.plain)
+            .accessibilityShowsLargeContentViewer { page.map { Text(verbatim: $0.place) } ?? Text("Address or port") }
+            .accessibilityLabel(page == nil ? Text("Address or port") : Text("Address"))
+            .accessibilityValue(Text(verbatim: page.map { $0.place + ", " + way } ?? ""))
+            .accessibilityIdentifier("browser-address")
         }
-        .buttonStyle(.plain)
-        .accessibilityShowsLargeContentViewer { page.map { Text(verbatim: $0.place) } ?? Text("Address or port") }
+        .overlay(alignment: .bottomLeading) { if let page { PageProgress(page: page) } }
+        .clipShape(.capsule).contentShape(.capsule)
         .glassEffect(.regular.interactive(), in: .capsule)
         .frame(maxWidth: Self.width)
-        .accessibilityLabel(page == nil ? Text("Address or port") : Text("Address"))
-        .accessibilityValue(
-            Text(verbatim: page.map { $0.place + ", " + String(localized: "Through \(through)") } ?? ""))
-        .accessibilityIdentifier("browser-address")
     }
 }
 
@@ -530,6 +563,7 @@ private struct PageProgress: View {
 /// as the screen folds, the field goes on at the end of it.
 private struct AddressField: View {
     let browser: Browser
+    let head: PageProfileSwitch
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var size
@@ -537,8 +571,10 @@ private struct AddressField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: Measure.gap) {
-            if !size.isAccessibilitySize {
+        HStack(spacing: head.shown ? 0 : Measure.gap) {
+            if head.shown {
+                head
+            } else if !size.isAccessibilitySize {
                 Image(systemName: "magnifyingglass").foregroundStyle(Ink.secondary).frame(width: 20)
                     .accessibilityHidden(true)
             }
@@ -553,7 +589,8 @@ private struct AddressField: View {
             .onSubmit(go)
             .accessibilityIdentifier("browser-address")
         }
-        .padding(.horizontal, Measure.inset).frame(minHeight: Measure.target)
+        .padding(.leading, head.shown ? 0 : Measure.inset).padding(.trailing, Measure.inset)
+        .frame(minHeight: Measure.target)
         .glassEffect(.regular, in: .capsule)
         // The page's appearance goes with it a moment later; a keyboard called before that would keep it.
         .onChange(of: scheme == (theme.isDark ? .dark : .light), initial: true) { _, own in
@@ -632,17 +669,23 @@ private struct BrowserStart: View {
     }
 
     private func row(_ page: Page) -> some View {
-        Button {
+        // Default is said of none.
+        let profile = page.profile == BrowserProfiles.standard ? nil : host.pageProfiles.list?[page.profile]
+        return Button {
             browser.show(page)
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                let address = Site.written(page.address)
-                Text(verbatim: page.title.isEmpty ? address : page.title)
-                    .lineLimit(size.isAccessibilitySize ? 3 : 1)
-                if !page.title.isEmpty { self.address(address) }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    let address = Site.written(page.address)
+                    Text(verbatim: page.title.isEmpty ? address : page.title)
+                        .lineLimit(size.isAccessibilitySize ? 3 : 1)
+                    if !page.title.isEmpty { self.address(address) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let profile { PageProfileMark(profile: profile) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityValue(Text(verbatim: profile.map { PageProfileWords.name($0) } ?? ""))
         .modifier(StartRow())
         .swipeActions {
             Button("Close", systemImage: "xmark", role: .destructive) { browser.close(page) }.tint(.red)

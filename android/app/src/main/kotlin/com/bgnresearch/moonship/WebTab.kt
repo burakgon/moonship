@@ -18,7 +18,8 @@ import java.io.Closeable
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 
-/** A page of a computer's browser. Its addresses are those that it has on the computer, and all that it loads comes from there ([PageHome]). */
+/** A page of a computer's browser. Its addresses are those that it has on the computer, and all that it loads comes from there ([PageHome]). It is in one of the profiles of that
+ * browser, for good. */
 internal class WebTab(
     val browser: WebBrowser, start: WebAddress, settings: SavedPage,
     /** The page that opened this one. */
@@ -61,13 +62,17 @@ internal class WebTab(
     var desktop by mutableStateOf(settings.desktop)
         private set
     val viewport = settings.viewport
+    val profile = settings.profile
+    /** The person wrote something in it since it came: anew, it would not have that. */
+    var written = false
+        private set
     val ready get() = !stopped
     val loadedPage get() = ready && view != null && loaded && progress == 100 && problem == null
     /** It did not come because the computer was not there. */
     val waits get() = (problem as? PageProblem.Lost)?.trouble?.why == PageTrouble.Why.Away
     val label get() = title.takeUnless { it.isBlank() || it.startsWith("https://") || it.startsWith("http://") } ?: address.authority
 
-    fun saved(include: Boolean) = SavedPage(address.saved(include), zoom, viewport, desktop)
+    fun saved(include: Boolean) = SavedPage(address.saved(include), zoom, viewport, desktop, profile)
 
     fun navigate(target: WebAddress): Boolean {
         if (stopped) return false
@@ -127,6 +132,7 @@ internal class WebTab(
         override fun onPageStarted(web: WebView, url: String?, favicon: Bitmap?) {
             if (stopped || view !== web) return
             loaded = false
+            written = false
             refused = null
             revision++
             clearMatches()
@@ -238,7 +244,7 @@ internal class WebTab(
         val web = WebView(base)
         wrapper = base
         view = web
-        WebViewCompat.setProfile(web, checkNotNull(PageHome.store(browser)).name)
+        WebViewCompat.setProfile(web, checkNotNull(PageHome.store(browser, profile)).name)
         web.settings.apply {
             allowFileAccess = false
             allowContentAccess = false
@@ -256,9 +262,14 @@ internal class WebTab(
             useWideViewPort = true
             loadWithOverviewMode = true
         }
+        // What tells of the person's own writing. A page finds nothing of it.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
+            WebViewCompat.addWebMessageListener(web, PEN, setOf("*")) { from, _, _, _, _ -> if (view === from) written = true }
         // A call from one browser to another takes no proxy: it would go over the phone's own network.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
-            WebViewCompat.addDocumentStartJavaScript(web, "delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection", setOf("*"))
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) WebViewCompat.addDocumentStartJavaScript(web, """
+            delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection;
+            (pen => { delete window.$PEN; if (pen) addEventListener('input', event => { if (event.isTrusted) pen.postMessage('written') }, true) })(window.$PEN)
+        """, setOf("*"))
         defaultAgent = web.settings.userAgentString
         configureAgent(web)
         web.webViewClient = Navigation()
@@ -344,4 +355,6 @@ internal class WebTab(
         kept = null
         destroy()
     }
+
+    private companion object { const val PEN = "moonshipPen" }
 }

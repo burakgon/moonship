@@ -132,7 +132,8 @@ struct Site: Equatable {
 /// The pages of a Terminal's browser and the address being written. All of
 /// them come from its computer. A page is never replaced by another: further
 /// on its own server it goes itself, with the way back, and any other address
-/// opens beside it.
+/// opens beside it. Each is in one of the profiles of that computer's browser,
+/// and opens anew in another one at a press.
 @MainActor @Observable
 final class Browser {
     static var full: BridgeFailure { .remote(String(localized: "Close a page to make room.")) }
@@ -146,6 +147,10 @@ final class Browser {
     private(set) var typed: String?
     /// Why an address is none.
     private(set) var refusal: String?
+    /// What came of a press, with nothing wrong in it.
+    private(set) var said: String?
+    /// The profile chosen for the next page, before there is one.
+    private var chosen: String?
     /// The servers the computer ran when last asked, for the list to stand at once.
     private(set) var servers: [DevelopmentServer]?
     /// They could not be read.
@@ -157,8 +162,66 @@ final class Browser {
 
     /// What the pages of its computer share.
     @ObservationIgnored private let home: @MainActor () -> PageHome?
+    /// The profile that a new page opens in where nobody chose one.
+    @ObservationIgnored private let usual: @MainActor () -> String?
 
-    init(home: @escaping @MainActor () -> PageHome? = { nil }) { self.home = home }
+    init(
+        home: @escaping @MainActor () -> PageHome? = { nil }, profile: @escaping @MainActor () -> String? = { nil }
+    ) {
+        self.home = home
+        usual = profile
+    }
+
+    // MARK: The profile
+
+    /// The one that an address written now opens in: the one chosen for it, else that of
+    /// the page it is written over.
+    var profile: String { chosen ?? current?.profile ?? usual() ?? BrowserProfiles.standard }
+
+    /// Has the page in sight in another profile. Where none is in sight the
+    /// next one opens in it.
+    func use(_ profile: String) {
+        refusal = nil
+        said = nil
+        if typed == nil, let page = current { move(page, to: profile) } else { chosen = profile }
+    }
+
+    /// Opens a page in another profile at the address it is at, in its place;
+    /// beside it where the person wrote something in it, which would be lost.
+    private func move(_ page: Page, to profile: String) {
+        guard page.profile != profile, let index = pages.firstIndex(where: { $0 === page }),
+            let site = try? Site(page.address.absoluteString), let home = home()
+        else { return }
+        let stays = page.written && page.alive
+        if let there = pages.first(where: { $0.profile == profile && $0.stands(at: site) }) {
+            selected = there.id
+            if !stays { drop(page) }
+        } else {
+            guard !stays || pages.count < Self.pageLimit else { return refusal = Self.full.localizedDescription }
+            let next = make(site, in: profile, of: home, desktop: page.desktop)
+            if stays {
+                pages.insert(next, at: index + 1)
+            } else {
+                page.stop()
+                pages[index] = next
+            }
+            selected = next.id
+        }
+        if stays { said = String(localized: "What you typed stays in the page before.") }
+    }
+
+    private func make(_ site: Site, in profile: String, of home: PageHome, desktop: Bool = false) -> Page {
+        let page = Page(site: site, home: home, profile: profile, desktop: desktop)
+        // Where a page leads one is known as on the page itself.
+        page.newTab = { [weak self] url in self?.open(url, in: profile) }
+        return page
+    }
+
+    /// Profiles are no more: neither are their pages.
+    func leave(_ profiles: Set<String>) {
+        for page in pages where profiles.contains(page.profile) { close(page) }
+        if let chosen, profiles.contains(chosen) { self.chosen = nil }
+    }
 
     // MARK: The address
 
@@ -169,6 +232,7 @@ final class Browser {
 
     func startWriting() {
         refusal = nil
+        said = nil
         typed = standing
     }
 
@@ -183,29 +247,32 @@ final class Browser {
     func stopWriting() {
         refusal = nil
         typed = nil
+        if current != nil { chosen = nil }
     }
 
     /// Goes where an address says. A page that stands there comes to the
     /// front, read anew if it was there already. Further on the same server
     /// the page in front goes itself, as it would by a link of its own. Any
     /// other address, and any that was not written over the page (`beside`),
-    /// opens a page of its own.
-    func visit(_ raw: String, beside: Bool = false) {
+    /// opens a page of its own. All that is so within one profile: the same
+    /// address in another one is another page.
+    func visit(_ raw: String, beside: Bool = false, in named: String? = nil) {
         refusal = nil
+        said = nil
         do {
             let site = try Site(raw)
-            let there = pages.filter { $0.stands(at: site) }
+            let profile = named ?? (beside ? usual() ?? BrowserProfiles.standard : profile)
+            let there = pages.filter { $0.profile == profile && $0.stands(at: site) }
             if let page = there.first(where: { $0.id == selected }) ?? there.first {
                 if page.id == selected { page.reload() }
                 return show(page)
             }
-            if !beside, let page = current, page.go(to: site) { return show(page) }
+            if !beside, let page = current, page.profile == profile, page.go(to: site) { return show(page) }
             guard let home = home() else { throw BridgeFailure.disconnected }
             // One that has nothing to show makes way: a wrong port leaves no page behind.
             let void = pages.firstIndex { $0.id == selected && $0.void }
             guard void != nil || pages.count < Self.pageLimit else { throw Self.full }
-            let page = Page(site: site, home: home)
-            page.newTab = { [weak self] url in self?.open(url) }
+            let page = make(site, in: profile, of: home)
             if let void {
                 pages[void].stop()
                 pages[void] = page
@@ -214,42 +281,54 @@ final class Browser {
             }
             selected = page.id
             typed = nil
+            chosen = nil
         } catch { refusal = error.localizedDescription }
     }
 
-    func open(_ url: URL) { visit(url.absoluteString, beside: true) }
+    func open(_ url: URL, in profile: String? = nil) { visit(url.absoluteString, beside: true, in: profile) }
 
     // MARK: Pages
 
     /// Brings a page to the front.
     func show(_ page: Page) {
         refusal = nil
+        said = nil
         selected = page.id
         typed = nil
+        chosen = nil
     }
 
     func close(_ page: Page) {
-        guard let index = pages.firstIndex(where: { $0 === page }) else { return }
         refusal = nil
+        said = nil
+        drop(page)
+    }
+
+    private func drop(_ page: Page) {
+        guard let index = pages.firstIndex(where: { $0 === page }) else { return }
         page.stop()
         pages.remove(at: index)
         if selected == page.id { selected = pages.isEmpty ? nil : pages[min(index, pages.count - 1)].id }
     }
 
-    /// The page a server is seen in, the one in front first.
+    private func pages(of server: DevelopmentServer) -> [Page] {
+        pages.filter { Site.own($0.address)?.port == server.port }
+    }
+
+    /// The page a server is seen in, the one in front first; once a profile
+    /// was chosen for the next page, one that is in it.
     func page(of server: DevelopmentServer) -> Page? {
-        let there = pages.filter { Site.own($0.address)?.port == server.port }
+        let there = pages(of: server).filter { chosen == nil || $0.profile == chosen }
         return there.first { $0.id == selected } ?? there.first
     }
 
     /// Closes every page of a server.
-    func close(_ server: DevelopmentServer) {
-        while let page = page(of: server) { close(page) }
-    }
+    func close(_ server: DevelopmentServer) { for page in pages(of: server) { close(page) } }
 
     /// What was said with no way on has been read.
     func forget() {
         refusal = nil
+        said = nil
         current?.forget()
     }
 
@@ -258,10 +337,12 @@ final class Browser {
 
     func reset() {
         refusal = nil
+        said = nil
         for page in pages { page.stop() }
         pages = []
         selected = nil
         typed = nil
+        chosen = nil
         servers = nil
         serversUnread = false
         capture = nil
@@ -322,6 +403,8 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     let id = UUID()
     let web: WKWebView
     let site: Site
+    /// The profile of the computer's browser that it is in, for good.
+    let profile: String
     private let home: PageHome
     /// Closed: it loads nothing any more.
     private(set) var stopped = false
@@ -330,7 +413,10 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     private(set) var loading = false
     private(set) var progress = 0.0
     private(set) var trouble: Trouble?
-    private(set) var desktop = false
+    private(set) var desktop: Bool
+    /// The person wrote something in it since it came: anew, it would not
+    /// have that.
+    private(set) var written = false
     /// Something of it can be seen.
     private(set) var drawn = false
     /// Its colours are known.
@@ -375,13 +461,32 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     }
 
     func stands(at other: Site) -> Bool { Site.same(address, other.url) }
+    func wasWritten() { written = true }
 
-    init(site: Site, home: PageHome) {
+    /// What tells of the person's own writing, in no script of the page's.
+    private static let pen = WKContentWorld.world(name: "moonship")
+    private final class Pen: NSObject, WKScriptMessageHandler {
+        weak var page: Page?
+        func userContentController(_ content: WKUserContentController, didReceive message: WKScriptMessage) {
+            page?.wasWritten()
+        }
+    }
+
+    init(site: Site, home: PageHome, profile: String = BrowserProfiles.standard, desktop: Bool = false) {
         self.site = site
         self.home = home
+        self.profile = profile
+        self.desktop = desktop
         self.displayURL = site.url
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = home.store
+        configuration.websiteDataStore = home.store(of: profile)
+        let pen = Pen()
+        configuration.userContentController.add(pen, contentWorld: Self.pen, name: "pen")
+        configuration.userContentController.addUserScript(
+            WKUserScript(
+                source:
+                    "addEventListener('input', event => { if (event.isTrusted) webkit.messageHandlers.pen.postMessage(0) }, true)",
+                injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.pen))
         // A call between browsers goes past every proxy: out from this phone.
         configuration.userContentController.addUserScript(
             WKUserScript(
@@ -389,6 +494,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
                 injectionTime: .atDocumentStart, forMainFrameOnly: false))
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init()
+        pen.page = self
         web.navigationDelegate = self
         web.uiDelegate = self
         web.isFindInteractionEnabled = true
@@ -418,7 +524,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
             },
         ]
         web.allowsBackForwardNavigationGestures = true
-        home.opened()
+        home.opened(in: profile)
         load(site.url)
     }
 
@@ -511,7 +617,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         // Its scripts end with it, not when the system comes to that.
         web.loadHTMLString("", baseURL: nil)
         (loading, back, next) = (false, false, false)
-        home.closed()
+        home.closed(in: profile)
     }
 
     func webView(
@@ -668,6 +774,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         sentOn = 0
+        written = false
         guard !drawn else { return }
         // Its first lines follow a moment later, on the page's own ground:
         // shown sooner, a dark page would come out of a white flash.

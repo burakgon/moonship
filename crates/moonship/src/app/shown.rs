@@ -48,8 +48,10 @@ pub struct Row {
     /// The person's alone.
     pub private: bool,
     pub typed: bool,
-    /// The computer whose browser it is in, as the list calls it.
+    /// The computer whose browser it is in, as the list calls it, and the
+    /// profile's id there.
     pub computer: String,
+    pub profile: String,
 }
 
 /// A page that another window shows, as its computer's Core tells it.
@@ -61,6 +63,8 @@ pub struct There {
     pub title: String,
     pub url: String,
     pub workspace: String,
+    /// The profile it is in, by its id on that computer.
+    pub profile: String,
     /// Something was typed in it, which stays there.
     pub typed: bool,
     /// Where that window is, and whether that is its own computer.
@@ -74,15 +78,17 @@ impl There {
     pub fn read(row: &J) -> There {
         let text = |key: &str| row.str(key).unwrap_or_default().to_owned();
         let number = |key: &str| row.num(key).unwrap_or_default() as u32;
-        There { number: number("page"), terminal: number("terminal"), title: text("title"), url: text("url"), workspace: text("workspace"), typed: row.flag("typed"), window: text("window"), here: row.flag("here"), away: row.flag("away") }
+        There { number: number("page"), terminal: number("terminal"), title: text("title"), url: text("url"), workspace: text("workspace"), profile: text("profile"), typed: row.flag("typed"), window: text("window"), here: row.flag("here"), away: row.flag("away") }
     }
 }
 
 /// What the Core of a computer has for the windows here.
 #[derive(Debug, PartialEq)]
 pub enum Word {
-    /// An agent in this Terminal there wants something of a page.
-    Asks { call: u32, terminal: u32, args: Vec<String> },
+    /// An agent in this Terminal there wants something of a page, and who that
+    /// is (`browser_agents::Asker`): nothing where the Core there is of before
+    /// that.
+    Asks { call: u32, terminal: u32, args: Vec<String>, who: Vec<u8> },
     /// Another window has this page now, or a person closed it there: it goes
     /// here.
     Taken(u32),
@@ -236,6 +242,17 @@ pub fn gone(number: u32) {
     });
 }
 
+/// Page `old` opened anew as `new`, in another profile of the same computer:
+/// it keeps the number that its Core has for it, and an agent goes on with it.
+/// This is told before the browser tells that the old one is gone.
+pub fn turned(old: u32, new: u32) {
+    with(|shown| {
+        if shown.turns(old, new) {
+            shown.flush(Instant::now());
+        }
+    });
+}
+
 /// A person uses a window onto a computer here, with these Terminals in it.
 pub fn used(computer: &str, terminals: impl Iterator<Item = u32>) {
     with(|shown| {
@@ -367,8 +384,8 @@ pub fn leaves() {
     let lines: Vec<Line> = with(|shown| shown.lines.drain().map(|(_, line)| line).collect());
     let stands: Vec<Arc<AtomicU8>> = lines.iter().filter(|line| line.stands() == KNOWN).map(|line| line.stands.clone()).collect();
     lines.iter().for_each(|line| line.say(&["leaves"], Vec::new()));
-    drop(lines);
-    // That goes out, and the connection ends after it.
+    // Each says that it heard it. Until then its connection stays: the link to
+    // another computer would end with this App before the word is over it.
     let until = Instant::now() + Duration::from_millis(300);
     while stands.iter().any(|stands| stands.load(Ordering::Acquire) == KNOWN) && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(5));
@@ -464,9 +481,16 @@ impl Shown {
         }
     }
 
+    fn turns(&mut self, old: u32, new: u32) -> bool {
+        let Some(Page { computer, row, number: Some(number), .. }) = self.pages.get(&old) else { return false };
+        let page = Page { computer: computer.clone(), row: row.clone(), number: Some(*number), told: None };
+        self.pages.insert(new, page);
+        true
+    }
+
     fn row(&mut self, row: Row) {
         let computer = row.computer;
-        let text = J::obj().with("title", row.title.as_str()).with("url", row.url.as_str()).with("terminal", u64::from(row.terminal)).with("workspace", row.workspace.as_str()).with("private", row.private).with("typed", row.typed).text();
+        let text = J::obj().with("title", row.title.as_str()).with("url", row.url.as_str()).with("terminal", u64::from(row.terminal)).with("workspace", row.workspace.as_str()).with("private", row.private).with("typed", row.typed).with("profile", row.profile.as_str()).text();
         match self.pages.get_mut(&row.number) {
             Some(page) if page.computer == computer => page.row = text,
             _ => {
@@ -488,6 +512,10 @@ impl Shown {
         };
         for (computer, line) in self.lines.iter_mut().filter(|(_, line)| line.stands() == KNOWN) {
             let anew = !std::mem::replace(&mut line.told, true);
+            // A Core of before that passes the word over.
+            if anew {
+                line.say(&["knows", "profiles"], Vec::new());
+            }
             for ((_, terminal), (at, told)) in self.used.iter_mut().filter(|((of, _), _)| of == computer) {
                 let news = anew || told.is_none_or(|told| *at > told);
                 if !news || !anew && told.is_some_and(|told| waits(told, USED)) {
@@ -572,7 +600,7 @@ fn talk(route: &Connection, hello: &[u8], queue: mpsc::Receiver<Vec<u8>>, own: &
                 if !calls.contains(&call) {
                     calls.drain(..calls.len().saturating_sub(255));
                     calls.push(call);
-                    hears(Word::Asks { call, terminal: number(terminal), args: args.iter().map(|&arg| arg.to_owned()).collect() });
+                    hears(Word::Asks { call, terminal: number(terminal), args: args.iter().map(|&arg| arg.to_owned()).collect(), who: payload });
                 }
             }
             ["number", there, of] => hears(Word::Number(number(there), number(of))),
@@ -587,6 +615,7 @@ fn talk(route: &Connection, hello: &[u8], queue: mpsc::Receiver<Vec<u8>>, own: &
                     hears(Word::Others(rows.iter().map(There::read).filter(|row| row.number != 0).collect()));
                 }
             }
+            ["left"] => break,
             // A later Core may have more to say.
             _ => {}
         }
@@ -601,7 +630,7 @@ mod tests {
 
     /// A page of a browser, as the list that has it tells it.
     fn page(number: u32, computer: &str) -> Row {
-        Row { number, title: "Orbit".into(), url: "http://localhost:3000/".into(), terminal: 1, workspace: "w1".into(), private: false, typed: false, computer: computer.into() }
+        Row { number, title: "Orbit".into(), url: "http://localhost:3000/".into(), terminal: 1, workspace: "w1".into(), private: false, typed: false, computer: computer.into(), profile: String::new() }
     }
 
     #[test]
@@ -614,6 +643,9 @@ mod tests {
         shown.takes_in("studio", Word::Number(4, 40));
         shown.takes_in("studio", Word::Number(5, 50));
         assert_eq!([4, 5].map(|number| shown.pages[&number].number), [None, Some(50)]);
+        // One that opens anew in another profile is the same to its computer.
+        assert!(shown.turns(5, 8) && !shown.turns(4, 9) && !shown.turns(7, 9));
+        assert!(shown.pages[&8].number == Some(50) && shown.pages[&8].told.is_none() && !shown.pages.contains_key(&9));
     }
 
     /// What another window shows is a quiet tab here, unless it is one of this

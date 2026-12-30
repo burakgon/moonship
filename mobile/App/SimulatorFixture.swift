@@ -267,7 +267,8 @@
         ///   looked for there.
         /// - `more:ROW[/PAGE…]`: a row of More, and pages over its first one.
         ///   ROW: `pulls`, `projects`, `computers`, `usage`, `updates`, `settings`; PAGE:
-        ///   `computer`, `address`, `sign-in`, `why`, `direct` and `history`,
+        ///   `computer`, `address`, `sign-in`, `why`, `direct`, `history`,
+        ///   `page-profiles` and `page-profile`, the first of the person's own,
         ///   each with `@NAME` for another computer than the one in front;
         ///   `diagnostics`, `report`, `colours`, `keys`, `news`, `notes`,
         ///   `acknowledgements`, or the name of a kind of key.
@@ -283,6 +284,8 @@
         /// - `network:STAND`: what the computer in front says of its own
         ///   computers and of this phone (see ``standNetwork(_:on:)``).
         /// - `offline`: the computer in front is no longer reached.
+        /// - `browse:ADDRESS`: the browser of the Terminal in front goes there,
+        ///   and `profile:NAME` has it in that profile; `sheet:browser` shows it.
         /// - `none`: no tab of it is in front, as where none is open; how it
         ///   stands then: a `net:` after it.
         /// - `task[:NAME]`: its page, NAME part of its name; none: the first.
@@ -341,6 +344,9 @@
             case "why": .why(id)
             case "direct": .direct(id)
             case "history": .history(id)
+            case "page-profiles": .pageProfiles(id)
+            case "page-profile":
+                of?.pageProfiles.list?.profiles.first(where: \.isOwn).map { .pageProfile(id, $0.id) }
             case "diagnostics": .diagnostics
             case "report": .report
             case "colours": .colours
@@ -505,6 +511,12 @@
                 }
             case "network": return standNetwork(value, on: host)
             case "offline": host.disconnect()
+            case "browse": host.browser.visit(value)
+            case "profile":
+                guard let profile = host.pageProfiles.list?.profiles.first(where: { $0.name == value }) else {
+                    return "no profile \(value)"
+                }
+                host.browser.use(profile.id)
             case "none":
                 show(host)
                 host.selected = nil

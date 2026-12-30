@@ -98,12 +98,12 @@ internal fun Fleet.press(link: String, host: Computer, context: Context?, asked:
     }
 }
 
-/** Opens an address in the browser that this phone has for the computer. */
+/** Opens an address in the browser that this phone has for the computer, in the profile that the pages of the project in front open in there. */
 internal fun Fleet.browse(host: Computer, address: String) {
     if (host !in saved) return
     val page = BrowserPage(host)
     open(page)
-    page.visit(address)
+    page.visit(address, profile = host.pageProfile)
 }
 
 /** Opens it in the phone's own browser; [opened] once it did. Where a program of the computer waits for the answer of the sign-in it begins, that is led there first, or it is said

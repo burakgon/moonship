@@ -25,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -171,6 +172,11 @@ class MoonshipApp : Application() {
         }
         readProfiles()
         push.begin()
+        scope.launch {
+            // Once the app stands: this may bring the phone's web view up.
+            delay(10_000)
+            PageStore.begin(this@MoonshipApp)
+        }
     }
 
     fun readProfiles() {
@@ -199,12 +205,12 @@ class MoonshipApp : Application() {
     /** The app leaves the screen: it may never come back to it. */
     internal fun keepFiles() = shelves.values.forEach(FileShelf::flush)
 
-    /** Keeps what [text] makes of a computer's list by the name that [ListStore] gives it, for as long as that computer is on this phone. */
-    internal fun keepList(computer: String, text: () -> String) {
+    /** Keeps what [text] makes of what a [computer] told by its [name], as [ListStore] and [PageProfiles] give it one, for as long as that computer is on this phone. */
+    internal fun keep(name: String, computer: String, text: () -> String) {
         scope.launch {
             try {
                 val made = withContext(Dispatchers.Default) { text() }
-                if (has(computer)) vault.write(ListStore.name(computer), made)
+                if (has(computer)) vault.write(name, made)
             } catch (_: Exception) {
                 // What was kept before stays.
             }
@@ -283,7 +289,7 @@ class MoonshipApp : Application() {
         ListStore.forget(settings.file, id)
         scope.launch {
             try { fileDrafts.forget(id) } catch (_: Exception) { left() }
-            try { vault.write(ListStore.name(id), null) } catch (_: Exception) {
+            for (name in listOf(ListStore.name(id), PageProfiles.name(id))) try { vault.write(name, null) } catch (_: Exception) {
                 // Nobody opens it any more: what it is read by went with the computer.
             }
             copies.forget(id)

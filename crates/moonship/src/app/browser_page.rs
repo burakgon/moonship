@@ -2,12 +2,13 @@
 //! profiles of the browser in a list on the left, the chosen one on the
 //! right under a head of its own with Clear Data… and Delete Profile…, and
 //! the import of cookies from the person's own browsers in its place while
-//! that is under way. Under the profiles are the browsers of the other
-//! computers, for what is kept of them here. Drawn, said and pressed here; the
-//! window keeps the profiles, runs what reads other browsers and tells the
-//! browser.
+//! that is under way. Which agents may use it is among what the detail says.
+//! Under the profiles are those of the other computers, as each said them, for
+//! what is kept of them here and for what the person changes there. Drawn, said
+//! and pressed here; the window keeps the profiles, asks the other computers,
+//! runs what reads other browsers and tells the browser.
 use super::{
-    browser_profiles::{COLOURS, DEFAULT, LONGEST, MOST, PRIVATE, Profiles, computer_of},
+    browser_profiles::{Agents, COLOURS, DEFAULT, LONGEST, MOST, PRIVATE, Profiles, computer_of, said, there},
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
@@ -51,6 +52,11 @@ pub enum Spot {
     NewPages,
     Projects,
     Import,
+    /// Whether an agent's account may use the profile, whether those that come
+    /// later may, and whose pages always open in it.
+    Agent(String),
+    Later,
+    Opens,
     Clear,
     Delete,
     /// Of the import: back a step, a browser, the search, a site's tick,
@@ -80,6 +86,9 @@ impl Spot {
             Spot::NewPages => "new-pages".into(),
             Spot::Projects => "projects".into(),
             Spot::Import => "import".into(),
+            Spot::Agent(key) => format!("agent-{key}"),
+            Spot::Later => "agents-later".into(),
+            Spot::Opens => "opens".into(),
             Spot::Clear => "clear".into(),
             Spot::Delete => "delete".into(),
             Spot::Back => "back".into(),
@@ -99,6 +108,30 @@ impl Spot {
     fn field(&self) -> bool {
         matches!(self, Spot::Name | Spot::Search)
     }
+
+    /// Whether it scrolls with a profile's detail: its head, with Clear Data…
+    /// and Delete Profile…, stays.
+    fn of_detail(&self) -> bool {
+        matches!(self, Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::NewPrivate | Spot::Agent(_) | Spot::Later | Spot::Opens)
+    }
+}
+
+/// An agent's account on a computer: its id, how a person calls it, and the
+/// mark of the agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    pub key: String,
+    pub title: String,
+    pub mark: Icon,
+}
+
+/// What another computer says of its browser's profiles, and the accounts of
+/// its agents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct There {
+    pub computer: String,
+    pub profiles: Profiles,
+    pub accounts: Vec<Account>,
 }
 
 /// Where an import of cookies is.
@@ -156,8 +189,10 @@ pub enum Outcome {
     /// The profiles changed: to keep and to tell the browser.
     Changed,
     /// Why a name could not be kept stays on the page; this is the menu of
-    /// a profile's projects, under its button.
+    /// a profile's projects, under its button, and of the agents whose pages
+    /// always open in it.
     ProjectsMenu(Rect),
+    AgentsMenu(Rect),
     /// The questions before data goes, by the profile's id.
     Clear(String),
     Delete(String),
@@ -184,7 +219,7 @@ pub struct Facts<'a> {
     pub computer: &'a str,
     pub projects: &'a [(String, String)],
     pub pages: &'a [(String, usize)],
-    /// The browser can import: macOS's.
+    /// The browser takes cookies of others.
     pub imports: bool,
 }
 
@@ -201,8 +236,12 @@ impl Facts<'_> {
 pub struct BrowserPage {
     /// Where Settings shows it (0.30): its crumb's row is the head.
     pub inside: Option<super::settings_screen::Place>,
-    /// Whether the browser of this computer has profiles.
-    own: bool,
+    /// The accounts of this computer's agents, and the other computers that
+    /// said their profiles.
+    accounts: Vec<Account>,
+    there: Vec<There>,
+    /// What those are to change, by the words of a request.
+    pub asks: Vec<(String, Vec<String>)>,
     pub chosen: String,
     name: TextField,
     focus: Option<Spot>,
@@ -236,6 +275,8 @@ struct Layout {
     /// Lines of words, in their tone: 0 plain, 1 quiet, 2 failed, 3 a
     /// caption.
     words: Vec<(Rect, String, u8)>,
+    /// The marks of the agents before their names.
+    marks: Vec<(Rect, Icon)>,
     field: Option<(Spot, Rect)>,
     rows: Rect,
     /// How far the list scrolls, and an import's sites.
@@ -257,10 +298,7 @@ impl Layout {
             let clipped = match spot {
                 Spot::Row(_) => self.rows.contains(x, y),
                 Spot::Site(_) => self.sites.contains(x, y),
-                // A profile's head stays: its Clear Data… and Delete
-                // Profile… are pressed wherever the rest has scrolled.
-                Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::NewPrivate => self.detail.contains(x, y),
-                _ => true,
+                _ => !spot.of_detail() || self.detail.contains(x, y),
             };
             clipped && r.contains(x, y)
         }).map(|(spot, _)| spot.clone())
@@ -275,9 +313,85 @@ fn wide(style: Style, text: &str, scale: f64) -> i32 {
     (style.wide(text) * scale).ceil() as i32
 }
 
+/// The detail of a profile as it is laid out, from under its head down: the
+/// labels of its rows on the left, what they are of in the column beside.
+struct Column<'a> {
+    layout: &'a mut Layout,
+    x: i32,
+    control_x: i32,
+    /// How wide the column of the controls is, and all of the detail.
+    room: i32,
+    width: i32,
+    y: i32,
+}
+
+impl Column<'_> {
+    fn px(&self, n: f64) -> i32 {
+        (n * self.layout.scale).round() as i32
+    }
+
+    /// A part's title, as Settings writes its groups' ("Theme", "Text"):
+    /// nothing is in capitals but a key cap.
+    fn caption(&mut self, text: &str) {
+        let r = Rect { x: self.x, y: self.y, width: self.width, height: self.px(20.) };
+        self.layout.words.push((r, text.to_owned(), 3));
+        self.y += self.px(28.);
+    }
+
+    fn label(&mut self, text: &str) {
+        let r = Rect { x: self.x, y: self.y, width: self.control_x - self.x - self.px(8.), height: self.px(CONTROL) };
+        self.layout.words.push((r, text.to_owned(), 0));
+    }
+
+    /// The row is done, and the next this many points under it.
+    fn next(&mut self, after: f64) {
+        self.y += self.px(CONTROL + after);
+    }
+
+    /// Words of the row, from `x` on.
+    fn words(&mut self, x: i32, text: String) {
+        let r = Rect { x, y: self.y, width: (self.control_x + self.room - x).max(0), height: self.px(CONTROL) };
+        self.layout.words.push((r, text, 0));
+    }
+
+    /// A row that says something, in as many lines as it takes.
+    fn says(&mut self, title: &str, text: &str) {
+        self.label(title);
+        for (n, line) in wrap_in(Style::Entry, text, self.room, self.layout.scale).into_iter().enumerate() {
+            self.y += if n == 0 { 0 } else { self.px(20.) };
+            self.words(self.control_x, line);
+        }
+        self.next(8.);
+    }
+
+    /// A note under a control, wrapped to its room, never cut short.
+    fn note(&mut self, text: &str, tone: u8, after: f64) {
+        for line in wrap_in(Style::Message, text, self.room, self.layout.scale) {
+            let r = Rect { x: self.control_x, y: self.y, width: self.room, height: self.px(18.) };
+            self.layout.words.push((r, line, tone));
+            self.y += self.px(19.);
+        }
+        self.y += self.px(after);
+    }
+
+    /// A switch of the row, and where what stands beside it begins.
+    fn switch(&mut self, spot: Spot) -> i32 {
+        let r = Rect { x: self.control_x, y: self.y + self.px(4.), width: self.px(34.), height: self.px(20.) };
+        self.layout.spots.push((spot, r));
+        r.x + self.px(44.)
+    }
+
+    /// A button of the row, and where what stands beside it begins.
+    fn button(&mut self, spot: Spot, text: &str) -> i32 {
+        let width = wide(Style::Tab, text, self.layout.scale) + self.px(24.);
+        self.layout.spots.push((spot, Rect { x: self.control_x, y: self.y, width, height: self.px(CONTROL) }));
+        self.control_x + width + self.px(12.)
+    }
+}
+
 impl BrowserPage {
-    pub fn new(profiles: &Profiles, own: bool, chosen: Option<&str>) -> Self {
-        let mut page = BrowserPage { inside: None, own, chosen: String::new(), name: TextField::default(), focus: None, hover: None, held: None, import: None, refused: None, saved: None, list_top: 0, detail_top: 0, tip: None };
+    pub fn new(profiles: &Profiles, chosen: Option<&str>) -> Self {
+        let mut page = BrowserPage { inside: None, accounts: Vec::new(), there: Vec::new(), asks: Vec::new(), chosen: String::new(), name: TextField::default(), focus: None, hover: None, held: None, import: None, refused: None, saved: None, list_top: 0, detail_top: 0, tip: None };
         if let Some(id) = chosen {
             page.choose(profiles, id);
         }
@@ -285,13 +399,99 @@ impl BrowserPage {
         page
     }
 
-    /// The rows of the list: the profiles, then the browsers of other
-    /// computers by their names.
-    fn rows(&self, profiles: &Profiles) -> Vec<String> {
-        let mut others: Vec<String> = profiles.computers.iter().map(|computer| format!("@{}", computer.name)).collect();
-        others.sort_by_key(|id| id.to_lowercase());
-        let own = if self.own { profiles.ids() } else { Vec::new() };
-        own.into_iter().chain(others).collect()
+    /// Takes in what stands beside the profiles here: this computer's
+    /// accounts, and what the others said since.
+    pub fn know(&mut self, accounts: Vec<Account>, there: Vec<There>) {
+        (self.accounts, self.there) = (accounts, there);
+    }
+
+    /// The profiles that `id` is one of, this computer's or those another
+    /// said, and its id among them. One that a computer did not say is what
+    /// is known of it here.
+    fn among<'a>(&'a self, own: &'a Profiles, id: &'a str) -> (&'a Profiles, &'a str) {
+        let (computer, its) = there(id);
+        let of = computer.and_then(|computer| self.there.iter().find(|there| there.computer == computer));
+        of.map_or((own, id), |there| (&there.profiles, its))
+    }
+
+    /// How a row of the list is called: another computer's Default as that
+    /// computer.
+    pub fn title(&self, own: &Profiles, id: &str) -> String {
+        match there(id) {
+            (Some(computer), DEFAULT) => computer.to_owned(),
+            _ => {
+                let (of, its) = self.among(own, id);
+                of.name(its)
+            }
+        }
+    }
+
+    /// The rows of the list: the profiles, then the other computers by their
+    /// names, each with the profiles it has beside its Default.
+    fn rows(&self, own: &Profiles) -> Vec<String> {
+        let kept = own.computers.iter().map(|computer| computer.name.as_str()).chain(own.jars.iter().map(|jar| jar.computer.as_str()));
+        let mut computers: Vec<&str> = kept.chain(self.there.iter().map(|there| there.computer.as_str())).collect();
+        computers.sort_by_key(|name| (name.to_lowercase(), *name));
+        computers.dedup();
+        let of = |computer: &str| -> Vec<String> {
+            let ids: Vec<&str> = match self.there.iter().find(|there| there.computer == computer) {
+                Some(there) => there.profiles.list.iter().map(|profile| profile.id.as_str()).collect(),
+                None => own.jars.iter().filter(|jar| jar.computer == computer).map(|jar| jar.id.as_str()).collect(),
+            };
+            std::iter::once(DEFAULT).chain(ids).map(|id| said(computer, id)).collect()
+        };
+        own.ids().into_iter().chain(computers.into_iter().flat_map(of)).collect()
+    }
+
+    /// Changes the profiles that the one chosen is of by the words of a
+    /// request: this computer's at once, and another is asked to.
+    fn change(&mut self, own: &mut Profiles, words: &[&str]) -> Outcome {
+        if let Some(computer) = computer_of(&self.chosen) {
+            self.asks.push((computer.to_owned(), words.iter().map(|word| (*word).to_owned()).collect()));
+            return Outcome::Stay;
+        }
+        match own.does(words) {
+            Ok(_) => Outcome::Changed,
+            Err(why) => {
+                self.refused = Some(why);
+                Outcome::Stay
+            }
+        }
+    }
+
+    /// Which agents may use the profile chosen, once `with` changed that.
+    fn change_agents(&mut self, own: &mut Profiles, with: impl FnOnce(&Agents, &[&str]) -> Agents) -> Outcome {
+        let chosen = self.chosen.clone();
+        let (of, its) = self.among(own, &chosen);
+        let known: Vec<&str> = self.accounts_of(&chosen).iter().map(|account| account.key.as_str()).collect();
+        let words = with(&of.agents_of(its), &known).request(its);
+        self.change(own, &words.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    /// The accounts of the agents on the computer that has profile `id`.
+    pub fn accounts_of(&self, id: &str) -> &[Account] {
+        match computer_of(id) {
+            Some(computer) => self.there.iter().find(|there| there.computer == computer).map_or(&[], |there| &there.accounts),
+            None => &self.accounts,
+        }
+    }
+
+    /// Whose pages always open in the profile chosen, for the menu that
+    /// changes it: each account with its name, whether they do, and which
+    /// other profile has them.
+    pub fn openers(&self, own: &Profiles) -> Vec<(String, String, bool, Option<String>)> {
+        let (of, its) = self.among(own, &self.chosen);
+        let row = |account: &Account| {
+            let opens = of.opens_of(&account.key);
+            (account.key.clone(), account.title.clone(), opens == Some(its), opens.filter(|id| *id != its).map(|id| of.name(id)))
+        };
+        self.accounts_of(&self.chosen).iter().map(row).collect()
+    }
+
+    /// A choice of that menu.
+    pub fn opens(&mut self, own: &mut Profiles, key: &str, on: bool) -> Outcome {
+        let chosen = self.chosen.clone();
+        self.change(own, &["opens", key, if on { there(&chosen).1 } else { "" }])
     }
 
     /// What is chosen went, as a computer that was removed: the first of the
@@ -308,16 +508,27 @@ impl BrowserPage {
     /// Chooses a row of the list: a profile, its name in the field, or the
     /// browser of another computer.
     pub fn choose(&mut self, profiles: &Profiles, id: &str) {
-        if !self.rows(profiles).iter().any(|row| row == id) {
+        // The private pages of another computer have no row beside its own.
+        let id = &match there(id) {
+            (Some(computer), PRIVATE) => said(computer, DEFAULT),
+            _ => id.to_owned(),
+        };
+        if !self.rows(profiles).contains(id) {
             return;
         }
-        self.chosen = id.to_owned();
-        self.name = TextField::new(profiles.name(id), false);
+        self.chosen.clone_from(id);
+        self.name = TextField::new(self.title(profiles, id), false);
         (self.refused, self.saved) = (None, None);
         self.detail_top = 0;
         if self.focus == Some(Spot::Name) {
             self.focus = None;
         }
+    }
+
+    /// The name of the profile chosen is ready to be typed over.
+    pub fn name_it(&mut self) {
+        self.name.select_all();
+        self.focus = Some(Spot::Name);
     }
 
     /// The import, into the profile chosen, from its first step.
@@ -346,19 +557,24 @@ impl BrowserPage {
 
     /// Keeps the name typed, if it changed: whether it did.
     fn keep_name(&mut self, profiles: &mut Profiles) -> bool {
-        if matches!(self.chosen.as_str(), DEFAULT | PRIVATE) || profiles.find(&self.chosen).is_none() {
+        let chosen = self.chosen.clone();
+        let (of, its) = self.among(profiles, &chosen);
+        if of.find(its).is_none() {
             return false;
         }
-        let typed = self.name.value.clone();
-        if typed.trim() == profiles.name(&self.chosen) {
+        let typed = self.name.value.trim();
+        if typed == of.name(its) {
             self.refused = None;
             return false;
         }
-        match profiles.rename(&self.chosen, &typed) {
-            Ok(()) => {
-                self.name = TextField::new(profiles.name(&self.chosen), false);
-                (self.refused, self.saved) = (None, Some(Instant::now()));
-                true
+        match of.check_name(typed, Some(its)) {
+            Ok(name) => {
+                self.name = TextField::new(name.clone(), false);
+                self.refused = None;
+                // One of another computer is not kept yet: that says so.
+                let kept = self.change(profiles, &["rename", there(&chosen).1, &name]) == Outcome::Changed;
+                self.saved = kept.then(Instant::now);
+                kept
             }
             Err(why) => {
                 self.refused = Some(why);
@@ -387,7 +603,7 @@ impl BrowserPage {
         let at_most = facts.profiles.list.len() >= MOST;
         let tip = at_most_words();
         let buttons = head_buttons(at_most, &tip);
-        let page_head = page::head_at(self.inside.map_or(head, |place| place.head_rect(scale)), &page_head(self.jobs(&buttons)), scale);
+        let page_head = page::head_at(self.inside.map_or(head, |place| place.head_rect(scale)), &page_head(&buttons), scale);
         for (part, r) in &page_head.spots.parts {
             match part {
                 page::Part::Plain(0) if !at_most => spots.push((Spot::Add, *r)),
@@ -417,7 +633,7 @@ impl BrowserPage {
             y += px(ROW);
         }
         let detail = Rect { x: list.x + list.width + px(24.), y: body.y + px(18.), width: (body.x + body.width - list.x - list.width - px(48.)).max(0), height: body.height - px(18.) };
-        let mut layout = Layout { sheet, others, page_head, title, item_tile: None, list, body, spots, words, field: None, rows, rows_most, sites: Rect::default(), most: 0, scale, detail: Rect { x: detail.x - px(6.), y: body.y + 1, width: sheet.x + sheet.width - detail.x, height: body.height - 2 }, detail_most: 0, head_words: 0..0 };
+        let mut layout = Layout { sheet, others, page_head, title, item_tile: None, list, body, spots, words, marks: Vec::new(), field: None, rows, rows_most, sites: Rect::default(), most: 0, scale, detail: Rect { x: detail.x - px(6.), y: body.y + 1, width: sheet.x + sheet.width - detail.x, height: body.height - 2 }, detail_most: 0, head_words: 0..0 };
         match &self.import {
             Some(import) => self.lay_out_import(import, facts, detail, scale, &mut layout),
             None => self.lay_out_profile(facts, detail, scale, &mut layout),
@@ -427,9 +643,11 @@ impl BrowserPage {
 
     fn lay_out_profile(&self, facts: &Facts, detail: Rect, scale: f64, layout: &mut Layout) {
         let px = |n: f64| (n * scale).round() as i32;
-        let profiles = facts.profiles;
         let id = self.chosen.as_str();
-        let own = profiles.find(id).is_some();
+        let (of, its) = self.among(facts.profiles, id);
+        let computer = computer_of(id);
+        // Of the person's own making, here or on the computer it is of.
+        let own = of.find(its).is_some();
         let x = detail.x;
         let button = |text: &str| wide(Style::Tab, text, scale) + px(24.);
         // Its head: the tile, the name and under it what it is; at the
@@ -458,7 +676,7 @@ impl BrowserPage {
             right -= w + px(10.);
         }
         let name_end = if wrap { detail.x + detail.width } else { right + px(10.) - px(12.) };
-        let name = if self.focus == Some(Spot::Name) { visible(self.name.value.trim()) } else { profiles.name(id) };
+        let name = if self.focus == Some(Spot::Name) { visible(self.name.value.trim()) } else { self.title(facts.profiles, id) };
         let first = layout.words.len();
         layout.words.push((Rect { x: after, y: top + px(1.), width: (name_end - after).max(0), height: px(24.) }, name, 4));
         layout.words.push((Rect { x: after, y: top + px(26.), width: (name_end - after).max(0), height: px(18.) }, item_line(facts, id), 1));
@@ -466,126 +684,136 @@ impl BrowserPage {
         let high = px(ITEM_TILE + 18.) + if wrap { px(CONTROL + 10.) } else { 0 };
         let under = top + high - px(10.);
         layout.detail = Rect { y: under, height: (layout.detail.y + layout.detail.height - under).max(0), ..layout.detail };
-        let mut y = top + high - self.detail_top;
         let control_x = x + px(LABEL).min(detail.width / 3);
-        let room = (detail.x + detail.width - control_x).max(0);
-        // A note under a control, wrapped to its room, never cut short.
-        let note = |layout: &mut Layout, y: &mut i32, text: String, tone: u8, after: f64| {
-            for line in wrap_in(Style::Message, &text, room, scale) {
-                layout.words.push((Rect { x: control_x, y: *y, width: room, height: px(18.) }, line, tone));
-                *y += px(19.);
-            }
-            *y += px(after);
-        };
-        // A part's title, as Settings writes its groups' ("Theme",
-        // "Text"): nothing is in capitals but a key cap.
-        let caption = |layout: &mut Layout, y: &mut i32, text: &str| {
-            layout.words.push((Rect { x, y: *y, width: detail.width, height: px(20.) }, text.to_owned(), 3));
-            *y += px(28.);
-        };
-        let label = |layout: &mut Layout, y: i32, text: &str| layout.words.push((Rect { x, y, width: control_x - x - px(8.), height: px(CONTROL) }, text.into(), 0));
-        // The browser of another computer: whose network its pages use, who
-        // uses them, and where its sign-ins are.
-        if let Some(name) = computer_of(id) {
-            let says = |layout: &mut Layout, y: &mut i32, title: &str, text: &str| {
-                label(layout, *y, title);
-                for (n, line) in wrap_in(Style::Entry, text, room, scale).into_iter().enumerate() {
-                    *y += if n == 0 { 0 } else { px(20.) };
-                    layout.words.push((Rect { x: control_x, y: *y, width: room, height: px(CONTROL) }, line, 0));
-                }
-                *y += px(CONTROL + 8.);
-            };
-            caption(layout, &mut y, "Pages");
+        let mut col = Column { layout, x, control_x, room: (detail.x + detail.width - control_x).max(0), width: detail.width, y: top + high - self.detail_top };
+        // A row's sentence is its control's tip; what is said under a row
+        // is what the person needs to see: why a name was not kept, and of
+        // the built-in profiles what they are.
+        if own {
+            col.caption("Profile");
+            self.lay_out_name(&mut col);
+        } else if computer.is_none() {
+            col.caption("Profile");
+            col.label("Name");
+            col.words(col.control_x, of.name(id));
+            col.next(4.);
+            col.note(if id == PRIVATE { "Built in. Its pages keep nothing: their cookies, storage and cache go as the last of them closes." } else { "Built in. Pages opened before there were profiles are in it." }, 1, 8.);
+        }
+        if own || computer.is_none() {
+            col.y += px(12.);
+        }
+        col.caption("Pages");
+        // The browser of another computer: whose network its pages use, and
+        // who uses them where that one does not say it itself.
+        let said_it = computer.is_none() || self.there.iter().any(|there| Some(there.computer.as_str()) == computer);
+        if let Some(name) = computer {
             let open = match facts.pages(id) {
                 0 => "None now".to_owned(),
                 1 => "1 page".to_owned(),
                 n => format!("{n} pages"),
             };
-            says(layout, &mut y, "Open", &open);
-            says(layout, &mut y, "Network", &format!("{name}’s own, with its localhost and its VPN."));
-            says(layout, &mut y, "Used by", &format!("You and {name}’s agents, which reach no other page of yours."));
-            y += px(8.);
-            note(layout, &mut y, format!("Its sign-ins are kept on {} and shared with no profile. They go as you remove {name}.", super::agents::this_place()), 1, 0.);
-            let bottom = layout.body.y + layout.body.height;
-            layout.detail_most = (y + self.detail_top + px(20.) - bottom).max(0);
-            return;
-        }
-        // A row's sentence is its control's tip; what is said under a row
-        // is what the person needs to see: why a name was not kept, and of
-        // the built-in profiles what they are.
-        caption(layout, &mut y, "Profile");
-        label(layout, y, "Name");
-        if own {
-            let field = Rect { x: control_x, y, width: px(260.).min(room), height: px(CONTROL) };
-            layout.spots.push((Spot::Name, field));
-            layout.field = Some((Spot::Name, field));
-            y += px(CONTROL + 8.);
-            if let Some(why) = &self.refused {
-                y -= px(4.);
-                note(layout, &mut y, why.clone(), 2, 8.);
-            }
-            label(layout, y, "Colour");
-            // Eight of them in a row, closer and smaller where the room
-            // is narrow.
-            let side = px(22.).min((room - px(3.) - 7 * px(3.)) / 8).max(px(12.));
-            let gap = ((room - 8 * side) / 7).clamp(px(3.), px(8.));
-            for at in 0..COLOURS.len() {
-                layout.spots.push((Spot::Colour(at), Rect { x: control_x + px(3.) + at as i32 * (side + gap), y: y + (px(CONTROL) - side) / 2, width: side, height: side }));
-            }
-            y += px(CONTROL + 8.);
-        } else {
-            layout.words.push((Rect { x: control_x, y, width: room, height: px(CONTROL) }, profiles.name(id), 0));
-            y += px(CONTROL + 4.);
-            let said = if id == PRIVATE { "Built in. Its pages keep nothing: their cookies, storage and cache go as the last of them closes." } else { "Built in. Pages opened before there were profiles are in it." };
-            note(layout, &mut y, said.into(), 1, 8.);
-            if id == PRIVATE {
-                y += px(12.);
-                caption(layout, &mut y, "Pages");
-                label(layout, y, "Open");
-                layout.spots.push((Spot::NewPrivate, Rect { x: control_x, y, width: button("New Private Page"), height: px(CONTROL) }));
-                y += px(CONTROL + 4.);
-                let open = facts.pages(id);
-                // Its key as it is now: ⌃⌘N since ⇧⌘N opens a terminal in the
-                // home folder.
-                let key = crate::app::shortcuts::label(crate::app::menus::Command::PrivateBrowser);
-                let lead = if key.is_empty() { String::new() } else { format!("Or {key}, wherever you are. ") };
-                let said = match open {
-                    0 => format!("{lead}No private page is open now."),
-                    1 => format!("{lead}1 private page is open now."),
-                    n => format!("{lead}{n} private pages are open now; they share their sign-ins until the last closes."),
-                };
-                note(layout, &mut y, said, 1, 8.);
+            col.says("Open", &open);
+            col.says("Network", &format!("{name}’s own, with its localhost and its VPN."));
+            if !said_it {
+                col.says("Used by", &format!("You and {name}’s agents, which reach no other page of yours."));
             }
         }
-        if id != PRIVATE {
-            y += px(12.);
-            caption(layout, &mut y, "Pages");
-            label(layout, y, "New pages");
-            layout.spots.push((Spot::NewPages, Rect { x: control_x, y: y + px(4.), width: px(34.), height: px(20.) }));
-            layout.words.push((Rect { x: control_x + px(44.), y, width: room - px(44.), height: px(CONTROL) }, "Open new pages in this profile".into(), 0));
-            y += px(CONTROL + 8.);
-            label(layout, y, "Projects");
-            let names = facts.project_names(id);
-            let says = if names.is_empty() { "None".to_owned() } else { names.join(", ") };
-            let choose = button("Choose…");
-            let r = Rect { x: control_x, y, width: choose, height: px(CONTROL) };
-            layout.spots.push((Spot::Projects, r));
-            layout.words.push((Rect { x: r.x + r.width + px(12.), y, width: (room - choose - px(12.)).max(0), height: px(CONTROL) }, says, 0));
-            y += px(CONTROL + 8.);
-            if facts.imports {
-                y += px(12.);
-                caption(layout, &mut y, "Cookies");
-                label(layout, y, "Sign-ins");
-                layout.spots.push((Spot::Import, Rect { x: control_x, y, width: button("Import Cookies…"), height: px(CONTROL) }));
-                y += px(CONTROL + 8.);
-            }
+        if id == PRIVATE {
+            col.label("Open");
+            col.button(Spot::NewPrivate, "New Private Page");
+            col.next(4.);
+            // Its key as it is now: ⌃⌘N since ⇧⌘N opens a terminal in the
+            // home folder.
+            let key = crate::app::shortcuts::label(crate::app::menus::Command::PrivateBrowser);
+            let lead = if key.is_empty() { String::new() } else { format!("Or {key}, wherever you are. ") };
+            let said = match facts.pages(id) {
+                0 => format!("{lead}No private page is open now."),
+                1 => format!("{lead}1 private page is open now."),
+                n => format!("{lead}{n} private pages are open now; they share their sign-ins until the last closes."),
+            };
+            col.note(&said, 1, 8.);
+        } else if computer.is_none() || said_it && !of.list.is_empty() {
+            col.label("New pages");
+            let x = col.switch(Spot::NewPages);
+            col.words(x, "Open new pages in this profile".into());
+            col.next(8.);
+        }
+        if computer.is_none() && id != PRIVATE {
+            col.label("Projects");
+            let x = col.button(Spot::Projects, "Choose…");
+            col.words(x, listed(&facts.project_names(id)));
+            col.next(8.);
+        }
+        if said_it {
+            self.lay_out_agents(&mut col, of, its);
+        }
+        if facts.imports && computer.is_none() && id != PRIVATE {
+            col.y += px(12.);
+            col.caption("Cookies");
+            col.label("Sign-ins");
+            col.button(Spot::Import, "Import Cookies…");
+            col.next(8.);
         }
         // What every profile is, under the last of its rows; what is below
         // the sheet scrolls into it.
-        y += px(8.);
-        note(layout, &mut y, "Kept on this Mac. Pages of two profiles share no cookie, storage or cache.".into(), 1, 0.);
+        col.y += px(8.);
+        let place = super::agents::this_place();
+        match computer {
+            Some(name) => col.note(&format!("Its sign-ins are kept on {place} and shared with no profile. They go as you remove {name}."), 1, 0.),
+            None => col.note(&format!("Kept on {place}. Pages of two profiles share no cookie, storage or cache."), 1, 0.),
+        }
+        let y = col.y;
         let bottom = layout.body.y + layout.body.height;
         layout.detail_most = (y + self.detail_top + px(20.) - bottom).max(0);
+    }
+
+    /// The name and the colour of one that the person made.
+    fn lay_out_name(&self, col: &mut Column) {
+        col.label("Name");
+        let field = Rect { x: col.control_x, y: col.y, width: col.px(260.).min(col.room), height: col.px(CONTROL) };
+        col.layout.spots.push((Spot::Name, field));
+        col.layout.field = Some((Spot::Name, field));
+        col.next(8.);
+        if let Some(why) = &self.refused {
+            col.y -= col.px(4.);
+            col.note(why, 2, 8.);
+        }
+        col.label("Colour");
+        // Eight of them in a row, closer and smaller where the room is
+        // narrow.
+        let edge = col.px(3.);
+        let side = col.px(22.).min((col.room - edge - 7 * edge) / 8).max(col.px(12.));
+        let gap = ((col.room - 8 * side) / 7).clamp(edge, col.px(8.));
+        for at in 0..COLOURS.len() {
+            let r = Rect { x: col.control_x + edge + at as i32 * (side + gap), y: col.y + (col.px(CONTROL) - side) / 2, width: side, height: side };
+            col.layout.spots.push((Spot::Colour(at), r));
+        }
+        col.next(8.);
+    }
+
+    /// Which agents may use it, an account a row and those that come later in
+    /// one, and whose pages always open in it.
+    fn lay_out_agents(&self, col: &mut Column, of: &Profiles, its: &str) {
+        let accounts = self.accounts_of(&self.chosen);
+        col.y += col.px(12.);
+        col.caption("Agents");
+        col.label("May use it");
+        for account in accounts {
+            let x = col.switch(Spot::Agent(account.key.clone()));
+            col.layout.marks.push((Rect { x, y: col.y, width: col.px(16.), height: col.px(CONTROL) }, account.mark));
+            col.words(x + col.px(23.), account.title.clone());
+            col.next(2.);
+        }
+        let x = col.switch(Spot::Later);
+        col.words(x, if accounts.is_empty() { "Every agent" } else { "Agents you add later" }.into());
+        col.next(10.);
+        if !accounts.is_empty() {
+            col.label("Always here");
+            let x = col.button(Spot::Opens, "Choose…");
+            let always: Vec<String> = accounts.iter().filter(|account| of.opens_of(&account.key) == Some(its)).map(|account| account.title.clone()).collect();
+            col.words(x, listed(&always));
+            col.next(8.);
+        }
     }
 
     /// What a control says under the pointer: the sentence of its row.
@@ -595,14 +823,11 @@ impl BrowserPage {
             Spot::Colour(_) => "Marks its pages' tabs, beside their globe.".into(),
             Spot::NewPages => "Unless their project names another profile.".into(),
             Spot::Projects => "Their pages open in it, an agent's too.".into(),
-            Spot::Import => "From Chrome, Safari or Firefox, for the sites you choose.".into(),
+            Spot::Import => "From another browser of yours, for the sites you choose.".into(),
+            Spot::Agent(_) | Spot::Later => "It opens pages in this profile, and sees and uses those that are open in it.".into(),
+            Spot::Opens => "Their pages open in it, whatever the project says.".into(),
             _ => return None,
         })
-    }
-
-    /// The buttons of its head: New Profile, where there are profiles.
-    fn jobs<'a>(&self, buttons: &'a [page::Button<'a>]) -> &'a [page::Button<'a>] {
-        if self.own { buttons } else { &[] }
     }
 
     /// The head's parts lit as the pointer, the press and the keys are.
@@ -636,6 +861,31 @@ impl BrowserPage {
     pub fn new_profile(&mut self, profiles: &mut Profiles, facts: &Facts, size: (usize, usize), scale: f64) -> Outcome {
         let layout = self.lay_out(facts, size, scale);
         self.press(Spot::Add, profiles, &layout)
+    }
+
+    /// A profile's tile: its colour and first letter, the globe of Default,
+    /// the glasses of Private, and of another computer what stands for one.
+    fn draw_tile(&self, p: &mut Paint<'_, '_>, tile: Rect, own: &Profiles, id: &str, theme: &Theme) {
+        let c = &theme.chrome;
+        let radius = f64::from(tile.width) / p.scale * 0.27;
+        let (of, its) = self.among(own, id);
+        match of.colour(its) {
+            Some(colour) => {
+                p.fill(tile, radius, tint(colour, 0xff));
+                let letter: String = of.name(its).chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                let style = if tile.width > p.px(34.) { Style::Dialog } else { Style::Heading };
+                p.text(tile, &letter, style, Align::Center, [0xff; 3]);
+            }
+            None => {
+                p.fill(tile, radius, c.tile);
+                let icon = match id {
+                    PRIVATE => Icon::Private,
+                    id if computer_of(id).is_some() => Icon::Computers,
+                    _ => Icon::Browser,
+                };
+                p.sized(tile, icon, if tile.width > p.px(34.) { 20. } else { 16. }, c.secondary);
+            }
+        }
     }
 
     fn lay_out_import(&self, import: &Import, facts: &Facts, detail: Rect, scale: f64, layout: &mut Layout) {
@@ -673,9 +923,10 @@ impl BrowserPage {
         match &import.step {
             Step::Finding => para(layout, &mut y, "Looking for your browsers…".into(), 1),
             Step::Sources => {
-                para(layout, &mut y, format!("Moonship copies the cookies of the sites you tick, from a browser of yours into {into}, so that their pages open signed in. Nothing is read before you choose, and nothing leaves this Mac."), 0);
+                para(layout, &mut y, format!("Moonship copies the cookies of the sites you tick, from a browser of yours into {into}, so that their pages open signed in. Nothing is read before you choose, and nothing leaves {}.", super::agents::this_place()), 0);
                 if import.sources.is_empty() {
-                    para(layout, &mut y, "None of the browsers Moonship reads keeps cookies on this Mac. It looks for Chrome, Arc, Brave, Microsoft Edge, Chromium, Vivaldi, Opera, Helium, Safari, Firefox and Zen.".into(), 1);
+                    let own = if cfg!(target_os = "macos") { "Arc, Safari, " } else { "" };
+                    para(layout, &mut y, format!("None of the browsers Moonship reads keeps cookies on {}. It looks for Chrome, {own}Brave, Microsoft Edge, Chromium, Vivaldi, Opera, Helium, Firefox, Zen and their like.", super::agents::this_place()), 1);
                 }
                 for at in 0..import.sources.len() {
                     let r = Rect { x, y, width, height: px(ROW) };
@@ -876,9 +1127,9 @@ impl BrowserPage {
                         self.focus = None;
                         self.held = spot.clone();
                         // A menu opens on the press, as everywhere.
-                        if spot == Some(Spot::Projects) {
+                        if let Some(opens @ (Spot::Projects | Spot::Opens)) = spot {
                             self.held = None;
-                            return layout.rect(&Spot::Projects).map_or(Outcome::Stay, Outcome::ProjectsMenu);
+                            return self.press(opens, profiles, &layout);
                         }
                         if changed { Outcome::Changed } else { Outcome::Stay }
                     }
@@ -950,7 +1201,7 @@ impl BrowserPage {
             match key.code {
                 0x35 if self.focus == Some(Spot::Name) => {
                     // A way out of what was half typed: the name as it was.
-                    self.name = TextField::new(profiles.name(&self.chosen), false);
+                    self.name = TextField::new(self.title(profiles, &self.chosen), false);
                     (self.refused, self.focus) = (None, None);
                     return Outcome::Stay;
                 }
@@ -997,7 +1248,7 @@ impl BrowserPage {
                     };
                     self.focus = order.get(next).cloned();
                     // A control of the detail the keys go to comes into sight.
-                    let of_detail = matches!(self.focus, Some(Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::NewPrivate));
+                    let of_detail = self.focus.as_ref().is_some_and(Spot::of_detail);
                     if let Some(r) = self.focus.as_ref().and_then(|focus| layout.rect(focus))
                         && self.import.is_none()
                         && of_detail
@@ -1024,7 +1275,6 @@ impl BrowserPage {
                 Outcome::Stay
             }
             0x24 | 0x4c | 0x31 if !key.repeat => match self.focus.clone() {
-                Some(Spot::Projects) => layout.rect(&Spot::Projects).map_or(Outcome::Stay, Outcome::ProjectsMenu),
                 Some(spot) => self.press(spot, profiles, layout),
                 None if key.code != 0x31 => match &self.import {
                     Some(Import { step: Step::Sites { .. }, .. }) => self.press(Spot::Start, profiles, layout),
@@ -1056,8 +1306,7 @@ impl BrowserPage {
                     Ok(id) => {
                         self.import = None;
                         self.choose(profiles, &id);
-                        self.name.select_all();
-                        self.focus = Some(Spot::Name);
+                        self.name_it();
                         let pitch = (ROW * layout.scale).round() as i32;
                         self.list_top = self.list_top.max(profiles.ids().len() as i32 * pitch - layout.rows.height).max(0);
                         Outcome::Changed
@@ -1073,14 +1322,19 @@ impl BrowserPage {
                 Outcome::Stay
             }
             Spot::Colour(at) => {
-                profiles.set_colour(&self.chosen, at);
-                Outcome::Changed
+                let chosen = self.chosen.clone();
+                self.change(profiles, &["colour", there(&chosen).1, &at.to_string()])
             }
             Spot::NewPages => {
-                profiles.new_pages = if profiles.new_pages == self.chosen { DEFAULT.into() } else { self.chosen.clone() };
-                Outcome::Changed
+                let chosen = self.chosen.clone();
+                let (of, its) = self.among(profiles, &chosen);
+                let on = of.new_pages == its;
+                self.change(profiles, &["new-pages", if on { DEFAULT } else { there(&chosen).1 }])
             }
             Spot::Projects => layout.rect(&Spot::Projects).map_or(Outcome::Stay, Outcome::ProjectsMenu),
+            Spot::Opens => layout.rect(&Spot::Opens).map_or(Outcome::Stay, Outcome::AgentsMenu),
+            Spot::Agent(key) => self.change_agents(profiles, |agents, _| agents.with(&key, !agents.have(&key))),
+            Spot::Later => self.change_agents(profiles, |agents, known| agents.with_later(!agents.later(), known)),
             Spot::Import => self.start_import(),
             Spot::Clear => Outcome::Clear(self.chosen.clone()),
             Spot::Delete => Outcome::Delete(self.chosen.clone()),
@@ -1193,7 +1447,7 @@ impl BrowserPage {
         // cookies are imported, into which profile.
         let tip = at_most_words();
         let buttons = head_buttons(profiles.list.len() >= MOST, &tip);
-        page::head(&mut p, &layout.page_head, &page_head(self.jobs(&buttons)), self.lit(), theme, &mut |_, _, _| {});
+        page::head(&mut p, &layout.page_head, &page_head(&buttons), self.lit(), theme, &mut |_, _, _| {});
         if let Some(import) = &self.import {
             p.text(layout.title, &format!("Import Cookies into {}", profiles.name(&import.profile)), Style::Quiet, Align::Start, c.secondary);
         }
@@ -1214,16 +1468,19 @@ impl BrowserPage {
                 p.fill(*r, scale::HIGHLIGHT, theme.over());
             }
             let tile = Rect { x: r.x + p.px(9.), y: r.y + (r.height - p.px(TILE)) / 2, width: p.px(TILE), height: p.px(TILE) };
-            draw_tile(&mut p, tile, profiles, id, theme);
+            self.draw_tile(&mut p, tile, profiles, id, theme);
             let x = tile.x + tile.width + p.px(11.);
             let text = Rect { x, width: (r.x + r.width - p.px(8.) - x).max(0), ..*r };
-            let name = if chosen && self.focus == Some(Spot::Name) { visible(self.name.value.trim()) } else { profiles.name(id) };
+            let name = if chosen && self.focus == Some(Spot::Name) { visible(self.name.value.trim()) } else { self.title(profiles, id) };
             p.text(Rect { y: r.y + p.px(6.), height: p.px(18.), ..text }, &name, Style::Quiet, Align::Start, c.label);
-            let under = if computer_of(id).is_some() {
-                match facts.pages(id) {
-                    0 => "No page is open".to_owned(),
-                    1 => "1 page is open".to_owned(),
-                    n => format!("{n} pages are open"),
+            let under = if let (Some(computer), its) = there(id) {
+                match (its, facts.pages(id)) {
+                    (DEFAULT, 0) => "No page is open".to_owned(),
+                    (DEFAULT, 1) => "1 page is open".to_owned(),
+                    (DEFAULT, n) => format!("{n} pages are open"),
+                    (_, 0) => format!("On {computer}"),
+                    (_, 1) => format!("On {computer} · 1 page"),
+                    (_, n) => format!("On {computer} · {n} pages"),
                 }
             } else if *id == profiles.new_pages {
                 "New pages open here".to_owned()
@@ -1251,7 +1508,7 @@ impl BrowserPage {
         if self.import.is_none()
             && let Some(tile) = layout.item_tile
         {
-            draw_tile(&mut p, tile, profiles, &self.chosen, theme);
+            self.draw_tile(&mut p, tile, profiles, &self.chosen, theme);
         }
         for (at, (r, text, tone)) in layout.words.iter().enumerate() {
             let (style, ink) = match tone {
@@ -1266,10 +1523,17 @@ impl BrowserPage {
             p.text(*r, text, style, Align::Start, ink);
             clip(&mut p, false);
         }
+        for (r, mark) in &layout.marks {
+            clip(&mut p, true);
+            p.sized(*r, *mark, 15., c.secondary);
+            clip(&mut p, false);
+        }
+        let (of, its) = self.among(profiles, &self.chosen);
+        let agents = of.agents_of(its);
         // The controls; the sites' rows inside their list alone.
         for (spot, r) in &layout.spots {
             let r = *r;
-            let of_detail = matches!(spot, Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::NewPrivate);
+            let of_detail = spot.of_detail();
             clip(&mut p, of_detail);
             // A field scrolled out of sight shows no caret.
             let seen = !clip_detail || !of_detail || (r.y >= layout.detail.y && r.y + r.height <= layout.detail.y + layout.detail.height);
@@ -1300,7 +1564,7 @@ impl BrowserPage {
                 }
                 Spot::Colour(at) => {
                     let colour = COLOURS[*at % COLOURS.len()].1;
-                    let chosen = profiles.find(&self.chosen).is_some_and(|profile| profile.colour == *at);
+                    let chosen = of.find(its).is_some_and(|profile| profile.colour == *at);
                     if chosen || focused(spot) {
                         let ring = p.px(3.);
                         p.fill(Rect { x: r.x - ring, y: r.y - ring, width: r.width + 2 * ring, height: r.height + 2 * ring }, 14., tint(if focused(spot) { theme.accent() } else { c.label }, 0xd0));
@@ -1308,8 +1572,12 @@ impl BrowserPage {
                     }
                     p.fill(r, 11., tint(colour, if lit(spot) { 0xe0 } else { 0xff }));
                 }
-                Spot::NewPages => {
-                    let on = profiles.new_pages == self.chosen;
+                Spot::NewPages | Spot::Agent(_) | Spot::Later => {
+                    let on = match spot {
+                        Spot::Agent(key) => agents.have(key),
+                        Spot::Later => agents.later(),
+                        _ => of.new_pages == its,
+                    };
                     super::look::switch(&mut p, r, on, super::look::State::hover(lit(spot)).focused(focused(spot)), theme);
                 }
                 Spot::Source(at) => {
@@ -1353,7 +1621,7 @@ impl BrowserPage {
                 }
                 _ => {
                     let (text, look) = match spot {
-                        Spot::Projects => ("Choose…".to_owned(), Look::Plain),
+                        Spot::Projects | Spot::Opens => ("Choose…".to_owned(), Look::Plain),
                         Spot::Import => ("Import Cookies…".to_owned(), Look::Plain),
                         Spot::Clear => ("Clear Data…".to_owned(), Look::Plain),
                         Spot::Delete => ("Delete Profile…".to_owned(), Look::Danger),
@@ -1410,9 +1678,16 @@ impl BrowserPage {
         if let Some(r) = layout.others {
             let _ = writeln!(out, "browser-caption {r} {OTHER_COMPUTERS}");
         }
+        let (of, its) = self.among(facts.profiles, &self.chosen);
+        let agents = of.agents_of(its);
         for (spot, r) in &layout.spots {
             let focus = if self.focus.as_ref() == Some(spot) { " focus" } else { "" };
-            let _ = writeln!(out, "browser-button {} {r}{focus}", spot.word());
+            let on = match spot {
+                Spot::Agent(key) => agents.have(key),
+                Spot::Later => agents.later(),
+                _ => false,
+            };
+            let _ = writeln!(out, "browser-button {} {r}{}{focus}", spot.word(), if on { " on" } else { "" });
         }
         if facts.profiles.list.len() >= MOST
             && let Some((_, r)) = layout.page_head.spots.parts.iter().find(|(part, _)| *part == page::Part::Plain(0))
@@ -1459,12 +1734,19 @@ fn page_head<'a>(buttons: &'a [page::Button<'a>]) -> page::Head<'a> {
     page::Head { plain: buttons, ..page::Head::default() }
 }
 
+/// Names in a row, for the line beside the button that chooses them.
+fn listed(names: &[String]) -> String {
+    if names.is_empty() { "None".to_owned() } else { names.join(", ") }
+}
+
 /// What a profile is, under its name in the head of its detail: as the
 /// list says it, with where new pages open and its projects.
 fn item_line(facts: &Facts, id: &str) -> String {
     let profiles = facts.profiles;
-    if computer_of(id).is_some() {
-        return "Another computer".to_owned();
+    match there(id) {
+        (Some(_), DEFAULT) => return "Another computer".to_owned(),
+        (Some(computer), _) => return format!("On {computer}"),
+        _ => {}
     }
     let mut line = if profiles.find(id).is_some() {
         "Its own cookies".to_owned()
@@ -1538,35 +1820,15 @@ fn draw_button(p: &mut Paint<'_, '_>, r: Rect, text: &str, look: Look, over: boo
     super::look::button(p, r, text, None, kind, State { hover: over, pressed: false, off, focus: focused }, theme);
 }
 
-/// A profile's tile: its colour and first letter, the globe of Default,
-/// the glasses of Private, and of another computer's browser what stands for
-/// a computer.
-fn draw_tile(p: &mut Paint<'_, '_>, tile: Rect, profiles: &Profiles, id: &str, theme: &Theme) {
-    let c = &theme.chrome;
-    let radius = f64::from(tile.width) / p.scale * 0.27;
-    match profiles.colour(id) {
-        Some(colour) => {
-            p.fill(tile, radius, tint(colour, 0xff));
-            let letter: String = profiles.name(id).chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            let style = if tile.width > p.px(34.) { Style::Dialog } else { Style::Heading };
-            p.text(tile, &letter, style, Align::Center, [0xff; 3]);
-        }
-        None => {
-            p.fill(tile, radius, c.tile);
-            let icon = match id {
-                PRIVATE => Icon::Private,
-                id if computer_of(id).is_some() => Icon::Computers,
-                _ => Icon::Browser,
-            };
-            p.sized(tile, icon, if tile.width > p.px(34.) { 20. } else { 16. }, c.secondary);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::settings_screen::{Place, Section};
+
+    fn accounts() -> Vec<Account> {
+        let account = |(key, title): (&str, &str)| Account { key: key.into(), title: title.into(), mark: Icon::agent(key.split('@').next().unwrap()) };
+        [("claude", "Claude Code"), ("claude@work", "Claude Code · Work"), ("codex", "Codex")].map(account).to_vec()
+    }
 
     fn apart(one: &Rect, other: &Rect) -> bool {
         one.x + one.width <= other.x || other.x + other.width <= one.x || one.y + one.height <= other.y || other.y + other.height <= one.y
@@ -1579,7 +1841,8 @@ mod tests {
         let projects = [("/p/orbit".to_owned(), "orbit".to_owned())];
         let facts = Facts { profiles: &profiles, computer: "local", projects: &projects, pages: &[], imports: true };
         for chosen in [work.as_str(), DEFAULT, PRIVATE] {
-            let mut page = BrowserPage::new(&profiles, true, Some(chosen));
+            let mut page = BrowserPage::new(&profiles, Some(chosen));
+            page.know(accounts(), Vec::new());
             for scale in [1., 2.] {
                 for (width, height) in [(1360., 850.), (1100., 760.), (700., 600.), (480., 600.)] {
                     let size = ((width * scale) as usize, (height * scale) as usize);
@@ -1629,11 +1892,11 @@ mod tests {
         let kept = Profiles::read(&profiles.text());
         let facts = Facts { profiles: &kept, computer: "local", projects: &[], pages: &[], imports: true };
         let size = (1360, 850);
-        let jobs = |chosen: &str| BrowserPage::new(&kept, true, Some(chosen)).row_jobs(&facts, size, 1.).into_iter().map(|(words, _)| words).collect::<Vec<_>>();
+        let jobs = |chosen: &str| BrowserPage::new(&kept, Some(chosen)).row_jobs(&facts, size, 1.).into_iter().map(|(words, _)| words).collect::<Vec<_>>();
         assert_eq!(jobs(&work), ["Import Cookies…", "Clear Data…", "Delete Profile…"]);
         assert_eq!(jobs(DEFAULT), ["Import Cookies…", "Clear Data…"]);
         assert_eq!(jobs(PRIVATE), ["New Private Page"]);
-        let mut page = BrowserPage::new(&kept, true, Some(DEFAULT));
+        let mut page = BrowserPage::new(&kept, Some(DEFAULT));
         assert_eq!(page.row_chosen(Spot::Clear, &mut profiles, &facts, size, 1.), Outcome::Clear(DEFAULT.into()));
         // The one that is built in is not deleted.
         assert_eq!(page.row_chosen(Spot::Delete, &mut profiles, &facts, size, 1.), Outcome::Stay);
@@ -1649,9 +1912,10 @@ mod tests {
         let mut kept = Profiles::read(&profiles.text());
         let pages = [("@studio".to_owned(), 2)];
         let facts = Facts { profiles: &profiles, computer: "local", projects: &[], pages: &pages, imports: true };
-        for (own, chosen, listed) in [(true, "@studio", vec![DEFAULT, PRIVATE, &work, "@Attic PC", "@studio"]), (false, "@Attic PC", vec!["@Attic PC", "@studio"])] {
+        let listed = [DEFAULT, PRIVATE, &work, "@Attic PC", "@studio"];
+        for chosen in ["@studio", "@Attic PC"] {
             // One of no such computer: the first of the list.
-            let mut page = BrowserPage::new(&profiles, own, Some("@nobody"));
+            let mut page = BrowserPage::new(&profiles, Some("@nobody"));
             assert_eq!(page.chosen, listed[0]);
             page.choose(&profiles, chosen);
             for (width, height, scale) in [(1360., 850., 1.), (1100., 760., 2.), (700., 600., 1.), (480., 600., 2.)] {
@@ -1665,11 +1929,10 @@ mod tests {
                 // What they are stands over the first of them.
                 let caption = layout.others.unwrap();
                 assert!(rows.iter().all(|(id, r)| apart(r, &caption) && (r.y > caption.y) == id.starts_with('@')), "{said}: {caption:?} {rows:?}");
-                // Nothing of a profile's: no name to change, no import, and
-                // where this computer has no profiles no New Profile.
+                // Nothing of a profile's: no name to change and no import.
                 let others: Vec<Spot> = layout.spots.iter().map(|(spot, _)| spot.clone()).filter(|spot| !matches!(spot, Spot::Row(_) | Spot::Add | Spot::HeadMore)).collect();
                 assert_eq!(others, [Spot::Clear], "{said}");
-                assert_eq!(layout.rect(&Spot::Add).or_else(|| layout.rect(&Spot::HeadMore)).is_some(), own, "{said}");
+                assert!(layout.rect(&Spot::Add).or_else(|| layout.rect(&Spot::HeadMore)).is_some(), "{said}");
                 // Its words stay within their column.
                 for (r, text, _) in &layout.words {
                     assert!(r.x + r.width <= layout.sheet.x + layout.sheet.width, "{said}: {text} {r:?}");
@@ -1680,7 +1943,31 @@ mod tests {
             assert_eq!(page.row_chosen(Spot::Clear, &mut kept, &facts, size, 1.), Outcome::Clear(chosen.into()));
             assert_eq!(page.start_import(), Outcome::Stay);
         }
-        let page = BrowserPage::new(&profiles, true, Some("@studio"));
+        // One that said its profiles has each in a row under its own, and its
+        // agents are chosen there; one it did not is as it is known here.
+        let mut theirs = Profiles::read("");
+        let shop = theirs.add("Shop").unwrap();
+        profiles.jar("Attic PC", "p1", "Bank", 2);
+        profiles.jar("studio", "p1", "Bank", 2);
+        let facts = Facts { profiles: &profiles, computer: "local", projects: &[], pages: &pages, imports: true };
+        let mut page = BrowserPage::new(&profiles, None);
+        page.know(accounts(), vec![There { computer: "studio".into(), profiles: theirs, accounts: accounts() }]);
+        let shop = said("studio", &shop);
+        assert_eq!(page.rows(&profiles)[3..], ["@Attic PC", "@Attic PC/p1", "@studio", &shop]);
+        assert_eq!([page.title(&profiles, "@Attic PC/p1"), page.title(&profiles, &shop), page.title(&profiles, "@studio")], ["Bank", "Shop", "studio"]);
+        let mut spots = |chosen: &str| {
+            page.choose(&profiles, chosen);
+            let spots = page.lay_out(&facts, (1360, 850), 1.).spots.into_iter().map(|(spot, _)| spot.word());
+            spots.filter(|spot| !spot.starts_with("row-") && !spot.starts_with("colour-") && spot != "add").collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(spots("@Attic PC/p1"), "clear");
+        assert_eq!(spots(&shop), "delete clear name new-pages agent-claude agent-claude@work agent-codex agents-later opens");
+        assert_eq!(spots("@studio"), "clear new-pages agent-claude agent-claude@work agent-codex agents-later opens");
+        // Its private pages are its own.
+        page.choose(&profiles, "@studio/private");
+        assert_eq!(page.chosen, "@studio");
+
+        let page = BrowserPage::new(&profiles, Some("@studio"));
         // One line after another, wherever these letters end each.
         let said = page.describe(&facts, (2720, 1700), 2.);
         let told = said.lines().filter_map(|line| line.strip_prefix("browser-says ")?.splitn(6, ' ').nth(5)).collect::<Vec<_>>().join(" ");
@@ -1692,12 +1979,57 @@ mod tests {
         assert_eq!(page.chosen, DEFAULT);
     }
 
+    /// Which agents may use a profile is a switch each: one of this computer
+    /// changes at once, and another is asked to change its own.
+    #[test]
+    fn who_may_use_a_profile_is_switched_in_its_detail_there_too() {
+        let mut mine = Profiles::read("");
+        let bank = mine.add("Bank").unwrap();
+        let mut theirs = Profiles::read("");
+        let shop = theirs.add("Shop").unwrap();
+        let mut page = BrowserPage::new(&mine, Some(&bank));
+        page.know(accounts(), vec![There { computer: "studio".into(), profiles: theirs, accounts: accounts() }]);
+        let press = |page: &mut BrowserPage, mine: &mut Profiles, spot: Spot| {
+            let kept = Profiles::read(&mine.text());
+            let facts = Facts { profiles: &kept, computer: "local", projects: &[], pages: &[], imports: true };
+            page.row_chosen(spot, mine, &facts, (1360, 850), 1.)
+        };
+        let keys = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect::<Vec<_>>();
+        for (spot, then) in [
+            (Spot::Agent("codex".into()), Agents::But(keys(&["codex"]))),
+            (Spot::Later, Agents::Only(keys(&["claude", "claude@work"]))),
+            (Spot::Agent("claude".into()), Agents::Only(keys(&["claude@work"]))),
+            (Spot::Later, Agents::But(keys(&["claude", "codex"]))),
+        ] {
+            assert_eq!(press(&mut page, &mut mine, spot), Outcome::Changed);
+            assert_eq!(mine.agents_of(&bank), then);
+        }
+        assert!(matches!(press(&mut page, &mut mine, Spot::Opens), Outcome::AgentsMenu(_)));
+        // One whose pages open in it may use it.
+        assert_eq!(page.opens(&mut mine, "codex", true), Outcome::Changed);
+        assert_eq!(page.openers(&mine).into_iter().map(|(key, _, on, other)| (key, on, other)).collect::<Vec<_>>(), [("claude".into(), false, None), ("claude@work".into(), false, None), ("codex".into(), true, None)]);
+        assert_eq!(mine.agents_of(&bank), Agents::But(keys(&["claude"])));
+        page.choose(&mine, DEFAULT);
+        assert_eq!(page.openers(&mine)[2].3.as_deref(), Some("Bank"));
+
+        let before = mine.clone();
+        page.choose(&mine, &said("studio", &shop));
+        page.name = TextField::new("Office".into(), false);
+        assert!(!page.keep_name(&mut mine) && page.saved.is_none());
+        for spot in [Spot::Agent("codex".into()), Spot::Colour(5), Spot::NewPages] {
+            assert_eq!(press(&mut page, &mut mine, spot), Outcome::Stay);
+        }
+        let asked: Vec<String> = page.asks.drain(..).map(|(computer, words)| format!("{computer}: {}", words.join(" "))).collect();
+        assert_eq!(asked, [format!("studio: rename {shop} Office"), format!("studio: agents {shop} but codex"), format!("studio: colour {shop} 5"), format!("studio: new-pages {shop}")]);
+        assert_eq!(mine, before);
+    }
+
     #[test]
     fn a_name_typed_is_kept_as_the_page_goes_and_why_it_cannot_be_is_told() {
         let mut profiles = Profiles::read("");
         let (work, _) = (profiles.add("Work").unwrap(), profiles.add("Home").unwrap());
         let mut left = |typed: &str, focus: Option<Spot>| {
-            let mut page = BrowserPage::new(&profiles, true, Some(&work));
+            let mut page = BrowserPage::new(&profiles, Some(&work));
             (page.name, page.focus) = (TextField::new(typed.into(), false), focus);
             (page.leave(&mut profiles), profiles.name(&work))
         };
@@ -1716,10 +2048,10 @@ mod tests {
         assert_eq!(item_line(&facts, &work), "Its own cookies");
         assert_eq!(item_line(&facts, DEFAULT), "Built in · New pages open here");
         assert_eq!(item_line(&facts, PRIVATE), "Keeps nothing");
-        let page = BrowserPage::new(&profiles, true, Some(&work));
+        let page = BrowserPage::new(&profiles, Some(&work));
         assert_eq!(page.tip(&Spot::NewPages).as_deref(), Some("Unless their project names another profile."));
         let said = page.describe(&facts, (2720, 1700), 2.);
         assert!(!said.contains("Unless their project names another profile."), "{said}");
-        assert!(said.contains(" Kept on this Mac. Pages of two profiles share no cookie,"), "{said}");
+        assert!(said.contains(&format!(" Kept on {}. Pages of two profiles share no", crate::app::agents::this_place())), "{said}");
     }
 }

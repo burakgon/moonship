@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.BrowserProfiles
 import kotlin.math.roundToInt
 
 @Composable
@@ -23,6 +24,7 @@ internal fun BrowserDialogs(fleet: Fleet, page: BrowserPage) {
         null -> Unit
         BrowserTool.Address -> Sheet(t(if (page.replace == null) R.string.web_new else R.string.web_address), close) {
             val submit = { page.visit(page.edit, page.replace) }
+            PageProfileSwitch(fleet, page, line = true)
             Field(page.edit, t(R.string.web_address), Modifier.testTag("web-address"), icon = G.Globe, focus = true,
                 keyboard = KeyboardType.Uri, submit = submit) { page.edit = it.take(8192); page.problem = null }
             ErrorNote(page.problem?.let { t(it) })
@@ -35,7 +37,11 @@ internal fun BrowserDialogs(fleet: Fleet, page: BrowserPage) {
                     if (index > 0) Rule()
                     Detail(item.label, Modifier.testTag("web-tab-$index"), subtitle = item.address.authority,
                         icon = if (item === tab) G.CircleCheck else G.Globe, end = {
-                            Tool(G.X, t(R.string.web_close), Modifier.testTag("web-tab-close-$index")) { page.closeTab(item) }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                // Default is said of none.
+                                host.pageProfiles.list?.get(item.profile)?.takeIf { it.id != BrowserProfiles.STANDARD }?.let { PageProfileMark(it) }
+                                Tool(G.X, t(R.string.web_close), Modifier.testTag("web-tab-close-$index")) { page.closeTab(item) }
+                            }
                         }) { page.select(item) }
                 }
             }

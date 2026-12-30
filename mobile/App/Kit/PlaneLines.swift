@@ -47,6 +47,8 @@ struct NetLine: View {
         case asleep, waking
         /// It goes on, but weighs on its computer.
         case heavy
+        /// What came of a press, with nothing wrong in it.
+        case noted
     }
 
     let state: State
@@ -139,6 +141,9 @@ struct NetLine: View {
         case .heavy:
             Image(systemName: "exclamationmark.triangle").font(.footnote.weight(.semibold))
                 .foregroundStyle(Ink.waitingText).dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
+        case .noted:
+            Image(systemName: "info.circle").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
         case .needsYou:
             StatusGlyph(state: .question, size: 18 * grown).accessibilityHidden(true)
         case .limited:

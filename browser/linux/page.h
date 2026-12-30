@@ -80,9 +80,11 @@ enum PageNews {
   PageShow,
   PageNew,
   PageReconcile,
-  // Something was typed in a page of another computer, or it was read anew:
-  // asked by `state`.
+  // Something was typed in a page, or it was read anew: asked by `state`.
   PageState,
+  // Cookies brought into a profile were written: told with page 0, asked by
+  // `cookies-result`.
+  PageImported = 11,
   // Ctrl-W was typed in it: the window closes it as its tab's cross does.
   PageClose = 12
 };
@@ -113,12 +115,13 @@ struct Page : std::enable_shared_from_this<Page> {
   GdkRectangle frame = {0, 0, 0, 0};
   unsigned corners = 0;
   std::string title, address, status;
-  // The other computer whose browser it is in: empty for this one's.
-  std::string computer;
-  // Whether Chromium still reads that one's folder, before it has the page;
-  // whether something was typed in it since it loaded, which only a page of
-  // another computer tells; whether its last load failed; and whether it goes
-  // on in another window, so that it closes here for good.
+  // The profile it is in, as the window says it, and the other computer whose
+  // browser that is of: empty for this one's.
+  std::string profile = "default", computer;
+  // Whether Chromium still reads that profile's folder, before it has the page;
+  // whether something was typed in it since it loaded; whether its last load
+  // failed; and whether it goes on elsewhere, in another window or in another
+  // profile, so that it closes here for good.
   bool making = false, typed = false, unloaded = false, elsewhere = false;
   // The Terminal it was opened from, how it came, its size and when it was
   // last shown.
@@ -212,6 +215,8 @@ const std::vector<P> &allPages();
 P selectedPage();
 void selectPage(const P &page);
 void tell(const P &page, PageNews news);
+// Cookies brought into a profile were written, or could not be.
+void tellImported();
 // A page's capture or selection changed: the window hears of a recording.
 void refreshTabs(const P &page);
 void updateBrowserActivity(const P &page);
@@ -351,6 +356,6 @@ bool flattenPNG(const std::string &png, std::string &out);
 // window that had the page, and in the browser it was in.
 void rememberTab(const P &page);
 std::string closedLast(GtkWidget *overlay, const std::string &computer);
-std::string reopenAddress(GtkWidget *overlay, const std::string &computer);
+std::string reopenAddress(GtkWidget *overlay, const std::string &computer, std::string &profile);
 void takeClosed(unsigned number, GtkWidget *overlay);
 void leaveClosed(GtkWidget *overlay, GtkWidget *to);

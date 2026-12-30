@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import com.bgnresearch.moonship.bridge.BrowserProfiles
 import java.net.IDN
 import java.net.InetAddress
 import java.net.URI
@@ -124,6 +125,8 @@ internal class WebAddress private constructor(
 
 data class SavedPage(
     val url: String, val zoom: Float = 1f, val viewport: Int = 0, val desktop: Boolean = false,
+    /** The profile of its computer's browser that it is in. */
+    val profile: String = BrowserProfiles.STANDARD,
 ) {
     internal fun checked(): WebAddress {
         require(zoom in 0.5f..3.0f && (viewport == 0 || viewport in 240..2048))

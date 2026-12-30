@@ -8,6 +8,7 @@ file agents/folders.rs
 file agents/paths.rs
 file agents/setup/command.rs
 file app/
+told app/browser_profiles.rs
 file asleep/line.rs
 file begin.rs
 file bridge/carry.rs
@@ -110,6 +111,11 @@ file updates/own.rs
 file usage.rs
 file usage/
 file who.rs
+
+# What a profile of the browser is called that the window makes. A phone asks for its name first.
+Another Profile
+New Profile
+New Profile %s
 
 # Why a phone's question about the other computers had no answer. The phone asks again by itself and shows none of it.
 That is not what a phone of Moonship says.

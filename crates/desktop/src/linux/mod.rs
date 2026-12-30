@@ -94,6 +94,7 @@ pub mod pdf;
 pub mod svg;
 pub mod plist;
 pub mod png;
+pub mod secret;
 pub mod snap;
 pub mod sound;
 pub mod spell;

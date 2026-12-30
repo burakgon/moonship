@@ -232,6 +232,8 @@ pub enum Command {
     /// Elements of the page in front pointed at one after another, to send
     /// to an agent.
     PointAtElements = 373,
+    /// The browser's profiles that the page in front can be in.
+    SwitchBrowserProfile = 374,
     /// A file or a folder made in the project in front, named in its tree.
     NewFile = 320,
     NewFolder = 321,
@@ -285,7 +287,7 @@ impl Command {
     /// Those of windows, which are there while they do something.
     pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
 
-    const ALL: [Command; 154] = [
+    const ALL: [Command; 155] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -415,6 +417,7 @@ impl Command {
         Command::ImportCookies,
         Command::PrivateBrowser,
         Command::PointAtElements,
+        Command::SwitchBrowserProfile,
         Command::NewFile,
         Command::NewFolder,
         Command::GoToLine,
@@ -452,10 +455,9 @@ impl Command {
         matches!(self, Self::Browser | Self::BrowserTab | Self::MarkupBrowser) || self.browser_more()
     }
 
-    /// Whether it is of the browser's profiles, cookies and elements: of
-    /// macOS's browser alone for now.
+    /// Whether it is of the browser's profiles, cookies and elements.
     pub fn browser_more(self) -> bool {
-        matches!(self, Self::BrowserProfiles | Self::ImportCookies | Self::PrivateBrowser | Self::PointAtElements)
+        matches!(self, Self::BrowserProfiles | Self::ImportCookies | Self::PrivateBrowser | Self::PointAtElements | Self::SwitchBrowserProfile)
     }
 
     /// The command a menu item gives by its number.
@@ -492,7 +494,7 @@ impl Command {
             | CheckForUpdates | WhatsNew | AddToChat | AddWindow | Welcome | Talk | ReadAloud | CopyTerminalNumber | NextPart | PreviousPart => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
             | NextMessage => Reach::Behind,
-            CopyMode | SwitchForm | Browser | BrowserTab | ReopenTab | MarkupBrowser | AboutConversation | PrivateBrowser | PointAtElements => Reach::Terminal,
+            CopyMode | SwitchForm | Browser | BrowserTab | ReopenTab | MarkupBrowser | AboutConversation | PrivateBrowser | PointAtElements | SwitchBrowserProfile => Reach::Terminal,
             Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
@@ -645,13 +647,11 @@ const APP_VIEW: Menu = view!(
     Do("New Browser Page", Command::BrowserTab as isize, "", 0),
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),
     Do("Open Development Server…", Command::DevelopmentServers as isize, "", 0),
-    #[cfg(target_os = "macos")]
+    Do("Switch Browser Profile…", Command::SwitchBrowserProfile as isize, "b", COMMAND | OPTION),
     Do("New Private Browser Page", Command::PrivateBrowser as isize, "n", CONTROL | COMMAND),
     #[cfg(target_os = "macos")]
     Do("Point at Elements", Command::PointAtElements as isize, "", 0),
-    #[cfg(target_os = "macos")]
     Do("Browser Profiles…", Command::BrowserProfiles as isize, "", 0),
-    #[cfg(target_os = "macos")]
     Do("Import Cookies…", Command::ImportCookies as isize, "", 0),
     Separator,
     // Under the heading "Agent" (`HEADINGS`): what stands under its field,

@@ -390,7 +390,7 @@ impl Viewer {
                 return;
             }
             Button::Close(id) => return self.close(view, id),
-            Button::Add | Button::More | Button::PageMenu(_) | Button::PageErrors(_) => return,
+            Button::Add | Button::More | Button::PageMenu(_) | Button::PageProfile(_) | Button::PageErrors(_) => return,
             Button::PageSound(_) | Button::PageSend(_) | Button::PageDone(_) => return self.press_page_mark(view, button),
             Button::PageReach(_) => return self.reach_again(view),
             Button::PageFill(key) | Button::PageBack(key) => return self.fill_window(view, key),

@@ -13,6 +13,8 @@
 //! still there, and have the same numbers once it is back. One that was
 //! closed says so, and its pages are gone.
 use super::*;
+use crate::app::browser_agents::Asker;
+use crate::app::browser_profiles::{DEFAULT, Profiles};
 use crate::browser::{FOREIGN, LIMIT, NOBODY, NO_PAGE};
 use crate::chat::js::J;
 
@@ -46,6 +48,8 @@ struct Window {
     at: Result<RawFd, Instant>,
     /// When a person used it last.
     used: Option<Instant>,
+    /// Whether it knows of the browser's profiles, and which are whose.
+    profiles: bool,
     /// Its pages that another window took meanwhile, until it let go of them.
     taken: BTreeSet<u32>,
     /// The pages of others, as it was told them last.
@@ -91,8 +95,10 @@ struct Call {
     caller: u32,
     run: String,
     asks: Asks,
-    /// The words of it, for a window that did not hear them.
+    /// The words of it and who asks (`Asker`), for a window that did not hear
+    /// them.
     words: Vec<String>,
+    who: Vec<u8>,
     /// Whether that said that it was asked, and until when it has to, or has
     /// to be back.
     took: bool,
@@ -116,6 +122,9 @@ struct Listing {
     current: Option<String>,
     waits: usize,
     rows: Vec<(u32, String)>,
+    /// Who asks for it: what a window told last is shown to that one as the
+    /// window itself would.
+    who: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -139,7 +148,7 @@ pub(super) struct Pages {
     uses: u64,
     /// Until when the windows may come back, and who waits for that.
     returns: Option<Instant>,
-    waiting: Vec<(RawFd, u32, Vec<String>)>,
+    waiting: Vec<(RawFd, u32, Vec<String>, Vec<u8>)>,
     /// The windows have to hear anew what the others show.
     changed: bool,
 }
@@ -218,7 +227,7 @@ impl Pages {
             if self.windows.len() >= WINDOWS {
                 return Some(vec![(client, failed("Too many windows are connected with this computer."))]);
             }
-            self.windows.push(Window { run: run.into(), device: device.into(), name: name.into(), here, at: Err(now), used: None, taken: BTreeSet::new(), told: Vec::new() });
+            self.windows.push(Window { run: run.into(), device: device.into(), name: name.into(), here, at: Err(now), used: None, profiles: false, taken: BTreeSet::new(), told: Vec::new() });
         }
         let window = self.windows.iter_mut().find(|window| window.run == run)?;
         (window.at, window.here, window.name, window.told) = (Ok(client), here, name.into(), Vec::new());
@@ -229,7 +238,7 @@ impl Pages {
         for call in self.calls.values_mut().filter(|call| call.run == run) {
             call.until = Some(now + if call.took { CARRIES } else { TAKES });
             if !call.took {
-                sends.push((client, asks(call.words.clone(), Vec::new())));
+                sends.push((client, asks(call.words.clone(), call.who.clone())));
             }
         }
         self.changed = true;
@@ -279,6 +288,10 @@ impl Pages {
                 }
                 Some(Vec::new())
             }
+            ["knows", "profiles"] => {
+                self.window_at(client)?.profiles = true;
+                Some(Vec::new())
+            }
             ["took", call] => {
                 if let Some(call) = self.calls.get_mut(&number(call)?).filter(|call| call.run == run) {
                     (call.took, call.until) = (true, None);
@@ -290,8 +303,13 @@ impl Pages {
             // closed there.
             ["take", known] => Some(self.take(client, &run, number(known)?)),
             ["close", known] => Some(self.close(&run, number(known)?)),
-            // It was closed, and its pages with it.
-            ["leaves"] => Some(self.closed(&run)),
+            // It was closed, and its pages with it. It waits to hear that this
+            // is known: its link to this computer ends with it.
+            ["leaves"] => {
+                let mut sends = self.closed(&run);
+                sends.push((client, asks(vec!["left".into()], Vec::new())));
+                Some(sends)
+            }
             _ => None,
         }
     }
@@ -324,6 +342,14 @@ impl Pages {
         }
         if self.moves.get(&known).is_some_and(|to| to == run) {
             return self.moved(known, run, there, row);
+        }
+        // One that opened anew in its own window, as in another profile, is
+        // the same page here: an agent goes on with it by the number it knows.
+        if known != 0 && self.number_of(run, there).is_none() && self.pages.get(&known).is_some_and(|page| page.run == run && page.there != 0) {
+            self.given.insert(known, (run.to_owned(), there));
+            if let Some(page) = self.pages.get_mut(&known) {
+                page.there = there;
+            }
         }
         let number = self.numbers(run, there, known);
         let terminal = row.num("terminal").unwrap_or_default() as u32;
@@ -408,24 +434,33 @@ impl Pages {
         own.and_then(|page| self.window(&page.run)).or_else(|| self.window_for(caller))
     }
 
-    /// Asks the window of `run` for the agent in Terminal `caller`.
-    fn asks(&mut self, asker: RawFd, caller: u32, run: &str, what: Asks, args: &[String], now: Instant) -> Sends {
-        let Some(at) = self.window(run).map(|window| window.at) else { return Vec::new() };
+    /// Asks the window of `run` for the agent in Terminal `caller`, which is
+    /// `who`.
+    fn asks(&mut self, asker: RawFd, (caller, who): (u32, &[u8]), run: &str, what: Asks, args: &[String], now: Instant) -> Sends {
+        let Some((at, knows)) = self.window(run).map(|window| (window.at, window.profiles)) else { return Vec::new() };
+        // One of before shows everything in one profile to every agent.
+        if !knows && !who.is_empty() && !Asker::read(who).is_some_and(|who| who.may(DEFAULT)) {
+            return match what {
+                Asks::Rows(list) => self.rows(list, run, Some(b"[]")),
+                _ => vec![(asker, failed(BEFORE))],
+            };
+        }
         let id = self.next();
         let words: Vec<String> = ["asks".to_owned(), id.to_string(), caller.to_string()].into_iter().chain(args.iter().cloned()).collect();
         // One whose connection just ended hears it over its next.
         let until = at.map_or_else(|since| since + RETURNS, |_| now + TAKES);
-        self.calls.insert(id, Call { asker, caller, run: run.into(), asks: what, words: words.clone(), took: false, until: Some(until) });
-        at.map(|client| (client, asks(words, Vec::new()))).into_iter().collect()
+        self.calls.insert(id, Call { asker, caller, run: run.into(), asks: what, words: words.clone(), who: who.to_vec(), took: false, until: Some(until) });
+        at.map(|client| (client, asks(words, who.to_vec()))).into_iter().collect()
     }
 
-    /// What the agent in Terminal `caller` asks with `moonship browser`.
-    pub(super) fn command(&mut self, asker: RawFd, caller: u32, args: &[String], now: Instant) -> Sends {
+    /// What the agent in Terminal `caller` asks with `moonship browser`: `who`
+    /// says which one it is, and what of the browser is open to it.
+    pub(super) fn command(&mut self, asker: RawFd, (caller, who): (u32, &[u8]), args: &[String], now: Instant) -> Sends {
         if args.iter().map(|arg| arg.len() + 1).sum::<usize>() as u64 > LIMIT {
             return vec![(asker, failed("browser command too long"))];
         }
         if self.returns.is_some_and(|until| now < until) {
-            self.waiting.push((asker, caller, args.to_vec()));
+            self.waiting.push((asker, caller, args.to_vec(), who.to_vec()));
             return Vec::new();
         }
         let here = self.windows.iter().any(|window| window.here && window.at.is_ok());
@@ -435,9 +470,9 @@ impl Pages {
         };
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         match words.as_slice() {
-            ["list"] if !self.windows.is_empty() => self.list(asker, caller, now),
+            ["list"] if !self.windows.is_empty() => self.list(asker, (caller, who), now),
             ["open", ..] => match self.window_for(caller).or_else(|| self.windows.iter().find(|window| !window.gone(now))).map(|window| window.run.clone()) {
-                Some(run) => self.asks(asker, caller, &run, Asks::Open, args, now),
+                Some(run) => self.asks(asker, (caller, who), &run, Asks::Open, args, now),
                 None => unknown(here, asker, nobody()),
             },
             [_, number, ..] if let Ok(number) = number.parse::<u32>() => {
@@ -453,13 +488,13 @@ impl Pages {
                     page.used = used;
                 }
                 let args: Vec<String> = args.iter().enumerate().map(|(at, arg)| if at == 1 { there.clone() } else { arg.clone() }).collect();
-                self.asks(asker, caller, &run, Asks::Page(number), &args, now)
+                self.asks(asker, (caller, who), &run, Asks::Page(number), &args, now)
             }
             _ => match self.current(caller) {
                 Some(window) if window.gone(now) => vec![(asker, failed(window.away()))],
                 Some(window) => {
                     let run = window.run.clone();
-                    self.asks(asker, caller, &run, Asks::Other, args, now)
+                    self.asks(asker, (caller, who), &run, Asks::Other, args, now)
                 }
                 None => unknown(here, asker, nobody()),
             },
@@ -480,23 +515,27 @@ impl Pages {
         }
     }
 
-    fn list(&mut self, asker: RawFd, caller: u32, now: Instant) -> Sends {
+    fn list(&mut self, asker: RawFd, (caller, who): (u32, &[u8]), now: Instant) -> Sends {
         let current = self.current(caller).map(|window| window.run.clone());
         let runs: Vec<String> = self.windows.iter().filter(|window| window.at.is_ok()).map(|window| window.run.clone()).collect();
         // Of a window that is away, what it told last.
-        let away: Vec<(u32, String)> = self.pages.iter().filter(|(_, page)| !runs.contains(&page.run)).map(|(&number, page)| (number, self.kept_row(number, page))).collect();
+        let away: Vec<(u32, String)> = self.pages.iter().filter(|(_, page)| !runs.contains(&page.run)).map(|(&number, page)| (number, self.kept_row(number, page, who))).collect();
         let id = self.next();
-        self.lists.insert(id, Listing { asker, current, waits: runs.len(), rows: away });
-        let sends: Sends = runs.iter().flat_map(|run| self.asks(asker, caller, run, Asks::Rows(id), &["list".into()], now)).collect();
+        self.lists.insert(id, Listing { asker, current, waits: runs.len(), rows: away, who: who.to_vec() });
+        let sends: Sends = runs.iter().flat_map(|run| self.asks(asker, (caller, who), run, Asks::Rows(id), &["list".into()], now)).collect();
         if runs.is_empty() { self.listed(id) } else { sends }
     }
 
-    fn kept_row(&self, number: u32, page: &Page) -> String {
+    /// What a window that is away told of a page last, as `who` may read it.
+    fn kept_row(&self, number: u32, page: &Page, who: &[u8]) -> String {
         let name = self.window(&page.run).map_or("", |window| window.name.as_str());
         let told = |key: &str| J::from(page.row.str(key).unwrap_or_default());
         let row = J::obj().with("page", u64::from(number)).with("terminal", u64::from(page.terminal)).with("title", told("title")).with("url", told("url"));
-        let row = row.with("selected", false).with("current", false).with("visible", false).with("window", name).with("away", true);
-        row.text()
+        let mut row = row.with("selected", false).with("current", false).with("visible", false);
+        if let Some(who) = Asker::read(who) {
+            row = who.row(row.with("in", page.row.str("profile").unwrap_or(DEFAULT)));
+        }
+        row.with("window", name).with("away", true).text()
     }
 
     /// The list whose last window answered is told.
@@ -534,7 +573,10 @@ impl Pages {
                 }
             }
             // It went away meanwhile, or said nothing that reads.
-            _ => rows.extend(self.pages.iter().filter(|(_, page)| page.run == run).map(|(&number, page)| (number, self.kept_row(number, page)))),
+            _ => {
+                let who = self.lists.get(&id).map_or(&[][..], |list| &list.who);
+                rows.extend(self.pages.iter().filter(|(_, page)| page.run == run).map(|(&number, page)| (number, self.kept_row(number, page, who))));
+            }
         }
         let Some(list) = self.lists.get_mut(&id) else { return Vec::new() };
         list.rows.extend(rows);
@@ -663,8 +705,8 @@ impl Pages {
         let mut sends = Vec::new();
         if self.returns.is_some_and(|until| now >= until) {
             self.returns = None;
-            for (asker, caller, args) in std::mem::take(&mut self.waiting) {
-                sends.extend(self.command(asker, caller, &args, now));
+            for (asker, caller, args, who) in std::mem::take(&mut self.waiting) {
+                sends.extend(self.command(asker, (caller, &who), &args, now));
             }
         }
         // One that does not say that it was asked is as good as away: its
@@ -701,7 +743,7 @@ impl Pages {
                 let window = self.window(&page.run)?;
                 let word = |key: &str| J::from(page.row.str(key).unwrap_or_default());
                 let row = J::obj().with("page", u64::from(number)).with("terminal", u64::from(page.terminal)).with("title", word("title")).with("url", word("url")).with("workspace", word("workspace"));
-                Some(row.with("typed", page.row.flag("typed")).with("window", window.name.as_str()).with("here", window.here).with("away", window.at.is_err()))
+                Some(row.with("profile", word("profile")).with("typed", page.row.flag("typed")).with("window", window.name.as_str()).with("here", window.here).with("away", window.at.is_err()))
             });
             J::Arr(rows.collect()).text().into_bytes()
         };
@@ -741,7 +783,7 @@ impl Core {
                     return Some(self.pages.status(caller));
                 }
                 match caller.filter(|id| *claimed == "0" || *claimed == id.to_string()) {
-                    Some(caller) => self.pages.command(client, caller, &words[2..], now),
+                    Some(caller) => self.pages.command(client, (caller, self.who_asks_for_pages(caller).as_bytes()), &words[2..], now),
                     None => vec![(client, failed(FOREIGN))],
                 }
             }
@@ -763,6 +805,38 @@ impl Core {
             },
         };
         self.tell_windows(sends);
+        None
+    }
+
+    /// Who asks for a page in Terminal `id`, and what of the browser here is
+    /// theirs: said to the window along with what is asked.
+    fn who_asks_for_pages(&self, id: u32) -> String {
+        let root = self.layout.workspaces.get(&id).and_then(|workspace| self.projects.root(workspace)).unwrap_or_default();
+        let key = self.account(id);
+        let title = key.as_ref().and_then(|key| crate::profiles::read().known(key)).map(|profile| profile.title()).unwrap_or_default();
+        Asker::of(&Profiles::load(), key.as_deref(), &title, root).told()
+    }
+
+    /// The account of the agent that asks in Terminal `id`: its own, or that
+    /// of the one that opened it, as an agent opens a shell. None where a
+    /// person has it, and empty where nobody knows which.
+    fn account(&self, id: u32) -> Option<String> {
+        let mut at = Some(id);
+        // No Terminal is opened by one of its own.
+        for _ in 0..=self.terminals.len() {
+            let id = at?;
+            if let Some(t) = self.terminals.get(&id)
+                && (t.typed.agent.is_some() || agent(id, t, &self.layout).is_some())
+            {
+                let profile = self.layout.profile(id);
+                if !profile.is_empty() {
+                    return Some(profile.to_owned());
+                }
+                let named = agent(id, t, &self.layout).and_then(|agent| crate::agents::Agent::offered(&agent.app)).or(t.typed.agent);
+                return Some(named.map(|agent| agent.name().to_owned()).unwrap_or_default());
+            }
+            at = self.layout.opener(id);
+        }
         None
     }
 
@@ -836,6 +910,9 @@ impl Core {
 
 /// How long a large answer may stand still on its way.
 const CARRIES: Duration = Duration::from_secs(40);
+/// What an agent is told that may not use Default, where the window knows
+/// nothing of that yet.
+const BEFORE: &str = "The window is of an earlier Moonship, which does not know which browser profiles are open to you. Ask the user to restart Moonship there, then try again.";
 
 /// Passes a large answer on, `part` by `part` until its `end`. What breaks
 /// off has no end, and whoever asked says so.
@@ -893,8 +970,12 @@ mod tests {
         }
 
         fn command(&mut self, caller: u32, args: &[&str]) -> Vec<(RawFd, Reply)> {
+            self.command_of(b"", caller, args)
+        }
+
+        fn command_of(&mut self, who: &[u8], caller: u32, args: &[&str]) -> Vec<(RawFd, Reply)> {
             let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-            self.pages.command(AGENT, caller, &args, self.now)
+            self.pages.command(AGENT, (caller, who), &args, self.now)
         }
 
         /// The one window that is asked, and what: the words after the call's
@@ -992,6 +1073,22 @@ mod tests {
         assert_eq!(read(&lab.command(7, &["text", "99"])), "failed: No such page. Use browser list for open pages.");
     }
 
+    /// The person has it in another profile now: an agent goes on with it by
+    /// the number it knows.
+    #[test]
+    fn a_page_that_opened_anew_in_its_window_keeps_its_number() {
+        let mut lab = Lab::both();
+        let row = r#"{"title":"Docs","url":"https://example.com/","terminal":7}"#;
+        lab.told(HERE, &["page", "3", "0"], row);
+        assert_eq!(lab.told(HERE, &["page", "8", "3"], row), []);
+        lab.told(HERE, &["gone", "3"], "");
+        assert_eq!(lab.asked(7, &["text", "3"]).2, "text 8");
+        assert_eq!(read(&lab.command(7, &["text", "8"])), "failed: No such page. Use browser list for open pages.");
+        // Another window's page is another one, whatever that calls it.
+        lab.told(MACBOOK, &["page", "9", "3"], row);
+        assert_eq!((lab.asked(7, &["text", "3"]).0, lab.asked(7, &["text", "9"]).0), (HERE, MACBOOK));
+    }
+
     #[test]
     fn a_list_has_the_pages_of_every_window_with_the_one_that_is_the_agents() {
         let mut lab = Lab::both();
@@ -1018,6 +1115,43 @@ mod tests {
         assert!(listed.contains(r#"{"page":2,"terminal":7,"title":"App","url":"http://localhost:3000/","selected":false,"current":false,"visible":false,"window":"MacBook","away":true}"#), "{listed}");
         lab.after(RETURNS);
         assert_eq!(read(&lab.command(7, &["text", "current"])), AWAY);
+    }
+
+    /// The window hears who asks, and which profiles are open to that one, also
+    /// where it is asked again. What this Core tells itself holds to it too,
+    /// and a window that knows nothing of it is not asked.
+    #[test]
+    fn who_asks_goes_along_and_a_window_that_is_away_tells_no_more_than_one_that_is_there() {
+        let mut lab = Lab::both();
+        let mut profiles = Profiles::read("");
+        let work = profiles.add("Work").unwrap();
+        profiles.set_agents(&work, crate::app::browser_profiles::Agents::Only(Vec::new()));
+        let who = Asker::of(&profiles, Some("codex"), "Codex", "").told().into_bytes();
+        lab.told(MACBOOK, &["knows", "profiles"], "");
+        lab.told(MACBOOK, &["page", "1", "0"], &format!(r#"{{"title":"Balance","url":"https://example.com/","terminal":0,"profile":"{work}"}}"#));
+        lab.told(MACBOOK, &["page", "2", "0"], r#"{"title":"App","url":"http://localhost:3000/","terminal":7,"profile":"default"}"#);
+        let sends = lab.command_of(&who, 7, &["text", "1"]);
+        let [(MACBOOK, Reply::Browser { words, payload })] = sends.as_slice() else { panic!("{sends:?}") };
+        assert_eq!((words[3..].join(" ").as_str(), payload), ("text 1", &who));
+        lab.pages.left(MACBOOK, lab.now);
+        let again = lab.macbook(12);
+        assert!(matches!(again.as_slice(), [(12, Reply::Done), (12, Reply::Browser { payload, .. })] if *payload == who), "{again:?}");
+        lab.pages.left(12, lab.now);
+        lab.after(RETURNS);
+        let sends = lab.command_of(&who, 7, &["list"]);
+        let [(HERE, Reply::Browser { words, .. })] = sends.as_slice() else { panic!("{sends:?}") };
+        let call = words[1].clone();
+        let listed = lab.answer(HERE, &call, "[]");
+        assert!(!listed.contains("Balance") && !listed.contains("example.com"), "{listed}");
+        assert!(listed.starts_with(r#"[{"page":1,"profile":"Work","allowed":false,"window":"MacBook","away":true},{"page":2,"terminal":7,"title":"App","#), "{listed}");
+        // Default is not open to it either: the window here is of before that.
+        profiles.set_agents(DEFAULT, crate::app::browser_profiles::Agents::Only(Vec::new()));
+        let who = Asker::of(&profiles, Some("codex"), "Codex", "").told().into_bytes();
+        assert_eq!(read(&lab.command_of(&who, 7, &["open", "http://localhost:3000/"])), format!("failed: {BEFORE}"));
+        let listed = read(&lab.command_of(&who, 7, &["list"]));
+        assert!(listed.contains(r#"{"page":2,"profile":"Default","allowed":false"#), "{listed}");
+        lab.told(HERE, &["knows", "profiles"], "");
+        assert_eq!(lab.command_of(&who, 7, &["open", "http://localhost:3000/"]).len(), 1);
     }
 
     /// An agent reads the list and goes on at once with a page that a person
@@ -1171,7 +1305,7 @@ mod tests {
         let told = lab.pages.elsewhere(|_| false);
         let [(MACBOOK, Reply::Browser { words, payload })] = told.as_slice() else { panic!("{told:?}") };
         assert_eq!(words[..], ["pages"]);
-        assert_eq!(String::from_utf8_lossy(payload), r#"[{"page":1,"terminal":7,"title":"App","url":"http://localhost:3000/","workspace":"w1","typed":false,"window":"studio","here":true,"away":false}]"#);
+        assert_eq!(String::from_utf8_lossy(payload), r#"[{"page":1,"terminal":7,"title":"App","url":"http://localhost:3000/","workspace":"w1","profile":"","typed":false,"window":"studio","here":true,"away":false}]"#);
         let [(MACBOOK, Reply::Browser { words, payload })] = &lab.told(MACBOOK, &["take", "1"], "")[..] else { panic!() };
         assert_eq!(words[..], ["open", "1"]);
         assert!(String::from_utf8_lossy(payload).contains(r#""url":"http://localhost:3000/""#));

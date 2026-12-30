@@ -17,8 +17,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "computers.h"
 #include "handler.h"
+#include "profiles.h"
 
 #ifdef GDK_WINDOWING_X11
 #include <gdk/x11/gdkx.h>
@@ -208,7 +208,7 @@ static void detach(const P &page);
 static void present(const P &page);
 static void fitBrowser();
 static P newPage(GtkWidget *overlay, unsigned opener, const std::string &url, std::string &error,
-                 bool internal, const std::string &origin, const std::string &computer);
+                 bool internal, const std::string &origin, const std::string &profile);
 static void enroll(const P &page);
 
 // Chromium's Linux loop dispatches GTK sources on the same GLib context.
@@ -241,6 +241,11 @@ void tell(const P &page, PageNews news) {
   GtkWidget *overlay = browserOverlay(page);
   if (!browserQuitting && overlay && notifyPane && page && page->number)
     notifyPane(overlay, (unsigned)page->number, news);
+}
+void tellImported() {
+  GtkWidget *overlay = browserOverlay(nullptr);
+  if (!browserQuitting && overlay && notifyPane)
+    notifyPane(overlay, 0, PageImported);
 }
 static P numbered(const std::string &number) {
   for (auto &page : pages)
@@ -579,6 +584,7 @@ static void CEF_CALLBACK afterCreated(cef_life_span_handler_t *, cef_browser_t *
   page->number = ++nextNumber;
   page->overlay = opener->overlay;
   page->opener = opener->opener;
+  page->profile = opener->profile;
   page->computer = opener->computer;
   // A tab right after the page it came from: the window decides.
   page->origin = "page " + std::to_string(opener->number);
@@ -618,6 +624,7 @@ static void CEF_CALLBACK beforeClose(cef_life_span_handler_t *, cef_browser_t *b
   page->host = nullptr;
   releaseCEF(page->browser);
   page->browser = nullptr;
+  leftProfile(page);
   if (enrolled)
     tell(page, PageClosed);
   checkTermination();
@@ -819,7 +826,7 @@ static int CEF_CALLBACK openFromTab(cef_request_handler_t *, cef_browser_t *brow
       return;
     std::string error;
     if (!newPage(source->overlay, source->opener, url, error, false,
-                 "page " + std::to_string(source->number), source->computer))
+                 "page " + std::to_string(source->number), source->profile))
       browserNotice(source, error);
   });
   return 1;
@@ -983,7 +990,7 @@ static int CEF_CALLBACK menuCommand(cef_context_menu_handler_t *, cef_browser_t 
       std::string error;
       if (page->host)
         newPage(page->overlay, page->opener, link, error, false,
-                "page " + std::to_string(page->number), page->computer);
+                "page " + std::to_string(page->number), page->profile);
     });
     return 1;
   }
@@ -1198,7 +1205,7 @@ static std::string language(const std::string &locales, std::string &accept) {
   return "en-US";
 }
 
-// Extension management needs Chrome's own UI. Keep those windows in this
+// Extension management needs Chrome's own UI. Keep those windows in the page's
 // profile but outside the page registry, the CDP observer and agent commands.
 static Handler<cef_client_t> adminClient;
 static Handler<cef_life_span_handler_t> adminLife;
@@ -1236,19 +1243,29 @@ static void extensions(const P &page, bool manage) {
                   "Check the display or close an extension window.");
     return;
   }
-  cef_window_info_t info = {};
-  info.size = sizeof(info);
-  info.bounds = cef_rect_t{0, 0, 970, 700};
-  info.runtime_style = CEF_RUNTIME_STYLE_CHROME;
-  cef_browser_settings_t settings = {};
-  settings.size = sizeof(settings);
-  Wide url(manage ? "chrome://extensions/" : "https://chromewebstore.google.com/");
-  auto *b = fn_cef_browser_host_create_browser_sync(&info, lend(adminClient), url, &settings,
-                                                    nullptr, nullptr);
-  if (!b && !testing)
-    noticeSheet(browserOverlay(page), "Could not open Chromium",
-                "The extension window could not be created.");
-  releaseCEF(b);
+  // Private has none of its own: they are Default's, of the same computer.
+  const std::string own = page->computer.empty() ? "default" : "@" + page->computer;
+  withProfile(keepsNothing(page->profile) ? own : page->profile,
+              [page, manage](cef_request_context_t *context, const std::string &) {
+    if (browserQuitting) {
+      releaseCEF(context);
+      return;
+    }
+    cef_window_info_t info = {};
+    info.size = sizeof(info);
+    info.bounds = cef_rect_t{0, 0, 970, 700};
+    info.runtime_style = CEF_RUNTIME_STYLE_CHROME;
+    cef_browser_settings_t settings = {};
+    settings.size = sizeof(settings);
+    Wide url(manage ? "chrome://extensions/" : "https://chromewebstore.google.com/");
+    auto *b = context ? fn_cef_browser_host_create_browser_sync(&info, lend(adminClient), url,
+                                                                &settings, nullptr, context)
+                      : nullptr;
+    if (!b && !testing)
+      noticeSheet(browserOverlay(page), "Could not open Chromium",
+                  "The extension window could not be created.");
+    releaseCEF(b);
+  });
 }
 
 // Whether the desktop opens a key ring with its session, by the names
@@ -1308,7 +1325,7 @@ static std::string startChromium() {
   LOAD(cef_string_list_append);
   LOAD(cef_string_list_free);
 #undef LOAD
-  std::string why = loadComputers();
+  std::string why = loadProfiles();
   if (!why.empty())
     return why;
 
@@ -1418,14 +1435,17 @@ static std::string startChromium() {
       localesPath(locales), log(root + "/chromium.log"), locale(language(locales, accept)),
       languages(accept);
   options.root_cache_path = rootPath.s;
+  // Chromium's own; each page is in what its profile's folder makes
+  // (profiles.cc).
   options.cache_path = cachePath.s;
+  options.persist_session_cookies = 1;
   options.browser_subprocess_path = helperPath.s;
   options.resources_dir_path = resources.s;
   options.locales_dir_path = localesPath.s;
   options.log_file = log.s;
   options.locale = locale.s;
   options.accept_language_list = languages.s;
-  forgetComputers();
+  forgetFolders();
   started = fn_cef_initialize(&argv, &options, nullptr, nullptr);
   free(exe);
   if (started)
@@ -1446,6 +1466,7 @@ static void unlist(const P &page) {
   removePane(page->number);
   if (selected == page)
     selected = nullptr;
+  leftProfile(page);
   tell(page, PageClosed);
   checkTermination();
 }
@@ -1465,8 +1486,7 @@ static void enroll(const P &page) {
   list(page);
   begin(page);
 }
-// Has Chromium make the page, in what a computer's pages are made in, or in
-// none of these for the person's own.
+// Has Chromium make the page, in what the pages of its profile are made in.
 static bool make(const P &page, cef_request_context_t *context) {
   cef_window_info_t info = {};
   info.size = sizeof(info);
@@ -1486,9 +1506,9 @@ static bool make(const P &page, cef_request_context_t *context) {
     releaseCEF(browser);
   return page->browser && page->host;
 }
-// In another computer's browser: with the first one there Chromium reads its
-// folder, which takes it some milliseconds. Until then the page has its number
-// and its tab, and nothing in it.
+// In its profile: with the first one there Chromium reads the profile's folder,
+// which takes it some milliseconds. Until then the page has its number and its
+// tab, and nothing in it.
 static bool makeThere(const P &page, std::string &error) {
   struct Asked {
     bool over = false;
@@ -1498,8 +1518,8 @@ static bool makeThere(const P &page, std::string &error) {
   page->making = true;
   page->number = ++nextNumber;
   list(page);
-  withComputer(page->computer, [page, asked](cef_request_context_t *context,
-                                             const std::string &why) {
+  withProfile(page->profile, [page, asked](cef_request_context_t *context,
+                                           const std::string &why) {
     // It closed before, or the App does.
     if (!page->making || browserQuitting) {
       releaseCEF(context);
@@ -1515,6 +1535,8 @@ static bool makeThere(const P &page, std::string &error) {
     if (!asked->over)
       return;
     GtkWidget *overlay = browserOverlay(page);
+    // One that came from another profile closed there: it can be opened again.
+    rememberTab(page);
     unlist(page);
     if (!testing)
       noticeSheet(overlay, "Could not open the page", asked->why);
@@ -1527,7 +1549,7 @@ static bool makeThere(const P &page, std::string &error) {
   return false;
 }
 static P newPage(GtkWidget *overlay, unsigned opener, const std::string &url, std::string &error,
-                 bool internal, const std::string &origin, const std::string &computer) {
+                 bool internal, const std::string &origin, const std::string &profile) {
   if (browserQuitting) {
     error = "Moonship is closing";
     return nullptr;
@@ -1549,22 +1571,15 @@ static P newPage(GtkWidget *overlay, unsigned opener, const std::string &url, st
   page->address = url;
   page->internal = internal;
   page->overlay = overlay;
-  page->computer = computer;
+  page->profile = profile;
+  page->computer = computerOf(profile);
   page->scale = paneScale(browserOverlay(page));
   if (selected) {
     page->width = selected->width;
     page->height = selected->height;
   }
-  if (!computer.empty()) {
-    if (!makeThere(page, error))
-      return nullptr;
-  } else if (make(page, nullptr)) {
-    page->number = ++nextNumber;
-    enroll(page);
-  } else {
-    error = "Cannot create a browser page";
+  if (!makeThere(page, error))
     return nullptr;
-  }
   tell(page, PageOpened);
   return page;
 }
@@ -1893,32 +1908,47 @@ static void agentRequest(const std::string &computer, unsigned caller,
       row.set("selected", p->attached);
       row.set("current", p == active);
       row.set("visible", p->attached);
+      // By its id: the window says it by the name that whoever asks knows, and
+      // whether it is open to that one.
+      row.set("in", p->profile);
       rows.push(row);
     }
     reply(rows.dump(), "");
     return;
   }
-  // The profiles are the person's: another computer's browser is one alone.
-  if (!computer.empty() && cmd == "profiles" && args.size() == 1) {
-    reply("[]", "");
-    return;
+  // open [--background] [--profile NAME] URL, the options in any order.
+  bool background = false, opening = cmd == "open" && args.size() >= 2;
+  std::string asked;
+  for (size_t i = 1; opening && i + 1 < args.size(); i++) {
+    if (args[i] == "--background" && !background)
+      background = true;
+    else if (args[i] == "--profile" && asked.empty() && i + 2 < args.size())
+      asked = args[++i];
+    else
+      opening = false;
   }
-  if (!computer.empty() && cmd == "open" && listed("--profile", args)) {
-    reply("", "The profiles are on the person's own computer. Leave --profile out.");
-    return;
-  }
-  bool background = args.size() == 3 && args[1] == "--background";
-  if (cmd == "open" && (args.size() == 2 || background)) {
+  if (opening) {
     if (!webURL(args.back())) {
       reply("", "Expected an HTTP or HTTPS URL");
       return;
     }
+    // In the profile the window says, which knows what is open to the agent;
+    // for one of another computer in that one's browser.
+    const std::string profile = !asked.empty()     ? profileNamed(asked)
+                                : computer.empty() ? profileFor(caller)
+                                                   : profileNamed("@" + computer);
+    if (profile.empty() || computerOf(profile) != computer) {
+      reply("", asked.empty() ? computer + " is not connected any more."
+                              : "No browser profile is called " + asked +
+                                    ". See moonship browser profiles.");
+      return;
+    }
     // Beside the agent's own Terminal, or a tab behind: never the keys.
-    auto open = [computer, caller, args, background, reply] {
+    auto open = [profile, caller, args, background, reply] {
       std::string error;
       std::string origin = (background ? "agent-background " : "agent ") + std::to_string(caller);
       // The main window hears of it, and decides where it goes.
-      P p = newPage(browserOverlay(nullptr), caller, args.back(), error, false, origin, computer);
+      P p = newPage(browserOverlay(nullptr), caller, args.back(), error, false, origin, profile);
       if (!p) {
         reply("", error);
         return;
@@ -1926,17 +1956,13 @@ static void agentRequest(const std::string &computer, unsigned caller,
       finishAccess(beginAccess(caller, p, "open"));
       reply(std::to_string(p->number) + "\n", "");
     };
-    if (computer.empty()) {
-      open();
-      return;
-    }
     // Its number is told once there is a page to work with.
     std::string error = startChromium();
     if (!error.empty()) {
       reply("", error);
       return;
     }
-    withComputer(computer, [open, reply](cef_request_context_t *context, const std::string &why) {
+    withProfile(profile, [open, reply](cef_request_context_t *context, const std::string &why) {
       releaseCEF(context);
       if (context)
         open();
@@ -2139,7 +2165,7 @@ static void quitChromium() {
     g_usleep(2000);
   }
   started = false;
-  closeComputers();
+  closeProfiles();
   fn_cef_shutdown();
 }
 
@@ -2225,7 +2251,11 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   // What this host can do beside the rest, for the window to offer.
   if (op == "features")
-    return "computers files";
+    return "profiles import computers files";
+  if (op == "profiles") {
+    actionResult = setProfiles(request.substr(op.size()));
+    return actionResult.c_str();
+  }
   // The computers whose browsers are used here: their folders and doors.
   if (op == "computers") {
     actionResult = setComputers(request.substr(op.size()));
@@ -2233,6 +2263,37 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   if (op == "computer-of") {
     actionResult = page ? page->computer : "";
+    return actionResult.c_str();
+  }
+  // Where a profile keeps what it has, made or not: nothing for Private.
+  if (op == "folder" && tokens.size() == 2) {
+    actionResult = profileFolder(tokens[1]);
+    return actionResult.c_str();
+  }
+  // The profile of the page an agent means: "page-profile COMPUTER TERMINAL
+  // PAGE", "-" for this computer. Nothing where that is no page of its
+  // computer's.
+  if (op == "page-profile" && tokens.size() == 4) {
+    const std::string computer = tokens[1] == "-" ? "" : tokens[1];
+    P meant = tokens[3] == "current"
+                  ? agentPage(computer, (unsigned)strtoul(tokens[2].c_str(), nullptr, 10))
+                  : numbered(tokens[3]);
+    actionResult = meant && reaches(computer, meant) ? meant->profile : "";
+    return actionResult.c_str();
+  }
+  // Cookies brought from another browser into a profile: "ok" once they are on
+  // their way, else why they are not.
+  if (op == "cookies") {
+    actionResult = startChromium();
+    if (actionResult.empty())
+      actionResult = importCookies(request.substr(op.size()))
+                         ? "ok"
+                         : "The browser takes the cookies of another profile. Try again in a "
+                           "moment.";
+    return actionResult.c_str();
+  }
+  if (op == "cookies-result") {
+    actionResult = importResult();
     return actionResult.c_str();
   }
   if (op == "typed")
@@ -2246,7 +2307,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   if (op == "state" && page) {
     Json state = Json::object();
-    state.set("profile", page->computer.empty() ? "default" : "@" + page->computer);
+    state.set("profile", page->profile);
     state.set("typed", page->typed);
     actionResult = state.dump();
     return actionResult.c_str();
@@ -2338,31 +2399,39 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       takeClosed((unsigned)strtoul(tokens[1].c_str(), nullptr, 10), overlay);
     return "ok";
   }
-  // Which browser is meant: "@NAME" is another computer's, and any other word
-  // this one's.
-  auto browserOf = [&](size_t at) {
-    return tokens.size() > at && prefixed(tokens[at], "@") ? tokens[at].substr(1) : "";
-  };
+  // The page that would open again: the number it had. "closed @NAME" is of
+  // that computer's browser.
   if (op == "closed") {
-    actionResult = closedLast(overlay, browserOf(1));
+    actionResult = closedLast(overlay, tokens.size() > 1 ? computerOf(tokens[1]) : "");
     return actionResult.c_str();
   }
-  // "move PAGE BROWSER" answers the new page's number, and the old one closes.
-  // From one computer's browser into another's no Terminal there opened it.
+  // A page again in another profile, at its address and from its opener: "move
+  // PAGE PROFILE" answers the new page's number, and the old one closes at
+  // once: the window looked whether something was typed in it. A cleared
+  // profile's pages come back so, signed out. From one computer's browser into
+  // another's no Terminal there opened it.
   if (op == "move" && page && tokens.size() == 3) {
-    const std::string to = browserOf(2);
+    const std::string profile = profileNamed(tokens[2]);
     std::string error;
-    P p = newPage(page->overlay, to == page->computer ? page->opener : 0,
-                  page->address.empty() ? "about:blank" : page->address, error, false, "", to);
+    P p = profile.empty()
+              ? nullptr
+              : newPage(page->overlay, computerOf(profile) == page->computer ? page->opener : 0,
+                        page->address.empty() ? "about:blank" : page->address, error, false, "",
+                        profile);
     if (!p)
       return nullptr;
-    page->requestClose();
+    page->elsewhere = true;
+    if (page->host)
+      page->host->close_browser(page->host, 1);
+    else
+      page->requestClose();
     actionResult = std::to_string(p->number);
     return actionResult.c_str();
   }
-  // A page opened from a Terminal: its number. "open-in BROWSER FROM URL" and
-  // "new-in BROWSER FROM" say which browser it is in, else it is this one's.
-  // "show" is "open" for a file the window wrote.
+  // A page opened from a Terminal: its number. "open-in PROFILE FROM URL" and
+  // "new-in PROFILE FROM" open it in a profile; else it is the one of the
+  // Terminal's project, or the default. "show" is "open" for a file the window
+  // wrote.
   bool file = op == "show" || op == "show-in";
   bool named = op == "open-in" || op == "show-in" || op == "new-in";
   bool blank = op == "new" || op == "new-in";
@@ -2370,7 +2439,10 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     const size_t from = named ? 2 : 1;
     unsigned opener =
         tokens.size() > from ? (unsigned)strtoul(tokens[from].c_str(), nullptr, 10) : 0;
-    std::string url = "about:blank", computer = named ? browserOf(1) : "";
+    std::string url = "about:blank";
+    std::string profile = !named              ? profileFor(opener)
+                          : tokens.size() > 1 ? profileNamed(tokens[1])
+                                              : "";
     if (op == "open" || op == "open-in" || file) {
       if (tokens.size() < from + 2)
         return nullptr;
@@ -2381,14 +2453,20 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       if (file && prefixed(url, "file:///"))
         writtenPages.insert(url);
     }
+    // In the profile it had. A page of another computer never goes out from
+    // this one: with its computer gone it does not open.
     if (op == "reopen") {
-      computer = browserOf(2);
-      url = reopenAddress(overlay, computer);
+      std::string had;
+      url = reopenAddress(overlay, tokens.size() > 2 ? computerOf(tokens[2]) : "", had);
       if (url.empty())
         return nullptr;
+      const std::string still = profileNamed(had);
+      profile = still.empty() && computerOf(had).empty() ? profile : still;
     }
+    if (profile.empty())
+      return nullptr;
     std::string error;
-    P p = newPage(overlay, opener, url, error, false, "", computer);
+    P p = newPage(overlay, opener, url, error, false, "", profile);
     if (!p) {
       if (!testing)
         noticeSheet(overlay, "Could not open Chromium", error);

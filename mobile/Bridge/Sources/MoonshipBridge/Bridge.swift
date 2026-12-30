@@ -201,7 +201,7 @@ public final class Bridge {
             case .scroll, .above, .programs, .agentOverview, .agentTurn, .history, .inbox, .chat, .usage, .versions:
                 blocksRecovery = false
                 blocksUpgrade = single
-            case .profiles where request?.readsServers == true:
+            case .profiles where request?.readsServers == true || request?.readsBrowser == true:
                 blocksRecovery = false
                 blocksUpgrade = single
             case .list where request?.asksForAlerts == true:

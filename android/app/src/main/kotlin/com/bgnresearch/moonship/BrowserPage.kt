@@ -13,24 +13,39 @@ internal class BrowserPage(val host: Computer, val browser: WebBrowser = host.br
     var replacingCapture by mutableStateOf<WebCapture?>(null)
     var edit by mutableStateOf("")
     var replace by mutableStateOf<WebTab?>(null)
+    /** The profile chosen for the address that is being written, before its page is there. */
+    private var chosen by mutableStateOf<String?>(null)
+    private val writes get() = tab == null || tool == BrowserTool.Address
+    /** The profile that the page in sight is in; while an address is written, the one that its page opens in: the one chosen for it, or that of the page it is written over. */
+    val profile: String get() = if (writes) chosen ?: replace?.takeIf { it === tab }?.profile ?: host.pageProfile else tab!!.profile
+
+    /** Has the page in sight in another profile, or the next one. */
+    fun use(profile: String) {
+        problem = null
+        val item = tab
+        if (writes || item == null) chosen = profile
+        else if (!browser.move(item, profile)) problem = R.string.web_full
+    }
 
     fun address(current: Boolean) {
         replace = if (current) tab else null
+        chosen = null
         edit = replace?.address?.url.orEmpty()
         tool = BrowserTool.Address
         problem = null
     }
 
-    fun visit(text: String, replacing: WebTab? = null) {
+    /** Goes where an address says, all within one [profile]: the same address in another one is another page. */
+    fun visit(text: String, replacing: WebTab? = null, profile: String = this.profile) {
         val site = WebAddress.parse(text)
         if (site == null) {
             problem = R.string.web_invalid
             return
         }
-        val there = browser.tabs.firstOrNull { it.address.url == site.url }
+        val there = browser.tabs.firstOrNull { it.profile == profile && it.address.url == site.url }
         when {
-            replacing != null && replacing === tab && replacing.navigate(site) -> {
-                browser.remember(site)
+            replacing != null && replacing === tab && replacing.profile == profile && replacing.navigate(site) -> {
+                browser.remember(site, profile)
                 shown(true)
             }
             // The same link was pressed before.
@@ -39,7 +54,7 @@ internal class BrowserPage(val host: Computer, val browser: WebBrowser = host.br
                 if (there.problem != null) there.refresh()
                 shown(true)
             }
-            else -> shown(browser.open(SavedPage(site.url)))
+            else -> shown(browser.open(SavedPage(site.url, profile = profile)))
         }
     }
 
@@ -54,6 +69,7 @@ internal class BrowserPage(val host: Computer, val browser: WebBrowser = host.br
         problem = if (opened) null else R.string.web_full
         search = false
         tool = null
+        if (opened) chosen = null
     }
 
     fun select(item: WebTab) {

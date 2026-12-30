@@ -590,7 +590,8 @@ const INSIDE: &[(Row, &str, &str, &str)] = &[
     (Row::Browser, "New pages", "each profile, under Pages: Open new pages in this profile", "default open new pages tab profile"),
     (Row::Browser, "Projects", "each profile, under Pages: the projects whose pages open in it", "project pages agent open in"),
     (Row::Browser, "New Private Page", "the private profile, under Pages", "private incognito page window"),
-    (Row::Browser, "Import Cookies…", "each profile, under Cookies: from Chrome, Safari or Firefox", "cookies import sign-ins login chrome safari firefox arc brave edge"),
+    (Row::Browser, "Agents", "each profile: which of them may use it, and which always open their pages in it", "agents may use allow permission always here"),
+    (Row::Browser, "Import Cookies…", "each profile, under Cookies: from another browser of yours", "cookies import sign-ins login chrome safari firefox arc brave edge"),
     (Row::Browser, "Clear Data…", "the head of each profile, and of the browser of another computer", "clear data cookies cache storage forget sign out"),
     (Row::Browser, "Delete Profile…", "the head of each profile", "delete remove profile"),
     (Row::Shortcuts, "Find a command or keys", "the field in the head of the page: a command by its name, or Record Keys for who has them", "find search command record keys who has"),
@@ -731,7 +732,6 @@ impl Row {
             },
             Row::Microphone => "Microphone",
             Row::Tidy => "Tidy the text",
-            Row::Browser if cfg!(not(target_os = "macos")) => "Browsers of other computers",
             Row::Browser => "Profiles and cookies",
             Row::Projects => "Projects and workspaces",
             Row::Computers => "Computers and phones",
@@ -796,8 +796,7 @@ impl Row {
             Row::Hears(_) => "voice speech transcribe transcription model provider whisper openai openrouter groq mistral elevenlabs grok server key api dictation who hears",
             Row::Microphone => "microphone mic input device test level headset",
             Row::Tidy => "tidy clean cleanup filler words punctuation rewrite format model",
-            Row::Browser if cfg!(not(target_os = "macos")) => "browser cookies data sign in out login web",
-            Row::Browser => "browser profiles cookies chrome safari firefox sign in login web",
+            Row::Browser => "browser profiles cookies chrome brave safari firefox sign in login web agents",
             Row::Projects => "projects workspaces folders branches cleanup worktrees",
             Row::Writer => "writer commit message pull request generate sparkle text agent model",
             Row::PullWatch => "pull requests github checks ci review merge watch poll status",
@@ -876,8 +875,7 @@ impl Row {
             Row::HeardBy => return Some(heard_by::state(&crate::app::voice::known(), &settings.voice).0.unwrap_or_else(|| format!("{HERE_HEARS}, another of your computers, a service by your key, or your own server."))),
             Row::Advanced => return None,
             Row::Voice | Row::Language | Row::English | Row::TalkKey | Row::Sends | Row::Silence | Row::Words | Row::Hears(_) | Row::Microphone | Row::Tidy => voice_line(self, settings),
-            Row::Browser if cfg!(not(target_os = "macos")) => "What you sign in to there is kept on this computer, for each of them apart.".into(),
-            Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
+            Row::Browser => "Pages of each profile keep their own sign-ins, which come along from your other browsers, and you choose which agents may use it.".into(),
             Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
             Row::Writer => "When the message is left empty, or you press the star beside it. By default the workspace's own agent.".into(),
             Row::PullWatch => "Looks at GitHub every two minutes for every open pull request of a workspace, its chat or Terminal open or not: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
@@ -930,9 +928,7 @@ impl Row {
         if query.len() < 3 {
             return None;
         }
-        // Profiles, and what is imported into them, are a Mac's.
-        let here = |field: &str| self != Row::Browser || cfg!(target_os = "macos") || field == "Clear Data…";
-        INSIDE.iter().filter(|(row, field, ..)| *row == self && here(field)).find(|(_, field, _, words)| {
+        INSIDE.iter().filter(|(row, ..)| *row == self).find(|(_, field, _, words)| {
             let all = format!("{} {words}", folded(field));
             all.contains(&query) || query.split_whitespace().all(|word| all.split(|c: char| !c.is_alphanumeric()).any(|said| said.starts_with(word)))
         }).map(|(_, field, place, _)| (*field, *place))

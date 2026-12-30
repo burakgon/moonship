@@ -11,6 +11,7 @@ use super::browser_more::news;
 use super::menu::{COMMAND, Menu, Offer, SHIFTED};
 use super::previews::Open;
 use crate::app::browser_pane::{Dock, Place, number_there};
+use crate::app::browser_profiles::{PRIVATE, computer_of, there};
 use crate::app::icons::Icon;
 use crate::app::shown;
 use crate::app::sidebar::{Opening, Tab};
@@ -63,11 +64,14 @@ impl Viewer {
     }
 
     /// Opens a page, or a new one where `url` is none: where it goes as it
-    /// was asked for, in front if it comes there.
+    /// was asked for, in front if it comes there. From a page it opens in the
+    /// profile of that one.
     pub(super) fn open_page(&mut self, view: View, opener: u32, url: Option<&str>, opening: Opening) -> Result<u32, String> {
-        let from = self.bar.as_ref().and_then(|bar| bar.browsers.opener(opener)).unwrap_or(opener);
-        let computer = self.connection.name().to_owned();
-        let words = self.opens_on(view, &computer, from, url)?;
+        let bar = self.bar.as_ref();
+        let from = bar.and_then(|bar| bar.browsers.opener(opener)).unwrap_or(opener);
+        let of_page = bar.and_then(|bar| bar.browsers.state(opener)).map(|state| state.profile.clone()).filter(|profile| !profile.is_empty());
+        let profile = of_page.unwrap_or_else(|| self.opens_here(from));
+        let words = self.opens_page_in(view, &profile, from, url)?;
         let number = self.browser(view, &words)?.trim().parse::<u32>().map_err(|_| String::from("The browser did not open the page."))?;
         // One that comes by itself waits behind new work that is written.
         if !matches!(opening, Opening::Agent { .. }) {
@@ -471,7 +475,7 @@ impl Viewer {
         // Where elements are pointed at one after another, that takes the
         // place of one alone.
         if self.browser_can(view, "elements") {
-            self.pointing_items(view, menu, page, key);
+            self.pointing_items(menu, page, key);
         } else {
             menu.add(if holds("picking") { "Stop Pointing" } else { "Point at an Element" }, Offer::Page(page, "pick"));
         }
@@ -508,7 +512,7 @@ impl Viewer {
         }
         menu.sub("Size", sub);
         menu.key(sizes.iter().find(|(word, _)| *word == size).map_or("Full Size", |(_, title)| *title));
-        self.profile_sub(view, menu, page, key);
+        self.profile_sub(view, menu, key);
         menu.command("Developer Tools", Offer::Page(page, "tools"), "i", COMMAND | modifiers::OPTION);
         menu.rule();
         // Where else it goes.
@@ -681,7 +685,7 @@ struct Fake {
 impl Fake {
     /// The computer whose browser it is in: empty for this one's.
     fn computer(&self) -> &str {
-        self.profile.strip_prefix('@').unwrap_or_default()
+        computer_of(&self.profile).unwrap_or_default()
     }
 }
 
@@ -702,7 +706,7 @@ pub(super) struct StandIn {
     next: u32,
     pages: Vec<Fake>,
     /// The pages closed lately: the window each was in, the number it had,
-    /// its address, and the other computer whose browser it was in.
+    /// its address, and the profile it was in.
     closed: Vec<(View, u32, String, String)>,
     /// What it tells the windows next: each its own pages' news.
     told: VecDeque<(View, u32, u32)>,
@@ -798,6 +802,12 @@ impl StandIn {
                 String::new()
             }
             ["computer-of", n] => self.page(n).map(|page| page.computer().to_owned()).unwrap_or_default(),
+            ["page-profile", computer, _, n] => {
+                let computer = if *computer == "-" { "" } else { computer };
+                self.page(n).filter(|page| page.computer() == computer).map(|page| page.profile.clone()).unwrap_or_default()
+            }
+            // It keeps nothing anywhere.
+            ["folder", _] => String::new(),
             [word @ ("open-in" | "show-in"), profile, from, url] => {
                 let number = self.add_in(view, url, String::new(), Some((*profile).to_owned()));
                 self.done.push(format!("{word} {profile} {from} {url}"));
@@ -893,13 +903,18 @@ impl StandIn {
         let missing = || Err("No such page. Use browser list for open pages.".to_owned());
         Some(match args[..] {
             ["list"] => {
-                let rows: Vec<String> = self.pages.iter().filter(|page| page.computer() == computer).map(|page| format!("{{\"page\":{},\"url\":{},\"title\":{}}}", page.number, crate::json::quoted(&page.address), crate::json::quoted(&page.title))).collect();
+                let row = |page: &Fake| {
+                    let [url, title, profile] = [&page.address, &page.title, &page.profile].map(|words| crate::json::quoted(words));
+                    format!("{{\"page\":{},\"url\":{url},\"title\":{title},\"in\":{profile}}}", page.number)
+                };
+                let rows: Vec<String> = self.pages.iter().filter(|page| page.computer() == computer).map(row).collect();
                 Ok(format!("[{}]\n", rows.join(",")).into_bytes())
             }
             ["open", ref options @ .., url] => {
                 let origin = if options.contains(&"--background") { "agent-background" } else { "agent" };
                 let first = windows::with("", &sidebar::Holds::Everything)?;
-                let profile = (!computer.is_empty()).then(|| format!("@{computer}"));
+                let named = options.iter().position(|option| *option == "--profile").and_then(|at| options.get(at + 1)).map(|profile| (*profile).to_owned());
+                let profile = named.or_else(|| (!computer.is_empty()).then(|| format!("@{computer}")));
                 let number = match profile {
                     Some(profile) => self.add_in(first, url, format!("{origin} {terminal}"), Some(profile)),
                     None => self.add(first, url, format!("{origin} {terminal}")),
@@ -936,13 +951,12 @@ impl StandIn {
             ["new", _] => self.add(view, "about:blank", String::new()).to_string(),
             ["closed", ref of @ ..] => {
                 let of = of.first().and_then(|of| of.strip_prefix('@')).unwrap_or_default();
-                self.closed.iter().rfind(|(there, _, _, computer)| *there == view && computer == of).map(|(_, number, ..)| number.to_string()).unwrap_or_default()
+                self.closed.iter().rfind(|(there, .., profile)| *there == view && computer_of(profile).unwrap_or_default() == of).map(|(_, number, ..)| number.to_string()).unwrap_or_default()
             }
             ["reopen", _, ref of @ ..] => {
                 let of = of.first().and_then(|of| of.strip_prefix('@')).unwrap_or_default();
-                match self.closed.iter().rposition(|(there, _, _, computer)| *there == view && computer == of).map(|at| self.closed.remove(at)) {
-                    Some((.., address, computer)) if !computer.is_empty() => self.add_in(view, &address, String::new(), Some(format!("@{computer}"))).to_string(),
-                    Some((.., address, _)) => self.add(view, &address, String::new()).to_string(),
+                match self.closed.iter().rposition(|(there, .., profile)| *there == view && computer_of(profile).unwrap_or_default() == of).map(|at| self.closed.remove(at)) {
+                    Some((.., address, profile)) => self.add_in(view, &address, String::new(), Some(profile)).to_string(),
                     None => String::new(),
                 }
             }
@@ -974,9 +988,8 @@ impl StandIn {
                             let _ = std::fs::remove_file(entry.path());
                         }
                     }
-                    if page.address.starts_with("http") && page.profile != crate::app::browser_profiles::PRIVATE {
-                        let computer = page.computer().to_owned();
-                        self.closed.push((page.view, page.number, page.address, computer));
+                    if page.address.starts_with("http") && there(&page.profile).1 != PRIVATE {
+                        self.closed.push((page.view, page.number, page.address, page.profile));
                     }
                     self.tell_in(page.view, page.number, told::CLOSED);
                 }

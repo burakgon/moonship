@@ -27,6 +27,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.bgnresearch.moonship.bridge.BrowserProfiles
 import com.bgnresearch.moonship.bridge.BytePipe
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.Failure
@@ -54,6 +55,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -128,6 +130,10 @@ internal class ComputerBrowserTest {
                 return
             }
             val page = if (host.startsWith("localhost")) """<title>own</title><script>new WebSocket("ws://$host/live").onmessage = e => document.title = "own " + e.data</script>"""
+                // It writes in its field itself, as a page does that fills one in, and looks for what the app has in it.
+                else if (host.startsWith("form")) """<!doctype html><meta name="viewport" content="width=device-width"><title>no</title><body style="margin:0"><textarea style="width:100%;height:100vh"></textarea>
+                    <script>const field = document.querySelector("textarea"); field.value = "its own"; field.dispatchEvent(new InputEvent("input", {bubbles: true}))
+                    document.title = "app: " + typeof moonshipPen; field.addEventListener("input", () => document.title = field.value)</script>"""
                 else """<!doctype html><meta name="viewport" content="width=device-width"><title>nobody</title><body style="margin:0;font:28px sans-serif">
                     <a href="http://localhost:5173/" target="_blank" style="display:block;height:100vh;padding:40px 24px">The handbook of $name</a>
                     <script>if (document.cookie) document.title = document.cookie; document.cookie = "who=$name; max-age=9999"</script>"""
@@ -212,6 +218,68 @@ internal class ComputerBrowserTest {
         assertEquals("http://handbook.acme.example/again", main { studio.page.tab?.address?.url })
         assertEquals(setOf(FarPlace("handbook.acme.example", 80), FarPlace("localhost", 5173)), studio.asked.toSet())
         assertEquals(setOf(FarPlace("handbook.acme.example", 80)), attic.asked.toSet())
+    }
+
+    /** A page is in one of the profiles of its computer's browser, and what it keeps on this phone is that one's alone. */
+    @Test fun aProfileHasSignInsOfItsOwnAndPrivateForgetsThem() {
+        val studio = far("studio")
+        val page = studio.page
+        fun at(profile: String) = main { page.browser.tabs.single().run { assertEquals(profile to "http://handbook.acme.example/again", this.profile to address.url) } }
+        show(studio)
+        opens(studio, "http://handbook.acme.example/", "nobody")
+        main { page.closeTab(page.tab) }
+        opens(studio, "http://handbook.acme.example/again", "who=studio")
+        // The same page in another one, in its place: nobody is signed in there as yet.
+        main { page.use("p0a1b2c3") }
+        comes(studio, "nobody")
+        at("p0a1b2c3")
+        main { page.use(BrowserProfiles.SECRET) }
+        comes(studio, "nobody")
+        at(BrowserProfiles.SECRET)
+        main { page.tab!!.refresh() }
+        comes(studio, "who=studio")
+        val secret = main { PageStore.of(app, studio.host.id, BrowserProfiles.SECRET).name }
+        for (profile in listOf("p0a1b2c3", BrowserProfiles.STANDARD)) {
+            main { page.use(profile) }
+            comes(studio, "who=studio")
+            at(profile)
+        }
+        // Its last page is closed: who comes next in Private is nobody again, and what was kept for it is no more.
+        main { page.use(BrowserProfiles.SECRET) }
+        comes(studio, "nobody")
+        assertTrue(main { PageStore.of(app, studio.host.id, BrowserProfiles.SECRET).name } != secret)
+        // Of Private nothing is offered again; and signing out of one leaves the other's sign-ins.
+        main { page.closeTab(page.tab) }
+        assertTrue(main { page.browser.closed.none { it.profile == BrowserProfiles.SECRET } })
+        assertEquals(setOf("p0a1b2c3"), main { PageStore.kept(app, studio.host.id) })
+        main { PageStore.clear(app, studio.host.id, "p0a1b2c3") }
+        assertEquals(emptySet<String>(), main { PageStore.kept(app, studio.host.id) })
+        main { page.visit("http://handbook.acme.example/again", profile = "p0a1b2c3") }
+        comes(studio, "nobody")
+        main { page.use(BrowserProfiles.STANDARD) }
+        comes(studio, "who=studio")
+    }
+
+    /** What the person wrote in a page is not lost to another profile. What the page wrote there itself comes again with it. */
+    @Test fun aPageThatWasWrittenInStaysBesideTheOther() {
+        val studio = far("studio")
+        val page = studio.page
+        show(studio)
+        // It finds nothing of the app in it.
+        opens(studio, "http://form.acme.example/", "app: undefined")
+        assertFalse(main { page.tab!!.written })
+        main { page.use("p0a1b2c3") }
+        comes(studio, "app: undefined")
+        assertEquals(listOf("p0a1b2c3"), main { page.browser.tabs.map { it.profile } })
+        ui.onNodeWithTag("browser-view").performTouchInput { click(center) }
+        ui.waitUntil(10_000) { main { page.tab!!.view!!.hasFocus() } }
+        phone.sendStringSync("hello")
+        ui.waitUntil(20_000) { main { page.tab!!.run { written && "hello" in title } } }
+        main { page.use(BrowserProfiles.STANDARD) }
+        comes(studio, "app: undefined")
+        assertEquals(listOf("p0a1b2c3", BrowserProfiles.STANDARD), main { page.browser.tabs.map { it.profile } })
+        assertEquals(R.string.web_profile_typed, main { studio.host.notice })
+        assertTrue(main { page.browser.tabs.first().run { ready && "hello" in title } })
     }
 
     @Test fun aPageThatDoesNotComeSaysWhy() {

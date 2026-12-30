@@ -118,7 +118,8 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         "Browser",
         &[
             &["Browser", "Mark Up Browser Screenshot…"],
-            &["New Browser Page", "Open Development Server…"],
+            &["New Browser Page", "New Private Browser Page", "Open Development Server…"],
+            &["Switch Browser Profile…", "Browser Profiles…", "Import Cookies…"],
         ],
     ),
 ];
@@ -200,10 +201,7 @@ pub(super) fn is_linux_command(title: &str, browser: bool) -> bool {
     if title == "Secure Keyboard Entry" {
         return false;
     }
-    if title.contains("Browser") && !browser {
-        return false;
-    }
-    true
+    browser || !title.contains("Browser") && title != "Import Cookies…"
 }
 
 pub(super) fn execute_action(action: &[u8]) -> bool {
@@ -1544,6 +1542,7 @@ mod tests {
         assert!(is_linux_command("New Tab", false));
         assert!(!is_linux_command("New Browser Page", false));
         assert!(is_linux_command("New Browser Page", true));
+        assert!(!is_linux_command("Import Cookies…", false));
         assert!(is_linux_command("Open Development Server…", false));
         assert!(is_linux_command("Open Development Server…", true));
         assert!(is_linux_action(b"copy:"));

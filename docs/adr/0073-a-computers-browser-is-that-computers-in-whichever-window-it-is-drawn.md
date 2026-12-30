@@ -37,3 +37,7 @@ So a browser belongs to a computer as its Terminals do. **A page of a workspace 
 - Where the Moonship on the other computer is of before this, or this one is, all is as it was: a link to a server there opens by a port of this computer, and its agents open pages in a window of their own computer.
 - A phone shows none of these pages: its browser for a computer goes out from there in the same way and has pages of its own (ADR-0075). A page that an agent opens while one looks from a phone opens in the window that was used before. For a row there that says so and opens it, the Core has what it takes: the address, the title and whose page it is, by the page's number.
 - The Core counts nothing that a page does and keeps no picture. The list is gone with the last window that shows a page, after a day at the latest.
+
+## Addendum, 2026-12-31 (0.59): several sets of sign-ins for a computer
+
+A computer's browser had one set of sign-ins in each window that shows it. It has one for each of that computer's browser profiles now, and its agents reach the pages of those that are open to them ([ADR-0088](0088-a-person-chooses-a-pages-browser-profile-and-which-agents-may-use-it.md)). Such an agent names a profile of its own computer, and still none of the window's.

@@ -6,6 +6,7 @@
 //! over it says so, how many are kept, and has Send and Done Pointing.
 use super::*;
 use crate::app::browser_pane::PageState;
+use crate::app::browser_profiles::{DEFAULT, PRIVATE, there};
 
 /// The words of the pointing line's Send: as the page's menu has them.
 fn send_words(elements: usize) -> String {
@@ -177,7 +178,7 @@ impl Bar {
     pub(super) fn page_profile_mark(&self, key: u32, r: Rect, points: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> bool {
         let Some(state) = self.browsers.state(key) else { return false };
         let mut p = Paint { marks, scale: self.scale };
-        if state.profile == crate::app::browser_profiles::PRIVATE {
+        if there(&state.profile).1 == PRIVATE {
             p.sized(r, Icon::Private, points, theme.chrome.secondary);
             return true;
         }
@@ -198,7 +199,7 @@ impl Bar {
     /// What a page's tip adds: the profile it is in, but Default.
     pub(super) fn page_profile_name(&self, key: u32) -> Option<&str> {
         let state = self.browsers.state(key)?;
-        self.browsers.profile_name(&state.profile).filter(|_| state.profile != crate::app::browser_profiles::DEFAULT && !state.profile.is_empty())
+        self.browsers.profile_name(&state.profile).filter(|_| there(&state.profile).1 != DEFAULT && !state.profile.is_empty())
     }
 
     /// `browser-page KEY profile=ID [muted] [sound] errors=N elements=N

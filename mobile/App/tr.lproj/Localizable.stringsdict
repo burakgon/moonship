@@ -512,5 +512,45 @@
 			<string>Oraya kendi bağlantılarınızdan gider ve orada da aynı şekilde saklanır. Bu telefonda saklanmaz.</string>
 		</dict>
 	</dict>
+	<key>Sign Out on This Phone…</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’de Çıkış Yap…</string>
+			<key>iphone</key>
+			<string>Bu Telefonda Çıkış Yap…</string>
+		</dict>
+	</dict>
+	<key>What its pages kept on this phone goes, and those that are open close. %@ keeps its own.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Sayfalarının bu iPad’de tuttukları silinir, açık olanlar kapanır. %@ kendindekileri tutar.</string>
+			<key>iphone</key>
+			<string>Sayfalarının bu telefonda tuttukları silinir, açık olanlar kapanır. %@ kendindekileri tutar.</string>
+		</dict>
+	</dict>
+	<key>Its pages close and its sign-ins go, on %@ and on this phone.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Sayfaları kapanır, oturumları silinir: %@ üzerinde de bu iPad’de de.</string>
+			<key>iphone</key>
+			<string>Sayfaları kapanır, oturumları silinir: %@ üzerinde de bu telefonda da.</string>
+		</dict>
+	</dict>
+	<key>The pages of each keep sign-ins of their own, on this phone apart from those on %@.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Her birinin sayfaları kendi oturumlarını tutar; bu iPad’dekiler %@ üzerindekilerden ayrıdır.</string>
+			<key>iphone</key>
+			<string>Her birinin sayfaları kendi oturumlarını tutar; bu telefondakiler %@ üzerindekilerden ayrıdır.</string>
+		</dict>
+	</dict>
 </dict>
 </plist>

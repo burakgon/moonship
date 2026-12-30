@@ -564,6 +564,8 @@ class Request private constructor(
         }
         /** The MCP servers a computer gives to its agents (0.40, tag 62 with `mcp`), in the words of [McpBook]. */
         internal fun mcp(vararg words: String) = said(62, arrayOf("mcp", *words), words.first())
+        /** The profiles of a computer's browser (tag 62 with `browser`), in the words of [BrowserBook]. */
+        internal fun browserProfiles(vararg words: String) = said(62, arrayOf("browser", *words), "list".takeIf { it == words.first() })
         /** What the plan behind a profile has left (0.25): asked of its own program on the computer, which may take
          * seconds; [fresh] where a reading of the last minutes will not do. */
         fun usage(profile: String, fresh: Boolean = false) = command(64) {

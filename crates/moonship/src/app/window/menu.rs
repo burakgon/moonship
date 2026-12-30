@@ -326,6 +326,14 @@ impl Menu {
         }
     }
 
+    /// The last item stands for a profile of the browser: its mark, in the
+    /// same place.
+    pub(super) fn sign(&mut self, sign: crate::app::sidebar::page_profile::Sign) {
+        if let Some(look) = self.last_look() {
+            look.sign = Some(sign);
+        }
+    }
+
     /// The last item's key or value, dim at its right, as "⌘D" or "19:00".
     pub(super) fn key(&mut self, key: &str) {
         if let Some(look) = self.last_look() {
@@ -382,17 +390,25 @@ impl Menu {
         }
     }
 
-    /// An item that opens `sub` beside it.
+    /// An item that opens `sub` beside it, which may have some of its own.
     pub(super) fn sub(&mut self, title: impl Into<String>, sub: Menu) {
         let offset = self.offers.len() as isize;
-        let mut items = sub.items;
-        for item in &mut items {
-            if let MenuItem::Choice(_, number) | MenuItem::Chosen(_, number) | MenuItem::Command(_, number, ..) = item {
+        let Menu { mut items, mut looks, offers, .. } = sub;
+        moved(&mut items, offset);
+        let mut under = Vec::new();
+        for (_, look) in &mut looks {
+            if let Some((_, number)) = &mut look.aside {
                 *number += offset;
             }
+            if let Some((lines, items)) = &mut look.sub {
+                crate::app::popup::moved(lines, offset);
+                moved(items, offset);
+                under.append(items);
+            }
         }
-        let lines = floating::lines(&items, &sub.looks);
-        self.offers.extend(sub.offers);
+        let lines = floating::lines(&items, &looks);
+        items.append(&mut under);
+        self.offers.extend(offers);
         self.items.push(MenuItem::Heading(title.into()));
         if let Some(look) = self.last_look() {
             look.sub = Some((lines, items));
@@ -502,6 +518,15 @@ impl Menu {
     /// Paste, as the Edit menu does it, where the keys are.
     pub(super) fn paste(&mut self) {
         self.items.push(MenuItem::Action("Paste", c"paste:", "", 0));
+    }
+}
+
+/// The items of a menu stand `by` numbers on, in another one.
+fn moved(items: &mut [MenuItem], by: isize) {
+    for item in items {
+        if let MenuItem::Choice(_, number) | MenuItem::Chosen(_, number) | MenuItem::Command(_, number, ..) = item {
+            *number += by;
+        }
     }
 }
 
@@ -839,6 +864,7 @@ impl Viewer {
                 }
             }
             Button::PageMenu(key) => return self.page_menu(view, key),
+            Button::PageProfile(key) => return self.page_profile_menu(view, key),
             Button::OwnName => match self.bar.as_ref().and_then(Bar::own_name) {
                 Some(Shows::Row(row)) => menu = self.list_menu(row),
                 Some(Shows::Heading(heading)) => menu = self.heading_menu(&heading),

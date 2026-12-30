@@ -512,5 +512,45 @@
 			<string>It goes there over your own connections and is kept there as here. This phone keeps none of it.</string>
 		</dict>
 	</dict>
+	<key>Sign Out on This Phone…</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Sign Out on This iPad…</string>
+			<key>iphone</key>
+			<string>Sign Out on This Phone…</string>
+		</dict>
+	</dict>
+	<key>What its pages kept on this phone goes, and those that are open close. %@ keeps its own.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>What its pages kept on this iPad goes, and those that are open close. %@ keeps its own.</string>
+			<key>iphone</key>
+			<string>What its pages kept on this phone goes, and those that are open close. %@ keeps its own.</string>
+		</dict>
+	</dict>
+	<key>Its pages close and its sign-ins go, on %@ and on this phone.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Its pages close and its sign-ins go, on %@ and on this iPad.</string>
+			<key>iphone</key>
+			<string>Its pages close and its sign-ins go, on %@ and on this phone.</string>
+		</dict>
+	</dict>
+	<key>The pages of each keep sign-ins of their own, on this phone apart from those on %@.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>The pages of each keep sign-ins of their own, on this iPad apart from those on %@.</string>
+			<key>iphone</key>
+			<string>The pages of each keep sign-ins of their own, on this phone apart from those on %@.</string>
+		</dict>
+	</dict>
 </dict>
 </plist>

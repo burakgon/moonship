@@ -1,7 +1,7 @@
 //! The password of a Chromium browser's cookie key. On macOS the login
 //! keychain keeps it, and asks the person whether Moonship may have it: a
-//! question of the system's, asked only on the person's press. On Linux a
-//! keyring may keep one, read with `secret-tool` where that is installed;
+//! question of the system's, asked only on the person's press. On Linux the
+//! desktop's key ring keeps it: that of GNOME and its like, or KDE's wallet;
 //! without one Chromium seals with a known word, and nothing is asked.
 //!
 //! Under `--control` the keychain is never touched: a test gives the
@@ -39,41 +39,22 @@ pub fn password(keys: &Keys, engine: Engine) -> Result<Option<Vec<u8>>, Failure>
         }
         #[cfg(not(target_os = "macos"))]
         Keys::System => {
-            let _ = (service, account);
-            Ok(keyring.and_then(linux_secret))
+            let _ = account;
+            Ok(keyring.and_then(desktop::secret::of).or_else(|| wallet(service)))
         }
     }
 }
 
-/// The secret a Linux keyring keeps for Chromium's application name, by
-/// `secret-tool`, given ten seconds: none where there is no tool, no
-/// keyring or no secret, and Chromium's `v10` values open without it.
+/// What KDE's wallet keeps for a Chromium browser, by KDE's own tool: none
+/// where that is not installed or the wallet has no such entry. A wallet that
+/// is shut asks the person for its password first.
 #[cfg(not(target_os = "macos"))]
-fn linux_secret(application: &str) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let mut child = std::process::Command::new("secret-tool")
-        .args(["lookup", "application", application])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .ok()?;
-    let started = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
-            Ok(None) if started.elapsed() > std::time::Duration::from_secs(10) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
-        }
-    }
-    let mut secret = Vec::new();
-    child.stdout.take()?.read_to_end(&mut secret).ok()?;
-    (!secret.is_empty()).then_some(secret)
+fn wallet(service: &str) -> Option<Vec<u8>> {
+    let folder = service.replace("Safe Storage", "Keys");
+    let told = std::process::Command::new("kwallet-query").args(["--folder", &folder, "--read-password", service, "kdewallet"]).stdin(std::process::Stdio::null()).output().ok()?;
+    // It says in words on the same line that it found nothing.
+    let secret = told.stdout.strip_suffix(b"\n").unwrap_or(&told.stdout).to_vec();
+    (told.status.success() && !secret.is_empty() && !secret.contains(&b' ')).then_some(secret)
 }
 
 #[cfg(target_os = "macos")]

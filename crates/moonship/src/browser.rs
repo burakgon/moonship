@@ -17,9 +17,9 @@ const HELP: &str = r#"Open a web page in Moonship from a Moonship Terminal.
 moonship browser status
 moonship browser open <http(s)://url>     print a new page id
 moonship browser open --background <url>  a tab behind; the keys stay where they are
-moonship browser open --profile <name> <url>  in that browser profile (macOS)
+moonship browser open --profile <name> <url>  in that browser profile
 moonship browser list                      every open page, with its profile
-moonship browser profiles                  the browser profiles (macOS)
+moonship browser profiles                  the browser profiles, and which are open to you
 moonship browser show <page>               bring the page in front
 moonship browser close <page>
 moonship browser navigate <page> <url>
@@ -50,10 +50,13 @@ moonship browser viewport <page> reset
 moonship browser cdp <page> <method> [params-json]
 moonship browser devtools <page>
 
-The agents on this computer can access all pages of its browser, including
-signed-in ones. The person may look from another computer: a page then stands
-in the window there, which open and status say. It goes out from this computer
-all the same: localhost is this one.
+An agent on this computer can use every page in the browser profiles that are
+open to it, signed-in ones too: profiles says which those are. The user chooses
+that under Agents in Settings > Browser. Of a page in another profile list says
+which profile that is. If a task needs one, tell the user what for.
+The person may look from another computer: a page then stands in the window
+there, which open and status say. It goes out from this computer all the same:
+localhost is this one.
 open puts the page beside your Terminal where there is room, else a tab
 behind; it never takes the keys. Each row in list has the Terminal that
 opened the page and whether it is shown. Use the numeric page id for a
@@ -61,9 +64,9 @@ stable target. The current alias is the page this Terminal opened and saw
 last or, if none, the only page shown, which it may only read. The current
 flag marks that row. Use a numeric id to act on a page another Terminal
 opened. Chromium and extension screens are user-managed.
-A page opens in the browser profile of its Terminal's project, else in the
-one new pages open in. Each profile keeps its own cookies; Private keeps
-none once its pages close. On Linux every page shares one profile.
+A page opens in the browser profile that the user gave this agent, else in its
+project's, else in the one new pages open in: profiles has that one first. Each
+profile keeps its own cookies; Private keeps none once its pages close.
 Check the live page after navigation or another person's input. Commands
 must run in a Moonship Terminal. Open Moonship.app before using them."#;
 
@@ -311,6 +314,10 @@ fn whole(stream: &mut UnixStream, wait: Duration) -> Result<String, String> {
 }
 
 pub(crate) const FOREIGN: &str = "browser access requires a process in the requesting Terminal";
+/// A Core of before the browser's profiles were some agents' and not others'
+/// does not say which agent asks: nobody is let in by that way, where the
+/// person closed one to any.
+const BEFORE: &str = "Some browser profiles are closed to some agents, and the part of Moonship that runs behind its windows is too old to say which agent this is. Ask the user to restart Moonship, then try again";
 
 fn request(stream: &mut UnixStream) -> Result<(), String> {
     let pid = sys::peer_pid(stream.as_raw_fd()).ok_or("cannot identify the browser client")?;
@@ -328,6 +335,9 @@ fn request(stream: &mut UnixStream) -> Result<(), String> {
         }
         _ => return Err(FOREIGN.into()),
     };
+    if crate::app::browser_profiles::Profiles::load().closed_to_some() {
+        return Err(BEFORE.into());
+    }
     desktop::browser::submit("", id, args.as_bytes(), stream.try_clone().map_err(|e| e.to_string())?)
 }
 

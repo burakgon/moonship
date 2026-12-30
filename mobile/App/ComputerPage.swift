@@ -27,6 +27,10 @@ struct ComputerPage: View {
             Section {
                 QuietSleepItem(host: host, say: marking.say).labelStyle(.titleOnly)
                 NavigationLink("Diagnostics", value: MoreRoute.diagnostics).accessibilityIdentifier("diagnostics")
+                if host.pageProfiles.list != nil {
+                    NavigationLink("Browser Profiles", value: MoreRoute.pageProfiles(host.id))
+                        .accessibilityIdentifier("computer-page-profiles")
+                }
                 clear
             }
             Section {

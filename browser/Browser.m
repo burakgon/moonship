@@ -735,7 +735,7 @@ static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
   // A private page leaves nothing behind, not even its address. One that
   // goes on in another window has not closed.
   if (!quitting && !page.elsewhere && page.address.length <= 8192 && webURL(page.address) &&
-      ![page.profile isEqual:@"private"]) {
+      !keepsNothing(page.profile)) {
     if (!closed)
       closed = [NSMutableArray array];
     if (closed.count >= 10)
@@ -1797,7 +1797,10 @@ static void agentRequest(NSString *computer, unsigned caller, NSArray<NSString *
         @"page" : @(p.number), @"terminal" : @(p.opener), @"title" : p.title ?: @"",
         @"url" : p.address ?: @"", @"feedback" : @(p.capture.feedback != nil),
         @"recording" : @(p.capture.recording), @"selected" : @(shown),
-        @"current" : @(p == active), @"visible" : @(shown), @"profile" : profile
+        @"current" : @(p == active), @"visible" : @(shown), @"profile" : profile,
+        // By its id, for the window, which says it by the name that whoever
+        // asks knows, and whether it is open to that one.
+        @"in" : p.profile
       }];
     }
     reply(jsonData(rows), nil);
@@ -1825,14 +1828,14 @@ static void agentRequest(NSString *computer, unsigned caller, NSArray<NSString *
       return;
     }
     // Beside the agent's own Terminal, or a tab behind: never the keys.
-    // In the profile asked for, else its project's, else the default; for
-    // an agent of another computer in that one's browser.
+    // In the profile the window says, which knows what is open to the agent;
+    // for one of another computer in that one's browser.
     NSString *error = nil;
-    if (computer.length && asked) {
-      reply(nil, @"The profiles are on the person's own computer. Leave --profile out.");
-      return;
-    }
-    NSString *profile = computer.length ? [@"@" stringByAppendingString:computer] : profileFor(caller, asked, &error);
+    NSString *profile = computer.length ? profileOffered(asked ?: [@"@" stringByAppendingString:computer]) : profileFor(caller, asked, &error);
+    if (profile && ![computerOf(profile) isEqual:computer])
+      profile = nil;
+    if (!profile && !error)
+      error = [NSString stringWithFormat:@"No browser profile is called %@. See moonship browser profiles.", asked];
     if (!profile) {
       reply(nil, error);
       return;
@@ -2096,6 +2099,20 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     actionResult = computerOf(page.profile);
     return actionResult.UTF8String;
   }
+  // Where a profile keeps what it has, made or not: nothing for Private.
+  if ([op isEqual:@"folder"] && tokens.count == 2) {
+    actionResult = folderPath(tokens[1]);
+    return actionResult.UTF8String;
+  }
+  // The profile of the page an agent means: "page-profile COMPUTER TERMINAL
+  // PAGE", "-" for this computer. Nothing where that is no page of its
+  // computer's.
+  if ([op isEqual:@"page-profile"] && tokens.count == 4) {
+    NSString *computer = [tokens[1] isEqual:@"-"] ? @"" : tokens[1];
+    Page *meant = [tokens[3] isEqual:@"current"] ? currentPage(computer, [tokens[2] intValue]) : numbered(tokens[3]);
+    actionResult = meant && reaches(computer, meant) ? meant.profile : @"";
+    return actionResult.UTF8String;
+  }
   if ([op isEqual:@"typed"])
     return page.typed ? "1" : "";
   // Its computer is there again: what could not be loaded is, once more.
@@ -2133,18 +2150,21 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     [page forgetElement:[tokens[2] intValue]];
     return "ok";
   }
-  // Cookies brought from another browser into a profile.
+  // Cookies brought from another browser into a profile: "ok" once they are
+  // on their way, else why they are not.
   if ([op isEqual:@"cookies"]) {
     NSString *error = startChromium();
     if (error) {
       actionResult = error;
-      return NULL;
+      return actionResult.UTF8String;
     }
     NSData *json = [[request substringFromIndex:op.length] dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary *asked = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
     NSString *profile = [asked isKindOfClass:NSDictionary.class] && [asked[@"profile"] isKindOfClass:NSString.class] ? asked[@"profile"] : @"default";
-    importCookies(profile, json);
-    return "ok";
+    if (importCookies(profile, json))
+      return "ok";
+    actionResult = @"The browser takes the cookies of another profile. Try again in a moment.";
+    return actionResult.UTF8String;
   }
   if ([op isEqual:@"cookies-result"]) {
     actionResult = importResult();
@@ -2211,7 +2231,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   // A page again in another profile, at its address and from its opener:
   // "move PAGE PROFILE" answers the new page's number, and the old one
-  // closes. A cleared profile's pages come back so, signed out.
+  // closes at once: the window looked whether something was typed in it. A
+  // cleared profile's pages come back so, signed out.
   if ([op isEqual:@"move"] && page && tokens.count == 3) {
     NSString *profile = profileOffered(tokens[2]);
     NSString *error = nil;
@@ -2222,7 +2243,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     Page *p = profile ? newPage(page.home, opener, url, @"", profile, &error) : nil;
     if (!p)
       return NULL;
-    [page requestClose];
+    page.elsewhere = YES;
+    page->host->close_browser(page->host, 1);
     actionResult = @(p.number).stringValue;
     return actionResult.UTF8String;
   }

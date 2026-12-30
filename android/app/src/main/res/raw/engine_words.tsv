@@ -2900,3 +2900,10 @@ Sign In Again	Yeniden Giriş Yap
 You are signed in, but it did not go on: %s	Giriş yaptınız ama sürmedi: %s
 %s is signed in now.	Şu an %s hesabıyla giriş yapılmış.
 Before, it was %s.	Önceden %s hesabıydı.
+A profile needs a name.	Profilin bir adı olmalı.
+A profile's name has at most %s characters.	Bir profilin adı en fazla %s karakter olabilir.
+A profile is called %s already.	%s adında bir profil zaten var.
+Moonship keeps at most %s profiles: delete one first.	Moonship en fazla %s profil tutar: önce birini silin.
+That browser profile is gone.	Bu tarayıcı profili artık yok.
+The profiles could not be kept: %s.	Profiller saklanamadı: %s.
+This Moonship does not know that of the browser's profiles.	Bu Moonship, tarayıcı profilleri için bunu henüz bilmiyor.

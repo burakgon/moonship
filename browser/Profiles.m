@@ -5,11 +5,12 @@
 // windows do. The window gives the list, the default and which profile
 // each Terminal's project has; a page keeps the profile it opened in.
 //
-// The browser of another computer is a profile too, "@NAME", with a folder
-// of its own beside the person's. Its pages go out by a door of this App: a
-// SOCKS server on the loopback that carries each connection to NAME, which
-// looks every name up and makes every connection there, those to localhost
-// too. So nothing of this computer or its network is reached from one.
+// The browser of another computer has the profiles of that one: "@NAME" is
+// its Default, and "@NAME/ID" each other, all with folders of their own
+// beside the person's. Their pages go out by a door of this App: a SOCKS
+// server on the loopback that carries each connection to NAME, which looks
+// every name up and makes every connection there, those to localhost too. So
+// nothing of this computer or its network is reached from one.
 #import "Page.h"
 #include "include/capi/cef_cookie_capi.h"
 #include "include/capi/cef_download_handler_capi.h"
@@ -84,12 +85,16 @@ static NSString *defaultProfile = @"default";
 static NSDictionary<NSNumber *, NSString *> *byTerminal;
 static NSArray<NSString *> *gone;
 static NSMutableDictionary<NSString *, NSValue *> *contexts;
-static cef_request_context_t *privateContext;
+// Private's contexts, kept in memory alone: this computer's by "", and those
+// of other computers by their names.
+static NSMutableDictionary<NSString *, NSValue *> *privates;
+static NSUInteger openedInMemory;
 // The folders of contexts that Chromium has opened: it reads a folder's
 // settings first, and until then a page there is refused.
 static NSMutableSet<NSString *> *ready;
 // The browsers of other computers as the window last gave them: name →
-// folder and door, the port on this computer their pages go out by.
+// folder and door, the port on this computer their pages go out by, and the
+// folders of its other profiles by their ids.
 static NSDictionary<NSString *, NSDictionary *> *computers;
 static NSArray<NSString *> *goneOfComputers;
 
@@ -111,9 +116,14 @@ static NSArray<NSString *> *plainFolders(id list) {
   return folders;
 }
 // The folders that are in use: of the person's profiles and of computers.
+static NSArray<NSString *> *foldersOf(NSDictionary *computer) {
+  return [@[ computer[@"folder"] ] arrayByAddingObjectsFromArray:[computer[@"profiles"] allValues]];
+}
 static NSSet<NSString *> *liveFolders(void) {
-  NSArray *own = [(known ?: builtIn()).allValues valueForKey:@"folder"];
-  return [NSSet setWithArray:[own arrayByAddingObjectsFromArray:[computers.allValues valueForKey:@"folder"] ?: @[]]];
+  NSMutableSet *live = [NSMutableSet setWithArray:[(known ?: builtIn()).allValues valueForKey:@"folder"]];
+  for (NSDictionary *computer in computers.allValues)
+    [live addObjectsFromArray:foldersOf(computer)];
+  return live;
 }
 // A context whose folder nothing has any more goes once its pages do: each
 // page holds its own reference.
@@ -167,8 +177,28 @@ void setProfiles(NSDictionary *list) {
   dropContexts();
 }
 
+// "@NAME" or "@NAME/ID": the name, and the id, which is Default's where none
+// is said.
 NSString *computerOf(NSString *profile) {
-  return [profile hasPrefix:@"@"] ? [profile substringFromIndex:1] : @"";
+  if (![profile hasPrefix:@"@"])
+    return @"";
+  NSString *rest = [profile substringFromIndex:1];
+  NSRange end = [rest rangeOfString:@"/"];
+  return end.location == NSNotFound ? rest : [rest substringToIndex:end.location];
+}
+static NSString *idThere(NSString *profile) {
+  NSRange end = [profile rangeOfString:@"/"];
+  return end.location == NSNotFound ? @"default" : [profile substringFromIndex:end.location + 1];
+}
+BOOL keepsNothing(NSString *profile) {
+  return [profile hasPrefix:@"@"] ? [idThere(profile) isEqual:@"private"] : [profile isEqual:@"private"];
+}
+static NSString *folderOf(NSString *profile) {
+  if (![profile hasPrefix:@"@"])
+    return (known ?: builtIn())[profile][@"folder"];
+  NSDictionary *computer = computers[computerOf(profile)];
+  NSString *id = idThere(profile);
+  return [id isEqual:@"default"] ? computer[@"folder"] : computer[@"profiles"][id];
 }
 
 // What a computer's browser goes by: every connection to its door, those to
@@ -209,13 +239,18 @@ static void folderOpened(cef_request_context_handler_t *self, cef_request_contex
   if (path)
     freeText(path);
   releaseRef(context);
+  if (!folder.length) {
+    openedInMemory++;
+    return;
+  }
   if (!ready)
     ready = [NSMutableSet set];
   [ready addObject:folder.lastPathComponent];
 }
 
-// {"computers":[{"name", "folder", "door"}], "gone":[folder]}: all of them,
-// each time one changes. A door of none has no browser.
+// {"computers":[{"name", "folder", "door", "profiles":[{"id", "folder"}]}],
+// "gone":[folder]}: all of them, each time one changes. A door of none has
+// no browser.
 void setComputers(NSDictionary *list) {
   if (![list isKindOfClass:NSDictionary.class])
     return;
@@ -226,19 +261,37 @@ void setComputers(NSDictionary *list) {
       continue;
     NSString *name = row[@"name"], *folder = row[@"folder"];
     double door = pageNumber(row[@"door"]);
+    NSMutableDictionary *profiles = [NSMutableDictionary dictionary];
+    NSArray *own = row[@"profiles"];
+    for (NSDictionary *one in [own isKindOfClass:NSArray.class] ? own : @[])
+      if ([one isKindOfClass:NSDictionary.class] && [one[@"id"] isKindOfClass:NSString.class] &&
+          [one[@"id"] length] && plainFolder(one[@"folder"]))
+        profiles[one[@"id"]] = one[@"folder"];
     if ([name isKindOfClass:NSString.class] && name.length && plainFolder(folder) && door >= 1 && door <= 65535)
-      given[name] = @{@"folder" : folder, @"door" : @((int)door)};
+      given[name] = @{@"folder" : folder, @"door" : @((int)door), @"profiles" : profiles};
   }
   computers = given.copy;
   goneOfComputers = plainFolders(list[@"gone"]);
   dropContexts();
-  for (NSDictionary *computer in given.allValues)
-    if ([ready containsObject:computer[@"folder"]])
-      setDoor(contexts[computer[@"folder"]].pointerValue, computer);
+  for (NSString *name in given) {
+    for (NSString *folder in foldersOf(given[name]))
+      if ([ready containsObject:folder])
+        setDoor(contexts[folder].pointerValue, given[name]);
+    if (privates[name])
+      setDoor(privates[name].pointerValue, given[name]);
+  }
 }
 
 NSString *profileOffered(NSString *name) {
-  return computers[computerOf(name)] ? name : profileNamed(name);
+  if (![name hasPrefix:@"@"])
+    return profileNamed(name);
+  return computers[computerOf(name)] && (keepsNothing(name) || plainFolder(folderOf(name))) ? name : nil;
+}
+
+NSString *folderPath(NSString *profile) {
+  NSString *error = nil, *folder = keepsNothing(profile) ? nil : folderOf(profile);
+  NSString *root = plainFolder(folder) ? chromiumRoot(&error) : nil;
+  return root ? [root stringByAppendingPathComponent:folder] : @"";
 }
 
 // The folders of profiles deleted or cleared, before Chromium starts,
@@ -317,15 +370,39 @@ cef_request_context_t *contextFor(NSString *profile) {
   if (!createContext)
     return NULL;
   cef_request_context_settings_t settings = {.size = sizeof(settings), .persist_session_cookies = 1};
-  if ([profile isEqual:@"private"]) {
-    if (!privateContext)
-      privateContext = createContext(&settings, NULL);
-    if (privateContext)
-      privateContext->base.base.add_ref(&privateContext->base.base);
-    return privateContext;
+  if (!opened.value.on_request_context_initialized) {
+    opened.value.base = (cef_base_ref_counted_t){sizeof(opened.value), openedAdd, openedNever, openedNever, openedAlways};
+    opened.value.on_request_context_initialized = folderOpened;
   }
-  NSDictionary *computer = computers[computerOf(profile)];
-  NSString *folder = computer ? computer[@"folder"] : (known ?: builtIn())[profile][@"folder"];
+  NSString *name = computerOf(profile);
+  NSDictionary *computer = computers[name];
+  if (keepsNothing(profile)) {
+    if (name.length && !computer)
+      return NULL;
+    cef_request_context_t *context = privates[name].pointerValue;
+    if (!context) {
+      NSUInteger before = openedInMemory;
+      context = createContext(&settings, &opened.value);
+      if (!context)
+        return NULL;
+      // Of another computer no page goes out before it has that one's door.
+      if (computer) {
+        workUntil(^{
+          return (BOOL)(openedInMemory > before);
+        });
+        if (openedInMemory == before || !setDoor(context, computer)) {
+          releaseRef(context);
+          return NULL;
+        }
+      }
+      if (!privates)
+        privates = [NSMutableDictionary dictionary];
+      privates[name] = [NSValue valueWithPointer:context];
+    }
+    context->base.base.add_ref(&context->base.base);
+    return context;
+  }
+  NSString *folder = folderOf(profile);
   if (!plainFolder(folder))
     return NULL;
   if (!contexts)
@@ -336,10 +413,6 @@ cef_request_context_t *contextFor(NSString *profile) {
     NSString *root = chromiumRoot(&error);
     if (!root)
       return NULL;
-    if (!opened.value.on_request_context_initialized) {
-      opened.value.base = (cef_base_ref_counted_t){sizeof(opened.value), openedAdd, openedNever, openedNever, openedAlways};
-      opened.value.on_request_context_initialized = folderOpened;
-    }
     settings.cache_path = cefString([root stringByAppendingPathComponent:folder]);
     context = createContext(&settings, &opened.value);
     free(settings.cache_path.str);
@@ -359,15 +432,16 @@ cef_request_context_t *contextFor(NSString *profile) {
   return context;
 }
 
-// Private's jar goes with its last page.
+// Private's jar goes with its last page, that of each computer by itself.
 void pageGone(Page *page) {
-  if (![page.profile isEqual:@"private"] || !privateContext)
+  NSString *name = computerOf(page.profile);
+  if (!keepsNothing(page.profile) || !privates[name])
     return;
   for (Page *p in openPages())
-    if (p != page && p->host && [p.profile isEqual:@"private"])
+    if (p != page && p->host && [p.profile isEqual:page.profile])
       return;
-  releaseRef(privateContext);
-  privateContext = NULL;
+  releaseRef(privates[name].pointerValue);
+  [privates removeObjectForKey:name];
 }
 
 void tellState(Page *page) {
@@ -530,10 +604,11 @@ static void finishImport(NSString *error) {
 // {"profile": id, "sites": [site], "replace": [host], "cookies": [{url,
 // name, value, domain, path, secure, httponly, expires, samesite}]}: the
 // domain empty for a cookie of its host alone, expires in seconds since
-// 1970 or 0; the profile's cookies of the hosts of "replace" go first.
-void importCookies(NSString *profile, NSData *json) {
+// 1970 or 0; the profile's cookies of the hosts of "replace" go first. One
+// at a time: whether it began.
+BOOL importCookies(NSString *profile, NSData *json) {
   if (importing)
-    return;
+    return NO;
   NSDictionary *asked = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
   NSArray *cookies = [asked isKindOfClass:NSDictionary.class] ? asked[@"cookies"] : nil;
   NSArray *hosts = [asked isKindOfClass:NSDictionary.class] ? asked[@"replace"] : nil;
@@ -543,7 +618,7 @@ void importCookies(NSString *profile, NSData *json) {
   importError = nil;
   if (![cookies isKindOfClass:NSArray.class] || ![hosts isKindOfClass:NSArray.class]) {
     finishImport(@"The cookies to bring were not readable.");
-    return;
+    return YES;
   }
   NSMutableArray *valid = [NSMutableArray array];
   for (NSDictionary *c in cookies)
@@ -564,7 +639,7 @@ void importCookies(NSString *profile, NSData *json) {
   releaseRef(context);
   if (!importManager) {
     finishImport(@"The profile's cookies could not be reached.");
-    return;
+    return YES;
   }
   if (!import.visitor.visit) {
     import.visitor.base = (cef_base_ref_counted_t){sizeof(import.visitor), visitorAdd, visitorDrop, visitorOne, visitorAny};
@@ -583,6 +658,7 @@ void importCookies(NSString *profile, NSData *json) {
     if (importing && generation == asked2)
       finishImport(@"Chromium did not answer for every cookie.");
   });
+  return YES;
 }
 
 NSString *importResult(void) {

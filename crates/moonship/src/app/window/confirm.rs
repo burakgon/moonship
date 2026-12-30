@@ -377,7 +377,7 @@ impl Viewer {
             Matter::Rewind { route, terminal, item, files } => self.rewind_now(&route, terminal, &item, files),
             Matter::SetUp { route, terminal } => self.talks.set_up(&route, terminal),
             Matter::Ship(asking) => self.step_answered(view, asking, matches!(question.check, Some((_, true)))),
-            Matter::Browser(asked) => self.browser_go_on(view, asked),
+            Matter::Browser(asked) => self.browser_go_on(view, asked, matches!(question.check, Some((_, true)))),
             Matter::ForgetKey(id) => self.voice_forgotten(view, id),
             Matter::RemovePhone(id) => self.remove_phone(view, id),
             Matter::RemoveProject(removal) => self.remove_now(view, removal, question),

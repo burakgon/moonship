@@ -279,10 +279,16 @@ final class Computer: Identifiable {
     /// New work came in front of what is still opening, or something was
     /// done on its page since: what opens stays behind that.
     @ObservationIgnored var opensBehind = false
-    /// What the pages of its browser share, whichever Terminal they are beside.
+    /// The profiles of its browser, and what the pages of all of them share,
+    /// whichever Terminal they are beside.
+    @ObservationIgnored private(set) lazy var pageProfiles = PageProfiles(of: id)
     @ObservationIgnored private(set) lazy var pageHome = makePageHome()
     @ObservationIgnored var reaching: (connection: UUID, able: Bool)?
-    @ObservationIgnored private lazy var standaloneBrowser = Browser { [weak self] in self?.pageHome }
+    @ObservationIgnored private lazy var standaloneBrowser = Browser { [weak self] in
+        self?.pageHome
+    } profile: { [weak self] in
+        self?.pageProfile(beside: nil)
+    }
     var browser: Browser { selectedTerminal?.browser ?? standaloneBrowser }
     var browsers: [Browser] { [standaloneBrowser] + terminals.values.map(\.browser) }
 
@@ -1698,6 +1704,8 @@ final class Computer: Identifiable {
         } else if changedRows {
             projects.arrange(on: self)
         }
+        // A link that is pressed next opens in the profile of its project.
+        if newLink { Task { await readPageProfiles() } }
         if newLink, let terminal = selectedTerminal, terminal.ready { receivedGrid(terminal.id) }
     }
 

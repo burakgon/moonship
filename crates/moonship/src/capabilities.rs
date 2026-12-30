@@ -525,6 +525,8 @@ pub const TOPICS: &[Topic] = &[
             "browser status",
             "browser list",
             "browser open --background URL",
+            "browser profiles",
+            "browser open --profile NAME URL",
             "browser snapshot PAGE",
             "browser elements PAGE",
             "browser picked PAGE",
@@ -538,7 +540,7 @@ pub const TOPICS: &[Topic] = &[
             "browser screenshot PAGE FILE.png",
             "browser help",
         ],
-        detail: "Use a numeric page id. Inspect feedback and the chosen element before changing the page. Verify the result after navigation. See browser help for recording, attachments, navigation, viewport and DevTools.",
+        detail: "Use a numeric page id. Each page belongs to a browser profile with sign-ins of its own. Browser profiles lists those open to you, and --profile opens a page in the one the work needs. Inspect feedback and the chosen element before changing the page. Verify the result after navigation. See browser help for recording, attachments, navigation, viewport and DevTools.",
     },
     Topic {
         key: "connections",

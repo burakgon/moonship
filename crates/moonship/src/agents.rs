@@ -253,12 +253,16 @@ The agents on this computer and the user share its pages. They can interact
 with the same tabs at any time, including signed-in pages. The user may look
 from another computer: the page then stands in the window there, as `open`
 and `status` say, and still goes out from this computer, so `localhost` is
-the one you run on and every command works as ever. A page opens
-in the browser profile of your Terminal's project, with its cookies;
-`moonship browser profiles` lists them and `open --profile NAME` picks
-another. When the user points at elements of a page for you, read them
-with `moonship browser elements <page>`: selector, styles, HTML, size,
-note and picture of each.
+the one you run on and every command works as ever. When the user points at
+elements of a page for you, read them with `moonship browser elements <page>`:
+selector, styles, HTML, size, note and picture of each.
+
+A page is in a browser profile, which has cookies and sign-ins of its own. The
+user chooses which profiles are open to you. `moonship browser profiles` lists
+them: `allowed` marks yours, and `default` the one your pages open in. Pick
+another of yours with `open --profile NAME`. When a task needs a profile or a
+page that is not open to you, tell the user which and what for: they open it to
+you under Agents in Settings > Browser.
 Work in the pages the request is about. For an existing page, run
 `moonship browser list` first. Check its URL and use its numeric id.
 
@@ -871,7 +875,8 @@ Use one where it is clearer than words alone, and say what matters in words too:
 the terminal shows plain text. `moonship skill show` has all of them.
 
 For web links and local web apps, use `moonship browser open <url>`
-to open Chromium inside Moonship. All agents can use all tabs. To work
+to open Chromium inside Moonship. You can use every tab in the browser profiles
+that are open to you: `moonship browser profiles` lists them. To work
 on an existing page, use `moonship browser list` and its numeric page id.
 See `moonship browser help` for controls.
 

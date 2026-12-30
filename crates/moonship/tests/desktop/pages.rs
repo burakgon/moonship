@@ -383,8 +383,9 @@ fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can(
     // In four groups: what it does with the page, what finds in it and
     // plays it, how it shows, where else it goes. A blank page has nothing
     // to open elsewhere. Its size and its profile are menus of their own,
-    // listed after the rest; the stand-in browser keeps profiles as the
-    // Mac's does: the page is in Default.
+    // listed after the rest, and in that of its profile which agents may use
+    // it; the stand-in browser keeps profiles as the Mac's does: the page is
+    // in Default.
     assert_eq!(
         app.menu(),
         [
@@ -402,10 +403,13 @@ fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can(
             "Tablet Size",
             "Default",
             "Private",
-            "Browser Profiles…"
+            "New Profile",
+            "Browser Profiles…",
+            "Every Agent",
+            "Only You"
         ]
     );
-    assert_eq!(ticked(&mut app), ["Full Size", "Default"]);
+    assert_eq!(ticked(&mut app), ["Full Size", "Default", "Every Agent"]);
     // What holds stands at the end of each one's row; the menu reaches
     // back from the "…" it came from, which is drawn lit.
     let scene = app.scene();
@@ -418,7 +422,7 @@ fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can(
     app.choose("Phone Size");
     assert!(done(&mut app).contains(&format!("perform {number} phone")));
     app.menu_from(&format!("button {key}.page-menu"));
-    assert_eq!(ticked(&mut app), ["Phone Size", "Default"]);
+    assert_eq!(ticked(&mut app), ["Phone Size", "Default", "Every Agent"]);
     app.choose("Record Page");
     until(|| pages(&mut app)[0].2 == "tab recording |");
     app.click(&format!("button {key}.page-menu"));

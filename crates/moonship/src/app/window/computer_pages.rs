@@ -7,7 +7,9 @@
 //! come over with a press.
 use super::pages::{stand_in, told};
 use super::*;
+use crate::app::browser_agents::{Asker, Verdict, judge};
 use crate::app::browser_pane::elsewhere;
+use crate::app::browser_profiles::{DEFAULT, PRIVATE, said, there};
 use crate::app::shown::{self, Answers, There, Word};
 use crate::app::sidebar::Opening;
 use crate::app::windows::Role;
@@ -37,29 +39,34 @@ impl Viewer {
         self.connection.remote() && self.has_browser()
     }
 
-    /// The words that open a page in the browser of `computer` from Terminal
-    /// `from`, or a new one where `url` is none, once the browser has what it
-    /// takes for that.
-    pub(super) fn opens_on(&mut self, view: View, computer: &str, from: u32, url: Option<&str>) -> Result<String, String> {
-        self.browser_of(view, computer)?;
+    /// The words that open a page from Terminal `from`, or a new one where
+    /// `url` is none, in `profile`, as a page says one: where that is none, a
+    /// page of this computer opens where the browser was told that those of
+    /// the Terminal do. Once the browser has what it takes for that.
+    pub(super) fn opens_page_in(&mut self, view: View, profile: &str, from: u32, url: Option<&str>) -> Result<String, String> {
+        self.browser_of(view, profile)?;
         let (kind, url) = match url {
             None => ("new", String::new()),
             // A file, which a page is only where this App wrote it.
             Some(url) if super::drawn::is_ours(url) => ("show", format!(" {url}")),
             Some(url) => ("open", format!(" {url}")),
         };
-        Ok(if computer == "local" { format!("{kind} {from}{url}") } else { format!("{kind}-in @{computer} {from}{url}") })
+        Ok(if profile.is_empty() { format!("{kind} {from}{url}") } else { format!("{kind}-in {profile} {from}{url}") })
     }
 
-    /// Has the browser know that of a computer, with the way out for its
-    /// pages: why not, where that cannot be.
-    pub(super) fn browser_of(&mut self, view: View, computer: &str) -> Result<(), String> {
-        if computer == "local" {
+    /// Has the browser know the profile `profile` that a page is in or goes
+    /// to, with the way out for the pages of its computer: why not, where that
+    /// cannot be.
+    pub(super) fn browser_of(&mut self, view: View, profile: &str) -> Result<(), String> {
+        let (Some(computer), id) = there(profile) else {
             self.sync_browser_profiles(view);
             return Ok(());
-        }
+        };
         let route = self.route_of(computer).ok_or_else(|| format!("{computer} is not connected."))?;
         shown::port(&route).map_err(|error| format!("The way to {computer} could not be made: {error}."))?;
+        if !matches!(id, DEFAULT | PRIVATE) {
+            self.keeps_there(view, computer, id);
+        }
         self.sync_computers(view);
         Ok(())
     }
@@ -76,7 +83,8 @@ impl Viewer {
         let before = profiles.computers.len();
         let computers: Vec<J> = doors.into_iter().map(|(name, door)| {
             let folder = profiles.computer(&name).folder;
-            J::obj().with("name", name).with("folder", folder).with("door", u64::from(door))
+            let own = profiles.jars.iter().filter(|jar| jar.computer == name).map(|jar| J::obj().with("id", jar.id.as_str()).with("folder", jar.folder.as_str()));
+            J::obj().with("profiles", J::Arr(own.collect())).with("name", name).with("folder", folder).with("door", u64::from(door))
         }).collect();
         let gone: Vec<J> = profiles.gone.iter().map(J::from).collect();
         let words = J::obj().with("computers", computers).with("gone", gone).text();
@@ -112,7 +120,7 @@ impl Viewer {
         self.sync_computers(view);
         for (computer, word) in shown::hear() {
             match word {
-                Word::Asks { call, terminal, args } => self.page_asked(view, &computer, call, terminal, &args),
+                Word::Asks { call, terminal, args, who } => self.page_asked(view, &computer, call, terminal, &args, &who),
                 // Its site is not asked: a person has it in another window, or
                 // closed it there.
                 Word::Taken(page) => {
@@ -130,6 +138,7 @@ impl Viewer {
                 Word::Stands(true) => {
                     if computer != "local" {
                         let _ = self.browser(view, &format!("retry {computer}"));
+                        self.ask_profiles(view, &computer, &["list"], super::profiles_there::Then::Nothing);
                     }
                     windows::wake_all();
                 }
@@ -140,13 +149,36 @@ impl Viewer {
     }
 
     /// An agent in Terminal `terminal` of `computer` wants something of a
-    /// page: of that one's browser it has every page, and of no other any.
-    fn page_asked(&mut self, view: View, computer: &str, call: u32, terminal: u32, args: &[String]) {
+    /// page: of that one's browser it has the pages of the profiles that are
+    /// open to it, and of no other any. `who` says which agent it is, and what
+    /// is open to it (`browser_agents`).
+    fn page_asked(&mut self, view: View, computer: &str, call: u32, terminal: u32, args: &[String], who: &[u8]) {
         let Some(answers) = shown::answers(computer) else { return };
         let of = if computer == "local" { "" } else { computer };
-        let asked = self.browser_of(view, computer).and_then(|()| {
-            if let Some(told) = stand_in(|browser| browser.agent(of, terminal, args)) {
-                answers.give(call, told);
+        let asker = Asker::read(who).unwrap_or_else(|| self.asker_of_before(of, terminal));
+        let by = if of.is_empty() { "-" } else { of };
+        let args = match judge(&asker, of, args, |page| self.browser(view, &format!("page-profile {by} {terminal} {page}")).unwrap_or_default()) {
+            Verdict::Ask(args) => args,
+            Verdict::Told(told) => return answers.give(call, Ok(format!("{told}\n").into_bytes())),
+            Verdict::Refused(why, closed) => {
+                if let Some(id) = closed {
+                    self.offer_profile(view, computer, &asker, &id);
+                }
+                return answers.give(call, Err(why));
+            }
+        };
+        // Where a page opens in a profile of that computer, that has its place
+        // here from now on, by the name and the mark it has there.
+        let profile = args.iter().position(|arg| arg == "--profile").and_then(|at| args.get(at + 1)).cloned().unwrap_or_else(|| said(of, DEFAULT));
+        if let (Some(computer), id) = there(&profile)
+            && let Some(of) = asker.find(id)
+        {
+            self.jar_there(view, computer, id, &of.name, of.colour);
+        }
+        let lists = args.first().is_some_and(|word| word == "list").then_some(asker);
+        let asked = self.browser_of(view, &profile).and_then(|()| {
+            if let Some(told) = stand_in(|browser| browser.agent(of, terminal, &args)) {
+                answers.give(call, told.map(|told| shows(lists.as_ref(), told)));
                 return Ok(None);
             }
             let (mine, theirs) = UnixStream::pair().map_err(|error| error.to_string())?;
@@ -155,16 +187,30 @@ impl Viewer {
         });
         match asked {
             Ok(None) => {}
-            Ok(Some(told)) => gives(answers, call, told),
+            Ok(Some(told)) => gives(answers, call, told, lists),
             Err(why) => answers.give(call, Err(why)),
         }
+    }
+
+    /// Who asks, where the Core of the computer says nothing of that yet: of
+    /// another computer one that has all its pages in one profile; here an
+    /// agent that nobody knows.
+    fn asker_of_before(&mut self, of: &str, terminal: u32) -> Asker {
+        if !of.is_empty() {
+            return Asker::of_before();
+        }
+        let root = self.local_bar().and_then(|(_, bar)| bar.workspace_of(terminal)).map(|ws| ws.root.clone()).unwrap_or_default();
+        Asker::of(self.browser_profiles(), Some(""), "", &root)
     }
 
     /// A page of `computer` that another window shows opens in this one, at
     /// its address: once this window has it, that one lets go of it.
     fn page_comes(&mut self, view: View, computer: &str, there: &There) {
         let url = Some(there.url.as_str()).filter(|url| url.contains("://"));
-        let opened = self.opens_on(view, computer, there.terminal, url).and_then(|words| self.browser(view, &words));
+        // In the profile it is in there: a computer of before says none.
+        let of = if computer == "local" { "" } else { computer };
+        let id = if there.profile.is_empty() { DEFAULT } else { &there.profile };
+        let opened = self.opens_page_in(view, &said(of, id), there.terminal, url).and_then(|words| self.browser(view, &words));
         let number = match opened.map(|told| told.trim().parse::<u32>()) {
             Ok(Ok(number)) => number,
             Ok(Err(_)) => return self.toast_failed(view, "Cannot open the page here: the browser did not open it."),
@@ -315,8 +361,17 @@ impl Viewer {
     }
 }
 
+/// What the browser told, as whoever asks may read it: of a list of pages the
+/// rows by the profiles that are open to it.
+fn shows(lists: Option<&Asker>, told: Vec<u8>) -> Vec<u8> {
+    match lists {
+        Some(asker) => asker.lists(told),
+        None => told,
+    }
+}
+
 /// Hands on what the browser says to an agent, once it does.
-fn gives(answers: Answers, call: u32, mut told: UnixStream) {
-    let waits = move || answers.give(call, crate::browser::told(&mut told, ANSWERS));
+fn gives(answers: Answers, call: u32, mut told: UnixStream, lists: Option<Asker>) {
+    let waits = move || answers.give(call, crate::browser::told(&mut told, ANSWERS).map(|told| shows(lists.as_ref(), told)));
     let _ = std::thread::Builder::new().name("page-answer".into()).spawn(waits);
 }

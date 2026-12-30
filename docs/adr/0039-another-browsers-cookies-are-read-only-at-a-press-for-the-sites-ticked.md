@@ -25,3 +25,7 @@ From 0.29, Import Cookies… copies another browser's cookies into a browser pro
 - Cookies imported age as they would in their own browser; a site that signs the person out there does not sign them out here.
 - Linux has no browser profiles yet, and no import.
 - Clear Data… on a profile takes away every cookie it holds, imported ones too.
+
+## Addendum, 2026-12-31 (0.59): a whole profile, for the person alone
+
+The menu of a page's profile brings a whole profile of the person's own Chromium browser along, all its cookies and what its sites keep beside them ([ADR-0088](0088-a-person-chooses-a-pages-browser-profile-and-which-agents-may-use-it.md)). What was turned down here is right as it was: such a profile must not be signed in in the browser that agents drive. It is closed to every agent until the person opens it. Import Cookies… stays for single sites, and Linux has both.

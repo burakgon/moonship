@@ -39,6 +39,8 @@ internal enum class S(val stroke: List<String>, val fill: List<String> = emptyLi
     /** A menu's value: it opens a list up or down. */
     UpDown(listOf("m5.4 6.4 2.6-2.6 2.6 2.6", "m5.4 9.6 2.6 2.6 2.6-2.6")),
     Refresh(listOf("M13 8a5 5 0 1 1-1.6-3.7", "M13 3v2.8h-2.8")),
+    /** The browser's profile that keeps nothing: a hat over glasses. */
+    Private(listOf("M1.6 7.6h12.8", "M7.1 11.3a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0Z", "M13.1 11.3a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0Z", "M7.1 11h1.8"), listOf("M4.6 3h6.8l1 4h-8.8Z")),
 }
 
 @Composable

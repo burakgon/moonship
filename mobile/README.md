@@ -711,10 +711,24 @@ Swipe a page to close it.
 **The browser goes out from the computer.** `localhost:3000` is the server
 that runs there, and a page that only its network or its VPN reaches opens
 on the phone too. Under the address stands which computer it goes through.
-You sign in to a site once: that is kept on the phone, for each computer by
-itself. **Clear Browser Data…** on the computer's page signs you out of all
-of them, and they go as you remove the computer. While the computer is away
-its pages stay, and one that did not load comes by itself once it is back.
+While the computer is away its pages stay, and one that did not load comes by
+itself once it is back.
+
+**Another browser profile is one tap away.** The mark at the head of the
+address is the page's [browser profile](../docs/browser.md#browser-profiles):
+tap it and choose another, and the page opens again there. They are the
+computer's profiles, the ones you see in its window: Default, Private, which
+keeps nothing, and your own. The same menu has **Agents That May Use It**, **Use
+Work for This Project**, **New Profile…** and **Browser Profiles…**, which the
+computer's page in **…** has too. There you name a profile, give it a colour,
+choose its agents and say which projects and agents always open their pages in
+it. What you change is changed on the computer at once.
+
+You sign in to a site once: that is kept on the phone, for each profile of each
+computer by itself, and stays apart from what you signed in to on the computer.
+**Sign Out on This Phone…** on a profile's page ends it for that profile, **Clear
+Browser Data…** on the computer's page for all of them, and they go as you remove
+the computer.
 
 **…** holds Reload, Find in Page and Desktop Site, then Share… and
 **Mark Up and Send to Agent**, then Close Page. When a page did not load,

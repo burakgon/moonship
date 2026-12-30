@@ -71,6 +71,10 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                 Rule()
                 Detail(t(R.string.net_why), Modifier.testTag("manage-why"), icon = G.CircleQuestionMark) { fleet.open(Panel.Why(host)) }
             }
+            if (host.pageProfiles.list != null) {
+                Rule()
+                Detail(t(R.string.web_profiles), Modifier.testTag("manage-page-profiles"), icon = G.User) { fleet.open(PageProfilesPage(host)) }
+            }
             Rule()
             Detail(t(R.string.web_clear), Modifier.testTag("manage-clear"), icon = G.Globe) { clear = true }
         }

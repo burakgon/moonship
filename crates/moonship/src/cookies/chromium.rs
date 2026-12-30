@@ -216,7 +216,7 @@ pub fn read(file: &Path, wanted: &dyn Fn(&str) -> bool, password: Option<&[u8]>)
     .map_err(Failure::of_reader)?;
     // Not one opened: the key is not this browser's.
     if sealed_count > 0 && closed.len() == sealed_count {
-        return Err(if password.is_none() && cfg!(target_os = "macos") { Failure::KeychainMissing } else { Failure::WrongKey });
+        return Err(if password.is_none() { Failure::KeychainMissing } else { Failure::WrongKey });
     }
     Ok((cookies, closed))
 }

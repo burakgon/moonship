@@ -100,7 +100,7 @@ mod tests {
     use crate::app::sidebar::tests::{place, window};
 
     fn there(number: u32, terminal: u32, title: &str) -> There {
-        There { number, terminal, title: title.into(), url: format!("https://{title}.example.com/"), workspace: String::new(), typed: false, window: "studio".into(), here: true, away: false }
+        There { number, terminal, title: title.into(), url: format!("https://{title}.example.com/"), workspace: String::new(), profile: String::new(), typed: false, window: "studio".into(), here: true, away: false }
     }
 
     #[test]

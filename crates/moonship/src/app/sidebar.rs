@@ -32,6 +32,7 @@ pub mod parts;
 pub use parts::Goes;
 mod filled;
 mod page_marks;
+pub mod page_profile;
 mod pages_there;
 mod pulls;
 mod zoomed;
@@ -108,6 +109,8 @@ pub enum Button {
     Close(u32),
     /// What else can be done with a page, by its row key.
     PageMenu(u32),
+    /// The browser's profile a page is in: a menu has the others.
+    PageProfile(u32),
     /// A page fills the window, or what stands around it comes back.
     PageFill(u32),
     PageBack(u32),
@@ -157,6 +160,7 @@ impl Button {
             // "…" of a page beside them.
             Button::More => Icon::Down,
             Button::PageMenu(_) => Icon::More,
+            Button::PageProfile(_) => Icon::User,
             Button::PageFill(_) => Icon::Larger,
             Button::PageBack(_) => Icon::Smaller,
             Button::Form(true) => Icon::Chat,
@@ -191,6 +195,7 @@ impl Button {
             Button::Section(panel) => panel.name().into(),
             Button::Close(id) => format!("{id}.close"),
             Button::PageMenu(id) => format!("{id}.page-menu"),
+            Button::PageProfile(id) => format!("{id}.page-profile"),
             Button::PageFill(id) => format!("{id}.page-fill"),
             Button::PageBack(id) => format!("{id}.page-back"),
             Button::Form(true) => "show-chat".into(),
@@ -234,6 +239,8 @@ impl Button {
             Button::Section(panel) => return panel.tip(),
             Button::Close(_) => return hint("Close", Command::CloseTerminal).into(),
             Button::PageMenu(_) => "Point at an element, mark up, record, sizes and tools",
+            // The bar says which.
+            Button::PageProfile(_) => "Another browser profile for this page",
             Button::PageFill(_) => return hint("Fill the window with this page", Command::ZoomPane).into(),
             Button::PageBack(_) => return hint("Show again what stands around this page", Command::ZoomPane).into(),
             Button::Form(true) => return hint("Show the conversation as a chat", Command::SwitchForm).into(),
@@ -1286,7 +1293,7 @@ impl Bar {
             return None;
         }
         if let Some(button) = self.button_at(x, y) {
-            if let Some(tip) = self.action_tip(button).or_else(|| self.own_name_tip(button)).or_else(|| self.turned_tip(button)).or_else(|| self.pill_tip(button)) {
+            if let Some(tip) = self.action_tip(button).or_else(|| self.own_name_tip(button)).or_else(|| self.turned_tip(button)).or_else(|| self.pill_tip(button)).or_else(|| self.profile_tip(button)) {
                 return Some(Cow::Owned(tip));
             }
             return Some(button.tip());
@@ -2913,7 +2920,7 @@ impl Bar {
 
     /// What a page shows before its title: a red dot while it is recorded,
     /// the star of an agent working with it, or the globe.
-    pub(super) fn page_icon(&self, key: u32, r: Rect, points: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+    pub(super) fn page_icon(&self, key: u32, r: Rect, points: f64, marked: bool, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let mut p = Paint { marks, scale: self.scale };
         if self.browsers.recording(key) {
             let side = p.px(8.);
@@ -2923,7 +2930,7 @@ impl Bar {
             p.sized(r, Icon::Browser, points, theme.chrome.tertiary);
         } else if !self.browsers.agents(key).is_empty() {
             p.sized(r, Icon::Agent, points - 1., theme.accent());
-        } else if !self.page_profile_mark(key, r, points, theme, p.marks) {
+        } else if !(marked && self.page_profile_mark(key, r, points, theme, p.marks)) {
             p.sized(r, Icon::Browser, points, theme.chrome.secondary);
         }
     }
@@ -2956,13 +2963,16 @@ impl Bar {
         names.join(", ")
     }
 
-    /// Where the line over a page beside a Terminal has the button that fills
-    /// the window with it, its menu and its cross, from left to right.
-    fn page_buttons(&self, key: u32, line: Rect) -> [(Button, Rect); 3] {
+    /// Where the line over a page beside a Terminal has its profile, the
+    /// button that fills the window with it, its menu and its cross, from left
+    /// to right.
+    fn page_buttons(&self, key: u32, line: Rect) -> Vec<(Button, Rect)> {
         let side = self.px(20.);
         let close = Rect { x: line.x + line.width - side - self.px(6.), y: line.y + (line.height - side) / 2, width: side, height: side };
-        let before = |r: Rect| Rect { x: r.x - side - self.px(2.), ..r };
-        [(self.fill_button(key), before(before(close))), (Button::PageMenu(key), before(close)), (Button::Close(key), close)]
+        let before = |r: Rect, width: i32| Rect { x: r.x - width - self.px(2.), width, ..r };
+        let fill = before(before(close, side), side);
+        let profile = self.profile_on_line(key, line).map(|width| (Button::PageProfile(key), before(fill, width)));
+        profile.into_iter().chain([(self.fill_button(key), fill), (Button::PageMenu(key), before(close, side)), (Button::Close(key), close)]).collect()
     }
 
     /// The line over a page beside a Terminal: what it is, who works with
@@ -2970,7 +2980,9 @@ impl Bar {
     fn page_line_marks<'a>(&'a self, key: u32, line: Rect, theme: &Theme, marks: &mut Vec<Mark<'a>>) {
         let buttons = self.page_buttons(key, line);
         let first = buttons[0].1.x;
-        self.page_icon(key, Rect { x: line.x + self.px(12.), width: self.px(13.), ..line }, 13., theme, marks);
+        // Its profile is said by the button of it, where that is there.
+        let marked = !matches!(buttons[0].0, Button::PageProfile(_));
+        self.page_icon(key, Rect { x: line.x + self.px(12.), width: self.px(13.), ..line }, 13., marked, theme, marks);
         let front = self.selection() == Some(key);
         let x = line.x + self.px(32.);
         let end = self.draw_page_marks(key, line, first - self.px(4.), theme, marks).min(first - self.px(6.));
@@ -2984,7 +2996,10 @@ impl Bar {
             p.text(Rect { x: at, width: end - at, ..line }, &who, Style::Helper, Align::Start, theme.chrome.tertiary);
         }
         for (button, at) in buttons {
-            self.button_mark(button, at, if button == Button::PageMenu(key) { 14. } else { 13. }, theme, marks);
+            match button {
+                Button::PageProfile(_) => self.profile_marks(key, at, theme, marks),
+                _ => self.button_mark(button, at, if button == Button::PageMenu(key) { 14. } else { 13. }, theme, marks),
+            }
         }
     }
 

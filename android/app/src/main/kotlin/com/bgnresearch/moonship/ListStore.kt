@@ -125,7 +125,7 @@ internal class ListStore(private val fleet: Fleet) {
     private fun leave(host: Computer) {
         if (!host.told || !host.profile.isBridge) return
         val stock = host.stock(fleet, { it }, here = false, lost = false)
-        fleet.app.keepList(host.id) { StockKeeping.write(stock, seconds()) }
+        fleet.app.keep(name(host.id), host.id) { StockKeeping.write(stock, seconds()) }
     }
 
     fun gone(host: Computer) {

@@ -86,6 +86,8 @@ mod welcome;
 mod voice;
 mod aloud;
 mod browser_more;
+mod page_profile;
+mod profiles_there;
 mod said_sign;
 mod saying;
 mod sent_notes;
@@ -2798,7 +2800,7 @@ impl Viewer {
                         Command::Browser | Command::BrowserTab | Command::MarkupBrowser | Command::ReopenTab => {
                             self.browser_command(view, command);
                         }
-                        Command::BrowserProfiles | Command::ImportCookies | Command::PrivateBrowser | Command::PointAtElements => self.browser_more_command(view, command),
+                        Command::BrowserProfiles | Command::ImportCookies | Command::PrivateBrowser | Command::PointAtElements | Command::SwitchBrowserProfile => self.browser_more_command(view, command),
                         Command::Help => self.open(HELP),
                         Command::Welcome => self.open_welcome(view, None),
                         Command::SetUpAgents => self.ask_about_agents(view),
