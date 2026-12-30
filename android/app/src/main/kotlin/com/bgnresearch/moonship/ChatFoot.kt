@@ -177,7 +177,8 @@ private fun saying(room: ChatRoom): Saying {
 @Composable
 internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val writing = room.writing
-    val there = room.host.online
+    // Of a chat that is opened it is said at once that its computer is away; of one that was open once it has lasted, as who comes back to the app is connected again before anyone could read of it.
+    val there = !lasting(!room.host.online, room.host, already = true)
     val up = keyboardUp()
     val focuses = LocalFocusManager.current
     val focus = remember { FocusRequester() }
