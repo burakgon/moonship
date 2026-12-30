@@ -166,17 +166,17 @@ One list has every agent on every computer. Blue is at work, amber waits for you
 ## And then
 
 <table>
-<tr><td width="210"><b>Chat or terminal</b></td><td>The same conversation both ways. Change over whenever you like, also in the middle of an answer. <a href="docs/tour.md#as-a-chat-or-in-a-terminal">Chats</a></td></tr>
-<tr><td width="210"><b>Review it and ship it</b></td><td>Diffs with notes on their lines for the agent, commits, the pull request with its checks and threads, and Merge. <a href="docs/tour.md#review-it-and-ship-it">Review</a></td></tr>
-<tr><td width="210"><b>Tests told straight</b></td><td>“42 tests passed” is read from the commands themselves, never from what the agent says.</td></tr>
-<tr><td width="210"><b>Keys stay out of the chat</b></td><td>An agent that needs a token asks on a private card. The chat keeps only its name.</td></tr>
-<tr><td width="210"><b>A browser for you and them</b></td><td>Chromium beside the terminal. Point at an element on your site and say what should change. <a href="docs/browser.md">Browser</a></td></tr>
-<tr><td width="210"><b>MCP servers, written once</b></td><td>Every agent on the computer has them, with a switch for each. <a href="docs/agents.md#mcp-servers-for-every-agent">MCP</a></td></tr>
-<tr><td width="210"><b>Say it</b></td><td>Dictate with a Whisper model on your own computer.</td></tr>
-<tr><td width="210"><b>On a clock</b></td><td>The same task every weekday at nine, with every window closed.</td></tr>
-<tr><td width="210"><b>Dev, Test, Build</b></td><td>⌘R, and ports of its own for every workspace, so two of them run at once.</td></tr>
-<tr><td width="210"><b>Find anything</b></td><td>⌘P looks through projects, conversations, files and commands on all your computers.</td></tr>
-<tr><td width="210"><b>Up to date by itself</b></td><td>Moonship and your agents, on every computer, while your programs go on.</td></tr>
+<tr><td><b>Chat or terminal</b></td><td>The same conversation both ways. Change over whenever you like, also in the middle of an answer. <a href="docs/tour.md#as-a-chat-or-in-a-terminal">Chats</a></td></tr>
+<tr><td><b>Review it and ship it</b></td><td>Diffs with notes on their lines for the agent, commits, the pull request with its checks and threads, and Merge. <a href="docs/tour.md#review-it-and-ship-it">Review</a></td></tr>
+<tr><td><b>Tests told straight</b></td><td>“42 tests passed” is read from the commands themselves, never from what the agent says.</td></tr>
+<tr><td><b>Keys stay out of the chat</b></td><td>An agent that needs a token asks on a private card. The chat keeps only its name.</td></tr>
+<tr><td><b>A browser for you and them</b></td><td>Chromium beside the terminal. Point at an element on your site and say what should change. <a href="docs/browser.md">Browser</a></td></tr>
+<tr><td><b>MCP servers, written once</b></td><td>Every agent on the computer has them, with a switch for each. <a href="docs/agents.md#mcp-servers-for-every-agent">MCP</a></td></tr>
+<tr><td><b>Say it</b></td><td>Dictate with a Whisper model on your own computer.</td></tr>
+<tr><td><b>On a clock</b></td><td>The same task every weekday at nine, with every window closed.</td></tr>
+<tr><td><b>Dev, Test, Build</b></td><td>⌘R, and ports of its own for every workspace, so two of them run at once.</td></tr>
+<tr><td><b>Find anything</b></td><td>⌘P looks through projects, conversations, files and commands on all your computers.</td></tr>
+<tr><td><b>Up to date by itself</b></td><td>Moonship and your agents, on every computer, while your programs go on.</td></tr>
 </table>
 
 [**All of it, one after the other**](docs/tour.md)
@@ -202,11 +202,11 @@ The engine is some 9,600 lines of Rust that forbid `unsafe` code. Given the same
 ## Get it
 
 <table>
-<tr><td width="210"><b>Mac</b></td><td>macOS 26 or later on Apple silicon. <a href="https://github.com/burakgon/moonship/releases/latest/download/Moonship.dmg">Download</a>, open, drag it to Applications.</td></tr>
-<tr><td width="210"><b>Linux</b></td><td>x86-64, Wayland or X11. <a href="docs/linux.md">Install</a></td></tr>
-<tr><td width="210"><b>iPhone and iPad</b></td><td>You build the app from source for now. <a href="mobile/README.md">How</a> · <a href="mobile/KULLANIM.md">Türkçe</a></td></tr>
-<tr><td width="210"><b>Android</b></td><td>You build the app from source for now. <a href="android/README.md">How</a></td></tr>
-<tr><td width="210"><b>Your other computers</b></td><td><a href="docs/bridges.md">Add one</a> by its SSH address. A press puts Moonship on it, and that is all it needs.</td></tr>
+<tr><td><b>Mac</b></td><td>macOS 26 or later on Apple silicon. <a href="https://github.com/burakgon/moonship/releases/latest/download/Moonship.dmg">Download</a>, open, drag it to Applications.</td></tr>
+<tr><td><b>Linux</b></td><td>x86-64, Wayland or X11. <a href="docs/linux.md">Install</a></td></tr>
+<tr><td><b>iPhone and iPad</b></td><td>You build the app from source for now. <a href="mobile/README.md">How</a> · <a href="mobile/KULLANIM.md">Türkçe</a></td></tr>
+<tr><td><b>Android</b></td><td>You build the app from source for now. <a href="android/README.md">How</a></td></tr>
+<tr><td><b>Your other computers</b></td><td><a href="docs/bridges.md">Add one</a> by its SSH address. A press puts Moonship on it, and that is all it needs.</td></tr>
 </table>
 
 The Welcome page finds the agents you have and whether they are signed in, installs a missing one with its makers’ own line, and takes over your Ghostty or iTerm2 look. Moonship signs in nowhere for you: your agents use your own plans, as they do in a terminal.
