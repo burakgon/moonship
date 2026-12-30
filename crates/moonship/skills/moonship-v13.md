@@ -43,7 +43,8 @@ reply, and works in the folder you ran the command in. `moonship ask
 add --tab. Keep the receipt and watch `moonship inbox --wait 30 --json`
 while you work. Answer what you know with `moonship reply`, pass on to the
 user what is theirs to decide, collect each result with `moonship answer`
-and verify the work.
+and verify the work. Its row stays in the user's list until it is closed:
+once you are through with it, run `moonship close NUMBER`.
 
 `moonship open -- PROGRAM` opens an interactive program the same way. It has
 no receipt: read its screen with `moonship read` before you type into it.

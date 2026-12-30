@@ -1177,12 +1177,20 @@ impl Bar {
         }
     }
 
-    /// A Helper is listed while it works, asks something or has an answer
-    /// nobody read, and while it is the one in front.
-    pub(super) fn helper_shows(&self, id: u32) -> bool {
-        let running = self.facts.get(&id).is_some_and(|f| f.exited.is_none());
-        let plain = self.agent(id).is_none() && !self.conversation(id);
-        self.focus() == Some(id) || self.state(id) != State::Quiet || self.needs(id) || running && plain
+    /// Whether a Helper has a row under its opener: an agent as in a tab of
+    /// its own, from the moment it is opened until it is closed, and any other
+    /// program also while it runs. Never by what one looks at: a row that came
+    /// as one went to it, and went as one left, was found by nobody.
+    fn helper_shows(&self, id: u32) -> bool {
+        self.followed(id) || self.facts.get(&id).is_some_and(|facts| facts.exited.is_none())
+    }
+
+    /// The Terminals of a workspace that are tabs of it, in no order: without
+    /// the Helpers, each of which has a row and a tab of its own beside its
+    /// opener's.
+    pub(super) fn without_helpers<'a>(&'a self, ws: &'a Workspace) -> impl Iterator<Item = u32> + 'a {
+        let open = |id: u32| ws.terminals.contains(&id) && self.sidebar.contains(id);
+        ws.terminals.iter().copied().filter(move |&id| open(id) && !self.parent(id).is_some_and(open))
     }
 
     /// This computer's workspaces, those of a project together and its own
@@ -1410,27 +1418,26 @@ impl Bar {
     /// Whether the branch a workspace is on has a row for itself, since several
     /// conversations are on it, each with its own.
     pub(super) fn spreads(&self, ws: &Workspace) -> bool {
-        let tab = |id: u32| self.sidebar.contains(id) && self.parent(id).is_none_or(|parent| !ws.terminals.contains(&parent));
-        let talks = ws.terminals.iter().filter(|&&id| tab(id) && self.followed(id) && !self.rings(id));
-        !ws.temp && !own(ws) && ws.folder != ws.root && talks.count() > 1
+        !ws.temp && !own(ws) && ws.folder != ws.root && self.without_helpers(ws).filter(|&id| self.followed(id) && !self.rings(id)).count() > 1
     }
 
     fn entry(&self, ws: &Workspace, hue: usize, own: bool, order: &HashMap<u32, usize>) -> Entry {
-        let mut open: Vec<_> = ws.terminals.iter().copied().filter(|&id| self.sidebar.contains(id)).collect();
-        open.sort_by_key(|id| order.get(id).copied().unwrap_or(usize::MAX));
-        let last = self.projects.most_recent(&open).or_else(|| open.first().copied());
+        // A row says how its own goes and leads there. A Helper says and leads
+        // to itself, in a row under it: also where it was looked at last, or
+        // wants the user.
+        let mut tabs: Vec<_> = self.without_helpers(ws).collect();
+        tabs.sort_by_key(|id| order.get(id).copied().unwrap_or(usize::MAX));
+        let last = self.projects.most_recent(&tabs).or_else(|| tabs.first().copied());
         // The one that asks most of the user speaks for the workspace. Of
         // two that ask the same, the last used does. Where every agent
         // sleeps one of them does, and not a shell beside it.
         let sleeps = |id: u32| self.state(id) == State::Asleep;
-        let all_asleep = open.iter().any(|&id| sleeps(id)) && open.iter().all(|&id| sleeps(id) || !self.followed(id));
-        let speaks = open.iter().copied().filter(|&id| !all_asleep || sleeps(id)).max_by_key(|&id| (self.state(id), Some(id) == last));
+        let all_asleep = tabs.iter().any(|&id| sleeps(id)) && tabs.iter().all(|&id| sleeps(id) || !self.followed(id));
+        let speaks = tabs.iter().copied().filter(|&id| !all_asleep || sleeps(id)).max_by_key(|&id| (self.state(id), Some(id) == last));
         let state = speaks.map_or(State::Quiet, |id| self.state(id));
         let leaving = self.leaving.contains(&ws.id);
         let usual = self.projects.opens_on(Some(ws).filter(|ws| !ws.temp));
         let usual = usual.as_deref();
-        // Those a Helper opened are among its opener's already.
-        let tabs: Vec<_> = open.iter().copied().filter(|&id| self.parent(id).is_none_or(|parent| !open.contains(&parent))).collect();
         let mut agents: Vec<_> = tabs.iter().copied().filter(|&id| !leaving && self.followed(id)).map(|id| self.agent_row(id, usual)).collect();
         // The piece of work goes by its first agent, and no other program is
         // one for wanting the user.
@@ -1451,8 +1458,7 @@ impl Bar {
             })
             .collect::<Vec<_>>();
         let asks = |state: State| usize::from(state >= State::PlanNeedsYou);
-        let waiting = open.iter().map(|&id| asks(self.state(id))).sum::<usize>()
-            + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
+        let waiting = tabs.iter().map(|&id| asks(self.state(id))).chain(helpers.iter().map(|helper| asks(helper.state))).sum();
         let bare = tabs.iter().filter(|&&id| !agents.iter().any(|agent| agent.terminal == id));
         let shells = bare.map(|&id| self.agent_times(id).wrote).max().unwrap_or(0);
         let main = !ws.temp && (own || list::own(ws));
@@ -1566,7 +1572,8 @@ impl Bar {
     /// number, and the workspace it is in, as they were told last.
     pub fn told_last(&self, computer: &str, id: u32) -> Option<(String, Option<String>)> {
         let group = self.list.groups.iter().find(|group| group.name == computer && group.lost())?;
-        let entry = group.rows.iter().find(|entry| entry.agents().any(|agent| agent == id) || entry.terminal == Some(id) || entry.last == Some(id))?;
+        let helps = |entry: &Entry| entry.helpers.iter().any(|helper| helper.terminal == id);
+        let entry = group.rows.iter().find(|entry| entry.agents().any(|agent| agent == id) || entry.terminal == Some(id) || entry.last == Some(id) || helps(entry))?;
         Some((group.keeper.clone(), Some(entry.workspace.clone()).filter(|id| !id.is_empty())))
     }
 
@@ -3276,29 +3283,143 @@ mod tests {
         assert_eq!(goes(&mut bar), [1, 4, 5, 6]);
     }
 
+    /// The agent in Terminal 1 opened these as its Helpers, which are in its
+    /// workspace, as its Core tells it.
+    pub(super) fn helps(bar: &mut Bar, helpers: &[(u32, u32)]) {
+        let mut layout = crate::layout::Layout::default();
+        bar.ids().into_iter().filter(|&id| bar.parent(id).is_none()).for_each(|id| layout.add(id));
+        helpers.iter().for_each(|&(helper, opener)| layout.add_helper(helper, opener));
+        bar.sidebar.helpers = layout.sidebar().helpers;
+        for &(helper, opener) in helpers {
+            let ws = bar.projects.workspaces.iter_mut().find(|ws| ws.terminals.contains(&opener)).unwrap();
+            ws.terminals.retain(|&id| id != helper);
+            ws.terminals.push(helper);
+        }
+        bar.projects.index();
+    }
+
     #[test]
-    fn a_helper_is_listed_while_it_works_or_is_in_front() {
+    fn a_helper_is_listed_until_it_is_closed_and_no_look_changes_the_list() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
         agent(&mut bar, 1, "working", "Asking codex");
-        let mut layout = crate::layout::Layout::default();
-        layout.add(1);
-        layout.add_helper(2, 1);
-        bar.sidebar.helpers = layout.sidebar().helpers;
+        helps(&mut bar, &[(2, 1)]);
         agent(&mut bar, 2, "working", "Reading render.rs");
         let helpers = |bar: &Bar| bar.entries()[0].helpers.iter().map(|h| (h.terminal, h.line.clone())).collect::<Vec<_>>();
         assert_eq!(helpers(&bar), [(2, "Reading render.rs".into())]);
+        // Its answer nobody read, then read; and whatever is in front.
+        for (status, line, unseen) in [("done", "Looks right", vec![2]), ("idle", "Looks right", vec![])] {
+            agent(&mut bar, 2, status, line);
+            bar.sidebar.unseen = unseen;
+            for front in [1, 2, 1] {
+                bar.look_at(front);
+                assert_eq!(helpers(&bar), [(2, line.into())], "{status} {front}");
+                assert_eq!(names(&mut bar), ["workspace orbit", "agent 1", "helper 2"], "{status} {front}");
+            }
+        }
+        // Its program ended: it is there to be read, until it is closed.
+        bar.facts.get_mut(&2).unwrap().exited = Some(0);
+        assert_eq!(helpers(&bar), [(2, "Ended".into())]);
+        // One that a Helper asks is listed once, under the same agent.
         agent(&mut bar, 2, "idle", "Looks right");
-        assert!(helpers(&bar).is_empty());
-        bar.look_at(2);
-        assert_eq!(helpers(&bar), [(2, "Looks right".into())]);
-        // One that a Helper asks is listed once, though both are in the
-        // workspace.
-        layout.add_helper(3, 2);
-        bar.sidebar.helpers = layout.sidebar().helpers;
-        bar.projects.workspaces[0].terminals = vec![1, 2, 3];
-        bar.sidebar.rows.extend([Node::Terminal(2), Node::Terminal(3)]);
+        helps(&mut bar, &[(2, 1), (3, 2)]);
         agent(&mut bar, 3, "working", "Running the tests");
         assert_eq!(helpers(&bar), [(2, "Looks right".into()), (3, "Running the tests".into())]);
+        // Another program is there while it runs, a look or none.
+        helps(&mut bar, &[(4, 1)]);
+        bar.facts.insert(4, Facts { id: 4, program: "node".into(), title: "npm run dev".into(), ..Facts::default() });
+        assert_eq!(bar.entries()[0].helpers.iter().map(|h| h.terminal).collect::<Vec<_>>(), [4]);
+        bar.facts.get_mut(&4).unwrap().exited = Some(0);
+        for front in [1, 4] {
+            bar.look_at(front);
+            assert!(bar.entries()[0].helpers.is_empty(), "{front}");
+        }
+    }
+
+    /// Of a piece of work with one agent, whose row led to the tab used last:
+    /// a Helper is none of its tabs.
+    #[test]
+    fn a_row_leads_to_its_own_conversation_whichever_helper_of_it_was_looked_at_or_wants_the_person() {
+        let mut bar = listing(&[("game", "", "game", "", &[]), ("game", "", "Name the game", "", &[1])]);
+        bar.projects.workspaces[1].own = false;
+        agent(&mut bar, 1, "working", "Asking two others");
+        helps(&mut bar, &[(2, 1), (3, 1)]);
+        agent(&mut bar, 2, "idle", "Too long");
+        let goes = |bar: &mut Bar| {
+            let rows = names(bar);
+            assert_eq!(rows, ["workspace game", "workspace Name_the_game", "helper 2", "helper 3"], "{:?}", bar.focus());
+            let ws = bar.projects.workspaces[1].clone();
+            (press(bar, "workspace local.Name_the_game"), press(bar, "helper local.2"), bar.row_opens(&ws.id), bar.workspace_terminal(&ws))
+        };
+        let helper = |terminal| Some(Action::Helper { computer: "local".into(), terminal });
+        for (status, unseen) in [("working", vec![]), ("done", vec![3]), ("blocked", vec![3]), ("error", vec![3])] {
+            agent(&mut bar, 3, status, "Five names");
+            bar.sidebar.unseen = unseen;
+            for front in [1, 2, 3] {
+                bar.look_at(front);
+                assert_eq!(goes(&mut bar), (open("Name the game", Some(1)), helper(2), Some(1), Some(1)), "{status} {front}");
+            }
+        }
+        // How it goes is its own to say, and each that waits is counted once.
+        let row = bar.entries().remove(1);
+        assert_eq!((row.state, row.line.as_str(), row.waiting), (State::Working, "Asking two others", 1));
+        // A shell of its own is one of its tabs, as ever.
+        bar.sidebar.rows.push(Node::Terminal(4));
+        bar.projects.workspaces[1].terminals.push(4);
+        bar.projects.index();
+        bar.facts.insert(4, Facts { id: 4, program: "zsh".into(), ..Facts::default() });
+        bar.look_at(4);
+        assert_eq!(goes(&mut bar), (open("Name the game", Some(4)), helper(2), Some(4), Some(4)));
+    }
+
+    /// A shell can open one too. What it is opened for keeps its row in sight.
+    #[test]
+    fn a_shell_with_a_helper_is_no_empty_row_and_says_nothing_of_it() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[]), ("orbit", "/ws/plain", "Plain", "ms/plain", &[1])]);
+        bar.facts.insert(1, Facts { id: 1, program: "zsh".into(), ..Facts::default() });
+        bar.list.seeing.hide_empty = true;
+        assert_eq!(names(&mut bar), ["workspace orbit"]);
+        helps(&mut bar, &[(2, 1)]);
+        for status in ["working", "idle"] {
+            agent(&mut bar, 2, status, "Reading");
+            assert_eq!(names(&mut bar), ["workspace orbit", "workspace Plain", "helper 2"], "{status}");
+            assert_eq!((bar.entries()[1].state, press(&bar, "workspace local.Plain")), (State::Quiet, open("Plain", Some(1))));
+        }
+    }
+
+    /// Nobody knows what goes on there, but which rows there are was told.
+    #[test]
+    fn the_helpers_of_a_computer_that_does_not_answer_keep_their_rows() {
+        let mut there = listing(&[("notes", "", "notes", "main", &[1])]);
+        helps(&mut there, &[(2, 1)]);
+        agent(&mut there, 1, "working", "Asking codex");
+        agent(&mut there, 2, "blocked", "Allow edit?");
+        // Of today, so that its project's drawer is open.
+        wrote(&mut there, &[(1, 600), (2, 600)]);
+        let mut bar = listing(&[]);
+        bar.lay_out((1280, 1200), 1.);
+        for (status, told) in [("online", true), ("retrying", false), ("online", true)] {
+            bar.groups_changed("local", vec![Group::local(), there.group("workbench", status, "")]);
+            let helper = &bar.list.groups[1].rows[0].helpers[0];
+            assert_eq!((helper.terminal, helper.under, helper.told, helper.state == State::Waiting), (2, Some(1), told, told), "{status}");
+            assert_eq!(press(&bar, "helper workbench.2"), Some(Action::Helper { computer: "workbench".into(), terminal: 2 }), "{status}");
+        }
+        bar.groups_changed("local", vec![Group::local(), there.group("workbench", "retrying", "")]);
+        assert_eq!(bar.told_last("workbench", 2).unwrap().1.as_deref(), Some("id-notes"));
+    }
+
+    /// A row is never under the line of the older ones while a Helper of it is
+    /// what one looks at.
+    #[test]
+    fn a_row_whose_helper_is_in_front_is_no_older_one() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3])]);
+        (1..=3).for_each(|id| agent(&mut bar, id, "idle", ""));
+        helps(&mut bar, &[(4, 2)]);
+        agent(&mut bar, 4, "idle", "");
+        wrote(&mut bar, &[(1, 600), (2, 90_000), (3, 180_000)]);
+        bar.look_at(1);
+        assert_eq!(names(&mut bar), ["workspace orbit", "agent 1", "older orbit"]);
+        bar.look_at(4);
+        assert_eq!(names(&mut bar), ["workspace orbit", "agent 1", "agent 2", "helper 4", "agent 3"]);
     }
 
     #[test]

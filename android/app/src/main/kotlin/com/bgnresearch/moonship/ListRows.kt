@@ -101,8 +101,9 @@ internal class Tab(
      * wants the person. */
     val followed get() = isAgent(facts) || signal != Signal.None || unseen
 
-    /** A Helper is listed while it works, asks or has an answer nobody read, and while it is the one open. */
-    fun shows(front: Int?) = front == id || signal != Signal.None || unseen || !ended && !reports
+    /** As a Helper it has a row under its opener: an agent as in a tab of its own, from the moment it is opened until it is closed, any other program also while it runs. Never by what is
+     * open here: a row that came as one went to it, and went as one left, was found by nobody. */
+    val helps get() = followed || !ended
 
     /** What it says: what its agent asks or says, or what runs there. */
     val says: Said get() {
@@ -192,9 +193,12 @@ internal class Agent(
     var shared = 0
 }
 
-/** A Helper at work, under the agent that opened it. */
+/** A Helper, under the agent that opened it. */
 internal class Helper(val terminal: Int, val maker: AgentProgram?, val under: Int?, val name: String, val line: Said, val signal: Signal,
-    val made: String? = maker?.label, val tells: Said = Said(), val since: Long? = null, val mark: RowMark = RowMark.Talk(maker?.chatName))
+    val made: String? = maker?.label, val tells: Said = Said(), val since: Long? = null, val time: Wrote = NEVER, val mark: RowMark = RowMark.Talk(maker?.chatName))
+
+/** Whether [id] is a Helper that one of [those] opened, or a Helper of one: it has a row and a tab of its own beside theirs. */
+internal fun Sidebar.helps(id: Int, those: Collection<Int>) = generateSequence(parents[id]) { parents[it] }.any { it in those }
 
 /** What stands at the head of a row and says what it is. */
 internal sealed interface RowMark {
@@ -222,7 +226,7 @@ internal class Entry(
     val time: Wrote = NEVER,
     /** A pinned Terminal is in it. */
     val pinned: Boolean = false,
-    /** The Terminal used last in it; none where nothing is open there. */
+    /** The tab used last in it, no Helper; none where nothing is open there. */
     val last: Int? = null,
     /** When a person last gave a command to a shell that is open in it: that has no row. */
     val shells: Long = 0,
@@ -250,7 +254,7 @@ internal data class Plain(val terminal: Int, val name: String, val ended: Boolea
 /** Those of [workspace], in the order of its tabs. */
 internal fun plain(workspace: WorkspaceInfo, sidebar: Sidebar, tabs: Map<Int, Tab>): List<Plain> {
     val open = sidebar.ordered.filter { it in workspace.terminals && it in tabs }
-    return open.filter { id -> generateSequence(sidebar.parents[id]) { sidebar.parents[it] }.none { it in open } }.map(tabs::getValue).filterNot { it.followed }.map {
+    return open.filterNot { sidebar.helps(it, open) }.map(tabs::getValue).filterNot { it.followed }.map {
         // A bare shell goes by its name: the project is said over it.
         val shell = it.facts.label.trim().removePrefix("-")
         Plain(it.id, if (it.facts.name.isBlank() && shell in shells) shell else it.name, it.ended)
@@ -357,7 +361,9 @@ internal class AgentRow(computer: String, depth: Int, val entry: Entry, val agen
     val since: Long? get() = if (agent.signal.rests) agent.time.ago else agent.since
 }
 
-internal class HelperRow(computer: String, depth: Int, val entry: Entry, val helper: Helper) : Row(computer, "h/${helper.terminal}", depth)
+internal class HelperRow(computer: String, depth: Int, val entry: Entry, val helper: Helper) : Row(computer, "h/${helper.terminal}", depth) {
+    val since: Long? get() = if (helper.signal.rests) helper.time.ago else helper.since
+}
 
 /** A folder without a project that has shells alone, or none now and a conversation that is kept for it. */
 internal class FolderRow(computer: String, val entry: Entry) : Row(computer, "f/" + entry.workspace.id.ifEmpty { entry.workspace.folder }) {

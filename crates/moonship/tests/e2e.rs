@@ -12496,11 +12496,13 @@ fn told_where(place: &str, call: &str, names: &str) -> String {
          \x20   moonship ask --async --json @NUMBER \"follow-up\"      goes on with the same agent\n\
          \x20   moonship inbox --wait 30 --json                      questions and results\n\
          \x20   moonship reply RECEIPT \"text\"                       answers a question\n\
-         \x20   moonship answer RECEIPT                              collects a result\n\n\
+         \x20   moonship answer RECEIPT                              collects a result\n\
+         \x20   moonship close NUMBER                                closes one you are through with\n\n\
          Each agent opens under your Terminal, where the user can follow it, and works in\n\
          the folder you run the command in. Keep each receipt until you have its result,\n\
-         and pass on to the user what is theirs to decide. Write to the agents you started\n\
-         and to one the user names: the others work for the user on something else.\n\
+         and pass on to the user what is theirs to decide. Its row stays in the user's list\n\
+         until it is closed. Write to the agents you started and to one the user names: the\n\
+         others work for the user on something else.\n\
          `moonship open -- <command>...` opens an interactive program the same way.\n\n\
          When you need a key or a password, ask the user on a private card:\n\
          `moonship secret ask \"npm token\" --why \"to publish\"` prints a file's path.\n\

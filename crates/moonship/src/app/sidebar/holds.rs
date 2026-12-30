@@ -688,31 +688,31 @@ mod tests {
         // Alone, the main window has it all.
         let (listed, bar) = see(&MAIN, &[]);
         assert_eq!(listed, lit(&all, "workspace orbit"));
-        assert_eq!((bar.focus(), bar.workspace_tabs().0, source(&bar)), (Some(1), vec![vec![1], vec![2]], Some("id-orbit")));
+        assert_eq!((bar.focus(), bar.workspace_tabs(), source(&bar)), (Some(1), vec![vec![1], vec![2]], Some("id-orbit")));
         // Nothing moves in its list as others open, nor in its numbers; in
         // front is the first of what stayed.
         let open = [orbit.clone(), port.clone(), api.clone()];
         let (listed, bar) = see(&MAIN, &open);
         assert_eq!(listed, lit(&all, "workspace atlas"));
         assert_eq!(numbers(&bar), ["id-orbit", "id-skip", "start 7", "id-fix", "id-atlas", "id-port", "id-api", "id-notes"]);
-        assert_eq!((bar.focus(), bar.workspace_tabs().0, source(&bar)), (Some(5), vec![vec![5]], Some("id-atlas")));
+        assert_eq!((bar.focus(), bar.workspace_tabs(), source(&bar)), (Some(5), vec![vec![5]], Some("id-atlas")));
         // The project's: its own folder, the pinned one and the others, and
         // nothing that is without a project, also in its own folder.
         let (listed, bar) = see(&orbit, &open);
         assert_eq!(listed, lit(&all[..4], "workspace orbit"));
         assert_eq!(numbers(&bar), ["id-orbit", "id-skip", "start 7", "id-fix"]);
-        assert_eq!((bar.focus(), bar.workspace_tabs().0, source(&bar)), (Some(1), vec![vec![1], vec![2]], Some("id-orbit")));
+        assert_eq!((bar.focus(), bar.workspace_tabs(), source(&bar)), (Some(1), vec![vec![1], vec![2]], Some("id-orbit")));
         // A workspace's: its row under the heading of its project.
         let (listed, bar) = see(&port, &open);
         assert_eq!(listed, ["project atlas", "workspace port*"]);
         assert_eq!(numbers(&bar), ["id-port"]);
-        assert_eq!((bar.focus(), bar.workspace_tabs().0, source(&bar)), (Some(6), vec![vec![6]], Some("id-atlas")));
+        assert_eq!((bar.focus(), bar.workspace_tabs(), source(&bar)), (Some(6), vec![vec![6]], Some("id-atlas")));
         // That of a folder without a project: its row in the drawer of all
         // those. Work kept from it goes to the project its folder is in.
         let (listed, bar) = see(&api, &open);
         assert_eq!(listed, ["project No_Project", "temp api*"]);
         assert_eq!(numbers(&bar), ["id-api"]);
-        assert_eq!((bar.focus(), bar.workspace_tabs().0, source(&bar)), (Some(7), vec![vec![7]], Some("id-orbit")));
+        assert_eq!((bar.focus(), bar.workspace_tabs(), source(&bar)), (Some(7), vec![vec![7]], Some("id-orbit")));
         // A workspace that left its project's window still has its row there.
         let (listed, bar) = see(&orbit, &[orbit.clone(), own("id-orbit"), own("id-skip")]);
         assert_eq!((listed, bar.focus()), (lit(&all[..4], "workspace fix"), Some(3)));
@@ -735,10 +735,10 @@ mod tests {
         // tabs of it beside it.
         bar.show_new_work(Some(Page { of: Some("id-orbit".into()), behind: false }));
         assert!(!rows(&mut bar).iter().any(|row| row.ends_with('*')));
-        assert_eq!(bar.workspace_tabs().0, Vec::<Vec<u32>>::new());
+        assert_eq!(bar.workspace_tabs(), Vec::<Vec<u32>>::new());
         bar.show_new_work(Some(Page { of: Some("id-atlas".into()), behind: false }));
         assert!(rows(&mut bar).contains(&"workspace atlas*".to_owned()));
-        assert_eq!(bar.workspace_tabs().0, [vec![5]]);
+        assert_eq!(bar.workspace_tabs(), [vec![5]]);
         bar.show_new_work(None);
         // Each has one: none is left to offer.
         bar.tell_windows(vec![orbit.clone(), atlas]);
@@ -784,7 +784,7 @@ mod tests {
         tell(&core, &mut main);
         tell(&core, &mut other);
         assert_eq!((main.focus(), other.focus()), (Some(8), Some(9)));
-        assert_eq!(other.workspace_tabs().0, [vec![3], vec![9]]);
+        assert_eq!(other.workspace_tabs(), [vec![3], vec![9]]);
         // Looking at what is in another window is no way to have it here.
         main.look_at(9);
         assert_eq!((main.focus(), main.asked_for(9)), (Some(8), None));
@@ -818,7 +818,7 @@ mod tests {
         tell(&core, &mut main);
         tell(&core, &mut other);
         assert_eq!((main.focus(), other.focus(), other.nothing()), (Some(8), None, true));
-        assert!(other.workspace_tabs().0.is_empty());
+        assert!(other.workspace_tabs().is_empty());
         // One that comes later is shown as it comes.
         core.add(10);
         core.workspaces.insert(10, "id-fix".into());

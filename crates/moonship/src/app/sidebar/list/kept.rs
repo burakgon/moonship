@@ -234,11 +234,14 @@ fn write(all: &[Told], dated: bool) -> String {
             let line = Line::new("row").text(&entry.workspace).text(&entry.root).text(&entry.project).text(&entry.name).text(&entry.aside).text(&entry.folder).text(&entry.issue).text(&entry.letters);
             let line = line.number(entry.hue).number(entry.shared).maybe(entry.terminal).maybe(entry.last).times(entry.times).times(entry.whole).put(entry.put);
             line.flags(&[entry.own, entry.temp, entry.apart, entry.archived, entry.pinned, entry.lifted, entry.muted]).number(entry.shells).end(&mut out);
-            for agent in &entry.agents {
-                let line = Line::new("agent").number(agent.terminal).text(&agent.who).text(&agent.name).number(agent.shared).maybe(agent.hue).times(agent.times).put(agent.put);
+            let mut told = |line: Line, agent: &Agent| {
+                let line = line.number(agent.terminal).text(&agent.who).text(&agent.name).number(agent.shared).maybe(agent.hue).times(agent.times).put(agent.put);
                 // The first was whether its mark is told (0.50.0): it always is.
                 line.flags(&[true, agent.rings, agent.muted, agent.pinned]).end(&mut out);
-            }
+            };
+            entry.agents.iter().for_each(|agent| told(Line::new("agent"), agent));
+            // Told since 0.56: an older version passes over them.
+            entry.helpers.iter().for_each(|helper| told(Line::new("helper").maybe(helper.under), helper));
         }
     }
     out
@@ -276,9 +279,12 @@ fn read(text: &str) -> Vec<Told> {
                 row = read.is_some();
                 all.last_mut().map(|told| &mut told.group.rows).into_iter().for_each(|rows| rows.extend(read.clone()));
             }
-            Some("agent") if row => {
-                let agents = all.last_mut().and_then(|told| told.group.rows.last_mut()).map(|entry| &mut entry.agents);
-                agents.into_iter().for_each(|agents| agents.extend(agent_from(&mut fields)));
+            Some(what @ ("agent" | "helper")) if row => {
+                let Some(entry) = all.last_mut().and_then(|told| told.group.rows.last_mut()) else { continue };
+                match what {
+                    "agent" => entry.agents.extend(agent_from(&mut fields)),
+                    _ => entry.helpers.extend(fields.maybe().and_then(|under| Some(Helper { under, agent: agent_from(&mut fields)? }))),
+                }
             }
             _ => {}
         }
@@ -390,18 +396,21 @@ impl Kept {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{agent, listing, wrote};
+    use super::super::tests::{agent, helps, listing, wrote};
     use super::*;
 
     /// A computer with a project that has a piece of work with two agents,
-    /// one of which asks, a row put away, and one that is on its way.
+    /// one of which asks and one has a Helper, a row put away, and one that is
+    /// on its way.
     fn workbench() -> (Group, String) {
         let mut bar = listing(&[("notes", "", "notes", "main", &[1]), ("notes", "/w/sync", "Sync across ağ", "ms/sync", &[2, 3]), ("orbit", "", "orbit", "main", &[4])]);
         agent(&mut bar, 1, "idle", "Finished the list");
         agent(&mut bar, 2, "blocked", "May I delete secret.txt?");
         agent(&mut bar, 3, "working", "Reading");
         agent(&mut bar, 4, "idle", "");
-        wrote(&mut bar, &[(1, 600), (2, 60), (3, 7200), (4, 90_000)]);
+        helps(&mut bar, &[(5, 3)]);
+        agent(&mut bar, 5, "working", "Counting");
+        wrote(&mut bar, &[(1, 600), (2, 60), (3, 7200), (4, 90_000), (5, 7200)]);
         let done = Placed { put: Put::Snoozed(crate::core::seconds() + 3600), at: 100, why: crate::rows::Why::Person };
         bar.sidebar.list = crate::rows::Told { marks: vec![(Row::Terminal(1), done)], ..Default::default() };
         bar.sidebar.pinned = vec![3];
@@ -418,15 +427,18 @@ mod tests {
         kept.hear(&[Group::local(), told.clone()], |_| Some(projects.clone()));
         assert_eq!(kept.names().collect::<Vec<_>>(), ["workbench"]);
         let text = write(&kept.all, true);
-        for said in ["Finished the list", "secret.txt", "Reading", "hello"] {
+        for said in ["Finished the list", "secret.txt", "Reading", "Counting", "hello"] {
             assert!(!text.contains(said), "{said}: {text}");
         }
         // Each row reads back as it was, and says how old it is.
         let all = read(&text);
         assert_eq!(write(&all, true), text);
         let read = &all[0].group;
-        let rows = |group: &Group| group.rows.iter().map(|entry| (entry.name.clone(), entry.times, entry.last, entry.agents.iter().map(|agent| (agent.terminal, agent.times, agent.put, agent.pinned)).collect::<Vec<_>>())).collect::<Vec<_>>();
+        let agents = |entry: &Entry| entry.agents.iter().map(|agent| (agent.terminal, agent.times, agent.put, agent.pinned)).collect::<Vec<_>>();
+        let helpers = |entry: &Entry| entry.helpers.iter().map(|helper| (helper.under, helper.terminal, helper.name.clone(), helper.times)).collect::<Vec<_>>();
+        let rows = |group: &Group| group.rows.iter().map(|entry| (entry.name.clone(), entry.times, entry.last, agents(entry), helpers(entry))).collect::<Vec<_>>();
         assert_eq!(rows(read), rows(&Group { rows: told.rows.iter().filter(|entry| entry.coming.is_none()).cloned().collect(), ..told.clone() }));
+        assert_eq!(read.rows.iter().flat_map(helpers).map(|(under, id, ..)| (under, id)).collect::<Vec<_>>(), [(Some(3), 5)]);
         assert!(read.lost() && read.heard > 0 && read.rows.iter().all(|entry| !entry.state.signed() && entry.line.is_empty()));
         // While the way there is broken it stays as it is; it leaves the list
         // with the person's own word, and new work has it all the same.

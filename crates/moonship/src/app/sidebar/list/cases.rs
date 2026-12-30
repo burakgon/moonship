@@ -13,12 +13,11 @@ struct Computer {
     how: String,
     bar: Bar,
     layout: Layout,
-    helpers: Vec<(u32, u32)>,
 }
 
 impl Computer {
     fn new(name: &str, how: &str) -> Computer {
-        Computer { name: name.into(), how: how.into(), bar: listing(&[]), layout: Layout::default(), helpers: vec![] }
+        Computer { name: name.into(), how: how.into(), bar: listing(&[]), layout: Layout::default() }
     }
 
     /// Takes in a line that says what is there.
@@ -101,7 +100,12 @@ impl Computer {
             }
             ("bell", _) => bar.facts.get_mut(&id).unwrap().inferred = true,
             ("ended", _) => bar.facts.get_mut(&id).unwrap().exited = Some(0),
-            ("helper", &[_, opener]) => self.helpers.push((id, opener.parse().unwrap())),
+            // It is among the Terminals of its workspace, as a computer tells it.
+            ("helper", &[_, opener]) => {
+                let opener = opener.parse().unwrap();
+                bar.projects.workspaces.iter_mut().filter(|ws| ws.terminals.contains(&opener)).for_each(|ws| ws.terminals.push(id));
+                layout.add_helper(id, opener);
+            }
             ("unseen", _) => bar.sidebar.unseen.push(id),
             // The window remembers what it had in front.
             ("front", _) => {
@@ -133,7 +137,6 @@ impl Computer {
 
     /// Its list as it is told once all is known of it.
     fn tells(&mut self) {
-        self.helpers.iter().for_each(|&(helper, opener)| self.layout.add_helper(helper, opener));
         let told = self.layout.sidebar();
         (self.bar.sidebar.rows, self.bar.sidebar.helpers, self.bar.sidebar.focus) = (told.rows, told.helpers, told.focus);
         self.bar.projects.index();

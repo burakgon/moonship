@@ -89,11 +89,10 @@ impl Group {
     pub(super) fn tell(&mut self, now: u64) {
         if self.lost() {
             for entry in &mut self.rows {
-                entry.helpers.clear();
                 (entry.state, entry.told, entry.waiting) = (State::Quiet, false, 0);
                 entry.line.clear();
                 entry.age.clear();
-                for agent in &mut entry.agents {
+                for agent in entry.agents.iter_mut().chain(entry.helpers.iter_mut().map(|helper| &mut helper.agent)) {
                     (agent.state, agent.told) = (State::Quiet, false);
                     agent.line.clear();
                     agent.age.clear();
@@ -184,14 +183,16 @@ impl Bar {
         let mut lines = Vec::new();
         let mut add = |kind: Kind, key: String, times: Times, pinned: bool| {
             let alive = self.list.state_of(kind).signed();
-            lines.push((kind, order::Line { key, wrote: times.wrote, alive, front: self.in_front(kind), pinned }));
+            // A Helper in front, or an agent of a branch, holds up all of it.
+            let front = self.list.rows_of(kind).into_iter().any(|(_, kind)| self.in_front(kind));
+            lines.push((kind, order::Line { key, wrote: times.wrote, alive, front, pinned }));
         };
         for (row, entry) in (first..).zip(group.block(first)).filter(|(_, entry)| !self.task_hides(at, entry)) {
             if entry.closed() {
                 continue;
             }
             if !entry.each() || entry.temp && entry.agents.is_empty() {
-                let empty = !entry.temp && entry.start.is_none() && entry.agents.is_empty() && entry.state == State::Quiet;
+                let empty = !entry.temp && entry.start.is_none() && entry.agents.is_empty() && entry.helpers.is_empty() && entry.state == State::Quiet;
                 if away(entry.put) && !(hides_empty && empty) {
                     add(Kind::Entry(at, row), entry.key(), entry.times, entry.lifted);
                 }

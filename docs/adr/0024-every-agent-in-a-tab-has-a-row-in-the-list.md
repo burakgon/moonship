@@ -7,7 +7,7 @@ From 0.24 the list shows everything that is at work:
 - **A project is a heading.** Under it stand the agents in its own folder, in the order of their tabs, and then the workspaces made for a task.
 - **An agent is a row**, from the moment it is opened until its tab is closed: its maker's mark, the conversation's name, what it says or asks, since when, and at the end how it goes. At the left who, at the right how.
 - **A task with one agent stays one row**, by the task's name. With a second agent the name becomes a line of its own, and each agent stands under it.
-- **A Helper stands under the agent that opened it** while it works, asks or has an answer nobody read.
+- **A Helper stands under the agent that opened it** while it works, asks or has an answer nobody read. (Since 0.56 until it is closed: see the last addendum.)
 - **A shell has no row.** It is found in the tabs and in Search. Any program that wants the user has a row while it does.
 - **What rests steps back.** An agent without news is drawn in the second ink. Colour always means a state.
 - **A project folds into its heading**, which then says how many agents are under it and shows the state that asks most. A press on that sign goes to the one that asks; the name opens the project's page, folded or not. What is folded stays folded the next time.
@@ -74,3 +74,18 @@ The list of 0.50 was tried with made-up projects of one computer. On the first e
 - **All that is in a project stands a step in under its name** (0.50.2). Names had stood in one column with their project's since 0.50, which was easy to read while nothing was before them. With the marks back, that of a conversation stood right under the tile of its project, and the two were one column of pictures. Now a mark begins where the project's name does, and what belongs to a row is a step further in. The room left of a row is the row's.
 
 A change to the list is from now on looked at with a list like its person's before it is released: several computers, projects of all ages, several conversations in one folder.
+
+## Addendum, 2026-12-30 (0.56): a helper's row is steady, and a row leads to what it names
+
+A Helper had a row only while it worked, asked, had an answer nobody read, or was the one in front; its tab went behind the "+1" of the strip the moment it had come to rest. So a person whose agent had asked two others saw one of them in the list and the other nowhere, found the second behind "+1", and as they pressed that its row came, and as they looked away it went. And a press on the row of the agent that had asked them opened the helper under it: a piece of work leads back to the tab used in it last, and the computer tells its Helpers among its Terminals.
+
+Both rules were made while a Helper was a thing of minutes. Since then agents ask others all day, and go on with the same one hours later. What was meant to keep the list short made it a list in which nothing could be found twice in the same place.
+
+- **An agent that helps has its row and its tab from the moment it is opened until it is closed**, as one in a tab of its own has: also at rest, and once its program ended, since what it said is there to be read. Any other program that helps, as a server, has its row while it runs or wants the person.
+- **A look changes nothing.** Neither the list nor the strip depends on what is in front.
+- **A row leads to what it names.** A piece of work leads to one of its own tabs, whichever Helper of it was looked at last and whatever that one asks. The same holds for ⌘1 to ⌘9, for Search, and for what its row says and which sign it has. To a Helper leads its own row.
+- **In the strip a Helper stands right after its opener.** Only where there is no room for all tabs do some go behind "+N", and then the Helpers at rest first, the oldest of them before the others, never the one in front.
+- **A computer that does not answer keeps the rows of its Helpers too**, without a sign, as it keeps all others.
+- **Agents close what they opened.** What stays until it is closed has to be closed by whoever is through with it, so the guide tells them how: `moonship close NUMBER`, once they need a Helper no more.
+
+Turned down: a Helper's row that goes some minutes after its last answer. It would be the same list that changes while nobody touches it, only later.

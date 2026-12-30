@@ -183,14 +183,12 @@ enum WorkspaceState: Int, Comparable {
         return OneName.isAgent(facts) || state(of: id) != .quiet || !lost && layout.unseen.contains(id)
     }
 
-    /// A Helper is listed while it works, asks something or has an answer
-    /// nobody read, and while it is the one open here.
+    /// Whether a Helper has a row under its opener: an agent as in a tab of
+    /// its own, from the moment it is opened until it is closed, and any other
+    /// program also while it runs. Never by what is open here: a row that came
+    /// as one went to it, and went as one left, was found by nobody.
     func helperShows(_ id: TerminalID) -> Bool {
-        guard !lost else { return selected == id }
-        let facts = facts[id]
-        let plain = facts.map { $0.status.isEmpty && !$0.conversation } ?? false
-        return selected == id || !state(of: id).rests || layout.unseen.contains(id)
-            || facts?.exitStatus == nil && plain
+        followed(id) || facts[id].map { $0.exitStatus == nil } == true
     }
 
     /// For how many seconds the agent in a Terminal has been as it is, by
@@ -463,7 +461,7 @@ enum WorkspaceState: Int, Comparable {
         var entry = ListEntry(
             row: row, place: place, root: root, project: project, name: name,
             letters: letters ?? Computer.letters(row.project), hue: hue,
-            last: last[row.id].flatMap { open.contains($0) ? $0 : nil } ?? tabs.first ?? open.first,
+            last: last[row.id].flatMap { tabs.contains($0) ? $0 : nil } ?? tabs.first,
             front: selected.map(open.contains) == true,
             pinned: row.terminals.contains(where: layout.pins.contains), agents: agents, helpers: helpers,
             time: time, state: .quiet)
@@ -599,7 +597,7 @@ struct ListAgent: Identifiable {
     var sleeps = false
 }
 
-/// A Helper at work, under the agent that opened it.
+/// A Helper, under the agent that opened it.
 struct ListHelper: Identifiable {
     let agent: ListAgent
     /// The agent whose row it stands under, if that has one.

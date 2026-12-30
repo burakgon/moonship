@@ -2440,11 +2440,11 @@ impl Bar {
         projects.main(&ws.root)
     }
 
-    /// The Terminal a workspace is shown by: the one used last of those
-    /// that are still open.
+    /// The Terminal a workspace is shown by: of its tabs that are still open
+    /// the one used last, as its row leads there. To a Helper leads its own.
     pub fn workspace_terminal(&self, ws: &super::projects::Workspace) -> Option<u32> {
-        let open: Vec<u32> = ws.terminals.iter().copied().filter(|&id| self.sidebar.contains(id)).collect();
-        self.projects.most_recent(&open).or_else(|| open.first().copied())
+        let tabs: Vec<u32> = self.without_helpers(ws).collect();
+        self.projects.most_recent(&tabs).or_else(|| tabs.first().copied())
     }
 
     /// Terminal `id`, which the window opened in `workspace`, is in it
@@ -3487,9 +3487,9 @@ mod tests {
         bar.look_at(second);
         assert_eq!(bar.page_beside(second), Some(1));
         assert_eq!((bar.browsers.host(second), bar.browsers.host(first)), (Some(1), None));
-        assert_eq!(bar.workspace_tabs().0, [vec![1, second], vec![first], vec![2]]);
+        assert_eq!(bar.workspace_tabs(), [vec![1, second], vec![first], vec![2]]);
         bar.page_to_tab(second);
-        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![second], vec![first], vec![2]]);
+        assert_eq!(bar.workspace_tabs(), [vec![1], vec![second], vec![first], vec![2]]);
         // The Terminal it stood beside closes: the page stays, a tab.
         bar.page_beside(first);
         bar.sidebar.rows = vec![Node::Terminal(2)];
@@ -3946,7 +3946,7 @@ mod tests {
     }
 
     #[test]
-    fn a_helper_is_a_tab_after_its_opener_while_it_works_and_goes_behind_the_others_once_done() {
+    fn a_helper_is_a_tab_after_its_opener_until_it_is_closed_and_no_look_moves_a_tab() {
         let mut bar = window(&[1, 2], (1280, 800));
         let mut layout = crate::layout::Layout::default();
         layout.add(1);
@@ -3954,17 +3954,64 @@ mod tests {
         layout.add_helper(3, 1);
         bar.sidebar = layout.sidebar();
         let says = |status: &str| Facts { id: 3, status: status.into(), app: "codex".into(), program: "codex".into(), ..Facts::default() };
+        let strip = |bar: &mut Bar| {
+            bar.lay_out((1280, 800), 1.0);
+            assert!(bar.more_tabs().is_empty() && place(bar, "button more-tabs").is_none(), "{}", bar.describe());
+            [1, 3, 2].map(|id| place(bar, &format!("tab {id}")).unwrap())
+        };
         bar.facts.insert(3, says("working"));
+        let stand = strip(&mut bar);
+        assert!(stand[0].x < stand[1].x && stand[1].x < stand[2].x, "{stand:?}");
+        // Done and read, or looked at: it stands where it stood, and so do
+        // those after it.
+        for (status, front) in [("idle", 1), ("idle", 3), ("idle", 2), ("idle", 1), ("working", 1)] {
+            bar.facts.insert(3, says(status));
+            bar.look_at(front);
+            assert_eq!(strip(&mut bar), stand, "{status} {front}");
+            assert_eq!(bar.tab_order(), [1, 3, 2]);
+        }
+        layout.remove(3);
+        bar.sidebar = layout.sidebar();
         bar.lay_out((1280, 800), 1.0);
-        let x = |bar: &Bar, id: u32| place(bar, &format!("tab {id}")).map(|r| r.x);
-        assert!(x(&bar, 1) < x(&bar, 3) && x(&bar, 3) < x(&bar, 2), "{}", bar.describe());
-        bar.facts.insert(3, says("idle"));
-        bar.lay_out((1280, 800), 1.0);
-        assert_eq!(x(&bar, 3), None);
-        assert_eq!(bar.more_tabs().iter().map(|(tab, _)| tab.clone()).collect::<Vec<_>>(), [Tab::Panes(vec![3])]);
-        bar.look_at(3);
-        bar.lay_out((1280, 800), 1.0);
-        assert!(x(&bar, 3).is_some() && bar.more_tabs().is_empty());
+        assert!(place(&bar, "tab 3").is_none() && bar.more_tabs().is_empty());
+    }
+
+    #[test]
+    fn helpers_at_rest_are_the_first_to_go_behind_the_button_where_the_strip_has_no_room() {
+        let mut bar = window(&[1, 2, 3], (1280, 800));
+        let mut layout = crate::layout::Layout::default();
+        (1..=3).for_each(|id| layout.add(id));
+        // Six of the first one, of which 7 works, 8 is a server that runs and
+        // 9 has an answer nobody read.
+        (4..=9).for_each(|id| layout.add_helper(id, 1));
+        bar.sidebar = layout.sidebar();
+        bar.sidebar.unseen = vec![9];
+        for id in 4..=9 {
+            let (status, app) = match id { 7 => ("working", "codex"), 8 => ("", ""), 9 => ("done", "codex"), _ => ("idle", "codex") };
+            bar.facts.insert(id, Facts { id, status: status.into(), app: app.into(), program: if id == 8 { "node" } else { "codex" }.into(), title: format!("A longer name of the one in {id}"), ..Facts::default() });
+        }
+        let all = [1, 4, 5, 6, 7, 8, 9, 2, 3];
+        let mut seen = HashSet::new();
+        for width in (700..2400).step_by(20) {
+            for front in [1, 4, 3] {
+                bar.look_at(front);
+                bar.lay_out((width, 800), 1.0);
+                let shown: Vec<u32> = all.into_iter().filter(|id| place(&bar, &format!("tab {id}")).is_some()).collect();
+                let behind: Vec<u32> = bar.more_tabs().into_iter().map(|(tab, _)| if let Tab::Panes(ids) = tab { ids[0] } else { panic!() }).collect();
+                assert!(shown.contains(&front), "{width} {front}: {shown:?}");
+                assert_eq!(shown.len() + behind.len(), all.len(), "{width} {front}");
+                // Both in the order of the strip.
+                assert_eq!(behind, all.into_iter().filter(|id| !shown.contains(id)).collect::<Vec<_>>());
+                // Nothing else goes while one at rest is left, the oldest of
+                // them first.
+                let rest: Vec<u32> = [4, 5, 6].into_iter().filter(|&id| id != front).collect();
+                let gone = rest.iter().filter(|id| behind.contains(id)).count();
+                assert!(gone == rest.len() || behind.len() == gone, "{width} {front}: {behind:?}");
+                assert_eq!(behind.iter().copied().filter(|id| rest.contains(id)).collect::<Vec<_>>(), rest[..gone], "{width} {front}");
+                seen.insert(gone);
+            }
+        }
+        assert!(seen.is_superset(&HashSet::from([0, 1, 2, 3])), "{seen:?}");
     }
 
     #[test]

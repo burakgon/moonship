@@ -21,7 +21,7 @@ struct Item {
 pub(super) struct Strip {
     items: Vec<Item>,
     pub actions: Vec<(Button, Rect)>,
-    /// The tabs there was no room for, and Helpers that are done.
+    /// The tabs there was no room for.
     more: Vec<Tab>,
     /// The tab of the page new work is written on, after its project's.
     new: Option<Rect>,
@@ -76,11 +76,10 @@ impl Bar {
         self.projects.workspaces.iter().filter(|other| other.id == id || ws.stands_with(other) && self.here(&other.id)).map(|other| other.id.as_str()).collect()
     }
 
-    /// The tabs of the folder in front: each with its Panes, a Helper right
-    /// after the one that opened it while it has something to tell. Those
-    /// that are done come apart.
-    pub(super) fn workspace_tabs(&self) -> (Vec<Vec<u32>>, Vec<u32>) {
-        let (mut tabs, mut done) = (Vec::new(), Vec::new());
+    /// The tabs of the folder in front: each with its Panes, and right after
+    /// it the Helpers opened from it, for as long as they are open.
+    pub(super) fn workspace_tabs(&self) -> Vec<Vec<u32>> {
+        let mut tabs = Vec::new();
         // Beside the page new work is written on stand its project's.
         let front = self.selection().filter(|_| self.new_work.is_none());
         let root = front.map(|front| if self.browsers.page(front).is_some() { front } else { self.sidebar.helpers.root(front) });
@@ -99,19 +98,24 @@ impl Bar {
             if !here {
                 continue;
             }
-            let openers = ids.clone();
+            let helpers: Vec<_> = ids.iter().flat_map(|&id| self.helpers_of(id)).collect();
             tabs.push(ids);
-            for helper in openers.into_iter().flat_map(|id| self.helpers_of(id)) {
-                if self.helper_shows(helper) {
-                    let mut ids = vec![helper];
-                    self.browsers.in_order(&mut ids);
-                    tabs.push(ids);
-                } else {
-                    done.push(helper);
-                }
-            }
+            tabs.extend(helpers.into_iter().map(|helper| {
+                let mut ids = vec![helper];
+                self.browsers.in_order(&mut ids);
+                ids
+            }));
         }
-        (tabs, done)
+        tabs
+    }
+
+    /// The Helper a tab shows, where that has nothing to tell and nothing to
+    /// do: the first to go where the strip has no room for all.
+    fn helper_at_rest(&self, tab: &Tab) -> Option<u32> {
+        let Tab::Panes(ids) = tab else { return None };
+        let id = ids.iter().copied().find(|&id| self.parent(id).is_some())?;
+        let runs = self.rings(id) && self.facts.get(&id).is_some_and(|facts| facts.exited.is_none());
+        (matches!(self.state(id), State::Quiet | State::Asleep) && !self.needs(id) && !runs).then_some(id)
     }
 
     /// The Pane of a tab that a press on it goes to: the one used last.
@@ -122,7 +126,7 @@ impl Bar {
 
     /// The tabs the keys step through, a Terminal for each.
     pub fn tab_order(&self) -> Vec<u32> {
-        self.workspace_tabs().0.iter().map(|ids| self.tab_choice(ids)).collect()
+        self.workspace_tabs().iter().map(|ids| self.tab_choice(ids)).collect()
     }
 
     /// Whether two Terminals, Helpers or pages stand in one strip.
@@ -188,7 +192,7 @@ impl Bar {
         // What a window of its own shows goes by name before the tabs.
         let (name, tile) = self.own_name_rooms().unwrap_or_default();
         let mut end = bounds.x + bounds.width - px(8.) - self.frame_end_room();
-        let (tabs, done) = self.workspace_tabs();
+        let tabs = self.workspace_tabs();
         // The page new work is written on stands after its project's tabs,
         // and before what opens another. What else the strip has is for a
         // conversation: beside the page is the panel's button alone.
@@ -218,7 +222,7 @@ impl Bar {
         // their names: the last to go. They stay while one tab, the button
         // with the others and "+" keep their room beside them and the
         // actions folded into one "…"; the actions fold first.
-        let more = self.more_wide(tabs.len() + done.len());
+        let more = self.more_wide(tabs.len());
         let one_tab = px(LEAST + GAP) + more + px(GAP) + side + kept;
         let folded = if panes { self.folded_room() } else { 0 };
         if panes {
@@ -265,7 +269,7 @@ impl Bar {
         // does the page's own tab.
         let mut room = end - x - side - px(GAP) - kept;
         // The page's own tab leaves the button with the others its place.
-        let others = if tabs.is_empty() && done.is_empty() { 0 } else { more + px(GAP) };
+        let others = if tabs.is_empty() { 0 } else { more + px(GAP) };
         let new = page.then(|| (self.wide(Style::Tab, NEW) + px(32. + 12.)).min(room + px(GAP) - others).max(side));
         room -= new.map_or(0, |new| new + px(GAP));
         let who = |tab: &Tab| match tab {
@@ -286,14 +290,28 @@ impl Bar {
             let at = |least: f64| (space / px(least + GAP)).max(1) as usize;
             at(READS).max(at(LEAST).min(FEW))
         };
-        let all = |space: i32| ideal.iter().sum::<i32>() <= space || tabs.len() <= fits(space);
-        let space = if all(room) && done.is_empty() { room } else { room - more - px(GAP) };
-        let count = if all(space) { tabs.len() } else { fits(space) };
-        let front = tabs.iter().rposition(|tab| self.tab_in_front(tab)).unwrap_or(0);
+        let all = |shown: &[usize], space: i32| shown.iter().map(|&at| ideal[at]).sum::<i32>() <= space || shown.len() <= fits(space);
+        let mut shown: Vec<usize> = (0..tabs.len()).collect();
+        let space = if all(&shown, room) { room } else { room - more - px(GAP) };
+        if space < room {
+            // The Helpers at rest give way before anything else does, the
+            // oldest first.
+            let mut rest: Vec<_> = shown.iter().filter(|&&at| !self.tab_in_front(&tabs[at])).filter_map(|&at| Some((self.helper_at_rest(&tabs[at])?, at))).collect();
+            rest.sort_unstable();
+            for (_, helper) in rest {
+                if all(&shown, space) {
+                    break;
+                }
+                shown.retain(|&at| at != helper);
+            }
+        }
+        let count = if all(&shown, space) { shown.len() } else { fits(space) };
+        let front = shown.iter().rposition(|&at| self.tab_in_front(&tabs[at])).unwrap_or(0);
         let skip = (front + 1).saturating_sub(count);
-        let widths = fit(&ideal[skip.min(ideal.len())..(skip + count).min(ideal.len())], space);
+        let shown = &shown[skip.min(shown.len())..(skip + count).min(shown.len())];
+        let widths = fit(&shown.iter().map(|&at| ideal[at]).collect::<Vec<_>>(), space);
         for (at, tab) in tabs.into_iter().enumerate() {
-            let Some(width) = at.checked_sub(skip).and_then(|at| widths.get(at)) else {
+            let Some(width) = shown.iter().position(|&one| one == at).map(|one| widths[one]) else {
                 strip.more.push(tab);
                 continue;
             };
@@ -301,7 +319,6 @@ impl Bar {
             strip.items.push(Item { tab, rect });
             x += width;
         }
-        strip.more.extend(done.into_iter().map(|id| Tab::Panes(vec![id])));
         if !strip.more.is_empty() {
             let width = self.more_wide(strip.more.len());
             strip.actions.push((Button::More, Rect { width, ..square(x) }));
@@ -415,9 +432,9 @@ impl Bar {
     }
 
     pub(super) fn tab_texts(&self) -> Vec<(Style, String)> {
-        let (tabs, done) = self.workspace_tabs();
+        let tabs = self.workspace_tabs();
         // What the button with the tabs there is no room for can count.
-        let counts = (1..=tabs.len() + done.len() + self.documents.len()).map(|count| (MORE_STYLE, format!("+{count}")));
+        let counts = (1..=tabs.len() + self.documents.len()).map(|count| (MORE_STYLE, format!("+{count}")));
         let files = self.documents.iter().map(|document| Tab::File(document.key));
         let titles = tabs.into_iter().map(Tab::Panes).chain(files).map(|tab| (Style::Tab, self.tab_title(&tab).into_owned()));
         // A page's agents after its title, and the titles over pages.
@@ -841,7 +858,7 @@ mod tests {
         bar.projects.index();
         let strip = |bar: &mut Bar, id: u32| {
             bar.look_at(id);
-            bar.workspace_tabs().0
+            bar.workspace_tabs()
         };
         let one = [vec![1], vec![2], vec![3], vec![4]];
         for id in 1..=4 {
@@ -857,29 +874,29 @@ mod tests {
     #[test]
     fn a_new_terminal_in_front_keeps_the_tabs_of_the_workspace_the_window_asked_for_it_in() {
         let mut bar = orbit();
-        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![2]]);
+        assert_eq!(bar.workspace_tabs(), [vec![1], vec![2]]);
         // The window asks for one in Orbit; the Sidebar shows a new one in
         // front before its number came.
         let waiting = bar.projects.asking("orbit".into(), bar.ids());
         bar.sidebar.rows.push(Node::Terminal(3));
         bar.look_at(3);
-        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![2], vec![3]]);
+        assert_eq!(bar.workspace_tabs(), [vec![1], vec![2], vec![3]]);
         assert_eq!(bar.workspace_id(3), Some("orbit"));
         // Behind, it is no tab of Orbit's until its number came.
         bar.look_at(1);
-        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![2]]);
+        assert_eq!(bar.workspace_tabs(), [vec![1], vec![2]]);
         // Its number is another's: this one stands alone, as one opened
         // elsewhere does until a listing tells of it.
         drop(waiting);
         bar.look_at(3);
-        assert_eq!(bar.workspace_tabs().0, [vec![3]]);
+        assert_eq!(bar.workspace_tabs(), [vec![3]]);
         bar.opened(3, "orbit");
-        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![2], vec![3]]);
+        assert_eq!(bar.workspace_tabs(), [vec![1], vec![2], vec![3]]);
         // One that was there when the window asked is not taken for it.
         bar.sidebar.rows.push(Node::Terminal(4));
         let waiting = bar.projects.asking("orbit".into(), bar.ids());
         bar.look_at(4);
-        assert_eq!(bar.workspace_tabs().0, [vec![4]]);
+        assert_eq!(bar.workspace_tabs(), [vec![4]]);
         drop(waiting);
     }
 

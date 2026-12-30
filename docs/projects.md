@@ -731,6 +731,13 @@ answer or a failure you have not looked at. Once you have, its row is as any oth
 and the chat still says what went wrong and what helps. What an agent does just now
 is in the row’s tip, with its branch and its issue.
 
+An agent that another one asked for help has a row of its own under the one that
+asked, and a tab right after its tab, from the moment it is opened until it is
+closed: while it works, when it is done, and whatever you look at. A server that
+runs there has one while it runs. The row of the one that asked leads to that
+conversation, never to its helper’s. Where the tabs have no room for all, the
+helpers that rest go behind **+N** first.
+
 A small pencil after a name says that words wait there which you did not send: in
 the field of its chat, a file or a quote too, from whichever device, or at Claude
 Code’s own prompt. The row in front has none, for you see them. A star with a

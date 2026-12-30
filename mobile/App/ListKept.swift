@@ -15,6 +15,8 @@ struct KeptList: Codable, Equatable {
         let time: Wrote
         /// It stands first in its project, by a row of its own.
         var pinned: Bool?
+        /// Of a Helper: the agent it stands under, if that has a row.
+        var under: TerminalID?
     }
 
     struct Entry: Codable, Equatable {
@@ -29,6 +31,7 @@ struct KeptList: Codable, Equatable {
         let pinned: Bool
         let time: Wrote
         let agents: [Agent]
+        var helpers: [Agent]?
     }
 
     struct Drawer: Codable, Equatable {
@@ -64,7 +67,11 @@ struct KeptList: Codable, Equatable {
             func agents(_ rows: [ListRow]) -> Set<TerminalID> {
                 Set(
                     rows.compactMap { row in
-                        if case .agent(let n) = row.kind { drawer.entries[row.entry].agents[n].id } else { nil }
+                        switch row.kind {
+                        case .agent(let n): drawer.entries[row.entry].agents[n].id
+                        case .helper(let n): drawer.entries[row.entry].helpers[n].id
+                        default: nil
+                        }
                     })
             }
             let (alone, held) = (agents(shown), agents(shown.filter(\.pinned)))
@@ -73,17 +80,20 @@ struct KeptList: Codable, Equatable {
                 archived: drawer.archived, time: drawer.time, stands: drawer.told { time, _ in time }.stands,
                 entries: drawer.entries.enumerated().compactMap { at, entry in
                     let agents = entry.agents.filter { whole.contains(at) || alone.contains($0.id) }
-                    guard entry.start == nil, entry.place == .own || whole.contains(at) || !agents.isEmpty else {
-                        return nil
+                    let helpers = entry.helpers.filter { alone.contains($0.id) }
+                    guard entry.start == nil,
+                        entry.place == .own || whole.contains(at) || !agents.isEmpty || !helpers.isEmpty
+                    else { return nil }
+                    func kept(_ one: ListAgent, under: TerminalID? = nil) -> Agent {
+                        Agent(
+                            id: one.id, name: one.name, mark: one.mark, hue: one.hue, talks: one.talks, time: one.time,
+                            pinned: held.contains(one.id) ? true : nil, under: under)
                     }
                     return Entry(
                         item: entry.row.workspace?.kept, folder: entry.row.folder, terminals: entry.row.terminals,
                         task: !entry.each, name: entry.name, last: entry.last, pinned: entry.pinned, time: entry.time,
-                        agents: agents.map {
-                            Agent(
-                                id: $0.id, name: $0.name, mark: $0.mark, hue: $0.hue, talks: $0.talks, time: $0.time,
-                                pinned: held.contains($0.id) ? true : nil)
-                        })
+                        agents: agents.map { kept($0) },
+                        helpers: helpers.isEmpty ? nil : helpers.map { kept($0.agent, under: $0.under) })
                 })
         }
     }
@@ -117,7 +127,7 @@ extension ListComputer {
         let place: ListEntry.Place = drawer.root.isEmpty ? .loose : kept.task ? .task : .own
         let item = kept.item.flatMap(ProjectWorkspace.init(kept:))
         let branch = before && item?.spreads(kept.agents.count(where: \.talks)) == true ? item?.ofBranch : nil
-        let agents = kept.agents.map { agent in
+        func row(_ agent: KeptList.Agent) -> ListAgent {
             let time = when(agent.time)
             return ListAgent(
                 id: agent.id, mark: agent.mark, maker: agent.mark.map(AgentName.title), hue: agent.hue,
@@ -129,7 +139,9 @@ extension ListComputer {
             row: Projects.Row(workspace: item, folder: kept.folder, terminals: kept.terminals), place: place,
             root: drawer.root, project: drawer.name, name: branch.map(ReviewSource.visible) ?? kept.name,
             letters: drawer.letters, hue: drawer.hue, last: kept.last, pinned: kept.pinned, lifted: drawer.pinned,
-            archived: drawer.archived, agents: agents, time: time, state: .quiet)
+            archived: drawer.archived, agents: kept.agents.map { row($0) },
+            helpers: (kept.helpers ?? []).map { ListHelper(agent: row($0), under: $0.under) }, time: time,
+            state: .quiet)
         // The conversations of a branch each say it themselves.
         entry.age = entry.spreads ? nil : Self.ago(time.wrote, now: now)
         return entry

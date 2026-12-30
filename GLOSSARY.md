@@ -229,7 +229,7 @@ One of eight colours a **Profile** can be given: a mark before its name wherever
 _Avoid_: tag, label
 
 **Helper**:
-A Terminal linked to the Terminal that opened it. While it works or asks something, it has a Tab beside its opener’s and a line under the workspace in the Sidebar. A Helper can open its own Helpers. In a Tab of its own it is shown as a **Chat**; beside its opener its console shows, until the user chooses Chat (ADR-0053). What it asks is asked in the Chat of the agent that opened it, too.
+A Terminal linked to the Terminal that opened it. From the moment it is opened until it is closed it has a Tab right after its opener’s and a row under its opener’s in the Sidebar, whatever it does and wherever one looks; one that is no **Agent** has the row while its program runs. Its opener’s row never leads to it (ADR-0024). A Helper can open its own Helpers. In a Tab of its own it is shown as a **Chat**; beside its opener its console shows, until the user chooses Chat (ADR-0053). What it asks is asked in the Chat of the agent that opened it, too.
 _Avoid_: child, subprocess, background job
 
 **Consultation**:

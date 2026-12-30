@@ -192,6 +192,64 @@ import Testing
         #expect(page.rows.map(\.kind) == [.project, .task, .agent(0), .agent(1)])
     }
 
+    /// A Helper has a row and a tab of its own, steadily: the row of who opened
+    /// it leads to that, whichever was looked at last and whatever one asks. The
+    /// computer has it among the Terminals of the same workspace.
+    @Test func aRowLeadsToItsOwnConversationWhicheverHelperOfItWasLookedAt() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.started = true
+        fleet.locked = false
+        defer { fleet.shutdown() }
+        let host = fleet.add(Profile(name: "Mac", endpoint: .init(host: "host.invalid", user: "dev")))
+        host.state = .online
+        host.projects.take(
+            try ProjectCatalog(
+                reading: Data(
+                    #"""
+                    {"version":1,"agents":[],"workspaces":[{"id":"w1","root":"/game","project":"game","name":"game",
+                    "folder":"/game","branch":"","shared":true,"terminals":[]},{"id":"w2","root":"/game",
+                    "project":"game","name":"Name the game","folder":"/game","branch":"","shared":true,
+                    "terminals":[1,2,3,4]}]}
+                    """#.utf8)), on: host)
+        host.layout.rows = [.terminal(1), .terminal(4)]
+        host.layout.parents = [2: 1, 3: 2]
+        for (id, program) in [1: "claude", 2: "codex", 3: "agy", 4: "zsh"] as [TerminalID: String] {
+            var facts = Facts(id: id)
+            (facts.program, facts.app) = (program, id == 4 ? "" : program)
+            (facts.status, facts.folder) = (id == 4 ? "" : "idle", "/game")
+            host.facts[id] = facts
+            host.terminals[id] = Terminal(id: id, host: host)
+        }
+        host.projects.arrange(on: host)
+        fleet.show(host)
+        /// Where the row leads while `id` is in front here.
+        func leads(from id: TerminalID) throws -> TerminalID? {
+            fleet.select(host, id)
+            let drawers = fleet.drawers(of: [host])
+            let page = ListPage(drawers, fleet.list.take(drawers))
+            #expect(page.rows.map(\.kind) == [.project, .task, .helper(0), .helper(1)], "\(id) is in front")
+            #expect(page.rows.compactMap { ListPage.terminal(of: $0, page.drawers[0].entries[$0.entry]) } == [1, 2, 3])
+            #expect(host.tabOrder == [1, 2, 3, 4], "Nor does a look move a tab")
+            let row = try #require(page.rows.first { $0.kind == .task })
+            guard case .tab(let tab) = page.lead(.name, row) else { return nil }
+            return tab
+        }
+        for (status, unseen) in [("idle", []), ("working", []), ("done", [2, 3]), ("blocked", [2, 3])]
+            as [(String, Set<TerminalID>)]
+        {
+            for id: TerminalID in [2, 3] { host.facts[id]?.status = status }
+            host.layout.unseen = unseen
+            for id: TerminalID in [1, 2, 3] { #expect(try leads(from: id) == 1, "\(status), from \(id)") }
+        }
+        // Back to its other tab, where they were before they looked at one.
+        for (id, tab) in [(4, 4), (2, 4), (1, 1)] as [(TerminalID, TerminalID)] {
+            #expect(try leads(from: id) == tab, "From \(id)")
+        }
+        // It is there to be read once its program ended, too.
+        host.facts[3]?.exitStatus = 0
+        #expect(try leads(from: 2) == 1)
+    }
+
     /// A plan's stop, as `sidebar/list.rs` tells it: no failure; under
     /// Working while it goes on by itself, under Needs You where it waits
     /// for the person; its words, by the computer's clock.

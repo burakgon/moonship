@@ -1691,7 +1691,7 @@ final class Computer: Identifiable {
         // terminal can finish opening in the background.
         selectedTerminal?.pendingOpen = nil
         documentID = document
-        projects.remember(id)
+        projects.remember(id, on: self)
         let previousSize = showing && group?.ids.count == 1 ? selectedTerminal?.grid : nil
         // A tab in view already, the one in front or a pane beside it, keeps
         // its view; the panes that come into view with it take their form.

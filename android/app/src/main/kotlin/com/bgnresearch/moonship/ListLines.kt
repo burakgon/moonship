@@ -710,15 +710,15 @@ private fun AgentLine(page: ListPage, host: Computer, row: AgentRow, gone: Boole
     }
 }
 
-/** A Helper at work, a step further in under the agent that opened it. */
+/** A Helper, a step further in under the agent that opened it. */
 @Composable
 private fun HelperLine(page: ListPage, host: Computer, row: HelperRow, gone: Boolean) {
     val helper = row.helper
     val lit = lit(page, host, row)
-    RowFrame(page, row.id, "helper-${helper.terminal}", told(helper.name, row.pinned, helper.made, null, null, false, helper.signal, helper.tells.words(page.now), helper.since, page.now),
+    RowFrame(page, row.id, "helper-${helper.terminal}", told(helper.name, row.pinned, helper.made, null, null, false, helper.signal, helper.tells.words(page.now), row.since, page.now),
         high = if (helper.tells.isEmpty) ListSize.low else ListSize.tall, depth = row.depth, lit = lit, faded = faded(row, gone), press = { page.show(host, helper.terminal) },
         menu = tabRows(page, host, helper.terminal, null, null, pinned = row.pinned), mark = { RowHead(row.mark, rests = helper.signal.rests && !lit) }) {
-        NameAndNews(page, host, helper.name, 0, lit, pinned = row.pinned, muted = false, pull = null, signal = helper.signal, tells = helper.tells, since = helper.since, until = null)
+        NameAndNews(page, host, helper.name, 0, lit, pinned = row.pinned, muted = false, pull = null, signal = helper.signal, tells = helper.tells, since = row.since, until = null)
     }
 }
 

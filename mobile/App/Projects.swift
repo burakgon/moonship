@@ -509,7 +509,7 @@ final class Projects {
             if self.usual != usual { self.usual = usual }
         }
         last = last.filter { positions[$0.value] != nil }
-        if let current = host.selected { remember(current) }
+        if let current = host.selected { remember(current, on: host) }
     }
 
     private func usual(on host: Computer) -> [String: String] {
@@ -596,8 +596,11 @@ final class Projects {
         return ReviewSource.visible(item.name == item.project ? title : title + " · " + item.name)
     }
 
-    func remember(_ terminal: TerminalID) {
-        if let row = row(for: terminal) ?? loose(for: terminal) { last[row.id] = terminal }
+    /// The tab of a row that the person was in last: where the row leads. A
+    /// Helper is gone to by its own.
+    func remember(_ terminal: TerminalID, on host: Computer) {
+        guard let row = row(for: terminal) ?? loose(for: terminal), host.tabs(in: row).contains(terminal) else { return }
+        last[row.id] = terminal
     }
 
     /// Asks once a second how much of a project on its way to `host` is there.

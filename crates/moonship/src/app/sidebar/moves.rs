@@ -38,7 +38,7 @@ impl Bar {
 
     /// The other tabs of the workspace `id` is in, each by its panes.
     fn other_tabs(&self, id: u32) -> Vec<Vec<u32>> {
-        self.workspace_tabs().0.into_iter().filter(|tab| !tab.contains(&id)).collect()
+        self.workspace_tabs().into_iter().filter(|tab| !tab.contains(&id)).collect()
     }
 
     /// The pane of `tab` a move goes beside: a Terminal, the one used last.

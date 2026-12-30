@@ -31,7 +31,8 @@
 #            it did not wake), what it said last or why it did not wake
 # bell       id: its Status is only guessed
 # ended      id
-# helper     id, the Terminal that opened it
+# helper     id, the Terminal that opened it. It is in the same workspace, whose
+#            line does not name it.
 # unseen     id: what it came to was not looked at yet
 # front      id of the Terminal in front, the one looked at last there
 # since      id of a Terminal, or of a project that is coming, seconds it has
@@ -62,6 +63,10 @@
 # the agent that opened it. Agents that work in the project's own folder belong
 # to none of each other, however many were opened as one piece of work: they
 # stand beside each other.
+#
+# A Helper has its row from the moment it is opened until it is closed, whatever
+# it does and wherever one looks. One that is no agent has it while its program
+# runs, or wants the person.
 #
 # Its mark, at the head of the row, says what it is: the mark of its agent, so
 # that every conversation has one; that of a branch on work in a folder of its
@@ -142,7 +147,9 @@
 # Terminal by itself.
 #
 # A piece of work with one agent leads back to the tab they used in it last, or
-# to the one that wants them; with several, each row leads to its own.
+# to the one that wants them; with several, each row leads to its own. None of
+# them leads to a Helper, whichever was used last and whatever it asks: that has
+# a row and a tab of its own.
 #
 # Put away, snoozed and muted is a row: what works in the project's own folder
 # each by itself, a branch with all that is in it.
@@ -330,7 +337,7 @@ press	project	orbit	tab	1
 
 case	a branch was written in when the last of what is open there was: not what was closed since, and not a helper
 workspace	w1	orbit	orbit	main	-
-workspace	w2	orbit	Try it on Linux	ms/try-it-on-linux	1,2
+workspace	w2	orbit	Try it on Linux	ms/try-it-on-linux	1
 workspace	w3	atlas	atlas	main	3
 terminal	1	claude	claude-code	idle	-	Try it on Linux	-
 terminal	2	codex	codex	working	Reading	Second opinion	-
@@ -400,18 +407,71 @@ press	agent	2	tab	2
 press	helper	3	tab	3
 press	task	w3	tab	6
 
-case	a helper is there while it works, asks or is in front
+case	a helper is there from the moment it is opened until it is closed, at rest and ended too, and one that is no agent while its program runs
 workspace	w1	orbit	orbit	main	1
 terminal	1	claude	claude-code	working	Asking codex	Fix the list	-
 terminal	2	codex	codex	idle	Looks right	Second opinion	-
 terminal	3	codex	codex	blocked	Which port?	Try it out	-
+terminal	4	node	-	-	-	npm run dev	-
+terminal	5	make	-	-	-	make test	-
+ended	5
+terminal	6	codex	codex	idle	-	Draw it anew	-
+ended	6
 helper	2	1
 helper	3	1
+helper	4	1
+helper	5	1
+helper	6	1
+since	2	60
 wrote	1	60	60
+wrote	2	600	-
 front	1
 row	0	project	orbit	-	-	open	-	-	-	-
 row	1	agent	Fix the list	working	-	-	claude-code	-
+row	2	helper	Second opinion	quiet	10m	-	codex	-
 row	2	helper	Try it out	waiting	-	Which port?	codex	-
+row	2	helper	npm run dev	quiet	-	-	shell	-
+row	2	helper	Draw it anew	quiet	-	-	codex	-
+press	helper	2	tab	2
+
+case	a row leads to its own conversation, never to a helper of it: neither to the one looked at last, nor to one that asks or has an answer nobody read
+workspace	w1	orbit	orbit	main	1
+workspace	w2	orbit	Name the game	main	3
+beside	w2
+workspace	w3	orbit	Try it on Linux	ms/try-it-on-linux	6
+terminal	1	claude	claude-code	idle	Ready	Fix the list	-
+terminal	2	codex	codex	blocked	Which port?	Try it out	-
+helper	2	1
+terminal	3	claude	claude-code	working	Asking two others	Name the game	-
+terminal	4	codex	codex	idle	Too long	Second opinion	-
+terminal	5	agy	antigravity	done	Five names	Third opinion	-
+helper	4	3
+helper	5	3
+unseen	5
+terminal	6	claude	claude-code	idle	Ready	Try it on Linux	-
+terminal	7	codex	codex	blocked	Allow edit?	Review	-
+helper	7	6
+since	3	120
+since	5	60
+wrote	3	120	60
+wrote	6	600	600
+wrote	1	7200	7200
+front	4
+row	0	project	orbit	-	-	open	-	-	-	-
+row	1	task	Name the game	working	2m	-	claude-code	-
+row	2	helper	Second opinion	quiet	-	-	codex	-
+row	2	helper	Third opinion	done	1m	Five names	antigravity	-
+row	1	task	Try it on Linux	quiet	10m	-	claude-code+branch	-
+row	2	helper	Review	waiting	-	Allow edit?	codex	-
+row	1	agent	Fix the list	quiet	2h	-	claude-code	-
+row	2	helper	Try it out	waiting	-	Which port?	codex	-
+press	project	orbit	tab	3
+press	task	w2	tab	3
+press	helper	4	tab	4
+press	helper	5	tab	5
+press	task	w3	tab	6
+press	helper	7	tab	7
+press	agent	1	tab	1
 
 case	a shut drawer says how many are in it where that is more than one, and when the person last wrote there
 workspace	w1	orbit	orbit	main	1,2
@@ -484,7 +544,7 @@ case	one that was shut by hand tells by its sign what asks most of all in it, an
 workspace	w1	orbit	orbit	main	1,2
 workspace	w2	orbit	Can you look into the flaky bridge	ms/can-you-look	3
 workspace	w3	atlas	atlas	main	4
-workspace	w4	atlas	Read the log and tell me what	ms/read-the-log	5,6
+workspace	w4	atlas	Read the log and tell me what	ms/read-the-log	5
 workspace	w5	notes	notes	main	7
 workspace	w6	paper	paper	main	8
 terminal	1	claude	claude-code	working	Running cargo test	Fix the list	-
@@ -667,8 +727,11 @@ workspace	w3	atlas	atlas	main	4
 terminal	2	claude	claude-code	working	Reading	Write the notes	-
 terminal	3	claude	claude-code	blocked	Which port?	Try it out	-
 terminal	4	claude	claude-code	idle	Ready	Read the log	-
+terminal	6	codex	codex	working	Reading socket.rs	Second opinion	-
+helper	6	2
 since	2	60
 since	3	60
+since	6	60
 wrote	2	600	600
 wrote	3	1200	1200
 wrote	4	90000	90000
@@ -678,12 +741,14 @@ terminal	5	claude	claude-code	working	Reading	Draw the figures	-
 wrote	5	60	60
 row	0	project	notes	lost	-	open	-	flight-colour	-	workbench
 row	1	agent	Write the notes	lost	10m	-	claude-code	-
+row	2	helper	Second opinion	lost	-	-	codex	-
 row	1	agent	Try it out	lost	20m	-	claude-code	-
 row	0	project	orbit	-	-	open	-	-	-	here
 row	1	agent	Fix the list	quiet	1h	-	claude-code	-
 row	0	project	atlas	lost	1d	shut	-	-	-	workbench
 press	project	notes@workbench	later	2
 press	agent	3	later	3
+press	helper	6	later	6
 press	arrow	notes@workbench	shut	notes@workbench
 press	+	notes@workbench	page	notes@workbench
 

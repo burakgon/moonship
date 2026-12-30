@@ -125,7 +125,11 @@ class ListCasesTest {
                 "sleep" -> facts[id] = facts.getValue(id).copy(sleep = SLEEPS.getValue(words[1]), sleepSays = words[2])
                 "bell" -> facts[id] = facts.getValue(id).copy(inferred = true)
                 "ended" -> facts[id] = facts.getValue(id).copy(exitStatus = 0)
-                "helper" -> parents[id] = words[1].toInt()
+                "helper" -> {
+                    parents[id] = words[1].toInt()
+                    // It is among the Terminals of its workspace, as a computer tells it.
+                    for ((at, work) in workspaces.withIndex()) if (words[1].toInt() in work.terminals) works(at) { copy(terminals = terminals + id) }
+                }
                 "unseen" -> unseen += id
                 "since" -> since[words[0]] = now - words[1].toLong()
                 "wrote" -> wrote[words[0]] = Wrote(words[1].toLongOrNull()?.let { now - it } ?: 0, words[2].toLongOrNull()?.let { now - it } ?: 0)
@@ -170,7 +174,7 @@ class ListCasesTest {
                 is ComingRow -> listOf("coming", row.coming.title, how(row.signal, ""), "", text(row.line), on(row.on))
                 is TaskRow -> listOf("task", row.entry.name, how(row.signal, "quiet"), age(row.since), text(row.agent?.tells ?: Said()), mark(row.agent?.terminal), pull())
                 is AgentRow -> listOf("agent", row.agent.name, how(row.agent.signal, "quiet"), age(row.since), text(row.agent.tells), mark(row.agent.terminal), pull())
-                is HelperRow -> listOf("helper", row.helper.name, how(row.helper.signal, "quiet"), age(row.helper.since), text(row.helper.tells), mark(row.helper.terminal), pull())
+                is HelperRow -> listOf("helper", row.helper.name, how(row.helper.signal, "quiet"), age(row.since), text(row.helper.tells), mark(row.helper.terminal), pull())
                 is FolderRow -> listOf("folder", row.entry.workspace.name, how(Signal.None, "quiet"), age(row.since), "", mark(), pull())
                 is OlderRow -> listOf("older", "${row.count} more")
                 is StartRow, is AwayRow, is ShellRow -> throw AssertionError(row.id)

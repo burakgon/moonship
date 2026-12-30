@@ -12,7 +12,7 @@ extension Computer {
         var last = [Data: TerminalID]()
         for row in rows + projects.loose {
             // What is in front was used last, also when the app has just begun.
-            let front = selected.flatMap { row.terminals.contains($0) ? $0 : nil }
+            let front = selected.flatMap { tabs(in: row).contains($0) ? $0 : nil }
             last[row.id] = front ?? projects.preferred(in: row)
         }
         var titles = [TerminalID: String]()
@@ -26,12 +26,15 @@ extension Computer {
             usual: projects.usual, now: clock(), ahead: clockOffset ?? 0)
     }
 
-    /// The conversations in a workspace, in the order of its tabs, without
-    /// those that one of them opened.
+    /// The Terminals of a workspace that are tabs of it, in their order: a
+    /// Helper, which one of them opened, has a row of its own.
+    func tabs(in row: Projects.Row) -> [TerminalID] {
+        row.terminals.filter { layout.parents[$0].map(row.terminals.contains) != true }
+    }
+
+    /// The conversations among them.
     private func talks(in row: Projects.Row) -> [TerminalID] {
-        row.terminals.filter { one in
-            layout.parents[one].map(row.terminals.contains) != true && facts[one].map(OneName.isAgent) == true
-        }
+        tabs(in: row).filter { facts[$0].map(OneName.isAgent) == true }
     }
 
     /// What a workspace is called where it is given another name: a branch

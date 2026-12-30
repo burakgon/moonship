@@ -228,7 +228,14 @@ private final class ListCasesMarker {}
             one.facts[id]?.sleepSays = fields[3]
         case "bell": one.facts[id]?.inferred = true
         case "ended": one.facts[id]?.exitStatus = 0
-        case "helper": one.layout.parents[id] = TerminalID(fields[2])
+        case "helper":
+            let opener = TerminalID(fields[2]) ?? 0
+            one.layout.parents[id] = opener
+            // It is among the Terminals of its workspace, as a computer tells it.
+            for at in one.workspaces.indices {
+                let its = one.workspaces[at]["terminals"] as? [TerminalID] ?? []
+                if its.contains(opener) { one.workspaces[at]["terminals"] = its + [id] }
+            }
         case "unseen": one.layout.unseen.insert(id)
         case "since":
             if let at = one.coming.firstIndex(where: { $0["id"] as? String == fields[1] }) {

@@ -432,6 +432,33 @@ import Testing
         #expect(agent.name == "Fix the list" && agent.time == drawer.time && agent.age == nil)
     }
 
+    /// The Helpers of a computer that has not answered yet have their rows: they
+    /// are there until they are closed. An agent's, and one that a shell opened.
+    @Test func theHelpersOfAListThatIsKeptHaveTheirRows() throws {
+        let now = UInt64(Date.now.timeIntervalSince1970)
+        var drawer = ListDrawer(
+            id: "orbit", host: UUID(), kind: .project, root: "/code/orbit", name: "orbit", time: Wrote(at: now - 60))
+        func agent(_ id: TerminalID, _ name: String, _ ago: UInt64, _ state: WorkspaceState = .quiet) -> ListAgent {
+            ListAgent(id: id, mark: "codex", name: name, line: "", time: Wrote(at: now - ago), state: state)
+        }
+        var entry = ListEntry(
+            row: Projects.Row(workspace: nil, folder: "/code/orbit", terminals: [1, 2, 3, 4]), place: .own,
+            root: "/code/orbit", project: "orbit", name: "orbit", letters: "Or", hue: 3, state: .quiet)
+        entry.agents = [agent(1, "Fix the list", 60)]
+        entry.helpers = [
+            ListHelper(agent: agent(2, "Second opinion", 600, .working), under: 1),
+            ListHelper(agent: agent(4, "Look at the log", 1200), under: nil),
+        ]
+        drawer.entries = [entry]
+        ListComputer(rows: [], facts: [:], layout: Sidebar()).settle(&drawer)
+        let kept = try JSONDecoder().decode(KeptList.self, from: JSONEncoder().encode(KeptList([drawer])))
+        let drawers = kept.drawers(on: UUID(), called: "Studio", at: Date(timeIntervalSince1970: TimeInterval(now)))
+        let page = ListPage(drawers, ListOrder.fresh(drawers))
+        let rows = page.rows.filter(\.kind.isWork).map(page.look).map { "\($0.deep) \($0.name) \($0.age ?? -1)" }
+        #expect(rows == ["1 Fix the list 60", "2 Second opinion 600", "1 Look at the log 1200"])
+        #expect(page.drawers[0].entries[0].helpers.map(\.agent.state) == [.quiet, .quiet])
+    }
+
     /// While its computer does not answer a project stays where it stood: by
     /// what is there and by its shells, of which nothing else is kept. One that
     /// was kept before stands by its rows.

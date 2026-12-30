@@ -32,7 +32,7 @@ internal class Stock(
     val coming: List<Coming> = emptyList(),
     /** The Terminal in front, where that is one of its own. */
     val front: Int? = null,
-    /** The Terminal used last in each workspace, by the workspace's id. */
+    /** The tab used last in each workspace, by the workspace's id. */
     val last: Map<String, Int> = emptyMap(),
     /** New work on its way there, and what did not start. */
     val starts: List<Starting> = emptyList(),
@@ -146,7 +146,7 @@ internal fun Stock.blocks(): List<Block> {
     val open = (workspaces + temps + ways.map { it.workspace }).associateWith { ws -> ws.terminals.filter { it in order && it in tabs }.sortedBy { order[it] } }
     // A Helper stands under its opener, wherever the computer counts it.
     val inTabs = open.values.flatten().toSet()
-    fun opened(id: Int) = generateSequence(sidebar.parents[id]) { sidebar.parents[it] }.any { it in inTabs }
+    fun opened(id: Int) = sidebar.helps(id, inTabs)
     val making = Making(this, order)
     fun entry(ws: WorkspaceInfo, own: Boolean, way: Coming? = null) = making.entry(ws, own, open.getValue(ws).filterNot(::opened), way)
     fun block(root: String, name: String, entries: List<Entry>, starts: List<Starting>, way: Coming? = null): Block {
@@ -253,13 +253,14 @@ private class Making(private val stock: Stock, private val order: Map<Int, Int>)
                 }, talks = tab.isAgent, time = time(tab.id), mark = mark(tab))
         }
         val rows = agents.mapTo(HashSet()) { it.terminal }
-        val helpers = open.flatMap(sidebar::helpers).distinct().mapNotNull(tabs::get).filter { it.shows(stock.front) }.map { tab ->
+        val helpers = open.flatMap(sidebar::helpers).distinct().mapNotNull(tabs::get).filter { it.helps }.map { tab ->
             val signal = if (stock.lost) Signal.None else tab.signal
             val says = tab.says.takeUnless { it.bare && it.text == tab.name } ?: Said()
             Helper(tab.id, tab.maker, generateSequence(sidebar.parents[tab.id]) { sidebar.parents[it] }.firstOrNull { it in rows }, tab.name, says, signal, made(tab),
-                tells = if (signal.tells) says else Said(), since = sidebar.since[tab.id], mark = mark(tab))
+                tells = if (signal.tells) says else Said(), since = sidebar.since[tab.id], time = time(tab.id), mark = mark(tab))
         }
-        val there = ws.terminals.filter { it in tabs }.sortedBy { order[it] ?: Int.MAX_VALUE }
+        // Its row leads to one of its tabs: never to a Helper, which has one itself.
+        val there = ws.terminals.filter { it in tabs && !sidebar.helps(it, ws.terminals) }.sortedBy { order[it] ?: Int.MAX_VALUE }
         return Entry(ws, own, agents, helpers, time(ws), ws.terminals.any { it in sidebar.pins }, stock.last[ws.id]?.takeIf { it in there } ?: there.firstOrNull(),
             shells = open.filter { it !in rows }.maxOfOrNull { time(it).wrote } ?: 0)
     }

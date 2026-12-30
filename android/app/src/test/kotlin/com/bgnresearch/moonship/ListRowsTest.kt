@@ -64,6 +64,30 @@ class ListRowsTest {
         assertEquals(rows, rows(sidebar, temps = listOf(WorkspaceInfo("", "home", "/home/guest", "home", "/home/guest", "", listOf(5), temp = true))))
     }
 
+    /** A Helper has a row and a tab of its own, steadily: a look at one changes nothing in the list, and the row of who opened it leads to that, whichever was looked at last. */
+    @Test fun aRowLeadsToItsOwnConversationWhicheverHelperOfItWasLookedAt() {
+        // 5 is a Helper of 4 and 7 one of 5; 8 is a shell beside them, and 9 a server that 4 runs.
+        val work = flaky.copy(terminals = listOf(4, 5, 7, 8, 9))
+        val sidebar = Sidebar(listOf(1, 2, 3, 4, 8, 6).map { Pane.Terminal(it) }, parents = mapOf(5 to 4, 7 to 5, 9 to 4))
+        for (status in listOf("idle", "working", "done", "blocked")) {
+            fun helper(id: Int, name: String) = id to Tab.of(Facts(id, title = name, program = "codex", app = "codex", status = status), unseen = status == "done")
+            val tabs = tabs + mapOf(4 to Tab.of(Facts(4, title = "Retry test sleeps", program = "claude", app = "claude-code", status = "idle")), helper(5, "Second opinion"),
+                helper(7, "Third opinion"), 8 to Tab.of(Facts(8, program = "zsh")), 9 to Tab.of(Facts(9, program = "node", title = "npm run dev")))
+            fun rows(front: Int, last: Int = front) = listOf(Stock(listOf(orbit, work, atlas), sidebar, tabs, front = front, last = mapOf("w2" to last)))
+            val there = listOf("task Retry test sleeps", "2 helper Second opinion", "2 helper Third opinion", "2 helper npm run dev")
+            for (front in listOf(4, 5, 7, 9)) {
+                val rows = rows(front)
+                assertEquals("$status, $front in front", there, rows.words().filter { it in there || " helper " in it })
+                assertEquals("$status, $front in front", Leads.Tab(4), rows.filterIsInstance<TaskRow>().single().leads)
+                assertEquals(listOf(5, 7, 9).map { Leads.Tab(it) }, rows.filterIsInstance<HelperRow>().map { it.itself })
+            }
+            assertEquals("Its other tab is one", Leads.Tab(8), rows(8).filterIsInstance<TaskRow>().single().leads)
+        }
+        // Once it ended an agent is there to be read, and any other program is not.
+        val ended = tabs + listOf(5 to "codex", 7 to "codex", 9 to "").associate { (id, app) -> id to Tab.of(Facts(id, title = "One $id", program = app.ifEmpty { "node" }, app = app, exitStatus = 0)) }
+        for (front in listOf(4, 9)) assertEquals(listOf(5, 7), listOf(Stock(listOf(orbit, work, atlas), sidebar, ended, front = front)).filterIsInstance<HelperRow>().map { it.helper.terminal })
+    }
+
     @Test fun aShutProjectGoesToTheOneThatWantsThePersonAndElseNowhere() {
         val (first, second) = shut(orbit, flaky, atlas)
         assertEquals(4, first.sum?.count)

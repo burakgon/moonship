@@ -332,8 +332,9 @@ internal class WorkspaceLibrary(private val host: Computer) {
         }
     }
 
+    /** The tab of a workspace that the person was in last. A Helper is gone to by its own row. */
     fun destination(workspace: WorkspaceInfo): Session? {
-        val live = workspace.terminals.mapNotNull(host.sessions::get).filterNot { it.closing }
+        val live = workspace.terminals.mapNotNull(host.sessions::get).filterNot { it.closing || host.sidebar.helps(it.id, workspace.terminals) }
         return live.firstOrNull { it.active } ?: live.maxByOrNull { it.lastUsed }
     }
 
