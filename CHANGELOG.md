@@ -1,5 +1,12 @@
 # Moonship release notes
 
+## 0.55.1 · 2026-12-30
+
+### Mended
+
+- A conversation of Claude Code’s that you went back in with Edit from Here keeps its name. In its Terminal the tab and the list called it “Claude Code” from then on.
+- Each conversation stands once in the list, where it goes on, however often you went back in it. Every going back had left one more row of the same name there. What was said before is found by its words as ever, and Undo still brings back the one it was.
+
 ## 0.55.0 · 2026-12-30
 
 ### Conversations
