@@ -1,10 +1,12 @@
 <resources>
     <string name="direct_checks">Address and latency</string>
     <string name="direct_paired">Paired with this computer</string>
+    <string name="direct_known">This computer knows this phone</string>
+    <string name="direct_known_tablet">This computer knows this tablet</string>
     <string name="direct_expired">Pairing expired</string>
     <string name="direct_expires">Expiry date · %1$s</string>
     <string name="direct_only_note">Connect only through Direct.</string>
-    <string name="direct_ssh_note">Use SSH for Terminals and keep this Direct pairing.</string>
+    <string name="direct_ssh_note">Use SSH for Terminals, and leave Direct as it is.</string>
     <string name="direct_address">Direct address (optional)</string>
     <string name="direct_address_error">Enter a hostname or IP address without a port or URL scheme.</string>
     <string name="direct_address_note">Leave blank to use saved addresses, or enter a local, VPN or Tailscale address for Direct.</string>

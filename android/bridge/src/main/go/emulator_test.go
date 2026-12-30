@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -259,7 +260,7 @@ func testSSHServer(t *testing.T, ctx context.Context, password string, auth *tes
 					if err != nil {
 						return
 					}
-					go emulatorSSH(ctx, ch, messages, auth, port)
+					go emulatorSSH(ctx, ch, messages, auth, port, uint16(conn.RemoteAddr().(*net.TCPAddr).Port))
 				}
 			}()
 		}
@@ -321,7 +322,16 @@ func enrollFixture(auth *testAuthority, port uint16, command string) []byte {
 const fixtureTailStatus = `{"BackendState":"Running","Self":{"HostName":"Studio","DNSName":"studio.lab.example.","Online":true,"OS":"linux","TailscaleIPs":["100.90.1.4"]},"Peer":{"a":{"HostName":"Gökyüzü","Online":true,"OS":"macOS","TailscaleIPs":["100.81.3.2"],"sshHostKeys":["example"]},"b":{"HostName":"Mobile","Online":true,"OS":"android","TailscaleIPs":["100.80.1.9"]}}}`
 const fixtureTailDirectory = `[{"name":"Studio","address":"100.90.1.4","dns":"studio.lab.example","system":"linux","publishedSSH":false,"source":true},{"name":"Gökyüzü","address":"100.81.3.2","system":"macOS","publishedSSH":true,"source":false}]`
 
-func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.Request, auth *testAuthority, port uint16) {
+// moonship begins it for a phone, and says by which connection that came, as
+// sshd does: only to one that came from elsewhere it tells that it knows of
+// phones, and is asked for the road.
+func moonship(ctx context.Context, from uint16, words ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "/moonship", words...)
+	cmd.Env = append(os.Environ(), fmt.Sprintf("SSH_CONNECTION=127.0.0.1 %d 127.0.0.1 22", from))
+	return cmd
+}
+
+func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.Request, auth *testAuthority, port, from uint16) {
 	defer stream.Close()
 	for msg := range messages {
 		if msg.Type == "pty-req" || msg.Type == "window-change" {
@@ -363,7 +373,9 @@ func emulatorSSH(ctx context.Context, stream ssh.Channel, messages <-chan *ssh.R
 				case strings.HasPrefix(payload.Text, "exec python3 -I -u -S -c '") && strings.Contains(payload.Text, "/tmp/moonship-page-"):
 					cmd = exec.CommandContext(ctx, "/bin/sh", "-c", payload.Text)
 				case strings.HasSuffix(payload.Text, " moonship bridge serve"):
-					cmd = exec.CommandContext(ctx, "/moonship", "bridge", "serve")
+					cmd = moonship(ctx, from, "bridge", "serve")
+				case strings.HasSuffix(payload.Text, " moonship network phone"):
+					cmd = moonship(ctx, from, "network", "phone")
 				case strings.HasPrefix(payload.Text, "exec python3 -I -S -c '") && strings.HasSuffix(payload.Text, " 2>/dev/null"):
 					// Runs under the same disposable namespace as the interactive shell.
 					cmd = exec.CommandContext(ctx, "/bin/sh", "-c", payload.Text)
@@ -467,6 +479,10 @@ func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hell
 		output = fixtureBlocks{s}
 	}
 	var in io.Reader = s
+	// Each channel is a connection of its own here. All of them are the same
+	// phone's, which this says as one connection of sshd's would.
+	key := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
+	from := binary.BigEndian.Uint16(key[:]) | 1024
 	switch head[9] {
 	case 1, 8:
 		if _, err := os.Stat("/control/test-enroll"); err == nil {
@@ -490,7 +506,7 @@ func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hell
 			in = io.MultiReader(bytes.NewReader(proof[36:]), s)
 		}
 		_, _ = s.Write([]byte{1})
-		_ = emulatorProcess(exec.CommandContext(ctx, "/moonship", "bridge", "serve"), in, output)
+		_ = emulatorProcess(moonship(ctx, from, "bridge", "serve"), in, output)
 	case 2:
 		_, _ = s.Write([]byte{1})
 		_, _ = io.CopyN(output, s, 8)
@@ -507,6 +523,12 @@ func emulatorDirect(ctx context.Context, a *testAuthority, conn *quic.Conn, hell
 	case 11:
 		_, _ = s.Write([]byte{1})
 		_ = emulatorProcess(exec.CommandContext(ctx, "/usr/lib/ssh/sftp-server"), in, output)
+	case 12:
+		// Who the phone is, and where the road finds this computer from then
+		// on. Nobody here has seen its certificate: its word is taken, as it
+		// is of one that signs in.
+		_, _ = s.Write([]byte{1})
+		_ = emulatorProcess(moonship(ctx, from, "network", "phone"), in, output)
 	case 14:
 		previewReach(s)
 	default:

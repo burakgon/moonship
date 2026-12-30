@@ -324,7 +324,7 @@ internal fun RemoveComputer(fleet: Fleet, host: Computer, dismiss: () -> Unit) {
         if (along.size == 1) add(t(here(R.string.net_along_one, R.string.net_along_one_tablet), along.single()))
         else if (along.isNotEmpty()) add(t(here(R.string.net_along_more, R.string.net_along_more_tablet), inWords(along)))
         if (stays.isNotEmpty()) add(t(R.string.net_stays, inWords(stays)))
-        after(value.own, host.neighbours.hears, host.online, value.told.known != null || value.access != null)?.let { add(t(here(it.phone, it.tablet), name)) }
+        after(value.own, host.neighbours.hears, host.online, value.told.known != null || value.access != null || value.link != null)?.let { add(t(here(it.phone, it.tablet), name)) }
     }
     AskBeside(t(R.string.forget_title, name), listOf(Answer(t(R.string.remove), "computer-remove-now") { fleet.forget(host) }), dismiss, "computer-remove", lines)
 }

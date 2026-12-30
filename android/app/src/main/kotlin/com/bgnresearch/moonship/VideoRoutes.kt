@@ -17,21 +17,19 @@ internal class VideoRoutes(private val host: Computer, private val initial: Dire
     Closeable {
     private var standby: VideoChannel? = null
     val available get() = host.phase.permitsVideo(host.connectionId == origin) && host.allows(initial)
-    private val paths get() = listOf(initial) + host.pairedPaths.filter {
-        it.host != initial.host && it.ticket === initial.ticket
-    }
+    private val paths get() = listOf(initial) + host.pairedPaths.filter { it.host != initial.host && it.mark == initial.mark }
     val hasAlternate get() = paths.size > 1
     val conserving get() = host.constrained
 
     private suspend fun prepare(timeout: Long): VideoChannel {
         val choices = paths
-        return firstRoute(choices.map { it.host }, stopOnRejection = true) { address ->
+        return firstOf(choices.take(2), choices.pace(), { !it.retryable }) { path ->
             if (!available) throw LinkException(Failure.Conflict)
-            choices.first { it.host == address }.videoChannel(timeout = timeout)
+            path.videoChannel(timeout = timeout)
         }
     }
 
-    fun authorized(path: Direct) = available && path.ticket === initial.ticket && host.allows(path)
+    fun authorized(path: Direct) = available && path.mark == initial.mark && host.allows(path)
 
     suspend fun open(request: VideoRequest, recovering: Boolean): VideoChannel {
         if (!available) throw LinkException(Failure.Conflict)

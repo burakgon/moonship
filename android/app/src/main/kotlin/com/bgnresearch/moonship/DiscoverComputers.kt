@@ -42,9 +42,10 @@ internal class DirectoryOrigin(
 private suspend fun Computer.directory(): Pair<DirectoryOrigin, List<TailComputer>> {
     if (!canReadServices) throw LinkException(Failure.Offline)
     val token = connectionId
-    val ssh = link?.login?.ssh?.takeIf { it.active }
+    // By the road no computer tells of others: that is asked where the phone signs in, or of Moonship Direct.
+    val ssh = link?.login?.ssh?.takeIf { it.active } ?: if (link?.direct?.road != null && canUseSSH) service() else null
     if (ssh != null) return DirectoryOrigin(this, token, ssh = ssh) to ComputerDirectory.through(ssh)
-    val result = readPaired { ComputerDirectory.through(it) }
+    val result = readPaired(byDirect = true) { ComputerDirectory.through(it) }
     return DirectoryOrigin(this, token, direct = result.path) to result.value
 }
 
@@ -120,7 +121,8 @@ internal class DiscoveryPage(val fleet: Fleet, mode: DiscoveryMode = DiscoveryMo
         val work = mutableListOf<Triple<Computer, Direct, TailComputer>>()
         for (host in sources) {
             if (host === from.host) continue
-            for (path in host.pairedPaths) {
+            // By the road nobody says at which address it answered.
+            for (path in host.pairedPaths) if (path.road == null) {
                 val row = peers.firstOrNull { !it.source && it.matches(path.host) } ?: continue
                 if (confirm(row) == null) work.add(Triple(host, path, row))
                 break
@@ -149,7 +151,7 @@ internal class DiscoveryPage(val fleet: Fleet, mode: DiscoveryMode = DiscoveryMo
         for (host in sources) {
             val live = host.link
             // Of one that is reached over another nobody knows here where it answers.
-            if (host.interactive && live != null && live.through == null && row.matches(live.host)) return Confirmation(host)
+            if (host.interactive && live != null && live.through == null && (row.matches(live.host) || live.direct?.road?.let { way -> way.hosts.any(row::matches) } == true)) return Confirmation(host)
             val proof = checks[host]
             if (proof != null && proof.row === row && host.allows(proof.path))
                 return Confirmation(host, proof.latency)

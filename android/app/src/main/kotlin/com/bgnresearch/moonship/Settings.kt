@@ -143,7 +143,8 @@ internal fun Terms(fleet: Fleet) {
         "Tailscale · WireGuard · gVisor" to "Tailscale.txt",
         "AndroidX · Kotlin · ZXing" to "Apache.txt",
         "Lucide · Feather" to "lucide_license",
-        "merman · RaTeX · KaTeX" to "NOTICES.txt",
+        "merman · RaTeX · KaTeX" to "NOTICES-draw.txt",
+        "iroh · noq · Tokio" to "NOTICES-link.txt",
     )
     val resources = LocalResources.current
     val name = selected

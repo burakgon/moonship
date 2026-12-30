@@ -48,6 +48,7 @@ internal class Lookouts(val app: MoonshipApp, private val scope: CoroutineScope)
         override fun onAvailable(network: Network) {
             if (network == last) return
             last = network
+            app.moved(away = false)
             scope.launch { looks() }
         }
         override fun onLost(network: Network) { scope.launch { looks() } }
@@ -123,7 +124,7 @@ internal class Lookouts(val app: MoonshipApp, private val scope: CoroutineScope)
             val link = hop.link?.takeIf { it.through == null } ?: return@mapNotNull null
             WayOver(via, link.direct, link.login?.ssh, { dialer(hop).ssh(link.host) }, { app.phone.known().id })
         }
-        return Dialer(profile, profile.login, jump, jump?.login, ways)
+        return Dialer(profile, profile.login, jump, jump?.login, ways, listens = true)
     }
 
     /** Every few minutes, also while the phone sleeps: does each still answer? */

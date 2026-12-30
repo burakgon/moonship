@@ -30,6 +30,22 @@ on arm64-v8a and 8,875,840 on x86_64 per library, before Tailscale was in it.
 Both use 16 KiB ELF
 alignment. Recheck package size when changing the Go toolchain or pins.
 
+## The road
+
+What finds a computer wherever it is and carries everything to it is `link/`,
+the code that a computer runs as a program of its own and the iPhone carries
+as a library: [iroh and what it needs](../docs/dependencies.md#links-between-computers-and-phones),
+pinned by [their lock file](../link/Cargo.lock)
+([why](../docs/adr/0087-every-link-goes-over-iroh-held-by-a-program-of-its-own.md)).
+Gradle has `tools/link.sh` build it with the NDK for both processors and links
+it into the library of the transport, so that both speak over the one boundary
+with its handles and buffers. Rust and its two Android targets are needed for
+it, as they are for the engine. It asks for a computer's name with the
+system's own lookup, never a server of its own.
+
+With it the library of the transport measured 26,499,264 bytes on arm64-v8a
+and 29,002,864 on x86_64. [Its notices](../link/NOTICES.txt) are in Settings.
+
 ## Diagrams and formulas
 
 What draws the diagrams and formulas of a chat is `draw/`, the code the

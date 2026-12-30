@@ -9,42 +9,37 @@ import com.bgnresearch.moonship.bridge.Through
 import com.bgnresearch.moonship.bridge.developmentServers
 import java.io.Closeable
 
-/** Browsing independent Direct services never opens SSH or starts a shell. */
-internal val Computer.pairedPaths: List<Direct>
-    get() {
-        val ticket = profile.access?.ticket ?: return emptyList()
-        if (background || !ticket.valid) return emptyList()
-        return profile.directAddresses.take(2).map { Direct(it, ticket) }
-    }
+/** What leads there without a sign-in: browsing by that never opens SSH or starts a shell. */
+internal val Computer.pairedPaths: List<Direct> get() = if (background) emptyList() else profile.entries
 
 internal val Computer.canReadServices get() = !background &&
     (interactive && (link?.login?.ssh?.active == true || link?.direct != null || link?.through != null) ||
         phase == Phase.Idle && pairedPaths.isNotEmpty())
 
-internal val Computer.canReadVideo get() = canReadServices && pairedPaths.isNotEmpty()
+/** It shares its screens: only a Mac does. One that has not said what it is since the app began is known by its pairing. */
+internal val Computer.hasScreens get() = neighbours.answer?.here?.system?.startsWith("macOS") ?: (profile.access != null || profile.kind == null)
 
-internal fun Computer.allows(path: Direct) =
-    pairedPaths.any { it.host == path.host && it.ticket === path.ticket }
+internal val Computer.canReadVideo get() = canReadServices && hasScreens && pairedPaths.isNotEmpty()
+
+internal fun Computer.allows(path: Direct) = pairedPaths.any { it.same(path) }
 
 internal class ServiceSnapshot<T>(val value: T, val path: Direct) : Closeable {
     override fun close() {}
 }
 
 /** Race only read-only queries to already paired routes. A service result
- * cannot authorize writes on another destination or account. */
-internal suspend fun <T> Computer.readPaired(block: suspend (Direct) -> T): ServiceSnapshot<T> {
+ * cannot authorize writes on another destination or account. With [byDirect]
+ * Moonship Direct alone is asked: it knows what the road does not lead to. */
+internal suspend fun <T> Computer.readPaired(byDirect: Boolean = false, block: suspend (Direct) -> T): ServiceSnapshot<T> {
     if (!canReadServices) throw LinkException(Failure.Offline)
-    val choices = link?.direct?.let(::listOf) ?: pairedPaths
+    val choices = (link?.direct?.let(::listOf) ?: pairedPaths).filter { !byDirect || it.road == null }
     val stamp = connectionId
-    val result = firstRoute(choices.map { it.host }) { address ->
-        val route = choices.first { it.host == address }
-        ServiceSnapshot(block(route), route)
-    }
+    val result = firstOf(choices, choices.pace()) { route -> ServiceSnapshot(block(route), route) }
     if (!canReadServices || stamp != connectionId || !allows(result.path)) throw LinkException(Failure.Offline)
     return result
 }
 
-/** What was found on a computer: with its certificate for this phone on [path], [through] another computer, or where it is signed in. */
+/** What was found on a computer: on [path], where it knows this phone, [through] another computer, or where it is signed in. */
 internal class ServerInventory(
     val host: Computer, val link: Long, val values: List<DevelopmentServer>, val path: Direct?, val through: Through? = null,
 ) {

@@ -120,6 +120,12 @@ internal fun Manage(fleet: Fleet, host: Computer) {
 /** What carries the connection, by its own name. */
 internal val Connected.carrier: String get() = if (direct != null) "Direct · QUIC" else "SSH"
 
+/** The same of the one that a computer has now, and whether a relay hands on what this phone and the computer say to each other. */
+internal val Computer.carrier: String? get() = link?.let { if (overRelay) "Relay · QUIC" else it.carrier }
+
+/** Where that leads: an address, or the relay that hands it on. */
+internal val Computer.leadsTo: String? get() = link?.let { value -> value.host.ifEmpty { if (value.through == null) roadBy.orEmpty() else "" } }?.ifEmpty { null }
+
 /** What carries a computer's connection, and what this phone may do there by itself: for whoever wants to know it exactly. */
 @Composable
 internal fun Details(fleet: Fleet, host: Computer) {
@@ -131,15 +137,18 @@ internal fun Details(fleet: Fleet, host: Computer) {
     Page(t(R.string.net_details), fleet::back, visibleText(p.name)) {
         val link = host.link
         // Over another computer it goes as the connection with that one does.
-        val carries = if (link?.through == null) link else host.hop?.link
+        val carries = if (link?.through == null) host else host.hop
         Group {
             Detail(if (link == null) host.standing() else listOfNotNull(host.through(), carries?.carrier).joinToString(" · "), Modifier.testTag("details-carrier"),
-                subtitle = carries?.host ?: p.mode.label, icon = G.Network, tone = host.indicator())
+                subtitle = carries?.leadsTo ?: p.mode.label, icon = G.Network, tone = host.indicator())
             Rule()
             Detail(t(R.string.diagnostics), Modifier.testTag("details-diagnostics"), icon = G.Activity) { fleet.open(Panel.Diagnostics(host)) }
         }
-        if (p.isBridge && p.own && p.simpleRoute && (p.access != null || p.canEnroll)) Group {
-            if (p.access != null) {
+        if (p.isBridge && p.own && p.simpleRoute && (p.link != null || p.access != null || p.canEnroll)) Group {
+            if (p.link != null) {
+                // The computer lists this phone, and takes it away there.
+                DirectSummary(fleet, host)
+            } else if (p.access != null) {
                 DirectSummary(fleet, host)
                 if (p.canEnroll) {
                     Rule()
@@ -182,7 +191,7 @@ internal fun Diagnostics(fleet: Fleet, host: Computer) {
     val health = host.health
     Page(t(R.string.diagnostics), fleet::back, host.profile.name) {
         Group {
-            Detail(host.status(), subtitle = host.link?.let { listOfNotNull(host.through(), it.takeIf { link -> link.through == null }?.carrier).joinToString(" · ") } ?: host.profile.mode.label, icon = G.Activity, tone = host.indicator())
+            Detail(host.status(), subtitle = host.link?.let { listOfNotNull(host.through(), host.carrier.takeIf { _ -> it.through == null }).joinToString(" · ") } ?: host.profile.mode.label, icon = G.Activity, tone = host.indicator())
             host.keeperLoss?.let { (since, mac) ->
                 var late by remember(since) { mutableStateOf(false) }
                 LaunchedEffect(since) {
@@ -193,7 +202,7 @@ internal fun Diagnostics(fleet: Fleet, host: Computer) {
                 val hint = if (late) " If this stays, quit Moonship and open it again: your Terminals keep running." else ""
                 Text("Moonship lost touch with its background program on $here. Reconnecting…$hint")
             }
-            val route = host.link?.host
+            val route = host.leadsTo
             if (route != null) {
                 Rule()
                 Detail(t(R.string.active_route), subtitle = route, icon = G.Network)

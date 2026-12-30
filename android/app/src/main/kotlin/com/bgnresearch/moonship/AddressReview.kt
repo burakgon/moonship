@@ -7,10 +7,10 @@ import com.bgnresearch.moonship.bridge.LinkException
  * while a form is on screen. A changed address, policy, login or identity
  * requires the person to start a new review. */
 internal fun Profile.sameConfiguration(other: Profile): Boolean =
-    copy(selected = other.selected, receipts = other.receipts) == other
+    copy(selected = other.selected, receipts = other.receipts, link = other.link) == other
 
 internal fun Profile.keepActivity(current: Profile): Profile =
-    if (sameTarget(current)) copy(selected = current.selected, receipts = current.receipts)
+    if (sameTarget(current)) copy(selected = current.selected, receipts = current.receipts, link = link?.let { current.link })
     else copy(selected = null, receipts = emptyMap())
 
 internal class AddressReview(private val target: Computer?) {

@@ -24,10 +24,11 @@ class ThisPhoneTest {
     private val device = DeviceWords("Pixel 10", "Pixel 10", DeviceKind.Phone, "Android 17")
     private val store = Store()
     private var made = 0
-    private fun phone() = ThisPhone(store, device) {
+    private var roads = 0
+    private fun phone() = ThisPhone(store, device, {
         made++
         PhoneRecord("%032x".format(made), null, "secret", "ssh-ed25519 AAAA", "sealed", "BASE64")
-    }
+    }) { roads++; "road $roads" to "%064x".format(roads) }
 
     @Test fun itIsMadeOnceAndStaysTheSame() = runBlocking {
         val first = phone()
@@ -35,6 +36,21 @@ class ThisPhoneTest {
         assertEquals("The app was ended and began anew", first.known().id, phone().known().id)
         assertEquals(1, made)
         assertEquals(first.known(), PhoneRecord.restored(first.known().storage()))
+    }
+
+    @Test fun oneThatWasHereBeforeTheRoadGetsItsKeyForThatOnce() = runBlocking {
+        val before = PhoneRecord("%032x".format(9), "Work", "secret", "ssh-ed25519 AAAA", "sealed", "BASE64")
+        store.held["phone"] = before.storage()
+        val phone = phone()
+        assertEquals(before.copy(road = "road 1", publicRoad = "%064x".format(1)), phone.known())
+        assertEquals("%064x".format(1), phone.card().link)
+        assertEquals("The app was ended and began anew", "road 1", phone().road())
+        assertEquals(0 to 1, made to roads)
+        store.shut = true
+        val later = phone()
+        try { later.road(); fail("It is somewhere, only not now") } catch (_: IOException) {}
+        store.shut = false
+        assertEquals("road 1", later.road())
     }
 
     @Test fun oneThatCannotBeReadIsNoNewPhone() = runBlocking {

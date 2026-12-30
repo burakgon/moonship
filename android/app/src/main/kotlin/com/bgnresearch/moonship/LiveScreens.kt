@@ -120,7 +120,7 @@ internal fun LiveScreens(fleet: Fleet, page: LivePage) {
         ) {
             when {
                 // It was connected by its code and is away now.
-                !ready && host.profile.access != null -> item { ErrorNote(why(host) ?: host.status()) }
+                !ready && (host.profile.access != null || host.profile.link != null) -> item { ErrorNote(why(host) ?: host.status()) }
                 !ready -> item {
                     Status(G.ScanQrCode, R.string.live_need_direct, t(R.string.live_need_direct_body))
                     if (host in fleet.saved) Action(t(R.string.pair_scan), Modifier.testTag("live-scan"), G.ScanQrCode) { fleet.open(Pairing(scanner = true)) }

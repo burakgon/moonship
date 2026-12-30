@@ -210,28 +210,8 @@ func direct(ctx context.Context, r request, out *result) (*transport, error) {
 	if _, err = l.Write(append(preface, r.Opening...)); err != nil {
 		return nil, unanswered(err)
 	}
-	var reply [1]byte
-	if _, err = io.ReadFull(l, reply[:]); err != nil {
-		return nil, unanswered(err)
-	}
-	switch reply[0] {
-	case 1:
-	case 0:
-		if r.Channel == throughChannel {
-			out.Why = refusal(l)
-			return nil, refused
-		}
-		return nil, denied
-	case 2:
-		return nil, changedKeeper
-	case 3:
-		return nil, installation
-	case 4:
-		return nil, notFound
-	case 5:
-		return nil, silent
-	default:
-		return nil, denied
+	if err = answered(l, r.Channel, out); err != nil {
+		return nil, err
 	}
 	if !stop() {
 		return nil, offline
@@ -262,9 +242,9 @@ func unanswered(err error) error {
 
 // Why the computer opened no way to another one, in its own sentence.
 // Nothing where that did not come: the refusal itself holds without it.
-func refusal(l *link) string {
+func refusal(from io.Reader) string {
 	var header [4]byte
-	if _, err := io.ReadFull(l, header[:]); err != nil {
+	if _, err := io.ReadFull(from, header[:]); err != nil {
 		return ""
 	}
 	count := binary.BigEndian.Uint32(header[:])
@@ -272,7 +252,7 @@ func refusal(l *link) string {
 		return ""
 	}
 	body := make([]byte, count)
-	if _, err := io.ReadFull(l, body); err != nil {
+	if _, err := io.ReadFull(from, body); err != nil {
 		return ""
 	}
 	var said struct {

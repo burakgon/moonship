@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.DeviceKind
 import com.bgnresearch.moonship.bridge.Direct
 import com.bgnresearch.moonship.bridge.PhoneCard
+import com.bgnresearch.moonship.bridge.Road
 import com.bgnresearch.moonship.bridge.SSH
 import com.bgnresearch.moonship.bridge.isDeviceId
 import java.security.SecureRandom
@@ -28,9 +29,12 @@ internal data class PhoneRecord(
     val publicKey: String,
     val direct: String,
     val publicDirect: String,
+    /** The one for the road, on which every computer knows it (ADR-0087). A phone that was one before there was a road gets it as it is asked for first. */
+    val road: String? = null,
+    val publicRoad: String? = null,
 ) {
     fun storage(): String = JSONObject().put("id", id).put("name", name).put("key", key).put("publicKey", publicKey).put("direct", direct)
-        .put("publicDirect", publicDirect).toString()
+        .put("publicDirect", publicDirect).put("road", road).put("publicRoad", publicRoad).toString()
 
     override fun toString() = "PhoneRecord"
 
@@ -38,7 +42,8 @@ internal data class PhoneRecord(
         fun restored(json: String): PhoneRecord {
             val item = JSONObject(json)
             return PhoneRecord(item.getString("id"), if (item.isNull("name")) null else item.getString("name"), item.getString("key"), item.getString("publicKey"),
-                item.getString("direct"), item.getString("publicDirect")).also { require(isDeviceId(it.id)) }
+                item.getString("direct"), item.getString("publicDirect"), item.optString("road").ifEmpty { null }, item.optString("publicRoad").ifEmpty { null })
+                .also { require(isDeviceId(it.id)) }
         }
 
         suspend fun made(): PhoneRecord {
@@ -52,7 +57,10 @@ internal data class PhoneRecord(
 }
 
 /** Who this phone is, the same in every window of the app and on every connection. */
-internal class ThisPhone(private val store: Sealed, private val device: DeviceWords, private val make: suspend () -> PhoneRecord = PhoneRecord::made) {
+internal class ThisPhone(
+    private val store: Sealed, private val device: DeviceWords, private val make: suspend () -> PhoneRecord = PhoneRecord::made,
+    private val makeRoad: suspend () -> Pair<String, String> = Road::generateKey,
+) {
     private var record by mutableStateOf<PhoneRecord?>(null)
     private val lock = Mutex()
 
@@ -66,8 +74,18 @@ internal class ThisPhone(private val store: Sealed, private val device: DeviceWo
     /** As it is kept, made where there is none yet and kept before anybody hears of it. One that cannot be read now is an error and never "none": with a new one
      * this would be another phone to all its computers. */
     suspend fun known(): PhoneRecord = lock.withLock {
-        record ?: (store.read(RECORD)?.let(PhoneRecord::restored) ?: make().also { store.write(RECORD, it.storage()) }).also { record = it }
+        record ?: whole(store.read(RECORD)?.let(PhoneRecord::restored) ?: make().also { store.write(RECORD, it.storage()) }).also { record = it }
     }
+
+    /** With its key for the road. */
+    private suspend fun whole(record: PhoneRecord): PhoneRecord {
+        if (record.road != null && record.publicRoad != null) return record
+        val (secret, public) = makeRoad()
+        return record.copy(road = secret, publicRoad = public).also { store.write(RECORD, it.storage()) }
+    }
+
+    /** The secret half of that key. */
+    suspend fun road(): String = checkNotNull(known().road)
 
     /** It is called so from now on; with nothing written, or its own name, it goes by that again. */
     suspend fun call(name: String) {
@@ -82,7 +100,7 @@ internal class ThisPhone(private val store: Sealed, private val device: DeviceWo
 
     /** What a computer is told of it. */
     suspend fun card(): PhoneCard = known().let {
-        PhoneCard(it.id, it.name ?: own, device.model, device.kind, device.system, BuildConfig.VERSION_NAME, it.publicKey, it.publicDirect)
+        PhoneCard(it.id, it.name ?: own, device.model, device.kind, device.system, BuildConfig.VERSION_NAME, it.publicKey, it.publicDirect, it.publicRoad)
     }
 
     private companion object { const val RECORD = "phone" }

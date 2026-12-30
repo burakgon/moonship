@@ -2,10 +2,12 @@ package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.Credential
 import com.bgnresearch.moonship.bridge.DeviceKind
+import com.bgnresearch.moonship.bridge.Direct
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.Greeting
 import com.bgnresearch.moonship.bridge.NetworkProxy
 import com.bgnresearch.moonship.bridge.ProxyKind
+import com.bgnresearch.moonship.bridge.RoadWay
 import com.bgnresearch.moonship.bridge.Ticket
 import com.bgnresearch.moonship.bridge.fromBase64
 import com.bgnresearch.moonship.bridge.validAddress
@@ -78,6 +80,8 @@ data class Profile(
     /** Since when it is not on this phone any more, in milliseconds, as the one it was reached through says. It is in no list then; what was written for it waits
      * a while, should it come back. */
     val rested: Long? = null,
+    /** Where the road finds it (ADR-0087), as it said itself. */
+    val link: RoadWay? = null,
 ) {
     val isBridge get() = mode == Mode.Moonship
     /** This phone reaches it by itself. */
@@ -95,10 +99,20 @@ data class Profile(
                 installation == it.installation && it.installation.fromBase64().size == 16
         }
     val greeting get() = if (installation != null && keeper != null) Greeting(installation, keeper) else null
-    val directOnly get() = route == Route.Direct || (access != null && endpoint.fingerprints.isEmpty())
+    val directOnly get() = route == Route.Direct || (access != null || link != null) && endpoint.fingerprints.isEmpty()
     val addresses get() = listOf(endpoint.networkHost, alternate.removeSurrounding("[", "]"))
         .filter(::validAddress).distinct()
     val directAddresses get() = access?.address?.takeIf(::validAddress)?.let { listOf(it) } ?: addresses
+    /** The road to it: what it said of itself, and the addresses that this phone knows it by. */
+    val road: RoadWay?
+        get() = link?.takeIf { route != Route.SSH && own && isBridge && simpleRoute && installation != null }
+            ?.let { way -> (listOfNotNull(access?.address) + addresses).fold(way, RoadWay::known) }
+    /** What lets this phone in without a sign-in, in the order in which it is asked: the road, on which the computer knows the phone's key, then Moonship Direct at each
+     * address, for a computer whose Moonship is older than the road. */
+    val entries: List<Direct>
+        get() = listOfNotNull(road?.let(::Direct)) + access?.ticket?.takeIf { it.valid }?.let { ticket -> directAddresses.take(2).map { Direct(it, ticket) } }.orEmpty()
+    /** A person let this phone connect to it without being asked again. */
+    val comesBack get() = own && (link != null || direct != null || login != null)
     val valid get() = name.isNotBlank() && name.toByteArray().size <= 128 && name.none(Char::isISOControl) &&
         (if (own) endpoint.valid || (access != null && endpoint.directLabelValid && login == null)
         else isBridge && simpleRoute && login == null && direct == null && through.isNotEmpty()) &&
@@ -127,7 +141,7 @@ data class Profile(
         if (through.isNotEmpty()) saved.put("through", JSONArray(through.map { JSONObject().put("by", it.by).put("name", it.name).put("title", it.title) }))
         if (told != PhoneThere()) saved.put("told", JSONObject().put("name", told.name).put("known", told.known)
             .put("leaves", JSONArray(told.leaves.toList())).put("joins", told.joins))
-        return saved.put("kind", kind?.name).put("rested", rested)
+        return saved.put("kind", kind?.name).put("rested", rested).put("link", link?.json())
     }
 
     override fun toString() = "Profile($id)"
@@ -179,6 +193,7 @@ data class Profile(
                     PhoneThere(it.field("name"), it.field("known"), it.optJSONArray("leaves").words().toSet(), it.optBoolean("joins"))
                 } ?: PhoneThere(),
                 rested = item.optLong("rested").takeIf { it > 0 },
+                link = RoadWay.of(item.optJSONObject("link")),
             ).also {
                 require(it.valid && (it.keeper == null || it.keeper.fromBase64().size == 12))
                 require(it.installation == null || it.installation.fromBase64().size == 16)

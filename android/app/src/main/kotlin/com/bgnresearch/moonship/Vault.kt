@@ -10,7 +10,9 @@ import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import android.util.Base64
 import com.bgnresearch.moonship.bridge.NetworkAnswer
+import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.PhoneWish
+import com.bgnresearch.moonship.bridge.Road
 import java.io.File
 import java.security.KeyStore
 import java.security.SecureRandom
@@ -160,6 +162,7 @@ class MoonshipApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Road.key = { phone.road() }
         scope.launch(Dispatchers.IO) {
             SharedDocument.prune(this@MoonshipApp)
             Attachment.prune(this@MoonshipApp)
@@ -214,7 +217,10 @@ class MoonshipApp : Application() {
         val existing = records ?: return
         val before = existing.firstOrNull { it.id == profile.id }
         if (!adding && before == null) return
-        val next = if (adding || before == null) profile else profile.copy(through = before.through, told = before.told, kind = before.kind, rested = before.rested)
+        // Where another computer may answer it says anew where the road finds it.
+        val same = before != null && before.endpoint == profile.endpoint && before.installation == profile.installation
+        val next = if (adding || before == null) profile else profile.copy(through = before.through, told = before.told, kind = before.kind, rested = before.rested,
+            link = if (same) before.link else profile.link)
         val changed = if (before != null) existing.map { if (it.id == next.id) next else it } else existing + next
         if (changed != existing) save(changed)
         shelf(next.id).open(next)
@@ -224,11 +230,18 @@ class MoonshipApp : Application() {
     internal fun heard(by: String, answer: NetworkAnswer, wishes: List<PhoneWish>): Changed? {
         val existing = records ?: return null
         val asked = existing.firstOrNull { it.id == by } ?: return null
-        val settled = existing.map { if (it.id == by) asked.copy(told = asked.told.heard(answer, wishes), kind = answer.here.kind) else it }
+        // From now on the road leads there, also from another network: the computer has this phone's key. Not where a person signs in anew each time.
+        val link = answer.here.link?.takeIf { asked.comesBack } ?: asked.link
+        val settled = existing.map { if (it.id == by) asked.copy(told = asked.told.heard(answer, wishes), kind = answer.here.kind, link = link) else it }
             .settled(by, answer, System.currentTimeMillis())
         if (settled.computers != existing) save(settled.computers)
         settled.came.forEach { shelf(it.id).open(it) }
         return settled
+    }
+
+    /** The phone is on another network, or in front again after it was [away]: what the road leads to goes on. */
+    internal fun moved(away: Boolean) {
+        scope.launch { try { Road.changed(away) } catch (_: LinkException) { } }
     }
 
     /** What this phone and the computer [id] have told each other. */

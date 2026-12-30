@@ -95,17 +95,19 @@ dependencies {
 }
 
 abstract class AppLicenses : DefaultTask() {
-    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val files: ConfigurableFileCollection
     @get:OutputDirectory abstract val assets: DirectoryProperty
 
     @TaskAction fun copyNotices() {
-        files.forEach { file -> file.copyTo(assets.file(file.name).get().asFile, overwrite = true) }
+        // Each of the parts that are built of others' code has a file of that name.
+        fun name(file: File) = if (file.name == "NOTICES.txt") "NOTICES-${file.parentFile.name}.txt" else file.name
+        files.forEach { file -> file.copyTo(assets.file(name(file)).get().asFile, overwrite = true) }
     }
 }
 
 val appLicenses = tasks.register<AppLicenses>("appLicenses") {
-    files.from(listOf("LICENSE", "LICENSE-UNICODE", "LICENSE-T3CODE", "LICENSE-ORCA", "draw/NOTICES.txt").map { rootDir.resolve("../$it") })
+    files.from(listOf("LICENSE", "LICENSE-UNICODE", "LICENSE-T3CODE", "LICENSE-ORCA", "draw/NOTICES.txt", "link/NOTICES.txt").map { rootDir.resolve("../$it") })
     assets.set(layout.buildDirectory.dir("generated/appLicenses"))
 }
 androidComponents.onVariants { variant ->

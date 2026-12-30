@@ -15,6 +15,7 @@ import com.bgnresearch.moonship.bridge.BytePipe
 import com.bgnresearch.moonship.bridge.Capability
 import com.bgnresearch.moonship.bridge.Greeting
 import com.bgnresearch.moonship.bridge.RemoteFiles
+import com.bgnresearch.moonship.bridge.Road
 import com.bgnresearch.moonship.bridge.Credential
 import com.bgnresearch.moonship.bridge.Direct
 import com.bgnresearch.moonship.bridge.Facts
@@ -179,6 +180,13 @@ internal class Computer(
     var revocationUnconfirmed by mutableStateOf(false)
         private set
     private var directRetry = DirectRetry()
+    private val sense = RoadSense()
+    /** By what the road leads there now: an address, or the relay that hands on what this phone and the computer say to each other. */
+    var roadBy by mutableStateOf<String?>(null)
+        private set
+    /** No way leads from the one to the other yet. */
+    val overRelay get() = onTheRoad && roadBy?.startsWith("http") == true
+    val onTheRoad get() = link?.direct?.road != null
     private var enrollment: Job? = null
     var enrolling by mutableStateOf(false)
         private set
@@ -322,7 +330,7 @@ internal class Computer(
     val silent get() = !online && wantsConnection && misses > 0 && !renews
     val canUseSSH get() = profile.endpoint.fingerprints.isNotEmpty() && hasLogin
     val canUseFiles get() = link?.fileAccess == true || link?.through == null && canUseSSH
-    val canUseDirect get() = profile.access?.ticket?.valid == true
+    val canUseDirect get() = profile.entries.isNotEmpty()
     val group: Pane?
         get() {
             val id = selected ?: return null
@@ -331,7 +339,7 @@ internal class Computer(
             return tree.groupFor(id)
         }
     /** This phone has what it takes to reach it by itself. */
-    private val reachable get() = profile.own && (hasLogin || profile.access != null && profile.route != Route.SSH)
+    private val reachable get() = profile.own && (hasLogin || (profile.access != null || profile.link != null) && profile.route != Route.SSH)
     val needsLogin get() = profile.own && !reachable && profile.through.isEmpty()
 
     /** The computers in between, each with the way over it. */
@@ -401,7 +409,7 @@ internal class Computer(
 
     fun dialer(value: Profile = profile, key: Credential? = temporary ?: value.login, ways: List<WayOver> = emptyList()): Dialer {
         val jump = value.jump?.let(lookup)
-        return Dialer(value, key, jump?.profile, jump?.let { it.temporary ?: it.profile.login }, ways)
+        return Dialer(value, key, jump?.profile, jump?.let { it.temporary ?: it.profile.login }, ways, sense)
     }
 
     fun adopt(saved: Profile) {
@@ -590,7 +598,9 @@ internal class Computer(
     private fun install(value: Connected) {
         connection = null
         link = value
-        if (value.through == null) currentRoute = value.host
+        if (value.through == null && value.host.isNotEmpty()) currentRoute = value.host
+        roadBy = null
+        readRoad(value)
         failure = null
         refusal = null
         misses = 0
@@ -618,6 +628,7 @@ internal class Computer(
                 health = health.measured(ms)
                 if (value.login != null) standby.primaryAnswered()
                 if (value.direct == null) tryDirectUpgrade(value)
+                readRoad(value)
             }
         }
         client.onReceiptTimeout = { hadKeys ->
@@ -663,6 +674,19 @@ internal class Computer(
         replacement = null
     }
 
+    /** By what the road leads there now. All goes that way then: the sign-in that was there before ends as soon as nothing uses it any more. */
+    private fun readRoad(value: Connected) {
+        val id = value.direct?.road?.id ?: return
+        tools?.takeIf { it.ssh.carries == 0 }?.let {
+            it.close()
+            tools = null
+        }
+        scope.launch {
+            val by = try { Road.stands()[id] } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { return@launch }
+            if (link === value && by != null) roadBy = by
+        }
+    }
+
     /** Keep the current link authoritative throughout authentication. Any
      * new bytes, pending key, account change or selection change wins over
      * this speculative route. The candidate has only read permissions here. */
@@ -674,7 +698,7 @@ internal class Computer(
         fun current() = link === source && client.canReplace && token == connectionId && wantsConnection &&
             !retired && visible && !background && liveSince != null && pathReady && owner == selected &&
             expected.sameTarget(profile) && expected.route == profile.route && expected.access == profile.access &&
-            expected.directAddresses == profile.directAddresses && profile.greeting == client.greeting &&
+            expected.directAddresses == profile.directAddresses && (expected.link == null) == (profile.link == null) && profile.greeting == client.greeting &&
             (source.direct != null || (expected.standby == profile.standby && profile.supportsStandby &&
                 source.login?.ssh?.hasSingleChannel == true))
         if (!current() || replacement?.isActive == true) return
@@ -683,7 +707,7 @@ internal class Computer(
             val started = now()
             val candidate = try {
                 if (source.direct != null) {
-                    val limit = ((client.latency?.toLong() ?: 85) * 3 + 90).coerceIn(510, 1_500)
+                    val limit = if (expected.road != null) 3_000 else ((client.latency?.toLong() ?: 85) * 3 + 90).coerceIn(510, 1_500)
                     setup.direct(limit, source.host, replacingSilentPath = true)
                 } else standby.alternative(source, owner) ?: return@launch
             } catch (cancelled: CancellationException) {
@@ -725,7 +749,8 @@ internal class Computer(
             layout == sidebar.rows && active == visibleViews && target.id in active &&
             active.all { sessions[it]?.canSwitch == true } && pendingClose == null
         if (!current()) return
-        val routes = directRetry.begin(expected.directAddresses, now(), constrained)
+        val hosts = directRetry.begin(expected.entries.map { it.host }, now(), constrained)
+        val routes = expected.entries.filter { it.host in hosts }
         if (routes.isEmpty()) return
         val setup = dialer(expected.copy(selected = target.id))
         upgrade = scope.launch {
@@ -841,7 +866,8 @@ internal class Computer(
     /** This phone is one of the computer's, or the computer is too old to say so: from now on it may let the phone in without a sign-in. A phone that a person removed
      * there gets nothing of that kind by itself. */
     fun known() {
-        if (profile.canEnroll && profile.preferDirect && profile.direct == null &&
+        // Where the road leads there this phone comes in by its key already.
+        if (profile.canEnroll && profile.preferDirect && profile.direct == null && profile.link == null &&
             profile.route == Route.Automatic && link?.login?.ssh != null && !automaticAttempt
         ) {
             automaticAttempt = true
@@ -1204,7 +1230,10 @@ internal class Computer(
             cancelAlternative()
             upgrade?.cancel()
         }
-        if (ready && (!wasReady || changed)) directRetry.pathChanged(now())
+        if (ready && (!wasReady || changed)) {
+            directRetry.pathChanged(now())
+            sense.silent = false
+        }
         if (!wantsConnection || rests) {
             if (!background && ready && changed && phase == Phase.Stopped && failure == Failure.Forgotten) start()
             return
@@ -1472,8 +1501,7 @@ internal class Computer(
         if (!interactive) throw LinkException(Failure.Offline)
         val current = link ?: throw LinkException(Failure.Offline)
         current.direct?.let { return it }
-        val access = profile.access?.takeIf { current.through == null } ?: throw LinkException(Failure.Unsupported)
-        return Direct(access.address.ifEmpty { current.host }, access.ticket)
+        return profile.entries.firstOrNull()?.takeIf { current.through == null } ?: throw LinkException(Failure.Unsupported)
     }
 
     fun enroll(automatic: Boolean) {
@@ -1516,7 +1544,7 @@ internal class Computer(
                     Direct.revoke(session, access.ticket)
                 }
                 if (profile.access != access) return@launch
-                if (link?.direct != null) hangUp()
+                if (link?.direct?.ticket != null) hangUp()
                 persist(profile.copy(direct = null, route = Route.SSH, preferDirect = false))
             } catch (cancelled: CancellationException) {
                 throw cancelled

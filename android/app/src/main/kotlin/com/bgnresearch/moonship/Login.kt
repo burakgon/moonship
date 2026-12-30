@@ -141,6 +141,8 @@ internal class Address(
             keeper = original.keeper.takeIf { keep },
             selected = original.selected.takeIf { keep },
             direct = original.direct.takeIf { keep && proxy == null && via == null },
+            // Another computer may answer at another address: it says anew where the road finds it.
+            link = original.link.takeIf { known && keep && proxy == null && via == null },
             receipts = original.receipts.takeIf { keep }.orEmpty(),
         )
         return changed.takeIf { it.valid && it.endpoint.valid }
@@ -249,9 +251,10 @@ internal class SignIn(
                 privateKey ?: throw LinkException(Failure.BadKey), passphrase.text.toString(),
             ) else Credential.password(password.text.toString())
             val value = if (shell) profile.resetKeeper().copy(
-                mode = Mode.Shell, direct = null, installation = null, route = Route.SSH,
+                mode = Mode.Shell, direct = null, link = null, installation = null, route = Route.SSH,
             ) else profile
-            val saved = value.copy(login = credential.takeIf { remember })
+            // Whoever does not keep the sign-in is asked for it again: the road would let this phone in without.
+            val saved = value.copy(login = credential.takeIf { remember }, link = value.link.takeIf { remember || value.direct != null })
             val ready = reached { fleet.dialer(saved, credential).overSSH() }
             try {
                 checkReview(fleet)

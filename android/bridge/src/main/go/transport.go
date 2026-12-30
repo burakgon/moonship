@@ -39,6 +39,8 @@ const (
 	// answers there.
 	notFound failure = "notFound"
 	silent   failure = "silent"
+	// The computer does not know this phone: it was removed there.
+	forgotten failure = "forgotten"
 )
 
 func reason(err error) failure {
@@ -83,6 +85,7 @@ type request struct {
 	// The port that somebody on this device came from.
 	From    int
 	Tailnet *tailnetAsk
+	Road    *roadAsk
 }
 
 type result struct {
@@ -99,6 +102,8 @@ type result struct {
 	Ours         bool    `json:"ours,omitempty"`
 	// How the phone stands in the person's Tailscale network.
 	Tailnet json.RawMessage `json:"tailnet,omitempty"`
+	// Which computers are connected by the road.
+	Road json.RawMessage `json:"road,omitempty"`
 }
 
 type transport struct {
@@ -199,6 +204,17 @@ func (h *handle) execute(r request, out *result) error {
 	switch r.Op {
 	case "directKey":
 		return makeDirectKey(out)
+	case "roadKey":
+		return makeRoadKey(out)
+	case "roadStands":
+		out.Road = roadStands()
+		return nil
+	case "roadChanged":
+		if r.Road == nil {
+			return invalid
+		}
+		roadChanged(r.Road.Away)
+		return nil
 	case "validate":
 		_, err := r.Ticket.certificate()
 		return err
@@ -254,6 +270,8 @@ func (h *handle) execute(r request, out *result) error {
 			t, err = pair(ctx, r, out)
 		case "direct":
 			t, err = direct(ctx, r, out)
+		case "road":
+			t, err = byRoad(ctx, r, out)
 		case "ssh", "probe":
 			t, err = openSSH(ctx, r, out)
 		case "exec", "pty", "sftp", "forward":

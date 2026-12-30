@@ -19,8 +19,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal const val HEAD_START = 1_500L
 
 /** What the first of these ways brings that comes through. Each begins once those before it have failed, or the last of them has had its [headStart]. What another one
- * still brings is closed: nothing was sent over it. Where none comes through, that is told which may pass by itself, and else what became of the first. */
-internal suspend fun <T : Closeable> soonest(ways: List<suspend () -> T>, headStart: Long = HEAD_START): T {
+ * still brings is closed: nothing was sent over it. Where none comes through, that is told which may pass by itself, and else what became of the first, or of the one
+ * whose place is [telling]. A failure that [ends] it is told at once. */
+internal suspend fun <T : Closeable> soonest(ways: List<suspend () -> T>, headStart: Long = HEAD_START, telling: Int? = null, ends: (Failure) -> Boolean = { false }): T {
     if (ways.isEmpty()) throw LinkException(Failure.Offline)
     if (ways.size == 1) return ways.first()()
     var winner: T? = null
@@ -38,6 +39,7 @@ internal suspend fun <T : Closeable> soonest(ways: List<suspend () -> T>, headSt
                         throw cancelled
                     } catch (error: Exception) {
                         failures[at] = error
+                        if (ends(error.failure())) throw error
                     }
                     over++
                     news.trySend(Unit)
@@ -51,7 +53,8 @@ internal suspend fun <T : Closeable> soonest(ways: List<suspend () -> T>, headSt
             }
             jobs.forEach { it.cancel() }
         }
-        return winner ?: throw failures.firstOrNull { it?.failure()?.retryable == true } ?: failures.firstNotNullOfOrNull { it } ?: LinkException(Failure.Offline)
+        return winner ?: throw telling?.let { failures[it] } ?: failures.firstOrNull { it?.failure()?.retryable == true } ?: failures.firstNotNullOfOrNull { it }
+            ?: LinkException(Failure.Offline)
     } catch (error: Throwable) {
         winner?.close()
         throw error

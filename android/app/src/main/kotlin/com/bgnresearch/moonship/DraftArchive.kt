@@ -25,7 +25,7 @@ internal data class DraftScope(val computer: String, val kind: DraftKind, val bi
             session: String = "",
         ): DraftScope? {
             val endpoint = profile.endpoint
-            if (profile.own && endpoint.fingerprints.isEmpty() && profile.access == null) return null
+            if (profile.own && endpoint.fingerprints.isEmpty() && profile.access == null && profile.link == null) return null
             val fields = mutableListOf(profile.id, profile.account, kind.name)
             if (profile.isBridge) {
                 val identity = profile.greeting ?: return null

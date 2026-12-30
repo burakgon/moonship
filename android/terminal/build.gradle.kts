@@ -89,7 +89,7 @@ val nativeLibraries = tasks.register<BuildTerminalNative>("buildTerminalNative")
         include("Cargo.toml", "Cargo.lock", "crates/*/Cargo.toml", "crates/vt/src/**",
             "crates/moonship/src/app/boxes.rs", "crates/moonship/src/app/sprites.rs",
             "mobile/Engine/Cargo.toml", "mobile/Engine/MoonshipVT.h", "mobile/Engine/src/**",
-            "draw/**", "tools/draw.sh", "tools/draw-notices.py")
+            "draw/**", "tools/draw.sh", "tools/crate-notices.py")
     }, fileTree("src/main/cpp"))
     cargoTarget.set(layout.buildDirectory.dir("cargo"))
     libraries.set(layout.buildDirectory.dir("generated/terminalJni"))

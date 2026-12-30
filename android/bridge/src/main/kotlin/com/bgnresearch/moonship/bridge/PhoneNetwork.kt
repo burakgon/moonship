@@ -14,14 +14,15 @@ data class PhoneCard(
     val kind: DeviceKind,
     val system: String,
     val app: String,
-    /** The public halves of the keys that the app has for all computers: as a line of OpenSSH, and as a point on P-256 in Base64. */
+    /** The public halves of the keys that the app has for all computers: as a line of OpenSSH, as a point on P-256 in Base64, and by the road ([RoadWay.isKey]). */
     val key: String? = null,
     val direct: String? = null,
+    val link: String? = null,
 ) {
     override fun toString() = "PhoneCard"
 
     internal fun json() = JSONObject().put("id", id).put("name", name).put("model", model).put("kind", kind.word).put("system", system)
-        .put("app", app).put("key", key).put("direct", direct)
+        .put("app", app).put("key", key).put("direct", direct).put("link", link)
 }
 
 /** What a computer or a phone is, which is how it is drawn. */
@@ -124,7 +125,9 @@ class NetworkAnswer internal constructor(
     val failed: List<NetworkFailure>,
 ) {
     /** The computer that answers. */
-    data class Here(val installation: String?, val name: String, val kind: DeviceKind, val system: String, val moonship: String)
+    data class Here(val installation: String?, val name: String, val kind: DeviceKind, val system: String, val moonship: String,
+        /** Where the road finds it from now on; none for one whose Moonship is older than that. */
+        val link: RoadWay? = null)
 
     /** This phone as the computer has it, and the computers it is connected with. */
     data class Known(
@@ -147,7 +150,8 @@ class NetworkAnswer internal constructor(
             val you = told.opt("you") as? JSONObject
             verify((you != null) == (told.opt("computers") is JSONArray))
             NetworkAnswer(revision,
-                Here(here.device(), here.shown("name"), DeviceKind.computer(here.opt("kind")), here.said("system"), here.said("moonship")),
+                Here(here.device(), here.shown("name"), DeviceKind.computer(here.opt("kind")), here.said("system"), here.said("moonship"),
+                    RoadWay.of(here.opt("link") as? JSONObject)),
                 // One name is one computer: a second one by it could only lead to the same.
                 you?.let { Known(it.shown("name"), it.opt("all") == true, told.objects("computers").mapNotNull { row -> row.neighbour() }.distinctBy { it.name }) },
                 told.objects("asks").mapNotNull { it.ask() }.distinctBy { it.id },

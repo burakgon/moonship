@@ -58,10 +58,10 @@ class Through private constructor(
         fun names(text: String) = text.length in 1..48 && plain(text[0]) && text.all { plain(it) || it in "._-" }
         private fun plain(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9'
 
-        /** Over Direct: the computer in between has verified this phone by its certificate. */
+        /** Over Direct or by the road: the computer in between has verified this phone by its key. */
         fun direct(direct: Direct, name: String): Through {
             verify(names(name))
-            return Through(name, listOf("through", direct.ticket.fingerprint, name), { direct.ticket.valid }, { purpose, millis ->
+            return Through(name, listOf("through", direct.mark, name), { direct.valid }, { purpose, millis ->
                 Passage(direct.open(Capability.Through, opening(name, purpose), millis, blocks = purpose == Purpose.Terminal))
             }, {})
         }

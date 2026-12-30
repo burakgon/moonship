@@ -233,6 +233,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         val changed = next != lastNetwork
         lastNetwork = next
         app.tailnet.network(connectivity?.getLinkProperties(next)?.interfaceName.orEmpty())
+        if (changed) app.moved(away = false)
         val limited = conserving
         saved.forEach { it.network(next != null, limited, changed) }
     }
@@ -352,6 +353,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     }
 
     fun foreground(value: Boolean) {
+        if (value && !visible) app.moved(away = true)
         visible = value
         if (!value) {
             stacks.all.filterIsInstance<PrivatePanel>().forEach { it.hide() }
@@ -366,10 +368,11 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         parting?.cancel()
         if (!value) app.glances.seen(saved)
         app.lookouts.front(value, saved)
-        // Those that hear on are enough: two connections to each computer would only cost battery.
+        // Those that hear on are enough: two connections to each computer would only cost battery. So does one by the road, for on what somebody looks at both sides
+        // say each second that they are there.
         if (!value) parting = viewModelScope.launch {
             kotlinx.coroutines.delay(PARTS)
-            if (app.lookouts.listening) saved.forEach { it.partsQuietly() }
+            saved.forEach { if (app.lookouts.listening || it.onTheRoad) it.partsQuietly() }
         }
         saved.forEach { it.foreground(value && !locked) }
         automatic()

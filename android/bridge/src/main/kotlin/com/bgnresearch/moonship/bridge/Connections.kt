@@ -142,14 +142,34 @@ enum class Capability(val code: Int) {
     Reach(14),
 }
 
-class Direct(val host: String, val ticket: Ticket) {
+/** What opens the channels of a computer that knows this phone by its key, so that nobody signs in: the [road] to it, or Moonship Direct at the address [host]. */
+class Direct private constructor(
+    /** None by the road, which finds the computer wherever it is. */
+    val host: String,
+    val ticket: Ticket?,
+    val road: RoadWay?,
+    private val quiet: Boolean = false,
+) {
+    constructor(host: String, ticket: Ticket) : this(host, ticket, null)
+    constructor(road: RoadWay) : this("", null, road)
+
+    /** The same for an app that is out of sight and only listens: over the road the two sides say seldom then that they are there, for each word wakes the phone. */
+    fun quietly() = Direct(host, ticket, road, quiet = true)
+
+    /** Which leave lets this phone in: the same at every address. */
+    val mark: String get() = road?.id ?: ticket?.fingerprint.orEmpty()
+    val valid: Boolean get() = road != null || ticket?.valid == true
+    /** The same way to the same computer. */
+    fun same(other: Direct) = host == other.host && mark == other.mark
+
     suspend fun open(
         channel: Capability,
         opening: ByteArray = byteArrayOf(),
         timeoutMillis: Long = 3_000,
         blocks: Boolean = false,
     ): Channel {
-        verify(ticket.valid, Failure.Expired)
+        if (road != null) return Road.open(road, channel, opening, timeoutMillis, quiet)
+        val ticket = ticket?.takeIf { it.valid } ?: throw LinkException(Failure.Expired)
         val request = operation("direct").put("host", host.removeSurrounding("[", "]"))
             .put("ticket", ticket.json).put("channel", channel.code).put("opening", opening.base64()).put("blocks", blocks)
         return openHandle(request, timeoutMillis) { handle, reply -> Channel(handle, reply.getString("alpn")) }

@@ -24,16 +24,33 @@ internal suspend fun <T : Closeable> firstRoute(
     delayMillis: Long = 65,
     stopOnRejection: Boolean = false,
     connect: suspend (String) -> T,
+): T = firstOf(hosts.take(2), { it * delayMillis }, { stopOnRejection && !it.retryable }, connect)
+
+/** How long after the first of these ways in the others are asked, in milliseconds: Moonship Direct is for a computer whose Moonship is older than the road, which has
+ * a head start before it. */
+internal fun List<Direct>.pace(): (Int) -> Long {
+    val road = firstOrNull()?.road != null
+    return { at -> if (at == 0) 0L else if (road) AHEAD + (at - 1) * 65 else at * 65L }
+}
+private const val AHEAD = 700L
+
+/** The first of these [hosts] that answers, each asked [after] a while. A failure that [ends] it is told at once, else the last that will not pass by itself, or the
+ * first. */
+internal suspend fun <H, T : Closeable> firstOf(
+    hosts: List<H>,
+    after: (Int) -> Long,
+    ends: (Failure) -> Boolean = { false },
+    connect: suspend (H) -> T,
 ): T {
     if (hosts.isEmpty()) throw LinkException(Failure.Offline)
     if (hosts.size == 1) return connect(hosts.first())
     var winner: T? = null
     try {
         coroutineScope {
-            val replies = Queue<Result<T>>(capacity = 2, onUndeliveredElement = { it.getOrNull()?.close() })
-            val jobs = hosts.take(2).mapIndexed { index, host ->
+            val replies = Queue<Result<T>>(capacity = hosts.size, onUndeliveredElement = { it.getOrNull()?.close() })
+            val jobs = hosts.mapIndexed { index, host ->
                 launch {
-                    if (index != 0) delay(delayMillis)
+                    if (index != 0) delay(after(index))
                     try {
                         val value = connect(host)
                         if (!replies.trySend(Result.success(value)).isSuccess) value.close()
@@ -53,7 +70,7 @@ internal suspend fun <T : Closeable> firstRoute(
                         break
                     }
                     val issue = result.exceptionOrNull()!!
-                    if (stopOnRejection && !issue.failure().retryable) throw issue
+                    if (ends(issue.failure())) throw issue
                     if (failure == null || !issue.failure().retryable) failure = issue
                 }
                 if (winner == null) throw failure ?: LinkException(Failure.Offline)
@@ -121,6 +138,12 @@ private suspend fun Direct.forgets(): Boolean {
     return true
 }
 
+/** What was seen of the road to a computer on the network that the phone is on. */
+internal class RoadSense {
+    /** It found the computer nowhere the last time: a sign-in does not wait for it as long. */
+    @Volatile var silent = false
+}
+
 /** Dial from immutable snapshots. A network change is never authority to
  * accept a new host key, account, installation or Keeper. */
 internal class Dialer(
@@ -130,6 +153,9 @@ internal class Dialer(
     private val jumpCredential: Credential?,
     /** The ways over other computers that are here now. */
     private val ways: List<WayOver> = emptyList(),
+    private val sense: RoadSense = RoadSense(),
+    /** The app is out of sight, and hears how the agents go while the phone sleeps. */
+    private val listens: Boolean = false,
 ) {
     val hasSSH get() = credentials != null && profile.endpoint.fingerprints.isNotEmpty()
 
@@ -206,10 +232,10 @@ internal class Dialer(
         preferred: String? = null,
         replacingSilentPath: Boolean = false,
         upgrade: Boolean = false,
-        routes: List<String> = profile.directAddresses,
+        routes: List<Direct> = profile.entries,
     ): Connected {
-        if (routes.any { it !in profile.directAddresses }) throw LinkException(Failure.Identity)
-        val access = profile.access ?: throw LinkException(Failure.Expired)
+        if (routes.isEmpty()) throw LinkException(Failure.Expired)
+        if (routes.any { route -> profile.entries.none(route::same) }) throw LinkException(Failure.Identity)
         val greeting = profile.greeting
         val selected = profile.selected?.takeIf { greeting != null }
         if (upgrade && selected == null) throw LinkException(Failure.Invalid)
@@ -217,22 +243,20 @@ internal class Dialer(
         val started = System.nanoTime()
         fun remaining() = if (!replacingSilentPath && !upgrade) timeoutMillis else
             (timeoutMillis - (System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
-        return firstRoute(
-            routes.sortedBy { it != preferred },
-            delayMillis = if (replacingSilentPath) 0 else 65,
-            stopOnRejection = true,
-        ) { host ->
-            val service = Direct(host, access.ticket)
+        // The road first, then the address that answered last.
+        val sorted = routes.sortedBy { if (it.road != null) 0 else if (it.host == preferred) 1 else 2 }
+        // One that does not know the phone's key by the road may know its certificate.
+        return firstOf(sorted, if (replacingSilentPath) { _ -> 0L } else sorted.pace(), { !it.retryable && it != Failure.Forgotten }) { service ->
             val channel = if (selected != null) Capability.Resume else Capability.Terminal
             val stream = try { service.open(channel, proof, remaining()) } catch (error: LinkException) {
-                if (error.failure == Failure.Ended && service.forgets()) throw LinkException(Failure.Forgotten)
+                if (error.failure == Failure.Ended && service.road == null && service.forgets()) throw LinkException(Failure.Forgotten)
                 throw error
             }
             val bridge = Bridge.prepare(stream, profile.installation, profile.keeper, selected,
                 timeoutMillis = if (replacingSilentPath || upgrade) remaining() else 12_000)
             if (upgrade) bridge.proveUpgrade(remaining())
             else if (replacingSilentPath) bridge.proveRoute(remaining())
-            Connected(host, direct = service, bridge = bridge, resumed = selected, fileAccess = stream.offersFiles)
+            Connected(service.host, direct = service, bridge = bridge, resumed = selected, fileAccess = stream.offersFiles)
         }
     }
 
@@ -240,7 +264,7 @@ internal class Dialer(
      * that is, the greeting on it says which computer answers. */
     suspend fun connect(preferred: String? = null): Connected {
         val all = mutableListOf<suspend () -> Connected>()
-        if (profile.own && (ways.isEmpty() || hasSSH || profile.access != null)) all += { itself(preferred) }
+        if (profile.own && (ways.isEmpty() || hasSSH || profile.access != null || profile.road != null)) all += { itself(preferred) }
         for (way in ways) all += { over(way) }
         return soonest(all)
     }
@@ -258,10 +282,24 @@ internal class Dialer(
     }
 
     private suspend fun itself(preferred: String?): Connected {
+        val (road, others) = profile.entries.partition { it.road != null }
+        if (road.isEmpty()) return without(preferred, others)
+        if (!listens) return byRoad(preferred)
+        // Both sides of the road speak more often than those of the ways before it, and each word wakes the phone: it is for where nothing else leads there.
+        if (hasSSH || others.isNotEmpty()) try {
+            return without(preferred, others)
+        } catch (error: LinkException) {
+            if (error.failure == Failure.Keeper || error.failure == Failure.Installation) throw error
+        }
+        return direct(3_000, preferred, routes = road.map(Direct::quietly))
+    }
+
+    /** By the ways that there were before the road: the addresses of Moonship Direct, or a sign-in. */
+    private suspend fun without(preferred: String?, addresses: List<Direct>): Connected {
         if (profile.route != Route.SSH && profile.access != null) {
             try {
                 val fastFallback = hasSSH && !profile.directOnly
-                return direct(if (fastFallback) 800 else 3_000, preferred)
+                return direct(if (fastFallback) 800 else 3_000, preferred, routes = addresses)
             } catch (error: LinkException) {
                 // One that no longer knows this phone says so to whoever is signed in.
                 if (profile.directOnly || !hasSSH || !error.failure.retryable && error.failure != Failure.Expired && error.failure != Failure.Forgotten) throw error
@@ -269,5 +307,28 @@ internal class Dialer(
         }
         if (profile.route == Route.Direct) throw LinkException(Failure.Expired)
         return overSSH(preferred)
+    }
+
+    /** The road finds it wherever it is (ADR-0087). Where that takes longer than it does as a rule a sign-in begins beside it: its Moonship may be an older one again, or
+     * nothing but SSH gets through. Which of the two is there first is taken, and the work goes over to the road later. */
+    private suspend fun byRoad(preferred: String?): Connected {
+        val signs = hasSSH && !profile.directOnly
+        val road: suspend () -> Connected = { found(preferred, signs) }
+        if (!signs) return road()
+        // That another Moonship answers there is for a person to decide, and nothing that a sign-in would mend.
+        return soonest(listOf(road, { overSSH(preferred) }), if (sense.silent) 300 else 1_200, telling = 1) { it == Failure.Keeper || it == Failure.Installation }
+    }
+
+    /** A computer that stops at this very moment closes the way as one does that turns the phone away: where nothing else leads there it is asked twice. */
+    private suspend fun found(preferred: String?, signs: Boolean): Connected {
+        var again = false
+        while (true) try {
+            return direct(3_000, preferred).also { sense.silent = false }
+        } catch (error: LinkException) {
+            sense.silent = error.failure.retryable || error.failure == Failure.Forgotten
+            if (signs || again || error.failure != Failure.Forgotten) throw error
+            again = true
+            delay(600)
+        }
     }
 }

@@ -101,7 +101,7 @@ internal fun DiscoveryScreen(page: DiscoveryPage) {
                     items(page.sources, key = { it.id }) { source ->
                         Group {
                             Detail(source.profile.name, Modifier.testTag("discover-from-${source.id}"),
-                                subtitle = if (source.link?.login != null) "SSH" else "Moonship Direct", icon = G.Laptop,
+                                subtitle = if (source.link?.login != null) "SSH" else "Moonship Direct".takeIf { !source.onTheRoad }, icon = G.Laptop,
                             ) {
                                 if (source.profile.needsLan()) local { page.load(source) } else page.load(source)
                             }

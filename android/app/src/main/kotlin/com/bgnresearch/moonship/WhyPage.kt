@@ -79,7 +79,7 @@ internal fun Why(fleet: Fleet, host: Computer) {
         if (!p.own) host.hop?.let { add(t(R.string.net_has_it, visibleText(it.profile.name))) }
         else {
             add(t(here(R.string.net_why_near, R.string.net_why_near_tablet)))
-            if (p.isBridge && p.access != null) add(t(here(R.string.net_why_listed, R.string.net_why_listed_tablet)))
+            if (p.isBridge && (p.access != null || p.link != null)) add(t(here(R.string.net_why_listed, R.string.net_why_listed_tablet)))
             if (signs) add(t(R.string.net_why_login))
         }
     }

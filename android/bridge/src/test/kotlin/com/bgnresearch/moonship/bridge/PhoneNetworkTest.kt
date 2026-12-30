@@ -25,12 +25,12 @@ class PhoneNetworkTest {
 
     private val phone = PhoneCard("8f1c02d47ab95e3360cc1f2a9b7e54d1", "iPhone 17 Pro", "iPhone 17 Pro", DeviceKind.Phone, "iOS 27.3", "0.42.4",
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZm",
-        "BGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT+NC4v4af5uO5+tKfA+eFivOM1drMV7Oy7ZAaDe/UfU=")
+        "BGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT+NC4v4af5uO5+tKfA+eFivOM1drMV7Oy7ZAaDe/UfU=", "5f0c9e1b7a3d42688e6f1c2b90d4a7e35c8b6f1d2e3a49578c0b1d6e7f2a3b4c")
 
     @Test fun thePhoneTellsWhatItIsAndWhatWasDoneOnIt() {
         same("phone.json", networkQuestion(phone, listOf(PhoneWish.Use(listOf("studio", "mac-mini")), PhoneWish.UseAll, PhoneWish.Leave(listOf("studio")),
             PhoneWish.Name("Alex's iPhone"), PhoneWish.Answer(7, true), PhoneWish.Join)))
-        val bare = phone.copy(key = null, direct = null)
+        val bare = phone.copy(key = null, direct = null, link = null)
         same("phone-again.json", networkQuestion(bare, listOf(PhoneWish.Join, PhoneWish.Use(listOf("studio", "attic")))))
         same("phone-forget.json", networkQuestion(bare, listOf(PhoneWish.Forget)))
         // It only asks where nothing was done.
@@ -42,7 +42,9 @@ class PhoneNetworkTest {
         val told = answer("answer.json")
         assertEquals(1798227000041L, told.revision)
         assertEquals(NetworkAnswer.Here(ByteArray(16) { intArrayOf(0x3d, 0x9a, 0x41, 0xf0, 0x7c, 0x2b, 0x48, 0xe6, 0xa1, 0x5f, 0x0e, 0x77, 0x88, 0xc1, 0xb2, 0xd4)[it].toByte() }
-            .base64(), "MacBook Pro", DeviceKind.Laptop, "macOS", "0.42.4"), told.here)
+            .base64(), "MacBook Pro", DeviceKind.Laptop, "macOS", "0.42.4", RoadWay("c1d2e3f405162738495a6b7c8d9eafb0c1d2e3f405162738495a6b7c8d9eafb0",
+            listOf("192.0.2.1:47762", "[2001:db8::7]:47762"), listOf("macbook-pro.local:47762"), "https://relay.example")), told.here)
+        assertNull("Its Moonship is older than the road", answer("answer-alone.json").here.link)
         val known = told.known!!
         assertEquals("iPhone 17 Pro" to true, known.name to known.all)
         assertEquals(listOf("studio", "mac-mini", "attic"), known.computers.map { it.name })
