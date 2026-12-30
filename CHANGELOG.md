@@ -1,5 +1,19 @@
 # Moonship release notes
 
+## 0.56.0 · 2026-12-30
+
+### The list
+
+- A press on a conversation opens that conversation. Where it had asked another agent for help, its row opened that one, the one under it, if you had looked there last.
+- An agent that helps another one has its row and its tab from the moment it is opened until it is closed. It had them only while it worked or was in front: it was behind the “+1” of the tabs, came into the list as you pressed that, and went again as you looked away.
+- Where the tabs have no room for all, helpers at rest are the first to go behind “+2”, and nothing that works or asks you is there before them.
+- An agent closes the helpers it is through with. Moonship tells it how, and you can close one yourself, as any tab.
+
+### Agents
+
+- The agents another agent asks for help stand under its own session. One that asked from a scratch folder made a project of that folder and had its helpers there. Now such a tab stands beside the agent that opened it, unless the folder is of something else in your list.
+- What Moonship tells agents shows them the right way by example: ask from the project’s folder, as a helper under their own session. The whole guide for agents says what to do now, where it said what not to do.
+
 ## 0.55.1 · 2026-12-30
 
 ### Mended
