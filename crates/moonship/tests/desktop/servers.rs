@@ -113,6 +113,14 @@ fn menu(app: &mut App) -> Vec<String> {
     app.menu()
 }
 
+/// Gives the window Moonship's browser, and waits until studio's Moonship knows
+/// of it: until then a page of studio opens in this computer's browser.
+#[track_caller]
+pub(super) fn browses(app: &mut App, there: &Client) {
+    app.ask("page on");
+    until(|| there.run(&["browser", "status"]).status.success());
+}
+
 /// Opens it in this computer's browser, and returns the port it has here.
 #[track_caller]
 fn open(app: &mut App, port: u16) -> u16 {
@@ -253,7 +261,7 @@ fn a_server_of_another_computer_is_found_and_opened_with_this_one_in_front() {
     if !can_look() {
         return;
     }
-    app.ask("page on");
+    browses(&mut app, &pair.there);
     find(&mut app, server.port);
     send_key(&mut app, 0x24, 0);
     see(&mut app, "active-computer studio ");
@@ -273,7 +281,7 @@ fn a_server_of_another_computer_opens_in_that_ones_browser_and_with_shift_in_the
     let server = Server::on(0, &pair);
     let link = format!("http://localhost:{}/today", server.port);
     let mut app = at_studio(&pair, &link);
-    app.ask("page on");
+    browses(&mut app, &pair.there);
     until(|| pair.there.ok(&["read", "1"]).contains("http://localhost"));
     let [x, y, ..] = rect_of(&app.scene(), "pane 1 ");
     until(|| {

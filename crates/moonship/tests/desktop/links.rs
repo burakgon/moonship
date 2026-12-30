@@ -4,7 +4,7 @@
 //! Moonship's browser and keeps what it was asked to open; what would go to
 //! the person's own is told by `links`.
 use super::pull_page::{GH, at_github, pulls_of_orbit};
-use super::servers::{Server, can_look};
+use super::servers::{Server, browses, can_look};
 use super::talking::play;
 use super::*;
 
@@ -276,7 +276,7 @@ fn a_page_pressed_in_a_chat_of_another_computer_opens_here_as_one_of_its_termina
     play(&pair.there, &SAID.replace("4321", &server.port.to_string()).replace("mailto:orbit@example.com", "http://localhost/"));
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1600 900");
-    app.ask("page on");
+    browses(&mut app, &pair.there);
     let press = |app: &mut App, row: &str, held: &str| {
         until(|| app.row("studio.Orbit").is_some());
         app.back_to("studio.Orbit");

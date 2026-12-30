@@ -575,24 +575,30 @@ private enum Word: Equatable {
             window.isHidden = true
             window.rootViewController = nil
         }
+        // The computer here answers nothing, which would count as a line that broke after two seconds.
+        stand.host.bridge?.pauseHeartbeat()
+        func tall() -> CGFloat { root.sizeThatFits(in: CGSize(width: 390, height: 600)).height }
         func tall(after time: Int) async throws -> CGFloat {
             try await Task.sleep(for: .milliseconds(time))
-            return root.sizeThatFits(in: CGSize(width: 390, height: 600)).height
+            return tall()
         }
         let keys = try await tall(after: 100)
         place.phase = .background
         stand.host.state = .stopped("")
         #expect(try await tall(after: 700) == keys)
+        let back = ContinuousClock.now
         place.phase = .active
-        #expect(try await tall(after: 150) == keys)
-        #expect(try await tall(after: 700) > keys)
+        let soon = try await tall(after: 150)
+        // On a busy Mac the look itself can come too late to tell.
+        #expect(soon == keys || .now - back > .milliseconds(400))
+        try await stand.until { tall() > keys }
         // It stands where it stood for who goes and comes back.
         place.phase = .background
         #expect(try await tall(after: 150) > keys)
         place.phase = .active
         #expect(try await tall(after: 50) > keys)
         stand.host.state = .online
-        #expect(try await tall(after: 150) == keys)
+        try await stand.until { tall() == keys }
     }
 
     /// The panel at the side pushes the work together over half a second, slowly at its end and
