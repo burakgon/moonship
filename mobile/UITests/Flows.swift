@@ -2154,7 +2154,12 @@ final class Flows: XCTestCase {
             visibleButton("direct-settings").tap()
             XCTAssertTrue(cardRow("transport-status", says: "QUIC", timeout: 20), app.debugDescription)
             capture("Over the road in the network", fold: false)
-            for _ in 1...2 { app.buttons["BackButton"].firstMatch.tap() }
+            // Back to the list, two pages: one that still goes takes no press.
+            let list = app.buttons["computers-tailscale"].firstMatch
+            for _ in 1...4 where !list.exists {
+                button("BackButton").tap()
+                _ = list.waitForExistence(timeout: 2)
+            }
         }
         button("computers-tailscale").tap()
         button("tailscale-add").tap()
@@ -11459,8 +11464,9 @@ final class Flows: XCTestCase {
         if beside.exists {
             beside.tap()
         } else {
-            // The menu of a "…" names nothing beside it: it opens at the top and at the right.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.33)).tap()
+            // The menu of a "…" names nothing beside it: it opens at the top and at the right. The point is
+            // the window's, not the app's: an open Duo's taps at the app's points reach the dark cover.
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.33)).tap()
         }
         sleep(1)
     }
