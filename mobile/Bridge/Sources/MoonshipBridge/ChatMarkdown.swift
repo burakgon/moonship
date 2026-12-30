@@ -132,16 +132,52 @@ public enum ChatMarkdown {
         _ source: String, open: Bool, first: Int
     ) -> (blocks: [MarkdownBlock], places: [MarkdownPlace]) {
         var lines = lines(source)
-        if open, let last = lines.last {
-            let marks = last.trimmingCharacters(in: .whitespaces)
-            if (1...2).contains(marks.count) && marks.allSatisfy({ "`~-*_+=".contains($0) }) || MarkdownInsight.isBegun(last)
-                || MarkdownFolded.isBegun(last) || MarkdownNotes.isBegun(last)
-            {
-                lines.removeLast()
-            }
-        }
+        if open { holdBack(&lines) }
         let read = Blocks(lines: lines, first: first, open: open, depth: 0).read()
         return source.contains("[^") ? (MarkdownNotes.settled(read.blocks, open: open), read.places) : read
+    }
+
+    /// Takes from the end of a text that streams what may still become something else than it
+    /// looks like: a line that is only begun; an item's words where they are only such a mark
+    /// yet, as the `*` of a bold word, which would be a list in the item; and the number of a
+    /// list's next item before its dot. The answer would grow by a row there and lose it again
+    /// with the next word.
+    private static func holdBack(_ lines: inout [String]) {
+        guard let last = lines.last else { return }
+        let isMark = { (words: String) in (1...2).contains(words.count) && words.allSatisfy { "`~-*_+=".contains($0) } }
+        if isMark(last.trimmingCharacters(in: .whitespaces)) || MarkdownInsight.isBegun(last) || MarkdownFolded.isBegun(last)
+            || MarkdownNotes.isBegun(last) || isNextNumber(last, after: lines.dropLast())
+        {
+            lines.removeLast()
+            return
+        }
+        var words = last.trimmingCharacters(in: .whitespaces)
+        let whole = words
+        for _ in 0..<deepest {
+            guard let mark = ListMark(words), !mark.rest.isEmpty else { break }
+            words = mark.rest.trimmingCharacters(in: .whitespaces)
+            if words.count > 3, ["[ ]", "[x]", "[X]"].contains(words.prefix(3)), words.dropFirst(3).first.map({ " \t".contains($0) }) == true {
+                words = words.dropFirst(3).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        guard words != whole, isMark(words), let end = last.lastIndex(where: { !$0.isWhitespace }) else { return }
+        lines[lines.count - 1] = String(last[...end].dropLast(words.count))
+    }
+
+    /// Whether a line is only a number yet, after a numbered list that it may go on.
+    private static func isNextNumber(_ line: String, after before: ArraySlice<String>) -> Bool {
+        let digits = line.trimmingCharacters(in: .whitespaces)
+        guard (1...9).contains(digits.count), digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+        for at in before.indices.reversed() {
+            let line = before[at]
+            if let mark = ListMark(String(text(of: line))) {
+                if mark.ordered { return true }
+            } else if !isBlank(line), spaces(line) == 0, at == 0 || isBlank(before[at - 1]) {
+                // A paragraph of its own: no list goes on past it.
+                return false
+            }
+        }
+        return false
     }
 
     /// Its first words without their marks, in one line: for a row that says

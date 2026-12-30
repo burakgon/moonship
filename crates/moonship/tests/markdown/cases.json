@@ -19,7 +19,7 @@
     "`cases` are read by every client. `drawn` are read by those that draw diagrams and formulas, and hold two members more: a code block that is `open`, its fence not closed while it streams, and formulas.",
     "Formula on lines of its own, {kind: formula, text: what is between its signs, each line trimmed, joined by \\n}: a line that starts with $$ or \\[, and it or a later line that ends with $$ or \\], with the closing sign nowhere before that end and no blank line between. It interrupts a paragraph and ends a list, as a fence does. Not closed, the lines are text.",
     "Formula in a line, {text: as written, its signs with it, formula: what is between them, trimmed}, always a span of its own: \\(...\\); or $...$ or $$...$$ up to the very next such sign of the line, with no space inside the signs, no ` between them, no letter or digit of ASCII before the first, and after the last none either (but th, st, nd, rd and s are words of their own there) and no _ { or (. Nothing in it is read as marks. Code spans go before formulas, and the label of a link has none.",
-    "While it streams (open): a last line of only one or two of ` ~ - * _ + = is not drawn. Only the end of the last block is open: an emphasis or code span that opened and has not closed runs to the end, marks at the very end are not drawn, and a [ not inside a word whose link has not ended is a link of \"\" with its label so far. A last line that starts with |, with or without a last line of only | - : under it, is the head of a table with no rows yet.",
+    "While it streams (open): a last line of only one or two of ` ~ - * _ + = is not drawn, nor are they as the only words of an item yet, whose own mark stays, nor a last line that is only a number after a numbered list it may go on. Only the end of the last block is open: an emphasis or code span that opened and has not closed runs to the end, marks at the very end are not drawn, and a [ not inside a word whose link has not ended is a link of \"\" with its label so far. A last line that starts with |, with or without a last line of only | - : under it, is the head of a table with no rows yet.",
     "`more` are read by those that set remarks apart, fold, and read notes at the foot and small HTML (0.51); the others show these as they are written. Three blocks and six members of spans more: callout {of: note|tip|important|warning|caution|insight, blocks}; folded {title: spans, left out where it has none, open: true where it is open at first, blocks}; notes {notes: [{name, blocks}]}; sub, sup, under, mark, small and note. A case may have `lines`, as below; those of a callout and of a folded part are `blocks`, as a quote's, those of notes are `notes`, as a list's items.",
     "Callout: a quote whose first line with anything on it is only [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION], in letters of any size; what is after that line is in it. An Insight, as Claude Code writes one: a line of up to 3 spaces, then ★ Insight, a space and 3 or more ─, all of that in ` or not; it goes to the next line of as many spaces and 3 or more ─ alone, in ` or not, no fence of its lines counted, or to the end. It interrupts a paragraph and ends a list, as a fence does.",
     "Folded: a line that begins with <details>, whatever else that says, to its own </details>, wherever on a line, tags in code not counted; without one it is text, but while it streams. <summary>...</summary> is its title where it is the first thing in it. What stands behind its end on that line is a paragraph of its own. It interrupts a paragraph and ends a list.",
@@ -367,6 +367,22 @@
     ]},
     {"name": "streaming: an item at the end", "md": "- one\n- **two", "open": true, "blocks": [
       {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "two", "bold": true}]}]}]}
+    ]},
+    {"name": "streaming: the mark of a bold word is no list in its item", "md": "1. **Cart**, 41 ms\n2. *", "open": true, "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "Cart", "bold": true}, {"text": ", 41 ms"}]}]}, {"blocks": []}]}
+    ]},
+    {"name": "streaming: nor is it one behind a box", "md": "- [x] one\n- [ ] *", "open": true, "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"check": true, "blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}]}, {"check": false, "blocks": []}]}
+    ]},
+    {"name": "streaming: the next number of a list is not drawn before its dot", "md": "9. one\n10", "open": true, "blocks": [
+      {"kind": "list", "ordered": true, "start": 9, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}]}]}
+    ]},
+    {"name": "streaming: nor is it after what is in the item before it", "md": "1. one\n   - two\n\n2", "open": true, "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "two"}]}]}]}]}]}
+    ]},
+    {"name": "streaming: a number that no list waits for is drawn", "md": "1. one\n\nIn all:\n42", "open": true, "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}]}]},
+      {"kind": "paragraph", "spans": [{"text": "In all:\n42"}]}
     ]},
     {"name": "streaming: a heading", "md": "## Wor", "open": true, "blocks": [
       {"kind": "heading", "level": 2, "spans": [{"text": "Wor"}]}

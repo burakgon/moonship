@@ -177,8 +177,8 @@ pub fn a_part(text: &str, from: usize, open: bool) -> (Vec<Block>, Vec<Place>) {
         lines.push(Line { text: l.strip_suffix('\r').unwrap_or(l).to_owned(), at, n });
         at += l.len() + 1;
     }
-    if open && lines.last().is_some_and(|l| begun(l.text.trim()) || apart::begun(&l.text) || footnotes::begun(&l.text)) {
-        lines.pop();
+    if open {
+        hold_back(&mut lines);
     }
     let mut places = vec![];
     let out = blocks(&lines, open, 0, &mut places);
@@ -219,6 +219,50 @@ fn begun(l: &str) -> bool {
     let mut chars = l.chars();
     let Some(first) = chars.next() else { return false };
     "`~-*_+=".contains(first) && l.len() <= 2 && chars.all(|c| c == first)
+}
+
+/// Takes from the end of a text that streams what may still become something
+/// else than it looks like: a line that is only begun; an item's words where
+/// they are only such a mark yet, as the `*` of a bold word, which would be a
+/// list in the item; and the number of a list's next item before its dot. The
+/// answer would grow by a row there and lose it again with the next word.
+fn hold_back(lines: &mut Vec<Line>) {
+    let Some((last, before)) = lines.split_last() else { return };
+    if begun(last.text.trim()) || apart::begun(&last.text) || footnotes::begun(&last.text) || is_next_number(&last.text, before) {
+        lines.pop();
+        return;
+    }
+    let (mut words, mut depth) = (last.clone(), 0);
+    while let Some(mark) = marker(&words.text, depth).filter(|mark| mark.rest < words.text.trim_end().len()) {
+        (_, words) = checked(Line { text: words.text[mark.rest..].to_owned(), at: words.at + mark.rest, n: words.n });
+        depth += 1;
+    }
+    let kept = words.at - last.at;
+    if kept > 0 && begun(words.text.trim())
+        && let Some(last) = lines.last_mut()
+    {
+        last.text.truncate(kept);
+    }
+}
+
+/// Whether `line` is only a number yet, after a numbered list that it may go
+/// on.
+fn is_next_number(line: &str, before: &[Line]) -> bool {
+    let line = line.trim();
+    if !(1..=9).contains(&line.len()) || !line.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    for (i, l) in before.iter().enumerate().rev() {
+        if let Some(mark) = marker(&l.text, 0) {
+            if mark.ordered {
+                return true;
+            }
+        } else if !blank(l) && indent(&l.text) == 0 && (i == 0 || blank(&before[i - 1])) {
+            // A paragraph of its own: no list goes on past it.
+            return false;
+        }
+    }
+    false
 }
 
 /// Columns of space before the first other character; a tab goes to the

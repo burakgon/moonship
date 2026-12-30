@@ -112,15 +112,47 @@ internal object ChatMarkdown {
     fun placed(markdown: String, open: Boolean = false): Pair<List<MdBlock>, List<MdPlace>> {
         val lines = lines(markdown).toMutableList()
         if (lines.isNotEmpty() && lines.last().isEmpty()) lines.removeAt(lines.lastIndex)
-        if (open && lines.isNotEmpty()) {
-            // A mark of a fence, list, rule or emphasis being typed is not drawn yet.
-            val last = lines.last().trim()
-            if (last.length in 1..2 && last.all { it in "`~-*_+=" } || MdInsight.isBegun(last) || MdFolded.isBegun(last) || MdNotes.isBegun(last)) lines.removeAt(lines.lastIndex)
-        }
+        if (open && lines.isNotEmpty()) holdBack(lines)
         val all = Blocks(lines, open, 0)
         val read = all.read()
         // Which names in the words are those of notes is told by all of them.
         return (if ("[^" in markdown) MdNotes.settled(read, open) else read) to all.places
+    }
+
+    /**
+     * Takes from the end of a text that streams what may still become something else than it looks
+     * like: a line that is only begun; an item's words where they are only such a mark yet, as the
+     * `*` of a bold word, which would be a list in the item; and the number of a list's next item
+     * before its dot. The answer would grow by a row there and lose it again with the next word.
+     */
+    private fun holdBack(lines: MutableList<String>) {
+        val whole = lines.last()
+        val last = whole.trim()
+        val isMark = { words: String -> words.length in 1..2 && words.all { it in "`~-*_+=" } }
+        val blocks = Blocks(lines, true, 0)
+        if (isMark(last) || MdInsight.isBegun(last) || MdFolded.isBegun(last) || MdNotes.isBegun(last) || isNextNumber(lines, blocks)) {
+            lines.removeAt(lines.lastIndex)
+            return
+        }
+        var words = last
+        for (depth in 0 until DEEPEST) words = blocks.mark(words)?.takeIf { it.text }?.first?.trim() ?: break
+        if (words != last && isMark(words)) lines[lines.lastIndex] = whole.trimEnd().dropLast(words.length)
+    }
+
+    /** Whether the last line is only a number yet, after a numbered list that it may go on. */
+    private fun isNextNumber(lines: List<String>, blocks: Blocks): Boolean {
+        val digits = lines.last().trim()
+        if (digits.length !in 1..9 || digits.any { it !in '0'..'9' }) return false
+        for (at in lines.lastIndex - 1 downTo 0) {
+            val line = lines[at]
+            val mark = blocks.mark(line.trimStart(' ', '\t'))
+            if (mark != null) {
+                if (mark.ordered) return true
+            } else if (!blank(line) && indent(line) == 0 && (at == 0 || blank(lines[at - 1]))) {
+                return false // A paragraph of its own: no list goes on past it.
+            }
+        }
+        return false
     }
 
     /** Quotes and lists nest at most this deep together, spans too: a deeper mark is text. */
