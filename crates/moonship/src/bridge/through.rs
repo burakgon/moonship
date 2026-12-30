@@ -1,25 +1,29 @@
 //! The way of a phone to another computer through this one (ADR 0071): a
-//! connection of its own over SSH, by the saved route, key and host key of
-//! the link to that computer. What goes over it is between the phone and that
-//! computer. This one carries the bytes, and looks all along whether the phone
-//! may still have the way.
+//! stream of its own over the road (`by_road`), or a connection of its own
+//! over SSH, by the saved route, key and host key of the link to that
+//! computer. What goes over it is between the phone and that computer. This
+//! one carries the bytes, and looks all along whether the phone may still
+//! have the way.
 //!
 //! Over Moonship Direct this Mac's App begins one for each stream of a phone
-//! that asks for it, over SSH the phone does so itself. What sshd begins on a
-//! Mac is in the background, where the keys by which a link signs in are
-//! locked: there the Core begins another in the person's login, as it does a
-//! far end (`carry`), and the one of sshd's carries its bytes.
+//! that asks for it, over the road `moonship-link` does, over SSH the phone
+//! does so itself. What sshd begins on a Mac is in the background, where the
+//! keys by which a link signs in are locked: there the Core begins another in
+//! the person's login, as it does a far end (`carry`), and the one of sshd's
+//! carries its bytes.
 use super::known::Trouble;
 use super::profile::Host;
 use super::worker::{self, Paths, Status};
-use super::{carry, listens};
+use super::{by_road, carry, listens};
+use crate::chat::js::J;
 use crate::network::connection::Connection;
 use crate::network::message::{self, Way, What};
 use crate::network::records::{Record, Records};
 use crate::network::{me, phone};
 use crate::wire::Request;
-use crate::{runtime::Runtime, sys};
+use crate::{road, runtime::Runtime, sys};
 use std::fs::{self, File};
+use std::net::Shutdown;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -50,15 +54,19 @@ const SAYS: Duration = Duration::from_secs(20);
 enum Form {
     /// `1` and then the bytes; or `0` and a message that says why not.
     Told,
+    /// The same with the numbers 1 and 0, as all is said over the road.
+    Numbered,
     /// The bytes alone. Why not is a sentence on standard error, and this
     /// program ends with 1.
     Plain,
 }
 
-/// Who asks: the phone with this certificate, which Direct has verified, or
-/// one that signed in over SSH and says who it is.
+/// Who asks: the phone with this certificate, which Direct has verified, the
+/// one with this key, which came in over the road, or one that signed in over
+/// SSH and says who it is.
 enum By {
     Pin(String),
+    Key(String),
     Id(String),
 }
 
@@ -90,8 +98,8 @@ fn begin(args: &[&str]) -> Result<(), String> {
     let (input, output) = (opened(io::stdin().as_fd().try_clone_to_owned())?, opened(io::stdout().as_fd().try_clone_to_owned())?);
     let mut phone = Phone { input, output, form: Form::Told };
     let went = match args {
-        // For a phone that came over Direct: what it wants stands in its own
-        // message.
+        // For a phone that came over Direct or over the road: what it wants
+        // stands in its own message.
         [] => phone.says().and_then(|(by, way)| phone.goes(&by, &way)),
         // For one that signed in over SSH, begun by the Core.
         ["--far", id, way @ ..] => {
@@ -109,10 +117,22 @@ fn begin(args: &[&str]) -> Result<(), String> {
         }
         _ => return Err(USAGE.into()),
     };
-    if let (Err(why), Form::Told) = (&went, phone.form) {
-        let _ = phone.output.write_all(b"0").and_then(|()| message::send(&mut phone.output, &message::refusal(why)));
+    if let (Err(why), Some([_, not])) = (&went, phone.form.words()) {
+        let _ = phone.output.write_all(not).and_then(|()| message::send(&mut phone.output, &message::refusal(why)));
     }
     went
+}
+
+impl Form {
+    /// By which byte the phone hears that the way stands, and by which that it
+    /// does not: none where it hears neither.
+    fn words(self) -> Option<[&'static [u8]; 2]> {
+        match self {
+            Self::Told => Some([b"1", b"0"]),
+            Self::Numbered => Some([&[1], &[0]]),
+            Self::Plain => None,
+        }
+    }
 }
 
 /// Carries what another one here does, which the Core began in the person's
@@ -122,7 +142,7 @@ fn passes(mut far: UnixStream) -> Result<(), String> {
     far.read_exact(&mut told).map_err(|_| format!("{} did not answer.", me::name()))?;
     if told != *b"1" {
         let said = message::receive(&mut far).map_err(|_| format!("{} did not answer.", me::name()))?;
-        return Err(crate::chat::js::J::parse(&said).and_then(|told| told.str("why").map(str::to_owned)).unwrap_or(said));
+        return Err(J::parse(&said).and_then(|told| told.str("why").map(str::to_owned)).unwrap_or(said));
     }
     // That one knows when it is over, and this one after it.
     carry::carry(far, &[], ANSWERS + LEAVES).map_err(|e| e.to_string())
@@ -150,15 +170,23 @@ fn numbered(port: &str) -> Option<u16> {
 
 impl Phone {
     /// The message that comes first over Direct, behind the certificate that
-    /// this Mac's App has verified.
+    /// this Mac's App has verified, and over the road, behind the key that
+    /// `moonship-link` has seen.
     fn says(&mut self) -> Result<(By, Way), String> {
-        let Some(Connection::Direct(pin)) = Connection::mine() else { return Err(USAGE.into()) };
+        let by = match Connection::mine() {
+            Some(Connection::Direct(pin)) => By::Pin(pin),
+            Some(Connection::Link(key)) => By::Key(key),
+            _ => return Err(USAGE.into()),
+        };
+        if matches!(by, By::Key(_)) {
+            self.form = Form::Numbered;
+        }
         if !comes(&self.input, SAYS).map_err(|e| e.to_string())? {
             return Err("The phone said nothing.".into());
         }
         let said = message::receive(&mut self.input).map_err(|e| e.to_string())?;
         let way = Way::read(&said).ok_or_else(|| format!("Update Moonship on {} for this.", me::name()))?;
-        Ok((By::Pin(pin), way))
+        Ok((by, way))
     }
 
     /// Makes the way and carries what goes over it, until either side ends it
@@ -179,10 +207,7 @@ impl Phone {
         if !matches!(paths.status(), Status::Online { .. }) {
             paths.hurry();
         }
-        let first = match self.form {
-            Form::Told => [&b"1"[..], &made.first].concat(),
-            Form::Plain => made.first,
-        };
+        let first = [self.form.words().map_or(&[][..], |[stands, _]| stands), &made.first].concat();
         self.output.write_all(&first).map_err(|e| e.to_string())?;
         // From here on every byte is the other computer's.
         self.form = Form::Plain;
@@ -259,6 +284,7 @@ fn known(by: &By, name: &str, here: &str) -> Result<Record, String> {
         By::Id(id) if message::is_id(id) => records.one(id).map_err(unread)?,
         By::Id(_) => None,
         By::Pin(pin) => records.all().map_err(unread)?.by_pin(pin).cloned(),
+        By::Key(key) => records.all().map_err(unread)?.here().into_iter().find(|record| record.link == *key),
     };
     match record {
         Some(record) if record.removed.is_some() => Err(format!("{here} no longer knows this phone.")),
@@ -298,8 +324,23 @@ struct Made {
     goes_on: Option<(Carrier, File, File)>,
 }
 
-/// The ssh of a way: ended with it.
-struct Carrier {
+/// What carries a way: ended with it.
+enum Carrier {
+    Ssh(Ssh),
+    /// A stream of the road, which `moonship-link` has.
+    Road(UnixStream),
+}
+
+impl Carrier {
+    fn end(&mut self) {
+        match self {
+            Self::Ssh(ssh) => ssh.end(),
+            Self::Road(stream) => drop(stream.shutdown(Shutdown::Both)),
+        }
+    }
+}
+
+struct Ssh {
     child: Child,
     said: Receiver<Said>,
 }
@@ -312,7 +353,7 @@ enum Said {
     All(String),
 }
 
-impl Carrier {
+impl Ssh {
     /// Runs `command` there, or what `options` name.
     fn begin(host: &Host, paths: &Paths, options: &[&str], command: Option<&str>) -> io::Result<(Self, File, File)> {
         let mut ssh: Command = worker::ssh_with(host, options, command)?;
@@ -327,10 +368,10 @@ impl Carrier {
         sys::provider_group(child.id() as sys::Pid);
         let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
         let (tell, said) = mpsc::channel();
-        let carrier = Self { child, said };
+        let ssh = Self { child, said };
         let (Some(stdin), Some(stdout), Some(stderr)) = (stdin, stdout, stderr) else { return Err(io::ErrorKind::BrokenPipe.into()) };
         std::thread::Builder::new().name("way-said".into()).spawn(move || hears(stderr, &tell))?;
-        Ok((carrier, File::from(OwnedFd::from(stdout)), File::from(OwnedFd::from(stdin))))
+        Ok((ssh, File::from(OwnedFd::from(stdout)), File::from(OwnedFd::from(stdin))))
     }
 
     /// Why it ended before it stood: what it said as it did, for which it has
@@ -371,7 +412,7 @@ impl Carrier {
     }
 }
 
-impl Drop for Carrier {
+impl Drop for Ssh {
     fn drop(&mut self) {
         self.end();
     }
@@ -443,22 +484,84 @@ fn make(host: &Host, paths: &Paths, what: &What, here: &str) -> Result<Made, Str
     }
 }
 
+/// Makes one over the road; none where that leads nowhere.
+fn by_road(host: &Host, way: &road::way::Way, what: &What) -> Option<Result<Made, Cut>> {
+    let goes_on = |stream: UnixStream| -> io::Result<(Carrier, File, File)> {
+        let end = || stream.try_clone().map(|stream| File::from(OwnedFd::from(stream)));
+        let (reader, writer) = (end()?, end()?);
+        Ok((Carrier::Road(stream), reader, writer))
+    };
+    let asks = |channel: u8, opening: &[u8]| -> io::Result<(UnixStream, u8)> {
+        let stream = by_road::open(way, channel, opening)?;
+        let answer = by_road::answer(&stream, ANSWERS_IN)?;
+        Ok((stream, answer))
+    };
+    let place = |there: &str, port: u16| -> io::Result<Made> {
+        let mut opening = Vec::new();
+        message::send(&mut opening, &J::obj().with("host", there).with("port", u64::from(port)).text())?;
+        let (stream, answer) = asks(by_road::REACH, &opening)?;
+        // Where nothing answers there the way ends as soon as it stands, as
+        // one over SSH does.
+        Ok(Made { first: Vec::new(), goes_on: if by_road::is_yes(answer) { Some(goes_on(stream)?) } else { None } })
+    };
+    let made = || -> io::Result<Made> {
+        match what {
+            What::Terminal => {
+                let reached = by_road::reach(way)?;
+                Ok(Made { first: reached.hello.to_vec(), goes_on: Some(goes_on(reached.stream)?) })
+            }
+            What::Web(port) => place("localhost", *port),
+            What::Reach(there, port) => place(there, *port),
+            What::Files | What::Servers => {
+                let channel = if *what == What::Files { by_road::FILES } else { by_road::SERVERS };
+                let (stream, answer) = asks(channel, &[])?;
+                if !by_road::is_yes(answer) {
+                    return Err(io::ErrorKind::Unsupported.into());
+                }
+                if *what == What::Files {
+                    return Ok(Made { first: Vec::new(), goes_on: Some(goes_on(stream)?) });
+                }
+                stream.set_read_timeout(Some(ANSWERS_IN))?;
+                let mut first = Vec::new();
+                message::send(&mut first, &message::receive(&mut &stream)?)?;
+                Ok(Made { first, goes_on: None })
+            }
+        }
+    };
+    let made = made().ok()?;
+    // The same computer as the link has met there.
+    let peer = super::known::peer(host);
+    let another = *what == What::Terminal && peer.is_some_and(|peer| made.first.get(8..24) != Some(&peer[..]));
+    Some(if another { Err(Cut::Over(Trouble::Another)) } else { Ok(made) })
+}
+
+/// How long that computer has to do what it was asked over the road: a name
+/// it looks up, and a place that lets nobody in, take their time.
+const ANSWERS_IN: Duration = Duration::from_secs(13);
+
 fn dial(host: &Host, paths: &Paths, what: &What, until: Instant) -> Result<Made, Cut> {
+    // Where the link has to go over SSH just now, so has this one.
+    if paths.goes_by_road()
+        && let Some(way) = by_road::way(host)
+        && let Some(made) = by_road(host, &way, what)
+    {
+        return made;
+    }
     // Says when it is let in: before a word of the program there.
     const TELLS: &str = "-oLogLevel=VERBOSE";
     match what {
         What::Terminal => {
-            let (mut carrier, mut reader, writer) = Carrier::begin(host, paths, &[], Some(&worker::serving(host, false)))?;
-            let Some(first) = greeting(&mut reader, until)? else { return Err(carrier.trouble()) };
+            let (mut ssh, mut reader, writer) = Ssh::begin(host, paths, &[], Some(&worker::serving(host, false, None)))?;
+            let Some(first) = greeting(&mut reader, until)? else { return Err(ssh.trouble()) };
             // The same computer as the link has met there.
             let peer = super::known::peer(host);
             if first.starts_with(worker::MAGIC) && peer.is_some_and(|peer| peer != first[8..24]) {
                 return Err(Cut::Over(Trouble::Another));
             }
-            Ok(Made { first, goes_on: Some((carrier, reader, writer)) })
+            Ok(Made { first, goes_on: Some((Carrier::Ssh(ssh), reader, writer)) })
         }
         What::Servers => {
-            let (mut carrier, mut reader, writer) = Carrier::begin(host, paths, &[], Some(&format!("exec /bin/sh -c '{}'", listens::ASKS)))?;
+            let (mut ssh, mut reader, writer) = Ssh::begin(host, paths, &[], Some(&format!("exec /bin/sh -c '{}'", listens::ASKS)))?;
             drop(writer);
             let mut answer = Vec::new();
             read(&mut reader, until, |more| {
@@ -467,16 +570,16 @@ fn dial(host: &Host, paths: &Paths, what: &What, until: Instant) -> Result<Made,
             })?;
             let servers = match listens::read(&String::from_utf8_lossy(&answer)) {
                 Some(servers) => servers,
-                None if carrier.ran(until) => return Err(Cut::Untold),
-                None => return Err(carrier.trouble()),
+                None if ssh.ran(until) => return Err(Cut::Untold),
+                None => return Err(ssh.trouble()),
             };
             let mut first = Vec::new();
             message::send(&mut first, &message::servers(&servers))?;
             Ok(Made { first, goes_on: None })
         }
-        What::Files => stands(Carrier::begin(host, paths, &[TELLS, "-s"], Some("sftp"))?, until),
-        What::Web(port) => stands(Carrier::begin(host, paths, &[TELLS, "-W", &format!("localhost:{port}")], None)?, until),
-        What::Reach(there, port) => stands(Carrier::begin(host, paths, &[TELLS, "-W", &at(there, *port)], None)?, until),
+        What::Files => stands(Ssh::begin(host, paths, &[TELLS, "-s"], Some("sftp"))?, until),
+        What::Web(port) => stands(Ssh::begin(host, paths, &[TELLS, "-W", &format!("localhost:{port}")], None)?, until),
+        What::Reach(there, port) => stands(Ssh::begin(host, paths, &[TELLS, "-W", &at(there, *port)], None)?, until),
     }
 }
 
@@ -493,9 +596,9 @@ fn at(host: &str, port: u16) -> String {
 
 /// Waits until the other computer lets it in. What it says from then on is
 /// for the phone.
-fn stands((carrier, reader, writer): (Carrier, File, File), until: Instant) -> Result<Made, Cut> {
-    match carrier.said.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        Ok(Said::In) => Ok(Made { first: Vec::new(), goes_on: Some((carrier, reader, writer)) }),
+fn stands((ssh, reader, writer): (Ssh, File, File), until: Instant) -> Result<Made, Cut> {
+    match ssh.said.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        Ok(Said::In) => Ok(Made { first: Vec::new(), goes_on: Some((Carrier::Ssh(ssh), reader, writer)) }),
         Ok(Said::All(said)) => Err(Cut::read(&said)),
         Err(_) => Err(Cut::Over(Trouble::Silent)),
     }
@@ -570,8 +673,14 @@ fn spawn(mut from: File, mut to: File, moved: &Arc<AtomicU64>, whose: Over, tell
                 Err(_) => break,
             }
         }
-        // The other side hears the end of it before anybody else does.
-        drop(to);
+        // The other side hears the end of it before anybody else does: over
+        // the road, too, whose stream is held elsewhere as well. A pipe knows
+        // nothing of it, and is closed.
+        if matches!(whose, Over::Phone) {
+            let _ = UnixStream::from(OwnedFd::from(to)).shutdown(Shutdown::Write);
+        } else {
+            drop(to);
+        }
         let _ = tell.send(whose);
     };
     std::thread::Builder::new().name("way".into()).spawn(carries).map(drop).map_err(|e| e.to_string())

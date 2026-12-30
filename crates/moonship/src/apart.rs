@@ -112,7 +112,7 @@ pub fn for_itself() {
 
 /// What a Keeper's or a chat's command began goes on in another process, and
 /// the command ends once that listens or has ended: whoever asked for it may
-/// look then. A link's is the link.
+/// look then. A link's is the link, and so is what holds the road.
 pub fn once_begun(mut begun: Child, word: &str) -> io::Result<()> {
-    if word == "bridge" { Ok(()) } else { begun.wait().map(drop) }
+    if matches!(word, "bridge" | "link") { Ok(()) } else { begun.wait().map(drop) }
 }

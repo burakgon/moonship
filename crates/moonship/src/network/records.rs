@@ -14,6 +14,7 @@
 use super::message::{NAME, Phone, Which, is_id, said};
 use super::picture::Kind;
 use crate::chat::js::J;
+use crate::road::way::is_key;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -72,6 +73,9 @@ pub struct Record {
     /// Its own public keys, as `message::Phone` has them.
     pub key: String,
     pub direct: String,
+    /// Its key on the road, by which it comes in as long as this record is
+    /// there (`crate::road`). Empty where it told none: its app is older.
+    pub link: String,
     /// The computers it reaches through this one. None as long as nobody has
     /// decided that: it reaches none of them then, as one that a person gave
     /// none, and unlike with that one a person may still be asked.
@@ -104,6 +108,7 @@ impl Record {
             ssh: false,
             key: String::new(),
             direct: String::new(),
+            link: String::new(),
             computers: None,
             removed: None,
         }
@@ -120,6 +125,7 @@ impl Record {
             (&mut self.app, &told.app),
             (&mut self.key, &told.key),
             (&mut self.direct, &told.direct),
+            (&mut self.link, &told.link),
         ] {
             if !told.is_empty() {
                 kept.clone_from(told);
@@ -220,6 +226,9 @@ impl Record {
             }
         }
         self.ssh |= other.ssh;
+        if self.link.is_empty() {
+            self.link.clone_from(&other.link);
+        }
         if other.removed.is_some() {
             return;
         }
@@ -259,7 +268,8 @@ impl Record {
             .with("pins", J::Arr(self.pins.iter().map(J::from).collect()))
             .with("ssh", J::Bool(self.ssh))
             .with("key", &self.key)
-            .with("direct", &self.direct);
+            .with("direct", &self.direct)
+            .with("link", &self.link);
         let kept = match &self.computers {
             Some(Which::All) => kept.with("computers", "all"),
             Some(Which::These(names)) => kept.with("computers", J::Arr(names.iter().map(J::from).collect())),
@@ -309,6 +319,7 @@ impl Record {
             ssh: told.flag("ssh"),
             key: word("key"),
             direct: word("direct"),
+            link: Some(word("link")).filter(|key| is_key(key)).unwrap_or_default(),
             computers,
             removed,
         })

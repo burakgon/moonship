@@ -543,6 +543,7 @@ pub(super) fn run(reader: File, writer: File, side: Side<'_>) -> io::Result<bool
     listen(&events, reader.as_raw_fd(), true)?;
     if let Some(host) = local {
         listen(&events, host.clients.as_raw_fd(), true)?;
+        listen(&events, host.turn.bell().as_raw_fd(), true)?;
         if let Some(before) = &host.before {
             listen(&events, before.bell.as_raw_fd(), true)?;
         }
@@ -1345,7 +1346,7 @@ impl Link<'_> {
 
     fn read_link(&mut self, buffer: &mut [u8]) -> io::Result<()> {
         let n = match self.reader.read(buffer) {
-            Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "SSH connection ended")),
+            Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "connection ended")),
             Ok(n) => n,
             Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => return Ok(()),
             Err(e) => return Err(e),
@@ -1469,6 +1470,9 @@ impl Link<'_> {
                     }
                 } else if self.local.is_some_and(|l| l.clients.as_raw_fd() == fd) {
                     self.accept()?;
+                } else if let Some(turn) = self.local.map(|l| l.turn).filter(|turn| turn.bell().as_raw_fd() == fd) {
+                    // What it rings for is looked at as the next round begins.
+                    let _ = turn.bell().read(&mut [0; 8]);
                 } else if self.local.and_then(|l| l.before.as_ref()).is_some_and(|before| before.bell.as_raw_fd() == fd) {
                     self.take_on()?;
                 } else if self.asks.contains_key(&fd) {

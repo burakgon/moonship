@@ -104,7 +104,7 @@ impl Viewer {
         for machine in self.fleet.machines(&self.connection) {
             let told = self.set_up_of(&machine.name).cloned();
             let reach = match (&machine.link, &machine.refused) {
-                (Link::Incoming, _) => continue,
+                (Link::Incoming | Link::Known(_), _) => continue,
                 (Link::Placing(now), _) => How::Updates(computers::step(*now)),
                 (Link::Online, _) if told.is_some() => How::There,
                 // It has this one, whose list is still on its way.

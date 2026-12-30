@@ -389,6 +389,11 @@ fn changing<T>(change: impl FnOnce(&mut Kept) -> Result<T, String>) -> Result<T,
         other = told(kept) != before;
         Ok(made)
     })?;
+    // Whoever is new comes in over the road, and whoever left no more: also
+    // where nothing of it is anything to a person.
+    if let Err(why) = crate::road::guests::write() {
+        eprintln!("moonship: who may come in could not be written down: {why}");
+    }
     if other {
         revision::rises();
     }

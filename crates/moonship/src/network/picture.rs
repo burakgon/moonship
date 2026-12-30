@@ -246,6 +246,15 @@ pub fn day(at: u64, now: u64, offset: i64) -> String {
     }
 }
 
+/// The same for when a computer was here: "last here yesterday".
+pub fn last_here(at: u64, now: u64, offset: i64) -> String {
+    let day = day(at, now, offset);
+    match day.as_str() {
+        "Today" | "Yesterday" => format!("last here {}", day.to_lowercase()),
+        _ => format!("last here on {day}"),
+    }
+}
+
 impl Device {
     /// The quiet line under its name: "This Mac", "Online", "Away",
     /// "Yesterday". A phone that is here has the word of a computer that is.
@@ -743,6 +752,7 @@ mod tests {
         // Five hours to the east Saturday began half an hour ago.
         assert_eq!(quiet(Stands::Seen(NOW - 15 * 60), 5 * 3600), "Today");
         assert_eq!(quiet(Stands::Seen(NOW - 60 * 60), 5 * 3600), "Yesterday");
+        assert_eq!([0, 1, 2, 9].map(|days| last_here(NOW - days * DAY, NOW, 0)), ["last here today", "last here yesterday", "last here on Wednesday", "last here on 16 December"]);
         assert_eq!(quiet(Stands::Since(NOW), 0), "Connected today");
         assert_eq!(quiet(Stands::Since(NOW - 4 * DAY), 0), "Connected on Monday");
         assert_eq!(quiet(Stands::Since(NOW - 22 * DAY), 0), "Connected 3 December");

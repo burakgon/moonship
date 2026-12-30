@@ -2,13 +2,15 @@
 //! begun: `bridge serve`, `network phone` and `bridge through`.
 //!
 //! Moonship Direct has looked at a phone's certificate before it begins one
-//! of them, and says which that was. sshd says of a connection only where it
+//! of them, and says which that was; `moonship-link` says the key that whoever
+//! came in over the road has shown. sshd says of a connection only where it
 //! comes from and by which ports; that tells it from every other one of the
 //! same time. So which phone it is stands in a file by that name, as soon as
 //! the phone has said so on it (`phone`): whatever else runs on the same
 //! connection is then known to be that phone's.
 
 use super::message::is_id;
+use crate::road;
 use crate::{runtime::Runtime, sys};
 use std::fs;
 use std::net::IpAddr;
@@ -33,6 +35,8 @@ pub enum Connection {
     Direct(String),
     /// Over SSH: both addresses and ports, as sshd says them.
     Ssh(String),
+    /// Over the road, from the phone or the computer with this key.
+    Link(String),
 }
 
 /// Whether this is the hash of a certificate as Direct says it.
@@ -59,6 +63,9 @@ impl Connection {
         if let Ok(pin) = std::env::var(PIN_VAR) {
             return is_pin(&pin).then_some(Self::Direct(pin));
         }
+        if let Ok(key) = std::env::var(road::FROM_VAR) {
+            return road::way::is_key(&key).then_some(Self::Link(key));
+        }
         [FROM_VAR, "SSH_CONNECTION"].into_iter().find_map(|name| ssh(&std::env::var(name).ok()?)).map(Self::Ssh)
     }
 
@@ -67,6 +74,7 @@ impl Connection {
         match self {
             Self::Direct(pin) => format!("direct {pin}"),
             Self::Ssh(connection) => format!("ssh {connection}"),
+            Self::Link(key) => format!("link {key}"),
         }
     }
 
@@ -74,6 +82,7 @@ impl Connection {
         match line.trim().split_once(' ')? {
             ("direct", pin) => is_pin(pin).then(|| Self::Direct(pin.to_owned())),
             ("ssh", connection) => ssh(connection).map(Self::Ssh),
+            ("link", key) => road::way::is_key(key).then(|| Self::Link(key.to_owned())),
             _ => None,
         }
     }
@@ -94,10 +103,14 @@ impl Connection {
         sweep();
     }
 
-    /// Which phone said that it is at the other end, over SSH.
+    /// Which phone is at the other end: over SSH as it said, over the road by
+    /// its key. None over Direct, which knows it by its certificate.
     pub fn told(&self) -> Option<String> {
-        let Self::Ssh(connection) = self else { return None };
-        fs::read_to_string(Self::file(connection)).ok().filter(|id| is_id(id))
+        match self {
+            Self::Ssh(connection) => fs::read_to_string(Self::file(connection)).ok().filter(|id| is_id(id)),
+            Self::Link(key) => super::phones::with_link(key).map(|record| record.id),
+            Self::Direct(_) => None,
+        }
     }
 }
 
@@ -126,10 +139,10 @@ mod tests {
         for other in ["", "192.0.2.7", "192.0.2.7 22", "192.0.2.7 52344 192.0.2.1", "studio 52344 192.0.2.1 22", "192.0.2.7 -1 192.0.2.1 22", "192.0.2.7 52344 192.0.2.1 22 PATH=/tmp", "fe80::1%/../x 1 fe80::2 22"] {
             assert_eq!(ssh(other), None, "{other}");
         }
-        for connection in [Connection::Ssh(ours.into()), Connection::Direct("ab".repeat(32))] {
+        for connection in [Connection::Ssh(ours.into()), Connection::Direct("ab".repeat(32)), Connection::Link("cd".repeat(32))] {
             assert_eq!(Connection::parse(&connection.line()), Some(connection));
         }
-        for other in ["", "direct", "direct abc", "ssh studio", "web 192.0.2.7 52344 192.0.2.1 22"] {
+        for other in ["", "direct", "direct abc", "link abc", "ssh studio", "web 192.0.2.7 52344 192.0.2.1 22"] {
             assert_eq!(Connection::parse(other), None, "{other}");
         }
     }

@@ -4,7 +4,7 @@
 //! end that sshd began asks the Core, which is in the login at the screen, to
 //! begin one there on their connection, and from then on only carries bytes.
 use super::GATES_VAR;
-use crate::{cli, login, network::connection, sys, wire, wire::Request};
+use crate::{cli, login, network::connection, road, sys, wire, wire::Request};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown};
@@ -54,22 +54,25 @@ pub(super) fn ask(request: &Request) -> Option<UnixStream> {
 }
 
 /// What this end knows of who connects: the gates the sender judges, the
-/// address it comes from, and which connection of sshd's it is.
+/// address it comes from, and which connection of sshd's or of the road it
+/// is.
 fn told() -> Vec<String> {
     let gates = std::env::var(GATES_VAR).ok().map(|gates| format!("{GATES_VAR}={gates}"));
     let from = super::incoming::from().map(|from| format!("{FROM_VAR}={from}"));
     let connection = std::env::var("SSH_CONNECTION").ok().and_then(|told| connection::ssh(&told)).map(|told| format!("{}={told}", connection::FROM_VAR));
-    gates.into_iter().chain(from).chain(connection).collect()
+    let key = std::env::var(road::FROM_VAR).ok().map(|key| format!("{}={key}", road::FROM_VAR));
+    gates.into_iter().chain(from).chain(connection).chain(key).collect()
 }
 
-/// What the Core passes on of that: these alone, a number, an address, and two
-/// addresses with their ports.
+/// What the Core passes on of that: these alone, a number, an address, two
+/// addresses with their ports, and a key.
 pub(crate) fn known(told: &[String]) -> Vec<(&'static str, String)> {
     let value = |name: &str| told.iter().find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='));
     let gates = value(GATES_VAR).and_then(|gates| gates.trim().parse::<u32>().ok()).map(|gates| (GATES_VAR, gates.to_string()));
     let from = value(FROM_VAR).and_then(|from| from.parse::<IpAddr>().ok()).map(|from| (FROM_VAR, from.to_string()));
     let connection = value(connection::FROM_VAR).and_then(connection::ssh).map(|told| (connection::FROM_VAR, told));
-    gates.into_iter().chain(from).chain(connection).collect()
+    let key = value(road::FROM_VAR).filter(|key| road::way::is_key(key)).map(|key| (road::FROM_VAR, key.to_owned()));
+    gates.into_iter().chain(from).chain(connection).chain(key).collect()
 }
 
 /// Carries what comes on standard input to `far`, and what it says, behind
@@ -120,9 +123,11 @@ mod tests {
         assert_eq!(known(&["MOONSHIP_BRIDGE_GATES=2", "MOONSHIP_BRIDGE_FROM=192.0.2.7"]), [(GATES_VAR, "2".to_owned()), (FROM_VAR, "192.0.2.7".to_owned())]);
         assert_eq!(known(&["MOONSHIP_BRIDGE_FROM=2001:db8::7"]), [(FROM_VAR, "2001:db8::7".to_owned())]);
         assert_eq!(known(&["MOONSHIP_BRIDGE_CONNECTION=192.0.2.7 52344 192.0.2.1 22"]), [(connection::FROM_VAR, "192.0.2.7 52344 192.0.2.1 22".to_owned())]);
+        assert_eq!(known(&[&format!("MOONSHIP_LINK_FROM={}", "a".repeat(64))]), [(road::FROM_VAR, "a".repeat(64))]);
         // Another name, one that only begins so, and what is neither a number
-        // nor an address: none of it reaches the environment of a far end.
-        for other in ["DYLD_INSERT_LIBRARIES=/tmp/x", "MOONSHIP_BRIDGE_GATES_2=2", "MOONSHIP_BRIDGE_GATES", "MOONSHIP_BRIDGE_GATES=", "MOONSHIP_BRIDGE_GATES=0.30", "MOONSHIP_BRIDGE_GATES=2\nPATH=/tmp", "MOONSHIP_BRIDGE_FROM=studio", "MOONSHIP_BRIDGE_FROM=192.0.2.7 PATH=/tmp", "MOONSHIP_BRIDGE_CONNECTION=192.0.2.7", "MOONSHIP_BRIDGE_CONNECTION=192.0.2.7 52344 192.0.2.1 22 PATH=/tmp", "=2", ""] {
+        // nor an address nor a key: none of it reaches the environment of a far
+        // end.
+        for other in ["DYLD_INSERT_LIBRARIES=/tmp/x", "MOONSHIP_BRIDGE_GATES_2=2", "MOONSHIP_BRIDGE_GATES", "MOONSHIP_BRIDGE_GATES=", "MOONSHIP_BRIDGE_GATES=0.30", "MOONSHIP_BRIDGE_GATES=2\nPATH=/tmp", "MOONSHIP_BRIDGE_FROM=studio", "MOONSHIP_BRIDGE_FROM=192.0.2.7 PATH=/tmp", "MOONSHIP_BRIDGE_CONNECTION=192.0.2.7", "MOONSHIP_BRIDGE_CONNECTION=192.0.2.7 52344 192.0.2.1 22 PATH=/tmp", "MOONSHIP_LINK_FROM=studio", "MOONSHIP_LINK_PEER=abc.61", "=2", ""] {
             assert_eq!(known(&[other]), [], "{other:?}");
         }
     }

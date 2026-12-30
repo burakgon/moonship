@@ -1,5 +1,6 @@
 //! A Bridge is a saved route to another computer's Moonship Core. Only
 //! an explicit selection changes the destination of a process's requests.
+mod by_road;
 pub(crate) mod carry;
 mod flight;
 mod incoming;
@@ -37,6 +38,9 @@ pub const GATE_MCP: u32 = 2;
 /// out for what they load, which is one service of a tag that is anyone's.
 pub const GATE_PAGES: u32 = 4;
 pub const GATES_VAR: &str = "MOONSHIP_BRIDGE_GATES";
+/// The greeting that whoever connects knows from before, in hexadecimal
+/// digits: a far end that has another one says so, and serves nothing.
+pub const PROOF_VAR: &str = "MOONSHIP_BRIDGE_PROOF";
 pub const PERSONS: [(u8, u32); 5] = [(Request::VOICE_TAG, 1), (Request::HEAR_TAG, 1), (Request::HEAR_SOUND_TAG, 1), (Request::SETUP_TAG, 3), (Request::BROWSER_TAG, GATE_PAGES)];
 
 /// What a program is told it cannot do, by the tag it sent.
@@ -95,7 +99,8 @@ pub fn list_served(frame: &[u8], told: Option<&str>) -> Result<(), String> {
 
 /// Who the phone is that a far end serves, by what let it in and not by what
 /// it says: over Direct the mark of the certificate that was checked, in
-/// base64; over SSH the phone that this connection is known to be of.
+/// base64; over SSH and over the road the phone that this connection is known
+/// to be of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Marked {
     Direct(String),
@@ -110,7 +115,7 @@ impl Marked {
                 let bytes: Option<Vec<u8>> = (0..pin.len()).step_by(2).map(|at| u8::from_str_radix(pin.get(at..at + 2)?, 16).ok()).collect();
                 bytes.map(|bytes| Self::Direct(crate::hearing::base64(&bytes)))
             }
-            Connection::Ssh(_) => connection.told().map(Self::Device),
+            Connection::Ssh(_) | Connection::Link(_) => connection.told().map(Self::Device),
         }
     }
 }
@@ -226,10 +231,27 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 pub use place::{ROOM, Step, absent, hex, listed_as};
 pub use worker::Destination;
-pub(crate) use worker::{Broken, Keeper};
+pub(crate) use worker::{Broken, HELLO, Keeper};
 /// This installation of Moonship, as every greeting tells it.
 pub(crate) fn installation() -> io::Result<[u8; 16]> {
     worker::device()
+}
+
+/// Whether any other computer is saved here.
+pub(crate) fn saves_any() -> bool {
+    profile::all().is_ok_and(|all| !all.is_empty())
+}
+
+/// What the computer that is found by this key is saved as.
+pub(crate) fn named_by_key(key: &str) -> Option<String> {
+    let saved = profile::all().ok()?.into_iter().filter_map(|(_, host)| host.ok());
+    saved.into_iter().find(|host| host.way().is_some_and(|way| way.key == key)).map(|host| host.name)
+}
+
+/// The web servers of this account that run here, as a phone lists them.
+pub(crate) fn servers_here() -> Vec<crate::network::message::Server> {
+    let answer = crate::road::take::shell(listens::ASKS, listens::MOST as u64);
+    answer.and_then(|answer| listens::read(&answer)).unwrap_or_default()
 }
 
 /// The connections that are here now, of phones and of other computers.
@@ -259,7 +281,8 @@ const USAGE: &str =
          moonship --on <name> app | layout | status | open -- <command>... | attach <id> | ...
 The destination is a verified SSH host. Set up key-based login with ssh first.
 Use an SSH config alias for jump hosts, custom routes or identity files.
-An @ID is an incoming SSH connection. Use bridge disconnect @ID to end it.
+An @ID is another computer that works on this one. Use bridge disconnect @ID to
+end that; which of them may come back by themselves is told by moonship link.
 A computer you connect stays connected until you disconnect it: Moonship tries
 again by itself whatever ended the connection.
 Disconnecting leaves every program on the host running.";
@@ -566,6 +589,31 @@ fn a_link_whose_process_ends_right_away_is_begun_ever_more_slowly_and_at_once_af
     assert!(due(317) && !due(320) && due(321));
 }
 
+/// How the state of a computer that may come in begins, which nobody saved
+/// here: what is known of it is its key, its name and when it was here.
+pub const KNOWN: &str = "known";
+
+/// Those that may come in over the road and are not saved here, each by an @
+/// and its key: with `detail` empty while it is here. What `computers` has of
+/// those goes, as they are here under one name each.
+fn known(computers: &mut Vec<Computer>) {
+    let Ok(all) = crate::road::computers::all() else { return };
+    if all.is_empty() {
+        return;
+    }
+    let here = incoming::who().unwrap_or_default();
+    let saved: Vec<String> = profile::all().unwrap_or_default().into_iter().filter_map(|(_, host)| host.ok()?.way()).map(|way| way.key).collect();
+    for computer in all.into_iter().filter(|computer| !saved.contains(&computer.key)) {
+        let theirs = Connection::Link(computer.key.clone());
+        let ids: Vec<&String> = here.iter().filter(|(_, connection)| *connection == theirs).map(|(id, _)| id).collect();
+        computers.retain(|one| !ids.contains(&&one.name));
+        let seen = if ids.is_empty() { computer.seen.to_string() } else { String::new() };
+        let version = Version::parse(&computer.moonship);
+        let name = if computer.name.is_empty() { computer.key.chars().take(8).collect() } else { computer.name };
+        computers.push(Computer { name: format!("@{}", computer.key), route: name.clone(), address: name, port: None, state: KNOWN.into(), detail: seen, version });
+    }
+}
+
 /// The computers as a running window shows them, asked every second. A link
 /// that is wanted and that nobody holds is begun here: its process was
 /// killed, or ended with what macOS ended it with. To the window it is one
@@ -580,6 +628,7 @@ pub fn tended() -> Result<Vec<Computer>, String> {
         let phones = crate::network::phones::connections();
         computers.retain(|computer| !phones.contains(&computer.name));
     }
+    known(&mut computers);
     let moved = NETWORK.as_ref().is_some_and(|network| network.lock().unwrap_or_else(PoisonError::into_inner).changed());
     for computer in computers.iter_mut().filter(|computer| computer.state == "offline") {
         let Some((host, paths)) = Host::load(&computer.name).ok().and_then(|host| Some((host.clone(), Paths::for_host(&host).ok()?))) else { continue };
@@ -631,8 +680,10 @@ pub fn check(name: &str, route: &str) -> Result<(), Wrong> {
 /// Both entry points use the same route validation, worker lifetime and
 /// peer check. Starting a window is an explicit user action.
 pub fn change(op: &str, name: &str, route: &str) -> Result<(), String> {
-    if name.starts_with('@') && op == "disconnect" {
-        return incoming::disconnect(name).map_err(|e| e.to_string());
+    match (op, name.strip_prefix('@')) {
+        ("disconnect", Some(_)) => return incoming::disconnect(name).map_err(|e| e.to_string()),
+        ("remove", Some(key)) => return crate::road::computers::remove(key).map_err(|e| e.to_string()),
+        _ => {}
     }
     let changed = make(op, name, route);
     // Whatever came of it: one that is wanted now and does not answer yet is
@@ -691,8 +742,10 @@ fn save(op: &str, name: &str, address: &str, options: &[&str]) -> Result<(), Str
     }
     let paths = Paths::for_host(&Host::saved(name)?).map_err(|e| e.to_string())?;
     paths.settle();
-    // The new way first: a link that is begun from here on has it.
+    // The new way first: a link that is begun from here on has it, and none
+    // that leads to whoever answered at the one before.
     replacement.save(true)?;
+    replacement.forget_way();
     paths.leave_way().map_err(|e| e.to_string())
 }
 
@@ -724,7 +777,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
                         _ => "○",
                     };
                     println!(
-                        "  {fork}── SSH ──{dot}  {}  {}  {}  {}",
+                        "  {fork}──{dot}  {}  {}  {}  {}",
                         h.name, h.address, h.state, h.detail
                     );
                 } else {

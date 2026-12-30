@@ -269,7 +269,7 @@ fn one_that_was_not_updated_says_why_on_its_row_and_the_others_are() {
     assert_eq!(["attic", "box", "studio"].map(|name| lab.version(name)), [VERSION, "0.5.0", VERSION]);
     // It leads to the row that says why, with the way to try it again.
     app.click("button others");
-    says(&mut app, "computers-row box", " marked | box | There is no room for Moonship on box. It needs 26 MB.");
+    says(&mut app, "computers-row box", " marked | box | There is no room for Moonship on box. It needs 60 MB.");
     assert_eq!(button(&mut app, "box"), "Try Again");
     assert!(!app.scene().contains("\ncomputers-update-all "), "{}", app.scene());
     std::fs::remove_file(full).unwrap();
@@ -458,7 +458,7 @@ fn the_command_line_updates_every_connected_one_and_says_how_each_goes() {
     let goes = |name: &str| [format!("{name}: connecting…"), format!("{name}: has Moonship {VERSION}"), format!("{name}: installing…"), format!("{name}: looking…")];
     let wanted: Vec<String> = goes("attic").into_iter().chain(["box: installing…".to_owned(), "box: looking…".to_owned()]).chain(goes("studio")).collect();
     assert_eq!(said, wanted, "{refused}");
-    assert_eq!(refused, "barn is not connected and is left out.\nbox: There is no room for Moonship on box. It needs 26 MB.\nmoonship: One computer was not updated.\n");
+    assert_eq!(refused, "barn is not connected and is left out.\nbox: There is no room for Moonship on box. It needs 60 MB.\nmoonship: One computer was not updated.\n");
     assert_eq!(code, Some(1));
     std::fs::remove_file(full).unwrap();
     let (code, said, refused) = lab.run(&["bridge", "install", "--all"]);

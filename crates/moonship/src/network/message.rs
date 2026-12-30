@@ -16,6 +16,7 @@
 
 use super::picture::Kind;
 use crate::chat::js::J;
+use crate::road::way::{Way as Road, is_key};
 use std::io::{self, Read, Write};
 
 /// What both write as "network", the version of these messages.
@@ -113,6 +114,10 @@ pub struct Phone {
     /// app. Empty where it told none, or something that is none.
     pub key: String,
     pub direct: String,
+    /// Its key on the road (`crate::road`), in 64 hexadecimal digits: by that
+    /// it comes in from then on, whatever it said this over. Empty where its
+    /// app is older.
+    pub link: String,
 }
 
 /// Which computers a phone speaks of.
@@ -191,7 +196,8 @@ impl Told {
         let kind = phone.str("kind").and_then(Kind::read).filter(|kind| kind.held()).unwrap_or(Kind::Phone);
         let key = phone.str("key").and_then(public_key).unwrap_or_default();
         let direct = phone.str("direct").and_then(direct_key).unwrap_or_default();
-        let phone = Phone { id, name: word("name"), model: word("model"), kind, system: word("system"), app: word("app"), key, direct };
+        let link = phone.str("link").filter(|key| is_key(key)).unwrap_or_default().to_owned();
+        let phone = Phone { id, name: word("name"), model: word("model"), kind, system: word("system"), app: word("app"), key, direct, link };
         Some(Self { phone, wants: told.arr("do").iter().take(WANTS).filter_map(Want::read).collect() })
     }
 }
@@ -225,6 +231,9 @@ pub struct Here {
     pub kind: Kind,
     pub system: String,
     pub moonship: String,
+    /// How the phone finds this computer on the road from now on. None for a
+    /// phone that told no key, or one that was removed here.
+    pub link: Option<Road>,
 }
 
 /// The phone that asked, as this computer has it.
@@ -304,10 +313,12 @@ impl Answer {
     pub fn json(&self) -> String {
         let here = &self.here;
         let names = |names: &[String]| J::Arr(names.iter().map(J::from).collect());
-        let told = J::obj().with("network", VERSION).with("revision", self.revision).with(
-            "here",
-            J::obj().with("id", &here.id).with("name", &here.name).with("kind", here.kind.word()).with("system", &here.system).with("moonship", &here.moonship),
-        );
+        let own = J::obj().with("id", &here.id).with("name", &here.name).with("kind", here.kind.word()).with("system", &here.system).with("moonship", &here.moonship);
+        let own = match &here.link {
+            Some(way) => own.with("link", way.json()),
+            None => own,
+        };
+        let told = J::obj().with("network", VERSION).with("revision", self.revision).with("here", own);
         let Some(you) = &self.you else { return told.text() };
         let computer = |c: &Reached| {
             let named = J::obj().with("name", &c.name);
@@ -428,6 +439,7 @@ mod tests {
         assert_eq!((phone.kind, phone.system.as_str(), phone.app.as_str()), (Kind::Phone, "iOS 27.3", "0.42.4"));
         assert!(phone.key.starts_with("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI"), "{}", phone.key);
         assert_eq!(crate::resume::base64(phone.direct.as_bytes()).unwrap().len(), 65);
+        assert!(is_key(&phone.link), "{}", phone.link);
         let these = |names: &[&str]| Which::These(names.iter().map(|name| (*name).to_owned()).collect());
         assert_eq!(
             told.wants,
@@ -453,7 +465,7 @@ mod tests {
     #[test]
     fn a_phone_that_tells_only_who_it_is_only_asks() {
         let told = Told::read(sample!("phone-least.json")).unwrap();
-        assert_eq!(told.phone, Phone { id: ID.into(), name: String::new(), model: String::new(), kind: Kind::Phone, system: String::new(), app: String::new(), key: String::new(), direct: String::new() });
+        assert_eq!(told.phone, Phone { id: ID.into(), name: String::new(), model: String::new(), kind: Kind::Phone, system: String::new(), app: String::new(), key: String::new(), direct: String::new(), link: String::new() });
         assert!(told.wants.is_empty());
     }
 
@@ -510,7 +522,7 @@ mod tests {
     }
 
     fn here() -> Here {
-        Here { id: "3d9a41f07c2b48e6a15f0e7788c1b2d4".into(), name: "MacBook Pro".into(), kind: Kind::Laptop, system: "macOS".into(), moonship: "0.42.4".into() }
+        Here { id: "3d9a41f07c2b48e6a15f0e7788c1b2d4".into(), name: "MacBook Pro".into(), kind: Kind::Laptop, system: "macOS".into(), moonship: "0.42.4".into(), link: None }
     }
 
     fn studio() -> Reached {
@@ -543,7 +555,9 @@ mod tests {
         };
         let attic = Reached { name: "attic".into(), title: "attic".into(), id: None, system: String::new(), moonship: String::new(), state: State::Off, yours: false, ..studio() };
         let ask = Asked { id: 7, by: "Claude Code".into(), project: "moonship".into(), phone: "Pixel 10".into(), you: false, adds: vec!["studio".into(), "mac-mini".into()], leaves: vec![], all: false };
-        let whole = Answer { revision: 1_798_227_000_041, here: here(), you: you.clone(), computers: vec![studio(), mini, attic], asks: vec![ask], failed: vec![] };
+        let way = J::parse(sample!("answer.json")).and_then(|told| Road::read(told.get("here")?.get("link")?));
+        assert!(way.is_some());
+        let whole = Answer { revision: 1_798_227_000_041, here: Here { link: way, ..here() }, you: you.clone(), computers: vec![studio(), mini, attic], asks: vec![ask], failed: vec![] };
         same(&whole.json(), sample!("answer.json"));
 
         let alone = Answer { revision: 41, here: here(), you, computers: vec![], asks: vec![], failed: vec![] };

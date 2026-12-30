@@ -18,8 +18,14 @@ impl Incoming {
         let path = runtime.dir.join(format!("in-{:08x}", u32::from_le_bytes(nonce)));
         let stop = UnixDatagram::bind(&path)?;
         let incoming = Self { stop, path };
-        let addr = from().map(|ip| ip.to_string()).unwrap_or_else(|| "Another computer".into());
-        if let Some(connection) = Connection::mine() {
+        let mine = Connection::mine();
+        // Over the road it is known by its key, and by its name for that.
+        let named = match &mine {
+            Some(Connection::Link(key)) => crate::road::name_of(key),
+            _ => from().map(|ip| ip.to_string()),
+        };
+        let addr = named.unwrap_or_else(|| "Another computer".into());
+        if let Some(connection) = mine {
             fs::write(incoming.path.with_extension("who"), connection.line())?;
         }
         fs::write(incoming.path.with_extension("from"), addr)?;
@@ -36,6 +42,7 @@ impl Drop for Incoming {
     fn drop(&mut self) {
         gone(&self.path);
         crate::network::phone::left();
+        crate::road::computers::left();
     }
 }
 /// Takes away what stands for one that is over.

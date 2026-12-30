@@ -2,7 +2,9 @@
 //! separate from names so two routes can lead to the same machine.
 //! What a person last asked of a computer, to be connected or not, stands in
 //! a file of its own beside its profile, whose name begins with a dot: a
-//! Moonship of before it reads the folder as ever.
+//! Moonship of before it reads the folder as ever. So does how it is found on
+//! the road (`crate::road`).
+use crate::road::way::Way;
 use std::fs;
 use std::io::{self, Write};
 use std::net::Ipv6Addr;
@@ -130,6 +132,7 @@ impl Host {
             // Nobody asked for this one yet, whatever was asked of one that an
             // earlier Moonship removed.
             let _ = fs::remove_file(self.word()?);
+            self.forget_way();
         }
         let temp = dir.join(format!(".new-{}-{}", self.name, std::process::id()));
         let file = fs::OpenOptions::new()
@@ -181,6 +184,28 @@ impl Host {
     pub fn pin(&self) -> Result<PathBuf, String> {
         Ok(directory()?.join(format!(".{}.peer", self.name)))
     }
+    /// Where it is kept how this computer is found on the road (`way`).
+    fn road(&self) -> Result<PathBuf, String> {
+        Ok(directory()?.join(format!(".{}.way", self.name)))
+    }
+    /// How it is found on the road, as it said itself the last time: none
+    /// where it never did, as one with an older Moonship.
+    pub fn way(&self) -> Option<Way> {
+        let told = fs::read_to_string(self.road().ok()?).ok().filter(|told| told.len() <= 16 << 10)?;
+        Way::read(&crate::chat::js::J::parse(&told)?)
+    }
+    /// Keeps that.
+    pub fn keep_way(&self, way: &Way) -> io::Result<()> {
+        if self.way().as_ref() == Some(way) {
+            return Ok(());
+        }
+        crate::road::put(&self.road().map_err(io::Error::other)?, (way.json().text() + "\n").as_bytes())
+    }
+    /// It is found by its address alone from now on, until it says anew how
+    /// else.
+    pub fn forget_way(&self) {
+        let _ = self.road().map(fs::remove_file);
+    }
     fn word(&self) -> Result<PathBuf, String> {
         Ok(directory()?.join(format!(".{}.link", self.name)))
     }
@@ -208,6 +233,7 @@ impl Host {
     /// The word goes last: a profile without it is an earlier Moonship's.
     pub fn remove(&self) -> Result<(), String> {
         fs::remove_file(path(&self.name)?).map_err(|e| e.to_string())?;
+        self.forget_way();
         let _ = fs::remove_file(self.word()?);
         Ok(())
     }

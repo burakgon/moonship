@@ -4,14 +4,16 @@
 //! A link that a person wants goes on for as long as they do: its process
 //! tries again whatever failed, and one that is gone is begun anew by any
 //! window (`super::tended`).
-use super::{known, mux, pace::{Pace, Why}, profile::Host};
-use crate::{cli, network::{me, revision}, runtime::Runtime, sys, update::Version, wire::{Reply, Request}};
+use super::{by_road, known, mux, pace::{Pace, Why}, profile::Host};
+use crate::road::way::Way;
+use crate::{cli, network::{me, revision}, road, runtime::Runtime, sys, update::Version, wire::{Reply, Request}};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::net::Shutdown;
 use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -20,10 +22,18 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 pub(super) const MAGIC: &[u8; 8] = b"MOONBR01";
-pub(super) const HELLO: usize = 8 + 16 + 4 + 8;
+pub(crate) const HELLO: usize = 8 + 16 + 4 + 8;
 /// More than this is no greeting.
 pub(super) const GREETING: usize = 64 << 10;
 pub(super) const DIAL: Duration = Duration::from_secs(12);
+/// How much of that the road has at most, before SSH is tried.
+const ROAD: Duration = Duration::from_secs(4);
+/// How long a link waits for what this computer says of itself on the road:
+/// the program that knows it may have to begin.
+const KNOWS: Duration = Duration::from_secs(2);
+/// How long the other computer has to say how it is found on the road, once a
+/// link over SSH stands.
+const SETTLES: Duration = Duration::from_secs(10);
 
 /// How often a link in use looks whether the Moonship at its other end gave
 /// way to a newer one; and for tests, in milliseconds.
@@ -100,9 +110,36 @@ impl Keeper {
     }
 }
 
-/// SSH or the authenticated Direct relay carries the Bridge over
-/// standard input and output. This child never listens on TCP.
+/// The greeting that whoever connects knows from before, where it said so.
+fn proof() -> Option<[u8; HELLO]> {
+    let told = std::env::var(super::PROOF_VAR).ok()?;
+    let mut proof = [0; HELLO];
+    for (at, byte) in proof.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(told.get(2 * at..2 * at + 2)?, 16).ok()?;
+    }
+    Some(proof)
+}
+
+/// What is said to one that knows `proof`, before the greeting `own`: that
+/// this is the same Moonship as then, the same computer with another Keeper,
+/// or another computer. None where nothing is served then.
+fn proven(proof: &[u8; HELLO], own: &[u8; HELLO]) -> (u8, bool) {
+    const SAME: u8 = 1;
+    const RESTARTED: u8 = 2;
+    const ANOTHER: u8 = 3;
+    match own {
+        // It says itself that there is no Keeper to serve.
+        _ if own.starts_with(b"MOONKP01") => (SAME, true),
+        _ if own == proof => (SAME, true),
+        _ if own[..24] == proof[..24] => (RESTARTED, false),
+        _ => (ANOTHER, false),
+    }
+}
+
+/// SSH, `moonship-link` or the authenticated Direct relay carries the Bridge
+/// over standard input and output. This child never listens on TCP.
 pub fn serve() -> io::Result<()> {
+    road::introduced();
     let identity = device()?;
     // Waiting for a real reply also orders the welcome after publication
     // of the Keeper's pid file on a cold start.
@@ -111,8 +148,19 @@ pub fn serve() -> io::Result<()> {
     }
     // Over SSH, in the background of a Mac: one in the person's login does
     // the work, and this one carries what is said.
-    if let Some(far) = super::carry::begun() {
-        return super::carry::carry(far, super::carry::FIRST, super::carry::PATIENCE);
+    if let Some(mut far) = super::carry::begun() {
+        let mut first = super::carry::FIRST.to_vec();
+        if let Some(proof) = proof() {
+            let mut own = [0; HELLO];
+            own[..first.len()].copy_from_slice(&first);
+            far.read_exact(&mut own[first.len()..])?;
+            let (says, serves) = proven(&proof, &own);
+            if !serves {
+                return io::stdout().write_all(&[says]);
+            }
+            first = [&[says][..], &own].concat();
+        }
+        return super::carry::carry(far, &first, super::carry::PATIENCE);
     }
     let keeper = Keeper::current().inspect_err(|_| {
         // Distinct from a greeting, even for older readers. No session
@@ -120,15 +168,23 @@ pub fn serve() -> io::Result<()> {
         let mut failure = [0; HELLO];
         failure[..8].copy_from_slice(b"MOONKP01");
         failure[8] = u8::from(cfg!(target_os = "macos"));
-        let _ = io::stdout().write_all(&failure);
+        let says = proof().map(|proof| proven(&proof, &failure).0);
+        let _ = io::stdout().write_all(&says.into_iter().chain(failure).collect::<Vec<_>>());
     })?;
     let reader = File::from(io::stdin().as_fd().try_clone_to_owned()?);
     let mut writer = File::from(io::stdout().as_fd().try_clone_to_owned()?);
-    let mut hello = Vec::with_capacity(HELLO);
-    hello.extend_from_slice(MAGIC);
-    hello.extend_from_slice(&identity);
-    hello.extend_from_slice(&keeper.pid.to_le_bytes());
-    hello.extend_from_slice(&keeper.started.to_le_bytes());
+    let mut hello = [0; HELLO];
+    hello[..8].copy_from_slice(MAGIC);
+    hello[8..24].copy_from_slice(&identity);
+    hello[24..28].copy_from_slice(&keeper.pid.to_le_bytes());
+    hello[28..].copy_from_slice(&keeper.started.to_le_bytes());
+    if let Some(proof) = proof() {
+        let (says, serves) = proven(&proof, &hello);
+        writer.write_all(&[says])?;
+        if !serves {
+            return Ok(());
+        }
+    }
     let incoming = super::incoming::Incoming::new()?;
     writer.write_all(&hello)?;
     match mux::run(reader, writer, mux::Side::Host(keeper, &incoming.stop)) {
@@ -333,6 +389,7 @@ impl Paths {
             self.file("status"),
             self.file("version"),
             self.file("agent"),
+            self.file("road"),
             self.file("log"),
             self.file("sock"),
             self.file("stop"),
@@ -394,6 +451,17 @@ impl Paths {
             std::thread::sleep(Duration::from_millis(20));
         }
         true
+    }
+    /// By which way the link goes now is written down for whoever goes there
+    /// beside it (`through`).
+    fn goes_by(&self, road: bool) {
+        let file = self.file("road");
+        let _ = if road { fs::write(file, "") } else { fs::remove_file(file) };
+    }
+    /// Whether what goes there tries the road first: not where the link had to
+    /// go over SSH.
+    pub(super) fn goes_by_road(&self) -> bool {
+        self.file("road").exists() || !matches!(self.status(), Status::Online { .. })
     }
     /// When its state was last written down.
     fn told_at(&self) -> Option<std::time::SystemTime> {
@@ -479,6 +547,10 @@ pub struct Turn {
     next: Mutex<Option<Next>>,
     /// The next one ended too: this one goes with it.
     over: AtomicBool,
+    /// Rung with each of these two: this one hears of it at once, whatever it
+    /// waits for, and lets go of what is the next one's.
+    rings: UnixStream,
+    hears: UnixStream,
     /// Something is open over the link.
     used: AtomicBool,
     /// It is to look now, whether or not something is.
@@ -489,9 +561,19 @@ pub struct Turn {
 }
 
 impl Turn {
-    fn new() -> Self {
+    fn new() -> io::Result<Self> {
         let looks = std::env::var(LOOKS_MS).ok().and_then(|ms| ms.parse().ok()).map_or(LOOKS, Duration::from_millis);
-        Self { looks, next: None.into(), over: false.into(), used: false.into(), now: false.into(), ended: None.into(), bell: Condvar::new() }
+        let (rings, hears) = UnixStream::pair()?;
+        rings.set_nonblocking(true)?;
+        hears.set_nonblocking(true)?;
+        Ok(Self { looks, next: None.into(), over: false.into(), rings, hears, used: false.into(), now: false.into(), ended: None.into(), bell: Condvar::new() })
+    }
+    /// What rings once there is a next one, and once that ended.
+    pub fn bell(&self) -> &UnixStream {
+        &self.hears
+    }
+    fn ring(&self) {
+        let _ = (&self.rings).write(&[0]);
     }
     /// Waits for as long, until the link ended or until it is to look now:
     /// whether it was told to end, where it did.
@@ -535,7 +617,7 @@ impl Local<'_> {
         let host = Host { name: "studio".into(), address: "studio.test".into(), port: None, key: None, binary: None, identity: None };
         let paths = Paths { pin: base.with_extension("pin"), base, host };
         let stop = UnixDatagram::unbound().unwrap();
-        let (turn, clients) = (Turn::new(), paths.listen("epoch").unwrap());
+        let (turn, clients) = (Turn::new().unwrap(), paths.listen("epoch").unwrap());
         clients.set_nonblocking(true).unwrap();
         test(&Local { paths: &paths, clients, stop: &stop, turn: &turn, before, epoch: "epoch".into() });
     }
@@ -757,18 +839,23 @@ fn version(line: &str) -> Option<Version> {
 
 // Consume stderr concurrently so that an SSH diagnostic cannot block the
 // transport. Keep the bounded tail in memory, including host key failures.
-// The Moonship there says its version here before it serves, and the shell
-// that begins it what its computer is: each of the two is `told` once.
+// The Moonship there says its version here before it serves, the shell that
+// begins it what its computer is, and the far end how that is found from now
+// on: each of these is `told` once.
 fn diagnostic(mut pipe: impl Read, told: impl Fn(&str)) -> String {
+    const KINDS: usize = 3;
     let mut buf = [0; 4096];
     let mut last = Vec::with_capacity(buf.len());
-    let own = |line: &str| [version(line).is_some(), me::is(line)];
-    let mut heard = [false; 2];
+    let own = |line: &str| {
+        let way = road::told_way(line).is_some();
+        [version(line).is_some(), me::is(line) && !way, way]
+    };
+    let mut heard = [false; KINDS];
     while let Ok(n @ 1..) = pipe.read(&mut buf) {
         let discard = (last.len() + n).saturating_sub(buf.len());
         last.drain(..discard);
         last.extend_from_slice(&buf[..n]);
-        if heard != [true; 2] && let Some(end) = last.iter().rposition(|&byte| byte == b'\n') {
+        if heard != [true; KINDS] && let Some(end) = last.iter().rposition(|&byte| byte == b'\n') {
             for line in String::from_utf8_lossy(&last[..end]).lines() {
                 for (heard, own) in heard.iter_mut().zip(own(line)) {
                     if own && !std::mem::replace(heard, true) {
@@ -782,19 +869,21 @@ fn diagnostic(mut pipe: impl Read, told: impl Fn(&str)) -> String {
     // Its last line is the same for a key that changed as for one that is
     // not known yet, which a person takes for the harmless one.
     let changed = if last.contains(CHANGED) { format!("{CHANGED}. ") } else { String::new() };
-    let said = last.lines().rfind(|line| own(line) == [false; 2]).unwrap_or_default();
+    let said = last.lines().rfind(|line| own(line) == [false; KINDS]).unwrap_or_default();
     changed.chars().chain(said.chars().filter(|c| !c.is_control()).take(220)).collect()
 }
 
 /// What the other side runs to serve a Bridge. The only user-controlled
 /// token can be an absolute path with a strictly validated character set.
-/// `asks` has its shell say beside what that computer is.
-pub(super) fn serving(host: &Host, asks: bool) -> String {
+/// `asks` has its shell say beside what that computer is. `who` is what this
+/// one says of itself, so that it may come in over the road from then on
+/// (`road::says_who`).
+pub(super) fn serving(host: &Host, asks: bool, who: Option<&str>) -> String {
     // On its own, so that nothing waits for it, and nobody has to collect it.
     let asks = if asks { format!("( ( {} ) >/dev/null & ); ", me::ASKS) } else { String::new() };
     // The far end is told which of a person's requests this end judges
     // (`super::GATES`); one before 0.30 knows no such word and ignores it.
-    let gates = format!("{}={}", super::GATES_VAR, super::GATES);
+    let gates = format!("{}={}{}{}", super::GATES_VAR, super::GATES, if who.is_some() { " " } else { "" }, who.unwrap_or_default());
     if let Some(bin) = &host.binary {
         return format!("exec /bin/sh -c '{asks}{bin} --version >&2; exec env {gates} {bin} bridge serve'");
     }
@@ -867,29 +956,33 @@ struct Ssh {
     said: mpsc::Receiver<String>,
     /// The Moonship there, which says so before it answers.
     version: Arc<OnceLock<Version>>,
+    /// That computer has said how it is found on the road, and is there now.
+    way: Arc<AtomicBool>,
 }
 
 impl Ssh {
     /// Which Moonship is there, is written into `file` as soon as it says so,
     /// also where it never answers.
     fn dial(host: &Host, file: Option<PathBuf>) -> io::Result<Self> {
-        let mut child = ssh(host, &serving(host, true))?;
+        let mut child = ssh(host, &serving(host, true, road::says_who(KNOWS).as_deref()))?;
         let stderr = child.stderr.take().unwrap();
         let (tx, said) = mpsc::channel();
-        let serves = Arc::new(OnceLock::new());
-        let (heard, name) = (serves.clone(), host.name.clone());
+        let (serves, way) = (Arc::new(OnceLock::new()), Arc::new(AtomicBool::new(false)));
+        let (heard, there, saved) = (serves.clone(), way.clone(), host.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(diagnostic(stderr, |line| match version(line) {
-                Some(there) => {
-                    let _ = heard.set(there);
+            let _ = tx.send(diagnostic(stderr, |line| match (version(line), road::told_way(line)) {
+                (Some(version), _) => {
+                    let _ = heard.set(version);
                     if let Some(file) = &file {
-                        let _ = fs::write(file, there.to_string());
+                        let _ = fs::write(file, version.to_string());
                     }
                 }
-                None => known::says(&name, line),
+                // Where it cannot be kept the link stays as it is, over SSH.
+                (None, Some(way)) => there.store(saved.keep_way(&way).is_ok(), Ordering::Release),
+                (None, None) => known::says(&saved.name, line),
             }));
         });
-        Ok(Self { child, said, version: serves })
+        Ok(Self { child, said, version: serves, way })
     }
 
     /// Which Moonship is there: none where it does not say so.
@@ -939,17 +1032,116 @@ impl Drop for Ssh {
     }
 }
 
+/// What carries a link: ended with it.
+enum Carrier {
+    Ssh(Ssh),
+    /// A stream of the road (`by_road`). `moonship-link` has the connection.
+    Road { stream: UnixStream, version: Arc<OnceLock<Version>> },
+}
+
+impl Carrier {
+    /// Which Moonship is there, once it has said so.
+    fn told(&self) -> Arc<OnceLock<Version>> {
+        match self {
+            Self::Ssh(ssh) => ssh.version.clone(),
+            Self::Road { version, .. } => version.clone(),
+        }
+    }
+    /// The same, waited for.
+    fn version(&self) -> Option<Version> {
+        match self {
+            Self::Ssh(ssh) => ssh.version(),
+            Self::Road { version, .. } => version.get().copied(),
+        }
+    }
+    fn over<T>(self, result: io::Result<T>) -> io::Result<T> {
+        match self {
+            Self::Ssh(ssh) => ssh.over(result),
+            Self::Road { stream, .. } => {
+                let _ = stream.shutdown(Shutdown::Both);
+                result
+            }
+        }
+    }
+}
+
 /// A connection on which the other computer has answered.
 struct Answered {
-    ssh: Ssh,
+    carrier: Carrier,
     reader: File,
     writer: File,
     epoch: String,
 }
 
-/// Connects; none where the person stopped it meanwhile. One `beside` another
-/// link says which Moonship is there only as it takes the place of that.
+/// The way by which the road led nowhere the last time, and SSH did: it is
+/// left out until it was tried beside (`follow`), or that computer has another
+/// one. A process holds one link.
+static LED_NOWHERE: Mutex<Option<Way>> = Mutex::new(None);
+
+fn led_nowhere() -> MutexGuard<'static, Option<Way>> {
+    LED_NOWHERE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Connects, over the road where that computer said how it is found there,
+/// and else over SSH; none where the person stopped it meanwhile. One `beside`
+/// another link says which Moonship is there only as it takes the place of
+/// that.
 fn dial(host: &Host, paths: &Paths, stop: Option<&UnixDatagram>, beside: bool) -> io::Result<Option<Answered>> {
+    let until = Instant::now() + DIAL;
+    let way = by_road::way(host).filter(|way| led_nowhere().as_ref() != Some(way));
+    // What is wrong there is no word for a person, whom SSH tells the same.
+    if let Some(way) = &way
+        && let Ok(answered) = dial_road(host, paths, way, stop)
+    {
+        return Ok(answered);
+    }
+    let answered = dial_ssh(host, paths, stop, beside, until);
+    *led_nowhere() = way.or_else(|| led_nowhere().take()).filter(|_| matches!(answered, Ok(Some(_))));
+    answered
+}
+
+/// Reaches the computer on a thread beside, so that a person who stops the
+/// link meanwhile is heard at once.
+fn dial_road(host: &Host, paths: &Paths, way: &Way, stop: Option<&UnixDatagram>) -> io::Result<Option<Answered>> {
+    let ((rings, bell), (tell, told)) = (UnixStream::pair()?, mpsc::channel());
+    let there = way.clone();
+    std::thread::Builder::new().name("link-road".into()).spawn(move || {
+        let _ = tell.send(by_road::reach(&there));
+        drop(bell);
+    })?;
+    let events = sys::Kqueue::new()?;
+    for fd in std::iter::once(rings.as_raw_fd()).chain(stop.map(AsRawFd::as_raw_fd)) {
+        events.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
+    }
+    let until = Instant::now() + ROAD;
+    let mut ready = [EVENT; 4];
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let n = events.wait(&mut ready, Some(left))?;
+        if stop.is_some_and(|stop| ready[..n].iter().any(|e| e.ident == stop.as_raw_fd() as usize) && stops(stop)) {
+            return Ok(None);
+        }
+        if ready[..n].iter().any(|e| e.ident == rings.as_raw_fd() as usize) {
+            break;
+        }
+    }
+    let reached = told.recv().map_err(io::Error::other)??;
+    // The same computer as over SSH, whichever of the two came first.
+    let epoch = paths.check(&reached.hello)?;
+    reached.is_known(host);
+    let version = Arc::new(OnceLock::new());
+    if let Some(there) = reached.version {
+        let _ = version.set(there);
+    }
+    let end = |stream: &UnixStream| stream.try_clone().map(|stream| File::from(OwnedFd::from(stream)));
+    let (reader, writer) = (end(&reached.stream)?, end(&reached.stream)?);
+    Ok(Some(Answered { carrier: Carrier::Road { stream: reached.stream, version }, reader, writer, epoch }))
+}
+
+fn dial_ssh(host: &Host, paths: &Paths, stop: Option<&UnixDatagram>, beside: bool, until: Instant) -> io::Result<Option<Answered>> {
     let mut ssh = Ssh::dial(host, (!beside).then(|| paths.file("version")))?;
     let result = (|| {
         let mut reader = File::from(OwnedFd::from(ssh.child.stdout.take().unwrap()));
@@ -961,7 +1153,6 @@ fn dial(host: &Host, paths: &Paths, stop: Option<&UnixDatagram>, beside: bool) -
         let mut hello = [0; HELLO];
         let (mut got, mut before) = (0, 0);
         let mut ready = [EVENT; 4];
-        let until = Instant::now() + DIAL;
         while got < HELLO {
             if Instant::now() >= until {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "SSH handshake timed out"));
@@ -991,7 +1182,7 @@ fn dial(host: &Host, paths: &Paths, stop: Option<&UnixDatagram>, beside: bool) -
         Ok(Some((reader, writer, paths.check(&hello)?)))
     })();
     match result {
-        Ok(Some((reader, writer, epoch))) => Ok(Some(Answered { ssh, reader, writer, epoch })),
+        Ok(Some((reader, writer, epoch))) => Ok(Some(Answered { carrier: Carrier::Ssh(ssh), reader, writer, epoch })),
         Ok(None) => ssh.over(Ok(None)),
         Err(e) => ssh.over(Err(e)),
     }
@@ -1001,8 +1192,12 @@ fn dial(host: &Host, paths: &Paths, stop: Option<&UnixDatagram>, beside: bool) -
 /// one that took its place: true where the person stopped it. `from`: its
 /// socket, and the link whose place it takes itself.
 fn carry(host: &Host, answered: Answered, paths: &Paths, stop: &UnixDatagram, from: Option<(UnixListener, Before)>) -> io::Result<bool> {
-    let Answered { ssh, reader, writer, epoch } = answered;
-    let (turn, version) = (Turn::new(), ssh.version.clone());
+    let Answered { carrier, reader, writer, epoch } = answered;
+    let (turn, version) = (Turn::new()?, carrier.told());
+    let way = match &carrier {
+        Carrier::Ssh(ssh) => Some(ssh.way.clone()),
+        Carrier::Road { .. } => None,
+    };
     std::thread::scope(|scope| {
         let mut next = None;
         let result = (|| {
@@ -1022,11 +1217,12 @@ fn carry(host: &Host, answered: Answered, paths: &Paths, stop: &UnixDatagram, fr
                 paths,
                 epoch: epoch.clone(),
             };
+            paths.goes_by(way.is_none());
             paths.publish(&format!("online {epoch}"))?;
-            next = std::thread::Builder::new().name("link-next".into()).spawn_scoped(scope, || follow(host, paths, stop, &epoch, &version, &turn)).ok();
+            next = std::thread::Builder::new().name("link-next".into()).spawn_scoped(scope, || follow(host, paths, stop, &epoch, &version, &turn, way)).ok();
             mux::run(reader, writer, mux::Side::Client(&local))
         })();
-        let result = ssh.over(result);
+        let result = carrier.over(result);
         turn.end(matches!(result, Ok(true)));
         let Some(next) = next else { return result };
         // It may be connecting just now.
@@ -1045,47 +1241,138 @@ fn carry(host: &Host, answered: Answered, paths: &Paths, stop: &UnixDatagram, fr
 /// then on, and what a window listens to and types. The rest goes on where it
 /// is: a message on its way, a step of Git, a page. How that one ended, where
 /// it came to one.
-fn follow(host: &Host, paths: &Paths, stop: &UnixDatagram, epoch: &str, version: &OnceLock<Version>, turn: &Turn) -> Option<io::Result<bool>> {
+///
+/// A link over SSH goes over to the road in the same way, as soon as that
+/// computer has said that it is found there: `way`, where it goes over SSH.
+fn follow(host: &Host, paths: &Paths, stop: &UnixDatagram, epoch: &str, version: &OnceLock<Version>, turn: &Turn, way: Option<Arc<AtomicBool>>) -> Option<io::Result<bool>> {
     // Two links listen from here on, each with one of its own.
     let stop = &stop.try_clone().ok()?;
     let mut rest = turn.looks;
+    let mut looks = Instant::now() + rest;
+    let mut tries = way.map(Tries::new);
     loop {
-        if turn.wait(rest).is_some() {
+        let next = tries.as_ref().map_or(looks, |tries| looks.min(tries.at));
+        if turn.wait(next.saturating_duration_since(Instant::now())).is_some() {
             return None;
         }
-        // One that nobody uses is no reason to ask. Its next user is, and so is
-        // whoever has just put a newer Moonship there.
-        if !turn.now.swap(false, Ordering::AcqRel) && !turn.used.load(Ordering::Acquire) {
-            rest = turn.looks;
+        let pressed = turn.now.swap(false, Ordering::AcqRel);
+        if let Some(tries) = &mut tries
+            && let Some(way) = tries.due(host, pressed)
+            && let Ok(led) = Next::begin()
+        {
+            let answered = dial_road(host, paths, &way, Some(stop));
+            *led_nowhere() = answered.is_err().then_some(way);
+            if let Ok(Some(next)) = answered {
+                let as_good = next.epoch == epoch && next.carrier.version() >= version.get().copied();
+                match goes_over(host, paths, stop, turn, next, as_good, led) {
+                    Goes::Stopped => return None,
+                    Goes::Over(result) => return Some(result),
+                    Goes::Stays => {}
+                }
+            }
+        }
+        if !pressed && Instant::now() < looks {
             continue;
         }
-        let was = *version.get()?;
+        looks = Instant::now() + rest;
+        // One that nobody uses is no reason to ask. Its next user is, and so is
+        // whoever has just put a newer Moonship there.
+        if !pressed && !turn.used.load(Ordering::Acquire) {
+            rest = turn.looks;
+            looks = Instant::now() + rest;
+            continue;
+        }
+        let Some(&was) = version.get() else {
+            // It says no version, and so none that is newer.
+            tries.as_ref()?;
+            continue;
+        };
         if serves(&paths.socket(epoch)).is_none_or(|now| now <= was) {
             continue;
         }
         // Where nothing comes of it, it is left alone for longer each time.
         rest = (rest * 6).min(AT_MOST);
-        let Ok((on, before)) = Next::begin() else { continue };
+        looks = Instant::now() + rest;
+        let Ok(led) = Next::begin() else { continue };
         let Ok(Some(next)) = dial(host, paths, Some(stop), true) else { continue };
-        let better = next.epoch == epoch && next.ssh.version().is_some_and(|next| next > was);
-        match turn.wait(Duration::ZERO) {
-            Some(true) => return None,
-            // It broke meanwhile, and this one goes on in any case.
-            Some(false) => {}
-            None if better => {}
-            None => continue,
+        let better = next.epoch == epoch && next.carrier.version().is_some_and(|next| next > was);
+        match goes_over(host, paths, stop, turn, next, better, led) {
+            Goes::Stopped => return None,
+            Goes::Over(result) => return Some(result),
+            Goes::Stays => {}
         }
-        // The link there is may end at once from here on, and waits until this
-        // one has its socket: there is always one for whoever comes.
-        let clients = {
-            let mut place = turn.next();
-            let Ok(clients) = paths.listen(&next.epoch) else { continue };
-            *place = Some(on);
-            clients
-        };
-        let result = carry(host, next, paths, stop, Some((clients, before)));
-        turn.over.store(true, Ordering::Release);
-        return Some(result);
+    }
+}
+
+/// What came of another link beside this one.
+enum Goes {
+    /// A person ended the link meanwhile.
+    Stopped,
+    /// This one goes on alone.
+    Stays,
+    /// The other one took its place, and ended so.
+    Over(io::Result<bool>),
+}
+
+/// Has `next` take the place of the link there is, where that is `better`.
+fn goes_over(host: &Host, paths: &Paths, stop: &UnixDatagram, turn: &Turn, next: Answered, better: bool, (on, before): (Next, Before)) -> Goes {
+    match turn.wait(Duration::ZERO) {
+        Some(true) => return Goes::Stopped,
+        // It broke meanwhile, and this one goes on in any case.
+        Some(false) => {}
+        None if better => {}
+        None => return Goes::Stays,
+    }
+    // The link there is may end at once from here on, and waits until this
+    // one has its socket: there is always one for whoever comes.
+    let clients = {
+        let mut place = turn.next();
+        let Ok(clients) = paths.listen(&next.epoch) else { return Goes::Stays };
+        *place = Some(on);
+        clients
+    };
+    turn.ring();
+    let result = carry(host, next, paths, stop, Some((clients, before)));
+    turn.over.store(true, Ordering::Release);
+    turn.ring();
+    Goes::Over(result)
+}
+
+/// When a link over SSH looks for the road.
+struct Tries {
+    at: Instant,
+    /// How long it waits after the next one that leads nowhere.
+    rest: Duration,
+    since: Instant,
+    /// That computer has said that it is there, which was not tried yet.
+    told: Arc<AtomicBool>,
+}
+
+impl Tries {
+    const SOON: Duration = Duration::from_millis(200);
+    const REST: Duration = Duration::from_secs(15);
+
+    fn new(told: Arc<AtomicBool>) -> Self {
+        let now = Instant::now();
+        Self { at: now + Self::SOON, rest: Self::REST, since: now, told }
+    }
+
+    /// The way, where it is to be tried now: at once where that computer says
+    /// it, or a person asks for it.
+    fn due(&mut self, host: &Host, pressed: bool) -> Option<Way> {
+        let now = Instant::now();
+        // That computer may have to begin what answers there, and says it only
+        // then.
+        let settles = self.since.elapsed() < SETTLES;
+        if self.told.swap(false, Ordering::AcqRel) || pressed || now >= self.at && !settles {
+            self.at = now + self.rest;
+            self.rest = (self.rest * 4).min(AT_MOST);
+            return by_road::way(host);
+        }
+        if now >= self.at {
+            self.at = now + if settles { Self::SOON } else { Self::REST };
+        }
+        None
     }
 }
 
@@ -1337,6 +1624,34 @@ mod tests {
             }
         }
         assert_eq!(diagnostic(&b"For Moonship: Darwin 0 \n"[..], |_| {}), "");
+    }
+
+    #[test]
+    fn a_far_end_that_says_its_way_beside_what_it_is_is_heard_with_both() {
+        let way = Way::made_up('b', "192.0.2.7:47762");
+        let way = format!("{}{}{}", me::MARK, road::LINE, way.json().text());
+        let said = format!("For Moonship: Linux 10 battery\nMoonship 0.58.0\n{way}\n{way}\nConnection closed by studio\n");
+        let heard = std::cell::RefCell::new(Vec::new());
+        assert_eq!(diagnostic(said.as_bytes(), |line| heard.borrow_mut().push(line.to_owned())), "Connection closed by studio");
+        assert_eq!(*heard.borrow(), ["For Moonship: Linux 10 battery", "Moonship 0.58.0", &way]);
+    }
+
+    /// As whoever comes back hears it, before anything of a Terminal.
+    #[test]
+    fn whoever_knows_a_greeting_from_before_hears_whether_it_is_the_same_moonship() {
+        let greeting = |device: u8, keeper: u8| {
+            let mut own = [keeper; HELLO];
+            own[..8].copy_from_slice(MAGIC);
+            own[8..24].fill(device);
+            own
+        };
+        let before = greeting(1, 1);
+        assert_eq!(proven(&before, &before), (1, true));
+        assert_eq!(proven(&before, &greeting(1, 2)), (2, false));
+        assert_eq!(proven(&before, &greeting(2, 1)), (3, false));
+        let mut none = [0; HELLO];
+        none[..8].copy_from_slice(b"MOONKP01");
+        assert_eq!(proven(&before, &none), (1, true));
     }
 
     #[test]

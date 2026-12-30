@@ -97,7 +97,7 @@ fn start(connection: UnixStream, words: &[String], told: Vec<(&'static str, Stri
     if let Some(home) = std::env::var_os("HOME") {
         command.current_dir(home);
     }
-    for name in ["MOONSHIP_TERMINAL", "SSH_CONNECTION", crate::bridge::GATES_VAR, crate::bridge::carry::FROM_VAR, connection::FROM_VAR, connection::PIN_VAR] {
+    for name in ["MOONSHIP_TERMINAL", "SSH_CONNECTION", crate::bridge::GATES_VAR, crate::bridge::carry::FROM_VAR, crate::bridge::PROOF_VAR, connection::FROM_VAR, connection::PIN_VAR, crate::road::FROM_VAR, crate::road::PEER_VAR] {
         command.env_remove(name);
     }
     command.envs(told).spawn()

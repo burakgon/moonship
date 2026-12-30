@@ -1605,6 +1605,7 @@ impl Core {
         // with the window closed too (0.31).
         crate::usage::alerts::start();
         crate::projects::watch::start();
+        crate::road::start();
         self.clear_sleepers();
         crate::projects::repositories::start();
         self.files = files::Files::new(&self.exe);
@@ -4055,7 +4056,7 @@ fn reported(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
 /// Whether the variable `name` belongs to another terminal, which neither
 /// Moonship nor its programs carry.
 pub fn foreign(name: &str) -> bool {
-    const FOREIGN: [&str; 14] = [
+    const FOREIGN: [&str; 17] = [
         "TMUX", "TMUX_PANE", "STY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT", "WINDOWID", "TERM_SESSION_ID",
         // Another terminal's secret too: the protocol forbids passing it on.
         "OSC7577_TOKEN", "PROGRAM_RESUME_TOKEN",
@@ -4066,6 +4067,9 @@ pub fn foreign(name: &str) -> bool {
         crate::apart::ITSELF,
         crate::network::connection::PIN_VAR,
         crate::network::connection::FROM_VAR,
+        crate::road::FROM_VAR,
+        crate::road::PEER_VAR,
+        crate::bridge::PROOF_VAR,
     ];
     // HC_ is herdr-core's: by HC_SCOPE it ends whatever carries it, once
     // the programs it started are gone.

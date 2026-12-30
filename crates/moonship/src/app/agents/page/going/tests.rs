@@ -449,9 +449,9 @@ fn a_moonship_that_is_updated_from_there_stays_in_sight_until_it_is_through() {
     page.tend_going(&waker);
     assert!(page.well.is_none(), "it does not go by itself while that goes on");
     // Where it was not, it says why, in as many lines as that takes, and can be put away.
-    page.left_out = stands(Why::Refused("There is no room for Moonship on studio. It needs 26 MB.".into()));
+    page.left_out = stands(Why::Refused("There is no room for Moonship on studio. It needs 60 MB.".into()));
     for size in [WIDE, (960, 1280)] {
-        assert_eq!(note(&page, size).as_deref(), Some("Moonship on studio was not updated. There is no room for Moonship on studio. It needs 26 MB."));
+        assert_eq!(note(&page, size).as_deref(), Some("Moonship on studio was not updated. There is no room for Moonship on studio. It needs 60 MB."));
         assert_eq!(buttons(&page, size), ["Try Again"]);
         let layout = page.lay_out(size, 2.);
         assert!(layout.rect(&page, &Spot::Away).is_some() && layout.going.buttons.iter().all(|(.., r)| within(r, &layout.going.view)), "{size:?}");
@@ -464,7 +464,7 @@ fn a_moonship_that_is_updated_from_there_stays_in_sight_until_it_is_through() {
     // It is told as well where no agent was updated, in a block of its own.
     tell(&mut page, 0, &[]);
     assert_eq!(page.lay_out(WIDE, 2.).going.rect.height, 0);
-    for why in [Why::Updates("Installing… 40 %".into()), Why::Refused("There is no room for Moonship on studio. It needs 26 MB.".into())] {
+    for why in [Why::Updates("Installing… 40 %".into()), Why::Refused("There is no room for Moonship on studio. It needs 60 MB.".into())] {
         page.left_out = stands(why);
         for size in [WIDE, (960, 1280)] {
             let layout = page.lay_out(size, 2.);

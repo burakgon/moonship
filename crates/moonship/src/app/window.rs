@@ -459,6 +459,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
             && let Err(reason) = crate::bridge::installation()
                 .map_err(|error| error.to_string())
                 .and_then(|id| desktop::direct::launch(&id))
+                .and_then(|()| crate::road::shows_screens())
         {
             eprintln!("moonship: Direct unavailable: {reason}");
         }

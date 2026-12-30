@@ -8,6 +8,7 @@ use crate::app::question::{Question, Tone, Words};
 use crate::app::sidebar::{kept::Kept, parts::TabPlace, task_lines::TaskLine, Action, Group, Holds};
 use crate::app::windows::Reach;
 use crate::bridge::{self, Computer, Step};
+use crate::network::picture;
 use crate::notifications::Read;
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -714,7 +715,13 @@ impl Fleet {
                 machines.push(Machine { name: name.clone(), address, route: route.clone(), link: job.link(), older: None, refused: None });
             }
         }
-        machines.extend(self.incoming.iter().map(|h| Machine { name: h.name.clone(), address: h.address.clone(), route: String::new(), link: Link::Incoming, older: None, refused: None }));
+        let now = crate::network::records::now();
+        let comes = |h: &Computer| match h.detail.parse() {
+            _ if h.state != bridge::KNOWN => Link::Incoming,
+            Ok(seen) => Link::Known(Some(picture::last_here(seen, now, crate::sys::utc_offset(now)))),
+            Err(_) => Link::Known(None),
+        };
+        machines.extend(self.incoming.iter().map(|h| Machine { name: h.name.clone(), address: h.address.clone(), route: String::new(), link: comes(h), older: None, refused: None }));
         machines
     }
 
@@ -904,7 +911,7 @@ impl Fleet {
                 Link::Retrying(_) => ("retrying", Computers::status(machine)),
                 Link::Busy(what) => ("connecting", (*what).into()),
                 Link::Failed(why) => ("failed", format!("Failed · {}", why.says)),
-                Link::Offline | Link::Incoming => ("offline", "Offline".into()),
+                Link::Offline | Link::Incoming | Link::Known(_) => ("offline", "Offline".into()),
             };
             groups.push(group(&machine.name, status, &detail));
         }
@@ -1215,15 +1222,20 @@ impl Viewer {
             Choice::Disconnect => self.fleet.run(view, name, Doing::Disconnect),
             Choice::Cancel => self.fleet.stop(view, name),
             Choice::Remove => {
-                let mut lines = vec![(Tone::Plain, "Its terminals keep running there.".to_owned())];
-                if machine.link.connected() {
+                let mut lines = if machine.link.comes() {
+                    let here = picture::this();
+                    vec![(Tone::Plain, format!("It can’t work on {here} any more.")), (Tone::Plain, picture::STILL_SIGNS_IN.to_owned())]
+                } else {
+                    vec![(Tone::Plain, "Its terminals keep running there.".to_owned())]
+                };
+                if machine.link.connected() && !machine.link.comes() {
                     lines.push((Tone::Plain, "It disconnects first.".to_owned()));
                 }
                 if self.browser_keeps(&name) {
                     lines.push((Tone::Lost, "Its pages here close, and its browser is signed out of every site.".to_owned()));
                 }
                 let words = Words { card: "remove-computer card", cancel: "cancel", accept: "remove" };
-                let question = Question::new(words, format!("Remove “{name}”?"), lines, "Remove");
+                let question = Question::new(words, format!("Remove “{}”?", Computers::title(machine)), lines, "Remove");
                 self.ask(view, confirm::Matter::Remove(name), question);
             }
         }

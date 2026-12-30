@@ -1,5 +1,6 @@
 {"network":1,"revision":1798227000041,
- "here":{"id":"3d9a41f07c2b48e6a15f0e7788c1b2d4","name":"MacBook Pro","kind":"laptop","system":"macOS","moonship":"0.42.4"},
+ "here":{"id":"3d9a41f07c2b48e6a15f0e7788c1b2d4","name":"MacBook Pro","kind":"laptop","system":"macOS","moonship":"0.42.4",
+         "link":{"id":"c1d2e3f405162738495a6b7c8d9eafb0c1d2e3f405162738495a6b7c8d9eafb0","at":["192.0.2.1:47762","[2001:db8::7]:47762"],"names":["macbook-pro.local:47762"],"relay":"https://relay.example"}},
  "you":{"name":"iPhone 17 Pro","all":true},
  "computers":[
   {"name":"studio","id":"b7705c1e94d24fa38e61d0c95a3f1277","title":"studio","kind":"desktop","system":"Linux","moonship":"0.42.3","state":"online","why":"","yours":true},

@@ -24,6 +24,10 @@ pub const CANNOT: &str = "speak for a phone";
 /// How long a phone may take to say what it wants.
 const SAYS: Duration = Duration::from_secs(20);
 
+/// How long the phone waits at most for how it finds this computer from now
+/// on: else it hears that the next time.
+const FINDS: Duration = Duration::from_millis(1500);
+
 /// How long a phone that leaves has to read its last answer.
 const HEARS: Duration = Duration::from_secs(2);
 
@@ -66,11 +70,19 @@ fn said() -> Result<String, String> {
     said.recv_timeout(SAYS).map_err(|_| "The phone said nothing.".to_owned())?.map_err(|e| e.to_string())
 }
 
-/// The certificate that a phone came with over Direct.
+/// By what a phone came in, where that is more than its word.
 struct Came<'a> {
-    pin: &'a str,
+    by: By<'a>,
     /// When somebody let it in by that.
     since: u64,
+}
+
+enum By<'a> {
+    /// The certificate that it showed over Direct.
+    Pin(&'a str),
+    /// The key that it showed on the road. It is let in by its record alone,
+    /// so one that was removed is not, whenever that was.
+    Link(&'a str),
 }
 
 /// Since when Direct lets in whoever has this certificate. It did as the
@@ -85,7 +97,8 @@ fn since(pin: &str) -> Result<u64, String> {
 /// The answer, and the record of the phone where it leaves with it.
 fn answer(told: &Told, connection: Option<&Connection>) -> Result<(Answer, Option<Record>), String> {
     let came = match connection {
-        Some(Connection::Direct(pin)) => Some(Came { pin, since: since(pin)? }),
+        Some(Connection::Direct(pin)) => Some(Came { by: By::Pin(pin), since: since(pin)? }),
+        Some(Connection::Link(key)) => Some(Came { by: By::Link(key), since: 0 }),
         _ => None,
     };
     let here = me::name();
@@ -127,7 +140,9 @@ fn answer(told: &Told, connection: Option<&Connection>) -> Result<(Answer, Optio
         None => (Vec::new(), Vec::new()),
     };
     let (system, kind) = me::about();
-    let here = Here { id: me::id()?, name: here, kind, system: system.into(), moonship: crate::update::Version::current().to_string() };
+    // It has its record by now, and with that it comes in.
+    let link = if you.is_some() && !told.phone.link.is_empty() { crate::road::own_way(FINDS) } else { None };
+    let here = Here { id: me::id()?, name: here, kind, system: system.into(), moonship: crate::update::Version::current().to_string(), link };
     Ok((Answer { revision, here, you, computers, asks, failed: heard.failed }, heard.goes))
 }
 
@@ -222,7 +237,7 @@ fn hear(kept: &mut Kept, told: &Told, came: Option<&Came>, saved: &[String], her
         outcome.phone = Heard::Unread(record);
         return outcome;
     }
-    let mut record = record(kept, &told.phone, came.map(|came| came.pin), now);
+    let mut record = record(kept, &told.phone, came.map(|came| &came.by), now);
     if let (Some(came), Some(removed)) = (came, record.removed) {
         if came.since > removed {
             // Somebody has let it in again: it has connected anew.
@@ -261,6 +276,13 @@ fn hear(kept: &mut Kept, told: &Told, came: Option<&Came>, saved: &[String], her
         outcome.goes = None;
         let seen = record.seen;
         record.hear(&told.phone, now);
+        // What it showed counts, and not what it says of that.
+        if let Some(Came { by: By::Link(key), .. }) = came {
+            record.link = (*key).to_owned();
+        }
+        for other in kept.phones.iter_mut().filter(|other| !record.link.is_empty() && other.link == record.link) {
+            other.link.clear();
+        }
         record.ssh |= came.is_none();
         if (seen..seen + KEEPS).contains(&now) {
             record.seen = seen;
@@ -273,12 +295,18 @@ fn hear(kept: &mut Kept, told: &Told, came: Option<&Came>, saved: &[String], her
 }
 
 /// The record of the phone that speaks, taken out of `kept`, or a new one.
-/// It is known by its id, and by the certificate that it came with: whoever
-/// has that is the phone it was given to, whatever it calls itself since.
-fn record(kept: &mut Kept, told: &Phone, pin: Option<&str>, now: u64) -> Record {
+/// It is known by its id, and by the certificate or the key that it came
+/// with: whoever has that is the phone it was given to, whatever it calls
+/// itself since.
+fn record(kept: &mut Kept, told: &Phone, by: Option<&By>, now: u64) -> Record {
     let mut take = |is: &dyn Fn(&Record) -> bool| kept.phones.iter().position(is).map(|at| kept.phones.remove(at));
     let own = take(&|record| record.id == told.id);
-    let same = pin.and_then(|pin| take(&|record| record.goes_by(&of_pin(pin))));
+    let same = by.and_then(|by| {
+        take(&|record| match by {
+            By::Pin(pin) => record.goes_by(&of_pin(pin)),
+            By::Link(key) => record.link == *key,
+        })
+    });
     let mut record = match (own, same) {
         (Some(mut own), Some(same)) => {
             own.takes(same);
@@ -288,7 +316,7 @@ fn record(kept: &mut Kept, told: &Phone, pin: Option<&str>, now: u64) -> Record 
         (None, None) => Record::new(&told.id, now),
     };
     record.id.clone_from(&told.id);
-    if let Some(pin) = pin {
+    if let Some(By::Pin(pin)) = by {
         record.came_with(pin);
     }
     record
@@ -334,14 +362,14 @@ mod tests {
     /// An iPhone that says this.
     fn says(id: &str, wants: &[Want]) -> Told {
         let word = str::to_owned;
-        let phone = Phone { id: id.into(), name: word("iPhone 17 Pro"), model: word("iPhone 17 Pro"), kind: super::super::picture::Kind::Phone, system: word("iOS 27.3"), app: word("0.43.0"), key: String::new(), direct: String::new() };
+        let phone = Phone { id: id.into(), name: word("iPhone 17 Pro"), model: word("iPhone 17 Pro"), kind: super::super::picture::Kind::Phone, system: word("iOS 27.3"), app: word("0.43.0"), key: String::new(), direct: String::new(), link: String::new() };
         Told { phone, wants: wants.to_vec() }
     }
 
     /// What is kept, and what came of it, once that was heard at `now`: over
     /// SSH, or with that certificate, by which it was let in just before.
     fn heard(kept: &mut Kept, told: &Told, pin: Option<&str>, now: u64) -> Outcome {
-        heard_since(kept, told, pin.map(|pin| Came { pin, since: now }), now)
+        heard_since(kept, told, pin.map(|pin| Came { by: By::Pin(pin), since: now }), now)
     }
 
     fn heard_since(kept: &mut Kept, told: &Told, came: Option<Came>, now: u64) -> Outcome {
@@ -429,7 +457,7 @@ mod tests {
         // where Direct has not heard yet that it lets it in no more. That is a
         // person's to do, who adds this computer on it again.
         assert_eq!(heard(&mut kept, &says(A, &[]), None, 6).phone, Heard::Removed);
-        let late = heard_since(&mut kept, &says(A, &[]), Some(Came { pin: &pin, since: 1 }), 6);
+        let late = heard_since(&mut kept, &says(A, &[]), Some(Came { by: By::Pin(&pin), since: 1 }), 6);
         assert_eq!((late.phone, late.goes.unwrap().pins), (Heard::Removed, vec![pin]));
         heard(&mut kept, &says(A, &[Want::Join]), None, 9);
         assert_eq!((kept.by_id(A).unwrap().named.as_str(), &kept.by_id(A).unwrap().computers), ("Alex", &None));
@@ -470,7 +498,7 @@ mod tests {
         assert!(kept.phones[0].ssh);
         // Nor does it end where the phone is removed and connected again.
         heard(&mut kept, &says(A, &[Want::Forget]), Some(&pin), 4);
-        heard_since(&mut kept, &says(A, &[]), Some(Came { pin: &pin, since: 5 }), 5);
+        heard_since(&mut kept, &says(A, &[]), Some(Came { by: By::Pin(&pin), since: 5 }), 5);
         assert!(kept.phones[0].removed.is_none() && kept.phones[0].ssh);
     }
 

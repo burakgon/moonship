@@ -447,7 +447,7 @@ impl Viewer {
         // One whose Moonship is updated is there, and one that was updating
         // agents when it was lost has its rows, which say so.
         let away = machines.into_iter().filter(|machine| match machine.link {
-            Link::Online | Link::Incoming => false,
+            Link::Online | Link::Incoming | Link::Known(_) => false,
             Link::Placing(_) => machine.older.is_none(),
             _ => true,
         });

@@ -52,10 +52,17 @@ pub fn connections() -> Vec<String> {
     crate::bridge::connections_of(|connection| matches!(connection, Connection::Direct(_)) || known.iter().any(|record| of(record, connection)))
 }
 
+/// The phone that comes in over the road by this key: none where it may not.
+pub fn with_link(key: &str) -> Option<Record> {
+    let kept = Records::own().and_then(|records| records.all()).ok()?;
+    kept.here().into_iter().find(|record| !record.link.is_empty() && record.link == key)
+}
+
 /// Whether this is a connection of that phone.
 pub fn of(record: &Record, connection: &Connection) -> bool {
     match connection {
         Connection::Direct(pin) => record.pins.contains(pin),
+        Connection::Link(key) => record.link == *key,
         Connection::Ssh(_) => connection.told().is_some_and(|id| id == record.id),
     }
 }
@@ -104,7 +111,9 @@ fn joined(kept: &Kept, paired: Option<&[Paired]>, here: impl Fn(&Record) -> bool
         .zip(records)
         .map(|(name, record)| {
             let here = here(&record);
-            Phone { shut: !here && !record.pins.is_empty() && !record.pins.iter().any(lets_in), name, here, record }
+            // One that comes in over the road needs nobody's leave from Direct.
+            let shut = !here && record.link.is_empty() && !record.pins.is_empty() && !record.pins.iter().any(lets_in);
+            Phone { shut, name, here, record }
         })
         .collect()
 }

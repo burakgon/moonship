@@ -92,6 +92,9 @@ impl Client {
             // And none that looks for new versions by itself, but where
             // `looks-after` says how many milliseconds after the start.
             .env("MOONSHIP_LOOKS_AFTER", std::fs::read_to_string(self.0.join("looks-after")).unwrap_or_default().trim())
+            // No other way than SSH, but where `link-program` names the
+            // program that has one (`road`).
+            .env("MOONSHIP_LINK_PROGRAM", std::fs::read_to_string(self.0.join("link-program")).unwrap_or_default().trim())
             .env_remove("MOONSHIP_TERMINAL")
             .env("SHELL", self.lab().join("shell/sh"))
             .env("PATH", "/usr/bin:/bin")
@@ -568,7 +571,7 @@ echo $$ >> '{local}/connections'
 if [ -e '{local}/away' ]; then echo 'ssh: connect to host studio port 22: Connection refused' >&2; exit 255; fi
 # What this end judges, as the command it sends says it, or an earlier one.
 gates=$(cat '{local}/gates' 2>/dev/null || printf '%s' "$*" | sed -n 's/.*MOONSHIP_BRIDGE_GATES=\([0-9]*\).*/\1/p')
-{ask}exec /usr/bin/env -i {sealed} MOONSHIP_BRIDGE_GATES="$gates" MOONSHIP_TEST_LOGIN="$(cat '{remote}/login' 2>/dev/null)" SSH_CONNECTION="$(cat '{remote}/ssh-connection' 2>/dev/null)" SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_TASKS_CLOCK="$(cat '{remote}/tasks-clock' 2>/dev/null)" MOONSHIP_TASKS_SETTLE="$(cat '{remote}/tasks-settle' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
+{ask}exec /usr/bin/env -i {sealed} MOONSHIP_BRIDGE_GATES="$gates" MOONSHIP_TEST_LOGIN="$(cat '{remote}/login' 2>/dev/null)" SSH_CONNECTION="$(cat '{remote}/ssh-connection' 2>/dev/null)" SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_TASKS_CLOCK="$(cat '{remote}/tasks-clock' 2>/dev/null)" MOONSHIP_TASKS_SETTLE="$(cat '{remote}/tasks-settle' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_LINK_PROGRAM="$(cat '{remote}/link-program' 2>/dev/null)" MOONSHIP_LINK_PEER="$(printf '%s' "$*" | sed -n 's/.*MOONSHIP_LINK_PEER=\([0-9a-f.]*\).*/\1/p')" MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
 "#,local=here.0.display(),remote=there.0.display(),sealed=sealed::words(&there.lab(), &there.0))).unwrap();
         crate::stand_ins::ready_to_run(&ssh);
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -2909,6 +2912,7 @@ fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() 
 #[path = "agents/desktop.rs"]
 mod agent_environment;
 mod far_end;
+mod road;
 #[path = "network/flows.rs"]
 mod network;
 

@@ -16,7 +16,7 @@ const FRESH: Duration = Duration::from_secs(60);
 
 /// How the line of `ASKS` begins: as nothing else that a shell, ssh or the
 /// Moonship there says beside it.
-const MARK: &str = "For Moonship: ";
+pub const MARK: &str = "For Moonship: ";
 
 /// What the shell of another computer says of it, on one line of standard
 /// error, as it begins a link: read by `read`. No quote like this one: ' is
@@ -44,6 +44,21 @@ pub fn read(line: &str) -> Option<(&'static str, Kind)> {
         (None | Some(""), None) => Some((system, kind(system, chassis, false))),
         _ => None,
     }
+}
+
+/// A line that `read` takes for just that: what a computer says of itself over
+/// the road is kept as if its shell had said it.
+pub fn line(system: &str, kind: Kind) -> Option<String> {
+    let system = match system {
+        "macOS" => "Darwin",
+        "Linux" => "Linux",
+        _ => return None,
+    };
+    Some(match kind {
+        Kind::Laptop => format!("{MARK}{system} 0 battery"),
+        Kind::Server => format!("{MARK}{system} 23 "),
+        _ => format!("{MARK}{system} 3 "),
+    })
 }
 
 /// By the number that a PC's firmware has for its case (SMBIOS, 7.4.1), 0
@@ -164,6 +179,9 @@ mod tests {
         ] {
             let line = format!("{MARK}{line}");
             assert_eq!((read(&line), is(&line)), (told, true), "{line}");
+        }
+        for told in [("Linux", Kind::Laptop), ("Linux", Kind::Server), ("Linux", Kind::Desktop), ("macOS", Kind::Laptop), ("macOS", Kind::Desktop)] {
+            assert_eq!(read(&line(told.0, told.1).unwrap()), Some(told));
         }
         for line in ["Moonship 0.42.3", "Linux 3 ", "Permission denied (publickey)."] {
             assert_eq!((read(line), is(line)), (None, false), "{line}");

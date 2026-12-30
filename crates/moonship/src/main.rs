@@ -66,6 +66,7 @@ mod questions;
 mod restore;
 mod resume;
 mod review;
+mod road;
 mod rows;
 mod runtime;
 mod settings;
@@ -233,6 +234,7 @@ fn main() -> ExitCode {
         ["bridge", "through", args @ ..] => return bridge::through::run(args),
         ["bridge", args @ ..] => bridge::run(args),
         ["network", args @ ..] => network::run(args),
+        ["link", args @ ..] => road::command::run(args),
         ["browser", args @ ..] => browser::run(args),
         ["picture"] => picture::run(),
         ["hear", args @ ..] => hear::run(args),
@@ -344,7 +346,13 @@ fn main() -> ExitCode {
         ["relaunch", pid, bundle, keeper, started] => again::relaunch(pid, bundle, keeper, started),
         // The Keeper and the Core end once they are told: this command
         // returns when they have, so that the next starts a Moonship anew.
-        ["shutdown"] => cli::stop(None, std::time::Duration::from_secs(5)),
+        ["shutdown"] => {
+            let stopped = cli::stop(None, std::time::Duration::from_secs(5));
+            // Nobody comes in any more, and what goes to another computer
+            // begins it anew.
+            road::helper::leave();
+            stopped
+        }
         ["keeper"] => keeper::run().map_err(|e| format!("keeper: {e}")),
         ["apart", args @ ..] => apart::run(args).map_err(|e| format!("apart: {e}")),
         ["core"] => core::run().map_err(|e| format!("core: {e}")),
@@ -378,7 +386,7 @@ fn bundled()->bool{update::running_bundle().is_some()}
 /// lines there, and for `assign` those of `ask`, whose options it takes. None
 /// for what is no command, or answers for itself.
 fn help_of(words: &[&str]) -> Option<String> {
-    const OWN: [&str; 10] = ["agent", "bridge", "browser", "hear", "help", "mcp", "network", "projects", "review", "tasks"];
+    const OWN: [&str; 11] = ["agent", "bridge", "browser", "hear", "help", "link", "mcp", "network", "projects", "review", "tasks"];
     if !matches!(words.len(), 1 | 2) || OWN.contains(&words[0]) {
         return None;
     }
@@ -437,6 +445,7 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship tasks help               schedule words for an agent, run and pause them
        moonship network [--json]         computers and phones, and what is connected
        moonship network help             connect a phone with other computers of here
+       moonship link [--json]            by which way each of them is connected now
        moonship review [changes|patch|revisions|worktrees] [--json]
                                          inspect this Terminal’s Git project
        moonship capabilities [topic] [--json]

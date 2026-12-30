@@ -359,8 +359,9 @@ fn there(host: &Host, script: &str, input: Option<&Path>, patience: Duration, st
 }
 
 /// How much room Moonship takes on another computer, unpacked there: the
-/// largest of the programs for them, 25.6 MB of 0.39.0.
-pub const ROOM: &str = "26 MB";
+/// largest of the programs for them, 52.5 MB of 0.58.0, and moonship-link of
+/// 6.9 MB, which that one lays down for itself (`road::within`).
+pub const ROOM: &str = "60 MB";
 
 /// Whether ssh said that the computer is not reached, or no more: it begins
 /// such a line in a way of its own.
@@ -476,7 +477,7 @@ mod tests {
     #[test]
     fn what_failed_is_told_by_how_far_it_came() {
         for (said, says) in [
-            ("writing\ngzip: write error: No space left on device\n", "There is no room for Moonship on box. It needs 26 MB."),
+            ("writing\ngzip: write error: No space left on device\n", "There is no room for Moonship on box. It needs 60 MB."),
             ("writing\nmkdir: cannot create directory '/home/ada/.local': Permission denied\n", "~/.local cannot be written on box. Check who owns it there, then try again."),
             ("writing\nrunning\nsh: 1: /home/ada/.local/lib/moonship/bin/new.7: Permission denied\n", "box does not let programs run from ~/.local. Ask whoever looks after it."),
             ("writing\nrunning\nFATAL: kernel too old\n", "Moonship does not run on box. Its system may be too old."),

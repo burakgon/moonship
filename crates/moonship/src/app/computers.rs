@@ -71,11 +71,11 @@ impl Machine {
     /// map. Why it is not connected only the row says.
     fn short(&self) -> String {
         match &self.link {
-            Link::Online | Link::Incoming => "Online".into(),
+            Link::Online | Link::Incoming | Link::Known(None) => "Online".into(),
             Link::Connecting => "Connecting…".into(),
             Link::Placing(now) => step(*now),
             Link::Retrying(_) => "Retrying…".into(),
-            Link::Failed(_) | Link::Offline => "Not connected".into(),
+            Link::Failed(_) | Link::Offline | Link::Known(Some(_)) => "Not connected".into(),
             Link::Busy(what) => (*what).into(),
         }
     }
@@ -84,10 +84,10 @@ impl Machine {
     /// gone in a moment.
     fn dot(&self) -> Option<Dot> {
         match self.link {
-            Link::Online | Link::Incoming => Some(Dot::On),
+            Link::Online | Link::Incoming | Link::Known(None) => Some(Dot::On),
             Link::Busy("Removed") | Link::Failed(_) => None,
             Link::Connecting | Link::Placing(_) | Link::Retrying(_) | Link::Busy(_) => Some(Dot::Busy),
-            Link::Offline => Some(Dot::Off),
+            Link::Offline | Link::Known(Some(_)) => Some(Dot::Off),
         }
     }
 
@@ -96,6 +96,8 @@ impl Machine {
         Some(match &self.link {
             Link::Online if self.older.is_some() => (Choice::Install, if self.refused.is_some() { TRY_AGAIN } else { "Update" }),
             Link::Online | Link::Incoming => (Choice::Disconnect, "Disconnect"),
+            // Ended, it would come back by itself.
+            Link::Known(_) => (Choice::Remove, "Remove"),
             Link::Connecting | Link::Placing(_) => (Choice::Cancel, "Cancel"),
             Link::Failed(trouble) | Link::Retrying(Some(trouble)) if trouble.absent => (Choice::Install, "Install"),
             // Moonship tries again by itself: this is for one who does not
@@ -175,6 +177,9 @@ pub enum Link {
     Busy(&'static str),
     /// Moonship on a device that nobody here knows, working on this one.
     Incoming,
+    /// Another computer that may work on this one, and comes and goes by
+    /// itself: when it was here last, in words; none while it is.
+    Known(Option<String>),
 }
 
 /// How long an update by the updater there goes on before its row says that
@@ -195,7 +200,12 @@ pub fn step(step: Step) -> String {
 
 impl Link {
     pub fn connected(&self) -> bool {
-        matches!(self, Link::Online | Link::Connecting | Link::Placing(_) | Link::Retrying(_) | Link::Incoming)
+        matches!(self, Link::Online | Link::Connecting | Link::Placing(_) | Link::Retrying(_) | Link::Incoming | Link::Known(None))
+    }
+
+    /// Of a computer that works on this one, and is not saved here.
+    pub fn comes(&self) -> bool {
+        matches!(self, Link::Incoming | Link::Known(_))
     }
 
     fn word(&self) -> &'static str {
@@ -209,6 +219,7 @@ impl Link {
             Link::Offline => "offline",
             Link::Busy(_) => "busy",
             Link::Incoming => "incoming",
+            Link::Known(_) => "known",
         }
     }
 }
@@ -836,10 +847,14 @@ impl Computers {
         rows
     }
 
-    /// What a row is called: of one that only works here nobody knows more
-    /// than where it comes from.
-    fn title(machine: &Machine) -> &str {
-        if machine.link == Link::Incoming { "Another device" } else { &machine.name }
+    /// What a row is called: of one that only works here, and has not said who
+    /// it is, nobody knows more than where it comes from.
+    pub fn title(machine: &Machine) -> &str {
+        match machine.link {
+            Link::Known(_) => &machine.address,
+            Link::Incoming => "Another device",
+            _ => &machine.name,
+        }
     }
 
     pub fn status(machine: &Machine) -> String {
@@ -862,7 +877,8 @@ impl Computers {
             Link::Offline => format!("Not connected · {}", machine.address),
             Link::Busy(what) => (*what).into(),
             Link::Incoming if machine.address.parse::<std::net::IpAddr>().is_ok() => format!("Working on {here} from {}", machine.address),
-            Link::Incoming => format!("Working on {here}"),
+            Link::Incoming | Link::Known(None) => format!("Working on {here}"),
+            Link::Known(Some(seen)) => format!("Can work on {here} · {seen}"),
         }
     }
 
@@ -995,7 +1011,7 @@ impl Computers {
         for machine in rows {
             let r = Rect { x, y, width: column, height: px(ROW) };
             layout_rows.push(r);
-            let pressable = !matches!(machine.link, Link::Busy(_) | Link::Incoming);
+            let pressable = !matches!(machine.link, Link::Busy(_)) && !machine.link.comes();
             if pressable {
                 spots.push((Spot::Row(machine.name.clone()), r));
                 spots.push((Spot::More(machine.name.clone()), Rect { x: more_x, y: r.y + (r.height - px(28.)) / 2, width: px(28.), height: px(28.) }));
@@ -1523,7 +1539,7 @@ impl Computers {
                 if form.waiting(machines) {
                     return Outcome::Stay;
                 }
-                let others: Vec<Machine> = machines.iter().filter(|m| m.link != Link::Incoming).cloned().collect();
+                let others: Vec<Machine> = machines.iter().filter(|m| !m.link.comes()).cloned().collect();
                 let (name, route) = match form.check(&others) {
                     Ok(checked) => checked,
                     Err(says) => {
@@ -2015,6 +2031,21 @@ mod tests {
     }
 
     #[test]
+    fn a_computer_that_may_work_here_says_so_and_can_only_be_removed() {
+        let of = |link| Machine { address: "MacBook Pro".into(), ..machine(&format!("@{}", "c".repeat(64)), link) };
+        let (now, away) = (of(Link::Known(None)), of(Link::Known(Some("last here yesterday".into()))));
+        assert!(Computers::status(&now).starts_with("Working on "), "{}", Computers::status(&now));
+        let said = Computers::status(&away);
+        assert!(said.starts_with("Can work on ") && said.ends_with(" · last here yesterday"), "{said}");
+        for machine in [&now, &away] {
+            assert_eq!((Computers::title(machine), machine.choice()), ("MacBook Pro", Some((Choice::Remove, "Remove"))));
+            assert!(machine.link.comes());
+        }
+        assert_eq!((now.short(), away.short()), ("Online".to_owned(), "Not connected".to_owned()));
+        assert!(now.link.connected() && !away.link.connected());
+    }
+
+    #[test]
     fn a_name_follows_the_address_as_a_profile_can_have_it() {
         for (address, name) in [
             ("dev@studio.local", "studio"),
@@ -2094,8 +2125,8 @@ mod tests {
         }
         assert_eq!(row(Link::Online, Some("0.5.0")), ("Update", "Online · Moonship 0.5.0 · dev@box.local".into()));
         assert_eq!(row(Link::Online, None), ("Disconnect", "Online · dev@box.local".into()));
-        let refused = Machine { older: Version::parse("0.5.0"), refused: Some("There is no room for Moonship on box. It needs 26 MB.".into()), ..machine("box", Link::Online) };
-        assert_eq!((refused.choice().unwrap().1, Computers::status(&refused), refused.troubled()), (TRY_AGAIN, "There is no room for Moonship on box. It needs 26 MB.".into(), true));
+        let refused = Machine { older: Version::parse("0.5.0"), refused: Some("There is no room for Moonship on box. It needs 60 MB.".into()), ..machine("box", Link::Online) };
+        assert_eq!((refused.choice().unwrap().1, Computers::status(&refused), refused.troubled()), (TRY_AGAIN, "There is no room for Moonship on box. It needs 60 MB.".into(), true));
         assert_eq!(row(Link::Placing(Step::Sending(40)), Some("0.5.0")), ("Cancel", "Installing… 40 %".into()));
         // The updater there tells nothing of its way, and can take long.
         let since = |seconds| Link::Placing(Step::Updating(std::time::Instant::now() - std::time::Duration::from_secs(seconds)));
@@ -2133,7 +2164,7 @@ mod tests {
 
     #[test]
     fn what_went_wrong_has_a_second_line_in_a_row_as_high_and_the_whole_under_the_pointer() {
-        let why = "There is no room for Moonship on box. It needs 26 MB.";
+        let why = "There is no room for Moonship on box. It needs 60 MB.";
         let refused = [Machine { older: Version::parse("0.5.0"), refused: Some(why.into()), ..machine("box", Link::Online) }];
         let mut card = Computers::open(None, None);
         card.hover = Some(Spot::Row("box".into()));
