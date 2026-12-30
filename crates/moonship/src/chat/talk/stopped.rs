@@ -117,7 +117,7 @@ impl Talk {
     }
 
     /// The message of a person's that began `turn`, right before it.
-    fn began_by(&self, turn: &str) -> Option<String> {
+    pub(super) fn began_by(&self, turn: &str) -> Option<String> {
         let at = *self.ids.get(turn)?;
         let before = self.entries[..at].iter().rev().find(|entry| entry.kind != "note")?;
         let item = self.item(&before.id).filter(|item| before.kind == "user" && item.str("turn").is_none())?;

@@ -714,7 +714,7 @@ fn a_limit_a_sign_in_and_a_compaction_are_told_in_their_own_words() {
 #[test]
 fn a_failed_turn_says_why_in_plain_words_and_goes_on_with_a_press() {
     let (ms, id, mut client) = claude_chat();
-    send(&mut client, "fails busy");
+    send(&mut client, "fails late busy");
     let busy = quiet(&mut client);
     let note = r#""tone":"bad","text":"Claude is overloaded at the moment.","failure":{"kind":"busy","status":529},"action":{"id":"carry-on","name":"Continue"},"actions":[{"id":"carry-on","name":"Continue"},{"id":"other-model","name":"Choose Model…"}]"#;
     assert_eq!(busy.matches(note).count(), 1, "{busy}");
@@ -731,6 +731,34 @@ fn a_failed_turn_says_why_in_plain_words_and_goes_on_with_a_press() {
     send(&mut client, "fails server");
     let server = quiet(&mut client);
     assert!(server.contains(r#""text":"Claude’s service failed (500).","more":"The service failed. Key [hidden]""#) && !server.contains("sk-0123"), "{server}");
+}
+
+/// A message that came to nothing, as its account was signed out, goes itself
+/// once that is mended (0.56.2). Told to go on with nothing, its agent looks
+/// for something, and finds what another does in the same folder.
+#[test]
+fn a_message_its_agent_never_began_with_goes_again_by_itself_and_stands_there_once() {
+    let (ms, id, mut client) = claude_chat();
+    send(&mut client, "hello");
+    quiet(&mut client);
+    send(&mut client, "signin please");
+    let mut failed = quiet(&mut client);
+    let said = |ms: &Moonship| ms.ok(&["chat", "read", &id, "--json"]);
+    // Still signed out as it goes the first time, and pressed once more.
+    for _ in 0..2 {
+        let note = failed.lines().rev().find(|line| line.contains(r#""failure":{"kind":"signin"}"#)).and_then(|line| line.split(r#""id":"note-"#).nth(1)?.split('"').next()).unwrap().to_owned();
+        let press = format!(r#"{{"do":"act","id":"note-{note}","action":"carry-on"}}"#);
+        let went = client.ask_lines(&press).join("\n");
+        assert!(went.contains(r#""ok":true"#), "{went}");
+        failed = went + &quiet(&mut client);
+        assert!(failed.contains(r#""gone":["#) && failed.contains(&format!(r#""note-{note}""#)), "{failed}");
+        assert!(client.ask(&press).contains("It went on already."));
+        let all = said(&ms);
+        let of = |kind: &str| all.matches(&format!(r#""kind":"{kind}""#)).count();
+        assert_eq!((of("user"), of("turn"), all.matches("signin please").count(), all.matches(r#""kind":"signin""#).count()), (2, 2, 1, 1), "{all}");
+    }
+    let log = log(&ms);
+    assert!(log.matches("turn signin please").count() == 3 && !log.contains("where you left off"), "{log}");
 }
 
 #[test]

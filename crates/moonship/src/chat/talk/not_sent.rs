@@ -1,6 +1,7 @@
 //! A message that was not sent, or that may have arrived: a person sends it
 //! again in its place (`send` with `instead`) or puts it away (`drop`), so
-//! that its words stand in the chat once (0.48).
+//! that its words stand in the chat once (0.48). So does one that arrived, but
+//! whose turn failed before anything was done for it (`carry_on`, 0.56.2).
 
 use super::{Driver, J, Talk, Who, mark_of};
 
@@ -18,7 +19,8 @@ impl Talk {
     /// or where another client was first, it is sent no second time.
     pub(super) fn send_instead(&mut self, who: &Who, key: &str, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
         let instead = request.str("instead").filter(|_| !self.sends.contains_key(key));
-        if let Some(id) = instead.filter(|id| self.not_sent(id).is_none()) {
+        let failed = instead.and_then(|id| self.unanswered().filter(|(message, _)| message.str("id") == Some(id)));
+        if let Some(id) = instead.filter(|id| failed.is_none() && self.not_sent(id).is_none()) {
             return Err(match self.item(id).as_ref().and_then(|item| item.str("state")) {
                 Some("sent") => "It arrived after all, and was not sent again.",
                 Some(_) => "It is on its way already.",
@@ -30,6 +32,12 @@ impl Talk {
         let sent = self.send(who, key, again.as_ref().unwrap_or(request), driver)?;
         if let Some(id) = instead {
             self.put_away(id);
+        }
+        // Its turn goes too, with what it failed for: nobody went back by that.
+        if let Some((id, (_, turn))) = instead.zip(failed) {
+            let rests = self.joins.rests;
+            self.remove(&[id.to_owned(), mark_of(id), format!("bypath-{id}"), turn]);
+            self.joins.rests = rests;
         }
         Ok(sent)
     }

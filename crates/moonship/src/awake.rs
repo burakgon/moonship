@@ -123,9 +123,13 @@ impl Hold {
     }
 }
 
-/// Starts the tool, holding for this program.
+/// Starts the tool, holding for this program: in a session of its own, where
+/// no terminal is. In that of a chat systemd-inhibit would ask for a password
+/// as it is not allowed to hold, as in one that was begun over SSH: in the
+/// chat's own Terminal, which nobody reads, at every turn, and each question
+/// ended with its turn counts as a sign-in that failed, of which three lock
+/// the account.
 fn start(tool: &Path, screen: bool) -> (Option<Child>, Option<UnixStream>) {
-    use std::os::unix::process::CommandExt;
     let me = std::process::id().to_string();
     let mut command = std::process::Command::new(tool);
     command.args(arguments(screen, &me));
@@ -137,7 +141,8 @@ fn start(tool: &Path, screen: bool) -> (Option<Child>, Option<UnixStream>) {
         pipe = Some(ours);
         std::process::Stdio::from(std::os::fd::OwnedFd::from(theirs))
     };
-    command.stdin(stdin).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0);
+    command.stdin(stdin).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    crate::sys::own_session(&mut command);
     (command.spawn().ok(), pipe)
 }
 

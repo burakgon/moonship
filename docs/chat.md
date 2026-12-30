@@ -1275,10 +1275,12 @@ program's clock. One read back from a record that does not say has none.
             clients that know only that.
             The last turn failed or was cut off and nothing was said since: the note that says why has the action
             `carry-on`, "Continue" (0.49), which sends the agent a message to go on where it left off; where the
-            conversation is too long to be sent again, `compact`. A turn cut off with no word of why gets a note
-            `"of":"cut-off"` that has it. Both are taken away again as soon as anything is said. What cut it off is said
-            where it is known (0.51): "This computer restarted before the turn ended.", "Its Terminal was closed before the
-            turn ended."
+            conversation is too long to be sent again, `compact`. Where the turn failed before anything but thoughts came of
+            a person's message, `carry-on` sends that itself once more (0.56.2), and the first goes from the chat with its
+            turn and what that says, as with `instead`; in a chat that `follows` a Terminal both stay. A turn cut off
+            with no word of why gets a note `"of":"cut-off"` that has it. Both are taken away again as soon as anything is
+            said. What cut it off is said where it is known (0.51): "This computer restarted before the turn ended.", "Its
+            Terminal was closed before the turn ended."
             `"of":"lost"` (0.51), `warn`: Claude Code's program ended, and with it what it had at work in the background:
             "What Claude Code had at work in the background ended with it: Survey the parser, npm run dev.", with
             `"lost":[STEP,…]`, those steps, which are `stopped` now. Where a turn was cut off with them this one says that
@@ -2130,7 +2132,9 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      ("photo.heic is given by its path: no agent is shown
                                                                      a picture of its kind."): a client that can makes a
                                                                      JPEG of one before it sends it. `instead` (0.48),
-                                                                     the id of a message that is `failed` or `unsure`:
+                                                                     the id of a message that is `failed` or `unsure`,
+                                                                     or whose turn failed before anything but thoughts
+                                                                     came of it (0.56.2, that turn goes too):
                                                                      that goes from the chat once this one is there.
                                                                      Refused, and nothing sent, where
                                                                      it is neither any more: "It arrived after all, and

@@ -237,6 +237,10 @@ fn a_turn_keeps_the_computer_awake_until_it_ends() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert!(alive(&hold));
+    // Where the chat's Terminal is not: systemd-inhibit would ask for a
+    // password in that where it may not hold (0.56.2).
+    let terminal = |pid: &str| String::from_utf8(Command::new("ps").args(["-o", "tty=", "-p", pid]).output().unwrap().stdout).unwrap().trim().to_owned();
+    assert_eq!((terminal(&hold).starts_with('?'), terminal(&program).starts_with('?')), (true, false), "{} {}", terminal(&hold), terminal(&program));
     client.ask(r#"{"do":"stop"}"#);
     gone(&hold);
 }

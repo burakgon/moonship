@@ -1787,8 +1787,13 @@ sub turn {
         return finish($uuid, is_error => JSON::PP::true, result => 'Invalid API key · Please run /login');
     }
     # A turn that fails as 2.1.358 tells it, typed, once by the assistant and
-    # once by its result: `fails busy`, `fails server`.
+    # once by its result: `fails busy`, `fails server`; `fails late busy` with
+    # something said before.
     if ($word eq 'fails') {
+        if ($text =~ /late/) {
+            begin_message("${msg}l");
+            stream_text("${msg}l", 0, 'text', 'I look at the parser first.');
+        }
         my %how = $text =~ /busy/ ? (api_error_status => 529, api_error_type => 'overloaded_error', api_error_params => { server_message => 'Overloaded' }) : (api_error_status => 500, api_error_type => 'api_error', api_error_params => { server_message => 'The service failed. Key sk-0123456789abcdef0123' });
         my $said = "API Error: $how{api_error_status} $how{api_error_params}{server_message}";
         out({ type => 'assistant', parent_tool_use_id => undef, error => 'server_error', is_api_error_message => JSON::PP::true, %how, message => { id => $msg, model => '<synthetic>', content => [{ type => 'text', text => $said }] }, common() });

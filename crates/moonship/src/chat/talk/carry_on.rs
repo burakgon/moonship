@@ -1,11 +1,16 @@
 //! A turn that failed or was cut off goes on with one press (0.49). The note
 //! that says why it ended has a button for it, the same on every client, and
-//! that sends what a person would have to write.
+//! that sends what a person would have to write: words that go on with what
+//! was under way or, where the turn failed before anything was, the message
+//! it failed on once more (0.56.2). An agent told to go on with nothing looks
+//! for something, and takes the work of another in its folder for its own.
 //! A failure told with its kind (`chat/failed.rs`, 0.51) brings what helps
 //! along: that is offered until something is said since, and no longer.
 
 use super::cold::{LOOKS, MUCH};
-use super::{Driver, Duration, Instant, J, Talk, js};
+use super::keys::SECRETS;
+use super::{Driver, Duration, Entry, Instant, J, Talk, Who, js, sender};
+use crate::chat::drive::readable;
 use crate::chat::failed::{COMPACT, Failed, GO, Kind};
 
 /// What a press on Continue sends: what was under way may have been done all
@@ -216,15 +221,55 @@ impl Talk {
     /// long as a failure has anything else that helps. A client does that by
     /// itself, signs the account in or has another model chosen, and then
     /// goes on by the same note.
-    pub(super) fn carries_on(&mut self, request: &J, driver: &mut dyn Driver) -> Option<Result<J, String>> {
+    pub(super) fn carries_on(&mut self, who: &Who, request: &J, driver: &mut dyn Driver) -> Option<Result<J, String>> {
         let action = request.str("action").filter(|action| request.str("do") == Some("act") && [GO, COMPACT].contains(action))?;
         let note = request.str("id").and_then(|id| self.item(id)).unwrap_or_default();
         let offered = note.arr("actions").iter().chain(note.get("action")).any(|offered| offered.str("id") == Some(action));
         if !offered && !(action == GO && helps(&note)) {
             return Some(Err("It went on already.".to_owned()));
         }
-        let asks = if action == GO { J::obj().with("do", "send").with("text", self.words(&note, driver)) } else { J::obj().with("do", "compact") };
+        let asks = match action {
+            GO => {
+                let words = self.words(&note, driver);
+                let again = (words == WORDS).then(|| self.says_again(who)).flatten();
+                again.unwrap_or_else(|| J::obj().with("text", words)).with("do", "send")
+            }
+            _ => J::obj().with("do", "compact"),
+        };
         Some(Ok(asks.with("key", request.str("key").unwrap_or_default())))
+    }
+
+    /// The message the last turn failed on before anything was done for it, to
+    /// be sent once more: in its own place, but for one in a Terminal, whose
+    /// record is its agent's.
+    fn says_again(&self, who: &Who) -> Option<J> {
+        let (message, _) = self.unanswered().filter(|_| !self.helper && !who.inside)?;
+        let again = J::obj().with("text", message.str("text").unwrap_or_default()).with("files", J::Arr(message.arr("files").to_vec()));
+        Some(if self.told.flag("follows") { again } else { again.with("instead", message.str("id").unwrap_or_default()) })
+    }
+
+    /// The person's message that began the last turn, and that turn, where it
+    /// failed before anything but thoughts came of it. None where it cannot go
+    /// again as it was, with its files and without a key it had.
+    pub(super) fn unanswered(&self) -> Option<(J, String)> {
+        let turn = self.entries.iter().rfind(|entry| entry.kind == "turn").filter(|_| self.running.is_none())?.id.clone();
+        if self.item(&turn)?.str("end") != Some("failed") {
+            return None;
+        }
+        let of_it: Vec<&Entry> = self.entries.iter().filter(|entry| entry.turn.as_ref() == Some(&turn) && !matches!(entry.kind.as_str(), "thought" | "note")).collect();
+        // Where the conversation was read in, the turn has it in it, as it has
+        // one that was sent into it (with a key), which did not begin it.
+        let id = match (self.began_by(&turn), of_it.as_slice()) {
+            (Some(id), []) => id,
+            (None, [one]) => one.id.clone(),
+            _ => return None,
+        };
+        let message = self.item(&id).filter(|item| item.str("kind") == Some("user") && sender(item).is_none() && (item.get("turn").is_none() || item.get("key").is_none()))?;
+        // One that is typed into a Terminal still goes by itself.
+        let goes = message.str("state") == Some("waiting") || message.str("state") == Some("sending") && self.told.flag("follows");
+        let files = message.arr("files");
+        let whole = message.arr(SECRETS).is_empty() && files.iter().all(|file| file.str("path").is_some()) && readable(files).is_ok();
+        (whole && !goes).then_some((message, turn))
     }
 
     /// The words that go on with it: they name what ended with it, unfinished.
@@ -285,7 +330,7 @@ fn offers(item: &J) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Taker, person, request, talk};
+    use super::super::tests::{Taker, Tried, person, request, talk};
     use super::*;
     use crate::chat::drive::Event;
 
@@ -311,8 +356,11 @@ mod tests {
     #[test]
     fn a_turn_that_failed_goes_on_with_a_press_until_something_is_said() {
         let (mut t, mut d) = (talk("carry-on"), Taker::default());
-        let bad = r#"{"id":"n1","kind":"note","tone":"bad","text":"Claude is overloaded right now."}"#;
-        assert_eq!(after(&mut t, &mut d, Some(bad), "failed"), Some(("Claude is overloaded right now.".into(), "Continue".into())));
+        begins(&mut t, &mut d);
+        t.apply(Event::Set(request(r#"{"id":"n1","kind":"note","tone":"bad","text":"Claude is overloaded right now."}"#)), &mut d);
+        t.apply(Event::Ended("failed"), &mut d);
+        t.publish_state();
+        assert_eq!(note(&t), Some(("Claude is overloaded right now.".into(), "Continue".into())));
         d.sent.clear();
         let press = |key: &str| request(&format!(r#"{{"key":"{key}","do":"act","id":"n1","action":"carry-on"}}"#));
         assert!(t.request(&person(), &press("k2"), &mut d).contains(r#""ok":true"#));
@@ -321,6 +369,125 @@ mod tests {
         assert_eq!(note(&t).unwrap().1, "none");
         // Pressed on another client meanwhile.
         assert!(t.request(&person(), &press("k3"), &mut d).contains("It went on already."));
+        assert_eq!(d.sent, [WORDS]);
+    }
+
+    /// A chat whose agent begins a turn with each message.
+    fn chat(name: &str) -> (Tried, Taker) {
+        let (t, mut d) = (talk(name), Taker::default());
+        d.turns = true;
+        (t, d)
+    }
+
+    /// A turn in which its agent said something.
+    fn begins(t: &mut Talk, d: &mut Taker) {
+        d.turns = true;
+        t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Mend it"}"#), d);
+        t.apply(Event::Set(request(r#"{"id":"x1","kind":"text","text":"I look at the parser."}"#)), d);
+    }
+
+    /// Its account signed out: the turn fails with `within` in it, and the
+    /// client goes on by its note once that is mended.
+    fn signs_in(t: &mut Talk, d: &mut Taker, who: &Who, within: &[&str], key: &str) -> String {
+        within.iter().for_each(|item| t.apply(Event::Set(request(item)), d));
+        t.apply(Event::Set(Failed::new(Kind::SignIn, "It is not signed in.").on(J::obj().with("id", format!("n-{key}")))), d);
+        t.apply(Event::Ended("failed"), d);
+        t.publish_state();
+        d.sent.clear();
+        t.request(who, &request(&format!(r#"{{"key":"{key}","do":"act","id":"n-{key}","action":"carry-on"}}"#)), d)
+    }
+
+    fn there(t: &Talk) -> Vec<(String, String)> {
+        t.recent(20).iter().map(|item| (item.str("kind").unwrap().to_owned(), item.str("text").unwrap_or_default().to_owned())).collect()
+    }
+
+    /// Nothing is under way that its agent could go on with: told to, it
+    /// looks for something in its folder, and takes what another does there
+    /// for its own.
+    #[test]
+    fn a_message_nothing_was_done_for_goes_itself_again_and_stands_there_once() {
+        let (mut t, mut d) = chat("says-again");
+        let file = t.1.join("plan.md");
+        std::fs::write(&file, "One").unwrap();
+        let first = J::obj().with("key", "k1").with("do", "send").with("text", "Mend it").with("files", J::Arr(vec![J::obj().with("path", file.display().to_string()).with("name", "plan.md")]));
+        let id = J::parse(&t.request(&person(), &first, &mut d)).unwrap().str("id").unwrap().to_owned();
+        t.apply(Event::Sent(id), &mut d);
+        // Signed out still as it goes once more.
+        for key in ["k2", "k3"] {
+            let answer = signs_in(&mut t, &mut d, &person(), &[r#"{"id":"h1","kind":"thought","text":"Hm."}"#], key);
+            assert!(answer.contains(r#""ok":true"#) && d.sent == ["Mend it"], "{answer} {:?}", d.sent);
+            assert_eq!(there(&t), [("user".into(), "Mend it".into()), ("turn".into(), String::new())]);
+            assert_eq!(t.recent(9)[0].arr("files")[0].str("path"), Some(file.to_str().unwrap()));
+            // Nobody went back: what it left running is waited for.
+            assert!(!t.joins.rests && t.running.is_some());
+            let once_more = request(&format!(r#"{{"key":"{key}-again","do":"act","id":"n-{key}","action":"carry-on"}}"#));
+            assert!(t.request(&person(), &once_more, &mut d).contains("It went on already."));
+        }
+        assert_eq!(there(&t.again()).iter().filter(|(kind, _)| kind == "user").count(), 1);
+    }
+
+    /// Of what was begun it is told to go on with it, and so where the message
+    /// is no person's or cannot go again as it was. All stays there then.
+    #[test]
+    fn one_that_was_begun_or_cannot_go_again_as_it_was_goes_on_with_words() {
+        let program = Who { inside: true, by: "Terminal 4".into() };
+        let step = r#"{"id":"s1","kind":"step","verb":"read","title":"Read","what":"src/a.rs","state":"done"}"#;
+        let task = r#","task":{"id":"0123456789abcdef0123456789abcdef","name":"Nightly"}"#;
+        let tried = |name: &str, writes: &Who, more: &str, within: &[&str], presses: &Who| {
+            let (mut t, mut d) = chat(&format!("words-{name}"));
+            let file = t.1.join("plan.md");
+            std::fs::write(&file, "One").unwrap();
+            let more = more.replace("FILE", file.to_str().unwrap());
+            assert!(t.request(writes, &request(&format!(r#"{{"key":"k1","do":"send","text":"Mend it"{more}}}"#)), &mut d).contains(r#""ok":true"#), "{name}");
+            std::fs::remove_file(&file).unwrap();
+            assert!(signs_in(&mut t, &mut d, presses, within, "k2").contains(r#""ok":true"#), "{name}");
+            let first = there(&t).iter().filter(|(kind, text)| kind == "user" && text == "Mend it").count();
+            (d.sent.join(", "), first, t.item("n-k2").is_some())
+        };
+        assert_eq!(tried("nothing", &person(), "", &[], &person()), ("Mend it".into(), 1, false));
+        for (name, writes, more, within, presses) in [
+            ("begun", &person(), "", &[step][..], &person()),
+            ("a-program", &program, "", &[], &person()),
+            ("a-task", &person(), task, &[], &person()),
+            ("no-file", &person(), r#","files":[{"path":"FILE","name":"plan.md"}]"#, &[], &person()),
+            ("for-a-program", &person(), "", &[], &program),
+        ] {
+            assert_eq!(tried(name, writes, more, within, presses), (WORDS.into(), 1, true), "{name}");
+        }
+    }
+
+    /// The message is found where its agent's record tells it, in the turn; in
+    /// a Terminal both stand, as they do in that record. One said into a turn
+    /// that ran did not begin it, and a key is given once.
+    #[test]
+    fn the_message_a_turn_failed_on_is_the_one_that_began_it() {
+        let (mut t, mut d) = chat("again-read-in");
+        for item in [r#"{"id":"t1","kind":"turn","began":1000}"#, r#"{"id":"u1","kind":"user","text":"Mend it","turn":"t1","state":"sent"}"#] {
+            t.apply(Event::Set(request(item)), &mut d);
+        }
+        assert!(signs_in(&mut t, &mut d, &person(), &[], "k2").contains(r#""ok":true"#));
+        assert_eq!((d.sent.join(", ").as_str(), there(&t).len(), t.item("u1")), ("Mend it", 2, None));
+
+        let begun = |name: &str| {
+            let (mut t, mut d) = chat(name);
+            let answer = t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Mend it"}"#), &mut d);
+            (t, d, J::parse(&answer).unwrap().str("id").unwrap().to_owned())
+        };
+        let (mut t, mut d, id) = begun("again-follows");
+        t.told.set("follows", true);
+        t.apply(Event::Sent(id.clone()), &mut d);
+        assert!(signs_in(&mut t, &mut d, &person(), &[], "k2").contains(r#""ok":true"#));
+        assert!(d.sent == ["Mend it"] && t.item(&id).is_some() && t.item("n-k2").is_some(), "{:?}", there(&t));
+
+        let (mut t, mut d, _) = begun("again-into");
+        t.request(&person(), &request(r#"{"key":"k9","do":"send","text":"And the tests"}"#), &mut d);
+        assert!(signs_in(&mut t, &mut d, &person(), &[], "k2").contains(r#""ok":true"#));
+        assert_eq!(d.sent, [WORDS]);
+
+        let (mut t, mut d, id) = begun("again-key");
+        let with_a_key = t.item(&id).unwrap().with(SECRETS, J::Arr(vec!["NPM_TOKEN".into()]));
+        t.put(with_a_key);
+        assert!(signs_in(&mut t, &mut d, &person(), &[], "k2").contains(r#""ok":true"#));
         assert_eq!(d.sent, [WORDS]);
     }
 
@@ -363,7 +530,7 @@ mod tests {
         let (mut t, mut d) = begun("failed", Kind::Server, "compact");
         d.sent.clear();
         assert!(t.request(&person(), &request(r#"{"key":"k2","do":"act","id":"n1","action":"carry-on"}"#), &mut d).contains(r#""ok":true"#));
-        assert_eq!(d.sent, [WORDS]);
+        assert_eq!(d.sent, ["Mend it"]);
     }
 
     /// A client signs the account in, has another model chosen or waits until
@@ -390,7 +557,7 @@ mod tests {
                 assert!(t.request(&person(), &press("k3", "compact"), &mut d).contains("It went on already."));
                 assert_eq!(t.request(&person(), &press("k4", "carry-on"), &mut d).contains(r#""ok":true"#), !said, "{kind:?}");
                 assert!(t.request(&person(), &press("k5", "carry-on"), &mut d).contains("It went on already."), "{kind:?}");
-                assert_eq!(d.sent, if said { vec![] } else { vec![WORDS] }, "{kind:?}");
+                assert_eq!(d.sent, if said { vec![] } else { vec!["Mend it"] }, "{kind:?}");
             }
         }
     }
@@ -438,8 +605,7 @@ mod tests {
     #[test]
     fn a_failure_with_another_remark_under_it_offers_nothing_once_it_went_on() {
         let (mut t, mut d) = (talk("helps-two"), Taker::default());
-        d.turns = true;
-        t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Mend it"}"#), &mut d);
+        begins(&mut t, &mut d);
         t.apply(Event::Set(Failed::new(Kind::Long, "It is too long.").on(J::obj().with("id", "n1"))), &mut d);
         t.apply(Event::Set(request(r#"{"id":"n2","kind":"note","tone":"warn","text":"A server went."}"#)), &mut d);
         t.told.set("can", J::Arr(vec!["compact".into()]));

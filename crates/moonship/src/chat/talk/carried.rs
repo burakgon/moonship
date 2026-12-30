@@ -306,7 +306,9 @@ mod tests {
         assert_eq!(ways(&limit), [failed::GO]);
         let mut taker = Taker::default();
         assert!(limit.request(&Who::default(), &J::obj().with("key", "p1").with("do", "act").with("id", "n1").with("action", failed::GO), &mut taker).contains("\"ok\":true"));
-        assert_eq!(taker.sent.len(), 1);
+        // Nothing was done for its message there, so that goes, and once.
+        assert_eq!(taker.sent, ["Mend the parser."]);
+        assert!(limit.item("t1").is_none() && limit.item("u1").is_none() && limit.item("n1").is_none());
         // One that no account helps is what it was.
         let mut long = stopped("carry-long", Kind::Model);
         long.head.set("session", HERE);
