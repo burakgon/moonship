@@ -1,5 +1,25 @@
 # Moonship release notes
 
+## 0.58.0 · 2026-12-31
+
+### Connections
+
+- Your computers and phones find each other by themselves now. One encrypted connection to each of them carries everything: terminals, chats, files, web pages and a Mac's screens. It goes over iroh, which is open and made for this, and no server of ours is in between.
+- What is connected today goes over to it by itself, as soon as both sides have this version. Nothing is paired and nothing is connected anew. An older version on the other side is reached as before.
+- A connection goes on where a laptop or a phone changes its network, with all that is open, and is back about a second later. Over SSH it broke there and began anew.
+- It stays quick on a bad line. Where 2 of 100 packets were lost, a key typed on another computer came back as soon as the line allows in our tests, a shared screen some 0.1 seconds late, which had been seconds, and a large file about ten times as fast.
+- A phone or another computer is told less. What was said once is not sent again whole: a chat and a scrolled terminal take about a tenth of the data in our tests.
+- Nobody needs Tailscale for it at home. From outside your computers are found over Tailscale, or by themselves where your router lets them in; Moonship asks it to. Between two networks that both let nobody in, a relay of your own helps: “moonship link relay”.
+- “moonship link” says who is connected with this computer, and by which way. The map in Settings › Computers and Phones shows which computers may work on this one, each with Remove.
+- Moonship on another computer needs 60 MB there by now, and says so where there is no room.
+
+### On your phone (iPhone 170, Android 68)
+
+- The phone finds every computer it was connected with by itself and asks for no password again. Where the computer can be found from outside, what is open goes on as you leave the house and Wi-Fi ends.
+- A Linux computer is reached the same way as a Mac.
+- A computer lets the phone in until you remove it there. A Mac did for 90 days.
+- As on the computers since 0.57.1, work on a branch says the branch's name under its own, and why an agent asks for leave stands above the command, in the row of a chat that waits and in a notification.
+
 ## 0.57.1 · 2026-12-31
 
 ### The window
