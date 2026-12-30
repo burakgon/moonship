@@ -243,9 +243,7 @@ fn what_the_list_shows_of_a_project_is_told_to_every_window_once_it_is_changed()
         } else {
             there.ok(&["projects", "settings", &orbit, key, value]);
         }
-        let next = watcher.projects_revision();
-        assert_ne!(next, revision, "{key}");
-        revision = next;
+        revision = watcher.next_revision(revision);
         assert!(here.ok(&["--on", "studio", "projects", "list"]).contains(told), "{key}");
     }
     // What the list does not show is no news.

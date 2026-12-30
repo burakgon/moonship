@@ -269,19 +269,17 @@ fn a_sidebar_follower_hears_a_branch_switch_while_the_same_workspace_stays_open(
     there.ok(&["projects", "open", field(&saved, "id")]);
     here.bridge_to(&there);
     let mut follower = here.client(19, &[]);
-    // Of something else, as of the shell that has just begun, it may hear too.
-    let next = |follower: &mut Client, before| std::iter::repeat_with(|| follower.projects_revision()).find(|&revision| revision != before).unwrap();
     let mut revision = follower.projects_revision();
     for name in ["tools/verify", "next", "return"] {
         git(&folder, &["switch", "-c", name]);
-        revision = next(&mut follower, revision);
+        revision = follower.next_revision(revision);
         let list = here.ok(&["--on", "studio", "projects", "list"]);
         assert_eq!(field(&list, "branch"), name);
         assert_eq!(field(&list, "id"), field(&saved, "id"));
         assert!(list.contains(r#""terminals":[1]"#));
     }
     there.ok(&["write", "1", "git -c core.hooksPath=/dev/null switch -c in-terminal\r"]);
-    next(&mut follower, revision);
+    follower.next_revision(revision);
     assert_eq!(field(&here.ok(&["--on", "studio", "projects", "list"]), "branch"), "in-terminal");
 }
 
@@ -332,25 +330,22 @@ fn a_saved_folder_opened_as_a_linked_worktree_follows_its_private_head_through_h
     let first = follower.projects_revision();
     git(&main, &["worktree", "add", "-b", "parallel", linked.to_str().unwrap()]);
     there.ok(&["projects", "open", field(&row, "id")]);
-    let opened = follower.projects_revision();
-    assert_ne!(first, opened);
+    let opened = follower.next_revision(first);
     git(&linked, &["switch", "-c", "tasks/linked"]);
-    let switched = follower.projects_revision();
-    assert_ne!(opened, switched);
+    let switched = follower.next_revision(opened);
     let list = || here.ok(&["--on", "studio", "projects", "list"]);
-    assert_eq!(field(&list(), "branch"), "tasks/linked");
+    until(|| field(&list(), "branch") == "tasks/linked");
     assert_eq!(field(&list(), "root"), main.to_str().unwrap());
     there.ok(&["handoff"]);
-    let restored = follower.projects_revision();
-    assert_ne!(switched, restored);
+    let restored = follower.next_revision(switched);
     git(&linked, &["switch", "--detach"]);
-    assert_ne!(restored, follower.projects_revision());
-    assert_eq!(field(&list(), "branch"), "");
+    follower.next_revision(restored);
+    until(|| field(&list(), "branch").is_empty());
     there.ok(&["close", "1"]);
     let closed = follower.projects_revision();
     git(&linked, &["switch", "parallel"]);
-    assert_ne!(closed, follower.projects_revision());
-    assert_eq!(field(&list(), "branch"), "parallel");
+    follower.next_revision(closed);
+    until(|| field(&list(), "branch") == "parallel");
     assert_eq!(std::fs::read_to_string(main.join(".git/HEAD")).unwrap(), "ref: refs/heads/main\n");
 }
 
@@ -372,6 +367,6 @@ fn a_burst_of_atomic_head_replacements_cannot_drop_the_next_switch() {
     }
     assert_eq!(here.client(12, &[]).projects_revision(), before);
     git(&folder, &["switch", "-c", "after-the-burst"]);
-    assert_ne!(follower.projects_revision(), before);
+    follower.next_revision(before);
     assert_eq!(field(&there.ok(&["projects", "list"]), "branch"), "after-the-burst");
 }

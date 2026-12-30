@@ -317,8 +317,10 @@ fn a_split_is_one_tab_whose_panes_stay_where_they_are_as_others_come_and_go() {
     until(|| host.ok(&["read", "2"]).contains("second-pane-again"));
 }
 
+/// At work and at rest, and whatever one looks at: what was opened stays where
+/// it is until it is closed.
 #[test]
-fn a_helper_has_a_tab_and_a_row_while_it_works_and_can_be_kept_as_a_tab_of_its_own() {
+fn a_helper_has_a_tab_and_a_row_until_it_is_closed_and_can_be_kept_as_a_tab_of_its_own() {
     let host = Client::new();
     terminal_in(&host, "Orbit", "Editor");
     terminal_in(&host, "Orbit", "Server");
@@ -339,14 +341,18 @@ fn a_helper_has_a_tab_and_a_row_while_it_works_and_can_be_kept_as_a_tab_of_its_o
     until(|| panes(&mut app) == [helper.as_str()]);
     app.click("tab 1");
     until(|| panes(&mut app) == ["1"]);
-    // Done, it goes behind the others.
+    // Done, it stays, and neither its row nor its tab moves as one looks at
+    // it and away. The row it stands under leads to the work's own tab.
+    let row = format!("helper local.{helper}");
     host.ok(&["write", &helper, "\r"]);
-    until(|| strip(&mut app) == ["1", "2"]);
-    assert!(!app.scene().contains("\nhelper "), "{}", app.scene());
-    app.click("button more-tabs");
-    assert_eq!(app.menu(), ["Check the docs"]);
-    app.choose("Check the docs");
-    until(|| panes(&mut app) == [helper.as_str()]);
+    let rests = |app: &mut App| app.scene().lines().any(|line| line.starts_with(&format!("{row} ")) && !line.contains(" working ") && line.contains("Check the docs"));
+    until(|| rests(&mut app));
+    for (press, opens) in [(row.as_str(), helper.as_str()), ("workspace local.Orbit", "1"), (row.as_str(), helper.as_str())] {
+        app.click(press);
+        until(|| panes(&mut app) == [opens]);
+        assert_eq!(strip(&mut app), ["1", &helper, "2"], "{press}");
+        assert!(rests(&mut app) && !app.scene().contains("\nbutton more-tabs "), "{press}: {}", app.scene());
+    }
     app.menu_of(&format!("tab {helper}"));
     app.choose("Keep as Its Own Tab");
     until(|| !host.ok(&["layout"]).contains("helper "));

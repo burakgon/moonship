@@ -143,8 +143,9 @@ fn a_long_answer_of_many_marks_is_told_in_a_time_in_step_with_its_length() {
             assert!(!speech(&part.repeat(long / part.len())).parts(0).is_empty(), "{part}");
             began.elapsed()
         };
-        // Four times the length takes four times as long, not sixteen.
-        let (short, long) = (time(10_000), time(40_000));
-        assert!(long < short * 10 + std::time::Duration::from_millis(200), "{part}: {short:?}, {long:?}");
+        // Four times the length takes four times as long, not sixteen. Beside
+        // other work a try can lose a moment, three do not.
+        let tries: Vec<_> = std::iter::repeat_with(|| (time(10_000), time(40_000))).take(3).take_while(|&(short, long)| long >= short * 10 + std::time::Duration::from_millis(200)).collect();
+        assert!(tries.len() < 3, "{part}: {tries:?}");
     }
 }

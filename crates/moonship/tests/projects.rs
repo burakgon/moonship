@@ -298,6 +298,13 @@ impl Client {
             return revision;
         }
     }
+
+    /// The next that is told of the projects after `before`. Of something else,
+    /// as of a shell that has just begun, one may hear in between, on a busy
+    /// computer more than once.
+    fn next_revision(&mut self, before: u64) -> u64 {
+        std::iter::repeat_with(|| self.projects_revision()).find(|&revision| revision != before).unwrap()
+    }
 }
 
 /// A Sidebar as a window of 0.29 reads it, forward from its tag: the

@@ -331,7 +331,7 @@ fn rename_wakes_other_viewers_and_only_changes_the_saved_name() {
     let mut watcher = here.client(19, &[]);
     let first = watcher.projects_revision();
     let after = there.ok(&["projects", "rename", id, "Fix İstanbul search"]);
-    assert_ne!(first, watcher.projects_revision());
+    watcher.next_revision(first);
     assert_eq!(after, before.replace("Search work", "Fix İstanbul search"));
     assert_eq!(after, here.ok(&["--on", "studio", "projects", "list"]));
     assert!(after.contains(r#""branch":"ms/search-work""#));
