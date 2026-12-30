@@ -18,6 +18,26 @@ extension ChatAsk {
         guard let whose = whose(item) else { return why }
         return String(why.dropFirst(whose.count).drop { $0.isNewline })
     }
+
+    /// The reason as the card has it: what that is for is read before what is asked, and what else it
+    /// says, as that a command runs outside the sandbox, right before the answers. There stands all of
+    /// a long one, too, as a tool's own words about itself; and with nothing between them it is one.
+    static func reason(_ item: ChatItem, over lines: Bool) -> (over: String, under: String) {
+        let why = why(item)
+        let first = why.prefix { !$0.isNewline }
+        guard lines, !first.allSatisfy(\.isWhitespace), first.count <= 300 else { return ("", why) }
+        return (String(first), String(why.dropFirst(first.count).drop { $0.isNewline }))
+    }
+
+    /// The reason of a card that was answered: it stays under the line that leaves, as the command
+    /// alone says nothing of what it was for. None of one whose words are not its agent's: of a
+    /// sign-in, or of the question whether a folder is trusted.
+    static func stays(_ item: ChatItem) -> String? {
+        guard item.state == "answered", item["of"]?.string == "allow", item["trust"]?.bool != true, item["signs"] == nil
+        else { return nil }
+        let why = why(item).trimmingCharacters(in: .whitespacesAndNewlines)
+        return why.isEmpty ? nil : why
+    }
 }
 
 extension ChatFeed {

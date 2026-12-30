@@ -674,6 +674,9 @@ pub enum Lay {
     By(f64),
     /// What let a step run without asking.
     Why(f64),
+    /// Why a card had asked, under the line it left: its first lines, or all
+    /// of it.
+    Reason(f64, bool),
     /// What a message quotes, whole.
     Quotes(f64),
     /// What an edit changed: as much as is read at once, or all of it.
@@ -740,6 +743,7 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
             let height = text::paragraph(&text::plain(why), text::THOUGHT, room, 0., 0., &mut lines);
             Laid { lines, height, widest: room, ..Laid::default() }
         }
+        Lay::Reason(room, whole) => super::reason::laid(item, room, whole),
         Lay::Quotes(room) => {
             let quotes = quoted(item.str("text")).unwrap_or_default().0;
             let mut laid = Laid::default();
@@ -860,6 +864,11 @@ impl Row {
     /// Whether it is what a sub-agent came back with.
     pub fn reports(&self) -> bool {
         matches!(self.lay, Some(Lay::Report(_)))
+    }
+
+    /// Whether it says why something was asked for, or was not.
+    pub fn says_why(&self) -> bool {
+        matches!(self.lay, Some(Lay::Why(_) | Lay::Reason(..)))
     }
 }
 
@@ -1144,8 +1153,8 @@ impl Cache {
 }
 
 fn laid_for(how: Lay) -> (i64, Size, bool) {
-    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::Sentence(w, _) | Lay::Words(w) | Lay::By(w) | Lay::Why(w) | Lay::Quotes(w) | Lay::Change(w, _) | Lay::Report(w) | Lay::Given(w) | Lay::Links(w)) = how;
-    ((w * 4.).round() as i64, Size::now(), matches!(how, Lay::Change(_, true)))
+    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::Sentence(w, _) | Lay::Words(w) | Lay::By(w) | Lay::Why(w) | Lay::Reason(w, _) | Lay::Quotes(w) | Lay::Change(w, _) | Lay::Report(w) | Lay::Given(w) | Lay::Links(w)) = how;
+    ((w * 4.).round() as i64, Size::now(), matches!(how, Lay::Change(_, true) | Lay::Reason(_, true)))
 }
 
 /// The words a row holds, laid out, to be put in place of others.
@@ -1383,7 +1392,9 @@ impl<'a> Builder<'a> {
     fn answer_of(&self, told: &crate::chat::js::J) -> ran::Answer {
         let what = told.str("what").unwrap_or_default();
         let said = told.str("said").unwrap_or_default();
-        let card = told.str("ask").and_then(|id| self.c.get(id)).filter(|item| item.kind == "ask" && said != "always");
+        let held = told.str("ask").and_then(|id| self.c.get(id)).filter(|item| item.kind == "ask");
+        let why = held.map(super::reason::of).unwrap_or_default();
+        let card = held.filter(|_| said != "always");
         let line = text::as_is(what).lines().next().unwrap_or_default().to_owned();
         if let Some(card) = card {
             let answer = self.answered(card);
@@ -1392,10 +1403,10 @@ impl<'a> Builder<'a> {
         }
         let by = self.signed(told.str("by").unwrap_or_default());
         match said {
-            "always" => ran::Answer { said: super::standing::given(&line), code: String::new(), by, yes: true },
-            "yes" => ran::Answer { said: "Allowed".into(), code: line, by, yes: true },
-            "no" => ran::Answer { said: "Not allowed:".into(), code: line, by, yes: false },
-            _ => ran::Answer { said: "Answered".into(), code: line, by, yes: false },
+            "always" => ran::Answer { said: super::standing::given(&line), code: String::new(), by, yes: true, why },
+            "yes" => ran::Answer { said: "Allowed".into(), code: line, by, yes: true, why },
+            "no" => ran::Answer { said: "Not allowed:".into(), code: line, by, yes: false, why },
+            _ => ran::Answer { said: "Answered".into(), code: line, by, yes: false, why },
         }
     }
 
@@ -1435,7 +1446,7 @@ impl<'a> Builder<'a> {
         // Whose it was, where a sub-agent asked.
         let whose = item.inside.as_ref().and_then(|step| self.c.get(step)).filter(|step| is_agent(step)).map(|step| text::as_is(step.str("what"))).filter(|whose| !whose.is_empty());
         let by = [whose, Some(self.signed(answer.str("by").unwrap_or_default())).filter(|by| !by.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        ran::Answer { said, code: asked_for(item), by, yes }
+        ran::Answer { said, code: asked_for(item), by, yes, why: super::reason::of(item) }
     }
 
     /// The items of a turn that runs, or of one opened: what was said and asked
@@ -1784,15 +1795,24 @@ impl<'a> Builder<'a> {
                     self.push(item, 0, Kind::Step, laid.height + 8., indent, width - indent, Body::Given { laid: Rc::new(laid), tops }, None);
                     return;
                 }
-                // The line may cut what was allowed; a press shows it whole.
+                // The line may cut what was allowed, and what is under it why
+                // that was asked for; a press shows both whole.
                 let whole = allowed(item);
-                let ran::Answer { said, code, by, yes } = self.answered(item);
-                let open = !whole.is_empty() && self.opened.steps.contains(&item.id);
-                let act = (!whole.is_empty()).then(|| Act::Step(item.id.clone()));
+                let ran::Answer { said, code, by, yes, why } = self.answered(item);
+                let under = width - indent - super::reason::LEFT;
+                let opens = !whole.is_empty() || super::reason::begins(&why, text::THOUGHT.style, under).is_some();
+                let open = opens && self.opened.steps.contains(&item.id);
+                let act = opens.then(|| Act::Step(item.id.clone()));
                 self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Answered { said, code, by, yes }, act);
+                if !why.is_empty() {
+                    let how = Lay::Reason(under, open);
+                    let laid = self.laid(item, 9, how);
+                    self.push(item, 9, Kind::Box, laid.height + 6., indent + super::reason::LEFT, under, Body::Thought { laid }, None);
+                    self.laid_by(how);
+                }
                 if open && change_allowed(item).is_some() {
                     self.change(item, indent);
-                } else if open {
+                } else if open && !whole.is_empty() {
                     let room = width - indent - 25.;
                     let lines: Rc<[BoxLine]> = code_lines(&text::as_is(whole), room).into();
                     let height = 20. + lines.len() as f64 * printed::row();
@@ -2949,6 +2969,51 @@ mod tests {
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert!(matches!(built.rows[1].body, Body::Change { more: None, .. }), "{:?}", built.rows[1].body);
         assert_eq!(words(&built.rows[1]), "1 + One\n2 + Two");
+    }
+
+    /// A card once answered left its command alone: who read it later saw
+    /// what was allowed, and nowhere what for (envelope, 30 December 2026).
+    #[test]
+    fn why_an_approval_was_asked_for_stays_under_its_line_and_in_what_ran() {
+        const WHY: &str = "The sandbox blocked the comparison. May I run it outside?";
+        let ask = |id: &str, at: usize, why: &str, rest: &str| format!(r#"{{"id":"{id}","kind":"ask","turn":"t","at":{at},"of":"allow","state":"answered","answer":{{"by":"Ada","choice":"yes"}},"choices":[{{"id":"yes","name":"Allow","main":true}},{{"id":"no","name":"Don’t Allow","no":true}}],"why":"{why}",{rest}}}"#);
+        let run = r#""title":"Run this command?","code":"node -e '\ncompare()\n'""#;
+        let long = "It tells all that it does. ".repeat(40);
+        let cards = [
+            ask("a1", 5, WHY, run),
+            ask("a2", 6, &format!("For a sub-agent: Planner\\n{WHY}"), run),
+            // Nothing else would say what this one was about.
+            ask("a3", 7, "It may then write in /srv.", r#""title":"Allow more access?""#),
+            ask("a4", 8, long.trim(), r#""title":"Allow orbit › map?""#),
+            ask("a5", 9, "It can change files here.", r#""title":"Do you trust this folder?","what":"/w/orbit","trust":true"#),
+        ];
+        let line = DONE.replacen(r#",{"id":"x2","kind":"text","turn":"t","at":6"#, &format!(r#",{},{{"id":"x2","kind":"text","turn":"t","at":10"#, cards.join(",")), 1);
+        let answers = [r#"{"ask":"a1","said":"yes","what":"node -e '"}"#, r#"{"ask":"a4","said":"yes","what":"orbit › map"}"#].join(",");
+        let c = with_ran(&line, &format!(r#"{{"line":"answers","allowed":2,"answers":[{answers}]}}"#));
+        let mut opened = Opened::default();
+        for act in [Act::Ran("t".into()), Act::Turn("t".into()), Act::Run("s2".into())] {
+            opened.toggle(&act);
+        }
+        let under = |opened: &Opened, id: &str| -> Vec<String> {
+            let built = build(&c, &mut Cache::default(), opened, 700., 0.);
+            let over = built.rows.windows(2).find(|two| two[0].y != two[1].y && two[0].y + two[0].height > two[1].y);
+            assert!(over.is_none(), "one stands over the next: {over:?}");
+            built.rows.iter().filter(|row| row.id == id && !matches!(row.body, Body::Answered { .. })).map(words).collect()
+        };
+        assert_eq!([under(&opened, "a1"), under(&opened, "a2")], [[WHY], [WHY]]);
+        assert_eq!((under(&opened, "a3"), under(&opened, "a5")), (vec!["It may then write in /srv.".to_owned()], vec![]));
+        let first = under(&opened, "a4").remove(0);
+        assert!(first.lines().count() == 3 && first.ends_with('…') && first.len() < long.len(), "{first}");
+        for id in ["a1", "a4"] {
+            opened.toggle(&Act::Step(id.into()));
+        }
+        // Opened all of both is there, the reason where it stood.
+        assert_eq!(under(&opened, "a1"), [WHY, "node -e '␊\ncompare()␊\n'"]);
+        assert_eq!(under(&opened, "a4").remove(0).replace('\n', " "), long.trim());
+        let built = build(&c, &mut Cache::default(), &opened, 700., 0.);
+        let told = words(built.rows.iter().find(|row| matches!(row.body, Body::WhatRan { .. })).unwrap());
+        assert!(told.starts_with(&format!("[allowed] Allowed node -e ' … · you, on Ada {WHY}\n[allowed] Allowed orbit › map · you, on Ada It tells")), "{told}");
+        assert!(told.contains('…') && told.len() < long.len(), "{told}");
     }
 
     #[test]

@@ -419,8 +419,9 @@ fn render_alone(item: &J) -> Option<String> {
                 Some("gone") => dim(&format!("  {title} (withdrawn)")),
                 _ => {
                     let title = if secret { format!("Asks for {title}") } else { title };
+                    let why = Some(super::reason::of(item)).filter(|why| !why.is_empty()).map(|why| format!("\n{}", indent(&clean(why), "  "))).unwrap_or_default();
                     let code = item.str("code").map(|c| format!("\n{}", indent(&clean(c), "    "))).unwrap_or_default();
-                    format!("\n\x1b[33m? {title}\x1b[0m{code}\n  {}", dim("Answer in a window or on a phone."))
+                    format!("\n\x1b[33m? {title}\x1b[0m{why}{code}\n  {}", dim("Answer in a window or on a phone."))
                 }
             }
         }

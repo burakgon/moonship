@@ -50,6 +50,38 @@ import Testing
         }
     }
 
+    /// What it is for is read before the command: under a long one nobody saw it.
+    @Test func theReasonStandsBeforeWhatIsAsked() throws {
+        func parts(_ why: String, over lines: Bool = true) throws -> [String] {
+            let item = try #require(ChatItem(json: ["id": "a", "kind": "ask", "of": "allow", "why": why]))
+            let parts = ChatAsk.reason(item, over: lines)
+            return [parts.over, parts.under]
+        }
+        let two = try parts("To measure it\nRuns outside the sandbox.")
+        #expect(two == ["To measure it", "Runs outside the sandbox."])
+        #expect(try parts(whose + "\nTo measure it") == ["To measure it", ""])
+        // With no command between them it is one, and a long one leaves that its room.
+        #expect(try parts("To measure it\nTwice", over: false) == ["", "To measure it\nTwice"])
+        let long = String(repeating: "It tells all that it does. ", count: 20)
+        #expect(try parts(long) == ["", long] && parts("") == ["", ""])
+    }
+
+    /// Once it was answered it stays, where it is the agent's own.
+    @Test func theReasonStaysOnceTheCardWasAnswered() throws {
+        func stays(_ more: [String: Any]) throws -> String? {
+            let card: [String: Any] = [
+                "id": "a", "kind": "ask", "of": "allow", "state": "answered",
+                "why": whose + "\nTo measure it\n",
+            ]
+            return ChatAsk.stays(try #require(ChatItem(json: card.merging(more) { $1 })))
+        }
+        #expect(try stays([:]) == "To measure it")
+        let others: [[String: Any]] = [
+            ["state": "open"], ["state": "gone"], ["trust": true], ["signs": "codex"], ["of": "choose"], ["why": whose],
+        ]
+        for more in others { #expect(try stays(more) == nil, "\(more)") }
+    }
+
     @Test(arguments: ["allow", "choose"])
     func aPressOnItGoesToTheStepOfTheSubAgent(of: String) async throws {
         let talk = try await ScriptedChat()
@@ -66,9 +98,30 @@ import Testing
         _ = try await talk.ask(card(of, why: whose + "\nTo measure it"))
         try await talk.until { talk.shows("ask-whose") }
         #expect(talk.label("ask-whose")?.contains(ChatWords.local(whose)) == true)
-        if of == "allow" { #expect(talk.reads("To measure it") && !talk.reads(ChatWords.local(whose) + "\n")) }
+        if of == "allow" {
+            try await talk.until { talk.reads("To measure it") }
+            #expect(!talk.reads(ChatWords.local(whose) + "\n"))
+        }
         try await talk.press("ask-whose")
         #expect(talk.feed.aim == "s1" && talk.asked("answer").isEmpty)
+    }
+
+    /// The line that an answered card leaves has only the first of a long command and the reason
+    /// under it: a press shows both whole.
+    @Test func aPressOnTheLineWithTheReasonShowsTheCommandWhole() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        let long = card("allow", why: "To measure it", in: nil).merging(["code": "make\nmake check"]) { $1 }
+        _ = try await talk.ask(long)
+        talk.withdraw("a1", as: "answered", ["by": "MacBook", "choice": "allow"])
+        // Its card is seen for a moment yet, with who answered.
+        try await talk.until { talk.shows("ask-line-a1") && !talk.reads("make check") }
+        let line = try #require(talk.label("ask-line-a1"))
+        #expect(line.contains("To measure it") && line.contains("MacBook"))
+        try await talk.press(label: line)
+        try await talk.until { talk.reads("make check") }
+        #expect(talk.feed.opened.contains("whole-a1"))
     }
 
     /// Where its step is not known the line only says it, and a card of the agent's own has none.

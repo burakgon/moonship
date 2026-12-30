@@ -8,6 +8,7 @@ use super::model::Item;
 use super::{helpers, text};
 use super::view::Talk;
 use crate::app::{card::Paint, glyphs::Style, icons::Icon, renderer::Align, sidebar::Rect, theme::Theme};
+use crate::chat::reason::{self, WHOSE as WORDS};
 use std::borrow::Cow;
 
 /// How high the line is in points, with the room over it, and its words; and
@@ -18,21 +19,11 @@ const IN: f64 = 19.;
 /// The arrow after them, where there is a step to go to.
 const ARROW: f64 = 14.;
 
-/// How a program says it, and what stands on the card; and before the name of
-/// an MCP server that asks something itself.
-const WORDS: &str = "For a sub-agent";
+/// Before the name of an MCP server that asks something itself.
 const SERVER: &str = "MCP server";
 
 /// What the line says, whether it leads to a step, and its sign.
 pub(super) type Whose = (String, bool, Icon);
-
-/// Whose it is by the first line of a reason, and the reason without that.
-fn split(why: &str) -> Option<(String, &str)> {
-    let (first, rest) = why.split_once('\n').unwrap_or((why, ""));
-    let named = first.strip_prefix("The sub-agent “").and_then(|named| named.strip_suffix("” asks.")).map(|name| format!("{WORDS}: {name}"));
-    let told = (first == WORDS || first.strip_prefix(WORDS).is_some_and(|name| name.starts_with(": "))).then(|| first.to_owned());
-    named.or(told).map(|whose| (whose, rest))
-}
 
 impl Talk {
     /// Says on the card `ask` whose it is, where a sub-agent asks, and
@@ -45,7 +36,7 @@ impl Talk {
             return;
         }
         let step = ask.j.str("in").and_then(|id| self.conv.get(id));
-        let said = split(ask.str("why")).map(|(whose, rest)| (whose, Some(rest.to_owned())));
+        let said = reason::whose(ask.str("why")).map(|(whose, rest)| (whose, Some(rest.to_owned())));
         let named = || step.filter(|step| step.str("verb") == "agent").map(|step| (if step.str("what").is_empty() { WORDS.to_owned() } else { format!("{WORDS}: {}", step.str("what")) }, None));
         let server = ask.j.str("server").filter(|_| super::server_asks::is(&ask.j) && !super::signs::is(&ask.j)).map(|server| format!("{SERVER} {server}"));
         let (whose, why) = match (said.or_else(named), server) {
@@ -96,19 +87,4 @@ pub(super) fn paint(p: &mut Paint<'_, '_>, t: &Theme, row: Rect, (words, leads, 
         p.sized(Rect { x: line.x + p.px(IN) + wide + p.px(4.), width: p.px(ARROW - 4.), ..line }, Icon::Right, 9., c.tertiary);
     }
     Rect { width: p.px(IN) + wide + p.px(ARROW), ..line }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_reason_says_whose_it_is_in_its_first_line_and_not_once_more() {
-        let of = |why: &str| split(why).map(|(whose, rest)| (whose, rest.to_owned()));
-        let said = |whose: &str, rest: &str| Some((whose.to_owned(), rest.to_owned()));
-        assert_eq!(of("For a sub-agent: Bench runner\nIt works in /tmp/orbit-2\nTo measure it"), said("For a sub-agent: Bench runner", "It works in /tmp/orbit-2\nTo measure it"));
-        assert_eq!(of("The sub-agent “Check the tests” asks.\nNeeds access to /etc/x."), said("For a sub-agent: Check the tests", "Needs access to /etc/x."));
-        assert_eq!([of("For a sub-agent"), of("For a sub-agent: Planner")], [said("For a sub-agent", ""), said("For a sub-agent: Planner", "")]);
-        assert_eq!([of("To measure it"), of(""), of("For a sub-agents’ list\nAnd more"), of("To measure it\nFor a sub-agent: Not first")], [None, None, None, None]);
-    }
 }

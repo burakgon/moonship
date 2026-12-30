@@ -113,7 +113,7 @@ fn row_words(row: &Row, agent: &str) -> String {
     match &row.body {
         Body::Bubble { .. } => format!("You: {words}"),
         Body::Text { .. } if !words.is_empty() => format!("{agent}: {words}"),
-        Body::Thought { .. } => format!("Thought: {words}"),
+        Body::Thought { .. } if !row.says_why() => format!("Thought: {words}"),
         Body::Step { spins: true, .. } => format!("{words}, at work"),
         Body::Plan { state: State::Done, .. } => format!("{words}, done"),
         Body::Plan { state: State::Doing, .. } => format!("{words}, at work"),
@@ -443,7 +443,8 @@ fn ask_words(ask: &Item, question: usize) -> String {
         return in_one(q.str("title").unwrap_or_default());
     }
     let about = [ask.str("code"), ask.str("what")].into_iter().find(|words| !words.is_empty()).unwrap_or_default();
-    in_one(&format!("{} {}", ask.str("title"), cut(about, MESSAGE, "…")))
+    // What it is for is heard before the command.
+    in_one(&format!("{} {} {}", ask.str("title"), crate::chat::reason::of(&ask.j), cut(about, MESSAGE, "…")))
 }
 
 #[cfg(test)]

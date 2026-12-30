@@ -62,6 +62,7 @@ mod play;
 pub(crate) mod printed;
 pub(crate) mod pulls;
 pub(crate) mod ran;
+pub(crate) mod reason;
 /// Keys and passwords given beside a conversation (0.52).
 pub(crate) mod secrets;
 pub(crate) mod several;

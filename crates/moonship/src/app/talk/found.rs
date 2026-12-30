@@ -9,7 +9,7 @@ use super::markdown::{self, Block};
 use super::model::{Conversation, Item};
 use super::text::{self, wide};
 use super::view::{Frame, PAN_AIR, Talk, laid_of, shift, text_left, text_top, x_at};
-use super::{anew, arriving, asking, change, drawing, failure, todos, visual};
+use super::{anew, arriving, asking, change, drawing, failure, reason, todos, visual};
 use crate::app::card::{Paint, tint};
 use crate::app::glyphs::Style;
 use crate::app::sidebar::Rect;
@@ -101,7 +101,11 @@ pub(super) fn words(conv: &Conversation, item: &Item, elsewhere: bool) -> String
         "plan" => item.j.arr("steps").iter().map(|step| todos::step(step).0).collect::<Vec<_>>().join("\n"),
         // Of a card of keys its row says what stays of it, and no more.
         "ask" if super::secret::is(item) => String::new(),
-        "ask" => feed::settled(item) + &feed::change_allowed(item).filter(|_| item.str("state") != "open").map_or(String::new(), |diff| format!("\n{}", change::said(diff))),
+        "ask" => {
+            let changed = feed::change_allowed(item).filter(|_| item.str("state") != "open").map(change::said);
+            let why = Some(reason::of(item)).filter(|why| !why.is_empty());
+            [Some(feed::settled(item)), changed, why].into_iter().flatten().collect::<Vec<_>>().join("\n")
+        }
         "turn" => String::new(),
         _ => item.str("title").to_owned(),
     }
@@ -223,8 +227,10 @@ pub(super) fn in_row(row: &Row, item: &Item, query: &str, matches: Matches<'_>, 
             let before = match body {
                 // What a message quotes stands in a row of its own over it.
                 Body::Bubble { .. } => quotes(item).map_or(0, |(quoted, _)| places(&quoted, query).len()),
-                // The agent's own words of a failure are the last of its note.
+                // The agent's own words of a failure are the last of its note,
+                // and why a card had asked is the last of that.
                 Body::Note { .. } if row.part == 1 => matches.at.len().saturating_sub(places(item.str("more").trim(), query).len()),
+                Body::Thought { .. } if item.kind == "ask" => matches.at.len().saturating_sub(places(&reason::of(item), query).len()),
                 _ => 0,
             };
             laid_of(row).map_or(vec![], |laid| in_text(row, laid, query, before, pans))
@@ -700,8 +706,8 @@ pub(super) mod tests {
             r#"{"id":"g2","kind":"text","turn":"t","in":"g","at":11,"text":"The frame is fine."}"#,
             r#"{"id":"g3","kind":"step","turn":"t","at":12,"verb":"agent","title":"Asked a sub-agent","what":"Read each frame","out":"No **frame** is read twice:\n\n- `frame.rs`, the frame\n\n<details><summary>Each frame</summary>\n\nA frame and another frame.\n\n</details>\n","state":"done"}"#,
             r#"{"id":"p","kind":"plan","turn":"t","at":13,"steps":[{"text":"Draw the frame","does":"Drawing the frame, a frame at a time","state":"doing"},{"text":"Count each frame","state":"done"}]}"#,
-            &format!(r#"{{"id":"a1","kind":"ask","turn":"t","at":14,"of":"allow","state":"answered","title":"Run this frame?","code":"make frame\nmake the frame again {long}","answer":{{"by":"Ada","choice":"yes"}},"choices":[{{"id":"yes","name":"Allow","main":true}}]}}"#),
-            r#"{"id":"a3","kind":"ask","turn":"t","at":14.5,"of":"allow","state":"answered","title":"Make this edit?","what":"src/frame.rs","code":"the frame","diff":"@@ -1 +1 @@\n-frame\n+a frame\n","answer":{"by":"Ada","choice":"yes"},"choices":[{"id":"yes","name":"Allow","main":true}]}"#,
+            &format!(r#"{{"id":"a1","kind":"ask","turn":"t","at":14,"of":"allow","state":"answered","title":"Run this frame?","code":"make frame\nmake the frame again {long}","why":"For a sub-agent: Look at the frame\nTo see the frame, {long}\nIt may change a frame.","answer":{{"by":"Ada","choice":"yes"}},"choices":[{{"id":"yes","name":"Allow","main":true}}]}}"#),
+            r#"{"id":"a3","kind":"ask","turn":"t","at":14.5,"of":"allow","state":"answered","title":"Make this edit?","what":"src/frame.rs","code":"the frame","diff":"@@ -1 +1 @@\n-frame\n+a frame\n","why":"So that the frame is one","answer":{"by":"Ada","choice":"yes"},"choices":[{"id":"yes","name":"Allow","main":true}]}"#,
             r#"{"id":"a2","kind":"ask","turn":"t","at":15,"of":"choose","state":"answered","questions":[{"id":"q1","title":"Which `frame`?","choices":[{"id":"f","name":"The **frame** in front"}]},{"id":"q2","title":"And the last frame?","choices":[]}],"answer":{"by":"Ada","answers":{"q1":["f","and my frame"],"q2":[]}}}"#,
             r#"{"id":"n1","kind":"note","turn":"t","at":16,"tone":"warn","text":"The frame was kept.","more":"A frame of 2"}"#,
             r#"{"id":"n2","kind":"note","at":17,"of":"compact","before":152000,"after":9800}"#,

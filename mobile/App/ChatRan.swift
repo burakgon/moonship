@@ -288,7 +288,8 @@ extension ChatRan {
         case pictures([ChatPicture])
         /// A recording on the computer: its name, how large it is, and where.
         case clip(id: String, name: String, size: String?, path: String)
-        case answer(id: String, sign: Sign, words: String, who: String?)
+        /// With why the agent had asked, where its card is here.
+        case answer(id: String, sign: Sign, words: String, who: String?, why: String? = nil)
         case note(id: String, words: String)
 
         var id: String {
@@ -296,7 +297,7 @@ extension ChatRan {
             case .untested: "untested"
             case .run(let run): "run-" + run.id
             case .pictures: "pictures"
-            case .rest(let id, _, _), .clip(let id, _, _, _), .answer(let id, _, _, _), .note(let id, _): id
+            case .rest(let id, _, _), .clip(let id, _, _, _), .answer(let id, _, _, _, _), .note(let id, _): id
             }
         }
     }
@@ -492,9 +493,11 @@ extension ChatRan {
             }
         default: (sign, words) = (.unknown, String(localized: "Answered", bundle: bundle) + " " + what)
         }
+        let card = items.first { $0.kind == "ask" && $0.id == told["ask"]?.string }
         return .answer(
             id: id, sign: sign, words: words,
-            who: told["by"]?.string.map { ChatAsk.signed($0, me: me, device: device, bundle: bundle) })
+            who: told["by"]?.string.map { ChatAsk.signed($0, me: me, device: device, bundle: bundle) },
+            why: card.flatMap(ChatAsk.stays).map { ChatVisible.text(ChatWords.shared.lines($0)) })
     }
 }
 

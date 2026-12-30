@@ -43,6 +43,11 @@ internal class AskedFor(
             return (if (first(card) == null) why else why.substringAfter('\n', "")).ifEmpty { null }
         }
 
+        /** The same of a card that was answered: it stays under the line that leaves, as the command alone says nothing of what it was for. None of one whose
+         * words are not its agent's: of a sign-in, or of the question whether a folder is trusted. */
+        fun stays(card: JSONObject): String? =
+            if (card.optString("state") != "answered" || card.optString("of") != "allow" || card.optBoolean("trust") || card.has("signs")) null else why(card)?.trim()?.ifEmpty { null }
+
         private fun first(card: JSONObject): String? = (card.opt("why") as? String)?.substringBefore('\n')?.takeIf { it == WHOSE || it.startsWith("$WHOSE: ") }
     }
 }

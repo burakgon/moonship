@@ -462,6 +462,7 @@ private fun RanRow(room: ChatRoom, row: ChatRan.Row, openTurn: () -> Unit) {
         }
         is ChatRan.Row.Answer -> RanLine(row.sign, tag) {
             Text(row.words, style = Type.row)
+            row.why?.let { Text(it, color = ink.muted, style = Type.second, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             row.who?.let { Quiet(it) }
         }
         is ChatRan.Row.Note -> RanLine(null, tag) { Quiet(row.words) }

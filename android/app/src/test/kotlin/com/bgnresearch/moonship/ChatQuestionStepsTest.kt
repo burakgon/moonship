@@ -128,4 +128,24 @@ class ChatQuestionStepsTest {
             assertEquals(why, Asked.of(card(why)).why)
         }
     }
+
+    /** What it is for is read before the command: under a long one nobody saw it. */
+    @Test fun theReasonStandsBeforeWhatIsAsked() {
+        fun parts(why: String, code: String? = "make") = Asked.of(JSONObject().put("why", why).putOpt("code", code)).let { it.over to it.under }
+        assertEquals("To measure it" to "Runs outside the sandbox.", parts("To measure it\nRuns outside the sandbox."))
+        assertEquals("To measure it" to null, parts("For a sub-agent: Survey the parser\nTo measure it"))
+        // With no command between them it is one, and a long one leaves that its room.
+        assertEquals(null to "To measure it\nTwice", parts("To measure it\nTwice", code = null))
+        val long = "It tells all that it does. ".repeat(20)
+        assertEquals(null to long, parts(long))
+        assertEquals(null to null, Asked.of(JSONObject().put("code", "make")).let { it.over to it.under })
+    }
+
+    /** Once it was answered it stays, where it is the agent's own. */
+    @Test fun theReasonStaysOnceTheCardWasAnswered() {
+        fun stays(vararg more: Pair<String, Any>) = AskedFor.stays(JSONObject().put("of", "allow").put("state", "answered").put("why", "For a sub-agent: Survey the parser\nTo measure it\n")
+            .also { card -> for ((name, value) in more) card.put(name, value) })
+        assertEquals("To measure it", stays())
+        for (more in listOf("state" to "open", "state" to "gone", "trust" to true, "signs" to true, "of" to "choose", "why" to "For a sub-agent")) assertNull("$more", stays(more))
+    }
 }

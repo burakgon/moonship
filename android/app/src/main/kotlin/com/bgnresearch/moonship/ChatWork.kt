@@ -719,13 +719,17 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem, link: (String) -> Unit)
         else -> item.json.optString("short").ifEmpty { code.orEmpty() }
     }
     val whole = room.opened[item.id] == true
+    // Why the agent had asked for it stays under it, its first lines until it is opened.
+    val why = AskedFor.stays(item.json)
+    var cut by remember(item.id) { mutableStateOf(false) }
+    val opens = code != null || cut || whole
     val what = if ((code != null || beforehand || server(item)) && !whole) visible(line, breaks = false).replace('\n', ' ') else ""
     val press = { room.opens(item.id, !whole, "a" + item.id) }
     Column {
         WorkRow(Modifier.fillMaxWidth().testTag("answered-${item.id}"), {
             val sign = answeredSign(item)
             if (sign != null) Glyph(sign, tint = ink.muted, size = Work.mark.grown()) else StatusGlyph(Status.Done, size = Work.mark.grown(), silent = true)
-        }, press.takeIf { code != null }, if (code != null) folded(whole) else null) {
+        }, press.takeIf { opens }, if (opens) folded(whole) else null) {
             val who = if (by == room.by) t(R.string.chat_you, deviceKind()) else by
             val quiet = SpanStyle(color = ink.muted, fontWeight = FontWeight.Normal)
             // What was trusted is a sentence: it is whole, and whose word that was goes on behind it.
@@ -737,6 +741,9 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem, link: (String) -> Unit)
                 if (by.isNotEmpty()) Text("· $who", color = ink.muted, style = Type.row, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        if (why != null) Text(visible(saidLines(why), breaks = false), Modifier.padding(start = Work.words, bottom = 8.dp)
+            .clickable(null, indication = null, enabled = opens, onClick = press).testTag("answered-why-${item.id}"), color = ink.muted, style = Type.second,
+            maxLines = if (whole) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!whole) cut = it.hasVisualOverflow })
         if (diff != null && whole) ChangeBox(item, link, Modifier.testTag("answered-whole-${item.id}"), more = null)
         else if (code != null && whole) WorkBox {
             Text(given(item.json, code), Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).testTag("answered-whole-${item.id}"), color = ink.text, style = Type.code)

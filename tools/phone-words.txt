@@ -36,6 +36,7 @@ file chat/play.rs
 file chat/pulls/shell_cases.rs
 file chat/ran.rs
 file chat/ran/
+file chat/reason.rs
 file chat/secrets/ask.rs
 file chat/secrets/forms.rs
 file chat/sending.rs

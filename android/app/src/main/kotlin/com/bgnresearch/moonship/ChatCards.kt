@@ -304,10 +304,17 @@ internal class Asked(
     val plan: Boolean) {
     val added = lines.count { it.tone == Tone.Added && !it.more }
     val removed = lines.count { it.tone == Tone.Removed && !it.more }
+    /** What of its reason is read before what is asked: what that is for. What else it says, as that a command runs outside the sandbox, stands [under] it, right before
+     * the answers, and so does all of a long one, as a tool's own words about itself. With nothing between them all of it is one. */
+    val over: String? = why?.substringBefore('\n')?.takeIf { lines.isNotEmpty() && it.isNotBlank() && it.length <= LONG_REASON }
+    val under: String? = if (over == null) why else why?.substringAfter('\n', "")?.ifBlank { null }
     /** There is more to read than its title. */
     val any get() = what != null || folders.isNotEmpty() || lines.isNotEmpty() || why != null || partial != null
 
     companion object {
+        /** More letters than are read before a command that is to be in sight with them. */
+        private const val LONG_REASON = 300
+
         fun of(json: JSONObject): Asked {
             fun words(name: String) = (json.opt(name) as? String)?.ifEmpty { null }
             val change = words("diff")?.let { changeOf(visible(it, breaks = false)) }
@@ -378,11 +385,11 @@ private fun ChatRoom.stepsPlanned(ask: JSONObject): Int {
 
 private val NUMBERED = Regex("^ *\\d+[.)]")
 
-/** What is asked, whole, as high as it is up to some seven lines: then it scrolls, and says how many lines are out of sight below. A press on
- * that goes [on] to its end. [seen] once that was in view. */
+/** What is asked, whole, as high as it is up to some seven lines, and what it is for over them: then it scrolls, and says how many lines are out of sight below. A
+ * press on that goes [on] to its end. [seen] once that was in view. */
 @Composable
 private fun AskedBody(asked: Asked, title: String?, list: LazyListState, end: BringIntoViewRequester, card: String, on: () -> Unit, seen: () -> Unit) {
-    val before = (if (title != null) 1 else 0) + (if (asked.what != null) 1 else 0) + asked.folders.size
+    val before = (if (title != null) 1 else 0) + (if (asked.what != null) 1 else 0) + (if (asked.over != null) 1 else 0) + asked.folders.size
     // How many lines begin from each one on.
     val from = remember(asked) { IntArray(asked.lines.size + 1).also { all -> for (at in asked.lines.indices.reversed()) all[at] = all[at + 1] + if (asked.lines[at].more) 0 else 1 } }
     val below by remember(asked, before, list) { derivedStateOf {
@@ -397,11 +404,14 @@ private fun AskedBody(asked: Asked, title: String?, list: LazyListState, end: Br
         sees()
     }
     Box(Modifier.fillMaxWidth()) {
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = most(160.dp)).fades(16.dp, vertical = true, { if (list.canScrollBackward) 0f else 1f },
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = most(if (asked.over == null) 160.dp else 208.dp)).fades(16.dp, vertical = true, { if (list.canScrollBackward) 0f else 1f },
             { if (list.canScrollForward) 0f else 1f }).testTag("allow-code-$card"), list) {
             if (title != null) item("title") { NameText(title, Modifier.padding(bottom = Measure.gap)) }
             if (asked.what != null) item("what") {
                 NameText(visible(asked.what, breaks = false), Modifier.padding(bottom = if (asked.lines.isEmpty()) 0.dp else 6.dp), color = ink.muted, style = Type.code)
+            }
+            if (asked.over != null) item("over") {
+                NameText(visible(saidLines(asked.over), breaks = false), Modifier.padding(bottom = Measure.gap).testTag("allow-reason-$card"), color = ink.muted, style = Type.second)
             }
             // The end of a folder says which it is: a long one is cut in its middle, and read out whole. Large words have no such line, and are whole.
             for ((at, folder) in asked.folders.withIndex()) item("folder-$at") {
@@ -409,8 +419,8 @@ private fun AskedBody(asked: Asked, title: String?, list: LazyListState, end: Br
                     maxLines = if (largeText) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis)
             }
             items(asked.lines.size) { at -> CodeLine(asked.lines[at], asked.change, first = at == 0, last = at == asked.lines.lastIndex) }
-            if (asked.why != null) item("why") {
-                NameText(visible(saidLines(asked.why), breaks = false), Modifier.padding(top = if (before + asked.lines.size > 0) Measure.gap else 0.dp), color = ink.muted, style = Type.second)
+            if (asked.under != null) item("why") {
+                NameText(visible(saidLines(asked.under), breaks = false), Modifier.padding(top = if (before + asked.lines.size > 0) Measure.gap else 0.dp), color = ink.muted, style = Type.second)
             }
             if (asked.partial != null) item("partial") { NameText(said(asked.partial), Modifier.padding(top = Measure.gap), color = ink.warning, style = Type.second) }
             item("end") {

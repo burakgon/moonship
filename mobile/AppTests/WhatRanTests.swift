@@ -367,8 +367,8 @@ private final class WhatRanMarker {}
         case .rest(_, let words, let failed): [words, failed].compactMap { $0 }.joined(separator: " | ")
         case .pictures(let all): "pictures " + all.map(\.id).joined(separator: ", ")
         case .clip(_, let name, let size, let path): [name, size, path].compactMap { $0 }.joined(separator: " | ")
-        case .answer(_, let sign, let words, let who):
-            ["\(sign)", words, who].compactMap { $0 }.joined(separator: " | ")
+        case .answer(_, let sign, let words, let who, let why):
+            ["\(sign)", words, why, who].compactMap { $0 }.joined(separator: " | ")
         case .note(_, let words): words
         }
     }
@@ -426,6 +426,21 @@ private final class WhatRanMarker {}
         // Two runs of one step are two rows.
         let ids = try #require(ChatRan(all)).rows(items, me: "", device: "").map(\.id)
         #expect(Set(ids).count == ids.count)
+    }
+
+    /// Under what was allowed stands why the agent had asked, where its card is here.
+    @Test func anAnswerSaysWhyItWasAskedFor() throws {
+        let told = turn(
+            #""line":"answers","allowed":2,"answers":[{"ask":"a","said":"yes","what":"node","by":"Mac"},{"ask":"b","said":"yes","what":"make"}]"#
+        )
+        let card = ChatItem(json: [
+            "id": "a", "kind": "ask", "of": "allow", "state": "answered", "code": "node",
+            "why": "For a sub-agent: Planner\nThe sandbox blocked it.",
+        ])!
+        #expect(
+            rows(told, [card], english) == [
+                "allowed | Allowed node | The sandbox blocked it. | Mac", "allowed | Allowed make",
+            ])
     }
 
     @Test func whatIsNotThereHasNoRow() throws {

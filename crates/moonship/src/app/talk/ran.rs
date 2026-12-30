@@ -159,13 +159,14 @@ const APART: f64 = 6.;
 const RUNS: usize = 8;
 const ANSWERS: usize = 5;
 
-/// What a line of an answer says: "Allowed", "git push", "you, here", and
-/// whether it was a yes.
+/// What a line of an answer says: "Allowed", "git push", "you, here", whether
+/// it was a yes, and under it why that had been asked for.
 pub struct Answer {
     pub said: String,
     pub code: String,
     pub by: String,
     pub yes: bool,
+    pub why: String,
 }
 
 /// What the lines are made of besides what the turn tells.
@@ -371,7 +372,8 @@ pub fn lines(ran: &J, of: &Of<'_>, width: f64, now: f64) -> (Vec<Line>, f64) {
         if !answer.by.is_empty() {
             words.push((format!("· {}", answer.by), Style::Message, Ink::Secondary));
         }
-        out.put(Some(if answer.yes { Sign::Allowed } else { Sign::Refused }), words, String::new(), "", None);
+        let why = super::reason::begins(&answer.why, Style::Message, out.room()).unwrap_or(answer.why);
+        out.put(Some(if answer.yes { Sign::Allowed } else { Sign::Refused }), words, String::new(), &why, None);
     }
     match of.access {
         Some("auto") => out.note("Ran with Auto."),
@@ -607,7 +609,7 @@ mod tests {
 
     /// What Ran of a turn `t`, in words, a line each.
     fn opened(ran: &str, access: Option<&str>, here: bool, width: f64, now: f64) -> Vec<String> {
-        let answer = |told: &J| Answer { said: "Allowed".into(), code: told.str("what").unwrap_or_default().into(), by: "you, here".into(), yes: true };
+        let answer = |told: &J| Answer { said: "Allowed".into(), code: told.str("what").unwrap_or_default().into(), by: "you, here".into(), yes: true, why: String::new() };
         let (lines, height) = lines(&told(ran), &Of { turn: "t", access, pictures: vec![], here, answer: &answer, named: &cut }, width, now);
         assert!(lines.windows(2).all(|two| two[0].y + two[0].height == two[1].y) && lines.last().is_none_or(|last| last.y + last.height + PAD == height), "{lines:?}");
         lines.iter().map(|line| line.told(now)).collect()
@@ -698,7 +700,7 @@ mod tests {
         let answer = |n: usize| format!(r#"{{"ask":"a{n}","said":"yes","what":"x{n}"}}"#);
         let of = |runs: usize, more: &str| format!(r#"{{"line":"passed","about":"tests","runs":[{}],"others":2{more},"answers":[{}]}}"#, (0..runs).map(run).collect::<Vec<_>>().join(","), (0..7).map(answer).collect::<Vec<_>>().join(","));
         let shape = |ran: &str| {
-            let answer = |_: &J| Answer { said: "Allowed".into(), code: "x".into(), by: String::new(), yes: true };
+            let answer = |_: &J| Answer { said: "Allowed".into(), code: "x".into(), by: String::new(), yes: true, why: String::new() };
             lines(&told(ran), &Of { turn: "t", access: None, pictures: vec![], here: true, answer: &answer, named: &cut }, 700., 0.).0
         };
         let into = |step: &str| Some(Act::Into("t".into(), Some(step.into())));

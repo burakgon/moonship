@@ -138,9 +138,10 @@ private struct ChatRanRow: View {
                 }
             }
             .accessibilityIdentifier("ran-clip")
-        case .answer(_, let sign, let what, let who):
+        case .answer(_, let sign, let what, let who, let why):
             line(sign) {
                 words(verbatim: what)
+                if let why { quiet(why).lineLimit(3) }
                 if let who { quiet(who) }
             }
             .accessibilityElement(children: .combine)

@@ -3,7 +3,7 @@
 
 use super::{J, Talk};
 use crate::{
-    chat::{diff, outline, printed},
+    chat::{diff, outline, printed, reason},
     letters,
 };
 use std::time::{Duration, Instant};
@@ -33,12 +33,13 @@ fn says(item: &J) -> Vec<&str> {
         // What it is for stands where what it does would.
         "step" => of(if item.str("about").is_some_and(|about| !about.trim().is_empty()) { &["about", "what"] } else { &["title", "what"] }),
         "plan" => item.arr("steps").iter().filter_map(|step| step.str("does").filter(|_| step.str("state") == Some("doing")).or(step.str("text"))).collect(),
-        // Over, an approval is what it was for, and a question stands with
-        // what was answered.
+        // Over, an approval is what it was for, with why the agent had asked,
+        // and a question stands with what was answered.
         "ask" => {
             let answers = item.get("answer").and_then(|answer| answer.get("answers"));
             let said = of(if item.str("state") == Some("open") { &["title", "code"] } else if changes(item).is_some() { &["what"] } else { &["code"] });
-            said.into_iter().chain(item.arr("questions").iter().flat_map(|part| part.str("title").into_iter().chain(answered(part, answers)))).collect()
+            let why = Some(reason::stays(item)).filter(|why| !why.is_empty());
+            said.into_iter().chain(item.arr("questions").iter().flat_map(|part| part.str("title").into_iter().chain(answered(part, answers)))).chain(why).collect()
         }
         _ => Vec::new(),
     }
@@ -237,11 +238,13 @@ mod tests {
         // Of a card that is over what its row says is found: the questions
         // with what was answered, and what was allowed, not that it asked.
         t.put(request(r#"{"id":"a1","kind":"ask","of":"choose","state":"answered","title":"Redirects","questions":[{"id":"q1","title":"Which status?","choices":[{"id":"found","name":"302, as a redirect"},{"id":"moved","name":"301, for good"}]}],"answer":{"answers":{"q1":["found","and redirect twice"]}}}"#));
-        t.put(request(r#"{"id":"a2","kind":"ask","of":"allow","state":"answered","title":"Run this to redirect?","code":"make","choices":[],"answer":{"choice":"yes"}}"#));
+        t.put(request(r#"{"id":"a2","kind":"ask","of":"allow","state":"answered","title":"Run this to redirect?","code":"make","why":"For a sub-agent: Planner\nThe sandbox blocked it.","choices":[],"answer":{"choice":"yes"}}"#));
         let over = t.find(&request(r#"{"words":"redirect"}"#)).unwrap();
         let newest = &over.arr("found")[0];
         assert_eq!((newest.str("id"), newest.str("line"), newest.num("times")), (Some("a1"), Some("302, as a redirect"), Some(2.)));
         assert_eq!(found(&t, r#"{"words":"301"}"#).0, Vec::<String>::new());
+        // So is why the agent had asked, but not whose it was.
+        assert_eq!((found(&t, r#"{"words":"sandbox"}"#).0, found(&t, r#"{"words":"planner"}"#).0), (vec!["a2 The sandbox blocked it.".to_owned()], vec![]));
         // Of an edit the lines it changed are found where that is asked for, in
         // the place of what is said of it; and a sub-agent goes by what it was
         // given.

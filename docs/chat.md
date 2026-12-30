@@ -1168,7 +1168,9 @@ program's clock. One read back from a record that does not say has none.
             `code` (a command, a change, what a tool is given), `what` (a path, an address) go whole; past 64 KB `code`
             is its beginning with `"cut":true`, and {"do":"item"} gives it whole. `partial` is said where the agent itself
             gave only part: "The agent does not say more." `where` (0.51) is the folder a command runs in, told only where
-            the agent says so and it is another than the chat's: never a guess. `step` is the id of the step the approval is for; `diff`, for
+            the agent says so and it is another than the chat's: never a guess. `why` is what the agent wants it for, in its own
+            words: a client shows it before what is asked, so that a long command does not hide it, and keeps it under the
+            line that an answered card leaves. `step` is the id of the step the approval is for; `diff`, for
             an edit, the change in the shape of a step's diff (`code` holds it as well, for readers before). `short` is
             for the row of the list only. A question's `title`, and the `name` and `about` of its choices, are Markdown; a
             name's are the marks within a line alone, and "(Recommended)" at its end, or that word in the language it asks in,

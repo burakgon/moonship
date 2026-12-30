@@ -555,7 +555,7 @@ struct ChatRowView: View {
             }
         case .ask(let item):
             ChatAskLine(
-                item: item, said: feed.said[item.id], me: feed.session.by, host: host, terminal: terminal,
+                item: item, feed: feed, said: feed.said[item.id], me: feed.session.by, host: host, terminal: terminal,
                 whole: feed.opened.contains("whole-" + item.id)
             ) { toggle("whole-" + item.id) }
         case .compacted(let item):
@@ -1977,6 +1977,7 @@ struct ChatNote: View {
 /// iPhone". Cut to a line, whole on a press.
 struct ChatAskLine: View {
     let item: ChatItem
+    let feed: ChatFeed
     /// This device's answer came second: who answered first, in the line.
     let said: String?
     /// The name this device gives the chat: its own answers say "you".
@@ -1996,16 +1997,40 @@ struct ChatAskLine: View {
             questions
         } else if item.state == "answered" || item.state == "gone" {
             VStack(alignment: .leading, spacing: 0) {
-                line
-                // An edit's answer opens to its change, as the step shows it.
+                Button(action: toggle) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        line
+                        // Why the agent had asked for it stays there: its first lines until this is opened.
+                        if let why = ChatAsk.stays(item) {
+                            Text(verbatim: ChatVisible.text(ChatWords.shared.lines(why)))
+                                .chatFont(size: ChatType.line).lineLimit(whole ? nil : 3)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.leading, mark + ChatType.gap).padding(.bottom, ChatType.gap)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
+                    .foregroundStyle(Ink.secondary).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ask-line-" + item.id)
+                // An edit's answer opens to its change, as the step shows it, and a command to all of it.
                 if whole, item["diff"]?.string?.isEmpty == false {
                     ChatDiff(item: item, host: host, terminal: terminal).padding(.top, 4).padding(.bottom, ChatType.gap)
+                } else if whole, let command {
+                    ChatAskedCommand(item: item, words: command, feed: feed).padding(.bottom, ChatType.gap)
                 }
             }
         }
     }
 
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+
+    /// What was allowed or not, where the line has only a part of it.
+    private var command: String? {
+        guard item.state == "answered", item["diff"] == nil, let code = item["code"]?.string else { return nil }
+        let whole = code.trimmingCharacters(in: .newlines)
+        return item["short"] != nil || whole.contains(where: \.isNewline) ? whole : nil
+    }
 
     /// Each question with its answer behind it, whole.
     private var questions: some View {
@@ -2045,25 +2070,35 @@ struct ChatAskLine: View {
     }
 
     private var line: some View {
-        Button {
-            toggle()
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: ChatType.gap) {
-                let sign = ChatAsk.sign(item)
-                Image(systemName: sign).chatFont(size: 14)
-                    .foregroundStyle(sign == "checkmark.circle" ? Ink.done : Ink.tertiary)
-                    .frame(width: mark)
-                Text(
-                    verbatim: ChatAsk.line(
-                        item, said: said, me: me, device: device)
-                )
-                .chatFont(size: ChatType.line).lineLimit(whole ? nil : 1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .foregroundStyle(Ink.secondary).frame(minHeight: ChatType.row).contentShape(.rect)
+        HStack(alignment: .firstTextBaseline, spacing: ChatType.gap) {
+            let sign = ChatAsk.sign(item)
+            Image(systemName: sign).chatFont(size: 14)
+                .foregroundStyle(sign == "checkmark.circle" ? Ink.done : Ink.tertiary)
+                .frame(width: mark)
+            Text(
+                verbatim: ChatAsk.line(
+                    item, said: said, me: me, device: device)
+            )
+            .chatFont(size: ChatType.line).lineLimit(whole && command == nil ? nil : 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("ask-line-" + item.id)
+        .frame(minHeight: ChatType.row)
+    }
+}
+
+/// What a card had asked to run, under the line it left: a few lines of it, and all at a press.
+private struct ChatAskedCommand: View {
+    let item: ChatItem
+    let words: String
+    let feed: ChatFeed
+    @Environment(\.chatWidth) private var width
+    @ChatMetric private var letter = ChatType.small * 0.6
+    private static let inset: CGFloat = 12
+
+    var body: some View {
+        let room = min(width > 0 ? width - 2 * Measure.edge : 340, ChatType.measure) - 2 * Self.inset
+        ChatRanCommand(item: item, words: words, feed: feed, letters: max(20, Int(room / max(1, letter))))
+            .padding(Self.inset).background(Plane.raised, in: .rect(cornerRadius: 12))
     }
 }
 

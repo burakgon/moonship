@@ -208,7 +208,8 @@ internal class ChatRan private constructor(private val turn: ChatItem, private v
         data class Pictures(val all: List<ChatPicture>) : Row { override val key get() = "pictures" }
         /** A recording on the computer: its name and how large it is, and where. */
         data class Clip(override val key: String, val words: String, val path: String) : Row
-        data class Answer(override val key: String, val sign: Sign, val words: String, val who: String?) : Row
+        /** [why] its agent had asked, where the card is here. */
+        data class Answer(override val key: String, val sign: Sign, val words: String, val who: String?, val why: String? = null) : Row
         data class Note(override val key: String, val words: String) : Row
     }
 
@@ -235,7 +236,8 @@ internal class ChatRan private constructor(private val turn: ChatItem, private v
         ran.optJSONArray("answers").objects().forEachIndexed { at, told ->
             val who = told.word("by")?.ifEmpty { null }?.let { if (it == me) say(R.string.chat_you, there) else it }
             val (sign, words) = answer(told, items, said)
-            add(Row.Answer("answer-$at", sign, words, who))
+            val why = items.firstOrNull { it.kind == "ask" && it.id == told.word("ask") }?.let { AskedFor.stays(it.json) }
+            add(Row.Answer("answer-$at", sign, words, who, why?.let { visible(it.lines().joinToString("\n", transform = said), breaks = false) }))
         }
         when (turn.json.word("access")) {
             "auto" -> R.string.access_auto

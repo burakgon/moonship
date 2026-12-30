@@ -279,7 +279,7 @@ class ChatRanTest {
         is ChatRan.Row.Rest -> listOfNotNull(row.words, row.failed).joinToString(" | ")
         is ChatRan.Row.Pictures -> "pictures " + row.all.joinToString { it.id }
         is ChatRan.Row.Clip -> "${row.words} | ${row.path}"
-        is ChatRan.Row.Answer -> listOfNotNull("${row.sign}", row.words, row.who).joinToString(" | ")
+        is ChatRan.Row.Answer -> listOfNotNull("${row.sign}", row.words, row.why, row.who).joinToString(" | ")
         is ChatRan.Row.Note -> row.words
     }
 
@@ -357,6 +357,14 @@ class ChatRanTest {
         assertEquals("Refused | Never allow git push | MacBook", said("never"))
         assertEquals("Refused | <Never allow git push> | MacBook", said("never", turkish = true))
         assertEquals("Refused | Something else: git push | MacBook", said("else"))
+    }
+
+    /** Under what was allowed stands why the agent had asked, where its card is here. */
+    @Test fun anAnswerSaysWhyItWasAskedFor() {
+        val card = """{"id":"a","kind":"ask","at":2,"of":"allow","turn":"t","state":"answered","code":"node","why":"For a sub-agent: Planner\nThe sandbox blocked it."}"""
+        val told = turn(""""line":"answers","allowed":2,"answers":[{"ask":"a","said":"yes","what":"node","by":"MacBook"},{"ask":"b","said":"yes","what":"make"}]""")
+        assertEquals(listOf("Allowed | Allowed node | The sandbox blocked it. | MacBook", "Allowed | Allowed make"), rows(false, told, card).map(::told))
+        assertEquals("Allowed | node için izin verildi | <The sandbox blocked it.> | MacBook", rows(true, told, card).map(::told).first())
     }
 
     /** Nothing in a command, or in a name, can pass for something else. */

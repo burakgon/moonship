@@ -297,9 +297,10 @@ fn edit_of(ask: &super::model::Item) -> Option<(&str, bool)> {
     edit.then_some((code, false))
 }
 
-/// The most lines of a reason under what is asked: a longer one stands under
-/// the command; how high the first is with the room over it, and each more.
-const SAYS_MOST: usize = 3;
+/// The most lines of a reason under what is asked, so that one of a sentence
+/// or two is read first in a narrow pane, too: a longer one stands under the
+/// command; how high the first is with the room over it, and each more.
+const SAYS_MOST: usize = 5;
 const SAYS: (f64, f64) = (21., 18.);
 
 /// The reason of a card in the lines that stand right under what it asks,
@@ -1683,6 +1684,9 @@ pub(super) mod tests {
         assert_eq!((two.says.join("|"), two.why.join("|")), ("Remove what was built".to_owned(), "Runs outside the sandbox.".to_owned()));
         let long = format!(r#","code":"rm -rf dist","why":"{}""#, "It is told at length. ".repeat(20));
         assert_eq!((card(&long, 420.).says.len(), card(&long, 420.).why.len() > SAYS_MOST), (0, true));
+        // One of two sentences is read first in a narrow pane, too.
+        let short = card(&format!(r#","code":"rm -rf dist","why":"{}""#, "It is told at length. ".repeat(10)), 380.);
+        assert!((4..=SAYS_MOST).contains(&short.says.len()) && short.why.is_empty(), "{:?}", short.says);
         // With nothing between them it is one.
         let bare = card(r#","why":"It may then write in /srv.\nIt may then read /etc.""#, 700.);
         assert_eq!((bare.says.len(), bare.why.len()), (2, 0));

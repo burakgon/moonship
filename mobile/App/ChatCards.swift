@@ -450,7 +450,7 @@ struct ChatApprovalCard: View {
     @Environment(\.chatHeight) private var chat
     @Environment(\.dynamicTypeSize) private var size
     @Environment(Fleet.self) private var fleet
-    private var room: CGFloat { min(sevenLines, max(96, chat / 3)) }
+    private var room: CGFloat { min(sevenLines + (reason.over.isEmpty ? 0 : 54), max(96, chat / 3)) }
     /// When what was in the field went, or the last of what was said for it.
     @State private var emptied: ContinuousClock.Instant?
     @State private var position = ScrollPosition(idType: String.self)
@@ -475,6 +475,9 @@ struct ChatApprovalCard: View {
         guard let code = asked["code"]?.string, !code.isEmpty else { return [] }
         return Self.lines(code, drawn: asked["drawn"]?.bool == true).map { ($0, 0) }
     }
+
+    /// What is read before that, and what under it.
+    private var reason: (over: String, under: String) { ChatAsk.reason(asked, over: !lines.isEmpty) }
 
     /// What the card of a change to `what` asks. One that takes just that
     /// away, whole, is no edit.
@@ -805,6 +808,12 @@ struct ChatApprovalCard: View {
             Text(verbatim: ChatVisible.text(what)).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true).padding(.bottom, 6).id("what")
         }
+        let reason = reason
+        if !reason.over.isEmpty {
+            Text(verbatim: ChatVisible.text(ChatWords.shared.lines(reason.over))).font(.footnote)
+                .foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+                .accessibilityIdentifier("ask-reason").id("reason")
+        }
         ForEach(Array(lines.enumerated()), id: \.offset) { at, line in
             codeLine(line, first: at == 0, last: at == lines.count - 1).id("line-\(at)")
         }
@@ -824,7 +833,7 @@ struct ChatApprovalCard: View {
                 .fixedSize(horizontal: false, vertical: true).padding(.top, at == 0 ? 0 : 6)
                 .accessibilityIdentifier("ask-folder-\(at)").id("folder-\(at)")
         }
-        let said = ["why": ChatAsk.why(asked), "partial": asked["partial"]?.string ?? ""]
+        let said = ["why": reason.under, "partial": asked["partial"]?.string ?? ""]
         ForEach(["why", "partial"].filter { said[$0]?.isEmpty == false }, id: \.self) { member in
             Text(verbatim: ChatVisible.text(ChatWords.shared.lines(said[member] ?? ""))).font(.footnote)
                 .foregroundStyle(member == "partial" ? Ink.waitingText : Ink.secondary)
