@@ -58,7 +58,7 @@ impl Talk {
     /// Whether the card in front is an approval whose no, or whose notes,
     /// what is said goes with.
     fn reason_may_be_said(&self) -> bool {
-        let approval = self.open_ask().is_some_and(|ask| ask.str("of") == "allow" && !super::asking::of_trust(ask));
+        let approval = self.open_ask().is_some_and(|ask| ask.str("of") == "allow" && !super::asking::takes_no_words(ask));
         approval && (self.note_is_heard() || self.refusable() && !self.a_message())
     }
 

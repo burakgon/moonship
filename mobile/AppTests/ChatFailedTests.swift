@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 
 @testable import Moonship
 @testable import MoonshipBridge
@@ -280,5 +281,74 @@ import Testing
         try await talk.until { !talk.shows("chat-going-snooze") && talk.shows("chat-going-now") }
         try await talk.press("session-undo")
         try await talk.until { talk.computer.asked("restore") == [["restore", row.word]] }
+    }
+
+    // MARK: Signing in
+
+    /// Nobody is signed in: the agent's own sign-in goes on in the chat (0.57). A code to type on its page is
+    /// copied as that opens, one that its page shows is given on a card, and no Terminal is needed.
+    @Test func signingInGoesOnInTheChat() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        let out = "Codex is not signed in on this computer."
+        talk.begin(with: said(note("signin", out, [("sign-in-here", "Sign In")])))
+        talk.plan(["signin": true, "signs": ["id": "n1"]])
+        try await talk.appear()
+        #expect(!talk.shows("chat-blocked-action") && !talk.shows("note-signs-n1"))
+        try await talk.press("note-action-sign-in-here")
+        try await talk.until { talk.asked("act").count == 1 }
+        #expect(talk.asked("act").first?["action"] as? String == "sign-in-here")
+        #expect(talk.asked("act").first?["id"] as? String == "n1")
+
+        talk.plan(["signin": true, "signs": ["id": "n1", "says": "Waiting for you to sign in."]])
+        let page = "https://auth.openai.com/codex/device"
+        _ = try await talk.ask([
+            "id": "k1", "of": "link", "signs": "codex", "types": "LAB1-23456", "server": "Codex", "url": page, "what": page,
+            "title": "Sign in to Codex with the code LAB1-23456: open the page and type it there.",
+        ])
+        try await talk.until { talk.shows("note-signs-n1") && talk.shows("ask-page-code") }
+        #expect(talk.reads(ChatWords.local("Waiting for you to sign in.")) && talk.reads("LAB1-23456"))
+        #expect(talk.reads(String(localized: "Sign in to \("Codex")")) && !talk.shows("ask-page") && !talk.shows("ask-server"))
+        // It opens as often as it is pressed, and nothing is answered by that.
+        for _ in 0..<2 {
+            UIPasteboard.general.string = ""
+            try await talk.press("ask-page-open")
+            #expect(talk.fleet.link?.url.absoluteString == page && UIPasteboard.general.string == "LAB1-23456")
+            talk.fleet.link = nil
+        }
+        #expect(talk.asked("answer").isEmpty && !talk.shows("ask-page-done"))
+        #expect(talk.label("ask-decline") == String(localized: "Cancel"))
+
+        let item = try await talk.ask(
+            [
+                "id": "k2", "of": "secret", "signs": "claude", "title": "Sign in to Claude Code",
+                "why": "Sign in on the page, then paste the code it shows here.",
+                "url": "https://claude.ai/oauth/authorize?code=true",
+                "fields": [["id": "CODE", "name": "Code", "needed": true]],
+            ], over: "k1", now: "gone")
+        try await talk.until { talk.shows("ask-key-CODE") }
+        #expect(talk.reads(ChatWords.local("Sign in on the page, then paste the code it shows here.")))
+        #expect(talk.label("ask-key-save") == String(localized: "Sign In") && talk.shows("ask-key-open"))
+        talk.feed.keys[item.id, "CODE"] = "right#one"
+        try await talk.press("ask-key-save")
+        try await talk.until { talk.asks.isEmpty }
+        #expect(talk.asked("answer").last?["secret"] as? [String: String] == ["CODE": "right#one"])
+    }
+
+    /// Where no failure says it, the line over the field does; a computer from before 0.57 leads to its Terminal.
+    @Test func theLineOverTheFieldSignsInWhereItsComputerCan() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.plan(["signin": true, "signs": [String: Any]()])
+        try await talk.appear()
+        try await talk.until { talk.shows("chat-blocked-action") }
+        #expect(talk.label("chat-blocked-action") == String(localized: "Sign In"))
+        try await talk.press("chat-blocked-action")
+        try await talk.until { talk.asked("act").count == 1 }
+        #expect(talk.asked("act").first?["action"] as? String == "sign-in-here" && talk.asked("act").first?["id"] == nil)
+        talk.plan(["signin": true])
+        try await talk.until { talk.label("chat-blocked-action") == String(localized: "Sign In in Terminal") }
+        try await talk.press("chat-blocked-action")
+        try await talk.until { talk.asked("form").count == 1 }
     }
 }

@@ -35,6 +35,7 @@ import com.bgnresearch.moonship.kit.PlainAnswer
 import com.bgnresearch.moonship.kit.SheetCard
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.grown
+import com.bgnresearch.moonship.kit.tells
 
 // Why a turn failed (0.51): the program says it in one plain sentence, with the agent's own words beside it and what helps, the most useful first. Some of that it does itself;
 // the rest is this app's: it knows the accounts, the list of models and the Terminal.
@@ -53,6 +54,8 @@ internal class ChatFailure(val kind: String, val name: String?, val until: Long?
 /** What this app does itself of what helps. */
 internal object Helps {
     const val SIGN_IN = "sign-in"
+    /** The agent's own sign-in, right in the chat (0.57): its program begins it. */
+    const val SIGN_IN_HERE = "sign-in-here"
     const val ACCOUNT = "other-account"
     const val MODEL = "other-model"
     const val GO_ON = "go-on"
@@ -99,6 +102,7 @@ internal fun NoteActs(room: ChatRoom, item: ChatItem) {
             else WordButton(name, "act-${item.id}-$id", enabled = enabled, press = press)
         }
     }
+    room.signsSay(item.id)?.let { says -> saidSentences(says).let { Text(it, Modifier.testTag("note-signs-${item.id}").tells(it), color = ink.muted, style = Type.second) } }
     room.actProblem[item.id]?.let { Text(said(it), Modifier.testTag("act-problem-${item.id}"), color = ink.muted, style = Type.second) }
 }
 

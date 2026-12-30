@@ -101,6 +101,22 @@ class ChatSecretTest {
         assertFalse(phone.store.held.values.any { key in it })
     }
 
+    /** The code of the agent's own sign-in (0.57) stands on the same cards: one where it is pasted, one where it is shown. */
+    @Test fun aSignInIsToldFromAKeyAndFromAServersPage() {
+        fun ask(change: JSONObject.() -> Unit) = askOf(toldItem(card().apply(change), JSONObject().put("phase", "asking")))
+        assertTrue((ask { put("signs", "claude") } as ChatAsk.Secret).signs)
+        assertFalse((ask {} as ChatAsk.Secret).signs)
+        fun types(change: JSONObject.() -> Unit) = (ask { put("of", "link").put("server", "Codex").put("types", "LAB1-23456").apply(change) } as ChatAsk.Link).types
+        assertEquals("LAB1-23456", types { put("signs", "codex") })
+        assertNull("no server says what to type", types {})
+        // What is written under it is a message, and no reason for its Cancel.
+        fun words(change: JSONObject.() -> Unit) = (ask { put("of", "allow").put("choices", JSONArray("""[{"id":"decline","name":"Cancel","no":true}]""")).apply(change) } as ChatAsk.Allow).takesWords
+        assertEquals(listOf(true, false), listOf(words {}, words { put("signs", "codex") }))
+        val out = JSONObject("""{"phase":"quiet","signin":true,"signs":{"id":"n1","says":"Waiting for you to sign in."}}""")
+        val signs = toldLine(state = out).state!!.signs!!
+        assertEquals("n1" to "Waiting for you to sign in.", signs.note to signs.says)
+    }
+
     @Test fun whatStaysOfItNamesTheKey() {
         fun word(change: JSONObject.() -> Unit) = keptWord(toldItem(card("q1", """{"id":"A","name":"user"}""", """{"id":"B","name":"password","secret":true}""").apply(change), JSONObject().put("phase", "quiet")))
         assertEquals(KeptWord(R.string.secret_kept, listOf("user", "password")), word { put("state", "answered").put("answer", JSONObject("""{"by":"MacBook","secret":["A","B"]}""")) })

@@ -192,9 +192,9 @@ enum ChatAsk {
     }
 
     /// The no of an approval that words can go with: what to do instead. The
-    /// question of trust takes none, and what only the Terminal answers has none.
+    /// question of trust and a sign-in take none, and what only the Terminal answers has none.
     static func no(_ card: ChatItem?) -> String? {
-        guard let card, card["trust"]?.bool != true else { return nil }
+        guard let card, card["trust"]?.bool != true, card["signs"] == nil else { return nil }
         return (card["choices"]?.array ?? []).first { $0["no"]?.bool == true }?["id"]?.string
     }
 
@@ -1014,7 +1014,7 @@ struct ChatBlocked: View {
             feed.items.contains { $0.kind == "note" && ChatNote.actions($0).contains { helps.contains($0.id) } }
         }
         let limit = feed.state?["limit"].flatMap { $0 == .null ? nil : $0 }
-        if feed.state?["signin"]?.bool == true, !noted("signin", "sign-in") { return .signIn }
+        if feed.state?["signin"]?.bool == true, !noted("signin", "sign-in", "sign-in-here") { return .signIn }
         if feed.planStands { return .going }
         if feed.state?.can.contains("move") != true, let limit, let until = limit["until"]?.number,
             until > Date().timeIntervalSince1970 * 1000, !noted("continue-at-reset", "go-on")
@@ -1038,8 +1038,9 @@ struct ChatBlocked: View {
         switch Self.block(host: host, terminal: terminal, feed: feed) {
         case .signIn:
             NetLine(
-                .needsYou, text: Text("\(name) is not signed in on this computer."),
-                actionTitle: Text("Sign In in Terminal"), actionID: "chat-blocked-action"
+                .needsYou,
+                text: feed.signsSay(of: nil).map { Text(verbatim: $0) } ?? Text("\(name) is not signed in on this computer."),
+                actionTitle: feed.signsHere ? Text("Sign In") : Text("Sign In in Terminal"), actionID: "chat-blocked-action"
             ) {
                 feed.signIn()
             }

@@ -583,6 +583,8 @@ pub struct Talk {
     pub(super) going: super::going_on::Line,
     /// What was begun about a turn that failed.
     pub(super) mending: super::failure::Mending,
+    /// A sign-in that was begun here, which its program goes on with (0.57).
+    pub(super) begun: Option<super::signs::Begun>,
     /// The notes on the lines of its plans.
     pub(super) plans: super::plan_notes::Plans,
     /// The files that stayed behind which are brought from here, where they
@@ -924,6 +926,7 @@ impl Talk {
             waker,
             going: Default::default(),
             mending: Default::default(),
+            begun: None,
             plans: super::plan_notes::Plans::new(name.filter(|_| !followed)),
             brings: None,
             bringing: Vec::new(),
@@ -2708,8 +2711,8 @@ impl Talk {
                     let _ = writeln!(out, "talk-{} {}/{what} {} {} {} {} {name}", below.of, row.id, x + px(left), y + px(top), px(wide), px(super::below::BUTTON));
                 }
             }
-            if let Body::Ways { ways, says } = &row.body {
-                super::failure::describe(&row.id, (ways, *says), (x, y), scale, out);
+            if let Body::Ways { ways, says, .. } = &row.body {
+                super::failure::describe(&row.id, (ways, says), (x, y), scale, out);
             }
             // A note's sign, by its tone, and its buttons.
             if let Body::Note { laid, tone, actions } = &row.body {
@@ -3417,7 +3420,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.text(line(left, top, wide), name, Style::Section, Align::Start, if lit { t.accent() } else { c.label });
             }
         }
-        Body::Ways { ways, says } => super::failure::paint(p, t, Rect { x, y, width: w, height: h }, &row.id, (ways, *says), hovered),
+        Body::Ways { ways, says, under } => super::failure::paint(p, t, Rect { x, y, width: w, height: h }, &row.id, (ways, says, *under), hovered),
         Body::Text { laid } | Body::Thought { laid } if row.height < laid.height - 0.5 => {
             // A long answer folded: its beginning, fading into the ground.
             let inner = intersect(clip, Rect { x: x - px(4.), y, width: w + px(8.), height: h });

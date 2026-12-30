@@ -31,6 +31,7 @@ use crate::codex::apart::Apart;
 use crate::codex::parent;
 use crate::sys;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// How many turns and items the server tells of at once, at most.
@@ -693,7 +694,32 @@ impl Joined {
             own.signin = out;
             self.events.push(Event::State(J::obj().with("signin", if out { J::from(true) } else { J::Null })));
         }
+        if !out && let Some(note) = self.own_mut().and_then(|own| own.signs.take()) {
+            self.events.push(Event::Gone(vec![note]));
+        }
         Ok(!out)
+    }
+
+    /// Nobody is signed in: what waits came to nothing, and a note under it
+    /// says why and what helps, once.
+    fn signed_out(&mut self) {
+        let mut refused = self.out.refuse(own::SIGNIN);
+        if refused.is_empty() {
+            return;
+        }
+        for event in &mut refused {
+            if let Event::Set(message) = event {
+                message.remove("why");
+                message.set(failed::REFUSED, failed::Kind::SignIn.word());
+            }
+        }
+        self.events.extend(refused);
+        self.notes += 1;
+        let id = format!("note-signin-{}-{}", self.notes, &crate::chat::journal_id()[..8]);
+        if let Some(before) = self.own_mut().and_then(|own| own.signs.replace(id.clone())) {
+            self.events.push(Event::Gone(vec![before]));
+        }
+        self.set(failed::signed_out(crate::agents::Agent::Codex).on(J::obj().with("id", id)));
     }
 
     /// The process of the server this speaks with.
@@ -1825,7 +1851,7 @@ impl Joined {
             return false;
         }
         if signin && !self.signed_in(now + JOIN).unwrap_or(false) {
-            self.events.extend(self.out.refuse(own::SIGNIN));
+            self.signed_out();
             return false;
         }
         !self.session.is_empty() || self.begin(now)
@@ -2113,6 +2139,13 @@ impl Driver for Joined {
 
     fn conversation(&self) -> Option<String> {
         self.own_ref().is_none().then(|| self.session.clone())
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        match self.holder {
+            Holder::Terminal { pid, .. } => crate::codex::home(pid),
+            Holder::Chat(_) => None,
+        }
     }
 
     fn may_open(&mut self, what: &open::Open) -> Result<(), open::Refusal> {

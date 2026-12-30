@@ -6,7 +6,9 @@
 //! with its name under them. A page is opened by a
 //! press alone, in the person's own browser, once its whole address was in
 //! sight: where it is stands before it in the letters the web itself writes a
-//! name in, so that none of another script passes for one of it.
+//! name in, so that none of another script passes for one of it. A page to
+//! sign the agent itself in on stands on the same card, with the code to type
+//! there in the place of its address (0.57, `signs.rs`).
 
 use super::asking::{Asking, prose};
 use super::fields;
@@ -29,7 +31,14 @@ pub(super) fn heard(ask: &mut J) {
     if of == LINK {
         let url = ask.str("url").unwrap_or_default().to_owned();
         ask.set("what", place(&url));
-        ask.set("code", url);
+        match ask.str("types").filter(|_| super::signs::is(ask)).map(str::to_owned) {
+            // Clients of before have all of it in the title.
+            Some(code) => {
+                ask.set("title", format!("Sign in to {}", ask.str("server").unwrap_or_default()));
+                ask.set("code", code);
+            }
+            None => ask.set("code", url),
+        }
     }
     // What stands there for a client that knows no form is not for this one.
     let form = of == FORM && !ask.arr("fields").is_empty();
@@ -54,7 +63,7 @@ pub(super) fn is(ask: &J) -> bool {
     ask.get("asks").is_some()
 }
 
-fn of_page(ask: &J) -> bool {
+pub(super) fn of_page(ask: &J) -> bool {
     ask.str("asks") == Some(LINK)
 }
 
@@ -64,13 +73,34 @@ pub(super) fn stands(ask: &mut J, asking: Option<&Asking>) {
     if !of_page(ask) {
         return;
     }
-    let choice = |id: &str, name: &str| J::obj().with("id", id).with("name", name);
+    // Of a sign-in the agent says itself that it is done.
+    let (opened, signs) = (asking.is_some_and(|a| a.opened), super::signs::is(ask));
+    let done = (opened && !signs).then(|| J::obj().with("id", DONE).with("name", "Done").with("main", true));
+    let open = J::obj().with("id", OPEN).with("name", if opened { "Open Again" } else { "Open Page" }).with("main", done.is_none());
     let no = ask.arr("choices").iter().filter(|choice| choice.flag("no")).cloned();
-    let opened = asking.is_some_and(|a| a.opened);
-    let first = if opened { vec![choice(DONE, "Done").with("main", true), choice(OPEN, "Open Again")] } else { vec![choice(OPEN, "Open Page").with("main", true)] };
-    let choices: Vec<J> = first.into_iter().chain(no).collect();
-    ask.set("why", if opened { "Opened in your browser." } else { "It opens in your browser." });
+    let choices: Vec<J> = done.into_iter().chain([open]).chain(no).collect();
+    let why = match (signs, opened) {
+        (false, false) => "It opens in your browser.",
+        (false, true) => "Opened in your browser.",
+        (true, false) => "The page opens in your browser, with this code copied: paste it there. The chat goes on by itself.",
+        (true, true) => "The page is open in your browser, and this code is copied: paste it there. The chat goes on by itself.",
+    };
+    ask.set("why", why);
     ask.set("choices", choices);
+}
+
+/// The page of a sign-in that this very window can open: once more, for it
+/// opened by itself.
+pub(super) fn opens_again(ask: &mut J) {
+    let again = J::obj().with("id", OPEN).with("name", "Open Again").with("main", true);
+    let choices: Vec<J> = std::iter::once(again).chain(ask.arr("choices").iter().cloned()).collect();
+    ask.set("choices", choices);
+}
+
+/// Its page was opened. What stands by now where that was pressed is not for
+/// the second press of a double one.
+pub(super) fn opens(asking: &mut Asking) {
+    (asking.opened, asking.came) = (true, Some(std::time::Instant::now()));
 }
 
 /// What the line of it says in the conversation once it was answered, with
@@ -95,12 +125,16 @@ pub(super) fn over(ask: &Item) -> Option<String> {
 impl Talk {
     /// Opens the page the card asks for in the person's own browser.
     pub(super) fn open_page(&mut self) {
-        let Some(url) = self.open_ask().filter(|ask| of_page(&ask.j)).and_then(|ask| ask.j.str("url")).map(str::to_owned) else { return };
+        let Some(ask) = self.open_ask().map(|ask| ask.j.clone()) else { return };
+        let signs = super::signs::is(&ask);
+        let own = ask.str("url").filter(|_| of_page(&ask));
+        let Some(url) = own.or_else(|| self.page_back_here().filter(|_| signs)).map(str::to_owned) else { return };
+        if signs {
+            return self.opens_to_sign_in(url, ask.str("types").map(str::to_owned));
+        }
         self.wants.push(Want::OpenOutside(self.terminal, url));
-        // Done and Open Again stand by now where this was pressed: the second
-        // press of a double one is for neither.
         if let Some(asking) = &mut self.asking {
-            (asking.opened, asking.came) = (true, Some(std::time::Instant::now()));
+            opens(asking);
         }
     }
 }

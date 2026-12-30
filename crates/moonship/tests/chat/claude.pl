@@ -59,6 +59,26 @@ logged('parent', getppid());
 logged('mark', $ENV{MOONSHIP_CHAT} // '', 'token', defined $ENV{OSC7577_TOKEN} ? 'yes' : 'no');
 # Whether it may show its list of sessions, as the variable that turns it off has it.
 logged('list', $ENV{CLAUDE_CODE_DISABLE_AGENT_VIEW} // 'unsaid');
+# Its own sign-in, over pipes in the words of 2.1.358: it takes the code `right#one`. Who is signed in then stands in
+# `signed-in` of its home, as `authorizes` there has it; one that runs already does not hear of it.
+sub signed_in { open my $from, '<', "$ENV{HOME}/signed-in" or return; my $who = <$from> // ''; $who =~ s/\s+$//; return $who }
+my $out = !defined signed_in();
+if (@ARGV > 1 && "$ARGV[0] $ARGV[1]" eq 'auth login') {
+    print "Opening browser to sign in\xe2\x80\xa6\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?code=true&state=s1\nPaste code here if prompted > ";
+    while (defined(my $code = <STDIN>)) {
+        $code =~ s/\s+$//;
+        if ($code eq 'right#one') {
+            my $who = 'ada@example.com';
+            if (open my $says, '<', "$ENV{HOME}/authorizes") { $who = <$says> }
+            open my $to, '>', "$ENV{HOME}/signed-in" or die "signed-in: $!"; print $to $who; close $to;
+            print "Login successful.\n";
+            exit 0;
+        }
+        if ($code =~ /#/) { print STDERR "Couldn't log in: That code wasn't accepted. Sign in again to get a new code.\n"; exit 1 }
+        print "That doesn't look like the full code. Copy all of it, including the # in the middle.\n";
+    }
+    sleep 1 while 1;
+}
 # Asked to write something beside every conversation, it answers with what stands in `writes` of its home, once it
 # kept what it was given in `given`.
 if ("@ARGV" =~ /--output-format json --no-session-persistence/) {
@@ -1782,7 +1802,7 @@ sub turn {
         out({ type => 'assistant', parent_tool_use_id => undef, error => 'rate_limit', message => { id => $msg, model => '<synthetic>', content => [{ type => 'text', text => "You've hit your limit" }] }, common() });
         return finish($uuid, subtype => 'success', is_error => JSON::PP::true, api_error_status => 429, result => "You've hit your limit");
     }
-    if ($word eq 'signin') {
+    if ($word eq 'signin' && ($out || !defined signed_in())) {
         out({ type => 'assistant', parent_tool_use_id => undef, error => 'authentication_failed', message => { id => $msg, model => '<synthetic>', content => [{ type => 'text', text => 'Invalid API key · Please run /login' }] }, common() });
         return finish($uuid, is_error => JSON::PP::true, result => 'Invalid API key · Please run /login');
     }
@@ -1939,7 +1959,7 @@ while (defined(my $in = take())) {
                 models => [{ value => 'default', resolvedModel => 'claude-opus-5-5', displayName => 'Default (recommended)', description => 'Opus 5.5 · For complex work and everyday tasks', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true,
                              -e "$ENV{HOME}/switches" ? (supportsFastMode => JSON::PP::true) : () },
                            { value => 'haiku', resolvedModel => 'claude-haiku-5-5', displayName => 'Haiku 5.5', description => 'Fastest for quick answers', supportedEffortLevels => ['low', 'high'] }],
-                current_permission_mode => $mode, pid => $$ } } });
+                current_permission_mode => $mode, pid => $$, defined signed_in() ? (account => { email => signed_in(), subscriptionType => 'max', tokenSource => 'claude.ai', apiProvider => 'firstParty' }) : () } } });
         } elsif ($sub eq 'rename_session') {
             # Named before anything was said, it is written down with the first message; `unnamed` in its home: it will not.
             my $name = $in->{request}{title};
@@ -1976,6 +1996,7 @@ while (defined(my $in = take())) {
             # Its MCP servers are those in `claude-mcp`. A pasted address signs in to one, which is connected once
             # Claude Code is asked to connect it again.
             my ($told, $name) = ({}, $in->{request}{serverName} // '');
+            if ($sub eq 'get_usage' && defined signed_in()) { $told = { subscription_type => 'max', rate_limits_available => JSON::PP::true, rate_limits => { limits => [{ kind => 'weekly_all', group => 'weekly', percent => 38, resets_at => '2027-01-05T21:00:00+00:00', scope => undef, is_active => JSON::PP::true }] } } }
             if ($sub eq 'mcp_authenticate') { $told = { authUrl => 'https://login.example/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A9%2Fcallback&state=s1', callbackExpected => JSON::PP::true } }
             $main::signed{$name} = 1 if $sub eq 'mcp_oauth_callback_url';
             $main::joined{$name} = $main::signed{$name} if $sub eq 'mcp_reconnect';

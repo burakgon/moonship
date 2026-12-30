@@ -1,8 +1,9 @@
 //! What each coding agent's plan has left, as the agent's own program tells
 //! it: Claude Code answers a control request, Codex a request to its server,
 //! Antigravity a command of its own. Moonship reads no token of theirs, sends
-//! no message to a model and saves no session; what identifies an account
-//! in their answers (an address, an organisation, an id) is never kept.
+//! no message to a model and saves no session. Of what identifies an account
+//! in their answers its address alone is kept, beside what its plan has left,
+//! in a folder that its user alone can read; no organisation and no id.
 
 pub mod alerts;
 mod antigravity;
@@ -615,6 +616,9 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     let (told, who, tells) = ask();
     // Its time is when it was told: who waited for it began before.
     let read = now();
+    if !who.is_empty() {
+        knows(&folder, &runs, &who);
+    }
     if tells {
         ends::ask(&runs, &runtime.dir, &ends, fresh);
     }
@@ -642,6 +646,30 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
         let _ = std::fs::remove_file(&asking);
     }
     Ok(tell(&kept))
+}
+
+/// Where it is noted who was signed in last where `runs` keeps its login: a
+/// reading is kept by its login, and goes out of reach with that.
+fn known_at(folder: &Path, runs: &Runs) -> PathBuf {
+    folder.join(format!("{:016x}.who", kept_as(runs.agent, &runs.env, "")))
+}
+
+fn knows(folder: &Path, runs: &Runs, who: &str) {
+    let file = known_at(folder, runs);
+    if read_kept(&file).as_deref() == Some(who) {
+        return;
+    }
+    let partial = file.with_extension(format!("who.{}", std::process::id()));
+    if std::fs::write(&partial, who).and_then(|()| std::fs::rename(&partial, &file)).is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+}
+
+/// Who was signed in there last, as far as a reading told it: an address, or
+/// nothing.
+pub(crate) fn last_known(runs: &Runs) -> String {
+    let folder = crate::runtime::Runtime::locate().dir.join("plans");
+    read_kept(&known_at(&folder, runs)).filter(|who| who.contains('@')).unwrap_or_default()
 }
 
 /// What is told in place of "signed out" by one that asked in the background

@@ -33,7 +33,10 @@ const HIGH: f64 = 32.;
 const OVER: f64 = 8.;
 const APART: f64 = 8.;
 /// How high its row of buttons is.
-pub const ROW: f64 = OVER + HIGH;
+const ROW: f64 = OVER + HIGH;
+/// The room between them and what is said beside them, or under them.
+const BESIDE: f64 = 12.;
+const UNDER: f64 = 6.;
 /// How long the name of a model is at most that the button says.
 const NAMED: usize = 24;
 /// Said beside the button while a sign-in begun here is on its way.
@@ -52,10 +55,20 @@ pub struct Helps {
     pub others: bool,
     /// Another model can be chosen.
     pub models: bool,
-    /// The failure whose sign-in was begun here.
+    /// The failure whose sign-in was begun here, away from the chat; and one
+    /// whose sign-in its program has under way, with where that is.
     pub signing: Option<String>,
+    pub signs: Option<(String, String)>,
     /// The failure another model was chosen after, and what that is called.
     pub chosen: Option<(String, String)>,
+}
+
+impl Helps {
+    /// What stands beside the button of the failure `note`.
+    pub fn says(&self, note: &str) -> Option<String> {
+        let signs = self.signs.as_ref().filter(|(of, _)| of == note).map(|(_, says)| says.clone());
+        signs.or_else(|| (self.signing.as_deref() == Some(note)).then(|| GOES_ON.to_owned()))
+    }
 }
 
 /// What a person began about a failure, between frames.
@@ -175,11 +188,22 @@ pub fn goes_on_with(model: &str) -> String {
     if model.is_empty() || model.chars().count() > NAMED { "Continue".to_owned() } else { format!("Continue with {model}") }
 }
 
-/// The buttons of a failure: the first that helps, and the dots for the rest.
-pub fn row(ways: &[(String, String)], signing: bool) -> Option<Body> {
+/// The buttons of a failure: the first that helps, and the dots for the rest;
+/// with what is said of it beside them, or under them in lines where `width`
+/// has no room for it there; and how high all of that is.
+pub fn row(ways: &[(String, String)], says: Option<String>, width: f64) -> Option<(Body, f64)> {
     let first = ways.first()?.clone();
     let more = (ways.len() > 1).then(|| (MORE.to_owned(), String::new()));
-    Some(Body::Ways { ways: std::iter::once(first).chain(more).collect(), says: signing.then_some(GOES_ON) })
+    let ways: Vec<(String, String)> = std::iter::once(first).chain(more).collect();
+    let under = says.as_deref().is_some_and(|says| beside(&ways) + text::wide(Style::Note, says) > width);
+    let says = says.map_or_else(Vec::new, |says| if under { text::wrap_words(&says, Style::Note, width) } else { vec![says] });
+    let high = if under { ROW + UNDER + says.len() as f64 * text::high(WORDS.line) } else { ROW };
+    Some((Body::Ways { ways, says, under }, high))
+}
+
+/// Where what is said beside the buttons begins.
+fn beside(ways: &[(String, String)]) -> f64 {
+    places(ways).last().map_or(0., |(_, _, left, wide)| left + wide + BESIDE)
 }
 
 /// Each button by what it does, with its left and width in points.
@@ -206,12 +230,14 @@ pub fn at(note: &str, ways: &[(String, String)], x: f64, y: f64) -> Option<Hit> 
     places(ways).into_iter().find(|(_, _, left, wide)| over(*left, *wide)).map(|(id, ..)| Hit::Act(Act::Note(note.to_owned(), id.to_owned())))
 }
 
-/// Draws the row of buttons of `note` in `r`.
-pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, note: &str, (ways, says): (&[(String, String)], Option<&str>), hovered: Option<&Act>) {
+/// Draws the row of buttons of `note` in `r`, and what it `says`: `under` them
+/// or beside them.
+pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, note: &str, (ways, says, under): (&[(String, String)], &[String], bool), hovered: Option<&Act>) {
     let px = |v: f64| p.px(v);
-    let (over, high, mut end) = (px(OVER), px(HIGH), r.x);
+    let (over, high, left) = (px(OVER), px(HIGH), px(beside(ways)));
+    let line = text::high(WORDS.line);
+    let lines: Vec<Rect> = if under { (0..says.len()).map(|n| Rect { x: r.x, y: r.y + px(ROW + UNDER + n as f64 * line), width: r.width + 2, height: px(line) }).collect() } else { vec![Rect { x: r.x + left, y: r.y + over, width: (r.width - left).max(0) + 2, height: high }] };
     let places: Vec<(&str, &str, i32, i32)> = places(ways).into_iter().map(|(id, name, left, wide)| (id, name, px(left), px(wide))).collect();
-    let apart = px(12.);
     for (id, name, left, wide) in places {
         let b = Rect { x: r.x + left, y: r.y + over, width: wide, height: high };
         let state = State::hover(hovered.is_some_and(|act| matches!(act, Act::Note(item, action) if item == note && action == id)));
@@ -219,24 +245,22 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, note: &str, (ways, says)
         if id == MORE {
             p.sized(b, Icon::More, 16., if state.hover { t.chrome.label } else { t.chrome.secondary });
         }
-        end = b.x + b.width;
     }
-    if let Some(says) = says {
-        let left = end + apart;
-        p.text(Rect { x: left, y: r.y + over, width: (r.x + r.width - left).max(0), height: high }, says, Style::Note, Align::Start, t.chrome.secondary);
+    for (says, at) in says.iter().zip(lines) {
+        p.text(at, says, Style::Note, Align::Start, t.chrome.secondary);
     }
 }
 
 /// Tells the buttons as they stand from `(x, y)` on.
-pub fn describe(note: &str, (ways, says): (&[(String, String)], Option<&str>), (x, y): (i32, i32), scale: f64, out: &mut String) {
+pub fn describe(note: &str, (ways, says): (&[(String, String)], &[String]), (x, y): (i32, i32), scale: f64, out: &mut String) {
     use std::fmt::Write as _;
     let px = |v: f64| (v * scale).round() as i32;
     for (id, name, left, wide) in places(ways) {
         let name = if id == MORE { "More" } else { name };
         let _ = writeln!(out, "talk-note-button {note}/{id} {} {} {} {} {name}", x + px(left), y + px(OVER), px(wide), px(HIGH));
     }
-    if let Some(says) = says {
-        let _ = writeln!(out, "talk-note-says {note} 0 0 0 0 {says}");
+    if !says.is_empty() {
+        let _ = writeln!(out, "talk-note-says {note} 0 0 0 0 {}", says.join(" "));
     }
 }
 
@@ -250,7 +274,8 @@ impl Talk {
         let (login, models) = (own.is_some(), !self.model_locked());
         let model = self.model_said();
         let note = self.failure_last();
-        let helps = Helps { login, others, models, signing: self.mending.signing.as_ref().map(|signing| signing.note.clone()), chosen: self.mending.chosen(note, model) };
+        let signs = note.as_ref().and_then(|note| Some((note.clone(), self.sign_in_says(Some(note))?.to_owned())));
+        let helps = Helps { login, others, models, signing: self.mending.signing.as_ref().map(|signing| signing.note.clone()), signs, chosen: self.mending.chosen(note, model) };
         if self.opened.helps != helps {
             self.opened.helps = helps;
             self.opened.rev += 1;
@@ -300,7 +325,7 @@ impl Talk {
                 let words = [sentence(item, told(item, &self.conv)), item.str("more").trim().to_owned()];
                 self.copy(format!("{note}/failure"), words.iter().filter(|words| !words.is_empty()).map(String::as_str).collect::<Vec<_>>().join("\n"));
             }
-            failed::SIGN_IN => self.wants.push(Want::Login(self.terminal, note.to_owned())),
+            _ if self.signs_for(note, action) => {}
             failed::UPDATE => self.wants.push(Want::Update(self.terminal)),
             failed::ACCOUNT => self.wants.push(Want::Another(self.terminal)),
             failed::MODEL => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
@@ -419,8 +444,8 @@ mod tests {
         let built = drawn(&c, all(), false, 600.);
         assert_eq!(told(&built), ("passes".to_owned(), vec!["Claude is overloaded at the moment.".to_owned(), "API Error: 529 Overloaded".to_owned(), "Continue".to_owned()]));
         let row = built.rows.last().unwrap();
-        let Body::Ways { ways, says } = &row.body else { panic!("{row:?}") };
-        assert_eq!((ways[1].0.as_str(), ways.len(), *says), (MORE, 2, None));
+        let Body::Ways { ways, says, under } = &row.body else { panic!("{row:?}") };
+        assert_eq!((ways[1].0.as_str(), ways.len(), says.len(), *under, row.height), (MORE, 2, 0, false, ROW));
         // The button, the dots beside it, and nothing between or over them.
         let spots = places(ways);
         let (_, _, dots, wide) = spots[1];
@@ -506,7 +531,14 @@ mod tests {
         let out = after(OUT, "", "");
         let begun = Helps { signing: Some("n".to_owned()), ..all() };
         assert_eq!(named(&out, &begun), ["Sign In", "Continue", "Continue with Another Agent…"]);
-        assert_eq!(told(&drawn(&out, begun, false, 600.)).1[1..], [format!("Sign In {GOES_ON}")]);
+        assert_eq!(told(&drawn(&out, begun.clone(), false, 600.)).1[1..], [format!("Sign In {GOES_ON}")]);
+        // What has no room beside the buttons stands whole under them.
+        for (width, stands) in [(600., (1, false)), (260., (1, true)), (160., (2, true))] {
+            let narrow = drawn(&out, begun.clone(), false, width);
+            let row = narrow.rows.last().unwrap();
+            let Body::Ways { says, under, .. } = &row.body else { panic!("{row:?}") };
+            assert_eq!(((says.len(), *under), says.join(" ").as_str(), row.height > ROW), (stands, GOES_ON, stands.1), "{width}");
+        }
         // What was there as the failure was first seen is the one that failed.
         let mut mending = Mending::default();
         let seen = |mending: &mut Mending, note: &str, value: &str| mending.chosen(Some(note.to_owned()), (value.to_owned(), value.to_uppercase()));

@@ -87,6 +87,66 @@ fn sign_in_under_a_failed_turn_opens_the_agents_own_and_the_turn_goes_on_once() 
     assert_eq!((starts(&host).len(), went_on(&host, &id)), (1, 1));
 }
 
+/// A chat with the stand-in of `agent`, for which nobody is signed in, once
+/// `words` came to nothing there.
+fn signed_out(host: &Client, agent: &str, stand_in: &str, words: &str) -> App {
+    install_in(host, &format!(".local/bin/{agent}"), stand_in);
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    let orbit = host.0.join("Orbit").canonicalize().unwrap();
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display())).unwrap();
+    std::fs::write(host.0.join("codex-signed-out"), "").unwrap();
+    let chat = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--agent", agent]).current_dir(&orbit).output().unwrap();
+    assert!(chat.status.success(), "{chat:?}");
+    let mut app = super::talking::open(host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask(&format!("commit {words}"));
+    super::talking::press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| app.scene().contains("/sign-in-here "));
+    app
+}
+
+/// Presses the button of its failure.
+fn signs_in(app: &mut App) {
+    let scene = app.scene();
+    let button = scene.lines().filter_map(|line| line.strip_prefix("talk-note-button ")).find_map(|line| line.split(' ').next().filter(|id| id.ends_with("/sign-in-here"))).unwrap_or_else(|| panic!("{scene}"));
+    app.click(&format!("talk-note-button {button}"));
+}
+
+/// Nobody is signed in to Codex: a press in its chat opens the page in the
+/// person's browser, once, and what was written goes by itself after that.
+#[test]
+fn a_signed_out_codex_signs_in_from_its_chat_and_what_was_written_goes() {
+    let host = Client::new();
+    let mut app = signed_out(&host, "codex", include_str!("../chat/shared.pl"), "mend it");
+    signs_in(&mut app);
+    until(|| super::accounts_elsewhere::pages(&mut app).len() == 1);
+    assert!(super::accounts_elsewhere::pages(&mut app)[0].starts_with("https://auth.openai.com/oauth/authorize?"));
+    see(&mut app, "\ntalk-card choice-decline ");
+    assert!(app.scene().contains("Waiting for you to sign in."), "{}", app.scene());
+    std::fs::write(host.0.join("codex-typed"), "").unwrap();
+    until(|| app.scene().contains("You said: mend it"));
+    let scene = app.scene();
+    assert!(!scene.contains("\ntalk-note-button ") && !scene.contains("\ntalk-card ") && !scene.contains("not signed in"), "{scene}");
+    assert_eq!(super::accounts_elsewhere::pages(&mut app).len(), 1);
+}
+
+/// The code of Claude Code's page is pasted into the card, whose field has the
+/// keys already, and what was written goes by itself.
+#[test]
+fn a_signed_out_claude_code_takes_the_code_of_its_page_on_a_card_of_its_chat() {
+    let host = Client::new();
+    let mut app = signed_out(&host, "claude", include_str!("../chat/claude.pl"), "signin please");
+    signs_in(&mut app);
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-key CODE ") && line.ends_with(" plain 0 letters keys")));
+    super::accounts_elsewhere::paste_code(&mut app, "right#one");
+    until(|| app.scene().contains("You said: signin please"));
+    let scene = app.scene();
+    assert!(!scene.contains("\ntalk-card ") && !scene.contains("not signed in") && !scene.contains("right#one"), "{scene}");
+    // Its own program opens the page of one who sits at its computer.
+    assert_eq!((super::accounts_elsewhere::pages(&mut app).len(), super::talking::written(&scene).unwrap_or_default().as_str()), (0, ""));
+}
+
 /// A used-up plan is no failure: which limit, until when and what the other
 /// account has left stand over the field, with the rest behind the dots.
 #[test]

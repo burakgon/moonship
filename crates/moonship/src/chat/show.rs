@@ -139,6 +139,7 @@ impl Show {
             "working" | "starting" | "compacting" | "stopping" => {
                 ("working", "", state.get("turn").and_then(|t| t.str("doing")).unwrap_or("Thinking").to_owned())
             }
+            _ if let Some(ask) = ask.filter(|ask| ask.get("signs").is_some()) => ("blocked", "auth", asked(ask)),
             _ if state.flag("signin") => ("blocked", "auth", "Not signed in".to_owned()),
             // Quiet, but sub-agents still work in the background: not done.
             _ if state.num("background").is_some_and(|n| n > 0.0) => ("working", "", words.unwrap_or("Sub-agents work in the background").to_owned()),
@@ -528,6 +529,10 @@ pub fn asked(ask: &J) -> String {
         if line.chars().count() > 120 { format!("{}…", line.chars().take(119).collect::<String>()) } else { line.to_owned() }
     };
     let title = ask.str("title").unwrap_or("Needs your answer");
+    // The agent's own sign-in: the code for it stands on the card.
+    if ask.get("signs").is_some() {
+        return first(title.split_once(" with the code ").map_or(title, |(title, _)| title));
+    }
     match ask.str("of") {
         Some("choose") => return first(&unmarked(title)),
         Some("secret") => return first(&format!("Asks for {title}")),
@@ -641,6 +646,9 @@ mod tests {
     #[test]
     fn a_waiting_chat_names_what_it_is_asked() {
         let card = |text: &str| asked(&J::parse(text).unwrap());
+        // The agent's own sign-in, without the code that stands on its card.
+        assert_eq!(card(r#"{"of":"link","signs":"codex","server":"Codex","title":"Sign in to Codex with the code LAB1-23456: open the page and type it there. The chat goes on by itself."}"#), "Sign in to Codex");
+        assert_eq!(card(r#"{"of":"secret","signs":"claude","title":"Sign in to Claude Code"}"#), "Sign in to Claude Code");
         assert_eq!(card(r#"{"of":"allow","title":"Run this command?","code":"cargo bench idle_frames\nmore"}"#), "Run cargo bench idle_frames?");
         assert_eq!(card(r#"{"of":"allow","title":"Make this edit?","what":"src/render.rs"}"#), "Edit src/render.rs?");
         assert_eq!(card(r#"{"of":"allow","title":"Write this file?","what":"notes.md"}"#), "Write notes.md?");

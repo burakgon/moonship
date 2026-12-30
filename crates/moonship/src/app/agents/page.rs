@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 mod elsewhere;
 mod going;
 mod set_up;
-pub use elsewhere::{Elsewhere, page_on};
+pub use elsewhere::{Elsewhere, is_the_makers, page_on};
 use elsewhere::{At, Lacking, Laid};
 pub use going::{Deed, LeftOut, Why, goes, offered};
 use going::{Going, Printed};

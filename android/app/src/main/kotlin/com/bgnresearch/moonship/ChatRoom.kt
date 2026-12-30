@@ -284,6 +284,12 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** What was pressed and is not heard yet: each by its item and what it does. */
     private val acting = HashSet<String>()
 
+    /** Where the sign-in for the failure [note] is, or that of none, as its program tells it (0.57). */
+    fun signsSay(note: String?): String? = state?.signs?.takeIf { it.note == note }?.says
+
+    /** Nobody is signed in: the agent's own sign-in begins in the chat, or with a program from before 0.57 in its Terminal. */
+    fun signIn() { if (state?.signs != null) press { line.signIn() } else showTerminal() }
+
     /** The agent's own program, in the Terminal: one that goes on there only comes into view. */
     fun showTerminal() {
         if (follows) host.sessions[terminal]?.let { host.showTalk(it, asChat = false) } else changeForm("terminal")

@@ -60,7 +60,7 @@ pub fn resumed(id: &str) -> Vec<String> {
 /// The folder the Codex in process `pid` keeps its own in: the CODEX_HOME
 /// that process has. Where the system does not tell what it has, the usual
 /// one.
-fn home(pid: sys::Pid) -> Option<PathBuf> {
+pub fn home(pid: sys::Pid) -> Option<PathBuf> {
     let named = |name| sys::variable(pid, name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let usual = || named("HOME").or_else(|| std::env::var_os("HOME").map(PathBuf::from)).map(|home| home.join(".codex"));
     named("CODEX_HOME").or_else(usual)

@@ -2905,6 +2905,9 @@
 "Show the Key" = "Anahtarı Göster";
 "Hide the Key" = "Anahtarı Gizle";
 "Kept in a private file on %@. The agent’s commands can read it for a day; the chat has only its name." = "%@ adlı bilgisayarda özel bir dosyada tutulur. Ajanın komutları onu bir gün boyunca okuyabilir; sohbette yalnızca adı kalır.";
+"Paste the code here" = "Kodu buraya yapıştırın";
+"It goes to %1$@’s own sign-in on %2$@, and is kept nowhere." = "Yalnızca %2$@ adlı bilgisayardaki %1$@ girişine gider ve hiçbir yerde tutulmaz.";
+"The page opens in your browser, with this code copied: paste it there. The chat goes on by itself." = "Sayfa tarayıcınızda açılır, bu kod da kopyalanır: orada yapıştırın. Sohbet kendiliğinden sürer.";
 "That key is on the card now, and not in your message." = "Bu anahtar mesajınıza değil, karta kondu.";
 "The agent asks for it no more: nothing you typed on its card was kept." = "Ajan artık bunu istemiyor: karta yazdıklarınızın hiçbiri tutulmadı.";
 "Asks for %@" = "%@ istiyor";

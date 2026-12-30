@@ -4,7 +4,7 @@
 //! one they leave stays with it. One gone to is as new as one that comes: a
 //! press or a key that meant the card before is not for it.
 
-use super::asking::{Asking, Pick, choices_of, of_trust};
+use super::asking::{Asking, Pick, choices_of, takes_no_words};
 use super::model::Item;
 use super::question::Own;
 use super::text;
@@ -149,7 +149,7 @@ impl Talk {
         }
         let of = &self.composer;
         let message = over.before || of.editing.is_some() || !of.quotes.is_empty() || !of.files.is_empty() || self.a_command();
-        let refusable = self.conv.get(&over.ask).is_some_and(|ask| ask.str("of") == "allow" && !of_trust(ask) && choices_of(ask).iter().any(|choice| choice.3));
+        let refusable = self.conv.get(&over.ask).is_some_and(|ask| ask.str("of") == "allow" && !takes_no_words(ask) && choices_of(ask).iter().any(|choice| choice.3));
         if refusable && !message && !of.empty() {
             over.own = vec![Own { on: false, words: Editor::answer(of.text().to_owned()) }];
             self.composer.clear();

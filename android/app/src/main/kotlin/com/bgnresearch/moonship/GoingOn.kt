@@ -31,7 +31,7 @@ internal enum class Hindrance {
 /** Of what a [chat] tells the first that keeps it from going on, at [now] by its computer's clock in ms. [noted] says of an action whether a
  * note in the conversation offers it. One that goes on in its agent's own program tells of its plan as any other does (0.51); before that only that it is to go on at the reset. */
 internal fun hindranceOf(chat: ChatState, now: Long, noted: (String) -> Boolean): Hindrance? = when {
-    chat.signin && !noted("signin") && !noted(Helps.SIGN_IN) -> Hindrance.SignIn
+    chat.signin && !noted("signin") && !noted(Helps.SIGN_IN) && !noted(Helps.SIGN_IN_HERE) -> Hindrance.SignIn
     chat.planStop != null && !chat.working -> Hindrance.Plan
     "move" !in chat.can && chat.planStop == null && (chat.limitUntil ?: 0) > now && !noted("continue-at-reset") -> Hindrance.Limit
     else -> null
@@ -138,10 +138,11 @@ internal fun GoingOn(room: ChatRoom, folded: Boolean, modifier: Modifier, unfold
         })
 }
 
-/** It is not signed in: that is done in the agent's own program, so the chat goes on as a Terminal for it. */
+/** It is not signed in: its own sign-in goes on in the chat (0.57). With a program from before that is done in its Terminal. */
 @Composable
 internal fun NotSignedIn(room: ChatRoom, modifier: Modifier) =
-    NetLine(Net.NeedsYou, t(R.string.chat_signin, asker(room)), modifier, "chat-signin", t(R.string.card_sign_in), onAction = room::showTerminal)
+    NetLine(Net.NeedsYou, room.signsSay(null)?.let { saidSentences(it) } ?: t(R.string.chat_signin, asker(room)), modifier, "chat-signin",
+        t(if (room.state?.signs != null) R.string.session_sign_in else R.string.card_sign_in), onAction = room::signIn)
 
 /** The limit of an older chat: until when. */
 @Composable

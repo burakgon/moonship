@@ -74,7 +74,7 @@ impl Signing {
 /// The words that have `agent`'s own program sign in, `address` offered on
 /// the page it leads to where the program takes one; none for an agent
 /// whose login does not follow its home.
-pub(super) fn words(agent: Agent, address: &str) -> Option<Vec<String>> {
+pub(crate) fn words(agent: Agent, address: &str) -> Option<Vec<String>> {
     let own = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
     match agent {
         Agent::Claude => {

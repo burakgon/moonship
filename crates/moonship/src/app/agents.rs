@@ -25,7 +25,7 @@ pub mod limits;
 mod page;
 pub mod usage;
 
-pub use page::{LeftOut, Outcome, Set, Spot, Why, goes, offered, page_on};
+pub use page::{LeftOut, Outcome, Set, Spot, Why, goes, is_the_makers, offered, page_on};
 /// How an update is marked, and what Update Now does, for the page Updates.
 pub(super) use page::{Marked, now_words};
 /// How a paste of `NAME=value` lines is read, for a project's variables too.

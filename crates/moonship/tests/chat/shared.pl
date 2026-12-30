@@ -22,7 +22,8 @@
 # codex-hello-late: the seconds until its server greets who joins it. codex-mcp: it has an MCP server, linear, that
 # wants a sign-in, whose browser comes back to a port the server has for it. codex-folders: it tells which folders a
 # conversation works in, asks before it writes elsewhere, and its person's own settings add to its sandbox what stands
-# there, as JSON; codex-no-folders: it takes none.
+# there, as JSON; codex-no-folders: it takes none. codex-typed: what its sign-in waits for, on the page in a browser;
+# with words in it, it comes to nothing for those.
 # That its Terminal comes to show another conversation its server says first; then the program says that it shows none,
 # draws, and says which. What is typed as it draws it reads at once, and takes three letters in a row for a paste, in
 # which Return begins a line.
@@ -78,6 +79,8 @@ my ($typed, $old, $planned, $here, $next, %locks, %records) = ('', 0, 0, 1);
 my $there;
 # Where a sign-in's browser comes back to, for whom, and whether one came.
 my ($returns, $signs, $signed);
+# The sign-in of its own account that waits for its page.
+my $login;
 # Told /new in a Terminal joined at the server: what is said next begins another, whose id it has already. And what
 # the one begun so is called.
 my ($anew, $called) = (0);
@@ -458,6 +461,34 @@ sub hear {
         return $ok->({ rateLimits => { limitId => 'codex', primary => { usedPercent => 100, windowDurationMins => 10080, resetsAt => 1797887892 }, secondary => undef, planType => 'pro' }, accountId => 'stand-in' });
     }
     if ($method eq 'getAuthStatus') { return $ok->({ authMethod => -e "$ENV{HOME}/codex-signed-out" ? undef : 'chatgpt', authToken => undef, requiresOpenaiAuth => $yes }) }
+    # Its own sign-in, as 0.180 has it: all who are on the server hear how it ended, and it works with that at once.
+    if ($method eq 'account/login/start') {
+        my $mine = $login = uuid();
+        my $over = sub {
+            my ($why) = @_;
+            undef $login;
+            unlink "$ENV{HOME}/codex-signed-out" if !defined $why;
+            give($_, { method => 'account/login/completed', params => { loginId => $mine, success => defined $why ? $no : $yes, error => $why } }) for grep { $_->{up} } @clients;
+        };
+        my $waits;
+        $waits = sub {
+            return if ($login // '') ne $mine;
+            open my $typed, '<', "$ENV{HOME}/codex-typed" or return after(0.02, $waits);
+            my $why = <$typed>;
+            close $typed;
+            unlink "$ENV{HOME}/codex-typed";
+            $over->($why);
+        };
+        after(0.02, $waits);
+        return $ok->($params->{type} eq 'chatgptDeviceCode' ? { type => $params->{type}, loginId => $mine, verificationUrl => 'https://auth.openai.com/codex/device', userCode => 'LAB1-23456' } : { type => $params->{type}, loginId => $mine, authUrl => 'https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback' });
+    }
+    if ($method eq 'account/login/cancel') {
+        my $known = defined $login && $params->{loginId} eq $login;
+        undef $login if $known;
+        $ok->({ status => $known ? 'canceled' : 'notFound' });
+        give($client, { method => 'account/login/completed', params => { loginId => $params->{loginId}, success => $no, error => 'Login was not completed' } }) if $known;
+        return;
+    }
     if ($method eq 'thread/start') {
         $next = uuid();
         my $t = begun(undef, cwd => $params->{cwd} // getcwd(), roots => $params->{runtimeWorkspaceRoots});

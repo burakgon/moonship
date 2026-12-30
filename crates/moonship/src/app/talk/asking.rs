@@ -163,8 +163,8 @@ pub struct Asking {
     /// first; and whether several of them stand in a list.
     pub ticked: Behind,
     pub listed: bool,
-    /// The page an MCP server asked for was opened from here; and where a
-    /// person is in a form of one.
+    /// The page an MCP server or a sign-in asked for was opened from here;
+    /// and where a person is in a form of one.
     pub opened: bool,
     pub fields: super::fields::Fields,
 }
@@ -659,6 +659,8 @@ impl Talk {
         self.tell_whose(&mut shown);
         if server_asks::is(&ask.j) {
             server_asks::stands(&mut shown.to_mut().j, self.asking.as_ref());
+        } else if super::signs::is(&ask.j) && self.page_back_here().is_some() {
+            server_asks::opens_again(&mut shown.to_mut().j);
         }
         // Where a command runs, as its program tells it.
         if let Some(folder) = ask.j.str("where").filter(|folder| !folder.is_empty() && ask.str("what").is_empty()) {
@@ -806,7 +808,7 @@ impl Talk {
     /// notes on a plan go with either, before those: with one that is written
     /// still, and with nothing where that cannot be.
     pub fn allow(&mut self, choice: &str) {
-        let Some((ask, plan, trust)) = self.open_ask().map(|a| (a.id.clone(), a.str("plan").to_owned(), of_trust(a))) else { return };
+        let Some((ask, plan, trust, wordless)) = self.open_ask().map(|a| (a.id.clone(), a.str("plan").to_owned(), of_trust(a), takes_no_words(a))) else { return };
         if choice == TERMINAL {
             return self.wants.push(Want::Terminal(self.terminal));
         }
@@ -817,7 +819,7 @@ impl Talk {
             return self.open_page();
         }
         // What is written for the agent itself is no part of such an answer.
-        let no = !trust && !self.a_message() && self.choices().iter().any(|c| c.0 == choice && c.3);
+        let no = !wordless && !self.a_message() && self.choices().iter().any(|c| c.0 == choice && c.3);
         let words = if no { self.composer.text().trim().to_owned() } else { String::new() };
         if !self.keep_note() {
             return;
@@ -887,11 +889,11 @@ impl Talk {
         self.choices().iter().any(|c| c.3)
     }
 
-    /// Words instead of an answer: the approval's "no", with them. Not
-    /// about trust, which takes none, and not those that are a message of
-    /// their own: a no without them would answer it in their place.
+    /// Words instead of an answer: the approval's "no", with them. Not on a
+    /// card that takes none, and not those that are a message of their own: a
+    /// no without them would answer it in their place.
     pub fn instead(&mut self) -> bool {
-        if self.open_ask().is_some_and(of_trust) || self.a_message() {
+        if self.open_ask().is_some_and(takes_no_words) || self.a_message() {
             return false;
         }
         let Some(no) = self.choices().into_iter().find(|c| c.3).map(|c| c.0) else { return false };
@@ -906,7 +908,7 @@ impl Talk {
     /// Return and by the button; words for a card that has no "no" here, too.
     /// A command runs at once. Whether the field holds one of these.
     pub fn behind_the_card(&mut self) -> bool {
-        let waits = self.open_ask().is_some_and(|a| a.str("of") == "allow" && (self.a_message() || !of_trust(a) && !self.refusable()));
+        let waits = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::signs::is(&a.j) && (self.a_message() || !of_trust(a) && !self.refusable()));
         if !waits || self.composer.empty() {
             return false;
         }
@@ -953,12 +955,11 @@ impl Talk {
             Pick::Fold => self.fold_question(!self.folded()),
             Pick::Link(to) => match super::view::linked(to) {
                 Some((path, line)) => self.press_file(&path, line),
+                None if self.open_ask().is_some_and(|ask| super::signs::is(&ask.j)) => self.opens_to_sign_in(to.clone(), None),
                 None => self.wants.push(super::view::Want::Open(self.terminal, to.clone())),
             },
             Pick::Copy(code) => self.copy(code.clone(), code.clone()),
-            Pick::SignIn => {
-                self.ask(J::obj().with("do", "form").with("form", "terminal"));
-            }
+            Pick::SignIn => self.sign_in_over_the_field(),
             Pick::Whose => self.go_to_whose(),
             Pick::Card(later) => self.go_to_card(*later),
             Pick::Ticks => {
@@ -1071,6 +1072,10 @@ impl Talk {
                     self.allow(&no);
                 }
                 return true;
+            }
+            // Under a sign-in's the field is that of a chat at rest.
+            if super::signs::is(&ask.j) {
+                return self.arrow_to_card(&ask.id, key);
             }
             if sends && self.a_message() && !self.composer.empty() {
                 if !key.repeat {
@@ -1455,6 +1460,12 @@ fn behind(ask: &J) -> Vec<&str> {
 /// words go with that answer: what is written waits for the agent.
 pub fn of_trust(ask: &super::model::Item) -> bool {
     ask.j.flag("trust")
+}
+
+/// Whether what stands in the field is for the agent alone, and no answer to
+/// the card: that asks for trust, or is one of a sign-in.
+pub(super) fn takes_no_words(ask: &super::model::Item) -> bool {
+    of_trust(ask) || super::signs::is(&ask.j)
 }
 
 /// What the button of each of its answers says, in a card with `width` points

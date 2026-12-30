@@ -325,8 +325,9 @@ with no end, ends `failed`, also when the chat went with it, "Codex’s server s
 What a person takes back in the Terminal is `gone` with all that came of it (turns newer than the newest Codex keeps). What keeps it from beginning is one
 sentence: "Codex is not installed on this computer.", "This Codex is too old to start as a chat. Update Codex, or start
 it as a Terminal.", "Codex’s server did not start. Start Codex as a Terminal." (after 30 seconds at most), or, not
-signed in, "Codex is not signed in on this computer." with `"signin":true`, whose Sign In shows the Terminal; the
-message is not sent, and the next tries again. Nothing of the account is read but whether it is signed in.
+signed in, "Codex is not signed in on this computer." with `"signin":true` and a note that signs it in (0.57, `signs` in
+the state); the message is not sent, `failed` with `"refused":"signin"` in the place of a `why`, which the note says, and
+goes by itself once somebody is. Nothing of the account is read but whether it is signed in, and with which address.
 
 A chat with Pi (0.29) is Pi's own program in its RPC mode (`pi --mode rpc --session-id ID`, with its profile's words
 but those the chat says itself), in the chat's folder; its conversation is the journal's `session`, the id Pi keeps it
@@ -698,6 +699,12 @@ STATE:
                                           "compacts" (0.54): the size at which it compacts by itself, where that is
                                           smaller than the room: how full it is counts against this one
      "limit":{"until":1797…,"name":"5-hour limit","span":18000000}?, "signin":true?,
+     "signs":{"id"?:NOTE,"says"?,"url"?}?,   nobody is signed in, and the agent does that from this chat (0.57, Claude
+                                          Code and Codex): `{"do":"act","action":"sign-in-here"}`, with the `id` of the
+                                          failure that has the button, where one has it. While it goes, `says` where it
+                                          is ("Waiting for you to sign in."), and after another account than before
+                                          whose it is. `url` is a page that only a browser at the chat's own computer
+                                          opens to any end. `signin` without `signs` leads to the Terminal
      "usedUp":{"until":1797…,"passed":true?,"missed":"terminal|conversation"?}?,
                                           its plan stopped the last turn and nothing happened since: no turn the
                                           model answered (a line the person ran with `!` is none), no message, the
@@ -1267,6 +1274,19 @@ program's clock. One read back from a record that does not say has none.
             command waits for it any more, the end of its turn: `gone` then. What stays are the names of what was given.
             The value is in no item, no line of the state and no record; a client keeps it in memory alone while it is
             typed, out of drafts, the clipboard, search and what it tells of itself, and lets go of it as it is sent.
+            **Signing in** (0.57): what the person does for the agent's own sign-in stands on a card, too, with `"signs":
+            "claude|codex"`, `url`, `until` and Cancel (`decline`). It is no item of the past: it goes once it is through.
+            It holds up nothing: `phase` stays as it was, and what an older client sends as the words of its Cancel is a
+            message.
+            Claude Code: `"of":"secret"` with the one field `CODE`, for the code that its page shows. It goes to the agent's
+            program and is kept nowhere. One that it does not take comes back as a new card whose `why` has its words.
+            Codex: `"of":"link"` with `types`, the code to type on the page; it says itself that it is through, so no Done
+            is needed. Where the person sits at the chat's own computer (`"here":true` in the press) its page leads back by
+            itself: the card is `"of":"allow"` with Cancel alone, and the page in the state's `signs`. The window in which Sign
+            In was pressed opens the page once by itself, with `types` copied; other windows and the phones do both at a
+            press.
+            Then the message that came to nothing goes by itself. Another account than before waits for a person's Continue
+            on the note. Why nobody signed in is the note's `more`, and nothing is tried again by itself.
     plan    {"steps":[{"text","state":"next|doing|done","does"?}]}    one per turn, replaced as it goes; Claude Code's list
             of tasks is told as one (0.48), but for one that was all done as the turn began. `does` (0.49): the words
             for a step while it is under way ("Running the tests"), where the agent has some
@@ -1297,7 +1317,8 @@ program's clock. One read back from a record that does not say has none.
             the model turned this request down. `access`: this account or its key may not do that. `files`: this computer keeps
             something shut. `old` (0.53): the agent does not know what a chat starts it with, and is to be updated. `actions` are what helps, the most useful first: `carry-on` and `compact` as above, and `go-on`,
             the same as `{"do":"go-on","at":"reset"}` (in `action` as `continue-at-reset`), are the program's; a client does the
-            others itself: `sign-in`, `other-account` (Continue with Another Agent…, the other profiles of the same agent first),
+            others itself: `sign-in` (0.57: for the agents that do not sign in from their chat; Claude Code and Codex have
+            `sign-in-here`, which is the program's), `other-account` (Continue with Another Agent…, the other profiles of the same agent first),
             `other-model` (opens this chat's list of models), `update-agent` (0.53; the agent's own update) and `terminal` (Show
             Terminal). One of before 0.51 that sends such a
             press is answered with what to do instead. A client that did one of those goes on by the same note: `carry-on` is
@@ -2526,6 +2547,7 @@ are refused: a client that lets a person change what waits takes it back with `d
     {"key","do":"part","file":ID,"data":BASE64}                      → {"re","ok":true,"got":BYTES}; in order, each under 3 MB;
                                                                      `send` takes a file once all its bytes are in
     {"key","do":"act","id":"i50","action":"continue-at-reset"}       the action of a note
+    {"key","do":"act","id"?,"action":"sign-in-here","here"?:true}    (0.57) the agent signs in, or its card is shown again
     {"key","do":"act","id":"i61","action":"stop"}                    stops a step that says `"stop":true`, and nothing
                                                                      else (0.29); an older program answers with an error
     {"key","do":"go-on","at":"reset|off"}                            → {"re","at":1797…}: reset sends “continue” once

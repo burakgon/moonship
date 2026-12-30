@@ -66,6 +66,7 @@ pub(crate) mod ran;
 pub(crate) mod secrets;
 pub(crate) mod several;
 mod show;
+mod signs;
 /// Why a message was not sent, as it is shown (0.29).
 pub use show::refusal;
 pub(crate) mod spoken;

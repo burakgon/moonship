@@ -60,6 +60,7 @@ impl Talk {
             self.goes_by_none();
             self.secrets_end();
             self.pages_end();
+            self.sign_in_over();
         }
     }
 

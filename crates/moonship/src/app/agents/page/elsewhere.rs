@@ -467,7 +467,7 @@ impl Along {
 /// program asks for it. Any other opens as the person presses for it.
 const MAKERS: [&str; 6] = ["claude.ai", "claude.com", "platform.claude.com", "console.anthropic.com", "auth.openai.com", "chatgpt.com"];
 
-fn is_the_makers(page: &str) -> bool {
+pub fn is_the_makers(page: &str) -> bool {
     let Some(rest) = page.strip_prefix("https://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     MAKERS.contains(&host)

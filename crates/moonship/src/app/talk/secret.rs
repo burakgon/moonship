@@ -5,12 +5,15 @@
 //! clipboard, nor in what is told of the window. A field of the card takes
 //! keys only once it is pressed, so that nothing typed for a message lands in
 //! it, and what is typed on as the card goes lands in no message.
+//!
+//! The code of the agent's own sign-in stands on the same card (0.57): that
+//! goes to the agent's program and is kept nowhere (`signs.rs`).
 
 use super::asking::{Asking, CLICK, Pick, button, button_width, fade_edges, meet};
 use super::model::Item;
 use super::question::said_lines;
 use super::view::Talk;
-use super::{in_front, sending, text};
+use super::{in_front, sending, signs, text};
 use crate::app::{
     card::Paint,
     glyphs::Style,
@@ -43,6 +46,7 @@ const WENT: &str = "The agent asks for it no more: nothing you typed on its card
 
 const HINT: &str = "Paste or type it here";
 const PLAIN_HINT: &str = "Type it here";
+const CODE_HINT: &str = "Paste the code here";
 
 /// A letter of what nobody is to read.
 const DOT: &str = "•";
@@ -254,7 +258,7 @@ impl Card {
         let room = width - 32. - IN;
         let line = |text: &str| text::as_is(text).replace("␊\n", " ");
         let others = in_front::wide(ask);
-        let aside = if room - others >= 340. { STAYS } else { "" };
+        let aside = if room - others >= 340. && !signs::is(&ask.j) { STAYS } else { "" };
         let beside = others + if aside.is_empty() { 0. } else { text::wide(Style::Message, aside) + 16. };
         let fields = ask.j.arr("fields");
         let name = |field: &J| (line(field.str("name").unwrap_or_default()), !field.flag("needed"));
@@ -341,6 +345,14 @@ impl Talk {
         // pressed anew.
         if !self.open_ask().is_some_and(|ask| ask.id == self.keying.ask) {
             self.keying.at = None;
+        }
+    }
+
+    /// Gives the first field of the card `ask` the keys, where that is in
+    /// front.
+    pub(super) fn type_on_card_of(&mut self, ask: &str) {
+        if self.keying.ask == ask {
+            self.type_on_card(0);
         }
     }
 
@@ -710,7 +722,8 @@ impl Talk {
             let end = if field.secret { px(EYE) } else { 0 };
             field.text = Rect { width: text.width - end, ..text };
             field.sight = meet(Rect { width: place.width - end - if end > 0 { px(6.) } else { 0 }, ..place }, sight);
-            let (style, hint, into) = (field.style(), if field.secret { HINT } else { PLAIN_HINT }, field.text);
+            let hint = if signs::is(&ask.j) { CODE_HINT } else if field.secret { HINT } else { PLAIN_HINT };
+            let (style, into) = (field.style(), field.text);
             let at = field.seen().paint_in(style, p, t, into, has && focused, hint);
             if has {
                 caret = at;
@@ -734,11 +747,12 @@ impl Talk {
             y += 18. * laid.said.len() as f64;
         }
         let ready = self.keying.whole() && !on_its_way;
-        let save = Rect { x: inner.x, y: top + px(y + 12.), width: px(button_width("Save", RETURN_KEY, true)), height: px(32.) };
-        button(p, t, save, "Save", if typing.is_some() && ready { RETURN_KEY } else { "" }, Kind::Main, lit(Press::Save), !ready);
+        let (yes, no) = if signs::is(&ask.j) { ("Sign In", "Cancel") } else { ("Save", "Decline") };
+        let save = Rect { x: inner.x, y: top + px(y + 12.), width: px(button_width(yes, RETURN_KEY, true)), height: px(32.) };
+        button(p, t, save, yes, if typing.is_some() && ready { RETURN_KEY } else { "" }, Kind::Main, lit(Press::Save), !ready);
         pressed(Pick::Secret(Press::Save), save);
-        let decline = Rect { x: save.x + save.width + px(7.), width: px(button_width("Decline", "", false)), ..save };
-        button(p, t, decline, "Decline", "", Kind::Plain, lit(Press::Decline), false);
+        let decline = Rect { x: save.x + save.width + px(7.), width: px(button_width(no, "", false)), ..save };
+        button(p, t, decline, no, "", Kind::Plain, lit(Press::Decline), false);
         pressed(Pick::Secret(Press::Decline), decline);
         if let Some(most) = cut {
             p.marks.push(Mark::Clip(None));
@@ -753,9 +767,13 @@ impl Talk {
         if let Some(Pick::Secret(Press::Eye(n))) = pick {
             return Some(if self.keying.fields.get(*n).is_some_and(|field| field.open) { "Hide it" } else { "Show it" }.to_owned());
         }
-        self.open_ask().filter(|ask| pick.is_none() && ask.id == self.keying.ask)?;
+        let ask = self.open_ask().filter(|ask| pick.is_none() && ask.id == self.keying.ask)?;
         let on = if self.conv.host.called.is_empty() { "the computer where the agent runs" } else { &self.conv.host.called };
-        self.keying.says.iter().any(|r| r.contains(x, y)).then(|| format!("Kept in a private file on {on}. The agent’s commands can read it for a day; the chat has only its name."))
+        let says = || match signs::is(&ask.j) {
+            true => format!("It goes to {}’s own sign-in on {on}, and is kept nowhere.", self.conv.agent_name()),
+            false => format!("Kept in a private file on {on}. The agent’s commands can read it for a day; the chat has only its name."),
+        };
+        self.keying.says.iter().any(|r| r.contains(x, y)).then(says)
     }
 
     /// The card's fields in words: how much stands in each, never what.

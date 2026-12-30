@@ -55,8 +55,8 @@ pub enum Body {
     /// How far that is, where it did not just go, and what can be done.
     Below(Below),
     /// What helps a turn that failed: a button and the dots for the rest, each
-    /// by what it does and its name; and what is said beside them.
-    Ways { ways: Vec<(String, String)>, says: Option<&'static str> },
+    /// by what it does and its name; and what is said beside or under them.
+    Ways { ways: Vec<(String, String)>, says: Vec<String>, under: bool },
     /// The agent's words.
     Text { laid: Rc<Laid> },
     /// A finished turn folded, or a run of steps: its words, open or not;
@@ -1340,8 +1340,8 @@ impl<'a> Builder<'a> {
             }
         }
         let ways = failure::ways(item, self.c, &self.opened.helps);
-        if let Some(row) = failure::row(&ways, self.opened.helps.signing.as_ref() == Some(&item.id)) {
-            self.push(item, 8, Kind::Below, failure::ROW, x, width, row, None);
+        if let Some((row, high)) = failure::row(&ways, self.opened.helps.says(&item.id), width) {
+            self.push(item, 8, Kind::Below, high, x, width, row, None);
         }
         self.last = Some(Kind::Note);
     }
@@ -2301,7 +2301,7 @@ pub fn words(row: &Row) -> String {
     match &row.body {
         Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } => of(laid),
         Body::Below(below) => below.words(),
-        Body::Ways { ways, says } => ways.iter().map(|(_, name)| name.as_str()).filter(|name| !name.is_empty()).chain(*says).collect::<Vec<_>>().join(" "),
+        Body::Ways { ways, says, .. } => ways.iter().map(|(_, name)| name.as_str()).filter(|name| !name.is_empty()).chain(says.iter().map(String::as_str)).collect::<Vec<_>>().join(" "),
         Body::Fold { label, .. } => label.clone(),
         Body::Quoted { from, first, .. } => format!("{from} {first}"),
         Body::Step { verb, told, what, right, .. } => {

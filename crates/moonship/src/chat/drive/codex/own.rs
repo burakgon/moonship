@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 pub const MISSING: &str = "Codex is not installed on this computer.";
 pub const OLD: &str = "This Codex is too old to start as a chat. Update Codex, or start it as a Terminal.";
 pub const DOWN: &str = "Codex’s server did not start. Start Codex as a Terminal.";
-pub const SIGNIN: &str = "Codex is not signed in on this computer.";
+pub use crate::chat::failed::CODEX_SIGNED_OUT as SIGNIN;
 pub const LOST: &str = "Codex no longer has this conversation. What was said stays here; the next message begins a new one.";
 /// How long the server may take to start: a first start may set it up.
 const COMING: Duration = Duration::from_secs(30);
@@ -46,8 +46,10 @@ pub struct Own {
     pub asked: Vec<(String, String, J)>,
     /// Where it listened when it was found last.
     pub path: Option<PathBuf>,
-    /// The person's Codex is signed in to no account.
+    /// The person's Codex is signed in to no account, and the note that says
+    /// so under a message that came to nothing for it.
     pub signin: bool,
+    pub signs: Option<String>,
     /// Codex's own program shows the conversation in the Terminal now: what
     /// sub-agents ask is answered there, as for one this follows.
     pub beside: bool,
@@ -66,7 +68,7 @@ pub struct Own {
 impl Own {
     pub fn new(chat: &str, folder: &str, chosen: Chosen) -> Own {
         let gate = Gate::new(crate::chat::trust::Agent::Codex, "Codex", folder, crate::chat::trust::codex_config());
-        Own { chat: chat.to_owned(), gate, chosen, coming: None, asked: Vec::new(), path: None, signin: false, beside: false, away: None, unnamed: false, to_be: None, given: None }
+        Own { chat: chat.to_owned(), gate, chosen, coming: None, asked: Vec::new(), path: None, signin: false, signs: None, beside: false, away: None, unnamed: false, to_be: None, given: None }
     }
 
     /// Starts looking for the server, unless that is under way: on a

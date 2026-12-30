@@ -105,10 +105,20 @@ extension ChatFeed {
         }
     }
 
-    /// Signing in happens in the agent's own program: the chat goes on as a Terminal for it.
+    /// Nobody is signed in: the agent's own sign-in begins in the chat (0.57). With a program of
+    /// before the chat goes on as a Terminal for it.
     func signIn() {
+        if signsHere { return _ = ask(["do": "act", "action": "sign-in-here"]) }
         if state?["follows"]?.bool == true { return showTerminal() }
         ask(["do": "form", "form": "terminal"])
+    }
+
+    var signsHere: Bool { state?["signs"]?.object != nil }
+
+    /// Where the sign-in for the failure `note` is, or that of none, as its program tells it.
+    func signsSay(of note: String?) -> String? {
+        guard let signs = state?["signs"], signs["id"]?.string == note else { return nil }
+        return signs["says"]?.string.map { ChatWords.local($0) }
     }
 }
 
@@ -145,6 +155,10 @@ struct ChatFailedNote: View {
                     VStack(alignment: .leading, spacing: 2) { buttons(offers) }
                 }
                 .disabled(feed.answering.contains(item.id))
+            }
+            if let says = feed.signsSay(of: item.id) {
+                Text(verbatim: says).chatFont(size: ChatType.line).foregroundStyle(Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("note-signs-" + item.id)
             }
         }
     }

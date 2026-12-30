@@ -354,7 +354,7 @@ impl Talk {
     /// that is folded, over a field with its Stop). A repository on its way
     /// has its own, in its line.
     pub(super) fn stops(&self) -> bool {
-        let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
+        let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::takes_no_words(a));
         self.working() && !approval && !self.question_shown() && self.conv.state.get("clone").is_none()
     }
 
@@ -382,7 +382,7 @@ impl Talk {
         }
         let fresh = self.fresh(f64::from(frame.feed.height) / frame.scale);
         let empty = self.composer.empty();
-        let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
+        let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::takes_no_words(a));
         // One's own answer to the question over the field, in the field,
         // while nothing of the field's own stands there.
         let own = self.own_field().is_some();

@@ -991,3 +991,6 @@ Take each up again with the Workflow tool, with its same script and resumeFromRu
 
 # A line of a file for the desktop of Linux.
 Exec="%s" app %u
+
+# The title of the card with the code of a sign-in, for a phone from before 0.57: later ones have a title of their own and the code beside it.
+%s with the code %s: open the page and type it there.

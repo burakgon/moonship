@@ -26,6 +26,7 @@ mod signing;
 mod turn;
 mod updates;
 pub use sleeper::home_beside;
+pub(crate) use signing::words as sign_in_words;
 mod who;
 mod wrote;
 use crate::agents::Agent;

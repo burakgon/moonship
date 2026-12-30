@@ -1104,6 +1104,7 @@ import Testing
         #expect(ChatAsk.no(item(["id": "a", "kind": "ask", "choices": [yes]])) == nil)
         #expect(ChatAsk.no(item(["id": "a", "kind": "ask", "action": ["id": "terminal"]])) == nil)
         #expect(ChatAsk.no(item(["id": "a", "kind": "ask", "trust": true, "choices": [yes, no]])) == nil)
+        #expect(ChatAsk.no(item(["id": "a", "kind": "ask", "signs": "codex", "choices": [no]])) == nil)
         #expect(ChatAsk.no(nil) == nil)
     }
 

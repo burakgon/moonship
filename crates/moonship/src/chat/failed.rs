@@ -11,11 +11,16 @@
 //! chat that waits for a limit that is none waits for ever.
 
 use super::js::{self, J};
+use crate::agents::Agent;
 use crate::plan_stop;
 
-/// What the program does at a press (`talk/carry_on.rs`, `talk/going_on.rs`).
+/// What the program does at a press (`talk/carry_on.rs`, `talk/going_on.rs`,
+/// `talk/signing.rs`).
 pub const GO: &str = "carry-on";
 pub const COMPACT: &str = "compact";
+/// It signs the agent in (0.57). A client of before sends the press here as it
+/// is, and has the cards that come of it.
+pub const SIGN_IN_HERE: &str = "sign-in-here";
 pub const GO_ON: &str = "go-on";
 /// `GO_ON` as clients of before 0.51 know it.
 pub const AT_RESET: &str = "continue-at-reset";
@@ -188,7 +193,7 @@ impl Failed {
         let named = |action: &'static str| match action {
             GO => "Continue",
             COMPACT => "Compact",
-            SIGN_IN => "Sign In",
+            SIGN_IN | SIGN_IN_HERE => "Sign In",
             ACCOUNT => "Continue with Another Agent…",
             MODEL => "Choose Model…",
             UPDATE => "Update",
@@ -251,7 +256,7 @@ impl Failed {
         // The one that clients of before know, where they know one.
         let before = match *first {
             GO_ON => AT_RESET,
-            SIGN_IN => SIGNS_IN,
+            SIGN_IN | SIGN_IN_HERE => SIGNS_IN,
             first => first,
         };
         note.set("action", action(before, name));
@@ -263,7 +268,7 @@ impl Failed {
 /// What to do instead, for a client that sends here what a client does: a
 /// chat of `agent`, by the name its journal has.
 pub fn pressed(action: &str, agent: &str) -> Option<String> {
-    let title = || crate::agents::Agent::offered(agent).map_or("the agent", crate::agents::Agent::title);
+    let title = || Agent::offered(agent).map_or("the agent", Agent::title);
     Some(match action {
         SIGN_IN | SIGNS_IN if agent == "pi" => "Type /login in Pi’s Terminal, then send again.".to_owned(),
         SIGN_IN | SIGNS_IN => format!("Sign in to {} in a Terminal, then send again.", title()),
@@ -344,12 +349,12 @@ pub fn claude(line: &J) -> Failed {
         ("verification_required", ..) => Failed::new(Kind::Access, "Anthropic wants this account to be verified first.").helps(&[TERMINAL, ACCOUNT]),
         ("cloud_credential_error", ..) => Failed::new(Kind::Access, "The cloud account Claude Code uses here gave no valid sign-in."),
         (_, "provider_credentials", ..) => Failed::new(Kind::Access, "The service Claude Code goes through here did not take its key."),
-        (_, "token_revoked" | "api_key_auth_disabled" | "no_credential", ..) => claude_signed_out(),
+        (_, "token_revoked" | "api_key_auth_disabled" | "no_credential", ..) => signed_out(Agent::Claude),
         // A 403 says `authentication_failed` too, where signing in again
         // mends nothing.
         (_, "request_forbidden", ..) | (.., Some(403)) => Failed::new(Kind::Access, "Claude’s service did not allow this request."),
         ("authentication_failed", ..) if said.contains("external API key") => Failed::new(Kind::Access, "The API key Claude Code uses here is not valid."),
-        ("authentication_failed", ..) | (.., Some(401)) => claude_signed_out(),
+        ("authentication_failed", ..) | (.., Some(401)) => signed_out(Agent::Claude),
         ("model_not_found", ..) | (.., Some(404)) => Failed::new(Kind::Model, "Claude does not have this model, or this account may not use it."),
         // Too much for one request.
         (_, "request_too_large", ..) | (.., Some(413)) => Failed::new(Kind::Long, "The pictures and files of this conversation are too much for one request."),
@@ -379,9 +384,17 @@ pub fn limit_in(line: &J) -> Option<Limit> {
     params.and_then(|params| params.get("rate_limit_info")).or_else(|| line.get("quotaLimits")).filter(|info| info.str("status") == Some("rejected")).and_then(Limit::claude)
 }
 
-fn claude_signed_out() -> Failed {
-    Failed::new(Kind::SignIn, "Claude Code is not signed in on this computer.")
+/// That nobody is signed in for Claude Code or Codex, which sign in from
+/// their chat.
+pub fn signed_out(agent: Agent) -> Failed {
+    let text = if agent == Agent::Codex { CODEX_SIGNED_OUT.to_owned() } else { format!("{} is not signed in on this computer.", agent.title()) };
+    Failed::new(Kind::SignIn, text).helps(&[SIGN_IN_HERE, ACCOUNT])
 }
+
+/// Why Codex was given no message then, as the note under it says, and the
+/// name such a message has the kind of that failure by.
+pub const CODEX_SIGNED_OUT: &str = "Codex is not signed in on this computer.";
+pub const REFUSED: &str = "refused";
 
 fn claude_full() -> Failed {
     Failed::new(Kind::Long, "The conversation is too long for one request.")
@@ -434,7 +447,7 @@ pub fn codex(error: &J, limit: Option<&Limit>) -> Failed {
         _ => ("", None),
     };
     let failed = match (code, status.map(|status| status as i64)) {
-        ("unauthorized", _) | (_, Some(401)) => Failed::new(Kind::SignIn, "Codex is not signed in on this computer."),
+        ("unauthorized", _) | (_, Some(401)) => signed_out(Agent::Codex),
         ("contextWindowExceeded", _) | (_, Some(413)) => Failed::new(Kind::Long, "The conversation is too long for one request."),
         ("serverOverloaded", _) | (_, Some(429 | 503 | 529)) => Failed::new(Kind::Busy, "Codex’s service takes no more requests at the moment."),
         (_, Some(402)) => Failed::new(Kind::Credit, "This account has no credit left."),
@@ -647,7 +660,7 @@ mod tests {
                 "signin",
                 "Claude Code is not signed in on this computer.",
                 Some("Not logged in · Please run /login"),
-                vec![SIGN_IN, ACCOUNT],
+                vec![SIGN_IN_HERE, ACCOUNT],
             ),
             (
                 format!(r#"{{"error":"authentication_failed","api_error_status":401,"api_error_type":"authentication_error",{}}}"#, said("Invalid API key · Fix external API key")),
@@ -665,7 +678,7 @@ mod tests {
                 vec![ACCOUNT],
             ),
             (format!(r#"{{"error":"oauth_org_not_allowed","api_error_status":403,{}}}"#, said("x")), "access", "This account’s plan cannot be used now: it may have ended, or a payment is due.", Some("x"), vec![ACCOUNT]),
-            (r#"{"error":"authentication_failed","api_error":"token_revoked","api_error_status":403}"#.to_owned(), "signin", "Claude Code is not signed in on this computer.", None, vec![SIGN_IN, ACCOUNT]),
+            (r#"{"error":"authentication_failed","api_error":"token_revoked","api_error_status":403}"#.to_owned(), "signin", "Claude Code is not signed in on this computer.", None, vec![SIGN_IN_HERE, ACCOUNT]),
             (r#"{"error":"model_not_found","api_error_status":404}"#.to_owned(), "model", "Claude does not have this model, or this account may not use it.", None, vec![MODEL]),
             (r#"{"error":"billing_error","api_error_status":400}"#.to_owned(), "credit", "This account has no credit left.", None, vec![ACCOUNT]),
             (r#"{"error":"unknown","api_error_status":402,"api_error_type":"billing_error"}"#.to_owned(), "credit", "This account has no credit left.", None, vec![ACCOUNT]),

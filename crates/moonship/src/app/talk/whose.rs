@@ -47,7 +47,7 @@ impl Talk {
         let step = ask.j.str("in").and_then(|id| self.conv.get(id));
         let said = split(ask.str("why")).map(|(whose, rest)| (whose, Some(rest.to_owned())));
         let named = || step.filter(|step| step.str("verb") == "agent").map(|step| (if step.str("what").is_empty() { WORDS.to_owned() } else { format!("{WORDS}: {}", step.str("what")) }, None));
-        let server = ask.j.str("server").filter(|_| super::server_asks::is(&ask.j)).map(|server| format!("{SERVER} {server}"));
+        let server = ask.j.str("server").filter(|_| super::server_asks::is(&ask.j) && !super::signs::is(&ask.j)).map(|server| format!("{SERVER} {server}"));
         let (whose, why) = match (said.or_else(named), server) {
             (Some((whose, why)), None) => (whose, why),
             (Some((whose, why)), Some(server)) => (format!("{whose} · {server}"), why),

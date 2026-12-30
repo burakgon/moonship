@@ -11,7 +11,7 @@ use super::cold::{LOOKS, MUCH};
 use super::keys::SECRETS;
 use super::{Driver, Duration, Entry, Instant, J, Talk, Who, js, sender};
 use crate::chat::drive::readable;
-use crate::chat::failed::{COMPACT, Failed, GO, Kind};
+use crate::chat::failed::{CODEX_SIGNED_OUT, COMPACT, Failed, GO, Kind, REFUSED, SIGN_IN_HERE};
 
 /// What a press on Continue sends: what was under way may have been done all
 /// the same.
@@ -228,7 +228,18 @@ impl Talk {
         if !offered && !(action == GO && helps(&note)) {
             return Some(Err("It went on already.".to_owned()));
         }
+        let refused = if action == GO && !who.inside { self.untaken() } else { Vec::new() };
         let asks = match action {
+            GO if let Some((last, before)) = refused.split_last() => {
+                for message in before {
+                    self.request(who, &again(message).with("do", "send").with("key", crate::chat::journal_id()), driver);
+                }
+                again(last).with("do", "send")
+            }
+            // It began no turn, and there is nothing that could go on.
+            GO if note.get("turn").is_none() && note.arr("actions").iter().any(|action| action.str("id") == Some(SIGN_IN_HERE)) => {
+                return Some(Err("Send the message again.".to_owned()));
+            }
             GO => {
                 let words = self.words(&note, driver);
                 let again = (words == WORDS).then(|| self.says_again(who)).flatten();
@@ -244,8 +255,22 @@ impl Talk {
     /// record is its agent's.
     fn says_again(&self, who: &Who) -> Option<J> {
         let (message, _) = self.unanswered().filter(|_| !self.helper && !who.inside)?;
-        let again = J::obj().with("text", message.str("text").unwrap_or_default()).with("files", J::Arr(message.arr("files").to_vec()));
-        Some(if self.told.flag("follows") { again } else { again.with("instead", message.str("id").unwrap_or_default()) })
+        let mut again = again(&message);
+        if self.told.flag("follows") {
+            again.remove("instead");
+        }
+        Some(again)
+    }
+
+    /// The messages since the last turn that Codex did not take, as nobody was
+    /// signed in, the oldest first.
+    fn untaken(&self) -> Vec<J> {
+        let since = self.entries.iter().rev().take_while(|entry| entry.kind != "turn").filter(|entry| entry.kind == "user");
+        // A program before 0.57 said it at the message itself.
+        let signs = |item: &J| item.str(REFUSED) == Some(Kind::SignIn.word()) || item.str("why") == Some(CODEX_SIGNED_OUT);
+        let mut refused: Vec<J> = since.filter_map(|entry| self.item(&entry.id)).filter(|item| item.str("state") == Some("failed") && signs(item) && whole(item)).collect();
+        refused.reverse();
+        refused
     }
 
     /// The person's message that began the last turn, and that turn, where it
@@ -267,9 +292,7 @@ impl Talk {
         let message = self.item(&id).filter(|item| item.str("kind") == Some("user") && sender(item).is_none() && (item.get("turn").is_none() || item.get("key").is_none()))?;
         // One that is typed into a Terminal still goes by itself.
         let goes = message.str("state") == Some("waiting") || message.str("state") == Some("sending") && self.told.flag("follows");
-        let files = message.arr("files");
-        let whole = message.arr(SECRETS).is_empty() && files.iter().all(|file| file.str("path").is_some()) && readable(files).is_ok();
-        (whole && !goes).then_some((message, turn))
+        (whole(&message) && !goes).then_some((message, turn))
     }
 
     /// The words that go on with it: they name what ended with it, unfinished.
@@ -297,6 +320,18 @@ impl Talk {
         self.carries = ids(offers).into_iter().next();
         self.helps = ids(helps);
     }
+}
+
+/// Whether a message can go again as it was, with its files and without a key
+/// it had.
+fn whole(message: &J) -> bool {
+    let files = message.arr("files");
+    message.arr(SECRETS).is_empty() && files.iter().all(|file| file.str("path").is_some()) && readable(files).is_ok()
+}
+
+/// The same message once more, in its own place.
+fn again(message: &J) -> J {
+    J::obj().with("text", message.str("text").unwrap_or_default()).with("files", J::Arr(message.arr("files").to_vec())).with("instead", message.str("id").unwrap_or_default())
 }
 
 /// The note of a failure without Compact, where it has that; in its place, if

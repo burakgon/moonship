@@ -72,8 +72,10 @@ struct ChatServerCard: View {
 
     var body: some View {
         let (form, link) = (ChatForm(item), ChatFormLink(item))
-        let words = form?.title ?? link?.title ?? ""
-        let server = form?.server ?? link?.server ?? ""
+        // Of its own sign-in the agent asks, and a client of before has the code in its title.
+        let signs = link.flatMap { link in link.types.map { (code: $0, title: String(localized: "Sign in to \(link.server)")) } }
+        let words = form?.title ?? signs?.title ?? link?.title ?? ""
+        let server = signs == nil ? form?.server ?? link?.server ?? "" : ""
         let asker = server.isEmpty ? feed.agentName : server
         let isLong = words.count > Self.long && !folded
         AskPlane(
@@ -91,13 +93,26 @@ struct ChatServerCard: View {
                 }
                 .font(.footnote).foregroundStyle(Ink.secondary).accessibilityIdentifier("ask-server")
             }
-            if let link { address(link) }
+            if let signs { types(signs.code) } else if let link { address(link) }
             // While the sheet stands over it, that says why.
             if let refused = feed.refused[item.id], feed.sheet != .form(item.id) {
                 Text(verbatim: ChatWords.local(refused)).font(.footnote).foregroundStyle(Ink.waitingText)
                     .accessibilityIdentifier("ask-said")
             }
-            if let form { answers(form) } else if let link { answers(link) }
+            if let form {
+                answers(form)
+            } else if let signs, let url = link?.url {
+                AnswerPair(
+                    plain: Text("Cancel"), main: feed.hasOpenedPage(item) ? Text("Open Again") : Text("Open Page"),
+                    plainID: "ask-decline", mainID: "ask-page-open", onPlain: decline
+                ) {
+                    guard ready else { return }
+                    UIPasteboard.general.string = signs.code
+                    open(url)
+                }
+            } else if let link {
+                answers(link)
+            }
             if item["action"]?["id"]?.string == "terminal" {
                 Button {
                     feed.showTerminal()
@@ -140,6 +155,16 @@ struct ChatServerCard: View {
             guard ready else { return }
             Tick.light()
             if form.fields.isEmpty { Task { await feed.send(form) } } else { feed.sheet = .form(item.id) }
+        }
+    }
+
+    /// The code to type on the page of a sign-in: it is copied as that opens.
+    private func types(_ code: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: code).font(.title2.monospaced().weight(.semibold)).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("ask-page-code")
+            Text("The page opens in your browser, with this code copied: paste it there. The chat goes on by itself.")
+                .font(.footnote).foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 

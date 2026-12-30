@@ -161,6 +161,8 @@ class ChatState internal constructor(val json: JSONObject) {
     /** What the whole conversation used (0.29), where the agent tells it. */
     val usage: ChatUsage? = json.optJSONObject("usage")?.let(::ChatUsage)?.takeIf { it.any }
     val signin: Boolean = json.optBoolean("signin")
+    /** Its agent's own sign-in goes on in the chat (0.57); none where somebody is signed in, or that is done in its Terminal. */
+    val signs: ChatSigns? = json.optJSONObject("signs")?.let(::ChatSigns)
     val form: String = json.optString("form", "chat")
     /** The conversation goes on in its Terminal's own program (0.19): this only shows it, and types there. */
     val follows: Boolean = json.optBoolean("follows")
@@ -315,6 +317,14 @@ class ChatTodos internal constructor(json: JSONObject) {
     /** The one it is at, by its place from 0, with its words: the one under way, else the first that is not done; none where all are. */
     val at: Int? = json.tally("at")?.takeIf { it < of }?.toInt()
     val text: String = json.opt("text") as? String ?: ""
+}
+
+/** Where an agent's own sign-in is (0.57). */
+class ChatSigns internal constructor(json: JSONObject) {
+    /** The failure that has the button for it; none where no note says so. */
+    val note: String? = (json.opt("id") as? String)?.ifEmpty { null }
+    /** What its program says of it while it goes on, or where another account than before came out of it. */
+    val says: String? = (json.opt("says") as? String)?.ifEmpty { null }
 }
 
 /** Words left in the agent's own prompt (0.49), and whether they can be taken out of it from here. */
@@ -659,6 +669,8 @@ class ChatLine(
     suspend fun go() = press(JSONObject().put("do", "go"))
     /** An agent that sleeps is woken also by the next connection. */
     suspend fun act(id: String, action: String) = JSONObject().put("do", "act").put("id", id).put("action", action).let { if (action == "wake") ask(it) else press(it) }
+    /** Its agent's own sign-in begins, where nobody is signed in and no failure says so (0.57). */
+    suspend fun signIn() = press(JSONObject().put("do", "act").put("action", "sign-in-here"))
     /** The conversation goes on in [folder], where its own is gone (0.53). */
     suspend fun goesTo(id: String, folder: String) = press(JSONObject().put("do", "act").put("id", id).put("action", "folder").put("folder", folder))
     suspend fun control(what: String, form: String? = null) =

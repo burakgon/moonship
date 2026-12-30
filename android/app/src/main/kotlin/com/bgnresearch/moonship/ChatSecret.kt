@@ -69,7 +69,7 @@ internal class KeyFill(ask: ChatAsk.Secret) {
 }
 
 /** Keys the agent asks for. What is typed here goes once to its computer, into a file for its commands, and stands nowhere else: in no message, draft or picture. The phone's own keeper
- * of passwords can fill it in, and is not asked to keep it. */
+ * of passwords can fill it in, and is not asked to keep it. The code of the agent's own sign-in (0.57) goes to that, and into no file. */
 @Composable
 internal fun SecretCard(room: ChatRoom, ask: ChatAsk.Secret, folded: Boolean, keys: CardKeys, modifier: Modifier, unfold: () -> Unit) {
     val asks = room.asks
@@ -87,29 +87,31 @@ internal fun SecretCard(room: ChatRoom, ask: ChatAsk.Secret, folded: Boolean, ke
         keeper?.cancel()
         asks.give(ask)
     } }
+    // Of a sign-in the program words them, and no agent.
+    val title = if (ask.signs) said(ask.title) else ask.title
     Keyed(keys, CardKeys.Does(command = save.takeIf { !folded && fill.whole }))
-    AskPlane(Status.Question, headOf(asker(room), ask.title, folded), modifier, if (folded) "card-folded" else "secret-${card.id}", trailing = cardOf(room, card), folded = folded, unfold = unfold,
-        spoken = t(R.string.card_asks_what, asker(room), ask.title), answers = {
+    AskPlane(Status.Question, headOf(asker(room), title, folded), modifier, if (folded) "card-folded" else "secret-${card.id}", trailing = cardOf(room, card), folded = folded, unfold = unfold,
+        spoken = t(R.string.card_asks_what, asker(room), title), answers = {
             Refused(asks.notTaken[card.id], card.id)
-            AnswerPair(t(R.string.form_decline), t(R.string.save), { press {
+            AnswerPair(t(if (ask.signs) R.string.cancel else R.string.form_decline), t(if (ask.signs) R.string.session_sign_in else R.string.save), { press {
                 keeper?.cancel()
                 asks.answer(card, ChatAsk.DECLINE)
             } }, save, plainEnabled = ready, mainEnabled = ready && fill.whole, busy = away, plainTag = "secret-decline", mainTag = "secret-save")
         }, content = {
             if (ask.title.length > LONG_TITLE) NameText(ask.title)
-            if (ask.why.isNotEmpty()) NameText(ask.why, Modifier.testTag("secret-why"), style = Type.body)
+            if (ask.why.isNotEmpty()) NameText(if (ask.signs) saidSentences(ask.why) else ask.why, Modifier.testTag("secret-why"), style = Type.body)
             if (ask.site != null) WordButton(t(R.string.secret_open, ask.site.authority.removePrefix("www.")), "secret-link", arrow = true) { page?.openHere(fleet, context, taken) {} }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (field in ask.fields) {
-                    val hint = t(if (field.secret) R.string.secret_hint else R.string.secret_plain_hint)
+                    val hint = t(if (ask.signs) R.string.signs_hint else if (field.secret) R.string.secret_hint else R.string.secret_plain_hint)
                     val named = if (ask.fields.size == 1) hint else if (field.needed) field.name else t(R.string.secret_optional, field.name)
                     val at = Modifier.testTag("secret-field-${field.id}")
                     if (field.secret) Secret(fill.words(field), named, at.semantics { contentType = ContentType.Password }, enabled = !away)
-                    else PlainField(fill.words(field), named, at.semantics { contentType = ContentType.Username }, enabled = !away)
+                    else PlainField(fill.words(field), named, if (ask.signs) at else at.semantics { contentType = ContentType.Username }, enabled = !away)
                 }
             }
             val computer = visibleText(room.host.profile.name)
-            NameText(t(R.string.secret_kept_there, computer), color = ink.muted, style = Type.second)
+            NameText(if (ask.signs) t(R.string.signs_goes_to, asker(room), computer) else t(R.string.secret_kept_there, computer), color = ink.muted, style = Type.second)
         })
 }
 

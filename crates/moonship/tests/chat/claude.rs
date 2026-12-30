@@ -700,8 +700,9 @@ fn a_limit_a_sign_in_and_a_compaction_are_told_in_their_own_words() {
     assert!(signin.contains("Claude Code is not signed in on this computer.") && signin.contains(r#""signin":true"#), "{signin}");
     // Said once, though the turn tells it twice, with Claude's own words.
     assert_eq!(signin.matches(r#""more":"Invalid API key · Please run /login""#).count(), 1, "{signin}");
-    // `action` as an app of 0.50 knows it, which leads to the Terminal at it.
-    assert!(signin.contains(r#""failure":{"kind":"signin"},"action":{"id":"signin","name":"Sign In"},"actions":[{"id":"sign-in","name":"Sign In"},"#), "{signin}");
+    // `action` as an app of 0.50 knows it, which leads to the Terminal at it;
+    // one of today signs in right in the chat.
+    assert!(signin.contains(r#""failure":{"kind":"signin"},"action":{"id":"signin","name":"Sign In"},"actions":[{"id":"sign-in-here","name":"Sign In"},"#), "{signin}");
     client.ask(r#"{"do":"go"}"#);
     assert!(client.ask(r#"{"do":"compact"}"#).contains(r#""ok":true"#));
     let compacted = quiet(&mut client);
@@ -759,6 +760,76 @@ fn a_message_its_agent_never_began_with_goes_again_by_itself_and_stands_there_on
     }
     let log = log(&ms);
     assert!(log.matches("turn signin please").count() == 3 && !log.contains("where you left off"), "{log}");
+}
+
+/// The id of the last failure in `lines`.
+pub(super) fn failure(lines: &str) -> String {
+    let before = lines.rfind(r#""failure":{"kind":"signin"}"#).unwrap_or_else(|| panic!("nobody is signed out: {lines}"));
+    let at = lines[..before].rfind(r#""id":"note-"#).unwrap() + 6;
+    lines[at..].split('"').next().unwrap().to_owned()
+}
+
+/// Presses `action` of the failure `note`, and reads on until `wanted`.
+pub(super) fn presses(client: &mut Client, note: &str, action: &str, wanted: impl Fn(&str) -> bool) -> String {
+    let mut told = client.ask_lines(&format!(r#"{{"do":"act","id":"{note}","action":"{action}"}}"#));
+    assert!(told.last().unwrap().contains(r#""ok":true"#), "{told:?}");
+    told.extend(client.told(&told, wanted));
+    told.join("\n")
+}
+
+/// Whether a line tells of a sign-in's card that is open.
+pub(super) fn signs(line: &str) -> bool {
+    line.split(r#"{"id":""#).any(|item| [r#""kind":"ask""#, r#""state":"open""#, r#""signs":""#].iter().all(|part| item.contains(part)))
+}
+
+/// Nobody was signed in: a press in the chat runs Claude Code's own sign-in,
+/// the code from its page goes on a card, and the message goes by itself.
+/// Another account than before waits for a word (0.57).
+#[test]
+fn a_signed_out_claude_code_signs_in_on_a_card_of_its_chat_and_what_was_said_goes_by_itself() {
+    let (ms, id, mut client) = claude_chat();
+    let home = ms.dir.join("home");
+    send(&mut client, "signin please");
+    let note = failure(&quiet(&mut client));
+    let shown = presses(&mut client, &note, "sign-in-here", signs);
+    assert!(shown.contains(r#""title":"Sign in to Claude Code""#) && shown.contains(r#""url":"https://claude.ai/oauth/authorize?code=true&state=s1""#), "{shown}");
+    let code = |client: &mut Client, shown: &str, code: &str| {
+        let lines = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{}","secret":{{"CODE":"{code}"}}}}"#, card_id(shown)));
+        assert!(lines.last().unwrap().contains(r#""ok":true"#), "{lines:?}");
+        lines
+    };
+    // Half of it: its own program says so, and waits for the whole.
+    let lines = code(&mut client, &shown, "right");
+    let again = [lines.clone(), client.told(&lines, signs)].concat().join("\n");
+    assert!(again.contains(r#""why":"That doesn't look like the full code. Copy all of it, including the # in the middle.""#), "{again}");
+    let lines = code(&mut client, &again, "right#one");
+    client.told(&lines, |l| l.contains("You said: signin please"));
+    quiet(&mut client);
+    let all = ms.ok(&["chat", "read", &id, "--json"]);
+    let of = |what: &str| all.matches(what).count();
+    assert_eq!((of(r#""kind":"user""#), of(r#""kind":"turn""#), of(r#""kind":"ask""#), of("signs in"), of(r#""failure""#)), (1, 1, 0, 0, 0), "{all}");
+    // One program that is signed in answered, and nobody told it to go on.
+    let said = log(&ms);
+    assert_eq!((said.matches("turn signin please").count(), said.matches("argv auth login").count(), said.contains("where you left off")), (2, 1, false), "{said}");
+
+    // It is signed out again, and somebody else signs in.
+    std::fs::remove_file(home.join("signed-in")).unwrap();
+    std::fs::write(home.join("authorizes"), "bea@example.com").unwrap();
+    send(&mut client, "signin twice");
+    let note = failure(&quiet(&mut client));
+    let shown = presses(&mut client, &note, "sign-in-here", signs);
+    logged(&ms, "argv auth login --email ada@example.com");
+    let lines = code(&mut client, &shown, "right#one");
+    let other = |l: &str| l.contains(r#""says":"bea@example.com is signed in now. Before, it was ada@example.com.""#);
+    let waits = [lines.clone(), client.told(&lines, other)].concat().join("\n");
+    assert!(waits.contains(r#""more":"Another account than before is signed in now.""#) && waits.contains(r#"{"id":"carry-on","name":"Continue"}"#), "{waits}");
+    assert_eq!(log(&ms).matches("turn signin twice").count(), 1);
+    let went = presses(&mut client, &note, "carry-on", |l| l.contains("You said: signin twice"));
+    assert!(!went.contains(r#""signs":{"#), "{went}");
+    quiet(&mut client);
+    // What was typed there is nowhere, nor who signed in.
+    let kept = std::process::Command::new("grep").args(["-rlE", "right#one|bea@example.com"]).arg(home.join(".local/state/moonship/chats")).output().unwrap();
+    assert!(kept.stdout.is_empty(), "{}", String::from_utf8_lossy(&kept.stdout));
 }
 
 #[test]

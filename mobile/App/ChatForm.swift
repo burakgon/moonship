@@ -266,10 +266,13 @@ enum ChatFormDay {
 }
 
 /// The page that a server asks to be opened, as to sign in to it. Only one of the web, by the rules
-/// of any link that is pressed: the rest is shown, and leads nowhere.
+/// of any link that is pressed: the rest is shown, and leads nowhere. The page of the agent's own
+/// sign-in is one, too, with a code to type there (0.57).
 struct ChatFormLink: Equatable {
     let title: String
     let server: String
+    /// The code of the agent's own sign-in; none of a server's page.
+    let types: String?
     /// The address whole, to be read before.
     let whole: String
     /// Where it leads, in its plain letters: one that only looks like another shows as what it is.
@@ -280,6 +283,7 @@ struct ChatFormLink: Equatable {
         guard item["of"]?.string == "link" else { return nil }
         title = ChatAsk.words(item["title"]?.string).map { ChatVisible.text($0) } ?? ""
         server = ChatAsk.words(item["server"]?.string).map { ChatVisible.text($0) } ?? ""
+        types = item["signs"].flatMap { _ in ChatAsk.words(item["types"]?.string).map { ChatVisible.text($0) } }
         let given = item["url"]?.string ?? ""
         url = WebAddress(given)?.url
         host = url.flatMap { url in url.host(percentEncoded: true).map { $0 + (url.port.map { ":\($0)" } ?? "") } }

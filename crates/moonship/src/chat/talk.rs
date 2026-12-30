@@ -61,6 +61,7 @@ mod serving;
 pub use secret::{LONGEST, STANDS};
 mod shown;
 mod sight;
+mod signing;
 mod stands;
 mod stopped;
 mod subagents;
@@ -492,6 +493,8 @@ pub struct Talk {
     secrets: secret::Secrets,
     /// What the pages of MCP servers ask of those.
     page_tools: page_tools::PageTools,
+    /// Its agent signs in from here.
+    signing: signing::Signing,
     /// How far the agent is with what the next message goes with.
     goes: goes_with::GoesWith,
 }
@@ -708,6 +711,7 @@ impl Talk {
             asked_anew: None,
             secrets: secret::Secrets::default(),
             page_tools: page_tools::PageTools::default(),
+            signing: signing::Signing::default(),
             goes: goes_with::GoesWith::default(),
         };
         let mut seen = seen;
@@ -816,7 +820,7 @@ impl Talk {
     fn settle_after_open(&mut self) {
         self.find_carried();
         let mut cut = None;
-        let mut changes = Vec::new();
+        let (mut changes, mut over) = (Vec::new(), Vec::new());
         for entry in &self.entries {
             let Some(item) = &entry.item else { continue };
             match (entry.kind.as_str(), item.str("state")) {
@@ -828,6 +832,8 @@ impl Talk {
                     item.remove("changing");
                     changes.push(item);
                 }
+                // Nobody hears the answer to a sign-in's any more.
+                ("ask", Some("open")) if item.get("signs").is_some() => over.push(entry.id.clone()),
                 ("ask", Some("open")) => changes.push(item.clone().with("state", "gone")),
                 ("turn", _) if item.get("end").is_none() => {
                     cut = item.num("began").or(cut);
@@ -840,6 +846,9 @@ impl Talk {
         let turns = self.entries.iter().rev().filter(|entry| entry.kind == "turn").take(BEHIND);
         changes.extend(turns.filter_map(|entry| super::ran::unheard(&self.item(&entry.id)?)));
         let waited = self.waited();
+        if !over.is_empty() {
+            self.remove(&over);
+        }
         for item in changes {
             self.put(item);
         }
@@ -1495,6 +1504,11 @@ impl Talk {
     /// program as after Stop here; else the next waiting message goes.
     fn settle(&mut self, end: &str) {
         let Some(turn) = self.running.take() else { return };
+        // Claude Code tells that nobody is signed in, and never that somebody
+        // is.
+        if end == "done" {
+            self.told.remove("signin");
+        }
         if let Some(item) = self.item(&turn) {
             let checkpoint = item.get(CHECKPOINT).cloned().unwrap_or_default();
             self.marks.push(Mark::Ended { turn: turn.clone(), checkpoint, began: item.num("began").unwrap_or(0.0) });
@@ -1774,7 +1788,7 @@ impl Talk {
     /// Asked once all that the agent told is taken in: what waited for one
     /// that did not wake is not sent then, and waits no more.
     pub fn rouse(&mut self, driver: &mut dyn Driver) {
-        driver.stays(self.goes_on_later());
+        driver.stays(self.goes_on_later() || self.signs_in());
         driver.minds(self.subagents.count() > 0);
         driver.holds(self.held.is_some() && !self.queue().is_empty() || self.held_by_folder() && self.lined().is_empty());
         // One that is changed, or put back, waits as one that was sent now.
@@ -2254,7 +2268,7 @@ impl Talk {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
         let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.cold.wake()).chain(self.serving_wake()).chain(self.tasks_wake()).chain(self.idles).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake()).chain(self.returns_wake());
-        own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).chain(self.pages_wake()).chain(self.kin_wake()).min()
+        own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).chain(self.pages_wake()).chain(self.signing_wake()).chain(self.kin_wake()).min()
     }
 
     /// The answers to the panels' requests that came since (0.29): each
@@ -2464,6 +2478,7 @@ impl Talk {
         }
         state.set("form", self.told.str("form").unwrap_or("chat"));
         self.tell_onward(&mut state);
+        self.tell_signing(&mut state);
         state
     }
 
@@ -2476,7 +2491,9 @@ impl Talk {
     fn phase(&self) -> &str {
         match self.told.str("phase") {
             Some(phase @ ("starting" | "compacting" | "ended")) => phase,
-            _ if !self.asks().is_empty() => "asking",
+            // The card of a sign-in holds up no turn, and what is written goes
+            // as ever.
+            _ if self.asks().iter().any(|id| self.memory(id).is_none_or(|ask| ask.get("signs").is_none())) => "asking",
             _ if self.stopping.is_some() && self.running.is_some() => "stopping",
             // A conversation followed in its Terminal works as its Status says.
             Some(phase @ ("working" | "asking" | "quiet")) if self.told.flag("follows") => phase,
@@ -2925,6 +2942,7 @@ impl Talk {
                 "part" => self.part(request),
                 "go-on" => self.go_on(request),
                 "act" if matches!(request.str("action"), Some(super::failed::AT_RESET | super::failed::GO_ON)) => self.go_on(&J::obj()),
+                "act" if request.str("action") == Some(super::failed::SIGN_IN_HERE) => self.sign_in_here(who, request, driver),
                 "act" => match (request.str("id").and_then(|id| self.item_or_within(id)), request.str("action").unwrap_or_default()) {
                     (Some(item), action) => match super::failed::pressed(action, self.head.str("agent").unwrap_or_default()) {
                         Some(instead) => Err(instead),
@@ -3198,6 +3216,9 @@ impl Talk {
             }
             Some("open") => {}
             _ => return Err("It was withdrawn.".into()),
+        }
+        if ask.get("signs").is_some() {
+            return self.answer_sign_in(who, &ask, request, driver);
         }
         if secret::is(&ask) {
             return self.answer_secret(if who.by.is_empty() { "someone" } else { &who.by }, key, ask, request);
@@ -3976,6 +3997,8 @@ mod tests {
         types: bool,
         /// It keeps names of its conversations.
         pub(in crate::chat::talk) names: bool,
+        /// How often its program ended, to begin again with the next message.
+        pub(in crate::chat::talk) rested: usize,
     }
 
     impl Taker {
@@ -4000,6 +4023,10 @@ mod tests {
         }
         fn waiting(&mut self) {
             self.woken += 1;
+        }
+        fn rest(&mut self) -> bool {
+            self.rested += 1;
+            true
         }
         fn takes_a_moment(&self, _what: &str) -> bool {
             self.moment

@@ -787,6 +787,7 @@ impl Host {
     fn settle(&mut self) {
         // Going on at a reset waits as a message does, and asks as one.
         self.talk.go_on_if_due(self.driver.as_mut());
+        self.talk.sign_in_due(self.driver.as_mut());
         self.talk.compact_while_idle(self.driver.as_mut());
         self.talk.serve(self.driver.as_ref());
         self.talk.looks_at_tasks();
@@ -838,7 +839,7 @@ impl Host {
         // a message that goes next, once its files are kept: the agent would
         // end just before it comes, and in a program that begins anew it
         // would stay behind.
-        if working || self.talk.one_goes() || self.driver.busy() || !self.talk.asks().is_empty() {
+        if working || self.talk.one_goes() || self.driver.busy() || !self.talk.asks().is_empty() || self.talk.signs_in() {
             self.quiet_since = None;
             self.rested = false;
         } else if self.quiet_since.is_none() {

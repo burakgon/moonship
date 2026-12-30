@@ -142,6 +142,7 @@ mod unsent;
 mod weighs;
 pub(crate) mod view;
 mod server_asks;
+mod signs;
 mod waits;
 mod whole;
 mod whose;
@@ -769,6 +770,12 @@ impl Talks {
             // A turn that failed for want of a sign-in goes on once that is
             // through, wherever the person is by then.
             let signing = talk.follow_sign_in(&view.waker());
+            if talk.follow_begun() {
+                redraw |= visible;
+                // Its page opens and its code is copied with no event here.
+                let begun = talk.wants.extract_if(.., |want| matches!(want, Want::Clipboard(_) | Want::OpenOutside(..))).collect();
+                Self::gives(view, begun, &mut self.wants);
+            }
             if let Some(wait) = signing {
                 view.waker().wake_after(wait + Duration::from_millis(5));
             }
@@ -1394,7 +1401,12 @@ impl Talks {
     /// What a chat asked the window to do, for the window; the clipboard at
     /// once.
     fn hand_over(view: View, talk: &mut Talk, wants: &mut Vec<Want>) {
-        for want in std::mem::take(&mut talk.wants) {
+        Self::gives(view, std::mem::take(&mut talk.wants), wants);
+        view.request_frame();
+    }
+
+    fn gives(view: View, of: Vec<Want>, wants: &mut Vec<Want>) {
+        for want in of {
             match want {
                 Want::Clipboard(text) => {
                     let _ = view.set_pasteboard_text(&text);
@@ -1405,7 +1417,6 @@ impl Talks {
                 want => wants.push(want),
             }
         }
-        view.request_frame();
     }
 
     /// The page of a chat calls a tool: its place, its number as it is open

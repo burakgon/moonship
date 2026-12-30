@@ -43,7 +43,7 @@ class GoingOnTest {
         // An agent that is signed out does not go on at all, unless its own note says that already.
         val out = JSONObject(used.toString()).put("signin", true)
         assertEquals(Hindrance.SignIn, hindrance(out, "move"))
-        for (help in listOf("signin", "sign-in")) assertEquals(help, Hindrance.Plan, hindrance(out, "move", noted = help))
+        for (help in listOf("signin", "sign-in", "sign-in-here")) assertEquals(help, Hindrance.Plan, hindrance(out, "move", noted = help))
     }
 
     @Test fun anOlderChatSaysUntilWhenItsLimitLasts() {

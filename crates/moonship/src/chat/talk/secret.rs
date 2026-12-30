@@ -24,7 +24,7 @@ const WHY: usize = 600;
 const LINK: usize = 2048;
 
 /// What a client that knows no such card says in its place.
-const OLDER: &str = "Update Moonship on this device to give it here.";
+pub(super) const OLDER: &str = "Update Moonship on this device to give it here.";
 
 /// The cards of keys, and who waits for each.
 #[derive(Debug, Default)]

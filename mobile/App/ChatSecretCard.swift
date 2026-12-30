@@ -3,7 +3,8 @@ import MoonshipLink
 import SwiftUI
 
 /// Keys that the agent asks for on a card (0.52): what each is called, whether it is read while it
-/// is typed, and where its person gets one.
+/// is typed, and where its person gets one. The code of the agent's own sign-in stands on the same
+/// card (0.57).
 struct ChatSecret: Equatable {
     struct Field: Equatable, Identifiable {
         let id: String
@@ -18,10 +19,13 @@ struct ChatSecret: Equatable {
     let why: String
     let url: URL?
     let fields: [Field]
+    /// It goes to the agent's own sign-in, which keeps nothing of it.
+    let signs: Bool
 
     init?(_ item: ChatItem) {
         guard item.kind == "ask", item["of"]?.string == "secret" else { return nil }
         ask = item.id
+        signs = item["signs"]?.string != nil
         title = ChatVisible.text(item["title"]?.string ?? "")
         why = ChatVisible.text(item["why"]?.string ?? "")
         url = item["url"]?.string.flatMap { WebAddress($0)?.url }
@@ -167,14 +171,16 @@ struct ChatSecretCard: View {
     private var ready: Bool { feed.stood == feed.stand(item) }
 
     var body: some View {
+        // Of a sign-in the program words them, and no agent.
+        let title = card.signs ? ChatWords.local(card.title) : card.title
         AskPlane(
             sign: .question,
-            title: Text(verbatim: card.title)
-                .accessibilityLabel(Text("\(feed.agentName) asks: \(card.title)")),
+            title: Text(verbatim: title).accessibilityLabel(Text("\(feed.agentName) asks: \(title)")),
             trailing: feed.cards.map { Text(verbatim: $0) }, folded: folded, unfold: unfold
         ) {
             if !card.why.isEmpty {
-                Text(verbatim: card.why).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: card.signs ? ChatWords.local(card.why) : card.why).font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("ask-key-why")
             }
             if let url = card.url, let site = card.site {
@@ -188,19 +194,27 @@ struct ChatSecretCard: View {
             }
             ForEach(card.fields) { field in
                 ChatKeyField(
-                    field: field, alone: card.fields.count == 1,
+                    field: field, alone: card.fields.count == 1, isCode: card.signs,
                     words: Binding(get: { feed.keys[card.ask, field.id] }, set: { feed.keys[card.ask, field.id] = $0 }))
             }
-            Text(
-                "Kept in a private file on \(fleet.computerName(host)). The agent’s commands can read it for a day; the chat has only its name."
-            )
+            Group {
+                if card.signs {
+                    Text(
+                        "It goes to \(feed.agentName)’s own sign-in on \(fleet.computerName(host)), and is kept nowhere.")
+                } else {
+                    Text(
+                        "Kept in a private file on \(fleet.computerName(host)). The agent’s commands can read it for a day; the chat has only its name."
+                    )
+                }
+            }
             .font(.footnote).foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
             if let refused = feed.refused[item.id] {
                 Text(verbatim: ChatWords.local(refused)).font(.footnote).foregroundStyle(Ink.waitingText)
                     .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("ask-said")
             }
             AnswerPair(
-                plain: Text("Decline"), main: Text("Save"), mainEnabled: feed.keys.isWhole(card),
+                plain: card.signs ? Text("Cancel") : Text("Decline"), main: card.signs ? Text("Sign In") : Text("Save"),
+                mainEnabled: feed.keys.isWhole(card),
                 plainID: "ask-decline", mainID: "ask-key-save",
                 onPlain: { if ready { Task { await feed.answer(item, "decline") } } }
             ) {
@@ -224,6 +238,8 @@ private struct ChatKeyField: View {
     let field: ChatSecret.Field
     /// The card's title says what it is.
     let alone: Bool
+    /// It is the code of a sign-in, which no keeper of passwords has.
+    let isCode: Bool
     @Binding var words: String
     @Environment(\.scenePhase) private var phase
     @State private var isShown = false
@@ -240,7 +256,8 @@ private struct ChatKeyField: View {
                         TextField(text: $words, prompt: hint) { name }
                     }
                 }
-                .textContentType(field.secret ? .password : .username).keyboardType(.asciiCapable).literalInput()
+                .textContentType(isCode ? nil : field.secret ? .password : .username).keyboardType(.asciiCapable)
+                .literalInput()
                 .submitLabel(.done).focused($focused).font(.subheadline).frame(minHeight: 40)
                 .accessibilityIdentifier("ask-key-\(field.id)")
                 if field.secret {
@@ -270,6 +287,7 @@ private struct ChatKeyField: View {
         field.needed || alone ? Text(verbatim: field.name) : Text("\(field.name) (optional)")
     }
     private var hint: Text {
-        (field.secret ? Text("Paste or type it here") : Text("Type it here")).foregroundStyle(Ink.tertiary)
+        (isCode ? Text("Paste the code here") : field.secret ? Text("Paste or type it here") : Text("Type it here"))
+            .foregroundStyle(Ink.tertiary)
     }
 }

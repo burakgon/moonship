@@ -728,29 +728,71 @@ fn what_a_sub_agent_asks_is_answered_in_a_chat_of_its_own() {
 fn a_codex_that_cannot_begin_says_why_in_one_sentence_and_the_next_message_tries_again() {
     let ms = agents();
     let home = ms.dir.join("home");
-    let fails = |client: &mut Client, words: &str, why: &str| {
+    let fails = |client: &mut Client, words: &str, says: &str| {
         let lines = client.ask_lines(&format!(r#"{{"do":"send","text":"{words}","when":"now"}}"#));
         let failed = lines.join("\n") + &client.until(|l| l.contains(r#""state":"failed""#)).join("\n");
-        assert!(failed.contains(&format!(r#""why":"{why}""#)), "{failed}");
+        assert!(failed.contains(says), "{failed}");
     };
+    let why = |why: &str| format!(r#""why":"{why}""#);
     std::fs::remove_file(ms.dir.join("bin/codex")).unwrap();
     let (_, mut client, _) = chat(&ms, &[]);
-    fails(&mut client, "one", "Codex is not installed on this computer.");
+    fails(&mut client, "one", &why("Codex is not installed on this computer."));
     stand_in(&ms);
     std::fs::write(home.join("codex-old"), "").unwrap();
-    fails(&mut client, "two", "This Codex is too old to start as a chat. Update Codex, or start it as a Terminal.");
+    fails(&mut client, "two", &why("This Codex is too old to start as a chat. Update Codex, or start it as a Terminal."));
     std::fs::remove_file(home.join("codex-old")).unwrap();
     std::fs::write(home.join("codex-down"), "").unwrap();
-    fails(&mut client, "three", "Codex’s server did not start. Start Codex as a Terminal.");
+    fails(&mut client, "three", &why("Codex’s server did not start. Start Codex as a Terminal."));
     std::fs::remove_file(home.join("codex-down")).unwrap();
     std::fs::write(home.join("codex-signed-out"), "").unwrap();
-    fails(&mut client, "four", "Codex is not signed in on this computer.");
+    // Why, a note under it says.
+    fails(&mut client, "four", r#""refused":"signin""#);
     state(&mut client, &[], r#""signin":true"#);
     assert!(!log(&ms).contains("thread/start"), "{}", log(&ms));
     std::fs::remove_file(home.join("codex-signed-out")).unwrap();
     send(&mut client, "five");
     let done = turn(&mut client, "done");
     assert!(done.contains("You said: five") && !done.contains("You said: four"), "{done}");
+}
+
+/// Codex takes no message while nobody is signed in. Its own server signs in
+/// with the code that the chat shows, and what was said goes by itself (0.57).
+#[test]
+fn a_signed_out_codex_signs_in_with_the_code_its_chat_shows_and_what_was_said_goes_by_itself() {
+    use super::claude::{failure, presses, signs};
+    let ms = agents();
+    let home = ms.dir.join("home");
+    stand_in(&ms);
+    std::fs::write(home.join("codex-signed-out"), "").unwrap();
+    let (id, mut client, _) = chat(&ms, &[]);
+    let refused = |client: &mut Client, words: &str| {
+        let lines = client.ask_lines(&format!(r#"{{"do":"send","text":"{words}","when":"now"}}"#));
+        let rest = client.told(&lines, |l| l.contains(r#""failure":{"kind":"signin"}"#));
+        [lines, rest].concat().join("\n")
+    };
+    let first = refused(&mut client, "one");
+    assert!(first.contains(r#""refused":"signin""#) && first.contains(r#""text":"Codex is not signed in on this computer.""#) && !first.contains(r#""why":"Codex"#), "{first}");
+    assert!(first.contains(r#""actions":[{"id":"sign-in-here","name":"Sign In"},"#), "{first}");
+    let note = failure(&refused(&mut client, "two"));
+    // Taken back, Codex hears of it.
+    let shown = presses(&mut client, &note, "sign-in-here", signs);
+    assert!(shown.contains(r#""of":"link","title":"Sign in to Codex with the code LAB1-23456: "#) && shown.contains(r#""types":"LAB1-23456""#) && shown.contains(r#""url":"https://auth.openai.com/codex/device""#), "{shown}");
+    assert!(answer(&mut client, &card_id(&shown), r#""choice":"decline""#).contains(r#""ok":true"#));
+    logs(&ms, "account/login/cancel");
+    // What it says where that fails stands at the message, to press again.
+    presses(&mut client, &note, "sign-in-here", signs);
+    std::fs::write(home.join("codex-typed"), "device auth timed out after 15 minutes").unwrap();
+    client.until(|l| l.contains(r#""more":"device auth timed out after 15 minutes""#));
+    presses(&mut client, &note, "sign-in-here", signs);
+    std::fs::write(home.join("codex-typed"), "").unwrap();
+    client.until(|l| l.contains("You said: one"));
+    // Each once, whether the second went into the turn of the first or after.
+    logs(&ms, r#""text":"two""#);
+    let given = log(&ms);
+    assert_eq!((given.matches(r#""text":"one""#).count(), given.matches(r#""text":"two""#).count()), (1, 1), "{given}");
+    let all = self::shown(&ms, &id);
+    let of = |what: &str| all.matches(what).count();
+    assert_eq!((of(r#""text":"one""#), of(r#""text":"two""#), of(r#""kind":"ask""#), of(r#""failure""#), of(r#""refused""#), of(r#""signs""#), of(r#""signin":true"#)), (1, 1, 0, 0, 0, 0, 0), "{all}");
 }
 
 #[test]

@@ -20,8 +20,8 @@ internal sealed interface ChatAsk {
         val no: JSONObject? = choices.firstOrNull { it.optBoolean("no") }
         /** Every answer beside those two: the standing ones, and a second no ("Don’t Allow and Stop"). */
         val others: List<JSONObject> = choices.filter { it !== main && it !== no }
-        /** Whether words can go with its no: the trust question takes none, and where only the Terminal answers there is no no. */
-        val takesWords: Boolean get() = no != null && !item.json.optBoolean("trust")
+        /** Whether words can go with its no: the trust question and a sign-in take none, and where only the Terminal answers there is no no. */
+        val takesWords: Boolean get() = no != null && !item.json.optBoolean("trust") && !item.json.has("signs")
 
         override fun takes(at: Int): String? = item.id.takeIf { takesWords }
     }
@@ -65,10 +65,12 @@ internal sealed interface ChatAsk {
         override fun takes(at: Int): String? = null
     }
 
-    /** A page such a server asks to be opened (0.51). */
+    /** A page such a server asks to be opened (0.51), or that of the agent's own sign-in, with a code to type there (0.57). */
     data class Link(override val item: ChatItem) : ChatAsk {
         val server: String = named(item)
         val title: String = visible(item.title.trim(), breaks = false)
+        /** That code; none of a server's page. An app from before has it in the title. */
+        val types: String? = item.json.optString("types").takeIf { it.isNotBlank() && item.json.has("signs") }?.let { visible(it.trim(), breaks = false) }
         val url: String = item.json.optString("url")
         /** Where it leads; none where that is no page of the web. */
         val site: WebAddress? = WebAddress.parse(url, typed = false)
@@ -76,8 +78,10 @@ internal sealed interface ChatAsk {
         override fun takes(at: Int): String? = null
     }
 
-    /** Keys the agent asks for (0.52): what is typed for them goes to its computer alone, and is no part of the chat. */
+    /** Keys the agent asks for (0.52): what is typed for them goes to its computer alone, and is no part of the chat. The code of its own sign-in is typed on the same card (0.57). */
     data class Secret(override val item: ChatItem) : ChatAsk {
+        /** It is that code: it goes to the agent's sign-in, and nothing keeps it. */
+        val signs: Boolean = item.json.has("signs")
         val title: String = visible(item.title.trim(), breaks = false)
         val why: String = visible(item.json.optString("why").trim(), breaks = false)
         /** Where such a key is to be had; none where that is no page of the web. */

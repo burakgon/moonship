@@ -188,9 +188,9 @@ impl Talk {
         if self.branch_words().is_some() {
             of.push(Of::Branch);
         }
-        if self.conv.state.flag("signin") {
+        if self.signed_out_line().is_some() {
             of.push(Of::SignIn);
-        } else if self.unapproved {
+        } else if self.unapproved && !self.conv.state.flag("signin") {
             of.push(Of::Hook);
         }
         if self.going_shown() {
@@ -379,8 +379,8 @@ impl Talk {
                     said.push((of, r, words));
                 }
                 Of::SignIn => {
-                    let words = format!("{} is not signed in on this computer.", self.conv.agent_name());
-                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::User), words: &words, buttons: &["Sign In in Terminal"], boxed: true };
+                    let (words, button) = self.signed_out_line().unwrap_or_default();
+                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::User), words: &words, buttons: &[button], boxed: true };
                     let laid = page::notice_at(r, &n, scale);
                     let lit = Lit::hover((self.card_hover == Some(Pick::SignIn)).then_some(Part::NoticeButton(0)));
                     page::notice(p, &laid, &n, lit, t, &mut page::quiet);
