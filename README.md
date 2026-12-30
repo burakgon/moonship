@@ -137,7 +137,7 @@ Edit any message and go on from there, also while the agent works. The files go 
   <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/connect.webp" width="100%" alt="Connect studio, pc and my iPhone, somebody writes. Two displays and a telephone rise out of the sea, and lines of light run between all of them.">
 </picture>
 
-Tell an agent “Connect studio, pc and my iPhone”, and press Allow. The work of all your computers stands in one list, and your phone reaches every one of them. It goes over the SSH you have, and no server of ours is in between.
+Tell an agent “Connect studio, pc and my iPhone”, and press Allow. The work of all your computers stands in one list, and your phone reaches every one of them. They find each other by themselves, encrypted from end to end, and no server of ours is in between.
 
 ## One task. Four agents
 

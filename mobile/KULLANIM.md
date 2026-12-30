@@ -41,6 +41,15 @@ Linux bilgisayar ya da giriş yapabildiğiniz herhangi bir bilgisayar.
 Kod önce incelemeniz için gösterilir: **Bağlan**’a basmadan hiçbir şey
 eklenmez, hiçbir yere bağlanılmaz.
 
+Telefon bundan sonra bilgisayarı kendisi bulur: aynı ağda, Tailscale üzerinden
+ya da oradaki yönlendirici izin veriyorsa dışarıdan. Telefon Wi-Fi’dan mobil
+veriye geçip geri döndüğünde açık olan her şey sürer, parola bir daha
+sorulmaz. Daha önce bağlanmış bir telefon da, hem uygulama hem bilgisayardaki
+Moonship 0.58 ya da sonrası olunca buna kendiliğinden geçer; daha eskisine
+önceki gibi ulaşılır.
+[Birbirlerini nasıl buldukları](../docs/bridges.md#how-they-find-each-other)
+(İngilizce).
+
 ### Bütün bilgisayarlarınız
 
 Bir bilgisayara bağlı telefon, o bilgisayarın bağlı olduğu bütün ötekilere de
@@ -69,9 +78,10 @@ neyin yanıt verdiğini ve neye bakacağınızı söyler.
 Bir bilgisayarı kaldırmak bu telefonu oradan da kaldırır ve yalnızca onun
 üzerinden bağlı olanları yanında götürür. Sohbetleri için yazıp seçtiğiniz ve
 göndermediğiniz her şey de onunla gider. Telefon bilgisayarda kaldırıldıysa
-bunu söyler ve **Yeniden Bağla**’yı gösterir. Mac, koduyla bağlanan bir
-telefonu özel ağlarda ve Tailscale’de en çok 90 gün içeri alır; oradaki
-Settings › Computers and Phones’daki **Remove…** bunu geri alır.
+bunu söyler ve **Yeniden Bağla**’yı gösterir. Bilgisayar telefonu, oradaki
+Settings › Computers and Phones’da onun için **Remove…**’a basana kadar içeri
+alır. (0.58’den önceki bir Moonship’i olan Mac, özel ağlarda ve Tailscale’de
+en çok 90 gün.)
 
 Bir ajan, telefonda hangi bilgisayarların olacağını değiştirmek isteyebilir.
 Soru hem orada hem telefonlarınızda çıkar ve neyin değişeceğini söyler; ilk

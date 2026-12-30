@@ -16,6 +16,8 @@ On the computer, press **Connect a Phone…** in Settings › Computers and Phon
 
 Under **Tailscale** there, **Sign In to Tailscale** opens Tailscale's own page. Once you signed in, the app is in your network by itself: it lists the computers there and reaches them from anywhere. The phone needs no Tailscale app and no VPN. **Tailscale** on the page Computers says who is signed in, switches it off and on, and has **Sign Out**. Where a computer on Tailscale is not reached, the same button stands beside the reason, and once you signed in the phone tries that computer again by itself. With Tailscale's own app it works as before, too.
 
+Once it is connected the phone finds the computer by itself: in the same network, over Tailscale, or from outside where the router there lets it in. What is open goes on where the phone comes from Wi-Fi to mobile data and back, and no password is asked for again. A phone that was connected before goes over to that by itself as soon as the app and Moonship on the computer are both 0.58 or later; an older one is reached as before. [How they find each other](../docs/bridges.md#how-they-find-each-other).
+
 ### All your computers
 
 A phone that is connected with one computer can have every other one that this computer is connected with. Press **Add All** in the line over your agents, or on the map: no password and no address is asked for. Terminals, chats, files and the pages of their servers are there as on any computer. They go through the one in between, so they are there while that one is; where it sleeps, its row says that the others are reached through it. Screens are the exception: a phone sees those of a Mac that it reaches directly.

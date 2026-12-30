@@ -8,7 +8,33 @@ The Rust workspace has no third-party crates. The desktop, Core, Keeper
 and terminal engine use the Rust standard library and operating system
 frameworks. The desktop browser is covered by [ADR-0008](adr/0008-chromium-in-the-app.md),
 the program that hears a person's words with a downloaded model by
-[ADR-0045](adr/0045-a-whisper-model-is-heard-by-a-helper-program-built-from-whisper-cpp.md).
+[ADR-0045](adr/0045-a-whisper-model-is-heard-by-a-helper-program-built-from-whisper-cpp.md),
+the one that draws diagrams and the one that carries the links by what
+follows.
+
+### Links between computers and phones
+
+`moonship-link`, a program of its own, holds one connection to each other
+computer and phone of a person
+([ADR-0087](adr/0087-every-link-goes-over-iroh-held-by-a-program-of-its-own.md)).
+The apps for iPhone and Android carry the same code as a library. It comes
+from `link/`, a workspace apart with [a lock file of
+its own](../link/Cargo.lock), and these crates:
+
+| Crates | Locked version | What they do |
+| --- | --- | --- |
+| iroh | 1.7.0 | Finds a device by its key, holds a QUIC connection to it over every way there is, and asks a router for a port |
+| noq-proto | 1.7.0 | iroh's own QUIC; named here only to choose BBRv3 |
+| n0-error, n0-future | 1.0.3, 0.3.2 | What iroh's own interface is written with |
+| tokio | 1.55.1 | Runs all of it, and the program's own socket |
+| flate2 | 1.2.0 | Packs what goes over a link, with a memory of what went before, by miniz_oxide in Rust |
+| serde_json | 1.0.157 | The lines of JSON between Moonship and the program |
+
+- **What it would add:** 4.7 MB to the Mac app and 6.9 MB to the Linux package before it is packed. A program alone for a server carries it within, 3 MB more to send. The Terminal, the Core and the window contain nothing of it.
+- **What it pulls in:** 231 crates with those above, for all systems together. All may be used under MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 or the Unlicense, but for Mozilla's list of certificate authorities, which is under CDLA-Permissive-2.0. The packages carry [the notices](../link/NOTICES.txt), which `tools/crate-notices.py link` writes.
+- **Why we do not write it ourselves:** finding a way between two networks, going over from one to the next in the middle of a stream, and a congestion control that keeps its speed where packets are lost. Linux has none of it in the system, and each took others years against real networks.
+- **What it does not do:** ask any server of iroh's. No device is published, and without a relay that a person named there is none.
+- **A new version** is looked at again with `link/tests` and `crates/moonship/tests/road`, which cut lines, put devices to sleep and begin the other side anew.
 
 ### Diagrams and formulas
 
@@ -27,7 +53,7 @@ its own](../draw/Cargo.lock), and these crates:
 | serde_json | 1.0.157 | The lines of JSON between Moonship and the program |
 
 - **What it would add:** 12.5 MB to the Mac app, 15.6 MB to the Linux package before it is packed, 10.3 MB to the iPhone's app; for Android it is 12.6 MB on ARM. Chromium and the terminal are untouched, and nothing of it runs until a chat has something to draw.
-- **What it pulls in:** 122 crates with those above, and 25 more in the lock file that only help to build them or are for other systems. All but two of the 122 may be used under MIT, Apache-2.0, Zlib, Unicode-3.0 or the Unlicense; cssparser 0.38.0 and dtoa-short 0.3.5 are under MPL-2.0, unchanged. The package carries [the notices](../draw/NOTICES.txt). `tools/draw-notices.py` writes them, and stops a build at a licence nobody has agreed to and at merman's ELK layout, which is EPL-2.0.
+- **What it pulls in:** 122 crates with those above, and 25 more in the lock file that only help to build them or are for other systems. All but two of the 122 may be used under MIT, Apache-2.0, Zlib, Unicode-3.0 or the Unlicense; cssparser 0.38.0 and dtoa-short 0.3.5 are under MPL-2.0, unchanged. The package carries [the notices](../draw/NOTICES.txt). `tools/crate-notices.py` writes them, and stops a build at a licence nobody has agreed to and at merman's ELK layout, which is EPL-2.0.
 - **Why we do not write it ourselves:** twenty-two grammars, the layout of a graph, and the tables by which mathematics is set. Each is years of small cases that others have met.
 - **A new version** is looked at again: 74 diagrams and 42 formulas in `draw/tests` are held to what they were.
 
@@ -97,8 +123,9 @@ The Linux CLI, Keeper and Core run without a display. The desktop opens
 the system GTK 4, Pango, Cairo, OpenGL, EGL and libpng libraries when it
 uses them. libnotify handles desktop alerts, PulseAudio plays sounds
 and libplist reads iTerm color schemes. The desktop distribution carries
-Chromium as on macOS. See [Linux requirements](linux.md). A desktop Bridge
-starts the system OpenSSH client. The desktop ships no SSH library.
+Chromium as on macOS. See [Linux requirements](linux.md). Where a desktop
+Bridge goes over SSH it starts the system OpenSSH client. The desktop ships
+no SSH library.
 
 ## Declined
 

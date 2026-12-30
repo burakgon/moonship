@@ -10,7 +10,9 @@ accounts you trust with a terminal: whoever signs in can run anything there.
 
 Any address SSH can reach will do: a name on your network, an IP address, a VPN
 or Tailscale address, or an alias from `~/.ssh/config`, which can also name a
-jump host. There is no Moonship account and no relay.
+jump host. There is no Moonship account, and no server of Moonship's in between.
+SSH is how the two meet. After that they [find each other by
+themselves](#how-they-find-each-other).
 
 Connect once with SSH itself, with the address you are going to use, and check
 the key it shows. Moonship never asks for a password and never accepts an
@@ -32,7 +34,7 @@ Moonship from the start; it is ticked where
 [yours here](agents.md#set-your-agents-up) do.
 
 A computer without Moonship is no obstacle. The card says so, and
-**Install and Connect** puts it there and goes on: one program of 26 MB, in
+**Install and Connect** puts it there and goes on: one program of 60 MB, in
 `~/.local/lib/moonship` with a link in `~/.local/bin`, for your account alone.
 It runs on any Linux distribution, on Intel, AMD and Arm processors, and on
 Macs with Apple silicon, and uses no administrator rights. Nothing is put on a
@@ -49,6 +51,43 @@ to sign in.
 
 To work in both directions, add each computer on the other one. Neither gets
 into the other by itself.
+
+### How they find each other
+
+SSH is needed once. As two computers meet, each learns the other's key and
+where it is found: at home, in your Tailscale network, or as your router shows
+it to the outside. From then on they go straight to each other, over one
+encrypted connection for everything, and a phone does the same with every
+computer it was connected with. You do nothing for it, and what you connected
+before goes over to it by itself once both sides have Moonship 0.58 or later.
+
+What you notice of it: a link stands in a tenth of a second. It goes on when
+your laptop or phone comes into another network, with all that is open. It
+stays quick where a line loses packets, as in a train. And it takes much less
+of your phone's data, as what was told once is not told again whole.
+
+- **At home, or with Tailscale**, they always find each other. At home nobody
+  needs Tailscale.
+- **From outside without Tailscale**, it depends on your router at home. Moonship
+  asks it to let your devices in; where it does, and where your provider gives
+  you an address of your own, they find each other. `moonship link mapper off`
+  leaves the router alone.
+- **Where neither works**, as between two strict company networks, a relay of
+  your own helps: [iroh-relay](https://github.com/n0-computer/iroh/tree/main/iroh-relay)
+  on a server that both reach. `moonship link relay https://relay.example.net`
+  on each computer names it. It passes on what it cannot read. Without that
+  line Moonship uses none.
+- **Where only SSH gets through**, the link goes over SSH as before, and goes on
+  looking for the straight way.
+
+`moonship link` lists who is connected with this computer now, and by which way.
+It listens on UDP port 47762. A firewall on that computer has to let it in,
+or the straight way works only in the other direction.
+
+Whoever may work on this computer stands on [the map](#the-map). **Remove…**
+there takes that back at once. A computer that signed in here over SSH once
+comes in by its own key since: to shut it out, remove it there, and take its
+SSH key out of `~/.ssh/authorized_keys` too.
 
 ## In the window
 
@@ -253,7 +292,7 @@ network.
 
 **On a Mac** both show the same six digits then. Look whether they are the
 same, and only then press **They Match**: whoever is let in can use this Mac’s
-terminals and files as you do, while Moonship is open. The code works once,
+terminals and files as you do. The code works once,
 for two minutes, and is made anew while the card is open. **Also my 3 other
 computers** gives the phone the others with it; **Choose…** only some of them.
 
@@ -263,10 +302,11 @@ this computer once, on the phone. For another port, a DNS name or a jump host,
 enter the address [on the phone](../mobile/README.md#connect-a-computer).
 
 **From anywhere** a phone reaches the computers that are in your Tailscale
-network. Press **Sign In to Tailscale** in the app, under **Find One Nearby**
+network, and those at home where [your router lets
+it](#how-they-find-each-other). For the first, press **Sign In to Tailscale** in the app, under **Find One Nearby**
 or on its page of computers, and sign in on the page that opens. From then on
 the app is in that network by itself. The phone needs neither Tailscale's app
-nor a VPN; the computer has Tailscale, as before.
+nor a VPN; the computer has Tailscale, as before. Nobody has to use it.
 
 The iPhone, iPad and Android apps have four tabs: **Agents**,
 **Notifications**, **Tasks** and **More**, where the computers stand with
@@ -395,6 +435,7 @@ it doesn’t answer, the command says why, and Moonship goes on trying.
 If a computer’s identity changed, Moonship stops and says so. Find out why
 before you remove it and add it again.
 
-[How it works, and why over SSH](adr/0010-desktop-bridges.md).
+[How it works](adr/0010-desktop-bridges.md).
+[How computers and phones find each other](adr/0087-every-link-goes-over-iroh-held-by-a-program-of-its-own.md).
 [How Moonship gets there](adr/0020-moonship-puts-itself-on-another-computer.md).
 [How a phone goes through a computer](adr/0071-a-phone-reaches-other-computers-through-the-one-it-is-connected-with.md).

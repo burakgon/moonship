@@ -8,11 +8,11 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
 - On the computer that runs the chat: the Unix socket `<runtime>/chat/<terminal>.sock`, in the private runtime folder
   (`MOONSHIP_RUNTIME_DIR`, else `$TMPDIR/moonship` on macOS and `$XDG_RUNTIME_DIR/moonship` on Linux), only for the same
   user.
-- Over a Bridge (SSH or Moonship Direct): a fresh stream whose first frame is the request `Chat { id, inside }`, tag
+- Over a Bridge (`moonship-link`, SSH or Moonship Direct): a fresh stream whose first frame is the request `Chat { id, inside }`, tag
   59, the Terminal's id and then 1 or 0 as little-endian u32s. `inside` is 1 when the caller speaks for a program in one
   of its computer's Terminals; the first hop (the Bridge on the caller's computer) sets it from what it knows of the
   caller, whatever the caller wrote, and the host's end says `{"inside":true}` to the chat before anything the caller
-  says. A phone over Moonship Direct is a person. From then on the stream carries the chat's lines from byte one, both
+  says. A phone is a person, also over `moonship-link` and Moonship Direct. From then on the stream carries the chat's lines from byte one, both
   ways, exactly as the socket does, and the client may say hello without waiting. A Terminal without a chat answers one line
   `{"error":"Terminal 4 holds no chat."}` and the stream ends; a host before 0.18 ends it at once, with nothing.
 - Which Terminals hold a chat: the `Sidebar` tells, in a field at its end, `chats`: a u32 count, then for each a u32

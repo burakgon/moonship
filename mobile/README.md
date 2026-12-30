@@ -38,6 +38,14 @@ Moonship, or any computer you sign in to.
 A code is shown for review first: nothing is added or reached before you
 press **Connect**.
 
+From then on the phone finds the computer by itself: in the same network, over
+Tailscale, or from outside where the router there lets it in. What is open goes
+on where the phone comes from Wi-Fi to mobile data and back, and no password is
+asked for again. A phone that was connected before goes over to that by itself
+as soon as the app and Moonship on the computer are both 0.58 or later; an
+older one is reached as before.
+[How they find each other](../docs/bridges.md#how-they-find-each-other).
+
 ### All your computers
 
 A phone that is connected with one computer can have every other one that
@@ -66,9 +74,10 @@ tried, what answered and what to look at.
 Removing a computer removes this phone there as well, and takes along the
 computers that only it leads to. With it goes all that you wrote and chose for
 its chats and did not send. Where the phone was removed on the computer,
-it says so, with **Connect Again**. A Mac lets a phone that was connected by
-its code in for up to 90 days, on private networks and Tailscale; **Remove…**
-in Settings › Computers and Phones there takes that back.
+it says so, with **Connect Again**. A computer lets the phone in until you
+press **Remove…** for it in Settings › Computers and Phones there. (A Mac with
+a Moonship of before 0.58 does for up to 90 days, on private networks and
+Tailscale.)
 
 An agent on a computer can ask to change which computers a phone has. The
 question comes up there and on your phones and names what would change, and

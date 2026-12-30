@@ -1730,8 +1730,9 @@ the far end of a Bridge takes the words that begin with `alerts` only from a
 sender that says that it keeps its programs out of them, with
 `MOONSHIP_BRIDGE_GATES` at 5 or more, as the phones and Direct do. The far end
 puts the phone it let in into `alerts add`, whatever the phone says there: the
-certificate that Direct checked (`MOONSHIP_PHONE_PIN`), or the name this
-computer keeps a phone under that signed in over SSH. No phone asks for it yet:
+certificate that Direct checked (`MOONSHIP_PHONE_PIN`), the key that a phone
+showed `moonship-link` (`MOONSHIP_LINK_FROM`), or the name this computer keeps
+a phone under that signed in over SSH. No phone asks for it yet:
 their builds name no relay, and without one they show nothing of it.
 What lies in the box of an alert is in `crates/moonship/src/alerts/sealed.rs`,
 and `crates/moonship/tests/alerts/boxes.json` has boxes for whatever else

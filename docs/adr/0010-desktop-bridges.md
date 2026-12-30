@@ -1,5 +1,7 @@
 # Keep one authenticated connection to each computer
 
+From 0.58 the connection goes over iroh, and over SSH only until the two computers have met or where nothing else gets through ([ADR-0087](0087-every-link-goes-over-iroh-held-by-a-program-of-its-own.md)). What is said here of a Bridge, of who owns what and of the bytes themselves holds for both.
+
 A Bridge has a stable name, a changeable SSH route and an expected
 Moonship device ID. Both the App and the CLI connect to a private socket
 in the user's runtime directory. One background process owns the route.
