@@ -1,5 +1,17 @@
 # Moonship release notes
 
+## 0.57.0 · 2026-12-30
+
+### Conversations
+
+- An agent that is signed out is signed in right in its chat, on whichever computer it runs, and needs no terminal for it. Press Sign In under the message that came to nothing, and the agent’s own sign-in begins. Codex shows a short code: its page opens in the browser in front of you with the code copied, and you paste it there. Claude Code’s page shows a code, which you paste into the card in the chat. At the agent’s own computer the page leads back by itself.
+- What you had written goes by itself once that is done, as you wrote it. If somebody else than before is signed in now, the chat names both accounts and waits for your Continue.
+- A list that an agent is still writing grows evenly. A mark or a number without its words stood there as a line of its own for a moment, and the chat jumped by it.
+
+### On your phone (iPhone 169, Android 67)
+
+- The same card signs an agent in from your phone. Open Page copies Codex’s code and opens its page in your phone’s browser.
+
 ## 0.56.2 · 2026-12-30
 
 ### Conversations

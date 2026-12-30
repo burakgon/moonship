@@ -24,7 +24,7 @@ android {
         applicationId = "com.bgnresearch.moonship"
         minSdk = 26
         targetSdk = 37
-        versionCode = 66
+        versionCode = 67
         versionName = packageVersion
         for ((field, name) in listOf("GOOGLE_APP" to "app", "GOOGLE_KEY" to "key", "GOOGLE_PROJECT" to "project", "GOOGLE_SENDER" to "sender"))
             buildConfigField("String", field, "\"${setting("moonship.alerts.google.$name")}\"")
