@@ -112,11 +112,7 @@ impl Bar {
             }
             let helpers: Vec<_> = ids.iter().flat_map(|&id| self.helpers_of(id)).collect();
             tabs.push(ids);
-            tabs.extend(helpers.into_iter().map(|helper| {
-                let mut ids = vec![helper];
-                self.browsers.in_order(&mut ids);
-                ids
-            }));
+            tabs.extend(helpers.into_iter().map(|helper| self.own_tab(helper)));
         }
         tabs
     }
@@ -450,7 +446,7 @@ impl Bar {
                 let names = if terminals.is_empty() { ids.iter().collect() } else { terminals };
                 Cow::Owned(names.into_iter().map(|&id| self.pane_title(id)).collect::<Vec<_>>().join(" · "))
             }
-            Tab::Panes(ids) => self.pane_title(ids[0]),
+            Tab::Panes(ids) => ids.first().map_or(Cow::Borrowed(""), |&id| self.pane_title(id)),
             Tab::File(key) => Cow::Borrowed(self.document(*key).map_or("", |document| document.label(&self.documents))),
         }
     }
@@ -625,7 +621,7 @@ impl Bar {
         let mut x = r.x + self.px(32.);
         let title = self.tab_title(&Tab::Panes(ids.to_vec())).into_owned();
         let end = r.x + r.width - self.px(10.);
-        if self.branch_of(ids[0]).is_some() && end - x > self.px(40.) {
+        if ids.first().is_some_and(|&id| self.branch_of(id).is_some()) && end - x > self.px(40.) {
             let mut p = Paint { marks, scale: self.scale };
             p.sized(Rect { x, width: p.px(11.), ..r }, Icon::Branch, 11., theme.chrome.secondary);
             x += p.px(BRANCH);

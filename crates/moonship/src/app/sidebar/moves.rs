@@ -99,8 +99,12 @@ impl Bar {
             To::Right => Side::Right,
             To::Bottom => Side::Down,
             To::Tabs => {
+                let pages: Vec<u32> = self.split_of(id).into_iter().filter(|&other| other != id && self.browsers.page(other).is_some()).collect();
                 match self.browsers.page(id) {
                     Some(_) => self.page_to_tab(id),
+                    // Beside pages alone it has its own tab, a Helper too:
+                    // they go to theirs.
+                    None if pages.len() + 1 == self.split_of(id).len() => pages.into_iter().for_each(|page| self.page_to_tab(page)),
                     None => requests.push(Request::Tab { id, at: 0 }),
                 }
                 return (requests, Some(id));
@@ -113,7 +117,7 @@ impl Bar {
             let others: Vec<u32> = split.iter().copied().filter(|&other| other != id).collect();
             self.beside_in(&others)
         } else {
-            let front = self.selection().map(|front| self.split_of(front)).filter(|tab| !tab.contains(&id) && self.in_one_folder(id, tab[0]));
+            let front = self.selection().map(|front| self.split_of(front)).filter(|tab| !tab.contains(&id) && tab.first().is_some_and(|&other| self.in_one_folder(id, other)));
             match front {
                 Some(tab) => {
                     let target = self.beside_in(&tab);

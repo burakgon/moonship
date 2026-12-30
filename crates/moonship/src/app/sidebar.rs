@@ -2157,9 +2157,19 @@ impl Bar {
         others
     }
 
-    /// The Panes of the tab that holds one of them, in their order.
+    /// The Panes of the tab that holds one of them, in their order: never
+    /// none, so that whoever asks has a tab.
     pub fn split_of(&self, id: u32) -> Vec<u32> {
-        self.groups().into_iter().find(|(_, ids)| ids.contains(&id)).map(|(_, ids)| ids).unwrap_or_default()
+        let row = self.groups().into_iter().find(|(_, ids)| ids.contains(&id));
+        row.map_or_else(|| self.own_tab(self.browsers.host(id).unwrap_or(id)), |(_, ids)| ids)
+    }
+
+    /// The tab of a Helper, with the pages beside it: no row of the Core's,
+    /// as the others are.
+    fn own_tab(&self, helper: u32) -> Vec<u32> {
+        let mut ids = vec![helper];
+        self.browsers.in_order(&mut ids);
+        ids
     }
 
     pub fn split_ids(&self) -> Vec<u32> {
@@ -3974,6 +3984,60 @@ mod tests {
         bar.sidebar = layout.sidebar();
         bar.lay_out((1280, 800), 1.0);
         assert!(place(&bar, "tab 3").is_none() && bar.more_tabs().is_empty());
+    }
+
+    /// A Helper's tab is no row of its Core, and the window ended as one was
+    /// dragged (0.46, 0.49, 0.57), and as another tab was moved beside one.
+    #[test]
+    fn a_helpers_tab_is_dragged_and_others_move_beside_it_as_with_any_other() {
+        let theme = Theme::named("dark").unwrap();
+        let mut bar = window(&[1, 2], (1800, 900));
+        let mut layout = crate::layout::Layout::default();
+        layout.add(1);
+        layout.add(2);
+        layout.add_helper(3, 1);
+        bar.sidebar = layout.sidebar();
+        bar.projects.preview([1, 2, 3].into_iter().map(|id| (id, id, "/Code/orbit".into())));
+        bar.lay_out((1800, 900), 1.0);
+        bar.measure(&mut glyphs(1.0));
+        for (id, whole) in [(1, true), (3, true), (3, false), (2, true)] {
+            assert_eq!(bar.split_of(id), [id]);
+            bar.start_drag(id, (600., 400.), whole);
+            assert!(bar.dragging() && !bar.over(&theme).is_empty(), "{id} {whole}");
+            bar.cancel_drag();
+        }
+        // It keeps its place after the one that opened it, and goes beside a
+        // Pane it is let go of on.
+        let strip = middle(place(&bar, "tab 2").unwrap());
+        assert!(drag(&mut bar, 3, strip, true).0.is_empty());
+        let pane = bar.panes()[0].part;
+        let (requests, _) = drag(&mut bar, 3, (f64::from(pane.x + pane.width - 4), middle(pane).1), true);
+        assert!(matches!(requests.as_slice(), [Request::Join { id: 3, target: 1, side: 1 }, Request::Focus { id: 3 }]), "{requests:?}");
+        // In front, it is what another tab is moved beside.
+        bar.look_at(3);
+        assert_eq!(bar.split_ids(), [3]);
+        let (requests, shown) = bar.move_tab(2, To::Right);
+        assert!(matches!(requests.as_slice(), [Request::Join { id: 2, target: 3, side: 1 }, Request::Focus { id: 2 }]), "{requests:?}");
+        assert_eq!(shown, Some(2));
+        // With a page beside it, it is a split of two: dragged whole, zoomed,
+        // and parted again without leaving the one that opened it.
+        bar.look_at(3);
+        let (key, _) = bar.open_page(700, 3, Opening::Link(3));
+        assert_eq!((bar.browsers.host(key), bar.split_of(3), bar.split_of(key)), (Some(3), vec![3, key], vec![3, key]));
+        bar.start_drag(3, (600., 400.), true);
+        assert!(!bar.over(&theme).is_empty() && bar.drag.unwrap().drop.is_none());
+        bar.cancel_drag();
+        bar.look_at(3);
+        assert!(bar.toggle_zoom() && bar.zoomed_pane() == Some(3) && bar.toggle_zoom());
+        assert!(bar.tab_moves(3).back);
+        let (requests, shown) = bar.move_tab(3, To::Tabs);
+        assert!(requests.is_empty(), "{requests:?}");
+        assert_eq!((shown, bar.browsers.host(key), bar.split_of(3)), (Some(3), None, vec![3]));
+        // Gone while it is dragged, there is nothing to draw of it.
+        bar.start_drag(3, (600., 400.), true);
+        layout.remove(3);
+        bar.sidebar = layout.sidebar();
+        assert!(!bar.over(&theme).is_empty());
     }
 
     #[test]
