@@ -108,6 +108,7 @@ static Handler<cef_jsdialog_handler_t> scripts;
 static Handler<cef_dialog_handler_t> dialogs;
 static Handler<cef_download_handler_t> downloads;
 static Handler<cef_find_handler_t> finds;
+static Handler<cef_keyboard_handler_t> typing;
 static Handler<cef_dev_tools_message_observer_t> observer;
 
 std::string text(const cef_string_t *s) {
@@ -512,6 +513,7 @@ static cef_download_handler_t *CEF_CALLBACK getDownloads(cef_client_t *) {
   return lend(downloads);
 }
 static cef_find_handler_t *CEF_CALLBACK getFinds(cef_client_t *) { return lend(finds); }
+static cef_keyboard_handler_t *CEF_CALLBACK getTyping(cef_client_t *) { return lend(typing); }
 
 static void windowless(cef_window_info_t *info, int width, int height) {
   info->windowless_rendering_enabled = 1;
@@ -1182,6 +1184,12 @@ static void CEF_CALLBACK findResult(cef_find_handler_t *, cef_browser_t *browser
     syncToolbar(page);
   }
 }
+// Called once the site has had a key and did nothing with it.
+static int CEF_CALLBACK keyLeft(cef_keyboard_handler_t *, cef_browser_t *browser,
+                                const cef_key_event_t *event, cef_event_handle_t) {
+  Ref a{browser};
+  return event && keyUnused(pageFor(browser), *event);
+}
 
 static void CEF_CALLBACK methodResult(cef_dev_tools_message_observer_t *, cef_browser_t *browser,
                                       int serial, int success, const void *bytes, size_t length) {
@@ -1508,6 +1516,7 @@ static std::string startChromium() {
   init(dialogs);
   init(downloads);
   init(finds);
+  init(typing);
   init(observer);
   init(icons);
   icons.value.on_download_image_finished = iconCame;
@@ -1521,6 +1530,7 @@ static std::string startChromium() {
   client.value.get_dialog_handler = getDialogs;
   client.value.get_download_handler = getDownloads;
   client.value.get_find_handler = getFinds;
+  client.value.get_keyboard_handler = getTyping;
   life.value.on_before_popup = beforePopup;
   life.value.on_before_dev_tools_popup = beforeTools;
   life.value.on_after_created = afterCreated;
@@ -1556,6 +1566,7 @@ static std::string startChromium() {
   downloads.value.on_before_download = beforeDownload;
   downloads.value.on_download_updated = downloadUpdated;
   finds.value.on_find_result = findResult;
+  typing.value.on_key_event = keyLeft;
   observer.value.on_dev_tools_method_result = methodResult;
   observer.value.on_dev_tools_event = devToolsEvent;
 

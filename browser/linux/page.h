@@ -320,6 +320,7 @@ void setPageCursor(const P &page);
 void setPageTooltip(const P &page);
 void setPaneColor(double r, double g, double b);
 void setChords(const std::vector<std::string> &words);
+bool keyUnused(const P &page, const cef_key_event_t &event);
 void paneColor(double &r, double &g, double &b);
 // What a window drew over its pages, in points from its top left: each place
 // as x, y, width, height and round. It is cut out of them, as they lie over

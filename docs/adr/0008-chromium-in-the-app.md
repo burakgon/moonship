@@ -53,7 +53,9 @@ an overlay detaches covered pages. The window's own keys typed in a page
 numbers of its own; ⌘T in a page asks the App for another page. Linux has no
 menu bar to ask: there the App tells the adapter the keys of its commands,
 and the adapter answers with the command. It passes on no key, for one that
-the window has no use for would be typed in the Terminal behind the page.
+the window has no use for would be typed in the Terminal behind the page. The
+keys that put the browser beside a session go to the site first, and Chromium
+says when it left them alone.
 
 Some Chrome menu commands create a top-level Chromium window outside
 CEF's popup delegate. The App handles the Web Store and browser utility

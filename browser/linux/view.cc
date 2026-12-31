@@ -133,6 +133,15 @@ struct Pane {
   // Input
   bool filtering = false, composing = false, edited = false, finding = false, syncing = false;
   std::string committed;
+  // The keys a site has before the window, by the keyboard's own number: the
+  // command, what was held with it, when it came last, whether it is let go, and
+  // whether the window still has it to come.
+  struct Shared {
+    unsigned command = 0, held = 0;
+    gint64 at = 0;
+    bool gone = false, owed = false;
+  };
+  std::map<guint, Shared> shared;
   unsigned held = 0;
   int clicks = 0;
   double pointerX = 0, pointerY = 0, restX = 0, restY = 0, speedX = 0, speedY = 0;
@@ -563,6 +572,7 @@ enum {
   FlagIsLeft = 1024,
   FlagIsRight = 2048
 };
+const unsigned kChordFlags = FlagShift | FlagControl | FlagAlt | FlagCommand;
 unsigned flags(GdkModifierType state) {
   unsigned f = 0;
   if (state & GDK_LOCK_MASK)
@@ -903,16 +913,18 @@ static Chord chordOf(guint keyval, guint keycode, unsigned held, GdkEvent *event
   if (event && keycode)
     gdk_display_translate_key(gdk_event_get_display(event), keycode, (GdkModifierType)0,
                               (int)gdk_key_event_get_layout(event), &alone, nullptr, nullptr, nullptr);
-  auto found = chords.find({held, gdk_keyval_to_lower(alone)});
+  // The keypad's Enter is an Enter here, as it is in the Terminal.
+  guint key = alone == GDK_KEY_KP_Enter ? GDK_KEY_Return : gdk_keyval_to_lower(alone);
+  auto found = chords.find({held, key});
   if (found == chords.end() && gdk_keyval_to_unicode(alone) > 0x24f)
     found = chords.find({held, letter(alone, keycode)});
   return found == chords.end() ? Chord{} : found->second;
 }
 
 // The window's own chords, typed in a page: its tabs and panes, Search (O)
-// and its commands (P), the browser (B), a new tab (T), a new workspace (N)
-// and the next waiting agent (J). Every other chord stays the page's, but for
-// those a person chose.
+// and its commands (P), the browser (B) and all of the window for it (Enter), a
+// new tab (T), a new workspace (N) and the next waiting agent (J). Every other
+// chord stays the page's, but for those a person chose.
 static bool windowChord(guint keyval, guint keycode, unsigned held) {
   unsigned control = GDK_CONTROL_MASK, shift = GDK_SHIFT_MASK, alt = GDK_ALT_MASK;
   guint key = letter(keyval, keycode);
@@ -923,8 +935,15 @@ static bool windowChord(guint keyval, guint keycode, unsigned held) {
     if (tab || keyval == GDK_KEY_Page_Up || keyval == GDK_KEY_Page_Down)
       return true;
   if (held == (control | shift))
-    return key && key < 128 && strchr("opbtnj", int(key));
+    return keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter ||
+           (key && key < 128 && strchr("opbtnj", int(key)));
   return held == (control | alt) && arrow;
+}
+// Those that a site has first, and the window where it leaves them alone: the
+// browser beside the session (D), or below it with Alt.
+static bool sharedChord(guint keyval, guint keycode, unsigned held) {
+  unsigned both = GDK_CONTROL_MASK | GDK_SHIFT_MASK;
+  return (held == both || held == (both | GDK_ALT_MASK)) && letter(keyval, keycode) == 'd';
 }
 
 gboolean rootKey(GtkEventControllerKey *controller, guint keyval, guint keycode,
@@ -939,15 +958,30 @@ gboolean rootKey(GtkEventControllerKey *controller, guint keyval, guint keycode,
     return TRUE;
   // The window is told the command and never the key: one that it has no use
   // for would be typed in the Terminal behind.
-  if (!chord.command || !(chord.own || windowChord(keyval, keycode, held)))
+  bool shared = !chord.own && sharedChord(keyval, keycode, held);
+  if (!chord.command || !(chord.own || shared || windowChord(keyval, keycode, held)))
     return FALSE;
+  if (shared) {
+    // Held down it counts once: beside the session, the next would split that.
+    auto &key = pane->shared[keycode];
+    gint64 now = g_get_monotonic_time();
+    bool again = !key.gone && now - key.at < G_USEC_PER_SEC;
+    bool site = inWeb && pane->page && pane->page->host;
+    key = {chord.command, flags(state) & kChordFlags, now, false, site && (!again || key.owed)};
+    if (site || again)
+      return !site;
+  }
   tellKey(pane->overlay, chord.command, keycode);
   return TRUE;
 }
 // The window knows which keys are down: one that is held comes again and again,
 // and in the Terminal by then where its command led there.
 void rootKeyReleased(GtkEventControllerKey *, guint, guint keycode, GdkModifierType, gpointer data) {
-  tellKey(((Pane *)data)->overlay, 0, keycode);
+  Pane *pane = (Pane *)data;
+  auto shared = pane->shared.find(keycode);
+  if (shared != pane->shared.end())
+    shared->second.gone = true;
+  tellKey(pane->overlay, 0, keycode);
 }
 
 void typeText(Pane *pane, const std::string &typed, int code, guint keycode, unsigned modifiers) {
@@ -1815,6 +1849,30 @@ void imeRange(const P &page) {
   GdkRectangle caret = {page->caret.x, page->caret.y, MAX(1, page->caret.width),
                         MAX(1, page->caret.height)};
   gtk_im_context_set_cursor_location(pane->im, &caret);
+}
+// A key that a site was given and left alone: whether it is the window's. It
+// may be let go by the time the site is through with it.
+bool keyUnused(const P &page, const cef_key_event_t &event) {
+  Pane *pane = paneOf(page);
+  if (!pane || event.type == KEYEVENT_KEYUP || event.type == KEYEVENT_CHAR)
+    return false;
+  guint keycode = (guint)event.native_key_code;
+  auto found = pane->shared.find(keycode);
+  if (found == pane->shared.end() || !found->second.owed ||
+      found->second.held != (event.modifiers & kChordFlags))
+    return false;
+  found->second.owed = false;
+  soon([page, keycode] {
+    Pane *pane = paneOf(page);
+    if (!pane)
+      return;
+    auto key = pane->shared[keycode];
+    GtkWidget *overlay = pane->overlay;
+    tellKey(overlay, key.command, keycode);
+    if (key.gone)
+      tellKey(overlay, 0, keycode);
+  });
+  return true;
 }
 void setChords(const std::vector<std::string> &words) {
   chords.clear();

@@ -505,6 +505,8 @@ Private of Default.
 A page goes by the desktop's own light or dark setting until you choose for it,
 not by Moonship's theme: **Appearance** says **Same as the System** there.
 Developer Tools open with F12 too.
+A site that uses Ctrl+Shift+D itself keeps it, as a mail site may. In every other
+page it puts the browser beside the session, and with Alt below it.
 Chrome and the browsers made like it seal their cookies with a key in the
 desktop's key ring, which asks you where it is locked.
 Recording needs the system's FFmpeg with libx264 or libopenh264.
