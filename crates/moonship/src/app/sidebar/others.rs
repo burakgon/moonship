@@ -2,8 +2,8 @@
 //! of this computer's own: how many have an older one, which a press on it
 //! updates, then how that goes. And where that has nothing to tell, the
 //! computers whose agents do not know Moonship yet. Before all that it offers
-//! to go on with the conversations that were cut off as every program ended.
-//! Its × puts it away.
+//! to go on with the conversations that were cut off as every program ended,
+//! and says under it what cut them off. Its × puts it away.
 use super::super::{
     card::{Paint, tint},
     computers::Others,
@@ -14,9 +14,16 @@ use super::super::{
 };
 use super::*;
 
-/// The line, and the air under it, as the other's.
+/// The line, one that says why under its words, and the air under it, as the
+/// other's.
 const HIGH: f64 = 34.;
-const STEP: f64 = 38.;
+const TALL: f64 = 46.;
+const AIR: f64 = 4.;
+
+/// The room it takes of the list, with that air.
+fn takes(others: Option<&Others>) -> f64 {
+    others.map_or(0., |others| if others.why().is_some() { TALL } else { HIGH } + AIR)
+}
 
 impl Bar {
     /// What the line says, where it is: not in a window too low for its
@@ -31,12 +38,12 @@ impl Bar {
     }
 
     /// Takes what is to be said of the others now: whether that changes what
-    /// shows. It comes and goes over the end of the list, and waits with
-    /// that while the pointer is on the list, where a press may be on its
-    /// way to a row.
+    /// shows. It comes, goes and is another height over the end of the list,
+    /// and waits with that while the pointer is on the list, where a press may
+    /// be on its way to a row.
     pub fn tell_others(&mut self, others: Option<Others>) -> bool {
         let on_list = self.pointer.is_some_and(|(x, y)| self.owns(x) && (f64::from(self.list_top())..f64::from(self.fixed_top())).contains(&y));
-        if self.others == others || on_list && self.others.is_some() != others.is_some() {
+        if self.others == others || on_list && takes(self.others.as_ref()) != takes(others.as_ref()) {
             return false;
         }
         self.others = others;
@@ -46,14 +53,14 @@ impl Bar {
 
     /// The room it takes of the list, in pixels.
     pub(super) fn others_room(&self) -> i32 {
-        if self.others().is_some() { self.px(STEP) } else { 0 }
+        self.px(takes(self.others()))
     }
 
     /// Where it is pressed, and its × where it can be put away.
     pub(super) fn others_fixed(&self) -> Vec<(Rect, Action)> {
         let Some(others) = self.others() else { return Vec::new() };
-        let under = if self.notice().is_some() { self.px(STEP) } else { 0 };
-        let line = Rect { x: self.px(10.), y: self.fixed_top() - under - self.px(STEP), width: self.side() - self.px(20.), height: self.px(HIGH) };
+        let (under, step) = (if self.notice().is_some() { self.px(HIGH + AIR) } else { 0 }, self.others_room());
+        let line = Rect { x: self.px(10.), y: self.fixed_top() - under - step, width: self.side() - self.px(20.), height: step - self.px(AIR) };
         let side = self.px(26.);
         let away = Rect { x: line.x + line.width - self.px(2.) - side, y: line.y + (line.height - side) / 2, width: side, height: side };
         let mut fixed = vec![(line, Action::Others)];
@@ -73,10 +80,10 @@ impl Bar {
         }
     }
 
-    /// Its words as they are drawn, their style and their place in the line
-    /// at `r`. Half a point smaller they still say how many computers it is
-    /// about, before that goes.
-    fn others_words(&self, others: &Others, r: Rect) -> (String, Style, Rect) {
+    /// Its words as they are drawn, each line of them with its style and its
+    /// place in the line at `r`. Half a point smaller they still say how many
+    /// computers it is about, before that goes.
+    fn others_words(&self, others: &Others, r: Rect) -> Vec<(String, Style, Rect)> {
         // Up to the × itself, whose button is larger than it is.
         let end = self.others_fixed().iter().find(|(_, action)| *action == Action::OthersAway).map_or(r.x + r.width - self.px(10.), |(away, _)| away.x + self.px(2.));
         let x = r.x + self.px(36.);
@@ -84,7 +91,10 @@ impl Bar {
         let fits = |words: &str, style: Style| (style.wide(words) * self.scale).ceil() as i32 <= room.width;
         let whole = &others.words()[0];
         let style = if !fits(whole, Style::Title) && fits(whole, Style::Tab) { Style::Tab } else { Style::Title };
-        (others.fitting(|words| fits(words, style)), style, room)
+        let words = others.fitting(|words| fits(words, style));
+        let Some(why) = others.why_fitting(|words| fits(words, Style::Note)) else { return vec![(words, style, room)] };
+        let line = |y: f64, height: f64| Rect { y: r.y + self.px(y), height: self.px(height), ..room };
+        vec![(words, style, line(6., 18.)), (why, Style::Note, line(24., 15.))]
     }
 
     /// Draws a part of it: whether it was one.
@@ -114,15 +124,19 @@ impl Bar {
         };
         p.fill(r, 9., tint(ink, if over { 0x38 } else { 0x22 }));
         p.icon(Rect { x: r.x + p.px(10.), width: p.px(16.), ..r }, icon, ink);
-        let (words, style, room) = self.others_words(others, r);
-        p.text(room, &words, style, Align::Start, c.label);
+        for ((words, style, room), ink) in self.others_words(others, r).into_iter().zip([c.label, c.secondary]) {
+            p.text(room, &words, style, Align::Start, ink);
+        }
         true
     }
 
     /// The name and the words of a part of it, for the window's tests.
     pub(super) fn others_said(&self, action: &Action) -> Option<(&'static str, String)> {
         match action {
-            Action::Others => Some(("others", self.others()?.words()[0].clone())),
+            Action::Others => {
+                let others = self.others()?;
+                Some(("others", others.words().into_iter().take(1).chain(others.why().map(|[why, _]| why)).collect::<Vec<_>>().join(" | ")))
+            }
             Action::OthersAway => Some(("others-away", String::new())),
             _ => None,
         }
@@ -131,6 +145,7 @@ impl Bar {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::computers::Chat;
     use super::*;
 
     fn names(of: &[&str]) -> Vec<String> {
@@ -172,7 +187,7 @@ mod tests {
         let mut bar = Bar::new(Default::default());
         bar.lay_out((1280, 800), 1.);
         assert!(bar.tell_others(Some(Others::Lack(names(&["local", "studio", "box"])))));
-        let words = |bar: &Bar| bar.others_words(bar.others().unwrap(), at(bar, &Action::Others).unwrap());
+        let words = |bar: &Bar| bar.others_words(bar.others().unwrap(), at(bar, &Action::Others).unwrap()).remove(0);
         // What the letters of another system are wide is not known here.
         if cfg!(target_os = "macos") {
             assert_eq!(words(&bar).0, "Set Up Agents on 3 Computers");
@@ -204,5 +219,45 @@ mod tests {
         assert!(!bar.tell_others(None) && bar.others().is_some());
         bar.pointer = None;
         assert!(bar.tell_others(None) && bar.others().is_none());
+    }
+
+    #[test]
+    fn what_cut_the_conversations_off_stands_under_what_goes_on_with_them() {
+        let mut bar = Bar::new(Default::default());
+        bar.list.unread = true;
+        bar.lay_out((1280, 800), 1.);
+        assert!(bar.tell_others(Some(Others::Behind(names(&["studio"])))));
+        let (news, low, bottom) = (at(&bar, &Action::Notice).unwrap(), at(&bar, &Action::Others).unwrap(), bar.list_bottom());
+        let one = vec![Chat { name: "Mend the parser".into(), computer: "northern-pc".into() }];
+        assert!(bar.tell_others(Some(Others::Cut(one.clone()))));
+        let line = at(&bar, &Action::Others).unwrap();
+        assert_eq!((at(&bar, &Action::Notice), line.y + line.height), (Some(news), low.y + low.height));
+        assert!(line.height > low.height && bar.list_bottom() == bottom - (line.height - low.height), "{line:?} {low:?}");
+        for (width, why) in [(size::WIDTH, "Cut off by a restart on northern-pc"), (size::LEAST_WIDTH, "northern-pc restarted")] {
+            bar.set_width(width);
+            let (line, away) = (at(&bar, &Action::Others).unwrap(), at(&bar, &Action::OthersAway).unwrap());
+            let words = bar.others_words(bar.others().unwrap(), line);
+            let [(says, style, over), (under, note, below)] = words.as_slice() else { panic!("{words:?}") };
+            assert!(says.starts_with("Continue “Mend"), "{says}");
+            // What the letters of another system are wide is not known here.
+            if cfg!(target_os = "macos") {
+                assert_eq!(under, why);
+            }
+            for (says, style, room) in [(says, style, over), (under, note, below)] {
+                assert!(style.wide(says).ceil() as i32 <= room.width && room.x + room.width <= away.x + (away.width - 12) / 2, "{says} in {room:?}");
+            }
+            assert!(line.y < over.y && over.y + over.height <= below.y && below.y + below.height < line.y + line.height, "{words:?} in {line:?}");
+        }
+        // It is as high until all went on, and nothing jumps under the pointer.
+        bar.set_width(size::WIDTH);
+        for others in [Others::Carrying(0, one.clone()), Others::WentOn(one)] {
+            assert!(bar.tell_others(Some(others)));
+            assert_eq!(at(&bar, &Action::Others), Some(line));
+        }
+        bar.pointer = Some((40., f64::from(bar.list_bottom() - 10)));
+        assert!(!bar.tell_others(Some(Others::Behind(names(&["studio"])))));
+        bar.pointer = None;
+        assert!(bar.tell_others(Some(Others::Behind(names(&["studio"])))));
+        assert_eq!(at(&bar, &Action::Others), Some(low));
     }
 }

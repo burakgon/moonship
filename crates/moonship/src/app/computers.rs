@@ -14,7 +14,7 @@ mod phone;
 mod qr;
 
 pub use connect::Also;
-pub use others::{Others, behind, update_words};
+pub use others::{Chat, Others, behind, update_words};
 
 use super::{
     card::{self, Paint, tint},

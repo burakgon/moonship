@@ -79,6 +79,18 @@ fn at_work_now(j: &mut Joined) -> Option<f64> {
     j.state.num("background")
 }
 
+/// The list offers to go on by what the Core knows, and its chat with it.
+#[test]
+fn one_the_core_says_was_cut_off_is_told_as_that() {
+    let mut j = joined();
+    for cut in [false, true, false] {
+        let Holder::Terminal { watch, .. } = &mut j.holder else { panic!("it has no Terminal") };
+        watch.cut = cut;
+        j.tell_state();
+        assert_eq!(j.state.flag("cut"), cut);
+    }
+}
+
 #[test]
 fn a_sub_agent_works_on_the_step_that_gave_it_work_until_its_own_turn_ends() {
     let mut j = joined();

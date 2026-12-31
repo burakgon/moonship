@@ -15,6 +15,19 @@ use crate::rows::{Place, Row};
 /// For how long after a person typed something an agent works by it.
 const BY: Duration = Duration::from_secs(15);
 
+/// For how many seconds an agent that was cut off works by itself before it is
+/// told as gone on.
+const BY_ITSELF: u64 = 30;
+
+/// Whether an agent that was cut off goes on now: it works since the second
+/// `since`, and since it came back something was typed in its Terminal `typed`
+/// times. As one comes back it may work for a moment by itself, which is no
+/// going on: Claude Code 2.1.358 says so for a fortieth of a second as it reads
+/// that a command in its background had ended with it.
+fn goes_on(typed: u64, since: u64, now: u64) -> bool {
+    typed > 0 || now >= since + BY_ITSELF
+}
+
 /// What a person typed in a Terminal last, of what may be for an agent.
 pub(super) struct Keys {
     at: Instant,
@@ -206,6 +219,22 @@ impl Core {
         }
     }
 
+    /// Those that were cut off and work again are told as cut off no more
+    /// (`rows.rs`). A chat that came back starts its agent, which goes on with
+    /// nothing by that.
+    fn tend_cut(&mut self, now: u64) {
+        let chat = |id: u32| self.layout.chats().iter().any(|(chat, _)| *chat == id);
+        let works = |id: u32| {
+            let (phase, since) = self.layout.since_of(id)?;
+            let t = self.terminals.get(&id).filter(|t| at_work(Some(phase), t))?;
+            (phase == Phase::Works).then_some((t.rest.typed, since))
+        };
+        let over: Vec<u32> = self.list.rows.cut().filter(|&id| works(id).is_some_and(|(typed, since)| goes_on(typed, since, now) || chat(id))).collect();
+        for id in over {
+            self.list.rows.went_on(id);
+        }
+    }
+
     /// Once a turn, with the Terminals that changed: what was typed is what
     /// their agents work by, or began them; and a look within a minute of what
     /// the lists were told is told, once that is over.
@@ -231,11 +260,6 @@ impl Core {
             // It works by what it was begun with.
             if phase == Some(Phase::Works) {
                 self.list.begun.remove(&id);
-                // A chat that came back starts its agent, which goes on with
-                // nothing by that.
-                if self.terminals.get(&id).is_some_and(|t| at_work(phase, t)) {
-                    self.list.rows.went_on(id);
-                }
             }
             let Some(keys) = self.list.typed.get(&id) else { continue };
             let by = keys.at.elapsed() < BY && match phase {
@@ -250,6 +274,7 @@ impl Core {
                 self.wrote(id, second);
             }
         }
+        self.tend_cut(now);
         for (id, (wrote, looked)) in std::mem::take(&mut self.list.unplaced) {
             // One forgotten before anybody saw it was of none.
             if self.projects.contains(&id) {
@@ -288,5 +313,18 @@ impl Core {
             self.note_project(&id, wrote, looked);
         }
         self.list.rows.begin_times();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_that_was_cut_off_goes_on_by_what_is_typed_there_or_by_long_work_of_its_own() {
+        // The moment as it comes back, which may fall into two seconds.
+        assert!(!goes_on(0, 100, 100) && !goes_on(0, 100, 101));
+        assert!(goes_on(1, 100, 100));
+        assert!(!goes_on(0, 100, 99 + BY_ITSELF) && goes_on(0, 100, 100 + BY_ITSELF));
     }
 }

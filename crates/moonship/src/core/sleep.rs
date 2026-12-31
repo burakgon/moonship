@@ -967,6 +967,7 @@ impl Core {
             reports: t.screen.records_version(),
             agent: sleeper.agent.chat_name().into(),
             keys: t.rest.typed,
+            cut: self.list.rows.is_cut(id),
         })
     }
 

@@ -5,6 +5,7 @@
 use super::drawing::wide;
 use super::*;
 use crate::app::card::Paint;
+use crate::app::computers::Chat;
 use crate::app::talk::teams::Member;
 use crate::rows::Stands;
 use std::collections::HashMap;
@@ -50,6 +51,13 @@ pub struct CutOff {
     pub terminal: u32,
     pub name: String,
     pub follow: bool,
+}
+
+impl CutOff {
+    /// As the line about all of them tells of it.
+    pub fn told(&self) -> Chat {
+        Chat { name: self.name.clone(), computer: self.computer.clone() }
+    }
 }
 
 impl List {
@@ -488,8 +496,8 @@ mod tests {
         let names = |bar: &Bar| bar.cut_off().into_iter().map(|cut| (cut.computer, cut.terminal, cut.name, cut.follow)).collect::<Vec<_>>();
         assert_eq!(names(&bar), [("local".to_owned(), 1, "Mend the parser".to_owned(), true), ("local".to_owned(), 2, "Read the tests".to_owned(), true)]);
         // The line that offers it can be put away, and fits a narrow list.
-        assert!(bar.tell_others(Some(Others::Cut(bar.cut_off().into_iter().map(|cut| cut.name).collect()))));
-        assert!(bar.describe().lines().any(|line| line.starts_with("button others ") && line.ends_with("Continue 2 Cut-Off Chats")));
+        assert!(bar.tell_others(Some(Others::Cut(bar.cut_off().iter().map(CutOff::told).collect()))));
+        assert!(bar.describe().lines().any(|line| line.starts_with("button others ") && line.ends_with("Continue 2 Cut-Off Chats | Cut off by a restart")));
         assert!(bar.fixed().iter().any(|(_, action)| *action == Action::OthersAway));
         bar.sidebar.said = Some(vec!["cut 2".into()]);
         shown(&mut bar);

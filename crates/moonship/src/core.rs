@@ -1315,7 +1315,7 @@ impl Core {
             let (does, asks) = claude::doing(pid);
             (status, kind, message) = (does.into(), wire::LISTED.into(), asks);
         }
-        Reply::Talk { session, folder, pid, status, kind, message, reports: terminal.screen.records_version(), agent: whose.into(), keys: terminal.rest.typed }
+        Reply::Talk { session, folder, pid, status, kind, message, reports: terminal.screen.records_version(), agent: whose.into(), keys: terminal.rest.typed, cut: self.list.rows.is_cut(id) }
     }
 
     /// Asks to hear when process `pid` ends; false if it has ended.

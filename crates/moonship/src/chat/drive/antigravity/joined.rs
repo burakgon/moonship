@@ -727,6 +727,7 @@ impl Joined {
             state.set("context", context.clone());
         }
         state.set("background", Some(self.helpers_at_work()).filter(|count| *count > 0).map_or(J::Null, J::from));
+        state.set("cut", self.watch.cut_off());
         if state != self.state {
             self.state = state.clone();
             self.events.push(Event::State(state));

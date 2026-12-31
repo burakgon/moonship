@@ -2,7 +2,8 @@
 //! ended, as at a restart: none goes on by itself, and one press in the list
 //! or in Search goes on with all of them, on every computer that answers.
 use super::*;
-use crate::app::computers::Others;
+use crate::app::computers::{Chat, Others};
+use crate::app::sidebar::CutOff;
 use crate::app::talk::cut::{Cuts, LONGEST, SETTLES};
 use crate::app::tidy;
 
@@ -13,7 +14,7 @@ const TOLD: Duration = Duration::from_secs(6);
 pub(super) struct CutOffs {
     going: Cuts,
     /// Those that went on, and when.
-    went: Option<(Vec<String>, Instant)>,
+    went: Option<(Vec<Chat>, Instant)>,
 }
 
 impl Viewer {
@@ -23,15 +24,15 @@ impl Viewer {
         if !self.main() {
             return None;
         }
-        if let Some((over, names)) = self.cut_offs.going.stands() {
-            return Some(Others::Carrying(over, names));
+        if let Some((over, chats)) = self.cut_offs.going.stands() {
+            return Some(Others::Carrying(over, chats));
         }
-        let names: Vec<String> = self.bar.as_ref()?.cut_off().into_iter().map(|cut| cut.name).collect();
-        if !names.is_empty() {
-            return Some(Others::Cut(names));
+        let chats: Vec<Chat> = self.bar.as_ref()?.cut_off().iter().map(CutOff::told).collect();
+        if !chats.is_empty() {
+            return Some(Others::Cut(chats));
         }
-        let (names, _) = self.cut_offs.went.as_ref().filter(|(_, since)| now.saturating_duration_since(*since) < TOLD)?;
-        Some(Others::WentOn(names.clone()))
+        let (chats, _) = self.cut_offs.went.as_ref().filter(|(_, since)| now.saturating_duration_since(*since) < TOLD)?;
+        Some(Others::WentOn(chats.clone()))
     }
 
     /// The press that goes on with all of them.
@@ -92,11 +93,15 @@ impl Viewer {
         drop(tidy::send(asks, view.waker()));
     }
 
-    /// How Search offers the same, and which they are; none where there are
-    /// none.
+    /// How Search offers the same, and which they are, or of the only one,
+    /// whose name that says, what cut it off; none where there are none.
     pub(super) fn search_cut_off(&self) -> Option<(String, String)> {
-        let told = self.cut_told(Instant::now()).filter(|told| matches!(told, Others::Cut(_)))?;
-        let names = self.bar.as_ref()?.cut_off().iter().map(|cut| crate::app::text_field::visible(&cut.name)).collect::<Vec<_>>().join(", ");
-        Some((told.words()[0].clone(), names))
+        let told = self.cut_told(Instant::now())?;
+        let Others::Cut(chats) = &told else { return None };
+        let about = match chats.as_slice() {
+            [_] => told.why().map(|[why, _]| why)?,
+            _ => chats.iter().map(|chat| crate::app::text_field::visible(&chat.name)).collect::<Vec<_>>().join(", "),
+        };
+        Some((told.words()[0].clone(), about))
     }
 }

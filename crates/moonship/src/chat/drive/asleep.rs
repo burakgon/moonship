@@ -123,6 +123,7 @@ impl Asleep {
             }
             None => asleep.events.push(Event::Set(J::obj().with("id", UNKEPT).with("kind", "note").with("tone", "plain").with("text", NOT_KEPT))),
         }
+        asleep.state.set("cut", asleep.watch.cut_off());
         asleep.events.push(Event::State(resting(&asleep.state)));
         asleep.sleeps(told, Instant::now());
         asleep
@@ -200,7 +201,14 @@ impl Asleep {
     /// Asks the Core how the agent is.
     fn hear(&mut self, now: Instant) {
         let began = Instant::now();
-        match self.watch.hear_all(now) {
+        let heard = self.watch.hear_all(now);
+        // Left as it is in the list, it is offered nowhere.
+        if self.watch.cut != self.state.flag("cut") {
+            let change = J::obj().with("cut", self.watch.cut_off());
+            merge(&mut self.state, &change);
+            self.events.push(Event::State(change));
+        }
+        match heard {
             Some(Ok(told)) if told.sleeps() => self.sleeps(&told, now),
             // Another conversation is another chat's.
             Some(Ok(told)) if told.session.is_empty() || told.session == self.session => self.rises(&told, now),
@@ -822,7 +830,7 @@ mod tests {
     }
 
     fn told(pid: i32, status: &str, message: &str) -> Told {
-        Told { agent: "claude".into(), pid, session: SESSION.into(), folder: "/nowhere".into(), status: status.into(), kind: String::new(), message: message.into(), reports: 1, keys: 0 }
+        Told { agent: "claude".into(), pid, session: SESSION.into(), folder: "/nowhere".into(), status: status.into(), kind: String::new(), message: message.into(), reports: 1, keys: 0, cut: false }
     }
 
     /// What the test has the Core tell of Terminal 7, and what the Terminal
@@ -911,7 +919,7 @@ mod tests {
                 let told = core.lock().unwrap().clone();
                 let reply = match Request::decode(&frame) {
                     Some(Request::Talk { .. }) if !told.agent.is_empty() => {
-                        Reply::Talk { session: told.session, folder: told.folder, pid: told.pid, status: told.status, kind: told.kind, message: told.message, reports: told.reports, agent: told.agent, keys: told.keys }
+                        Reply::Talk { session: told.session, folder: told.folder, pid: told.pid, status: told.status, kind: told.kind, message: told.message, reports: told.reports, agent: told.agent, keys: told.keys, cut: told.cut }
                     }
                     _ => Reply::Failed { reason: CLOSED.into() },
                 };
@@ -1388,6 +1396,35 @@ mod tests {
         let chat = Chat::with(Room::default(), slept(&path), |watch, told, ways, _| Asleep::of(watch, told, "Claude Code", ways));
         assert_eq!(chat.part(UNKEPT, "text").as_deref(), Some(NOT_KEPT));
         assert!(chat.talk.item(UNKEPT).unwrap().num("at") < chat.talk.item(NOTE).unwrap().num("at"));
+    }
+
+    /// The list offers to go on with it as with one that is awake, and the
+    /// person may leave it as it is.
+    #[test]
+    fn one_cut_off_at_its_work_goes_on_with_a_press_as_it_sleeps() {
+        let path = std::env::temp_dir().join(format!("ms-asleep-{}.json", crate::chat::journal::new_id().unwrap()));
+        let turn = J::obj().with("id", "t1").with("kind", "turn").with("began", 1.0).with("end", "done").with("ms", 5u64);
+        whole::keep(&path, vec![Event::Set(turn), Event::State(state().with("cut", true))]).unwrap();
+        let slept = |cut: bool| Told { kind: path.display().to_string(), cut, ..told(0, TALK_ASLEEP, "") };
+        let mut chat = Chat::with(Room::default(), slept(false), |watch, told, ways, _| Asleep::of(watch, told, "Claude Code", ways));
+        std::fs::remove_file(&path).unwrap();
+        let offered = |chat: &mut Chat| {
+            chat.talk.publish_state();
+            chat.talk.recent(9).into_iter().find(|item| item.get("action").and_then(|action| action.str("id")) == Some("carry-on")).map(|item| item.str("id").unwrap().to_owned())
+        };
+        // Not as it was kept, but as the Core says it now.
+        assert_eq!(offered(&mut chat), None);
+        for cut in [true, false, true] {
+            chat.tell(slept(cut));
+            chat.turns(Duration::from_secs(2));
+            assert_eq!(offered(&mut chat).is_some(), cut);
+        }
+        let id = offered(&mut chat).unwrap();
+        assert!(chat.asks("act", J::obj().with("id", id).with("action", "carry-on")).flag("ok"));
+        assert_eq!(chat.room.borrow().woken, 1);
+        chat.wakes();
+        assert_eq!(chat.room.borrow().given.len(), 1);
+        assert_eq!(offered(&mut chat), None);
     }
 
     #[test]

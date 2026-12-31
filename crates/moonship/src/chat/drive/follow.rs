@@ -339,16 +339,21 @@ impl Follow {
         let told = std::mem::take(&mut self.told);
         self.heard(told);
         // A turn the transcript leaves open while Claude Code waits has
-        // ended: with the one that ran before this one, where it wrote
-        // nothing of it.
+        // ended.
         if self.reader.running() && !self.told.works() {
-            let anothers = self.reader.last * 1000.0 < self.began as f64;
-            self.reader.finish(if anothers { "unknown" } else { "done" });
+            self.reader.finish(self.rested());
             self.tell();
         }
         if self.started_with(&crate::sys::arguments(self.told.pid)) {
             self.tell_state();
         }
+    }
+
+    /// How a turn ended that the transcript leaves open, once Claude Code
+    /// waits: it was cut off with the program that ran before this one, where
+    /// this one did nothing for it.
+    fn rested(&self) -> &'static str {
+        if self.reader.worked * 1000.0 < self.began as f64 { "unknown" } else { "done" }
     }
 
     pub fn folder(&self) -> &str {
@@ -1079,6 +1084,7 @@ impl Follow {
         state.set("back", self.never_back().map_or(J::Null, |why| why.json()));
         state.set("context", self.room().unwrap_or_default());
         state.set("goal", self.reader.goal.as_ref().map_or(J::Null, goal::Goal::state));
+        state.set("cut", self.watch.cut_off());
         for (name, said) in self.left_state(phase).into_iter().chain(self.retries_state()) {
             state.set(name, said);
         }
@@ -1726,7 +1732,7 @@ mod turns {
     }
 
     fn told(status: &str) -> Told {
-        Told { agent: "claude".into(), pid: i32::MAX, session: String::new(), folder: "/nowhere".into(), status: status.into(), kind: "auth".into(), message: String::new(), reports: 1, keys: 0 }
+        Told { agent: "claude".into(), pid: i32::MAX, session: String::new(), folder: "/nowhere".into(), status: status.into(), kind: "auth".into(), message: String::new(), reports: 1, keys: 0, cut: false }
     }
 
     /// A follower whose Core answers as `core` says, with nobody there
@@ -1749,7 +1755,7 @@ mod turns {
                             Core::Tells(status) => told(status),
                             _ => Told { pid: 0, ..told(crate::asleep::TALK_ASLEEP) },
                         };
-                        Reply::Talk { session: told.session, folder: told.folder, pid: told.pid, status: told.status, kind: told.kind, message: told.message, reports: told.reports, agent: told.agent, keys: told.keys }
+                        Reply::Talk { session: told.session, folder: told.folder, pid: told.pid, status: told.status, kind: told.kind, message: told.message, reports: told.reports, agent: told.agent, keys: told.keys, cut: told.cut }
                     }
                     (Core::Tells(_), Some(Request::WriteFor { bytes, .. })) if keys.is_some() => {
                         keys.iter().for_each(|keys| keys.lock().unwrap().extend(&bytes));
@@ -2025,6 +2031,44 @@ mod turns {
             _ => None,
         }).collect();
         assert_eq!(ends, ["done", "stopped"]);
+    }
+
+    /// As one that ran when its computer restarted: the Claude Code that opens
+    /// the conversation again writes in it by itself, and that is no work on it.
+    #[test]
+    fn a_turn_that_ended_with_the_program_before_this_one_was_cut_off() {
+        const BEGAN: u64 = 1_797_462_000_000_000; // 2026-12-16T23:00:00Z
+        let start = Instant::now();
+        let line = |kind: &str, at: &str, more: &str| format!(r#"{{"type":"{kind}","uuid":"{at}","timestamp":"2026-12-16T{at}.000Z",{more}}}"#);
+        let calls = |at: &str| line("assistant", at, r#""message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"make"}}],"stop_reason":"tool_use"}"#);
+        let result = |at: &str, more: &str| line("user", at, &format!(r#""message":{{"role":"user","content":[{{"tool_use_id":"t1","type":"tool_result","content":"ok"}}]}}{more}"#));
+        let filler = |at: &str| line("assistant", at, r#""message":{"id":"m2","model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"No response requested."}]}"#);
+        let unknown = r#","toolUseResult":"[Tool call interrupted]","toolDenialKind":"interrupted","toolCallEnded":"end_unknown""#;
+        for (since, how) in [
+            (vec![], "unknown"),
+            (vec![result("23:00:02", unknown), filler("23:00:02")], "unknown"),
+            // It goes on in this one, as where it was left to the background.
+            (vec![result("23:00:02", ""), filler("23:00:03")], "done"),
+        ] {
+            for again in [true, false] {
+                let mut follow = follower(&Arc::new(Mutex::new(Core::Tells("idle"))), start);
+                (follow.began, follow.told.status) = (BEGAN, "idle".into());
+                follow.reader.line(line("user", "22:58:00", r#""message":{"role":"user","content":"Make it"}"#).as_bytes());
+                follow.reader.line(calls("22:59:00").as_bytes());
+                since.iter().for_each(|line| follow.reader.line(line.as_bytes()));
+                // It is read once it is back, or was read as that came.
+                if again {
+                    follow.read();
+                } else {
+                    [0, 2_100].into_iter().for_each(|ms| follow.ends_at_rest(start + Duration::from_millis(ms)));
+                }
+                let ends: Vec<String> = follow.events().iter().filter_map(|event| match event {
+                    Event::Set(item) if item.str("kind") == Some("turn") => item.str("end").map(str::to_owned),
+                    _ => None,
+                }).collect();
+                assert_eq!(ends, [how], "{since:?} {again}");
+            }
+        }
     }
 
     /// The mod tells at once that a turn runs, and the Core is asked for the

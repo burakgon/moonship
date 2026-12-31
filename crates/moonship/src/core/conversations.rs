@@ -66,6 +66,7 @@ impl Core {
             reports: book.revision_of(id),
             agent: consult::HELPER.into(),
             keys: 0,
+            cut: false,
         })
     }
 

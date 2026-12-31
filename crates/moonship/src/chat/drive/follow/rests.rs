@@ -58,12 +58,12 @@ impl Follow {
     /// transcript never had goes, and its message with it.
     pub(super) fn ends_at_rest(&mut self, now: Instant) {
         let Some(turn) = self.reader.turn().filter(|_| self.told.reports > 0) else { return };
-        let (works, read, ahead) = (self.told.works(), self.read, self.reader.ahead());
+        let (works, read, ahead, rested) = (self.told.works(), self.read, self.reader.ahead(), self.rested());
         match &mut self.worked {
             Some(worked) if worked.turn == turn && !works && worked.read == read => {
                 let rests = if ahead && !worked.works { HOOKS } else { RESTS };
                 if now.saturating_duration_since(worked.at) >= rests {
-                    let (how, stopped) = (if worked.stopped { "stopped" } else { "done" }, worked.works || worked.stopped);
+                    let (how, stopped) = (if worked.stopped { "stopped" } else { rested }, worked.works || worked.stopped);
                     self.worked = None;
                     if ahead {
                         self.reader.never(stopped.then_some(STOPPED));

@@ -2469,6 +2469,8 @@
 "What %1$@ had at work in the background ended with it: %2$@." = "%1$@ arka planda şunları yürütüyordu, onlar da onunla birlikte sona erdi: %2$@.";
 "%@ more ended too." = "%@ tane daha sona erdi.";
 "This computer restarted before the turn ended." = "Bu bilgisayar tur bitmeden yeniden başladı.";
+"This computer restarted while it worked." = "Ajan çalışırken bu bilgisayar yeniden başladı.";
+"It was cut off while it worked." = "Çalışırken yarıda kaldı.";
 "This computer restarted." = "Bu bilgisayar yeniden başladı.";
 "Its Terminal was closed." = "Terminal’i kapatıldı.";
 "Fast Mode" = "Hızlı Mod";

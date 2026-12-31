@@ -630,7 +630,7 @@ mod tests {
         std::thread::spawn(move || {
             while let Ok(frame) = crate::wire::receive(&mut client, 1 << 20) {
                 let reply = match Request::decode(&frame) {
-                    Some(Request::Talk { .. }) => Some(Reply::Talk { session: talks.session.clone(), folder: talks.folder.clone(), pid: 1, status: String::new(), kind: String::new(), message: "r1".into(), reports: talks.reports, agent: talks.agent.clone(), keys: 0 }),
+                    Some(Request::Talk { .. }) => Some(Reply::Talk { session: talks.session.clone(), folder: talks.folder.clone(), pid: 1, status: String::new(), kind: String::new(), message: "r1".into(), reports: talks.reports, agent: talks.agent.clone(), keys: 0, cut: false }),
                     Some(Request::Consult(call)) => {
                         let reply = answer(&call);
                         kept.lock().unwrap().push(call);

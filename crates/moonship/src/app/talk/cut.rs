@@ -5,6 +5,7 @@
 //! chat offers, and what is pressed.
 
 use super::line::{Heard, Line};
+use crate::app::computers::Chat;
 use crate::app::connection::Connection;
 use crate::app::sidebar::CutOff;
 use crate::chat::failed::GO;
@@ -13,8 +14,8 @@ use crate::chat::js::J;
 use desktop::window::View;
 use std::time::{Duration, Instant};
 
-/// The names of those that went on, and those that did not, each with why.
-type Ended = (Vec<String>, Vec<(String, String)>);
+/// Those that went on, and the names of those that did not, each with why.
+type Ended = (Vec<Chat>, Vec<(String, String)>);
 
 /// How long a chat may take until it offers to go on: its agent starts first,
 /// and one that follows an agent in its Terminal reads what was said there.
@@ -196,14 +197,13 @@ impl Cuts {
         self.all.iter().filter(|one| matches!(one.known.at, At::Went(_) | At::Stays(_))).count()
     }
 
-    /// How many are through, and the names of all, while they are gone on
-    /// with.
-    pub fn stands(&self) -> Option<(usize, Vec<String>)> {
-        (!self.idle()).then(|| (self.over(), self.all.iter().map(|one| one.of.name.clone()).collect()))
+    /// How many are through, and all of them, while they are gone on with.
+    pub fn stands(&self) -> Option<(usize, Vec<Chat>)> {
+        (!self.idle()).then(|| (self.over(), self.all.iter().map(|one| one.of.told()).collect()))
     }
 
-    /// Once each went on, and its computer says so too, or stays: the names of
-    /// those that did, and those that did not, each with why.
+    /// Once each went on, and its computer says so too, or stays: those that
+    /// did, and the names of those that did not, each with why.
     pub fn ended(&mut self, cut: &[CutOff], now: Instant) -> Option<Ended> {
         let told = |one: &One| cut.iter().any(|cut| (&cut.computer, cut.terminal) == (&one.of.computer, one.of.terminal));
         let through = |one: &One| match &one.known.at {
@@ -218,7 +218,7 @@ impl Cuts {
         for one in self.all.drain(..) {
             match one.known.at {
                 At::Stays(why) => stay.push((one.of.name, why)),
-                _ => went.push(one.of.name),
+                _ => went.push(one.of.told()),
             }
         }
         Some((went, stay))

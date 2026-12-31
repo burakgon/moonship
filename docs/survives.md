@@ -32,7 +32,7 @@ Your list of projects, with their names, order, repositories and ports, is flush
 
 What an agent had at work in the background, its sub-agents and commands, ends with its program, whatever ends that. The chat of Claude Code names each of them, says whether the computer restarted or its Terminal was closed, and **Continue** has it go on with them.
 
-Those that were at work then go on with one press: **Continue 6 Cut-Off Chats** at the foot of the list, of all connected computers together, and in Search. Each is told to go on where it left off, as **Continue** in its chat does it; where a message of yours waited, that goes. Before that press nothing does. The × leaves them as they are, each with its own Continue, and one that cannot go on says why.
+Those that were at work then go on with one press: **Continue 6 Cut-Off Chats** at the foot of the list, of all connected computers together, and in Search. Under it stands what cut them off, and on which computer: *Cut off by a restart on studio*. Each is told to go on where it left off, as **Continue** in its chat does it; where a message of yours waited, that goes. Before that press nothing does. The × leaves them as they are, each with its own Continue, and one that cannot go on says why.
 
 An agent you [put to sleep](agents.md#put-to-sleep) sleeps on through all of these, and there the text is not gone: its last screen stands in its Terminal as before, with its history, and Return wakes it in its conversation. Both are kept on the disk while it sleeps. On a full disk an agent is not put to sleep, and Moonship says why.
 

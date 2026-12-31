@@ -282,8 +282,14 @@ impl Follow {
             self.ahead = Some((turn, until));
             return;
         }
-        self.said.finish();
+        self.rests();
         self.tell(false);
+    }
+
+    /// Ends that turn: it was cut off where it ran in the Pi before this one.
+    fn rests(&mut self) {
+        let began = crate::sys::process(self.told.pid).map_or(0, |pi| pi.started);
+        self.said.rests(began as f64 / 1000.0);
     }
 
     /// Pi shows conversation `session` now, in `file` where that is known:
@@ -321,7 +327,7 @@ impl Follow {
         // back; a new message begins one here.
         let over = |turn: String| self.said.answered() || self.said.moved.is_some() || self.known.contains_key(&turn);
         if anew && !self.works() && self.said.turn().is_some_and(over) {
-            self.said.finish();
+            self.rests();
         }
         self.tell(anew);
     }
@@ -441,6 +447,7 @@ impl Follow {
         for (what, told) in [("context", super::room(&self.extension.state)), ("usage", super::took(&self.extension.state)), (open::BACK, self.no_way_back(Instant::now())), ("file", file)] {
             state.set(what, told.unwrap_or(J::Null));
         }
+        state.set("cut", self.watch.cut_off());
         if state.text() != self.state.text() {
             self.state = state.clone();
             self.events.push(Event::State(state));
@@ -1275,13 +1282,13 @@ mod tests {
 mod line {
     use super::super::super::{Driver, Event};
     use super::super::super::watch::{Told, Watch};
-    use super::{Follow, Line, Out, Step, behind};
+    use super::{Follow, J, Line, Out, Step, behind};
     use crate::wire::{Reply, Request};
     use std::os::unix::net::UnixStream;
     use std::time::{Duration, Instant};
 
     fn told() -> Told {
-        Told { agent: "pi".into(), pid: 4242, session: String::new(), folder: "/nowhere".into(), status: "blocked".into(), kind: "auth".into(), message: String::new(), reports: 1, keys: 0 }
+        Told { agent: "pi".into(), pid: 4242, session: String::new(), folder: "/nowhere".into(), status: "blocked".into(), kind: "auth".into(), message: String::new(), reports: 1, keys: 0, cut: false }
     }
 
     /// A follower whose Core tells `told`, begun at `start`.
@@ -1293,7 +1300,7 @@ mod line {
                 let reply = match Request::decode(&frame) {
                     Some(Request::Talk { .. }) => {
                         let t = tells.clone();
-                        Reply::Talk { session: t.session, folder: t.folder, pid: t.pid, status: t.status, kind: t.kind, message: t.message, reports: t.reports, agent: t.agent, keys: t.keys }
+                        Reply::Talk { session: t.session, folder: t.folder, pid: t.pid, status: t.status, kind: t.kind, message: t.message, reports: t.reports, agent: t.agent, keys: t.keys, cut: t.cut }
                     }
                     _ => Reply::Failed { reason: "Not in this test.".into() },
                 };
@@ -1373,6 +1380,30 @@ mod line {
             _ => None,
         }).collect();
         assert_eq!(ends, [None, Some("done".to_owned())]);
+    }
+
+    /// As its computer restarted: the Pi that opens the conversation again waits
+    /// for a message, and nothing in the file says how the turn before ended.
+    #[test]
+    fn a_turn_that_ran_in_the_pi_before_this_one_was_cut_off() {
+        let row = |at: &str| format!(r#"{{"type":"message","id":"e1","parentId":null,"timestamp":"{at}","message":{{"role":"user","content":"Draw"}}}}"#);
+        for (at, how) in [("2026-12-16T23:13:13.000Z", "unknown"), ("2199-12-16T23:13:13.000Z", "done")] {
+            let start = Instant::now();
+            let mut follow = follower(Told { pid: std::process::id() as i32, status: "idle".into(), kind: String::new(), cut: true, ..told() }, start);
+            follow.said.line(row(at).as_bytes());
+            follow.read();
+            follow.clients(1);
+            follow.tick(start + Duration::from_secs(1));
+            let (mut ends, mut cut) = (Vec::new(), J::Null);
+            for event in follow.events() {
+                match event {
+                    Event::Set(item) if item.str("kind") == Some("turn") => ends.extend(item.str("end").map(str::to_owned)),
+                    Event::State(state) => cut = state.get("cut").cloned().unwrap_or_default(),
+                    _ => {}
+                }
+            }
+            assert_eq!((ends.as_slice(), cut), ([how.to_owned()].as_slice(), J::from(true)));
+        }
     }
 
     /// Its file has the next message a moment before its Status does, on a

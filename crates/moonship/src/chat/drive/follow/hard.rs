@@ -104,7 +104,7 @@ impl Follow {
             return false;
         }
         self.reader.finish("stopped");
-        self.reader.loses();
+        self.reader.loses("");
         self.keeps_draft();
         self.came_back = true;
         true

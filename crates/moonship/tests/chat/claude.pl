@@ -778,6 +778,17 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # `hears-keys` in its home: it asks to hear whether its Terminal has the keys, as the real one does.
     my $boxes = sub { ($box, $typed) = (1, ''); system('stty', '-echo', '-ixon') if -t STDIN; print "\e[?1004h" if -e "$ENV{HOME}/hears-keys"; print "\e[?2004h\e[2J\e[1;" . ($rows - 12) . "r"; $draw->() };
     $boxes->() if -e "$ENV{HOME}/boxed";
+    # `comes-back` in its home: what it writes by itself as it opens a
+    # conversation again, at the time it is.
+    if ($resume && open my $back, '<', "$ENV{HOME}/comes-back") {
+        require POSIX;
+        my $now = POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime) . sprintf '.%03dZ', Time::HiRes::time() * 1000 % 1000;
+        $write->(join '', map { s/NOW/$now/gr } <$back>);
+        # It works for as long as it reads that.
+        print "\e]7501;state=working:app=claude-code\e\\";
+        select(undef, undef, undef, 0.3);
+        print "\e]7501;state=idle:app=claude-code\e\\";
+    }
     # `asks` in its home: a question stands where its prompt does as it begins.
     if (unlink "$ENV{HOME}/asks") { $menu = 'file'; $draw->() }
     while ($read->(my $key)) {

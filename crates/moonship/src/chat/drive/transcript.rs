@@ -120,6 +120,12 @@ pub struct Transcript {
     /// Sub-agents that ended, by Claude's name for them: a message sets one
     /// to work again. And what each is called.
     rested: HashMap<String, (String, Open)>,
+    /// What Claude Code said of to have stopped it, by the same name, each as
+    /// it is in `lost::Work`: all that it stops as it ends itself is among them.
+    stopped: HashMap<String, lost::Work>,
+    /// The note of what ended with Claude Code's program, and all it names,
+    /// until a turn begins.
+    losing: Option<(String, Vec<lost::Work>)>,
     /// What each sub-agent was begun for, by the same name: what it writes to
     /// Claude is told as from that.
     begun: HashMap<String, String>,
@@ -207,6 +213,9 @@ pub struct Transcript {
     pub lean: bool,
     /// When the last record was written.
     pub last: f64,
+    /// When the last was written of what Claude works on: none of what Claude
+    /// Code writes by itself as it opens a conversation again.
+    pub worked: f64,
     /// Where Claude Code's shell stood as the last record was written.
     cwd: Option<String>,
     /// The line being read: the file it is in, where it begins there, and
@@ -255,6 +264,13 @@ const INSTEAD: &str = "the user said:\n";
 /// dialog, so that its record tells whose they are.
 pub(super) fn instead(words: &str) -> String {
     format!("{REFUSED} To tell you how to proceed, {INSTEAD}{words}")
+}
+
+/// Whether a tool's result says that nobody knows of its end: the program that
+/// ran it ended first, and the next one to open the conversation gives it this
+/// one by itself (2.1.358).
+fn cut_off(record: &J) -> bool {
+    record.str("toolCallEnded") == Some("end_unknown")
 }
 
 /// A record's id, as it is remembered.
@@ -847,9 +863,10 @@ impl Transcript {
         let told = self.names.get(&id).and_then(|turn| turn.str("id")).map(str::to_owned);
         let record = told.as_ref().and_then(|_| id.strip_prefix("t-")).map(str::to_owned);
         let turn = Turn { id: told.unwrap_or(id), began: when, access: self.mode.as_deref().and_then(access_of), record };
+        self.worked = self.worked.max(when);
         self.set(self.stood(turn.item()));
         self.turn = Some(turn);
-        self.ended = None;
+        (self.ended, self.losing) = (None, None);
         self.goal = self.goal.take().filter(|goal| !goal.is_met());
         self.flow.starts(when);
     }
@@ -890,7 +907,10 @@ impl Transcript {
     fn ends(&mut self, how: &'static str, by: Option<&str>, when: f64, ms: Option<f64>) {
         let Some(turn) = self.turn.take() else { return };
         self.events.extend(self.flow.over(how == "stopped", &turn.id, when));
-        let ms = ms.unwrap_or(when - turn.began).max(0.0);
+        // One that was cut off ran for as long as something was written of it:
+        // the conversation may be opened again hours later.
+        let until = if how == "unknown" { self.worked } else { when };
+        let ms = ms.unwrap_or(until - turn.began).max(0.0);
         let item = turn.item().with("end", how).with("ms", ms);
         self.set(if let Some(by) = by { item.with("by", by) } else { item });
         self.steps.retain(|_, open| open.behind);
@@ -903,6 +923,9 @@ impl Transcript {
         let message = record.get("message").cloned().unwrap_or_default();
         let results: Vec<J> = message.arr("content").iter().filter(|b| b.str("type") == Some("tool_result")).cloned().collect();
         if !results.is_empty() {
+            if !cut_off(record) {
+                self.worked = self.worked.max(when);
+            }
             for block in results {
                 self.result(&block, record, when);
             }
@@ -924,7 +947,8 @@ impl Transcript {
             self.next(record);
             let (why, step) = (self.news(&words), self.told_of(&words));
             self.notice(&words, when);
-            if !lost::unfinished(&words) {
+            // One that is only written down begins no turn.
+            if !record.flag("queueTranscriptOnly") && !lost::unfinished(&words) {
                 self.goes_on(&uuid, &why, step, when);
             }
             return;
@@ -1059,6 +1083,7 @@ impl Transcript {
         if filler(&message) {
             return;
         }
+        self.worked = self.worked.max(when);
         self.with_more = false;
         let uuid = record.str("uuid").unwrap_or_default().to_owned();
         let id = message.str("id").unwrap_or_default().to_owned();
@@ -1208,6 +1233,13 @@ impl Transcript {
             self.events.extend(card.or(words).map(Event::Set));
             return;
         };
+        // It ends as one does of which nothing more is written: what Claude is
+        // told of it is not for a person.
+        if cut_off(record) {
+            let mut item = open.item.with("state", "stopped");
+            item.set("title", tools::done(&item, &open.name, &open.input, &self.folder));
+            return self.set(item);
+        }
         let result = if matches!(told, J::Obj(_)) { told.clone() } else { J::obj() };
         // It goes on in the background: a sub-agent, a command, a monitor.
         if let Some(task) = tools::goes_on(&open.name, &result) {
@@ -1417,7 +1449,7 @@ impl Transcript {
     /// and once more as Claude reads it.
     fn notice(&mut self, words: &str, when: f64) {
         if lost::unfinished(words) {
-            return self.loses();
+            return self.loses(words);
         }
         // A monitor says each thing it saw, and at last that its time is over.
         let timed: Vec<String> = self.steps.iter().filter(|(_, open)| open.until.is_some_and(|until| when >= until - 1000.0)).map(|(id, _)| id.clone()).collect();
@@ -1522,6 +1554,9 @@ impl Transcript {
             item.set("exit", exit);
         }
         self.set(item.clone().with(ENDED, when));
+        if how == "stopped" && !words.is_empty() && !open.task.is_empty() {
+            self.stopped.insert(open.task.clone(), (open.began, id.to_owned(), item.clone()));
+        }
         if item.str("verb") == Some("agent") && !open.task.is_empty() {
             let waits = summary.is_some_and(tools::waits).then_some(when);
             self.rested.insert(open.task.clone(), (id.to_owned(), Open { item, waits, ..open }));

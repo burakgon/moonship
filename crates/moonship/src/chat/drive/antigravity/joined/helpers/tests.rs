@@ -60,6 +60,17 @@ fn at_work(j: &mut Joined) -> Option<f64> {
     j.state.num("background")
 }
 
+/// The list offers to go on by what the Core knows, and its chat with it.
+#[test]
+fn one_the_core_says_was_cut_off_is_told_as_that() {
+    let mut j = joined();
+    for cut in [false, true, false] {
+        j.watch.cut = cut;
+        j.tell_state();
+        assert_eq!(j.state.flag("cut"), cut);
+    }
+}
+
 #[test]
 fn a_step_is_at_work_while_one_of_its_sub_agents_is_and_done_once_each_of_them_is() {
     let mut j = joined();

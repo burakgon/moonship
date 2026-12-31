@@ -1303,6 +1303,9 @@ program's clock. One read back from a record that does not say has none.
             with no word of why gets a note `"of":"cut-off"` that has it. Both are taken away again as soon as anything is
             said. What cut it off is said where it is known (0.51): "This computer restarted before the turn ended.", "Its
             Terminal was closed before the turn ended."
+            One whose agent was at work as every program on its computer ended gets that note too where the agent's own
+            record tells the turn as done, or as stopped (0.61): "This computer restarted while it worked.", "It was cut
+            off while it worked." The list of the desktop offers to go on with it, and presses that `carry-on`.
             `"of":"lost"` (0.51), `warn`: Claude Code's program ended, and with it what it had at work in the background:
             "What Claude Code had at work in the background ended with it: Survey the parser, npm run dev.", with
             `"lost":[STEP,…]`, those steps, which are `stopped` now. Where a turn was cut off with them this one says that

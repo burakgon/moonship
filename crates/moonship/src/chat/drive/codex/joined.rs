@@ -1979,6 +1979,9 @@ impl Joined {
             state.set("follows", true);
             state.set("form", "chat");
         }
+        if let Holder::Terminal { watch, .. } = &self.holder {
+            state.set("cut", watch.cut_off());
+        }
         if let Some(context) = &self.context {
             state.set("context", context.clone());
         }

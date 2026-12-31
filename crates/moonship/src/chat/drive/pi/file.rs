@@ -41,6 +41,8 @@ pub struct Said {
     turn: Option<(String, f64)>,
     /// How that turn ends, as its last answer said so far.
     end: Option<&'static str>,
+    /// Pi said something in it.
+    spoke: bool,
     steps: HashMap<String, Open>,
     items: Vec<J>,
     /// The model and effort it was told last, and its name.
@@ -99,9 +101,17 @@ impl Said {
     /// Ends the turn that runs, as its last answer said, else done: nothing
     /// more of it will come.
     pub fn finish(&mut self) {
-        let how = self.end.unwrap_or("done");
+        self.rests(0.0);
+    }
+
+    /// The same as Pi waits, whose program began at `began`: a turn from before
+    /// that was cut off with the program that ran it, where its message had no
+    /// answer yet or a step in it no end. After its steps Pi's extensions may
+    /// end one by themselves, and the file does not tell that.
+    pub fn rests(&mut self, began: f64) {
         let last = if self.worked > 0.0 { self.worked } else { self.last };
-        self.close(how, last);
+        let cut = last < began && (!self.spoke || !self.steps.is_empty());
+        self.close(self.end.unwrap_or(if cut { "unknown" } else { "done" }), last);
     }
 
     /// Ends it as `how`, with what was open in it.
@@ -119,7 +129,7 @@ impl Said {
     fn begin(&mut self, id: String, when: f64) {
         self.items.push(J::obj().with("id", id.as_str()).with("kind", "turn").with("began", when));
         self.turn = Some((id, when));
-        self.end = None;
+        (self.end, self.spoke) = (None, false);
         self.worked = when;
     }
 
@@ -221,6 +231,7 @@ impl Said {
                 if self.turn.is_none() {
                     self.begin(format!("t-{id}"), when);
                 }
+                self.spoke = true;
                 if let (Some(provider), Some(model)) = (message.str("provider"), message.str("model")) {
                     self.model = Some(format!("{provider}/{model}"));
                 }
@@ -926,12 +937,13 @@ pub(super) fn lines(file: &mut impl Read, begins: u64, partial: &mut Vec<u8>, mu
 }
 
 /// What the file of conversation `session` says from byte `from` on, as
-/// items, its last turn ended.
+/// items, its last turn ended: whoever reads it so goes on with it in a
+/// process of its own.
 pub fn said_from(path: &Path, from: u64, folder: &str) -> Vec<J> {
     let mut said = Said::new(folder);
     let mut grow = Grow::at(Some(path.to_owned()), from);
     grow.grow(&mut said, folder);
-    said.finish();
+    said.rests(f64::INFINITY);
     said.take()
 }
 
@@ -1027,6 +1039,38 @@ mod tests {
         let items = said.take();
         let step = items.iter().rfind(|item| item.str("id") == Some("st-c1")).unwrap_or_else(|| panic!("{items:?}"));
         assert_eq!((step.str("out"), step.flag(crate::chat::ran::PART)), (None, true));
+    }
+
+    /// As the real Pi 1.12.0 left its file each time it was killed at its work:
+    /// it writes nothing of that itself.
+    #[test]
+    fn a_turn_left_open_by_the_program_before_this_one_was_cut_off() {
+        let entry = |id: &str, message: &str| format!(r#"{{"type":"message","id":"{id}","parentId":null,"timestamp":"2026-12-16T23:13:13.000Z","message":{message}}}"#);
+        let call = |id: &str| format!(r#"{{"type":"toolCall","id":"{id}","name":"bash","arguments":{{"command":"make"}}}}"#);
+        let asked = entry("e1", r#"{"role":"user","content":"Build it"}"#);
+        let calls = |of: &[&str]| entry("e2", &format!(r#"{{"role":"assistant","content":[{}],"stopReason":"toolUse"}}"#, of.iter().map(|id| call(id)).collect::<Vec<_>>().join(",")));
+        let result = |id: &str| entry(id, &format!(r#"{{"role":"toolResult","toolCallId":"{id}","toolName":"bash","content":[{{"type":"text","text":"built"}}],"isError":false}}"#));
+        let said = |how: &str| entry("e9", &format!(r#"{{"role":"assistant","content":[{{"type":"text","text":"Built."}}],"stopReason":"{how}"}}"#));
+        let at = super::super::super::claude::iso_ms("2026-12-16T23:13:13.000Z").unwrap();
+        for (rows, how) in [
+            (vec![asked.clone()], "unknown"),
+            (vec![asked.clone(), calls(&["c1"])], "unknown"),
+            (vec![asked.clone(), calls(&["c1", "c2"]), result("c1")], "unknown"),
+            // An extension may have ended it there.
+            (vec![asked.clone(), calls(&["c1"]), result("c1")], "done"),
+            (vec![asked.clone(), calls(&["c1"]), result("c1"), said("stop")], "done"),
+            (vec![asked.clone(), said("aborted")], "stopped"),
+        ] {
+            for (began, how) in [(at + 1.0, how), (at, if how == "unknown" { "done" } else { how })] {
+                let mut read = Said::new("/tmp/orbit");
+                rows.iter().for_each(|row| read.line(row.as_bytes()));
+                read.rests(began);
+                let items = read.take();
+                assert_eq!(items.last().and_then(|turn| turn.str("end")), Some(how), "{rows:?}");
+                let open = items.iter().rfind(|item| item.str("id") == Some("st-c2")).map(|step| step.str("state").unwrap().to_owned());
+                assert!(open.is_none_or(|state| state == if how == "unknown" { "stopped" } else { "done" }), "{items:?}");
+            }
+        }
     }
 
     /// As Pi 1.11.0's own `bash` ends what it gives.

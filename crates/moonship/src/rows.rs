@@ -260,6 +260,16 @@ impl Rows {
         self.changed();
     }
 
+    /// Whether it was, and has not worked since.
+    pub fn is_cut(&self, id: u32) -> bool {
+        self.cut.contains(&id)
+    }
+
+    /// Every one of those.
+    pub fn cut(&self) -> impl Iterator<Item = u32> {
+        self.cut.iter().copied()
+    }
+
     /// It works again.
     pub fn went_on(&mut self, id: u32) {
         if self.cut.remove(&id) {
@@ -1201,13 +1211,14 @@ mod tests {
             rows.cut_off(id);
         }
         assert_eq!(rows.said(), ["cut 3", "cut 5", "cut 30"]);
+        assert!(rows.is_cut(3) && !rows.is_cut(4));
         assert!(cut_told(&rows.said(), 3) && !cut_told(&rows.said(), 4) && !cut_told(&["cut".into(), "cut off".into(), "cuts 4".into()], 4));
         assert!(rows.json().ends_with(r#","cut":[3,5,30]}"#), "{}", rows.json());
         let before = rows.revision();
         rows.went_on(4);
         assert_eq!(rows.revision(), before);
         rows.went_on(5);
-        assert!(rows.revision() != before && !cut_told(&rows.said(), 5));
+        assert!(rows.revision() != before && !cut_told(&rows.said(), 5) && !rows.is_cut(5));
         // It is there again for the Terminals that go on, and after a reboot
         // for those that came back.
         let bytes = rows.encode();

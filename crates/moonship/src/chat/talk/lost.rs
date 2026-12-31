@@ -58,6 +58,11 @@ impl Cause {
     }
 }
 
+/// Whether this computer started again after `began`.
+pub(super) fn restarted_since(began: f64) -> bool {
+    sys::booted_at().is_some_and(|at| at as f64 / 1000.0 > began)
+}
+
 impl Talk {
     /// Whether the journal has to have step `item` though it goes on: it
     /// works in the background from now on.
@@ -103,9 +108,8 @@ impl Talk {
         ids.extend(more);
         let works: Vec<J> = ids.iter().filter_map(|id| self.item(id)).filter(|item| item.str("state") == Some("doing")).collect();
         let began = turn.or_else(|| works.iter().filter_map(|item| item.num("began")).reduce(f64::max));
-        let restarted = |began: f64| sys::booted_at().is_some_and(|at| at as f64 / 1000.0 > began);
         self.lost.cause = match began {
-            Some(began) if restarted(began) => Some(Cause::Restart),
+            Some(began) if restarted_since(began) => Some(Cause::Restart),
             Some(began) if self.head.num(CLOSED).is_some_and(|at| at >= began) => Some(Cause::Closed),
             _ => None,
         };

@@ -2,6 +2,7 @@
 //! again and again while a client is there: the part every follower has.
 
 use crate::asleep::{TALK_ASLEEP, TALK_NOT_WOKEN, TALK_WAKING};
+use crate::chat::js::J;
 use crate::consult::{Call, Turn};
 use crate::wire::{Reply, Request};
 use std::os::unix::net::UnixStream;
@@ -63,6 +64,9 @@ pub struct Told {
     pub reports: u64,
     /// How often something was typed into the Terminal.
     pub keys: u64,
+    /// It was at work as every program there ended, as at a restart, and has
+    /// not gone on since.
+    pub cut: bool,
 }
 
 impl Told {
@@ -170,6 +174,8 @@ pub struct Watch {
     /// What the Core told of the agent as it was asleep: its follower hears
     /// none of it, and gives the watch away for it ([`Watch::slept`]).
     slept: Option<Told>,
+    /// Whether it was cut off, as the Core told last (`Told::cut`).
+    pub cut: bool,
     /// How the Core is reached anew once its connection broke.
     reach: fn() -> Option<UnixStream>,
     /// When the Core is asked next, and the pause after that ask.
@@ -208,7 +214,7 @@ pub fn worked(now: Instant, began: Instant) -> Instant {
 /// The ask of the Core, or why there is none.
 fn ask(core: &mut UnixStream, terminal: u32) -> std::io::Result<Result<Told, String>> {
     match crate::cli::exchange(core, &Request::Talk { id: terminal })? {
-        Reply::Talk { session, folder, pid, status, kind, message, reports, agent, keys } => Ok(Ok(Told { agent, pid, session, folder, status, kind, message, reports, keys })),
+        Reply::Talk { session, folder, pid, status, kind, message, reports, agent, keys, cut } => Ok(Ok(Told { agent, pid, session, folder, status, kind, message, reports, keys, cut })),
         Reply::Failed { reason } => Ok(Err(reason)),
         _ => Ok(Err("This Moonship cannot show a Terminal's conversation.".into())),
     }
@@ -226,13 +232,13 @@ impl Watch {
         let mut reached = core().ok_or("Moonship is not running.")?;
         let told = ask(&mut reached, terminal).map_err(|e| e.to_string())??;
         let [alone_for, lingers_for, away_for] = minutes();
-        Ok((Watch { alone_for, lingers_for, away_for, ..Watch::with(terminal, Some(reached), core, Instant::now()) }, told))
+        Ok((Watch { alone_for, lingers_for, away_for, cut: told.cut, ..Watch::with(terminal, Some(reached), core, Instant::now()) }, told))
     }
 
     /// One that asks `core`, and reaches the Core anew by `reach`, with
     /// nobody there since `now`.
     fn with(terminal: u32, core: Option<UnixStream>, reach: fn() -> Option<UnixStream>, now: Instant) -> Watch {
-        Watch { terminal, account: None, core, shut: false, taken: false, slept: None, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), came: false, away: None, alone_for: ALONE, lingers_for: LINGERS, away_for: AWAY, served: now, busy: false, stays: false, minds: false }
+        Watch { terminal, account: None, core, shut: false, taken: false, slept: None, cut: false, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), came: false, away: None, alone_for: ALONE, lingers_for: LINGERS, away_for: AWAY, served: now, busy: false, stays: false, minds: false }
     }
 
     /// One whose Core is `core` alone, from `now`: none is reached anew.
@@ -262,8 +268,9 @@ impl Watch {
             self.core = (self.reach)();
         }
         let heard = self.core.as_mut().and_then(|core| ask(core, self.terminal).ok());
-        if heard.is_some() {
+        if let Some(heard) = &heard {
             self.away = None;
+            self.cut = heard.as_ref().is_ok_and(|told| told.cut);
         } else {
             self.lose();
             self.away.get_or_insert(now);
@@ -291,6 +298,12 @@ impl Watch {
         self.let_go();
         let nobody = Watch::nobody(self.terminal);
         Some((std::mem::replace(self, nobody), told))
+    }
+
+    /// Whether it was cut off, for the chat's state, which offers to go on
+    /// then: null takes back what was told before.
+    pub fn cut_off(&self) -> J {
+        if self.cut { J::from(true) } else { J::Null }
     }
 
     /// One that asks nobody.
@@ -616,7 +629,7 @@ mod older_core {
         std::thread::spawn(move || {
             while let Ok(frame) = crate::wire::receive(&mut theirs, crate::wire::MAX_FRAME) {
                 let reply = match Request::decode(&frame) {
-                    Some(Request::Talk { .. }) => Reply::Talk { session: "s".into(), folder: "/nowhere".into(), pid: 1, status: "idle".into(), kind: String::new(), message: String::new(), reports: 1, agent: "claude".into(), keys: 0 },
+                    Some(Request::Talk { .. }) => Reply::Talk { session: "s".into(), folder: "/nowhere".into(), pid: 1, status: "idle".into(), kind: String::new(), message: String::new(), reports: 1, agent: "claude".into(), keys: 0, cut: false },
                     Some(Request::Write { id, bytes }) => {
                         let _ = written.send((id, bytes));
                         Reply::Done

@@ -3,6 +3,7 @@
 //! `tools/test-restart.py` those that need a computer of their own.
 use super::claude::{log, send, STAND_IN};
 use super::follow::{claude_terminal, records, say, told_of, tool, user};
+use super::pi::pi_terminal;
 use super::*;
 use crate::asleep::{files, state, Claude};
 
@@ -273,6 +274,22 @@ fn a_restart_brings_back_the_tabs_the_chat_the_words_not_sent_and_the_message_th
     begun.came_back_after_an_end();
 }
 
+/// What Claude Code writes by itself as it opens a conversation again that was
+/// cut off with `step` under way and two commands in the background, as 2.1.358
+/// did: how those ended, and that no answer was wanted.
+fn comes_back(step: &str) -> String {
+    let notice = r"<task-notification>\n<task-id>b1</task-id>\n<task-id>b2</task-id>\n<task-id>__orphan_summary__:shell</task-id>\n<status>stopped</status>\n<summary>2 background shell command tasks didn't finish before the previous session ended. Task ids: b1, b2.</summary>\n</task-notification>";
+    let unknown = "[Tool call interrupted: the session ended before this call's result was recorded, so its outcome is unknown.]";
+    [
+        format!(r#"{{"type":"queue-operation","operation":"enqueue","timestamp":"NOW","content":"{notice}"}}"#),
+        r#"{"type":"queue-operation","operation":"dequeue","timestamp":"NOW"}"#.to_owned(),
+        format!(r#"{{"parentUuid":"a-run","isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","content":"{unknown}","is_error":true,"tool_use_id":"{step}"}}]}},"uuid":"back-1","timestamp":"NOW","toolUseResult":"{unknown}","toolDenialKind":"interrupted","toolCallEnded":"end_unknown"}}"#),
+        r#"{"parentUuid":"back-1","isSidechain":false,"type":"assistant","uuid":"back-2","timestamp":"NOW","message":{"id":"m-back","model":"<synthetic>","role":"assistant","stop_reason":"stop_sequence","content":[{"type":"text","text":"No response requested."}]},"isApiErrorMessage":false,"madeBy":"other"}"#.to_owned(),
+        format!(r#"{{"parentUuid":"back-2","isSidechain":false,"type":"user","message":{{"role":"user","content":"{notice}"}},"uuid":"back-3","timestamp":"NOW","origin":{{"kind":"task-notification"}},"promptSource":"system","queueTranscriptOnly":true}}"#),
+    ]
+    .join("\n") + "\n"
+}
+
 /// Three at work as the computer restarted, and one that was not: a chat, one in
 /// which a message waited, and Claude Code in its Terminal. Nothing goes on
 /// before the press in the list, and by that each does once.
@@ -294,7 +311,15 @@ fn what_was_at_work_before_a_restart_goes_on_with_one_press_in_the_list() {
         }
         chats.push(chat);
     }
-    records(&ms, "step", &[user("u-run", "Run it", "01:00"), tool("a-run", "toolu_run", "Bash", r#"{"command":"sleep 30 && echo late"}"#, "01:01")]);
+    let left = |id: &str, command: &str| {
+        let result = format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"toolu_{id}","type":"tool_result","content":"It runs."}}]}},"toolUseResult":{{"stdout":"","backgroundTaskId":"{id}"}},"uuid":"r-{id}","timestamp":"2026-12-16T15:01:00.000Z"}}"#);
+        [tool(&format!("a-{id}"), &format!("toolu_{id}"), "Bash", &format!(r#"{{"command":"{command}","run_in_background":true}}"#), "01:00"), result]
+    };
+    let mut step = vec![user("u-run", "Run it", "01:00")];
+    step.extend(left("b1", "npm run dev").into_iter().chain(left("b2", "npm run watch")));
+    step.push(tool("a-run", "toolu_run", "Bash", r#"{"command":"sleep 30 && echo late"}"#, "01:01"));
+    records(&ms, "step", &step);
+    std::fs::write(ms.dir.join("home/comes-back"), comes_back("toolu_run")).unwrap();
     say(&ms, &beside, "status working", "told", 1);
     say(&ms, &beside, "append step", "appended", 1);
     wait("all to work", || {
@@ -331,6 +356,48 @@ fn what_was_at_work_before_a_restart_goes_on_with_one_press_in_the_list() {
     shows(&mut app, "that all went on", |scene| !scene.contains("Cut-Off Chats") && !scene.contains("\nbutton others-away "));
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!((went(GO_ON), went(WAITS), there(&ms)), (1, 1, 1), "{}", log(&ms));
+}
+
+/// Two of Pi in their Terminals. One that is killed leaves its turn open in its
+/// file, and one that hears its Terminal go writes there that it was stopped, as
+/// where a person stops it: the Core knows that both were at work, and each goes
+/// on by the one press.
+#[test]
+fn a_pi_that_was_at_work_before_a_restart_goes_on_with_that_press_whatever_its_file_says() {
+    const GO_ON: &str = "Go on where you left off.";
+    const HEARS: &str = "0197a4c2-5b1e-7c3d-8e4f-b1c2d3e4f5a7";
+    let ms = person();
+    let both = [pi_terminal(&ms, &[]), pi_terminal(&ms, &["--session-id", HEARS])];
+    for id in &both {
+        ms.ok(&["write", id, "wait for me\r"]);
+    }
+    wait("both to work", || {
+        let status = ms.ok(&["status"]);
+        wanted(both.iter().all(|id| status.contains(&format!("{id}\tworking\t"))), || status)
+    });
+    // What the Core heard is kept a moment later.
+    std::thread::sleep(Duration::from_millis(2500));
+    ms.reboot();
+    // As the real Pi 1.12.0 wrote it, ended by SIGHUP.
+    let sessions = ms.dir.join("home/.pi/agent/sessions");
+    let folder = std::fs::read_dir(&sessions).unwrap().next().unwrap().unwrap().path();
+    let file = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).find(|path| path.to_string_lossy().contains(HEARS)).unwrap();
+    let written = std::fs::read_to_string(&file).unwrap();
+    let last = field(written.lines().last().unwrap(), "id").unwrap();
+    let stopped = format!(r#"{{"type":"message","id":"t9999999","parentId":"{last}","timestamp":"2026-12-19T09:00:02.000Z","message":{{"role":"assistant","content":[],"provider":"stand","model":"neon","stopReason":"aborted","errorMessage":"Operation aborted"}}}}"#);
+    std::fs::write(&file, format!("{written}{stopped}\n")).unwrap();
+
+    let mut app = AppWindow::open_app(&ms);
+    app.ask("resize 1280 800");
+    shows(&mut app, "the offer", |scene| scene.contains("Continue 2 Cut-Off Chats"));
+    let went = || std::fs::read_to_string(ms.dir.join("home/pi-runs")).unwrap_or_default().lines().filter(|line| line.contains(GO_ON)).count();
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(went(), 0, "one began by itself");
+    assert_eq!(app.ask("click-on button others"), "ok");
+    wait("both to go on", || wanted(went() == 2, || app.ask("describe")));
+    shows(&mut app, "that both went on", |scene| !scene.contains("Cut-Off Chats") && !scene.contains("\nbutton others-away "));
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(went(), 2);
 }
 
 /// Codex, Pi and OpenCode as far as a restart goes: each tells by itself how

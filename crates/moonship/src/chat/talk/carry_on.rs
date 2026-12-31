@@ -9,6 +9,7 @@
 
 use super::cold::{LOOKS, MUCH};
 use super::keys::SECRETS;
+use super::lost::{Cause, restarted_since};
 use super::{Driver, Duration, Entry, Instant, J, Talk, Who, js, sender};
 use crate::chat::drive::readable;
 use crate::chat::failed::{CODEX_SIGNED_OUT, COMPACT, Failed, GO, Kind, REFUSED, SIGN_IN_HERE};
@@ -19,6 +20,10 @@ const WORDS: &str = "Go on where you left off. Check first whether your last ste
 /// The note of a turn that ended without a word, and what it is of.
 pub(super) const CUT: &str = "The turn was cut off before it ended.";
 const OF: &str = "cut-off";
+/// The same where the Core says that it was cut off (`rows.rs`) and its
+/// agent's record tells no turn that was: of a restart of the computer, and of
+/// anything else.
+const AT_WORK: [&str; 2] = ["This computer restarted while it worked.", "It was cut off while it worked."];
 /// The note an earlier Moonship had for a long conversation that was left for
 /// an hour (`talk/cold.rs`): it goes.
 const COLD: &str = "cold";
@@ -49,7 +54,7 @@ impl Talk {
         let item = match note {
             Some(id) => self.item(&id).unwrap_or_default(),
             None => {
-                let text = self.lost.cause.map_or(CUT, |cause| cause.words(true));
+                let text = self.why_cut(&turn);
                 J::obj().with("id", self.new_id()).with("kind", "note").with("turn", turn).with("tone", "plain").with("of", OF).with("text", text)
             }
         };
@@ -71,6 +76,21 @@ impl Talk {
             let full = item.str("text").is_some_and(|text| text.to_lowercase().contains("prompt is too long"));
             let (id, name) = if full { (COMPACT, "Compact") } else { (GO, "Continue") };
             self.put(item.with("action", J::obj().with("id", id).with("name", name)));
+        }
+    }
+
+    /// Why the turn `turn` was cut off, as the note of it says.
+    fn why_cut(&self, turn: &str) -> &'static str {
+        if !self.told.flag("cut") {
+            return self.lost.cause.map_or(CUT, |cause| cause.words(true));
+        }
+        let turn = self.item(turn).unwrap_or_default();
+        let restarted = turn.num("began").is_some_and(restarted_since);
+        match (turn.str("end") == Some("done"), restarted) {
+            (true, true) => AT_WORK[0],
+            (true, false) => AT_WORK[1],
+            (false, true) => Cause::Restart.words(true),
+            (false, false) => CUT,
         }
     }
 
@@ -132,13 +152,14 @@ impl Talk {
     /// since, and the note that says why. None where that has a way out of
     /// its own, as signing in, or where its plan stopped it, unless the note
     /// tells its kind: what helps then is taken away with the rest. However
-    /// it ended, where what went on after it was lost.
+    /// it ended, where what went on after it was lost, or where the Core says
+    /// that its agent was cut off: the list offers to go on by that.
     fn cut_off(&self) -> Option<(String, Option<String>)> {
         if self.helper || self.running.is_some() {
             return None;
         }
         let quiet = self.phase() == "quiet" && self.lined().is_empty();
-        let (mut why, mut told, mut lost) = (None, false, false);
+        let (mut why, mut told, mut lost) = (None, false, self.told.flag("cut"));
         for entry in self.entries.iter().rev() {
             match entry.kind.as_str() {
                 "note" if why.is_none() => {
@@ -147,7 +168,7 @@ impl Talk {
                         continue;
                     }
                     told = item.get("failure").is_some();
-                    lost = item.str("of") == Some(crate::chat::lost::OF);
+                    lost |= item.str("of") == Some(crate::chat::lost::OF);
                     if item.get("action").is_some() && !offers(&item) {
                         return None;
                     }
@@ -405,6 +426,43 @@ mod tests {
         // Pressed on another client meanwhile.
         assert!(t.request(&person(), &press("k3"), &mut d).contains("It went on already."));
         assert_eq!(d.sent, [WORDS]);
+    }
+
+    /// The list offers to go on by what the Core knows: the button is there for
+    /// as long, however its agent's record tells the last turn.
+    #[test]
+    fn one_the_core_says_was_cut_off_goes_on_by_a_press_however_its_turn_ended() {
+        const BEFORE: &str = "This computer restarted before the turn ended.";
+        for (began, end, of_its_own, says) in [
+            (1.0, "done", None, AT_WORK[0]),
+            (js::now_ms(), "done", None, AT_WORK[1]),
+            (1.0, "stopped", None, BEFORE),
+            (js::now_ms(), "stopped", None, CUT),
+            (1.0, "unknown", Some(CUT), BEFORE),
+        ] {
+            let tells = |cut: J, phase: &str| Event::State(J::obj().with("follows", true).with("phase", phase).with("cut", cut));
+            let (mut t, mut d) = (talk(&format!("cut-{end}-{}", began > 1.0)), Taker::default());
+            let turn = J::obj().with("id", "t-1").with("kind", "turn").with("began", began);
+            t.apply(Event::Set(request(r#"{"id":"u-1","kind":"user","text":"Mend it","state":"sent"}"#)), &mut d);
+            t.apply(Event::Set(turn.clone()), &mut d);
+            t.apply(Event::Set(turn.with("end", end).with("ms", 1u64)), &mut d);
+            // As it comes back it asks something first.
+            t.apply(tells(J::from(true), "asking"), &mut d);
+            t.publish_state();
+            assert_eq!(note(&t), None, "{end}");
+            t.apply(tells(J::from(true), "quiet"), &mut d);
+            t.publish_state();
+            assert_eq!(note(&t), Some((says.into(), "Continue".into())), "{end}");
+            // Left as it is in the list.
+            t.apply(tells(J::Null, "quiet"), &mut d);
+            t.publish_state();
+            assert_eq!(note(&t).map(|(_, button)| button), of_its_own.map(|_| "Continue".to_owned()), "{end}");
+            t.apply(tells(J::from(true), "quiet"), &mut d);
+            t.publish_state();
+            let id = t.recent(9).into_iter().rfind(|item| item.str("kind") == Some("note")).unwrap().str("id").unwrap().to_owned();
+            let answer = t.request(&person(), &request(&format!(r#"{{"key":"k1","do":"act","id":"{id}","action":"carry-on"}}"#)), &mut d);
+            assert!(answer.contains(r#""ok":true"#) && d.sent == [WORDS], "{end}: {answer} {:?}", d.sent);
+        }
     }
 
     /// A chat whose agent begins a turn with each message.

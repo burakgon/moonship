@@ -19,6 +19,8 @@ mod carrying_on;
 mod chat_failures;
 #[path = "crossing.rs"]
 mod crossing;
+#[path = "cut_off.rs"]
+mod cut_off;
 #[path = "chat_reading.rs"]
 mod chat_reading;
 #[path = "beginning.rs"]
