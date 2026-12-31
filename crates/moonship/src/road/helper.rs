@@ -8,10 +8,9 @@
 //! takes its place (`EDITION`).
 
 use super::way::Way;
-use super::within;
 use crate::chat::js::J;
 use crate::runtime::Runtime;
-use crate::{apart, cli, sys};
+use crate::{apart, cli, sys, within};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
@@ -22,7 +21,7 @@ use std::time::{Duration, Instant};
 
 /// Which `link/` this Moonship has: raised with every change of what is built
 /// there, so that the one that runs gives way to it. A test sees to it.
-pub const EDITION: u32 = 2;
+pub const EDITION: u32 = 3;
 
 const SOCKET: &str = "link.sock";
 
@@ -94,12 +93,12 @@ fn beside() -> Option<PathBuf> {
 
 /// The program, as this Moonship has it: none where this build has none.
 pub fn program() -> Option<PathBuf> {
-    beside().or_else(within::program)
+    beside().or_else(|| within::LINK.program())
 }
 
 /// Whether this Moonship has it, for whoever only asks.
 pub fn there() -> bool {
-    within::there() || beside().is_some()
+    within::LINK.there() || beside().is_some()
 }
 
 fn connect(within: Duration) -> io::Result<UnixStream> {
@@ -292,7 +291,7 @@ mod tests {
     /// so whoever changes it has to say so.
     #[test]
     fn the_edition_rises_with_whatever_is_built_of_the_program() {
-        const BUILT: (u32, &str) = (EDITION, "b691a41d5b5a8610");
+        const BUILT: (u32, &str) = (EDITION, "346a3a0d16cffbd0");
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../link");
         let (mut files, mut folders) = (vec![root.join("Cargo.toml"), root.join("Cargo.lock")], vec![root.join("src")]);
         while let Some(folder) = folders.pop() {

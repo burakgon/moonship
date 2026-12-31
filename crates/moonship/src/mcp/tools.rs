@@ -182,6 +182,9 @@ impl Scope {
             catalog.extend(super::network::TOOLS);
             catalog.push(&super::secret::TOOL);
             catalog.extend([&ACTIONS, &ACTION_RUN]);
+            if crate::devices::glance::able() {
+                catalog.extend(super::devices::TOOLS);
+            }
             if crate::settings::current().chat_pages {
                 catalog.push(&super::shown::TOOL);
             }
@@ -278,6 +281,9 @@ fn run(scope: &Scope, name: &str, a: &Args<'_>) -> Result<Output, String> {
     }
     if name.starts_with("tasks_") {
         return super::tasks::run(name, a);
+    }
+    if name.starts_with("device_") {
+        return super::devices::run(parent, name, a);
     }
     if super::network::TOOLS.iter().any(|tool| tool.name == name) {
         return super::network::run(parent, name, a);

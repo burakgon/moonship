@@ -58,6 +58,33 @@ its own](../draw/Cargo.lock), and these crates:
 - **Why we do not write it ourselves:** twenty-two grammars, the layout of a graph, and the tables by which mathematics is set. Each is years of small cases that others have met.
 - **A new version** is looked at again: 74 diagrams and 42 formulas in `draw/tests` are held to what they were.
 
+### Apple's simulators and Android's emulator
+
+`moonship-simulator` ([ADR-0090](adr/0090-simulators-and-emulators-stand-in-moonship.md))
+is a program of its own on a Mac, in Objective-C from `simulator/`. It loads
+what the Xcode of that Mac brings along, CoreSimulator, which Apple keeps to
+its own programs, and the system's VideoToolbox. Two small parts within it run
+inside a simulator. A fault in any of it ends that program alone, and it is
+begun again. Nothing is fetched for it.
+
+Parts of it are adapted from [serve-sim](https://github.com/EvanBacon/serve-sim)
+(Apache-2.0): how a simulator's display is found and heard, how a device is
+turned, what a simulator takes for a real touch screen and a hinge, and the
+names of the settings. serve-sim has some of that from
+[idb](https://github.com/facebook/idb) (MIT). [The notices](../simulator/NOTICES.txt)
+say what was taken. They go with the Mac app and stand within the program
+itself, also where another program carries it.
+
+- **What it would add:** 0.3 MB to the Mac app, and to the program alone for another Mac, which carries it within.
+- **Why a program of its own:** what Apple keeps to itself can change with each Xcode. Neither the window nor the Core has any of it.
+- **A new Xcode** is looked at again with `tools/test-simulator.py` and a simulator that runs.
+
+An Android emulator is asked over its own gRPC interface, with HTTP/2 and
+Protocol Buffers as far as it needs them written in Rust
+(`crates/moonship/src/devices/android`). The numbers of its messages are those
+of `emulator_controller.proto` in the Android SDK (Apache-2.0). Neither Xcode nor the Android SDK is
+in a package or fetched: Moonship uses those that a computer has.
+
 ### Rules and test cases of T3 Code and Orca
 
 Some of how a chat reads what an agent writes, and is written in, is as [T3 Code](https://github.com/pingdotgg/t3code)

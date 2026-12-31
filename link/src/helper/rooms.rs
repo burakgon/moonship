@@ -73,7 +73,7 @@ impl Inner {
             Some(Guest::Phone { pages }) => {
                 !FORMER.contains(&wanted) && wanted != COMPUTER && (pages || ![SERVERS, channel::REACH].contains(&wanted))
             }
-            Some(Guest::Computer) => [COMPUTER, SERVERS, channel::LATENCY, channel::FILES, channel::REACH].contains(&wanted),
+            Some(Guest::Computer) => [COMPUTER, SERVERS, channel::LATENCY, channel::FILES, channel::REACH, channel::DEVICES].contains(&wanted),
         }
     }
 

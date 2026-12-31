@@ -89,7 +89,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
     (
         "View",
         &[
-            &["Hide Sidebar", "Toggle Right Panel", "Changes", "Pull Request", "Switch Between Chat and Terminal"],
+            &["Hide Sidebar", "Toggle Right Panel", "Changes", "Simulators and Emulators", "Pull Request", "Switch Between Chat and Terminal"],
             &["Bigger", "Smaller", "Actual Size"],
             &["Scroll to Top", "Page Up", "Page Down", "Scroll to Bottom"],
             &["Word Wrap", "Show Hidden Files", "Collapse All Folders"],

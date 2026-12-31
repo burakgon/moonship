@@ -23,6 +23,7 @@ use std::time::Duration;
 const COMPUTER: u8 = 15;
 pub(super) const SERVERS: u8 = 9;
 pub(super) const FILES: u8 = 11;
+pub(super) const DEVICES: u8 = 17;
 /// `moonship-link` connects there by itself.
 pub(super) const REACH: u8 = 14;
 

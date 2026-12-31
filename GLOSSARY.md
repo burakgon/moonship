@@ -83,7 +83,7 @@ The card between the Sidebar and the optional right panel. It shows the tabs and
 _Avoid_: canvas, viewport, stage
 
 **Right panel**:
-Changes or Files of the workspace in front, beside the Main area.
+Changes or Files of the workspace in front, or the **Devices** of its computer, beside the Main area.
 _Avoid_: inspector, drawer
 
 **Main window**:
@@ -534,6 +534,18 @@ _Avoid_: incognito
 
 **Import Cookies**:
 Copying the cookies of the sites the user ticks from another browser of the computer into a **Browser profile** (ADR-0039). Not **From Your Browsers**, which has a whole profile of the user's Chrome or another Chromium browser as a **Browser profile** here (ADR-0088).
+
+**Device**:
+A simulator of Apple's or an emulator of Android's, as Xcode or the Android SDK of a computer has it, seen and used in Moonship as the thing itself: with the pointer, from a phone and by an **Agent** (ADR-0090). It is on, starting or off, and goes on without Moonship. A real phone on a cable is none.
+_Avoid_: virtual device, AVD; phone (a **Phone** has the Moonship app); mirror, preview
+
+**Devices**:
+The tab of the **Right panel**, and the page on a **Phone**, with the **Devices** of the computer in front: one of them live, those that run beside each other over it, and all in a list. It is there only where that computer has any.
+_Avoid_: device manager, simulators (alone)
+
+**Uses** (a device):
+What an **Agent** does with one, through `moonship device` or over MCP. Its session is named over the device for a while after it last did.
+_Avoid_: owns, locks, controls
 
 **Elements card**:
 Where the elements the user pointed at in a page wait, each with its note, until they go into an Agent's field.

@@ -279,6 +279,19 @@ impl Mouse {
     }
 }
 
+/// Where in its gesture a scroll is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Glide {
+    /// A wheel's: each turn stands for itself.
+    #[default]
+    Wheel,
+    /// The fingers are on the trackpad; they left it; and it goes on by
+    /// itself, as fast as they were.
+    Held,
+    Left,
+    Alone,
+}
+
 /// A scroll of the wheel or the trackpad.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scroll {
@@ -288,6 +301,7 @@ pub struct Scroll {
     pub dy: f64,
     /// A trackpad's (or a precise mouse's) scroll, in points.
     pub precise: bool,
+    pub glide: Glide,
     /// Where, in pixels from the view's top left.
     pub x: f64,
     pub y: f64,

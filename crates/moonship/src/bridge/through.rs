@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "moonship bridge through NAME [files | web PORT | reach HOST PORT | servers] --phone ID is how a phone reaches another computer through this one.";
+const USAGE: &str = "moonship bridge through NAME [files | web PORT | reach HOST PORT | servers | devices] --phone ID is how a phone reaches another computer through this one.";
 
 /// How often it is looked whether the phone may still have its way: one that
 /// was removed, or that lost the computer, is out within a second.
@@ -154,6 +154,7 @@ fn words(way: &[&str]) -> Result<Way, String> {
         [_] | [_, "terminal"] => Some(What::Terminal),
         [_, "files"] => Some(What::Files),
         [_, "servers"] => Some(What::Servers),
+        [_, "devices"] => Some(What::Devices),
         [_, "web", port] => numbered(port).map(What::Web),
         [_, "reach", host, port] if message::is_host(host) => numbered(port).map(|port| What::Reach((*host).to_owned(), port)),
         _ => None,
@@ -438,6 +439,8 @@ enum Cut {
     Busy,
     /// That computer has nothing that could tell what runs there.
     Untold,
+    /// Its Moonship knows nothing of what is asked for.
+    Older,
     Over(Trouble),
 }
 
@@ -469,6 +472,7 @@ fn make(host: &Host, paths: &Paths, what: &What, here: &str) -> Result<Made, Str
             Ok(made) => return Ok(made),
             Err(Cut::Over(trouble)) => return Err(trouble.says(&host.name, here)),
             Err(Cut::Untold) => return Err(format!("Install lsof on {} to see what runs there.", host.name)),
+            Err(Cut::Older) => return Err(format!("Update Moonship on {} for this.", host.name)),
             Err(Cut::Busy) => {
                 // Not all of those at the same moment again.
                 let mut jitter = [0; 1];
@@ -504,6 +508,11 @@ fn by_road(host: &Host, way: &road::way::Way, what: &What) -> Option<Result<Made
         // one over SSH does.
         Ok(Made { first: Vec::new(), goes_on: if by_road::is_yes(answer) { Some(goes_on(stream)?) } else { None } })
     };
+    if *what == What::Devices {
+        let (stream, answer) = asks(by_road::DEVICES, &[]).ok()?;
+        let made = if by_road::is_yes(answer) { goes_on(stream).map(|goes_on| Made { first: Vec::new(), goes_on: Some(goes_on) }).map_err(Cut::from) } else { Err(Cut::Older) };
+        return Some(made);
+    }
     let made = || -> io::Result<Made> {
         match what {
             What::Terminal => {
@@ -526,6 +535,7 @@ fn by_road(host: &Host, way: &road::way::Way, what: &What) -> Option<Result<Made
                 message::send(&mut first, &message::receive(&mut &stream)?)?;
                 Ok(Made { first, goes_on: None })
             }
+            What::Devices => Err(io::ErrorKind::Unsupported.into()),
         }
     };
     let made = made().ok()?;
@@ -552,7 +562,7 @@ fn dial(host: &Host, paths: &Paths, what: &What, until: Instant) -> Result<Made,
     match what {
         What::Terminal => {
             let (mut ssh, mut reader, writer) = Ssh::begin(host, paths, &[], Some(&worker::serving(host, false, None)))?;
-            let Some(first) = greeting(&mut reader, until)? else { return Err(ssh.trouble()) };
+            let Some(first) = greeting(&mut reader, until, &BEGINS, worker::HELLO)? else { return Err(ssh.trouble()) };
             // The same computer as the link has met there.
             let peer = super::known::peer(host);
             if first.starts_with(worker::MAGIC) && peer.is_some_and(|peer| peer != first[8..24]) {
@@ -576,6 +586,15 @@ fn dial(host: &Host, paths: &Paths, what: &What, until: Instant) -> Result<Made,
             let mut first = Vec::new();
             message::send(&mut first, &message::servers(&servers))?;
             Ok(Made { first, goes_on: None })
+        }
+        What::Devices => {
+            let (mut ssh, mut reader, writer) = Ssh::begin(host, paths, &[], Some(&worker::devices(host)))?;
+            match greeting(&mut reader, until, &[crate::devices::BEGINS], crate::devices::BEGINS.len())? {
+                Some(first) => Ok(Made { first, goes_on: Some((Carrier::Ssh(ssh), reader, writer)) }),
+                // It ran, and knew no such command; or there is none.
+                None if ssh.ran(until) => Err(Cut::Older),
+                None => Err(ssh.trouble()),
+            }
         }
         What::Files => stands(Ssh::begin(host, paths, &[TELLS, "-s"], Some("sftp"))?, until),
         What::Web(port) => stands(Ssh::begin(host, paths, &[TELLS, "-W", &format!("localhost:{port}")], None)?, until),
@@ -608,16 +627,16 @@ fn stands((ssh, reader, writer): (Ssh, File, File), until: Instant) -> Result<Ma
 /// Keeper to serve, which the phone knows as well.
 const BEGINS: [&[u8]; 2] = [worker::MAGIC, b"MOONKP01"];
 
-/// The first words of the far end, past what an account's shell says before
-/// it runs anything; none where it ended before.
-fn greeting(reader: &mut File, until: Instant) -> Result<Option<Vec<u8>>, Cut> {
+/// The first words of the far end, `whole` of them and more, past what an
+/// account's shell says before it runs anything; none where it ended before.
+fn greeting(reader: &mut File, until: Instant, begins: &[&[u8]], whole: usize) -> Result<Option<Vec<u8>>, Cut> {
     let (mut hello, mut before) = (Vec::new(), 0);
     let ended = read(reader, until, |more| {
         hello.extend_from_slice(more);
-        let skip = skips(&hello);
+        let skip = skips(&hello, begins);
         hello.drain(..skip);
         before += skip;
-        hello.len() < worker::HELLO && before <= worker::GREETING
+        hello.len() < whole && before <= worker::GREETING
     })?;
     if before > worker::GREETING {
         return Err(Cut::Over(Trouble::read("incompatible bridge")));
@@ -626,8 +645,8 @@ fn greeting(reader: &mut File, until: Instant) -> Result<Option<Vec<u8>>, Cut> {
 }
 
 /// How many of these bytes come before such words, or what may become them.
-fn skips(bytes: &[u8]) -> usize {
-    let begins = |at: usize| BEGINS.iter().any(|words| bytes[at..].starts_with(words) || words.starts_with(&bytes[at..]));
+fn skips(bytes: &[u8], begins: &[&[u8]]) -> usize {
+    let begins = |at: usize| begins.iter().any(|words| bytes[at..].starts_with(words) || words.starts_with(&bytes[at..]));
     (0..bytes.len()).find(|&at| begins(at)).unwrap_or(bytes.len())
 }
 
@@ -739,12 +758,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_a_phone_asks_for_is_one_of_five_things_of_one_computer() {
+    fn what_a_phone_asks_for_is_one_of_six_things_of_one_computer() {
         let way = |what| Ok(Way { computer: "studio".into(), what });
         assert_eq!(words(&["studio"]), way(What::Terminal));
         assert_eq!(words(&["studio", "terminal"]), way(What::Terminal));
         assert_eq!(words(&["studio", "files"]), way(What::Files));
         assert_eq!(words(&["studio", "servers"]), way(What::Servers));
+        assert_eq!(words(&["studio", "devices"]), way(What::Devices));
         assert_eq!(words(&["studio", "web", "5173"]), way(What::Web(5173)));
         assert_eq!(words(&["studio", "reach", "wiki.acme.example", "443"]), way(What::Reach("wiki.acme.example".into(), 443)));
         for other in [&[][..], &["studio", "web"], &["studio", "web", "0"], &["studio", "web", "65536"], &["studio", "web", "80", "80"], &["studio", "reach", "wiki"], &["studio", "reach", "wiki", "0"], &["studio", "reach", "-oProxyCommand=x", "80"], &["studio", "reach", "a b", "80"], &["studio", "screen"], &["-oProxyCommand=x"], &["../studio"], &["@0a1b2c3d", "files"], &["files", "studio"]] {
@@ -770,8 +790,9 @@ mod tests {
             (b"nothing of it", 13),
             (b"", 0),
         ] {
-            assert_eq!(skips(bytes), skip, "{:?}", String::from_utf8_lossy(bytes));
+            assert_eq!(skips(bytes, &BEGINS), skip, "{:?}", String::from_utf8_lossy(bytes));
         }
+        assert_eq!(skips(b"Welcome\nMOONDV01\x00", &[crate::devices::BEGINS]), 8);
     }
 
     #[test]

@@ -99,6 +99,7 @@ pub mod snap;
 pub mod sound;
 pub mod spell;
 pub mod trash;
+pub mod glass;
 pub mod web;
 mod tip;
 pub mod window;

@@ -82,7 +82,7 @@ impl Viewer {
         if self.starting.choosing() || self.writes() && !self.panel_has_keys() || self.pull_request.is_some() || self.finding.is_some() || self.recents.card.is_some() || self.agent_picker.is_some() || self.agents_card.is_some() || self.tasks_page.is_some() || self.pulls_page.is_some() || self.tidying.asks_until() || self.page_typing() {
             return true;
         }
-        if !self.chrome_blocked() && self.explorer.searching() {
+        if !self.chrome_blocked() && (self.explorer.searching() || self.devices_have_keys()) {
             return true;
         }
         if self.writing_message() && !self.card_in_front() {

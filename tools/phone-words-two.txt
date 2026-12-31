@@ -36,3 +36,5 @@ Archived | a state is "Arşivlendi", the rows that are archived are "Arşivlenen
 Resolve | conflicts and failed steps are mended with "Çöz", a remark is only marked so: "Çözüldü İşaretle"
 Edits | what an agent does without asking is "Düzenler", the rows of a kind are "Düzenlemeler"
 %s | words that stand alone, and repositories of which something is lost: "depolarının"
+Appearance | Moonship's own look is "Görünüm", light or dark on a device is "Tema"
+Installed | the apps on a device are "Yüklenenler", a version that is installed is "Yüklü"

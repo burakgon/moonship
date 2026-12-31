@@ -2,6 +2,7 @@
 //! grid, image run and batch of quads. Frames stay on the GPU until the
 //! user explicitly asks for a PNG.
 use super::*;
+use std::cell::Cell;
 use std::rc::Rc;
 
 library!(c"libGL.so.1",
@@ -16,6 +17,7 @@ library!(c"libGL.so.1",
     glTexParameteri(kind: u32, param: u32, value: i32);
     glTexImage2D(kind: u32, level: i32, internal: i32, w: i32, h: i32, border: i32, format: u32, ty: u32, data: *const u8);
     glTexSubImage2D(kind: u32, level: i32, x: i32, y: i32, w: i32, h: i32, format: u32, ty: u32, data: *const u8);
+    glGenerateMipmap(kind: u32);
     glGetTexImage(kind: u32, level: i32, format: u32, ty: u32, data: *mut u8);
     glActiveTexture(unit: u32);
     glPixelStorei(param: u32, value: i32);
@@ -52,6 +54,7 @@ library!(c"libGL.so.1",
     glGetUniformLocation(program: u32, name: *const c_char) -> i32;
     glUniform1i(location: i32, value: i32);
     glUniform2f(location: i32, x: f32, y: f32);
+    glUniform4f(location: i32, x: f32, y: f32, z: f32, w: f32);
     glDrawArraysInstanced(mode: u32, first: i32, count: i32, instances: i32);
     glFlush();
     glFinish();
@@ -137,6 +140,9 @@ pub struct Texture {
     format: u32,
     pub width: usize,
     pub height: usize,
+    /// It is a device's screen, which is drawn smaller than it is: how round
+    /// its corners are, from the top left clockwise, in its own pixels.
+    screen: Option<Cell<[f32; 4]>>,
 }
 #[derive(Debug)]
 pub enum Target<'a> {
@@ -150,11 +156,11 @@ pub struct Pipeline {
     device: Device,
     program: u32,
     blend: bool,
-    uniforms: [i32; 5],
+    uniforms: [i32; 7],
 }
 #[derive(Debug)]
 pub struct Encoder {
-    uniforms: [i32; 5],
+    uniforms: [i32; 7],
 }
 #[derive(Debug)]
 pub struct Buffer {
@@ -287,7 +293,7 @@ impl Device {
             for (i, n) in [c"mono", c"colorAtlas", c"words"].into_iter().enumerate() {
                 glUniform1i(glGetUniformLocation(program, n.as_ptr()), i as i32);
             }
-            let uniforms = [c"start", c"viewport", c"origin", c"cell", c"columns"]
+            let uniforms = [c"start", c"viewport", c"origin", c"cell", c"columns", c"device", c"rounds"]
                 .map(|n| glGetUniformLocation(program, n.as_ptr()));
             Ok(Pipeline {
                 device: self.clone(),
@@ -340,7 +346,22 @@ impl Device {
             format: rgba,
             width,
             height,
+            screen: None,
         })
+    }
+
+    /// A texture for a device's screen, which gets one picture after the other
+    /// ([`Texture::renew`]) and is drawn as small as it stands.
+    pub fn screen(&self, width: usize, height: usize) -> Result<Texture, String> {
+        let mut texture = self.texture(PixelFormat::Rgba8, width, height, false)?;
+        texture.screen = Some(Cell::default());
+        // SAFETY: a live texture of this context, bound here.
+        unsafe {
+            glBindTexture(TEX, texture.id);
+            // Smaller by halves, and between two of them where it is needed.
+            glTexParameteri(TEX, 0x2801, 0x2703);
+        }
+        Ok(texture)
     }
 
     pub fn buffer(&self, len: usize) -> Result<Buffer, String> {
@@ -377,7 +398,7 @@ impl Device {
             glClearColor(r, g, b, a);
             glClear(0x4000);
         }
-        draw(&mut Encoder { uniforms: [-1; 5] });
+        draw(&mut Encoder { uniforms: [-1; 7] });
         Ok(Frame(self.clone()))
     }
 }
@@ -403,6 +424,26 @@ impl Texture {
                 BYTE,
                 pixels.as_ptr(),
             );
+        }
+    }
+    /// Has a device's screen show the next picture.
+    ///
+    /// # Safety
+    /// `pixels` leads to as many bytes as it has, four to a pixel and row after
+    /// row, which another program may write to meanwhile.
+    pub unsafe fn renew(&self, pixels: *const u8) {
+        self.device.0.bind();
+        // SAFETY: the driver copies what the caller vouches for before it
+        // returns.
+        unsafe {
+            glBindTexture(TEX, self.id);
+            glTexSubImage2D(TEX, 0, 0, 0, self.width as i32, self.height as i32, self.format, BYTE, pixels);
+            glGenerateMipmap(TEX);
+        }
+    }
+    pub fn rounds(&self, corners: [f32; 4]) {
+        if let Some(screen) = &self.screen {
+            screen.set(corners);
         }
     }
     pub fn read(&self) -> Vec<u8> {
@@ -574,6 +615,13 @@ impl Encoder {
         unsafe {
             glActiveTexture(UNIT + i as u32);
             glBindTexture(TEX, t.id);
+            // Only the shader of pictures knows of these.
+            if i == 0 {
+                glUniform1i(self.uniforms[5], i32::from(t.screen.is_some()));
+                if let Some([x, y, z, w]) = t.screen.as_ref().map(Cell::get) {
+                    glUniform4f(self.uniforms[6], x, y, z, w);
+                }
+            }
         }
     }
     pub fn scissor(&mut self, x: usize, y: usize, w: usize, h: usize) {

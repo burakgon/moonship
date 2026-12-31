@@ -8,7 +8,7 @@ order can change. Tell us in an
 
 ## Next
 
-- A pane with a phone simulator beside the code.
+- Real phones on a cable among the devices, beside simulators and emulators.
 - Notifications pushed to the phone while its app is closed.
 - Moonship on Windows.
 - Pull requests beyond GitHub, such as GitLab.

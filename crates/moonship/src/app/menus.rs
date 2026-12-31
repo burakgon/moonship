@@ -120,6 +120,8 @@ pub enum Command {
     /// Copy the number of the Terminal keys go to, which an agent is given
     /// to ask or to read that one: `moonship ask @20`.
     CopyTerminalNumber = 85,
+    /// The right panel at the simulators and emulators.
+    Devices = 86,
     /// The Scheduled Tasks page: what each computer's Core tells agents on
     /// a clock, and how each run ended.
     ScheduledTasks = 400,
@@ -290,7 +292,7 @@ impl Command {
     /// Those of windows, which are there while they do something.
     pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
 
-    const ALL: [Command; 156] = [
+    const ALL: [Command; 157] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -354,6 +356,7 @@ impl Command {
         Command::DevelopmentServers,
         Command::PairPhone,
         Command::Review,
+        Command::Devices,
         Command::OpenFolder,
         Command::ToggleInspector,
         Command::WhatsNew,
@@ -494,7 +497,7 @@ impl Command {
             AddNote => Reach::Document,
             WordWrap => Reach::Document,
             NewFile | NewFolder | ShowHiddenFiles | CollapseFolders => Reach::Window,
-            Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
+            Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | Devices | SecureKeyboardEntry | Help
             | CheckForUpdates | WhatsNew | AddToChat | AddWindow | Welcome | Talk | ReadAloud | CopyTerminalNumber | NextPart | PreviousPart => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
             | NextMessage => Reach::Behind,
@@ -641,6 +644,7 @@ const APP_VIEW: Menu = view!(
     Hidden(Command::ToggleSidebar as isize, "/", COMMAND),
     Do("Toggle Right Panel", Command::ToggleInspector as isize, "", 0),
     Do("Changes", Command::Review as isize, "g", COMMAND | OPTION),
+    Do("Simulators and Emulators", Command::Devices as isize, "", 0),
     Do("Pull Request", Command::PullRequest as isize, "", 0),
     Do("Switch Between Chat and Terminal", Command::SwitchForm as isize, "t", COMMAND | OPTION),
     Do("About This Conversation", Command::AboutConversation as isize, "", 0),

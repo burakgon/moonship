@@ -18,6 +18,7 @@ mod handing;
 mod files;
 mod documents;
 mod explorer;
+mod devices;
 mod projects;
 mod shipping;
 mod starting;
@@ -701,6 +702,7 @@ fn open(
         network: network::Network::default(),
         left_pages: Vec::new(),
         explorer: Default::default(),
+        devices: Default::default(),
         project_actions: Default::default(),
         arriving: Default::default(),
         files: None,
@@ -1492,6 +1494,7 @@ pub(super) struct Viewer {
     /// Pages of Settings that went while a change was on its way.
     left_pages: Vec<setting_card::Left>,
     explorer: explorer::Explorer,
+    devices: devices::Devices,
     project_actions: projects::ProjectActions,
     arriving: arriving::Arriving,
     files: Option<Box<super::files::Files>>,
@@ -2459,6 +2462,9 @@ impl Viewer {
         if let Event::Place(path) = event {
             return self.place_chosen(view, path);
         }
+        if self.devices_first(view, &event) {
+            return;
+        }
         if let Event::Web { page, tells } = event {
             return self.drawn_tells(view, page, tells);
         }
@@ -2475,6 +2481,7 @@ impl Viewer {
             return;
         }
         self.tree_pointed(view, &event);
+        self.devices_pointed(view, &event);
         if self.voice_input(view, &event) || self.aloud_input(view, &event) || self.goes_round(view, &event) {
             return;
         }
@@ -2506,7 +2513,7 @@ impl Viewer {
         }
         if self.file_menu_input(view,&event) || self.tree_search_input(view,&event) {return;}
         if self.list_keys(view, &event) || self.chrome_input(view, &event) { return; }
-        if self.writer_input(view, &event) || self.shipping_input(view, &event) { return; }
+        if self.writer_input(view, &event) || self.shipping_input(view, &event) || self.devices_input(view, &event) { return; }
         self.step_from_pull(&event);
         if self.document_input(view,&event) {return;}
         if self.explorer_input(view, &event) || self.pull_page_input(view, &event) { return; }
@@ -2596,6 +2603,7 @@ impl Viewer {
                 self.settle_startup(view);
                 self.tend_empty(view);
                 self.sync_explorer(view);
+                self.sync_devices(view);
                 self.tend_actions(view);
                 self.search_follows(view);
             }
@@ -2715,7 +2723,8 @@ impl Viewer {
                         Command::Projects => self.open_projects(view, super::projects_page::Pick::All, None),
                         Command::Agents => self.open_agents(view, super::agents::Show::First),
                         Command::CleanUpWorkspaces => self.open_projects(view, super::projects_page::Pick::Cleanup(None), None),
-                        Command::Review => self.toggle_changes(view),
+                        Command::Review => self.toggle_side(view, sidebar::Panel::Changes),
+                        Command::Devices => self.toggle_side(view, sidebar::Panel::Devices),
                         Command::SwitchForm => self.other_form(view),
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
@@ -4402,6 +4411,7 @@ impl Viewer {
         {
             self.explorer.describe(panel, self.glyphs.scale, &mut rows);
         }
+        self.describe_devices(&mut rows);
         if let Some(host) = self.connection.host() {
             let state = host.state();
             let waits = |live: &pane::Live| live.accepting().is_none() && !live.over();
@@ -4627,6 +4637,7 @@ impl Viewer {
         self.voice_frame();
         self.aloud_frame();
         self.sync_explorer(view);
+        self.sync_devices(view);
         self.follow_plus();
         // A selection held past its Terminal's edge goes on in the history.
         if let Some(Pressed::Pane(i)) = self.pressed && let Some(pane) = self.panes.get_mut(i) {
@@ -4962,6 +4973,7 @@ impl Viewer {
             bar.cover_frame(&over[framed..]);
         }
         self.webs.settle(view, &over, &self.theme);
+        self.settle_devices(&over);
         // With the Sidebar, the window is its color under the cards; alone,
         // a Terminal fills it.
         let clear = if self.bar.is_some() {
@@ -5041,7 +5053,7 @@ impl Viewer {
             let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
             let selected = file.filter(|f| f.attached).and_then(|f| self.explorer.path_of(&f.folder, f.path()?));
             self.explorer.draw(view, panel, selected.as_deref(), self.glyphs.scale, &self.theme, marks);
-        } else if let Some(caret) = self.draw_shipping(marks) {
+        } else if let Some(caret) = if bar.panel == sidebar::Panel::Devices { self.draw_devices(marks) } else { self.draw_shipping(marks) } {
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width.max(1) as usize, caret.height.max(1) as usize);
         }
     }
@@ -5058,7 +5070,7 @@ impl Viewer {
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
         let chats = self.talks.turns();
-        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || !self.commit_writing.is_empty() || self.mcp_page.turns() || self.updates_turn() || self.agents_card.as_ref().is_some_and(|page| page.turns()) || self.setting_up.as_ref().is_some_and(SettingUp::turns) || self.welcome_turns() || self.sleeping_turns()) {
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || !self.commit_writing.is_empty() || self.mcp_page.turns() || self.updates_turn() || self.agents_card.as_ref().is_some_and(|page| page.turns()) || self.setting_up.as_ref().is_some_and(SettingUp::turns) || self.welcome_turns() || self.sleeping_turns() || self.devices_area().is_some() && self.devices.turns()) {
             return;
         }
         let step = icons::STEP.as_micros();
@@ -5467,6 +5479,14 @@ impl Viewer {
                 view.visible(*how == "on");
                 reply(Ok(()));
             }
+            // The window is on the screen, behind all others and without the
+            // keys: what another program draws in it, as a device's screen,
+            // is in the system's own pictures alone. Its number is for those.
+            #[cfg(target_os = "macos")]
+            ["sight"] => {
+                view.show_behind(view);
+                reply_text(&view.number().to_string());
+            }
             ["minimized", how @ ("on" | "off")] => {
                 view.pretend_minimized(*how == "on");
                 reply(Ok(()));
@@ -5783,6 +5803,7 @@ fn held(name: Option<&str>) -> Result<usize, String> {
         Some("shift") => Ok(modifiers::SHIFT),
         Some("control") => Ok(modifiers::CONTROL),
         Some("command") => Ok(modifiers::COMMAND),
+        Some("option") => Ok(modifiers::OPTION),
         Some("command+shift") => Ok(modifiers::COMMAND | modifiers::SHIFT),
         Some(other) => Err(format!("not a key to hold: {other}")),
     }

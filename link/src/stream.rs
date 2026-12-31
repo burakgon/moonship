@@ -25,6 +25,9 @@ pub mod channel {
     pub const INPUT: u8 = 6;
     pub const FILES: u8 = 11;
     pub const REACH: u8 = 14;
+    /// Simulators and emulators: what is seen of them and what a finger does
+    /// there.
+    pub const DEVICES: u8 = 17;
     /// Where the other side is found, now and from then on: `Road` has it for
     /// itself.
     pub const WAY: u8 = 16;
@@ -42,7 +45,7 @@ pub fn preface(channel: u8, packed: bool) -> Vec<u8> {
 fn turn(channel: u8) -> i32 {
     match channel {
         channel::INPUT => 3,
-        channel::VIDEO | channel::REACH => 1,
+        channel::VIDEO | channel::REACH | channel::DEVICES => 1,
         channel::FILES => 0,
         _ => 2,
     }

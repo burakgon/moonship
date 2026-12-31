@@ -894,6 +894,15 @@ pub(super) fn serving(host: &Host, asks: bool, who: Option<&str>) -> String {
     )
 }
 
+/// The simulators and emulators of that computer, for a phone that sees them
+/// through this one.
+pub(super) fn devices(host: &Host) -> String {
+    if let Some(bin) = &host.binary {
+        return format!("exec /bin/sh -c 'exec {bin} bridge devices'");
+    }
+    r#"exec /bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p" && test -s "$p"; then exec "$p" bridge devices; fi; done; exec moonship bridge devices'"#.into()
+}
+
 /// SSH as every connection of ours uses it, with `command` there.
 pub(super) fn ssh(host: &Host, command: &str) -> io::Result<Child> {
     ssh_with(host, &[], Some(command))?.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()

@@ -3,11 +3,14 @@
 //! `appsink`, so that the window draws them with all else. It is opened the
 //! first time something is played, on a thread of its own, as it looks through
 //! all it has then; where a computer has none, or cannot play a file, that is
-//! said, and the file opens in the system's player.
+//! said, and the file opens in the system's player. The pictures of a device
+//! on another computer, which come one by one, are decoded by it too
+//! ([`Decoder`]).
 use super::window::WebPicture;
 use super::*;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 #[path = "../../film.rs"]
 mod shared;
@@ -18,6 +21,10 @@ library!(c"libgstreamer-1.0.so.0",
     gst_element_factory_make(factory: *const c_char, name: *const c_char) -> Ptr;
     gst_element_get_type() -> usize;
     gst_parse_bin_from_description(description: *const c_char, ghost: i32, error: Ptr) -> Ptr;
+    gst_parse_launch(description: *const c_char, error: *mut *mut Error) -> Ptr;
+    gst_element_factory_find(factory: *const c_char) -> Ptr;
+    gst_buffer_new_allocate(kind: Ptr, length: usize, how: Ptr) -> Ptr;
+    gst_buffer_fill(buffer: Ptr, from: usize, bytes: *const u8, length: usize) -> usize;
     gst_bin_get_by_name(bin: Ptr, name: *const c_char) -> Ptr;
     gst_util_set_object_arg(object: Ptr, name: *const c_char, value: *const c_char);
     gst_filename_to_uri(path: *const c_char, error: Ptr) -> *mut c_char;
@@ -47,6 +54,7 @@ library!(c"libgstreamer-1.0.so.0",
 library!(c"libgstapp-1.0.so.0",
     gst_app_sink_try_pull_sample(sink: Ptr, most: u64) -> Ptr;
     gst_app_sink_try_pull_preroll(sink: Ptr, most: u64) -> Ptr;
+    gst_app_src_push_buffer(source: Ptr, buffer: Ptr) -> i32;
 );
 
 /// `GError`.
@@ -195,30 +203,13 @@ impl Film {
             let said = self.0.said();
             said.plays && !said.ended
         };
-        // SAFETY: a live sink; what it gives is this side's and let go of
-        // below, and what is read of it lives as long as that. Its rows have
-        // no room between them, as four bytes are a pixel.
+        // SAFETY: a live sink, whose sample is read before anything else is
+        // done with it.
         unsafe {
             let sink = made.pictures as Ptr;
             // While it stands its picture waits to be shown: whoever asks for
             // the next one has it thrown away.
-            let sample = if plays { gst_app_sink_try_pull_sample(sink, 0) } else { gst_app_sink_try_pull_preroll(sink, 0) };
-            if sample.is_null() {
-                return None;
-            }
-            let (buffer, caps) = (gst_sample_get_buffer(sample), gst_sample_get_caps(sample));
-            let mut size = [0; 2];
-            if !buffer.is_null() && !caps.is_null() {
-                let of = gst_caps_get_structure(caps, 0);
-                for (side, called) in size.iter_mut().zip([c"width", c"height"]) {
-                    gst_structure_get_int(of, called.as_ptr(), side);
-                }
-            }
-            let [width, height] = size.map(|side| side.max(0) as usize);
-            let mut pixels = vec![0; width * height * 4];
-            let whole = !pixels.is_empty() && gst_buffer_extract(buffer, 0, pixels.as_mut_ptr(), pixels.len()) == pixels.len();
-            gst_mini_object_unref(sample);
-            whole.then_some(WebPicture { width, height, pixels })
+            pulled(if plays { gst_app_sink_try_pull_sample(sink, 0) } else { gst_app_sink_try_pull_preroll(sink, 0) })
         }
     }
 
@@ -235,6 +226,167 @@ impl Drop for Film {
             // It ends its own threads, and waits for them.
             let _ = std::thread::Builder::new().name("film-goes".into()).spawn(move || made.goes());
         }
+    }
+}
+
+/// The picture that a sink gave, which is let go of here.
+///
+/// # Safety
+/// It is null or a sample of this side's own, in four bytes to a pixel.
+unsafe fn pulled(sample: Ptr) -> Option<WebPicture> {
+    if sample.is_null() {
+        return None;
+    }
+    // SAFETY: what is read of the sample lives as long as that. Its rows have
+    // no room between them, as four bytes are a pixel.
+    unsafe {
+        let (buffer, caps) = (gst_sample_get_buffer(sample), gst_sample_get_caps(sample));
+        let mut size = [0; 2];
+        if !buffer.is_null() && !caps.is_null() {
+            let of = gst_caps_get_structure(caps, 0);
+            for (side, called) in size.iter_mut().zip([c"width", c"height"]) {
+                gst_structure_get_int(of, called.as_ptr(), side);
+            }
+        }
+        let [width, height] = size.map(|side| side.max(0) as usize);
+        let mut pixels = vec![0; width * height * 4];
+        let whole = !pixels.is_empty() && gst_buffer_extract(buffer, 0, pixels.as_mut_ptr(), pixels.len()) == pixels.len();
+        gst_mini_object_unref(sample);
+        whole.then_some(WebPicture { width, height, pixels })
+    }
+}
+
+/// What decodes H.264, the one to be tried first before the others: those that
+/// keep no picture back and that every graphics driver leaves alone come
+/// first. The size of a device's screen is little work for any of them.
+const DECODERS: [(&CStr, &str); 4] = [
+    (c"avdec_h264", "avdec_h264 max-threads=1"),
+    (c"openh264dec", "h264parse ! openh264dec"),
+    (c"vah264dec", "h264parse ! vah264dec"),
+    (c"nvh264dec", "h264parse ! nvh264dec"),
+];
+
+/// Pictures that come one by one, each decoded as it comes. Any one thread may
+/// use it.
+#[derive(Debug)]
+pub(super) struct Decoder {
+    pipeline: usize,
+    from: usize,
+    to: usize,
+    bus: usize,
+}
+
+impl Decoder {
+    /// Begins the first kind there is from `at` on, and says which that is.
+    /// None at all, or why, where this computer has none.
+    pub fn new(at: usize) -> Result<(Self, usize), Option<String>> {
+        if !plays("") {
+            return Err(None);
+        }
+        // SAFETY: no arguments, and static or terminated strings.
+        unsafe {
+            if gst_init_check(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()) == 0 {
+                return Err(Some("GStreamer does not start.".into()));
+            }
+            for (kind, (part, words)) in DECODERS.iter().enumerate().skip(at) {
+                let known = gst_element_factory_find(part.as_ptr());
+                if known.is_null() {
+                    continue;
+                }
+                gst_object_unref(known);
+                if let Some(decoder) = Self::made(words) {
+                    return Ok((decoder, kind));
+                }
+            }
+        }
+        Err((at > 0).then(|| "The device’s pictures cannot be decoded here.".into()))
+    }
+
+    /// # Safety
+    /// GStreamer has begun.
+    unsafe fn made(decodes: &str) -> Option<Self> {
+        let words = format!("appsrc name=from is-live=true do-timestamp=true format=time caps=\"video/x-h264,stream-format=(string)byte-stream,alignment=(string)au\" ! {decodes} ! videoconvert n-threads=2 ! video/x-raw,format=RGBA ! appsink name=to sync=false max-buffers=1 drop=true");
+        // SAFETY: a terminated string; what is made is kept in what is given
+        // back, or let go of.
+        unsafe {
+            let mut error = ptr::null_mut();
+            let made = gst_parse_launch(name(&words).as_ptr(), &raw mut error);
+            let bad = !error.is_null();
+            if bad {
+                eprintln!("moonship: no decoder of this kind: {}", text((*error).message));
+                g_error_free(error);
+            }
+            if made.is_null() {
+                return None;
+            }
+            let pipeline = gst_object_ref_sink(made);
+            let part = |called: &CStr| gst_bin_get_by_name(pipeline, called.as_ptr()) as usize;
+            let decoder = Self { pipeline: pipeline as usize, from: part(c"from"), to: part(c"to"), bus: gst_element_get_bus(pipeline) as usize };
+            // GST_STATE_CHANGE_FAILURE is 0.
+            (!bad && decoder.from != 0 && decoder.to != 0 && gst_element_set_state(pipeline, PLAYING) != 0).then_some(decoder)
+        }
+    }
+
+    /// Takes the bytes of the next picture. Whether it still takes any.
+    pub fn takes(&self, bytes: &[u8]) -> bool {
+        // SAFETY: a new buffer as long as what is copied into it, which is the
+        // live source's from then on.
+        unsafe {
+            let buffer = gst_buffer_new_allocate(ptr::null_mut(), bytes.len(), ptr::null_mut());
+            if buffer.is_null() {
+                return false;
+            }
+            gst_buffer_fill(buffer, 0, bytes.as_ptr(), bytes.len());
+            gst_app_src_push_buffer(self.from as Ptr, buffer) == 0
+        }
+    }
+
+    /// The next picture that is decoded, waited for that long at most.
+    pub fn picture(&self, most: Duration) -> Option<WebPicture> {
+        // SAFETY: a live sink; its sample is read and let go of.
+        unsafe { pulled(gst_app_sink_try_pull_sample(self.to as Ptr, most.as_nanos() as u64)) }
+    }
+
+    /// Whether it has said that it cannot go on.
+    pub fn failed(&self) -> bool {
+        // SAFETY: a live bus, that is not waited for; the message is this
+        // side's and let go of.
+        unsafe {
+            let message = gst_bus_timed_pop_filtered(self.bus as Ptr, 0, (ENDED | FAILED) as i32);
+            if message.is_null() {
+                return false;
+            }
+            let (mut error, mut more) = (ptr::null_mut::<Error>(), ptr::null_mut());
+            if *message.cast::<u8>().add(KIND_AT).cast::<u32>() == FAILED {
+                gst_message_parse_error(message, &raw mut error, &raw mut more);
+            }
+            if !error.is_null() {
+                eprintln!("moonship: a decoder ended: {}", text((*error).message));
+                g_error_free(error);
+            }
+            g_free(more.cast());
+            gst_mini_object_unref(message);
+        }
+        true
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        let all = [self.from, self.to, self.bus, self.pipeline];
+        // It ends its own threads, and waits for them.
+        let ends = move || {
+            // SAFETY: the last use of what `made` made.
+            unsafe {
+                gst_element_set_state(all[3] as Ptr, NULL);
+                for object in all {
+                    if object != 0 {
+                        gst_object_unref(object as Ptr);
+                    }
+                }
+            }
+        };
+        let _ = std::thread::Builder::new().name("film-goes".into()).spawn(ends);
     }
 }
 

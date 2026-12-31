@@ -345,8 +345,9 @@ pub fn select(name: &str, cmd: &str) -> Result<(), String> {
             | "app"
             | "attach"
             | "restore"
+            | "device" | "devices"
     ) {
-        return Err("use --on <name> with app, a Terminal or an Agent command. See moonship bridge help".into());
+        return Err("use --on <name> with app, a Terminal, a device or an Agent command. See moonship bridge help".into());
     }
     let host = Host::load(name)?;
     // Who opens a window on it wants it connected. A command only uses it.
@@ -800,6 +801,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
             Ok(())
         }
         ["serve"] => worker::serve().map_err(|e| e.to_string()),
+        ["devices"] => crate::devices::carries().map_err(|e| e.to_string()),
         ["supervise", name] => worker::supervise(&Host::load(name)?, Begun::Asked).map_err(|e| e.to_string()),
         ["supervise", name, "again"] => worker::supervise(&Host::load(name)?, Begun::Again).map_err(|e| e.to_string()),
         ["supervise", name, "wanted"] => worker::supervise(&Host::load(name)?, Begun::Wanted).map_err(|e| e.to_string()),

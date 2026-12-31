@@ -1,6 +1,6 @@
-//! The panel at the right tells what changed in the workspace in front, or
-//! lists its files. What is in it belongs to the window; its place, its
-//! width and the choice between the two are here.
+//! The panel at the right tells what changed in the workspace in front, lists
+//! its files, or shows the simulators and emulators. What is in it belongs to
+//! the window; its place, its width and the choice between them are here.
 use super::list::{branch_of, cut_middle};
 use super::*;
 use crate::app::projects::Workspace;
@@ -12,18 +12,21 @@ pub enum Panel {
     #[default]
     Changes,
     Files,
+    /// There where the computer has what those need, or where one runs.
+    Devices,
 }
 
 /// The type of its tabs.
 const SECTION: Style = Style::Title;
 
 impl Panel {
-    const ALL: [Panel; 2] = [Panel::Changes, Panel::Files];
+    const ALL: [Panel; 3] = [Panel::Changes, Panel::Files, Panel::Devices];
 
     pub(super) fn name(self) -> &'static str {
         match self {
             Panel::Changes => "changes",
             Panel::Files => "files",
+            Panel::Devices => "devices",
         }
     }
 
@@ -32,6 +35,7 @@ impl Panel {
         match self {
             Panel::Changes => "Changes",
             Panel::Files => "Files",
+            Panel::Devices => "Devices",
         }
     }
 
@@ -39,6 +43,7 @@ impl Panel {
         match self {
             Panel::Changes => crate::app::shortcuts::hint("What changed in this workspace", crate::app::menus::Command::Review).into(),
             Panel::Files => "The files of this workspace".into(),
+            Panel::Devices => crate::app::shortcuts::hint("Simulators and emulators, live", crate::app::menus::Command::Devices).into(),
         }
     }
 }
@@ -46,7 +51,8 @@ impl Panel {
 /// How wide it starts, and the least and the most a drag makes it.
 pub const WIDTH: f64 = 304.0;
 const LEAST: f64 = 240.0;
-const MOST: f64 = 520.0;
+/// A tablet on its side has use for this much.
+const MOST: f64 = 1000.0;
 /// What the card keeps beside it.
 const CARD: f64 = 420.0;
 /// What a Terminal keeps where the panel comes by itself: eighty columns of
@@ -106,7 +112,7 @@ impl Bar {
     }
 
     fn panel_column(&self, room: i32) -> Rect {
-        let width = room.min(self.px(self.panel_width));
+        let width = room.min(self.px(self.panel_width).max(self.sections_least()));
         Rect { x: self.size.0 as i32 - self.px(size::EDGE) - width, y: 0, width, height: self.above() }
     }
 
@@ -202,7 +208,26 @@ impl Bar {
         width.clamp(LEAST, MOST)
     }
 
-    /// The choice between its two sides, on the line of the tabs.
+    /// Whether the panel has the devices of the computer in front, and
+    /// whether something came up there that was not looked at. Whether that
+    /// is another way than it was.
+    pub fn tell_devices(&mut self, there: bool, news: bool) -> bool {
+        std::mem::replace(&mut self.devices, (there, news)) != (there, news)
+    }
+
+    /// The sides it has now.
+    fn sides(&self) -> impl Iterator<Item = Panel> {
+        let devices = self.devices.0 || self.panel == Panel::Devices;
+        Panel::ALL.into_iter().filter(move |side| devices || *side != Panel::Devices)
+    }
+
+    /// What its tabs take at the least, with the window's own buttons after
+    /// them.
+    fn sections_least(&self) -> i32 {
+        self.sides().map(|side| self.wide(SECTION, side.label()) + self.px(8. + 4.)).sum::<i32>() + self.frame_panel_room()
+    }
+
+    /// The choice between its sides, on the line of the tabs.
     pub(super) fn sections(&self) -> Vec<(Button, Rect)> {
         self.section_tabs().into_iter().map(|(section, rect)| (Button::Section(section), rect)).collect()
     }
@@ -211,15 +236,15 @@ impl Bar {
     fn section_tabs(&self) -> Vec<(Panel, Rect)> {
         let Some(panel) = self.panel() else { return Vec::new() };
         let (height, gap) = (self.px(size::TAB), self.px(4.));
-        let words = Panel::ALL.map(|section| self.wide(SECTION, section.label()));
+        let sides: Vec<(Panel, i32)> = self.sides().map(|section| (section, self.wide(SECTION, section.label()))).collect();
         // Each has room round its words: less in a narrow panel, so that the
         // last ends before the window's own buttons.
-        let room = panel.width - self.frame_panel_room() - gap;
-        let pad = ((room - words.iter().sum::<i32>()) / 2).clamp(self.px(8.), self.px(20.));
+        let count = sides.len() as i32;
+        let room = panel.width - self.frame_panel_room() - gap * (count - 1);
+        let pad = ((room - sides.iter().map(|(_, words)| words).sum::<i32>()) / count).clamp(self.px(8.), self.px(20.));
         let mut x = panel.x;
-        Panel::ALL
+        sides
             .into_iter()
-            .zip(words)
             .map(|(section, words)| {
                 let width = words + pad;
                 let rect = Rect { x, y: self.px(size::LINE) - height / 2, width, height };
@@ -239,6 +264,9 @@ impl Bar {
                 p.fill(r, 8., if chosen { c.focus } else { c.hover });
             }
             p.text(r, section.label(), SECTION, Align::Center, if chosen || over { c.label } else { c.secondary });
+            if section == Panel::Devices && self.devices.1 {
+                p.fill(Rect { x: r.x + r.width - p.px(7.), y: r.y + p.px(4.), width: p.px(6.), height: p.px(6.) }, 3., tint(c.status[2], 255));
+            }
         }
     }
 
@@ -336,7 +364,11 @@ impl Bar {
             p.text(Rect { x, width, ..r }, &text, Style::Pill, Align::Start, ink.map_or(c.secondary, |ink| c.status[ink]));
             x += width + p.px(PILL_GAP);
         }
-        p.sized(Rect { x, width: p.px(16.), ..r }, Icon::Panel, 16., if over { c.label } else { c.secondary });
+        let icon = Rect { x, width: p.px(16.), ..r };
+        p.sized(icon, Icon::Panel, 16., if over { c.label } else { c.secondary });
+        if self.devices.1 {
+            p.fill(Rect { x: icon.x + p.px(12.), y: r.y + p.px(5.), width: p.px(6.), height: p.px(6.) }, 3., tint(c.status[2], 255));
+        }
     }
 
     pub(super) fn pill_words(&self, r: Rect) -> String {

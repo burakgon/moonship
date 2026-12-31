@@ -1408,6 +1408,7 @@ impl Viewer {
         } else {
             self.shipping_input(view, &Event::Left);
             self.explorer_input(view, &Event::Left);
+            self.devices_input(view, &Event::Left);
         }
         view.request_frame();
     }

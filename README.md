@@ -126,6 +126,7 @@ Each line is a test, and `tools/survives.sh` runs them on your computer. [What s
 <tr><td><b>Tests told straight</b></td><td>“42 tests passed” is read from the commands themselves, never from what the agent says.</td></tr>
 <tr><td><b>Keys stay out of the chat</b></td><td>An agent that needs a token asks on a private card. The chat keeps only its name.</td></tr>
 <tr><td><b>A browser for you and them</b></td><td>Chromium in a tab of its own, beside your agent or alone in the window. Point at an element on your site and say what should change. <a href="docs/browser.md">Browser</a></td></tr>
+<tr><td><b>Simulators and emulators, live</b></td><td>An iPhone, a Pixel or a watch runs your app beside the agent that writes it. Touch it with the pointer or from your phone, or have the agent try it. <a href="docs/devices.md">Devices</a></td></tr>
 <tr><td><b>MCP servers, written once</b></td><td>Every agent on the computer has them, with a switch for each. <a href="docs/agents.md#mcp-servers-for-every-agent">MCP</a></td></tr>
 <tr><td><b>Say it</b></td><td>Dictate with a Whisper model on your own computer.</td></tr>
 <tr><td><b>On a clock</b></td><td>The same task every weekday at nine, with every window closed.</td></tr>

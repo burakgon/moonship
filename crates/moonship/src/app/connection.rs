@@ -817,6 +817,16 @@ impl Connection {
             _ => Err("This computer did not answer.".into()),
         }
     }
+    /// The line to the simulators and emulators of this computer, another
+    /// one: what is said over it is `crate::devices::wire`'s. Blocks until it is
+    /// there.
+    pub fn devices(&self) -> io::Result<UnixStream> {
+        self.stream(false).and_then(crate::devices::over)
+    }
+    /// What there is of them, by a look that begins nothing there.
+    pub fn glance(&self) -> Option<crate::devices::glance::Glance> {
+        crate::devices::glance::Glance::read(&self.asked(&Request::Devices { look: true }).ok()?)
+    }
     /// Asks this computer's bridge about talking (`Request::Voice`),
     /// waiting at most `seconds` for its answer.
     pub fn voice(&self, words: &[String], payload: &[u8], seconds: u64) -> Result<String, String> {

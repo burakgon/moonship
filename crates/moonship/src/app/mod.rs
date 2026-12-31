@@ -54,6 +54,7 @@ mod conversations;
 mod curve;
 mod find_bar;
 mod door;
+mod devices;
 mod forwards;
 mod helpers;
 pub mod icons;

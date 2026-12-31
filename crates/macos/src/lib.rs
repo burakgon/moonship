@@ -24,6 +24,7 @@ pub mod film;
 pub mod font;
 mod frame;
 pub mod frameworks;
+pub mod glass;
 pub mod keychain;
 pub mod metal;
 pub mod notify;
@@ -48,7 +49,7 @@ pub use frameworks::os;
 pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
     // Speech, AVFAudio, ScreenCaptureKit, WebKit and AVFoundation are opened
     // only when wanted: for their classes.
-    let _ = (speech::frameworks(), snap::frameworks(), web::opened(), film::opened());
+    let _ = (speech::frameworks(), snap::frameworks(), web::opened(), film::opened(), glass::opened());
     [
         cf::SIGNATURES,
         metal::SIGNATURES,
@@ -61,6 +62,7 @@ pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
         notify::DELEGATE_CALLBACKS,
         aloud::SIGNATURES,
         film::SIGNATURES,
+        glass::SIGNATURES,
         snap::SIGNATURES,
         sound::SIGNATURES,
         speech::SIGNATURES,

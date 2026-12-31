@@ -5,8 +5,8 @@
 //! built of others' code, and knows of Moonship only who may come in and what
 //! to begin for them. This is Moonship's side of it.
 //!
-//! - `helper`: asks that program, and sees to it that it runs. `within`: where
-//!   it comes from in a Moonship that is one program alone.
+//! - `helper`: asks that program, and sees to it that it runs. Where it comes
+//!   from in a Moonship that is one program alone: `crate::within`.
 //! - `way`: where a device is found: its key, its addresses and its names.
 //! - `computers`: the computers that may come in. The phones that may stand
 //!   in their records (`network::records`).
@@ -26,7 +26,6 @@ pub mod guests;
 pub mod helper;
 pub mod take;
 pub mod way;
-mod within;
 
 use crate::network::me;
 use std::fs::{self, DirBuilder, OpenOptions};
@@ -64,7 +63,7 @@ pub fn folder() -> io::Result<PathBuf> {
 }
 
 /// Sees to it that the folder is there, and that it is this account's alone.
-fn private(folder: &Path) -> io::Result<()> {
+pub fn private(folder: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
     let told = fs::symlink_metadata(folder)?;
     if !told.is_dir() || told.uid() != crate::sys::uid() || told.mode() & 0o077 != 0 {
@@ -78,7 +77,7 @@ pub fn put(file: &Path, bytes: &[u8]) -> io::Result<()> {
     put_as(file, bytes, 0o600)
 }
 
-fn put_as(file: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+pub fn put_as(file: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let name = file.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy().into_owned();
     let fresh = file.with_file_name(format!(".new-{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));

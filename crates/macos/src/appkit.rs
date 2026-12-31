@@ -192,6 +192,8 @@ methods! {
     fn scrolling_delta_x() -> f64 = Instance c"NSEvent" c"scrollingDeltaX";
     fn scrolling_delta_y() -> f64 = Instance c"NSEvent" c"scrollingDeltaY";
     fn has_precise_scrolling_deltas() -> bool = Instance c"NSEvent" c"hasPreciseScrollingDeltas";
+    fn scroll_phase() -> usize = Instance c"NSEvent" c"phase";
+    fn scroll_momentum() -> usize = Instance c"NSEvent" c"momentumPhase";
     fn magnification() -> f64 = Instance c"NSEvent" c"magnification";
     fn event_with_cg_event(event: *const c_void) -> Id = Class c"NSEvent" c"eventWithCGEvent:";
     fn convert_point_from_view(point: CGPoint, view: Id) -> CGPoint = Instance c"NSView" c"convertPoint:fromView:";
@@ -2007,6 +2009,12 @@ impl View {
         }
     }
 
+    /// The number the system knows the view's window by.
+    pub fn number(self) -> isize {
+        // SAFETY: a live view's live window.
+        unsafe { window_number(view_window(self.0)) }
+    }
+
     /// Takes the view's window off the screen and closes nothing: it hears
     /// that none of it shows any more, and is there again as it was once it
     /// is brought forward. One in full screen leaves that first: its Space
@@ -3583,6 +3591,17 @@ fn mouse(view: Id, event: Id, kind: MouseKind) {
     crate::web::handling(event, || deliver(view, Event::Mouse(mouse)));
 }
 
+/// AppKit's words for where a scroll is: of the fingers, and of what goes on
+/// without them. Ended or given up (8, 16) is the end of the first.
+fn glide(phase: usize, momentum: usize) -> Glide {
+    match (phase, momentum) {
+        (0, 0) => Glide::Wheel,
+        (0, _) => Glide::Alone,
+        (phase, _) if phase & 24 != 0 => Glide::Left,
+        _ => Glide::Held,
+    }
+}
+
 extern "C" fn scroll_wheel(this: Id, _: Sel, event: Id) {
     let scale = state_of(this).size.get().2;
     // SAFETY: a live scroll event sent to a live view.
@@ -3592,6 +3611,7 @@ extern "C" fn scroll_wheel(this: Id, _: Sel, event: Id) {
             dx: scrolling_delta_x(event),
             dy: scrolling_delta_y(event),
             precise: has_precise_scrolling_deltas(event),
+            glide: glide(scroll_phase(event), scroll_momentum(event)),
             x: point.x * scale,
             y: point.y * scale,
             modifiers: modifier_flags(event),

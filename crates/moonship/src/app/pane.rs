@@ -2550,7 +2550,7 @@ mod tests {
         pane.room = (200, 100);
         let mut inbox = Queue::default();
         let output = |bytes: &[u8]| Reply::Output { bytes: bytes.to_vec() }.encode();
-        let up = || window::Scroll { dx: 0.0, dy: 2.0, precise: false, x: 5.0, y: 5.0, modifiers: 0 };
+        let up = || window::Scroll { dx: 0.0, dy: 2.0, precise: false, glide: Default::default(), x: 5.0, y: 5.0, modifiers: 0 };
         let wheel = |pane: &mut Pane| {
             assert_eq!(pane.scroll_with(up(), || ()), None);
             std::iter::from_fn(|| asked.try_recv().ok()).map(|(request, _)| request).collect::<Vec<_>>()
@@ -2588,7 +2588,7 @@ mod tests {
         let (send, asked) = mpsc::channel();
         let mut pane = Pane::new(7, live.clone(), send, (10, 20), 1.0);
         pane.room = (200, 100);
-        let turn = |dy: f64| window::Scroll { dx: 0.0, dy, precise: false, x: 5.0, y: 5.0, modifiers: 0 };
+        let turn = |dy: f64| window::Scroll { dx: 0.0, dy, precise: false, glide: Default::default(), x: 5.0, y: 5.0, modifiers: 0 };
         pane.scroll_with(turn(2.0), || ());
         assert!(asked.try_recv().is_err());
         {

@@ -57,6 +57,8 @@ file core/pages.rs
 file core/far.rs
 file core/signing.rs
 file crash.rs
+file devices/command.rs
+file devices/logs.rs
 file directory.rs
 file forward.rs
 file hear/
@@ -111,6 +113,7 @@ file updates/own.rs
 file usage.rs
 file usage/
 file who.rs
+file within.rs
 
 # What a profile of the browser is called that the window makes. A phone asks for its name first.
 Another Profile
@@ -123,7 +126,7 @@ This account has no home folder.
 %s does not let this phone in any more.
 
 # A program is told it that asks for a way to another computer in the wrong words.
-moonship bridge through NAME [files | web PORT | reach HOST PORT | servers] --phone ID is how a phone reaches another computer through this one.
+moonship bridge through NAME [files | web PORT | reach HOST PORT | servers | devices] --phone ID is how a phone reaches another computer through this one.
 
 # What asks for a look at a conversation in the wrong words is told it.
 Give the number of a Terminal, or an agent and the id of one of its conversations.
@@ -1007,3 +1010,96 @@ Exec="%s" app %u
 
 # The title of the card with the code of a sign-in, for a phone from before 0.57: later ones have a title of their own and the code beside it.
 %s with the code %s: open the page and type it there.
+
+# What asks for something of a simulator or an emulator in the wrong words is told it: an agent, or a command. A phone has buttons for these.
+“%s” is missing.
+A place is a latitude from -90 to 90 and a longitude from -180 to 180.
+“told” is to be the notification, as JSON.
+Which device?
+“%s” is not known.
+Say one of %s, or its whole name.
+An emulator’s picture is a PNG.
+The picture cannot be written there: %s
+“%s” is not a size of text.
+An emulator has no setting “%s”.
+A simulator has no setting “%s”.
+There is no kind of device “%s”.
+“%s” is not a way to fold it.
+Say open, half, closed or how many degrees.
+“%s” is not a way to hold it.
+Say left, right, portrait or landscape.
+“%s” is not a button of an Android device.
+It has home, back, switcher, lock, volumeup and volumedown.
+“%s” is not a button of a simulator.
+It has home, switcher, lock, volumeup and volumedown.
+Nobody can give “%s” to an app of a simulator from outside.
+Have the app ask for it, and answer with moonship device tap.
+What can be given: %s.
+No window of Moonship is open.
+No device is called “%s”. `moonship device list` shows them all.
+Several are called “%s”: %s.
+Say which one by its id.
+No simulator or emulator runs. `moonship device list` shows them, `moonship device start NAME` starts one.
+Several devices run: %s.
+Say which one with --on NAME.
+
+# An agent asks what is on the screen in words, and for an app's log. A phone shows the screen.
+Android does not say what is on its screen while something moves on it.
+“%s” is not on it. moonship device apps shows what is.
+“%s” does not say what its program is.
+
+# Names, which are the same in Turkish: of devices, of their systems and of Google's apps.
+Medium Phone
+Small Phone
+Pixel 10
+Pixel 10a
+Pixel 10 Pro
+Pixel 10 Pro XL
+Pixel 10 Pro Fold
+Pixel 9
+Pixel 9a
+Pixel 9 Pro
+Pixel 9 Pro XL
+Pixel 9 Pro Fold
+Pixel 8
+Pixel 8a
+Pixel 8 Pro
+Pixel Fold
+Pixel 7
+Pixel 7a
+Pixel 7 Pro
+Pixel 6
+Pixel 6a
+Pixel 6 Pro
+Pixel 5
+Pixel 4
+Pixel 4 XL
+Pixel 4a
+Pixel 3a
+Pixel 3
+Pixel 2
+Medium Tablet
+Pixel Tablet
+Small Tablet
+Pixel C
+Android %s
+Android 12L
+Android 12
+Android 8.1
+Android 8.0
+Android 7.1
+Android 7.0
+Android 6.0
+Android API %s
+SIM Toolkit
+YouTube Music
+
+# An emulator says it, or Apple's simctl, and Moonship only reads it. And how a word is handed to an emulator.
+Graphics Adapter
+An error was encountered
+Underlying error
+Apple Watch
+Bearer %s
+
+# A part: each of the two sentences it is put together to has its row.
+The emulator refused%s.

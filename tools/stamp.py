@@ -1,16 +1,18 @@
 """Write into a finished Moonship what is there only once it was built.
 
     python3 -I tools/stamp.py servers.txt target/release/moonship
-    python3 -I tools/stamp.py --within moonship-link target/release/moonship
+    python3 -I tools/stamp.py --within target/link/moonship-link target/release/moonship
 
 The first is the list of the programs for other computers. A release builds
 Moonship and those programs beside each other, so the list (tools/servers.sh)
 is there only once all of them are. It goes into the room that
 crates/moonship/src/bridge/place.rs keeps for it.
 
-The second puts moonship-link (tools/link.sh), packed, at the end of a program
-that stands alone on another computer: there is no second file beside it. Where
-it begins goes into the room of crates/moonship/src/road/within.rs.
+The second puts a helper, packed, at the end of a program that stands alone on
+another computer: there is no second file beside it. That is moonship-link
+(tools/link.sh), and for a Mac moonship-simulator (tools/simulator.sh) after it.
+Where it begins goes into the room that crates/moonship/src/within.rs has for a
+helper of that name.
 
 The program is signed after that.
 """
@@ -26,7 +28,7 @@ import zlib
 ROOM = 1024
 MARK = b"the programs for other computers:\n"
 WITHIN_ROOM = 256
-WITHIN = b"moonship-link within this program:\n"
+WITHIN = " within this program:\n"
 MAC = b"\xcf\xfa\xed\xfe"
 
 
@@ -88,7 +90,7 @@ def longer(whole: bytes, more: bytes) -> tuple[int, bytes]:
     return len(whole), bytes(whole) + more
 
 
-def within(helper: bytes, program: pathlib.Path) -> None:
+def within(name: str, helper: bytes, program: pathlib.Path) -> None:
     packed = zlib.compress(helper, 9)
     whole = program.read_bytes()
     if whole[:4] == MAC:
@@ -101,12 +103,13 @@ def within(helper: bytes, program: pathlib.Path) -> None:
     else:
         at, whole = len(whole), whole + packed
     words = f"{at} {len(packed)} {len(helper)} {hashlib.sha256(helper).hexdigest()}\n"
-    place(filled(whole, WITHIN, WITHIN_ROOM, words.encode(), program), program)
+    place(filled(whole, (name + WITHIN).encode(), WITHIN_ROOM, words.encode(), program), program)
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--within":
-        within(pathlib.Path(sys.argv[2]).read_bytes(), pathlib.Path(sys.argv[3]))
+        helper = pathlib.Path(sys.argv[2])
+        within(helper.name, helper.read_bytes(), pathlib.Path(sys.argv[3]))
     elif len(sys.argv) == 3:
         stamp(pathlib.Path(sys.argv[1]).read_bytes(), pathlib.Path(sys.argv[2]))
     else:

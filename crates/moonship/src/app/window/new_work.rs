@@ -95,7 +95,7 @@ impl Viewer {
             Command::PreviousTerminal => self.step_from_page(view, -1),
             // What a new tab can be is asked under the strip's "+".
             Command::NewTabCard if self.bar.as_ref().is_some_and(|bar| bar.tabs_go_to().is_some()) => return Some(false),
-            Command::ToggleSidebar | Command::ToggleInspector | Command::Review => return Some(false),
+            Command::ToggleSidebar | Command::ToggleInspector | Command::Review | Command::Devices => return Some(false),
             // The project it is written for is what these are about.
             Command::OpenInNewWindow | Command::OpenInMainWindow | Command::CloseWindow | Command::MainWindow => return Some(false),
             Command::NewFile | Command::NewFolder | Command::ShowHiddenFiles | Command::CollapseFolders if self.files_shown() => return Some(false),
@@ -139,9 +139,12 @@ impl Viewer {
     /// over it, or it has the keys.
     pub(super) fn for_panel(&self, event: &Event) -> bool {
         match event {
-            Event::Mouse(mouse) if matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up) => false,
+            Event::Mouse(mouse) if matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up) => self.devices_hold(),
             Event::Mouse(mouse) => self.over_panel(mouse.x, mouse.y),
             Event::Scroll(scroll) => self.over_panel(scroll.x, scroll.y),
+            Event::Pinch(pinch) => self.devices_area().is_some() && self.over_panel(pinch.x, pinch.y),
+            Event::Drop { x, y, .. } => self.devices_area().is_some() && self.over_panel(*x, *y),
+            Event::Picture(_) => self.devices_have_keys(),
             Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Copy => self.panel_has_keys(),
             Event::Command(number) => self.panel_has_keys() && Command::numbered(*number).is_some_and(|command| command.reach() == Reach::Document && !matches!(command, Command::CloseTerminal | Command::Quit)),
             _ => false,
@@ -161,6 +164,7 @@ impl Viewer {
         let taken = self.tree_search_input(view, event) || self.shipping_input(view, event);
         self.shipping.let_go();
         self.explorer.focused = false;
+        self.devices_let_go();
         view.request_frame();
         taken
     }

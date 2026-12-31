@@ -70,6 +70,38 @@ void main() {
 #else
 uniform vec2 origin, cell;
 uniform int columns;
+#ifdef IMAGE
+// The picture is a device's screen: so round at its corners, from the top left
+// clockwise, in its own pixels.
+uniform int device;
+uniform vec4 rounds;
+// It is mostly drawn much smaller than it is, and moves: four looks into every
+// pixel, each at a size between, so that letters neither break nor blur.
+vec4 screen() {
+    vec2 size = vec2(textureSize(mono,0));
+    vec2 across = dFdx(texel), down = dFdy(texel);
+    float by = max(max(length(across), length(down)), 1e-3);
+    vec3 color;
+    if (by < 1.02) {
+        color = textureLod(mono, texel/size, 0.).rgb;
+    } else {
+        float level = max(log2(by) - 1., 0.);
+        color = vec3(0.);
+        for (int look = 0; look < 4; look++) {
+            vec2 off = vec2(look & 1, look >> 1)*0.5 - 0.25;
+            vec2 at = clamp(texel + across*off.x + down*off.y, vec2(0.5), size - 0.5);
+            color += textureLod(mono, at/size, level).rgb*0.25;
+        }
+    }
+    vec2 half_ = size*0.5;
+    vec2 ends = texel.y < half_.y ? rounds.xy : rounds.wz;
+    float round_ = texel.x < half_.x ? ends.x : ends.y;
+    vec2 d = abs(texel - half_) - (half_ - round_);
+    float edge = length(max(d, 0.)) + min(max(d.x, d.y), 0.) - round_;
+    float a = round_ > 0. ? clamp(0.5 - edge/by, 0., 1.) : 1.;
+    return vec4(color*a, a);
+}
+#endif
 #ifdef INK
 // How far a pixel is from a curve: from the nearest of some of its points,
 // and from there a few steps to where it is square to the curve.
@@ -121,7 +153,7 @@ void main() {
     if (kind == 5u) a *= clamp(pen*0.5 + 0.5 - off_curve(local, ends.xy, pulls.xy, pulls.zw, ends.zw), 0., 1.);
     fragment = vec4(tint.rgb*a,a);
 #else
-    fragment = texture(mono,clamp(texel,limits.xy,limits.zw)/vec2(textureSize(mono,0)));
+    fragment = device != 0 ? screen() : texture(mono,clamp(texel,limits.xy,limits.zw)/vec2(textureSize(mono,0)));
 #endif
 }
 #endif

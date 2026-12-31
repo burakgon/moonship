@@ -39,6 +39,8 @@ const THEIRS: &[(&str, usize)] = &[
     ("src/chat/talk/cold.rs", 1),
     ("src/chat/talk/goes_with.rs", 3),
     ("src/chat/talk/within.rs", 1),
+    // When a wheel over a device rests, as the clock of its hands tells it.
+    ("src/devices/keep.rs", 1),
     ("tests/asleep/drive.rs", 1),
     ("tests/bridges.rs", 2),
     ("tests/chat/asleep.rs", 1),

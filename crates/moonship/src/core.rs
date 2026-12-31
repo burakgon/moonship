@@ -2270,6 +2270,7 @@ impl Core {
             Request::List(words) => self.list_request(client, &words),
             Request::Updates(words) => self.updates_request(client, &words),
             Request::Hear(_) | Request::HearSound(_) => Reply::Failed { reason: "hearing is served by the host".into() },
+            Request::Devices { .. } => Reply::Failed { reason: "devices are served by the host".into() },
             Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::FarEnd { .. } | Request::Setup(_) | Request::Network(_) | Request::Browser { .. } | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }

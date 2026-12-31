@@ -31,6 +31,8 @@ const NETWORK: &str = "12";
 const THROUGH: &str = "13";
 /// The far end of a link, for a computer.
 const COMPUTER: &str = "15";
+/// The simulators and emulators of this computer.
+const DEVICES: &str = "17";
 
 /// How long the other side has to say what comes first.
 const SAYS: Duration = Duration::from_secs(20);
@@ -58,6 +60,7 @@ pub fn run(channel: &str) -> Result<(), String> {
         THROUGH if is_phone => moonship(&["bridge", "through"], &[]),
         SERVERS if is_phone || is_computer => ends.lists_servers(),
         FILES if is_phone || is_computer => ends.serves_files(),
+        DEVICES if is_phone || is_computer => ends.says(&[YES]).and_then(|()| moonship(&["bridge", "devices"], &[])),
         COMPUTER if is_computer => ends.hears_computer(&key).and_then(|gates| moonship(&["bridge", "serve"], &[(GATES_VAR, gates.to_string())])),
         _ => ends.says(&[NO]),
     };

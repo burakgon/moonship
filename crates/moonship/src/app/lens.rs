@@ -318,7 +318,7 @@ mod tests {
     fn a_wheel_brings_it_closer_and_fingers_move_it() {
         let s = sight((2000., 1200.), 0.4);
         let mut lens = Lens::default();
-        let scroll = |dy: f64, precise: bool, modifiers: usize| Scroll { dx: 0., dy, precise, x: 600., y: 440., modifiers };
+        let scroll = |dy: f64, precise: bool, modifiers: usize| Scroll { dx: 0., dy, precise, glide: Default::default(), x: 600., y: 440., modifiers };
         // Two fingers have nothing to move while it is whole.
         assert!(!lens.scroll(&s, &scroll(30., true, 0), 2.));
         // The first notch of a slow wheel tells of a tenth of a line.

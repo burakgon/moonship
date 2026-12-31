@@ -130,7 +130,7 @@ mod tests {
         assert!(hands.by_hand(&mouse(MouseKind::Moved, 11.)));
         assert!(!hands.by_hand(&mouse(MouseKind::Moved, 11.)));
         assert!(hands.by_hand(&mouse(MouseKind::Down, 11.)));
-        let scroll = |dy| Event::Scroll(desktop::window::Scroll { dx: 0., dy, precise: true, x: 0., y: 0., modifiers: 0 });
+        let scroll = |dy| Event::Scroll(desktop::window::Scroll { dx: 0., dy, precise: true, glide: Default::default(), x: 0., y: 0., modifiers: 0 });
         assert!(hands.by_hand(&scroll(1.)) && !hands.by_hand(&scroll(0.)), "a wheel that runs out");
         // What comes by itself is no use of it.
         for event in [Event::Frame, Event::Wake, Event::Left, Event::Focus(false), Event::Visible(true), Event::Appearance, Event::Browser { id: 1, action: pages::told::TITLE }] {

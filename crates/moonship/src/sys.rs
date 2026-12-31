@@ -1231,6 +1231,18 @@ pub fn hear_hangup() -> io::Result<io::PipeReader> {
     Ok(hears)
 }
 
+/// The same for Control-C and for whoever has this program end: it has
+/// something to finish first.
+pub fn hear_the_end() -> io::Result<io::PipeReader> {
+    const SIGINT: c_int = 2;
+    let hears = hear_hangup()?;
+    for sig in [SIGINT, SIGTERM] {
+        // SAFETY: as in `hear_hangup`.
+        unsafe { signal(sig, hung_up as extern "C" fn(c_int) as usize) };
+    }
+    Ok(hears)
+}
+
 /// Sets a terminal's size; its foreground process group gets SIGWINCH.
 pub fn set_size(fd: RawFd, size: &Winsize) -> io::Result<()> {
     // SAFETY: TIOCSWINSZ reads one `struct winsize`.

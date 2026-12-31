@@ -2,7 +2,7 @@
 
 The [front page](../README.md) shows it. This page tells all of it, one after the other. How a thing works in detail is in the page linked under it.
 
-[Say what you want done](#say-what-you-want-done) · [As a chat or in a terminal](#as-a-chat-or-in-a-terminal) · [Start an agent as you want it](#start-an-agent-as-you-want-it) · [See who needs you](#see-who-needs-you) · [Review it and ship it](#review-it-and-ship-it) · [Edit and run your project](#edit-and-run-your-project) · [On a clock](#on-a-clock) · [Find anything](#find-anything) · [Work from anywhere](#work-from-anywhere) · [Nothing dies](#nothing-dies) · [Agents that work together](#agents-that-work-together) · [A browser beside the terminal](#a-browser-beside-the-terminal) · [Fast and small](#fast-and-small) · [Yours](#yours) · [Build it yourself](#build-it-yourself)
+[Say what you want done](#say-what-you-want-done) · [As a chat or in a terminal](#as-a-chat-or-in-a-terminal) · [Start an agent as you want it](#start-an-agent-as-you-want-it) · [See who needs you](#see-who-needs-you) · [Review it and ship it](#review-it-and-ship-it) · [Edit and run your project](#edit-and-run-your-project) · [On a clock](#on-a-clock) · [Find anything](#find-anything) · [Work from anywhere](#work-from-anywhere) · [Nothing dies](#nothing-dies) · [Agents that work together](#agents-that-work-together) · [A browser beside the terminal](#a-browser-beside-the-terminal) · [A simulator beside the terminal](#a-simulator-beside-the-terminal) · [Fast and small](#fast-and-small) · [Yours](#yours) · [Build it yourself](#build-it-yourself)
 
 ## Say what you want done
 
@@ -112,7 +112,7 @@ A scheduled task tells an agent the same words once, every few hours, on weekday
 ## Work from anywhere
 
 - **On your other computers.** Add a computer with its SSH address. If Moonship is not on it yet, one press puts it there, and after an update one press brings all of them up to date. Its workspaces stand in the same list, and everything on this page works there. From then on the two find each other by themselves, over one encrypted connection that stays when a laptop changes its network. If it breaks, the programs go on, their last screen stays in view, and Moonship connects again by itself until you disconnect. A conversation with Claude Code can go along: **Continue on studio…** has all of it go on there with its code, also what you have not committed. [How to connect computers](bridges.md) and [what goes along](agents.md#a-conversation-on-another-computer).
-- **On your phone.** Scan the code of **Connect a Phone…** and the same list is on your iPhone, iPad or Android device, with your other computers in it if you like. Answer an agent on the train, read the diff, push, and start the next task. Press a link and it opens in your phone’s own browser or, still on the phone, over your computer’s network. Bring Moonship and the agents of every computer up to date from there, with one press. Sign in to Tailscale in the app, and your computers are there from anywhere, without another app and without a VPN. On a wide or folding phone the list and the work stand side by side. [iPhone and iPad](../mobile/README.md) · [Android](../android/README.md) · [Türkçe](../mobile/KULLANIM.md). For now you build the apps from source.
+- **On your phone.** Scan the code of **Connect a Phone…** and the same list is on your iPhone, iPad or Android device, with your other computers in it if you like. Answer an agent on the train, read the diff, push, and start the next task. Press a link and it opens in your phone’s own browser or, still on the phone, over your computer’s network. See your app run on the computer’s simulator, and touch it there. Bring Moonship and the agents of every computer up to date from there, with one press. Sign in to Tailscale in the app, and your computers are there from anywhere, without another app and without a VPN. On a wide or folding phone the list and the work stand side by side. [iPhone and iPad](../mobile/README.md) · [Android](../android/README.md) · [Türkçe](../mobile/KULLANIM.md). For now you build the apps from source.
 - **One map of all of it.** Settings › **Computers and Phones** shows which phone has which computer, with a line for each. Press a phone and tick what it may reach, or draw the line yourself.
 
 <picture>
@@ -160,6 +160,18 @@ moonship browser open http://localhost:3000
 ## A browser beside the terminal
 
 Chromium is part of Moonship: one **Browser** tab in each project, with tabs of its own for its pages. Keep it beside a session, or have it alone in the window. Click a link to `localhost`, or open a development server of any connected computer from Search; every other link opens in your own browser, where you are signed in, and ⇧ with the click opens it in the other of the two. Point at an element or mark up a screenshot, and your agent gets it. Browser profiles keep sign-ins apart: change a page's with one press, on your phone too, use the profiles of your own Chrome, and say which agents may use each. A private page keeps nothing. [More about the browser](browser.md).
+
+## A simulator beside the terminal
+
+The iOS simulators and Android emulators of a computer stand live in the panel at the right, under **Devices**: iPhone, iPad, Apple Watch, Android phones, tablets and foldables. There is nothing to set up, and it does not matter who started one. Press, swipe, spread, type with your own keyboard, drop an app on it, turn it, fold it; dark mode, text sizes, permissions, notifications, places, films and logs are a menu away. Your agent uses the same one: it installs your app, reads the screen, taps a button by its name and shows you a picture, and over the device stands which session that is.
+
+```sh
+moonship device start "iPhone 17 Pro"
+moonship device install build/Orbit.app
+moonship device tap "Sign in"
+```
+
+The simulators of a Mac are there in the window of a Linux computer that is connected with it, and all of them on your phone, wherever you are. [More about devices](devices.md).
 
 ## Fast and small
 

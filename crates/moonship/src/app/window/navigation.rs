@@ -215,6 +215,7 @@ impl Viewer {
                         | Command::CleanUpWorkspaces
                         | Command::Settings
                         | Command::Review
+                        | Command::Devices
                         | Command::NewWorkspace
                         | Command::NewWorkWithoutProject
                         | Command::NewHomeTerminal

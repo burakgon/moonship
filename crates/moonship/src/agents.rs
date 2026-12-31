@@ -329,6 +329,34 @@ A window that is away answers again once its computer is back, by the same
 page id. If Chromium is unavailable, tell the user, who chooses what to
 open or install instead.
 
+## Use a simulator or an emulator
+
+For an app for iPhone, iPad, Apple Watch or Android, use `moonship device`.
+The user sees the same screen live in Moonship, under Devices in the right
+panel and on their phone, and can use it as well. What `xcodebuild`,
+`simctl`, `adb` or an IDE starts stands there too.
+
+    moonship device list
+    moonship device start "iPhone 17"
+    moonship device install build/Debug-iphonesimulator/Orbit.app
+    moonship device launch com.example.orbit
+    moonship device screen
+    moonship device tap "Sign in"
+    moonship device type "ada@example.com"
+    moonship device wait "Welcome"
+    moonship device picture /tmp/orbit.png
+
+`screen` tells in words what is on it, each thing with its place, and `tap`
+takes a label from there or a place. Read the screen again after a step, as
+the user may have touched it. Commands go to the device you used last, or to
+the only one that runs. Name another with `--on "<name>"`.
+
+`moonship device logs <app>` tells what an app writes. For links into an app,
+permissions, notifications, places, dark mode, text sizes, films and new
+devices read `moonship device help`. Take a device that no other work uses.
+Stop the ones you started once you are through, and erase or delete one when
+the user asks for it.
+
 ## What the chat draws
 
 The user reads your answers in Moonship's chat, in its window or on a phone,
@@ -838,6 +866,14 @@ For a chart, a sortable table or a mock-up put a page into the answer: the skill
     } else {
         ""
     };
+    let devices = if crate::devices::glance::able() {
+        "
+For an app on an iOS simulator or an Android emulator, use `moonship device`: the
+user sees the same screen live in Moonship. See `moonship device help`.
+"
+    } else {
+        ""
+    };
     let text = format!(
         "{place} Available agents here: {names}.
 Run `moonship capabilities --json` for verified actions and limits here, and
@@ -879,7 +915,7 @@ to open Chromium inside Moonship. You can use every tab in the browser profiles
 that are open to you: `moonship browser profiles` lists them. To work
 on an existing page, use `moonship browser list` and its numeric page id.
 See `moonship browser help` for controls.
-
+{devices}
 The moonship skill ({invoked}) and `moonship skill show` give
 the same guide.
 "

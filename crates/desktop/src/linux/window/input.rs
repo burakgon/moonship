@@ -139,7 +139,9 @@ pub(super) unsafe fn install(s: &State) {
         connect(buttons, c"released", up as *const ());
         gtk_widget_add_controller(s.area, buttons);
         let wheel = gtk_event_controller_scroll_new(3);
+        connect(wheel, c"scroll-begin", scroll_begins as *const ());
         connect(wheel, c"scroll", scroll as *const ());
+        connect(wheel, c"scroll-end", scroll_ends as *const ());
         gtk_widget_add_controller(s.area, wheel);
         let fingers = gtk_gesture_zoom_new();
         connect(fingers, c"begin", pinch_begins as *const ());
@@ -1586,6 +1588,19 @@ extern "C" fn leave(_: Ptr, window: Ptr) {
     let Some(_here) = Here::of(window) else { return };
     emit(Event::Left);
 }
+/// GTK tells both ends of a scroll of the fingers, of a wheel neither.
+extern "C" fn scroll_begins(_: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    state().scrolls.set(true);
+}
+extern "C" fn scroll_ends(_: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    let s = state();
+    if s.scrolls.replace(false) {
+        let (x, y) = s.pointer.get();
+        emit(Event::Scroll(Scroll { dx: 0., dy: 0., precise: true, glide: Glide::Left, x, y, modifiers: s.sides.get() }));
+    }
+}
 extern "C" fn scroll(g: Ptr, dx: f64, dy: f64, window: Ptr) -> i32 {
     let Some(_here) = Here::of(window) else { return 0 };
     let s = state();
@@ -1599,6 +1614,7 @@ extern "C" fn scroll(g: Ptr, dx: f64, dy: f64, window: Ptr) -> i32 {
         dx: -dx,
         dy: -dy,
         precise,
+        glide: if s.scrolls.get() { Glide::Held } else { Glide::Wheel },
         x,
         y,
         modifiers: mask_mods | sides,

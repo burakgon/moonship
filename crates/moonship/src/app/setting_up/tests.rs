@@ -293,7 +293,7 @@ fn its_answers_stay_in_sight_and_nothing_overlaps_in_any_window_with_one_compute
                     let (at, r, _) = card.controls(&laid).into_iter().find(|(at, ..)| Some(at) == card.focus.as_ref()).unwrap();
                     assert!(matches!(at, At::Close | At::Go) || r.height > laid.view.height || within(Rect { width: 0, ..r }, laid.view), "{said}: {at:?} {r:?} in {:?}", laid.view);
                 }
-                card.input(&Event::Scroll(Scroll { dx: 0., dy: -10_000., precise: true, x: f64::from(laid.view.x + 5), y: f64::from(laid.view.y + 5), modifiers: 0 }), size, scale);
+                card.input(&Event::Scroll(Scroll { dx: 0., dy: -10_000., precise: true, glide: Default::default(), x: f64::from(laid.view.x + 5), y: f64::from(laid.view.y + 5), modifiers: 0 }), size, scale);
                 let end = card.lay_out(size, scale);
                 let last = end.rows.iter().map(|(_, r)| r.y + r.height).max().unwrap();
                 assert!(last <= end.view.y + end.view.height, "{said}: {last} {:?}", end.view);

@@ -364,6 +364,8 @@ pub enum What {
     Reach(String, u16),
     /// Which web servers run there: one message, the `Server`s.
     Servers,
+    /// Its simulators and emulators, as `moonship bridge devices` shows them.
+    Devices,
 }
 
 impl Way {
@@ -376,6 +378,7 @@ impl Way {
             "web" => What::Web(port(told.num("port")?)?),
             "reach" => What::Reach(told.str("host").filter(|host| is_host(host))?.to_owned(), port(told.num("port")?)?),
             "servers" => What::Servers,
+            "devices" => What::Devices,
             _ => return None,
         };
         Some(Self { computer: told.str("computer").filter(|name| !name.is_empty())?.to_owned(), what })
@@ -584,6 +587,7 @@ mod tests {
             assert_eq!(Way::read(&J::obj().with("computer", "studio").with("what", "reach").with("host", host).with("port", 80u64).text()), None, "{host:?}");
         }
         assert_eq!(Way::read(sample!("through-servers.json")), way(What::Servers));
+        assert_eq!(Way::read(sample!("through-devices.json")), way(What::Devices));
         for text in [
             r#"{"computer":"studio","what":"screen"}"#,
             r#"{"computer":"studio","what":"web"}"#,

@@ -5,11 +5,16 @@ use crate::{
     json::{Kind, Value, quoted},
 };
 
+/// As many texts as one field takes.
+const WORDS: usize = 64;
+
 #[derive(Clone, Copy)]
 pub enum Type {
     Text,
     Boolean,
     Integer(i32, i32),
+    /// Several texts, in their order.
+    Words,
     Choice(&'static [&'static str]),
     Topic,
     GitKey,
@@ -26,6 +31,7 @@ impl Type {
             Self::Integer(low, high) => {
                 format!(r#""type":"integer","minimum":{low},"maximum":{high}"#)
             }
+            Self::Words => format!(r#""type":"array","items":{{"type":"string"}},"maxItems":{WORDS}"#),
             Self::Topic => choices(TOPICS.iter().map(|t| quoted(t.key)).collect()),
             Self::Choice(values) => choices(values.iter().map(|s| quoted(s)).collect()),
             Self::GitKey => r#""type":"string","pattern":"^[0-9a-f]{64}$""#.into(),
@@ -40,6 +46,9 @@ impl Type {
             Self::Integer(low, high) => {
                 matches!(value.kind, Kind::Number)
                     && raw.parse::<i32>().is_ok_and(|v| (low..=high).contains(&v))
+            }
+            Self::Words => {
+                matches!(&value.kind, Kind::Array(all) if all.len() <= WORDS && all.iter().all(|word| word.as_str().is_some_and(|word| !word.contains('\0'))))
             }
             kind => value.as_str().is_some_and(|s| {
                 !s.trim().is_empty()
@@ -169,6 +178,12 @@ impl<'a> Args<'a> {
     }
     pub fn text(&self, k: &str) -> &'a str {
         self.get(k).unwrap_or_default()
+    }
+    pub fn words(&self, k: &str) -> Vec<&'a str> {
+        match self.args.and_then(|args| args.get(k)).map(|value| &value.kind) {
+            Some(Kind::Array(all)) => all.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        }
     }
     pub fn flag(&self, k: &str, default: bool) -> bool {
         self.get(k).map_or(default, |s| s == "true")

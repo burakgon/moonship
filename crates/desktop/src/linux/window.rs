@@ -255,6 +255,8 @@ struct State {
     pointer: Cell<(f64, f64)>,
     /// How far apart two fingers were last, to how they began.
     apart: Cell<f64>,
+    /// Fingers are on the trackpad and scroll.
+    scrolls: Cell<bool>,
     pressed: Cell<input::Buttons>,
     /// The press, or the button let go of, that GTK hands round now is told.
     told: Cell<bool>,
@@ -715,6 +717,7 @@ impl Window {
                 tip: Tip::default(),
                 pointer: Cell::default(),
                 apart: Cell::new(1.),
+                scrolls: Cell::new(false),
                 pressed: Cell::default(),
                 told: Cell::new(false),
                 down: RefCell::default(),
@@ -1273,6 +1276,7 @@ impl View {
                 dx: dx as f64,
                 dy: dy as f64,
                 precise,
+                glide: Glide::default(),
                 x,
                 y,
                 modifiers: 0,

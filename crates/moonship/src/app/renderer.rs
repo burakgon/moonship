@@ -131,6 +131,10 @@ pub enum Mark<'a> {
     /// the mark before. Nothing is drawn for it here. The window has it live
     /// there as long as nothing drawn later lies over it (`webs.rs`).
     Page { spot: u32, x: i32, y: i32, width: u16, height: u16 },
+    /// Where a device's screen is, which another program draws over all that
+    /// the window draws (`window/devices/over.rs`): what is drawn later over
+    /// this place is cut out of it.
+    Glass { x: i32, y: i32, width: u16, height: u16 },
 }
 
 /// The window's own pictures, by key: their pixels as a texture takes
@@ -533,7 +537,9 @@ impl Renderer {
             let Between::Picture(key, [x, y, width, height]) = *between else { continue };
             let (frames, device) = (self.frames, &self.device);
             let kept = self.kept.entry(own(key)).or_insert_with(|| Kept { texture: None, drawn: frames });
-            if kept.texture.is_none()
+            // A device's screen has another picture with every frame.
+            if !desktop::glass::fill(key, device, &mut kept.texture)
+                && kept.texture.is_none()
                 && let Some(pixels) = given(key)
             {
                 let (w, h, data) = &*pixels;
@@ -1019,7 +1025,7 @@ fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
             quads.push(Quad { position: [x, y], size: [width, height], atlas: [radius, line.max(1)], color: u32::from_le_bytes(color), kind: EDGE });
         }
         &Mark::Curve { curve, pen, color } => quads.extend(curve_quads(&curve, pen, color)),
-        Mark::Clip(_) | Mark::Picture { .. } | Mark::View(_) | Mark::Page { .. } => {}
+        Mark::Clip(_) | Mark::Picture { .. } | Mark::View(_) | Mark::Page { .. } | Mark::Glass { .. } => {}
         &Mark::Icon { icon, side, x, y, color } => {
             if let Some(g) = glyphs.icon(icon, side) {
                 quads.push(place(&g, x, y, u32::from_le_bytes(color)));

@@ -76,7 +76,9 @@ test "$(tar -tvf $file moonship/bin/moonship-hear moonship/bin/moonship-draw moo
 python3 -I /src/tools/test-linux-install.py $file
 """
 # The programs beside Moonship, and what each is made of.
-HELPERS = {"hear": ("tools/hear.sh", "hear"), "draw": ("tools/draw.sh", "tools/crate-notices.py", "draw"), "link": ("tools/link.sh", "tools/crate-notices.py", "link")}
+HELPERS = {"hear": ("tools/hear.sh", "hear"), "draw": ("tools/draw.sh", "tools/crate-notices.py", "draw"), "link": ("tools/link.sh", "tools/crate-notices.py", "link"), "simulator": ("tools/simulator.sh", "simulator")}
+# Those that a Moonship which stands alone on another computer has within its one file.
+WITHIN = {"linux-x86_64": ("link",), "linux-aarch64": ("link",), "macos-arm64": ("link", "simulator")}
 NO_KEY = "not in a trial: an installed Moonship for Linux takes nothing with another key than the releases'"
 
 
@@ -376,7 +378,7 @@ class Release:
             raise Stop("what was built says another version")
 
     def helpers(self, hand):
-        """The programs that hear, that draw and that carry the links, for this Mac and for the Linux package, and the last for a Moonship alone on other computers, too: built anew only where their sources or a compiler changed."""
+        """The programs that hear, that draw and that carry the links, for this Mac and for the Linux package, the last for a Moonship alone on other computers, too, and for a Mac the one that shows its simulators: built anew only where their sources or a compiler changed."""
         by = hand.run("xcrun", "clang", "--version") + hand.run("zig", "version") + hand.run("rustc", "--version")
 
         def one(what, target):
@@ -390,7 +392,7 @@ class Release:
             return str(place)
 
         # One after the other where they are built in one folder.
-        rows = [[("hear", "macos-arm64")], [("hear", "linux-x86_64")], [("draw", "macos-arm64")], [("draw", "linux-x86_64")], [("link", "macos-arm64"), ("link", "linux-x86_64"), ("link", "linux-aarch64")]]
+        rows = [[("hear", "macos-arm64")], [("hear", "linux-x86_64")], [("draw", "macos-arm64")], [("draw", "linux-x86_64")], [("link", "macos-arm64"), ("link", "linux-x86_64"), ("link", "linux-aarch64")], [("simulator", "macos-arm64")]]
         places = hand.beside(*[lambda row=row: [one(*each) for each in row] for row in rows])
         made = {}
         for (what, target), place in zip(sum(rows, []), sum(places, [])):
@@ -404,13 +406,16 @@ class Release:
             hand.run("codesign", "--verify", "--strict", program)
 
         def pack(name, built):
-            program, link, packed = self.made / f"moonship-{name}", self.made / f"moonship-link-{name}", self.files / f"moonship-server-{name}.gz"
+            program, within, packed = self.made / f"moonship-{name}", self.made / f"within-{name}", self.files / f"moonship-server-{name}.gz"
             shutil.copy2(built, program)
-            shutil.copy2(pathlib.Path(self.left("helpers")[name]["link"]) / "moonship-link", link)
-            # No second file lies beside a program alone: it has the one within that carries its links.
-            if name == "macos-arm64":
-                seal("link", link)
-            hand.run(PYTHON, "-I", self.tree / "tools/stamp.py", "--within", link, program)
+            within.mkdir(exist_ok=True)
+            # No second file lies beside a program alone: what carries its links is within it, and what shows a Mac's simulators.
+            for what in WITHIN[name]:
+                helper = within / f"moonship-{what}"
+                shutil.copy2(pathlib.Path(self.left("helpers")[name][what]) / helper.name, helper)
+                if name == "macos-arm64":
+                    seal(what, helper)
+                hand.run(PYTHON, "-I", self.tree / "tools/stamp.py", "--within", helper, program)
             if name == "macos-arm64":
                 seal("server", program)
             hand.run("/bin/sh", "-c", 'gzip -9 -n -c "$1" > "$2"', "_", program, packed)
@@ -447,7 +452,7 @@ class Release:
             raise Stop("the app has another list than the programs that were packed")
 
     def app_tests(self, hand):
-        """Under the very signatures it is released with: the browser with its sandbox, an update of itself, hearing, drawing and a link from one to the other."""
+        """Under the very signatures it is released with: the browser with its sandbox, an update of itself, hearing, drawing, a link from one to the other and the simulators."""
         # A copy: one that runs has its program linked a second time, and what is published is nobody's to run.
         own = self.made / "tests"
         shutil.rmtree(own, ignore_errors=True)

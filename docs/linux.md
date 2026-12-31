@@ -32,6 +32,12 @@ and, for one of [another
 computer](bridges.md#open-its-development-servers), **Stop Forwarding**.
 Without Chromium it opens in the default browser.
 
+Android emulators stand live in the window where the computer has an
+Android SDK with its emulator and your account may use `/dev/kvm`. The
+simulators and emulators of another computer need GStreamer's "libav"
+or another H.264 decoder of it. See [simulators and
+emulators](devices.md#on-linux).
+
 The desktop runs on X11 and Wayland. Moonship draws with OpenGL and
 has GTK show its window the same way, unless you set `GSK_RENDERER`
 yourself. Distributions may have different library versions or

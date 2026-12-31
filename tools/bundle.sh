@@ -5,8 +5,9 @@
 #
 # Every bundle includes Chromium. A release supplies the signing identity
 # for nested code as the third argument, and the folders of the programs that
-# hear, that draw and that carry the links (tools/hear.sh, tools/draw.sh,
-# tools/link.sh), built before, after it.
+# hear, that draw, that carry the links and that show the simulators
+# (tools/hear.sh, tools/draw.sh, tools/link.sh, tools/simulator.sh), built
+# before, after it.
 # Signed ad hoc, by no one's identity: macOS runs it on the Mac that made
 # it. A release for others is signed with a Developer ID and notarized.
 #
@@ -149,20 +150,21 @@ sh "$(dirname "$0")/chromium.sh" "$made/Moonship.app" "${3:--}"
 sh "$(dirname "$0")/../mobile/Scripts/direct.sh" "$whole/Moonship.app" "${3:--}"
 # The program that hears speech with a Whisper model on this computer
 # (tools/hear.sh, ADR-0045), the one that draws a chat's diagrams and
-# formulas (tools/draw.sh, ADR-0054) and the one that carries the links
-# between computers and phones (tools/link.sh, ADR-0087), signed as the
+# formulas (tools/draw.sh, ADR-0054), the one that carries the links
+# between computers and phones (tools/link.sh, ADR-0087) and the one that
+# shows Apple's simulators (tools/simulator.sh, ADR-0090), signed as the
 # browser's helpers are.
-if [ $# -ge 6 ]; then
-	cp -p "$4"/* "$5"/* "$6"/* "$whole/Moonship.app/Contents/Helpers/"
+if [ $# -ge 7 ]; then
+	cp -p "$4"/* "$5"/* "$6"/* "$7"/* "$whole/Moonship.app/Contents/Helpers/"
 else
-	for what in hear draw link; do
+	for what in hear draw link simulator; do
 		sh "$(dirname "$0")/$what.sh" "$whole/Moonship.app/Contents/Helpers" >/dev/null
 	done
 fi
 mv "$whole/Moonship.app/Contents/Helpers"/LICENSE-*.txt "$whole/Moonship.app/Contents/Resources/"
 cp "$(dirname "$0")/../LICENSE-T3CODE" "$whole/Moonship.app/Contents/Resources/LICENSE-T3Code.txt"
 cp "$(dirname "$0")/../LICENSE-ORCA" "$whole/Moonship.app/Contents/Resources/LICENSE-Orca.txt"
-for helper in moonship-hear moonship-draw moonship-link; do
+for helper in moonship-hear moonship-draw moonship-link moonship-simulator; do
 	if [ "${3:--}" = - ]; then
 		codesign --force --sign - "$whole/Moonship.app/Contents/Helpers/$helper"
 	else

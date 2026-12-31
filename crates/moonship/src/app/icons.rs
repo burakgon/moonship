@@ -109,6 +109,13 @@ pub enum Icon {
     Handset,
     Foldable,
     Tablet,
+    Watch,
+    /// What is done to a phone: it is turned, its apps are gone through, its
+    /// screen is kept as a picture; and an app on it.
+    Rotate,
+    Recents,
+    Camera,
+    App,
     /// A project's actions: run, test, lint, build, configure, debug; and
     /// Open In, a box with an arrow out of it. What plays or is read pauses.
     Play,
@@ -628,6 +635,25 @@ fn shape(icon: Icon) -> Vec<Part> {
             line([(8.0, 3.5), (8.0, 14.0)]),
         ]),
         Icon::Tablet => fine(vec![frame((2.5, 1.5), (11.0, 13.0), 1.8), line([(6.5, 12.5), (9.5, 12.5)])]),
+        Icon::Watch => fine(vec![
+            frame((4.0, 4.0), (8.0, 8.0), 2.2),
+            line([(5.5, 4.0), (6.0, 1.5), (10.0, 1.5), (10.5, 4.0)]),
+            line([(5.5, 12.0), (6.0, 14.5), (10.0, 14.5), (10.5, 12.0)]),
+        ]),
+        // A phone on its way from upright to its side, and the way it goes.
+        Icon::Rotate => vec![
+            round([(6.6, 2.9), (13.1, 9.4), (9.4, 13.1), (2.9, 6.6), (6.6, 2.9)], 1.1),
+            stroke(arc((8.0, 8.0), 6.0, -0.19, -0.03)),
+            line([(12.0, 6.2), (13.9, 7.1), (14.8, 5.3)]),
+            stroke(arc((8.0, 8.0), 6.0, 0.31, 0.47)),
+            line([(4.0, 9.8), (2.1, 8.9), (1.2, 10.7)]),
+        ],
+        Icon::Recents => vec![frame((3.3, 3.3), (9.4, 9.4), 1.8)],
+        Icon::Camera => vec![
+            round([(2.0, 4.8), (5.0, 4.8), (6.2, 3.0), (9.8, 3.0), (11.0, 4.8), (14.0, 4.8), (14.0, 12.8), (2.0, 12.8), (2.0, 4.8)], 1.3),
+            ring((8.0, 8.7), 2.3),
+        ],
+        Icon::App => fine(vec![frame((2.5, 2.5), (11.0, 11.0), 3.0), ring((8.0, 8.0), 2.6)]),
         Icon::Eye => {
             let mut lids = curve((1.5, 8.0), (3.4, 4.9), (5.6, 3.5), (8.0, 3.5));
             lids.extend(curve((8.0, 3.5), (10.4, 3.5), (12.6, 4.9), (14.5, 8.0)));
@@ -777,7 +803,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 104] = [
+    const ALL: [Icon; 109] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -874,6 +900,11 @@ mod tests {
         Icon::Handset,
         Icon::Foldable,
         Icon::Tablet,
+        Icon::Watch,
+        Icon::Rotate,
+        Icon::Recents,
+        Icon::Camera,
+        Icon::App,
         Icon::Home,
         Icon::Bring,
         Icon::Wrap,

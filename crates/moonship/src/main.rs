@@ -32,6 +32,7 @@ mod cli;
 mod consult;
 mod conversations;
 mod cookies;
+mod devices;
 mod directory;
 mod download;
 mod forward;
@@ -78,6 +79,7 @@ mod uploads;
 mod usage;
 mod versions;
 mod who;
+mod within;
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "linux")]
@@ -236,6 +238,11 @@ fn main() -> ExitCode {
         ["network", args @ ..] => network::run(args),
         ["link", args @ ..] => road::command::run(args),
         ["browser", args @ ..] => browser::run(args),
+        ["devices", "keep"] => devices::keep::run().map_err(|e| e.to_string()),
+        ["device" | "devices", args @ ..] => match devices::command::run(args) {
+            Ok(code) => return code,
+            Err(message) => Err(message),
+        },
         ["picture"] => picture::run(),
         ["hear", args @ ..] => hear::run(args),
         ["settings"] => match settings::run() {
@@ -351,6 +358,7 @@ fn main() -> ExitCode {
             // Nobody comes in any more, and what goes to another computer
             // begins it anew.
             road::helper::leave();
+            devices::leave();
             stopped
         }
         ["keeper"] => keeper::run().map_err(|e| format!("keeper: {e}")),
@@ -386,7 +394,7 @@ fn bundled()->bool{update::running_bundle().is_some()}
 /// lines there, and for `assign` those of `ask`, whose options it takes. None
 /// for what is no command, or answers for itself.
 fn help_of(words: &[&str]) -> Option<String> {
-    const OWN: [&str; 11] = ["agent", "bridge", "browser", "hear", "help", "link", "mcp", "network", "projects", "review", "tasks"];
+    const OWN: [&str; 13] = ["agent", "bridge", "browser", "device", "devices", "hear", "help", "link", "mcp", "network", "projects", "review", "tasks"];
     if !matches!(words.len(), 1 | 2) || OWN.contains(&words[0]) {
         return None;
     }
@@ -644,6 +652,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship browser help             open and control Chromium pages in the App
        moonship browser open <url>       open an HTTP(S) link and print its page id
        moonship browser status           check the running App for Chromium
+       moonship device help              see and use this computer's iOS simulators and
+                                         Android emulators, as in the App's right panel
        moonship skill version            installed binary's skill revision
        moonship skill refresh            refresh unmodified older Moonship skills
        moonship skill status [--json] [--everywhere]

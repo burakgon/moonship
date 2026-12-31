@@ -44,6 +44,8 @@ pub(super) enum Matter {
     SetUp { route: Connection, terminal: u32 },
     /// A step of the panel's Changes that throws away or rewrites.
     Ship(crate::app::shipping::Asking),
+    /// A simulator or an emulator to be emptied or deleted, or an app of one.
+    Device(super::devices::Grave),
     /// A browser profile's data to clear, or the profile to delete.
     Browser(super::browser_more::Asked),
     /// A server to remove from the list of a computer, or to add to agents'
@@ -377,6 +379,7 @@ impl Viewer {
             Matter::Rewind { route, terminal, item, files } => self.rewind_now(&route, terminal, &item, files),
             Matter::SetUp { route, terminal } => self.talks.set_up(&route, terminal),
             Matter::Ship(asking) => self.step_answered(view, asking, matches!(question.check, Some((_, true)))),
+            Matter::Device(grave) => self.grave_answered(view, grave),
             Matter::Browser(asked) => self.browser_go_on(view, asked, matches!(question.check, Some((_, true)))),
             Matter::ForgetKey(id) => self.voice_forgotten(view, id),
             Matter::RemovePhone(id) => self.remove_phone(view, id),

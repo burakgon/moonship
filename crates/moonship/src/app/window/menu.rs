@@ -21,6 +21,8 @@ const LAST: isize = (1 << 18) + 4095;
 pub(super) enum Offer {
     Command(Command),
     List(Action),
+    /// What there is to do with a simulator or an emulator.
+    Device(super::devices::Do),
     /// Another tab of a workspace, with its shell.
     Shell(String),
     Tab(Tab),
@@ -262,6 +264,12 @@ pub(super) enum TalkDo {
 pub(super) struct Offers {
     computer: Option<Connection>,
     offers: Vec<Offer>,
+}
+
+impl Offers {
+    pub(super) fn has(&self, one: impl Fn(&Offer) -> bool) -> bool {
+        self.offers.iter().any(one)
+    }
 }
 
 pub(super) struct Menu {
@@ -1313,6 +1321,7 @@ impl Viewer {
         let there = |id: &u32| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id));
         match offer {
             Offer::Act(act) => self.take_act(view, act),
+            Offer::Device(what) => self.device_do(view, what),
             Offer::Window(computer, holds, main) => self.open_apart(view, &computer, holds, main),
             Offer::Command(command) => self.handle(view, Event::Command(command as isize)),
             Offer::Sleep(agents, alone) => {

@@ -1,7 +1,7 @@
 //! What floats over the window and belongs to no one screen: the one menu
 //! every menu is drawn as, the tooltip, the toasts, and the sheet of the
 //! look the seam's `look-sheet` word shows over everything.
-use super::{Command, Event, MenuItem, MouseKind, Rect, View, Viewer, closing::UNDO_FOR, reply};
+use super::{Command, Event, MenuItem, MouseKind, Rect, View, Viewer, closing::UNDO_FOR, menu::Offer, reply};
 use crate::app::windows;
 use crate::app::{
     card::Paint,
@@ -235,6 +235,11 @@ impl Viewer {
         }
     }
 
+    /// Whether the menu that is open offers what `one` looks for.
+    pub(super) fn menu_is_of(&self, one: impl Fn(&Offer) -> bool) -> bool {
+        self.floating.menu.is_some() && self.offers.has(one)
+    }
+
     pub(super) fn close_menu(&mut self, view: View) {
         if self.floating.menu.take().is_some() {
             view.request_frame();
@@ -358,12 +363,13 @@ impl Viewer {
     /// bar at the window's bottom, whose words it would hide, and over the
     /// field of a chat that reaches there, whose Send it would lie on, or
     /// the bar of an agent asleep or an action that failed, whose buttons
-    /// it would; the older over it.
+    /// it would, or those of a device beside; the older over it.
     fn toast_rects(&self) -> Vec<Rect> {
         let scale = self.glyphs.scale;
         let px = |n: f64| (n * scale).round() as i32;
         let (w, h) = (self.size.0 as i32, self.size.1 as i32);
         let mut y = self.over_read_sign(self.over_said_sign(self.bar.as_ref().map_or(h, |bar| bar.above()) - px(16.)));
+        y = self.over_device_buttons(y);
         let chats = self.chats_in_sight();
         let mut rects: Vec<Rect> = self
             .floating

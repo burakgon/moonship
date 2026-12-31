@@ -104,15 +104,16 @@ impl RequestTags {
                 self.whole = (matches!(bytes[0], Request::ATTACH_TAG | Request::SIDEBAR_TAG | Request::PRESENT_TAG) && self.remaining <= 256).then(Vec::new);
                 match bytes[0] {
                     Request::ATTACH_TAG | Request::SIDEBAR_TAG => self.kind = Kind::Listens,
-                    Request::WATCH_TAG | Request::REVIEW_TAG | Request::RECORD_TAG | Request::PROJECTS_TAG | Request::WORKSPACE_TAG | Request::DOCUMENT_TAG | Request::SERVERS_TAG | Request::PREVIEW_TAG | Request::CHAT_TAG | Request::HEAR_TAG | Request::BROWSER_TAG => self.kind = Kind::Ends,
+                    Request::WATCH_TAG | Request::REVIEW_TAG | Request::RECORD_TAG | Request::PROJECTS_TAG | Request::WORKSPACE_TAG | Request::DOCUMENT_TAG | Request::SERVERS_TAG | Request::PREVIEW_TAG | Request::CHAT_TAG | Request::HEAR_TAG | Request::BROWSER_TAG | Request::DEVICES_TAG => self.kind = Kind::Ends,
                     _ => {}
                 }
                 if !std::mem::replace(&mut self.seen, true)
                     && (self.remaining == 21 && bytes[0] == Request::PREVIEW_TAG
-                        || self.remaining == 9 && bytes[0] == Request::CHAT_TAG)
+                        || self.remaining == 9 && bytes[0] == Request::CHAT_TAG
+                        || self.remaining == 5 && bytes[0] == Request::DEVICES_TAG)
                 {
-                    // The browser's payload, or a chat's lines, are never a
-                    // terminal request.
+                    // The browser's payload, a chat's lines, or what is said to
+                    // devices are never a terminal request.
                     self.preview = true;
                     self.remaining = self.remaining.saturating_sub(bytes.len());
                     break;
@@ -214,10 +215,10 @@ enum Piece {
 }
 
 /// Whether a first request of `length` bytes with `tag` turns the stream
-/// into a chat's lines or a preview's bytes, as the other computer's side
-/// of the Bridge takes it.
+/// into a chat's lines, a preview's bytes or what is said to devices, as the
+/// other computer's side of the Bridge takes it.
 fn switches(tag: u8, length: usize) -> bool {
-    tag == Request::CHAT_TAG && length == 9 || matches!(tag, Request::PREVIEW_TAG | Request::SERVERS_TAG) && length <= 21
+    tag == Request::CHAT_TAG && length == 9 || tag == Request::DEVICES_TAG && length == 5 || matches!(tag, Request::PREVIEW_TAG | Request::SERVERS_TAG) && length <= 21
 }
 /// The most of one held request: a project's files, and room for a
 /// Helper's environment.
@@ -1152,6 +1153,31 @@ impl Link<'_> {
                                     }
                                     return Ok(());
                                 }
+                                // The devices of this computer, whose part here has
+                                // its own words from there on, as a chat does.
+                                if first && frame.len() == 5
+                                    && let Some(Request::Devices { look }) = Request::decode(&frame)
+                                {
+                                    let rest = ch.partial.as_slice().to_vec();
+                                    self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
+                                    self.remove(id, false);
+                                    let Ok((read, write)) = UnixStream::pair() else {
+                                        self.packet(CLOSE, id, &[]);
+                                        return Ok(());
+                                    };
+                                    self.add(id, read)?;
+                                    if let Some(ch) = self.channels.get_mut(&id) {
+                                        ch.fresh = false;
+                                        ch.preview = true;
+                                        ch.ready.push(&rest);
+                                    }
+                                    self.pending += rest.len();
+                                    crate::devices::serve(write, look);
+                                    if !rest.is_empty() {
+                                        self.deliver(id)?;
+                                    }
+                                    return Ok(());
+                                }
                                 // Whereto a page's connection goes stands right
                                 // behind its request.
                                 if first
@@ -1567,7 +1593,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         // Neither protocol allows a Bridge to act as the running Helper.
         Request::Consult(_) | Request::LegacyConsult(_) => return Err(invalid()),
         Request::List(words) => super::marked(words, told_phone().as_ref()),
-        Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } | Request::Review(_) | Request::Record(_) | Request::Workspace(_) | Request::Projects(_) | Request::Document(_) => return Err(invalid()),
+        Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } | Request::Devices { .. } | Request::Review(_) | Request::Record(_) | Request::Workspace(_) | Request::Projects(_) | Request::Document(_) => return Err(invalid()),
         // An agent asks for a page on the computer it runs on.
         Request::Browser { words, .. } if words.first().is_none_or(|word| word == "do") => return Err(invalid()),
         // Local administrative commands never travel through a Bridge.

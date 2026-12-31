@@ -812,6 +812,8 @@ pub struct Bar {
     ahead: i64,
     /// Talking goes on into what is not in sight: the strip has its sign.
     talked: bool,
+    /// Whether the panel has the devices, and has news of them.
+    devices: (bool, bool),
 }
 
 impl Bar {
@@ -903,6 +905,7 @@ impl Bar {
             arrivals: HashMap::new(),
             ahead: 0,
             talked: false,
+            devices: (false, false),
         }
     }
 
@@ -3945,7 +3948,12 @@ mod tests {
         assert_eq!((panel.width, panel.x + panel.width), (304, 1274));
         assert_eq!(bar.card().x + bar.card().width, panel.x - 6);
         assert!(bar.panel_grip(f64::from(panel.x - 3), 400.));
-        assert!(bar.resize_panel(900.) && bar.panel_width == 520.);
+        // As wide as leaves the card its own least, and no wider: whoever
+        // drags it so wide wants it, also where a Terminal has fewer than
+        // eighty columns beside it.
+        assert!(bar.open_panel(true) && bar.resize_panel(1500.) && bar.panel_width < 900., "{}", bar.panel_width);
+        bar.lay_out((1280, 800), 1.0);
+        assert!(bar.panel().is_some() && bar.card().width >= 420, "{:?}", bar.card());
         bar.lay_out((1200, 800), 1.0);
         assert!(bar.card().width >= 420, "{:?}", bar.card());
         bar.lay_out((900, 800), 1.0);
@@ -4026,6 +4034,27 @@ mod tests {
             let (x, y) = middle(tabs[1]);
             assert_eq!(bar.button_at(x, y), Some(Button::Section(Panel::Files)));
         }
+    }
+
+    #[test]
+    fn the_devices_have_a_tab_of_their_own_where_there_are_some() {
+        let mut bar = window(&[1], (1600, 800));
+        assert!(place(&bar, "button devices").is_none());
+        assert!(bar.tell_devices(true, false) && !bar.tell_devices(true, false));
+        for (width, layout) in [(panel::WIDTH, None), (0., None), (0., Some(":minimize,maximize,close")), (0., Some("close,minimize,maximize:"))] {
+            bar.frame = layout.map(|layout| Frame::from_layout(layout, false));
+            bar.resize_panel(width);
+            bar.lay_out((1600, 800), 1.0);
+            let panel = bar.panel().expect("a panel");
+            let tabs = ["changes", "files", "devices"].map(|name| place(&bar, &format!("button {name}")).expect(name));
+            assert!(tabs[0].x + tabs[0].width < tabs[1].x && tabs[1].x + tabs[1].width < tabs[2].x, "{tabs:?}");
+            assert!(tabs[2].width >= bar.wide(Style::Title, "Devices") + bar.px(8.) && tabs[2].x + tabs[2].width <= panel.x + panel.width, "{layout:?}: {tabs:?} in {panel:?}");
+            assert!(bar.frame_buttons().into_iter().all(|(_, own)| tabs.iter().all(|tab| !meet(*tab, own))), "{layout:?}: {tabs:?}");
+            let (x, y) = middle(tabs[2]);
+            assert_eq!(bar.button_at(x, y), Some(Button::Section(Panel::Devices)));
+        }
+        // Something came up there: the dot is news once.
+        assert!(bar.tell_devices(true, true) && !bar.tell_devices(true, true));
     }
 
     fn meet(a: Rect, b: Rect) -> bool {

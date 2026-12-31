@@ -23,11 +23,12 @@ impl Viewer {
         // Find goes through the conversation with keys of its own.
         let finds = self.panes.get(self.focused).and_then(Pane::says).is_some_and(|says| says.text.is_some());
         let files = bar.is_some_and(|bar| bar.panel == sidebar::Panel::Files && bar.panel_area().is_some());
+        let devices = self.devices_can_type();
         let there = |part: &At| match part {
             At::List => bar.is_some_and(sidebar::Bar::list_in_reach),
             At::Conversation => !finds && !self.has_dialog() && self.chat_walks().is_some(),
             At::Middle => true,
-            At::Panel => files || self.changes_area().is_some() && self.shipping.can_type(),
+            At::Panel => files || devices || self.changes_area().is_some() && self.shipping.can_type(),
         };
         [At::List, At::Conversation, At::Middle, At::Panel].into_iter().filter(there).collect()
     }
@@ -104,6 +105,7 @@ impl Viewer {
         self.list_lets_go();
         self.tree_lets_go(view);
         self.shipping.let_go();
+        self.devices_let_go();
         let Some(bar) = &mut self.bar else { return false };
         self.talks.walk(view, &self.connection, bar, self.glyphs.scale, false);
         match part {
@@ -111,6 +113,7 @@ impl Viewer {
             At::Conversation => self.talks.walk(view, &self.connection, bar, self.glyphs.scale, true),
             At::Middle => true,
             At::Panel if bar.panel == sidebar::Panel::Files => self.tree_takes_keys(),
+            At::Panel if bar.panel == sidebar::Panel::Devices => self.devices_take_keys(),
             At::Panel => self.shipping.take_keys(),
         }
     }

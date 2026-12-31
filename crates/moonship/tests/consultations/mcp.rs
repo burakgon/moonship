@@ -73,6 +73,31 @@ fn a_forged_environment_has_only_discovery_and_cannot_list_another_agents_inbox(
 }
 
 #[test]
+fn an_agent_is_given_the_devices_where_a_kit_for_them_is_there() {
+    let ms = Moonship::with_agents();
+    let kit = ms.dir.join("home/sdk/emulator");
+    std::fs::create_dir_all(&kit).unwrap();
+    std::fs::write(kit.join("emulator"), "").unwrap();
+    let script = format!(
+        r#"ANDROID_HOME="$HOME/sdk" "$MOONSHIP_EXE" mcp --stdio > "$HOME/devices" <<'END'
+{INIT}
+{TOOLS}
+{}
+{}
+END"#,
+        request(2, "device_act", r#"{"action":"dance"}"#),
+        request(3, "device_act", r#"{"action":"tap","words":"Sign in"}"#),
+    );
+    open_client(&ms, &script);
+    let replies = std::fs::read_to_string(ms.dir.join("home/devices")).unwrap();
+    let rows: Vec<_> = replies.lines().skip(1).collect();
+    for tool in ["list", "screen", "picture", "act"] {
+        assert!(rows[0].contains(&format!(r#""name":"moonship_device_{tool}""#)), "{tool}: {}", rows[0]);
+    }
+    assert!(rows[1].contains("Invalid action") && rows[2].contains("Invalid words"), "{replies}");
+}
+
+#[test]
 fn the_same_call_starts_one_visible_helper_and_only_its_opener_can_collect_the_result() {
     let ms = Moonship::with_agents();
     std::fs::write(

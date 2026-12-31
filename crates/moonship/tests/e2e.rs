@@ -12483,7 +12483,22 @@ fn told_to_look(call: &str) -> String {
     )
 }
 
+/// Whether this computer has what a simulator or an emulator needs, as the
+/// hook looks for it: only there does it tell of them.
+fn has_a_kit() -> bool {
+    let there = |at: PathBuf| at.is_file();
+    let xcode = [std::fs::read_link("/var/db/xcode_select_link").ok(), Some("/Applications/Xcode.app/Contents/Developer".into())];
+    cfg!(target_os = "macos") && xcode.into_iter().flatten().any(|at| there(at.join("usr/bin/simctl")))
+        || ["/opt/android-sdk", "/usr/lib/android-sdk", "/opt/homebrew/share/android-commandlinetools"].iter().any(|at| there(PathBuf::from(at).join("emulator/emulator")))
+}
+
 fn told_where(place: &str, call: &str, names: &str) -> String {
+    let devices = if has_a_kit() {
+        "For an app on an iOS simulator or an Android emulator, use `moonship device`: the\n\
+         user sees the same screen live in Moonship. See `moonship device help`.\n\n"
+    } else {
+        ""
+    };
     format!(
         "{place} Available agents here: {names}.\n\
          Run `moonship capabilities --json` for verified actions and limits here, and\n\
@@ -12521,6 +12536,7 @@ fn told_where(place: &str, call: &str, names: &str) -> String {
          that are open to you: `moonship browser profiles` lists them. To work\n\
          on an existing page, use `moonship browser list` and its numeric page id.\n\
          See `moonship browser help` for controls.\n\n\
+         {devices}\
          The moonship skill ({call}) and `moonship skill show` give\n\
          the same guide.\n"
     )
@@ -12721,7 +12737,7 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
         .filter(|word| word.starts_with(|c: char| c.is_ascii_lowercase())).collect();
     named.sort_unstable();
     named.dedup();
-    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "capabilities", "chat", "close", "find", "focus", "help", "history",
+    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "capabilities", "chat", "close", "device", "find", "focus", "help", "history",
         "inbox", "join", "layout", "mcp", "network", "open", "projects", "read", "rename", "reply", "resume-queue", "review", "secret", "shutdown", "signal", "sleep", "status", "unqueue", "wait", "wake", "write"]);
     for command in named {
         assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
@@ -15641,7 +15657,7 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     let (ok, said) = update(&["update"]);
     assert!(ok, "{said}");
     assert_eq!(bundle_version(&installed), "99.0.0");
-    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v13.md"));
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v14.md"));
     let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(left, ["Moonship.app"]);
     let after = std::fs::metadata(&binary).unwrap().ino().to_string();
@@ -17465,9 +17481,9 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     let shared = home.join(".agents/skills/moonship/SKILL.md");
     let first = include_str!("../skills/moonship-v1.md");
     let second = include_str!("../skills/moonship-v2.md");
-    let latest = include_str!("../skills/moonship-v13.md");
+    let latest = include_str!("../skills/moonship-v14.md");
     let refresh = || assert_eq!(skill(&ms, &[], &["refresh"]), (String::new(), String::new(), true));
-    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "13");
+    assert_eq!(skill(&ms, &[], &["version"]).0.trim(), "14");
     refresh();
     assert!(!shared.exists() && !claude.exists());
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
@@ -17501,7 +17517,7 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     let file = std::fs::File::open(&shared).unwrap();
     refresh();
     assert_eq!(file.metadata().unwrap().modified().unwrap(), shared.metadata().unwrap().modified().unwrap());
-    for text in [format!("{first}my additions"), latest.replace("version 13", "version 14"), "another skill".into()] {
+    for text in [format!("{first}my additions"), latest.replace("version 14", "version 15"), "another skill".into()] {
         std::fs::write(&target, &text).unwrap();
         refresh();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), text);

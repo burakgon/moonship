@@ -8,7 +8,9 @@
 #   SIGN="Developer ID Application: ..." tools/servers.sh target/servers
 #
 # Each has the helper within that carries its links (tools/link.sh, ADR-0087),
-# which Zig builds for Linux: no second file lies beside a program alone.
+# which Zig builds for Linux, and the one for Macs the one that shows Apple's
+# simulators, too (tools/simulator.sh, ADR-0090): no second file lies beside a
+# program alone.
 #
 # servers.txt names each with its size and SHA-256. A release has that list
 # written into it (tools/stamp.py, in tools/release.py and
@@ -28,15 +30,22 @@ seal() {
     codesign --force --options runtime --timestamp --identifier "com.bgnresearch.moonship.$1" --sign "$SIGN" "$2"
     codesign --verify --strict "$2"
 }
-# NAME PROGRAM: puts the helper into it, packs it and puts it on the list.
+# NAME PROGRAM: puts its helpers into it, packs it and puts it on the list.
 list() {
     file=$out/moonship-server-$1.gz
     alone=$scratch/moonship-$1
     cp "$2" "$alone"
     sh tools/link.sh "$scratch/$1" "$1" >/dev/null
-    [ "$1" != macos-arm64 ] || seal link "$scratch/$1/moonship-link"
+    if [ "$1" = macos-arm64 ]; then
+        sh tools/simulator.sh "$scratch/$1" >/dev/null
+        seal link "$scratch/$1/moonship-link"
+        seal simulator "$scratch/$1/moonship-simulator"
+    fi
     python3 -I tools/stamp.py --within "$scratch/$1/moonship-link" "$alone"
-    [ "$1" != macos-arm64 ] || seal server "$alone"
+    if [ "$1" = macos-arm64 ]; then
+        python3 -I tools/stamp.py --within "$scratch/$1/moonship-simulator" "$alone"
+        seal server "$alone"
+    fi
     gzip -9 -n -c "$alone" > "$file"
     sum=$(openssl dgst -sha256 -r "$file" | cut -d ' ' -f 1)
     printf '%s %s %s\n' "$1" "$(wc -c < "$file" | tr -d ' ')" "$sum" >> "$out/servers.txt"

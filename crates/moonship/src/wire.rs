@@ -401,6 +401,12 @@ pub enum Request {
     /// Sound for a hearing: float32 little-endian samples at 16 kHz, one
     /// channel, at most 1 MiB; none is the stop.
     HearSound(Vec<u8>),
+    /// The simulators and emulators of the computer asked (0.61). With `look`,
+    /// what there is of them by a look at files, answered `Text`, JSON
+    /// (`devices::glance`). Else `Done`, and from there on the stream is that
+    /// of `moonship devices keep` there; or `Failed`. Served by a bridge's
+    /// host, never by a Core.
+    Devices { look: bool },
     /// What the Core knows of the conversation in Terminal `id` that its
     /// agent does not tell in it (0.52), for the program that shows it as a
     /// chat: with no words, `Text` with `{"waits":[…]}`, what the person is to
@@ -694,6 +700,7 @@ impl Request {
     pub const VOICE_TAG: u8 = 75;
     pub const BROWSER_TAG: u8 = 76;
     pub const ABOVE_TAG: u8 = 77;
+    pub const DEVICES_TAG: u8 = 78;
     pub const HEAR_TAG: u8 = 140;
     pub const HEAR_SOUND_TAG: u8 = 141;
     pub const AROUND_TAG: u8 = 150;
@@ -768,6 +775,7 @@ impl Request {
             Request::Browser { words, payload } => w.tag(Self::BROWSER_TAG).strs(words).bytes(payload),
             Request::Hear(words) => w.tag(Self::HEAR_TAG).strs(words),
             Request::HearSound(bytes) => w.tag(Self::HEAR_SOUND_TAG).bytes(bytes),
+            Request::Devices { look } => w.tag(Self::DEVICES_TAG).u32(u32::from(*look)),
             Request::Around { id, words } => w.tag(Self::AROUND_TAG).u32(*id).strs(words),
             Request::Present { id, size, intent } => {
                 w.tag(Self::PRESENT_TAG).u32(*id);
@@ -939,6 +947,7 @@ impl Request {
             Self::BROWSER_TAG => Request::Browser { words: r.strs()?, payload: r.bytes()?.to_vec() },
             Self::HEAR_TAG => Request::Hear(r.strs()?),
             Self::HEAR_SOUND_TAG => Request::HearSound(r.bytes()?.to_vec()),
+            Self::DEVICES_TAG => Request::Devices { look: r.u32()? == 1 },
             Self::AROUND_TAG => Request::Around { id: r.u32()?, words: r.strs()? },
             Self::PRESENT_TAG => {
                 let id = r.u32()?;
@@ -1468,6 +1477,7 @@ mod tests {
             (76, Request::Browser { words: vec!["answer".into(), "3".into(), "0".into()], payload: b"\x89PNG".to_vec() }),
             (140, Request::Hear(vec!["listen".into(), "large-v3-turbo".into(), "auto".into(), "0".into()])),
             (141, Request::HearSound(vec![0, 0, 128, 63])),
+            (78, Request::Devices { look: true }),
             (150, Request::Around { id: 7, words: vec!["done".into(), "form-742".into()] }),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),

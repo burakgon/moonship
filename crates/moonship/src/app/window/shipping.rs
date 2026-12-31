@@ -231,7 +231,7 @@ impl Viewer {
     /// shows draws no caret then.
     pub(super) fn panel_has_keys(&self) -> bool {
         let files = self.bar.as_ref().is_some_and(|bar| bar.panel == sidebar::Panel::Files && bar.panel_area().is_some());
-        self.writing_message() || files && (self.explorer.focused || self.explorer.searching())
+        self.writing_message() || self.devices_have_keys() || files && (self.explorer.focused || self.explorer.searching())
     }
 
     /// Whether the Pane in front has them, its Terminal or its chat: not the
@@ -744,11 +744,11 @@ impl Viewer {
         }
     }
 
-    /// Opens the panel at Changes, or closes it there.
-    pub(super) fn toggle_changes(&mut self, view: View) {
+    /// Opens the panel at one of its sides, or closes it there.
+    pub(super) fn toggle_side(&mut self, view: View, side: sidebar::Panel) {
         let Some(bar) = &mut self.bar else { return };
-        let shown = bar.panel().is_some() && bar.panel == sidebar::Panel::Changes;
-        bar.panel = sidebar::Panel::Changes;
+        let shown = bar.panel().is_some() && bar.panel == side;
+        bar.panel = side;
         if shown || bar.panel().is_none() {
             self.toggle_panel(view);
         }

@@ -2147,6 +2147,7 @@ fn aliases(command: Command) -> &'static str {
         Command::NewWorkspace => "create start new workspace task worktree branch project separate agent ajan görev yeni iş çalışma alanı dal",
         Command::Review => "git diff changes staged unstaged files patch review hunk history commit notes compare push pull request",
         Command::SwitchForm => "conversation claude code view form show sohbet",
+        Command::Devices => "simulator emulator devices ios android iphone ipad pixel watch phone tablet foldable xcode avd panel mirror live simülatör emülatör cihaz telefon",
         Command::PairPhone => "direct qr pair scan ios ipad iphone mobile device quic sharing access permissions devices settings wifi tailscale",
         Command::Computers => "bridge remote ssh connect network machines map phones iphone ipad android",
         Command::MarkupBrowser => "annotate feedback capture draw",
