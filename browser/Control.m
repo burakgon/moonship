@@ -177,6 +177,24 @@ static NSString *const typedScript =
     @"  try { send('1'); } catch (x) {} };"
     @"addEventListener('input', heard, true); })()";
 
+// No site becomes an app of its own here (`folderOpened` in Profiles.m). A
+// profile takes that up as it is opened the next time: until then the site is
+// not offered it, and its own button for it stays away.
+static NSString *const noAppScript =
+    @"addEventListener('beforeinstallprompt', e => { e.preventDefault(); e.stopImmediatePropagation(); }, true)";
+
+// Tells what the page sees of the system's look, as it begins and when that
+// changes. Developer Tools put their own choice in the place of any other, that
+// of nothing too, as they open and on each new page.
+static NSString *const lookWorld = @"Moonship look";
+// Why there is no answer from a page that hangs.
+static NSString *const unanswered = @"no answer";
+static NSString *const lookScript =
+    @"(() => { const send = globalThis.__moonshipLook; if (window !== top || typeof send !== 'function' || globalThis.__moonshipDark) return;"
+    @"const dark = globalThis.__moonshipDark = matchMedia('(prefers-color-scheme: dark)');"
+    @"const say = how => send(how + (dark.matches ? 'dark' : 'light'));"
+    @"say('new '); dark.addEventListener('change', () => say('')); })()";
+
 // While pointing, in the same world in every document of the page and of
 // each frame it can enter, from the document's start: a press that
 // Chromium's inspection lets through (a document just loaded, a press with
@@ -380,8 +398,23 @@ void forgetDeadElementFolders(void) {
 @implementation Page (Control)
 // Inspection belongs to the human. Its DevTools ids are separate from
 // the one in-flight CLI command so a hover cannot consume an agent reply.
+// No two are alike: of what a page is told while it is on its way somewhere,
+// as each that another page opened is at first, Chromium passes on only the
+// first of those with one id.
+static NSNumber *inspectionID(void) {
+  static int last;
+  last = last % 99999999 + 1;
+  return @(1000000000 + last);
+}
 - (void)inspection:(NSString *)method params:(NSDictionary *)params {
-  NSData *message = jsonData(@{@"id" : @1000000000, @"method" : method, @"params" : params});
+  NSData *message = jsonData(@{@"id" : inspectionID(), @"method" : method, @"params" : params});
+  if (host && message)
+    host->send_dev_tools_message(host, message.bytes, message.length);
+}
+// The same by another session of the page's.
+- (void)inspection:(NSString *)method params:(NSDictionary *)params session:(NSString *)session {
+  NSData *message = jsonData(
+      @{@"id" : inspectionID(), @"sessionId" : session, @"method" : method, @"params" : params});
   if (host && message)
     host->send_dev_tools_message(host, message.bytes, message.length);
 }
@@ -391,10 +424,7 @@ void forgetDeadElementFolders(void) {
   if (![self.heldFrames containsObject:session])
     return;
   [self.heldFrames removeObject:session];
-  NSData *message = jsonData(
-      @{@"id" : @1000000000, @"sessionId" : session, @"method" : @"Runtime.runIfWaitingForDebugger", @"params" : @{}});
-  if (host && message)
-    host->send_dev_tools_message(host, message.bytes, message.length);
+  [self inspection:@"Runtime.runIfWaitingForDebugger" params:@{} session:session];
 }
 - (void)previewWidth:(int)width height:(int)height {
   if (!width) {
@@ -411,6 +441,229 @@ void forgetDeadElementFolders(void) {
               @"scale" : @(MAX(0.05, scale)),
               @"mobile" : @NO
             }];
+}
+- (NSString *)look {
+  NSString *look = nil;
+  NSArray *features = self.medium[@"features"];
+  for (NSDictionary *feature in [features isKindOfClass:NSArray.class] ? features : @[])
+    if ([feature[@"name"] isEqual:@"prefers-color-scheme"])
+      look = [@[ @"light", @"dark" ] containsObject:feature[@"value"]] ? feature[@"value"] : nil;
+  return look;
+}
+// The same medium with another look. Chromium is told all of it at once: each
+// such command takes the place of the one before.
+- (NSDictionary *)mediumWith:(NSString *)look {
+  NSMutableArray *features = [NSMutableArray array];
+  NSArray *before = self.medium[@"features"];
+  for (NSDictionary *feature in [before isKindOfClass:NSArray.class] ? before : @[])
+    if (![feature[@"name"] isEqual:@"prefers-color-scheme"])
+      [features addObject:feature];
+  if (look)
+    [features addObject:@{@"name" : @"prefers-color-scheme", @"value" : look}];
+  return @{@"media" : self.medium[@"media"] ?: @"", @"features" : features};
+}
+- (void)tellLook {
+  [self inspection:@"Emulation.setEmulatedMedia" params:self.medium];
+  if (self.lookSessions.count)
+    [self inspection:@"Emulation.setEmulatedMedia" params:self.medium session:self.lookSessions.lastObject];
+}
+- (void)tookMedium:(NSDictionary *)medium {
+  self.medium = medium;
+  if (!self.look) {
+    for (NSString *session in self.lookSessions)
+      [self inspection:@"Target.detachFromTarget" params:@{@"sessionId" : session}];
+    self.lookSessions = nil;
+  } else if (host) {
+    if (!self.looksOut) {
+      self.looksOut = YES;
+      [self inspection:@"Runtime.addBinding"
+                params:@{@"name" : @"__moonshipLook", @"executionContextName" : lookWorld}];
+      [self inspection:@"Page.addScriptToEvaluateOnNewDocument"
+                params:@{@"source" : lookScript, @"worldName" : lookWorld, @"runImmediately" : @YES}];
+    }
+    if (self.lookSessions.count)
+      [self inspection:@"Emulation.setEmulatedMedia" params:medium session:self.lookSessions.lastObject];
+    else if (host->has_dev_tools(host))
+      [self speakLast];
+    [self watchLook];
+  }
+  tellState(self);
+}
+// One more word to it of its medium: each counts from the moment it is said. A
+// press that still waits for what the page sees has no say after it.
+- (NSUInteger)nextWord {
+  self.switching = self.switchAgain = NO;
+  return ++self.words;
+}
+// It holds from one address to the next, until the person says otherwise.
+- (void)showLook:(NSString *)look {
+  [self nextWord];
+  NSDictionary *medium = [self mediumWith:look];
+  [self inspection:@"Emulation.setEmulatedMedia" params:medium];
+  [self tookMedium:medium];
+}
+// What it sees of the system's look now: "light" or "dark", and nil where it
+// does not say. In a world of our own, for a site can have its scripts be told
+// something else. That world goes with the document: asked just as another one
+// came, it is asked `again`.
+- (void)seen:(void (^)(NSString *look))done again:(BOOL)again {
+  __weak Page *weak = self;
+  void (^sees)(NSDictionary *, NSString *) = ^(NSDictionary *result, NSString *error) {
+    id dark = pageObject(result[@"result"])[@"value"];
+    BOOL known = dark && CFGetTypeID((__bridge CFTypeRef)dark) == CFBooleanGetTypeID();
+    if (error && again && ![error isEqual:unanswered])
+      [weak seen:done again:NO];
+    else
+      done(!known ? nil : [dark boolValue] ? @"dark" : @"light");
+  };
+  [self ask:@"Page.getFrameTree"
+       params:@{}
+        limit:1024 * 1024
+         done:^(NSDictionary *tree, NSString *error) {
+           NSString *frame = pageText(pageObject(pageObject(tree[@"frameTree"])[@"frame"])[@"id"], 256);
+           if (!frame) {
+             sees(nil, error ?: @"");
+             return;
+           }
+           [weak ask:@"Page.createIsolatedWorld"
+                params:@{@"frameId" : frame, @"worldName" : lookWorld}
+                 limit:1024 * 1024
+                  done:^(NSDictionary *world, NSString *error) {
+                    NSNumber *context = world[@"executionContextId"];
+                    if (![context isKindOfClass:NSNumber.class]) {
+                      sees(nil, error ?: @"");
+                      return;
+                    }
+                    [weak ask:@"Runtime.evaluate"
+                         params:@{
+                           @"expression" : @"matchMedia('(prefers-color-scheme: dark)').matches",
+                           @"contextId" : context,
+                           @"silent" : @YES,
+                           @"returnByValue" : @YES
+                         }
+                          limit:1024 * 1024
+                           done:sees];
+                  }];
+         }];
+}
+// The other of the two, for whoever tests a site in both. Where that is what
+// the page sees without a choice, nothing is chosen for it any more. Pressed
+// again before the page said what it sees, it is the other of that then. What
+// somebody chooses by name meanwhile stands.
+- (void)switchLook {
+  if (self.switching) {
+    self.switchAgain = !self.switchAgain;
+    return;
+  }
+  NSString *had = self.look;
+  // What a session of its own said for it goes a moment later than the rest.
+  int64_t rest = self.lookSessions.count ? 100 * NSEC_PER_MSEC : 0;
+  if (had)
+    [self showLook:nil];
+  self.switching = YES;
+  NSUInteger word = self.words;
+  __weak Page *weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, rest), dispatch_get_main_queue(), ^{
+    if (weak.words != word)
+      return;
+    [weak seen:^(NSString *sees) {
+      if (weak.words != word)
+        return;
+      BOOL again = weak.switchAgain;
+      weak.switching = weak.switchAgain = NO;
+      NSString *from = had ?: sees, *to = [from isEqual:@"dark"] ? @"light" : @"dark";
+      if (from && ![sees isEqual:to])
+        [weak showLook:to];
+      if (again)
+        [weak switchLook];
+    } again:YES];
+  });
+}
+// Has the look come after what Developer Tools say of it. On every new page
+// Chromium takes up what each of its sessions said in the order they began, and
+// theirs began after this one: that they say nothing would be the last word,
+// from the page's first line on. So one more session of ours says it.
+- (void)speakLast {
+  if (self.joining || !host)
+    return;
+  self.joining = YES;
+  __weak Page *weak = self;
+  [self ask:@"Target.getTargetInfo"
+       params:@{}
+        limit:1024 * 1024
+         done:^(NSDictionary *info, NSString *error) {
+           NSString *target = pageText(pageObject(info[@"targetInfo"])[@"targetId"], 256) ?: @"";
+           [weak ask:@"Target.attachToTarget"
+                params:@{@"targetId" : target, @"flatten" : @YES}
+                 limit:1024 * 1024
+                  done:^(NSDictionary *result, NSString *error) {
+                    [weak joined:pageText(result[@"sessionId"], 256)];
+                  }];
+         }];
+}
+- (void)joined:(NSString *)session {
+  self.joining = NO;
+  if (!self.look) {
+    if (session.length)
+      [self inspection:@"Target.detachFromTarget" params:@{@"sessionId" : session}];
+    return;
+  }
+  if (session.length) {
+    if (!self.lookSessions)
+      self.lookSessions = [NSMutableArray array];
+    [self.lookSessions addObject:session];
+  }
+  [self tellLook];
+}
+// Developer Tools are opening: a moment later they say that they want no look of
+// their own, once, and a page out of sight tells of nothing that changes. So it
+// is asked until then.
+- (void)watchLook {
+  if (self.asking || !host || !self.look || CACurrentMediaTime() >= self.toolsUntil)
+    return;
+  self.asking = YES;
+  __weak Page *weak = self;
+  [self seen:^(NSString *sees) {
+    if (sees && weak.look && ![weak.look isEqual:sees] && CACurrentMediaTime() < weak.toolsUntil) {
+      weak.toolsUntil = MIN(weak.toolsUntil, CACurrentMediaTime() + 1);
+      [weak speakLast];
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      weak.asking = NO;
+      [weak watchLook];
+    });
+  } again:NO];
+}
+// The page sees another look than was chosen for it, as it begins or suddenly.
+// Developer Tools took it away on a new page, or as they went. What a person
+// chooses in them while they are open is the page's look from then on.
+- (void)lookSeen:(NSString *)sees fresh:(BOOL)fresh {
+  if (!self.look || [self.look isEqual:sees] || !host)
+    return;
+  if (!host->has_dev_tools(host))
+    [self tellLook];
+  else if (fresh)
+    [self speakLast];
+  else if (!self.joining && CACurrentMediaTime() >= self.toolsUntil)
+    [self showLook:sees];
+}
+// The same for an agent, which is answered once Chromium has it, and counts then:
+// one that it refuses says nothing. What was said since then came after it.
+- (void)tellMedium:(NSDictionary *)medium {
+  NSUInteger word = self.words;
+  [self call:@"Emulation.setEmulatedMedia"
+      params:medium
+        done:^(NSDictionary *result, NSString *error) {
+          if (error) {
+            [self cancel:error];
+            return;
+          }
+          if (self.words == word) {
+            [self nextWord];
+            [self tookMedium:medium];
+          }
+          [self result:result];
+        }];
 }
 - (void)stopPicking {
   if (!self.picking)
@@ -617,17 +870,21 @@ void forgetDeadElementFolders(void) {
     self.calls = [NSMutableDictionary dictionary];
   if (!self.callLimits)
     self.callLimits = [NSMutableDictionary dictionary];
+  // Chromium may answer before this is sent on: what is asked of its own part
+  // rather than of the page.
+  self.calls[@(serial)] = done;
+  self.callLimits[@(serial)] = @(limit);
   if (self.gone || !host || !message || !host->send_dev_tools_message(host, message.bytes, message.length)) {
+    [self.calls removeObjectForKey:@(serial)];
+    [self.callLimits removeObjectForKey:@(serial)];
     done(nil, self.gone ? @"closed" : @"Chromium rejected the command");
     return;
   }
-  self.calls[@(serial)] = done;
-  self.callLimits[@(serial)] = @(limit);
   // A renderer that hangs or dies answers nothing: in 15 seconds the call
   // ends as unanswered, and an answer after that finds no one waiting.
   __weak Page *weak = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-    [weak answered:serial result:nil error:@"no answer"];
+    [weak answered:serial result:nil error:unanswered];
   });
 }
 - (void)answerAll:(NSString *)why {
@@ -854,7 +1111,8 @@ void forgetDeadElementFolders(void) {
     @"elements" : @(self.elements.count),
     @"dropped" : @(self.elementsDropped),
     @"pointing" : @(self.pickingMany),
-    @"typed" : @(self.typed)
+    @"typed" : @(self.typed),
+    @"look" : self.look ?: @""
   };
 }
 - (void)pickElement {
@@ -933,6 +1191,8 @@ void forgetDeadElementFolders(void) {
   [self inspection:@"Runtime.addBinding" params:@{@"name" : @"__moonshipTyped"}];
   [self inspection:@"Page.addScriptToEvaluateOnNewDocument"
             params:@{@"source" : typedScript, @"runImmediately" : @YES}];
+  [self inspection:@"Page.addScriptToEvaluateOnNewDocument"
+            params:@{@"source" : noAppScript, @"runImmediately" : @YES}];
 }
 - (void)call:(NSString *)method params:(NSDictionary *)params done:(Completion)completion {
   if (!self.response || !host)
@@ -993,6 +1253,18 @@ void forgetDeadElementFolders(void) {
   if ([event isEqual:@"Runtime.bindingCalled"] && [info[@"name"] isEqual:@"__moonshipTyped"]) {
     self.typed = YES;
     tellState(self);
+    return;
+  }
+  if ([event isEqual:@"Runtime.bindingCalled"] && [info[@"name"] isEqual:@"__moonshipLook"]) {
+    NSString *said = pageText(info[@"payload"], 16) ?: @"";
+    BOOL fresh = [said hasPrefix:@"new "];
+    NSString *sees = fresh ? [said substringFromIndex:4] : said;
+    if ([@[ @"light", @"dark" ] containsObject:sees])
+      dispatch_async(dispatch_get_main_queue(), ^{
+        guarded(self, ^{
+          [self lookSeen:sees fresh:fresh];
+        }, nil);
+      });
     return;
   }
   // A frame of another process: covered while pointing lasts.
@@ -1790,6 +2062,10 @@ void forgetDeadElementFolders(void) {
       [self simple:@"Emulation.clearDeviceMetricsOverride" params:@{}];
       return;
     }
+    if ([op isEqual:@"appearance"] && [@[ @"light", @"dark", @"reset" ] containsObject:arg]) {
+      [self tellMedium:[self mediumWith:[arg isEqual:@"reset"] ? nil : arg]];
+      return;
+    }
   }
   if (count == 4 && ([op isEqual:@"fill"] || [op isEqual:@"select"])) {
     [self element:args[2] action:op value:args[3]];
@@ -1835,7 +2111,11 @@ void forgetDeadElementFolders(void) {
       [self cancel:@"The clipboard is the person's, on their own computer. Use type for text."];
       return;
     }
-    [self simple:args[2] params:params];
+    // What it says of light and dark is the page's look from then on.
+    if ([args[2] isEqual:@"Emulation.setEmulatedMedia"])
+      [self tellMedium:params];
+    else
+      [self simple:args[2] params:params];
     return;
   }
   [self cancel:@"Invalid browser command or arguments. See moonship browser help"];

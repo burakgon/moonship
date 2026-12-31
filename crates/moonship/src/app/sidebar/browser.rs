@@ -331,6 +331,7 @@ impl Bar {
         if let Some(named) = self.profile_wide(front) {
             let _ = rect.width >= px(NAMED) && put(Button::PageProfile(front), named) || put(Button::PageProfile(front), side);
         }
+        put(Button::PageLook(front), side);
         let room = end - start - side - gap;
         let ideal: Vec<i32> = pages.iter().map(|&key| (self.wide(TITLE, &self.page_tab_title(key)) + self.page_marks_wide(key) + px(PAGE)).clamp(px(LEAST), px(MOST)) + gap).collect();
         let fits = |space: i32| (space / (px(LEAST) + gap)).max(1) as usize;
@@ -476,8 +477,24 @@ impl Bar {
             Button::BrowserBeside if self.browser_is_beside() => "Show the browser in its own tab again".into(),
             Button::BrowserBeside => "Show the browser beside the session".into(),
             Button::BrowserClose if count > 1 => format!("Close the browser with its {}", Self::pages_word(count)),
+            Button::PageLook(key) if let Some(look) = self.page_look(key) => shortcuts::hint(&format!("This page stays in {look} mode: press to switch"), Command::SwitchPageLook),
             _ => return None,
         })
+    }
+
+    /// What the site of a page is told of the system, where somebody chose it.
+    fn page_look(&self, key: u32) -> Option<&'static str> {
+        self.browsers.state(key)?.dark.map(|dark| if dark { "dark" } else { "light" })
+    }
+
+    /// Whether a button stays pressed in: the browser stands beside the
+    /// session, or its page is in the look somebody chose for it.
+    fn stays_in(&self, button: Button) -> bool {
+        match button {
+            Button::BrowserBeside => self.browser_is_beside(),
+            Button::PageLook(key) => self.page_look(key).is_some(),
+            _ => false,
+        }
     }
 
     /// What a page has before its title: a red dot while it is recorded, else
@@ -658,8 +675,7 @@ impl Bar {
                 Button::PageProfile(key) => self.profile_marks(key, r, theme, marks),
                 Button::BrowserMore => self.more_pages_marks(r, theme, marks),
                 Button::BrowserBack if r.width > r.height => self.exit_marks(r, theme, marks),
-                Button::BrowserBeside if self.browser_is_beside() => {
-                    // Beside the session it stays pressed in.
+                _ if self.stays_in(button) => {
                     marks.push(filled(r, 7., self.scale, c.tab));
                     Paint { marks, scale: self.scale }.sized(r, button.icon(), 15., c.label);
                 }
@@ -761,6 +777,7 @@ impl Bar {
                 Button::PageProfile(key) => self.profile_words(key),
                 Button::BrowserMore => format!(" +{}", self.head.more.len()),
                 Button::BrowserBeside if self.browser_is_beside() => " beside".into(),
+                Button::PageLook(key) if let Some(look) = self.page_look(key) => format!(" {look}"),
                 _ if self.lit.get() == Some(button) => " open".into(),
                 _ => String::new(),
             };
@@ -895,7 +912,7 @@ mod tests {
     fn the_buttons_of_the_head_stand_in_one_order_and_close_and_the_whole_window_stay_longest() {
         let (mut bar, keys) = with_pages(&[700, 701, 702, 703], WIDE);
         let front = keys[3];
-        let order = ["browser.new".to_owned(), format!("{front}.page-profile"), format!("{front}.page-menu"), "browser.beside".into(), "browser.fill".into(), "browser.close".into()];
+        let order = ["browser.new".to_owned(), format!("{front}.page-look"), format!("{front}.page-profile"), format!("{front}.page-menu"), "browser.beside".into(), "browser.fill".into(), "browser.close".into()];
         bar.browsers.set_state(703, "{\"profile\":\"Work\"}");
         assert!(bar.name_profiles(vec![("Work".into(), "Work".into(), Some([200, 80, 40]))]));
         bar.measure(&mut glyphs(1.0));
@@ -923,7 +940,7 @@ mod tests {
             assert_eq!(buttons.iter().any(|&(button, _)| button == Button::BrowserMore), !head.more.is_empty(), "{width}");
         }
         let width = |name: &str| least[name];
-        let kept = ["browser.new", "browser.close", "browser.fill", "browser.beside", &order[2], &order[1]].map(width);
+        let kept = ["browser.new", "browser.close", "browser.fill", "browser.beside", &order[3], &order[2], &order[1]].map(width);
         assert!(kept.is_sorted() && kept[1] < kept[2] && kept[2] < kept[3] && kept[3] < kept[4], "{least:?}");
     }
 

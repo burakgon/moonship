@@ -234,6 +234,9 @@ pub enum Command {
     PointAtElements = 373,
     /// The browser's profiles that the page in front can be in.
     SwitchBrowserProfile = 374,
+    /// The site of the page in front is told that the system is light, or
+    /// dark: the other of what it was told.
+    SwitchPageLook = 375,
     /// A file or a folder made in the project in front, named in its tree.
     NewFile = 320,
     NewFolder = 321,
@@ -287,7 +290,7 @@ impl Command {
     /// Those of windows, which are there while they do something.
     pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
 
-    const ALL: [Command; 155] = [
+    const ALL: [Command; 156] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -418,6 +421,7 @@ impl Command {
         Command::PrivateBrowser,
         Command::PointAtElements,
         Command::SwitchBrowserProfile,
+        Command::SwitchPageLook,
         Command::NewFile,
         Command::NewFolder,
         Command::GoToLine,
@@ -457,7 +461,7 @@ impl Command {
 
     /// Whether it is of the browser's profiles, cookies and elements.
     pub fn browser_more(self) -> bool {
-        matches!(self, Self::BrowserProfiles | Self::ImportCookies | Self::PrivateBrowser | Self::PointAtElements | Self::SwitchBrowserProfile)
+        matches!(self, Self::BrowserProfiles | Self::ImportCookies | Self::PrivateBrowser | Self::PointAtElements | Self::SwitchBrowserProfile | Self::SwitchPageLook)
     }
 
     /// The command a menu item gives by its number.
@@ -494,7 +498,7 @@ impl Command {
             | CheckForUpdates | WhatsNew | AddToChat | AddWindow | Welcome | Talk | ReadAloud | CopyTerminalNumber | NextPart | PreviousPart => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
             | NextMessage => Reach::Behind,
-            CopyMode | SwitchForm | Browser | BrowserTab | ReopenTab | MarkupBrowser | AboutConversation | PrivateBrowser | PointAtElements | SwitchBrowserProfile => Reach::Terminal,
+            CopyMode | SwitchForm | Browser | BrowserTab | ReopenTab | MarkupBrowser | AboutConversation | PrivateBrowser | PointAtElements | SwitchBrowserProfile | SwitchPageLook => Reach::Terminal,
             Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
@@ -648,6 +652,7 @@ const APP_VIEW: Menu = view!(
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),
     Do("Open Development Server…", Command::DevelopmentServers as isize, "", 0),
     Do("Switch Browser Profile…", Command::SwitchBrowserProfile as isize, "b", COMMAND | OPTION),
+    Do("Switch Page Between Light and Dark", Command::SwitchPageLook as isize, "", 0),
     Do("New Private Browser Page", Command::PrivateBrowser as isize, "n", CONTROL | COMMAND),
     #[cfg(target_os = "macos")]
     Do("Point at Elements", Command::PointAtElements as isize, "", 0),

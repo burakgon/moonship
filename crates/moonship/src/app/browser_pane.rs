@@ -135,12 +135,15 @@ pub struct PageState {
     pub pointing: bool,
     /// Something was typed in it since it loaded.
     pub typed: bool,
+    /// Whether it is told that the system is dark or light, where somebody
+    /// chose that for it.
+    pub dark: Option<bool>,
 }
 
 impl PageState {
     /// As `state N` answers: `{"profile","muted","sound","errors",
-    /// "elements","dropped","pointing","typed"}`; what it leaves out stays as
-    /// it was.
+    /// "elements","dropped","pointing","typed","look"}`; what it leaves out
+    /// stays as it was.
     pub fn read(&mut self, words: &str) -> bool {
         let Some(value) = crate::json::parse(words) else { return false };
         let before = self.clone();
@@ -159,6 +162,13 @@ impl PageState {
         self.dropped = count("dropped").unwrap_or(self.dropped);
         self.pointing = flag("pointing").unwrap_or(self.pointing);
         self.typed = flag("typed").unwrap_or(self.typed);
+        if let Some(look) = value.get("look").and_then(crate::json::Value::as_str) {
+            self.dark = match look {
+                "dark" => Some(true),
+                "light" => Some(false),
+                _ => None,
+            };
+        }
         *self != before
     }
 }

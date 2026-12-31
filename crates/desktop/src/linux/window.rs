@@ -258,7 +258,8 @@ struct State {
     pressed: Cell<input::Buttons>,
     /// The press, or the button let go of, that GTK hands round now is told.
     told: Cell<bool>,
-    down: RefCell<HashSet<u16>>,
+    /// The keys that are down, by the numbers the keyboard has for them.
+    down: RefCell<HashSet<u32>>,
     /// What its size is remembered under, if it is.
     saved_frame: RefCell<Option<String>>,
     visible: Cell<bool>,
@@ -534,10 +535,18 @@ extern "C" fn render(_: Ptr, _: Ptr, window: Ptr) -> i32 {
     }
     1
 }
-/// The pages lie over the window whose overlay the host was given.
+/// The pages lie over the window whose overlay the host was given. What is
+/// told of a key typed in one has the number of that key over its first eight
+/// bits (`PageNews` in browser/linux/page.h).
 pub(super) extern "C" fn browser_event(overlay: Ptr, id: u32, action: u32) {
+    const COMMAND: u32 = 13;
+    const RELEASED: u32 = 14;
     let Some(_here) = Here::find(|_, s| s.overlay == overlay) else { return };
-    emit(Event::Browser { id, action });
+    match action & 0xff {
+        COMMAND => input::command(id as isize, action >> 8),
+        RELEASED => input::released(action >> 8),
+        _ => emit(Event::Browser { id, action }),
+    }
 }
 
 /// The version of this computer's GTK, 4.MINOR, if it has one. Asking begins

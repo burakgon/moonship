@@ -1639,7 +1639,7 @@ struct Closed {
   unsigned number;
   std::string address;
   GtkWidget *overlay;
-  std::string profile;
+  std::string profile, look;
 };
 static std::vector<Closed> closedTabs;
 
@@ -1657,19 +1657,22 @@ void rememberTab(const P &page) {
     return;
   if (closedTabs.size() >= 10)
     closedTabs.erase(closedTabs.begin());
-  closedTabs.push_back({(unsigned)page->number, page->address, page->overlay, page->profile});
+  closedTabs.push_back(
+      {(unsigned)page->number, page->address, page->overlay, page->profile, page->look()});
 }
 // The page that would open again: the number it had.
 std::string closedLast(GtkWidget *overlay, const std::string &computer) {
   auto last = lastClosed(overlay, computer);
   return last == closedTabs.end() ? "" : std::to_string(last->number);
 }
-std::string reopenAddress(GtkWidget *overlay, const std::string &computer, std::string &profile) {
+std::string reopenAddress(GtkWidget *overlay, const std::string &computer, std::string &profile,
+                          std::string &look) {
   auto last = lastClosed(overlay, computer);
   if (last == closedTabs.end())
     return "";
   std::string address = last->address;
   profile = last->profile;
+  look = last->look;
   closedTabs.erase(last);
   return address;
 }

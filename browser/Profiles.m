@@ -238,6 +238,10 @@ static void folderOpened(cef_request_context_handler_t *self, cef_request_contex
   NSString *folder = path ? [[NSString alloc] initWithCharacters:path->str length:path->length] : @"";
   if (path)
     freeText(path);
+  // Chromium offers no site as an app of its own: it would open in a window
+  // Moonship does not have, and no list here would show it. A profile that is
+  // open already reads this as it is opened the next time.
+  prefer(context, @"profile.web_app.install_by_user_enabled", @"false");
   releaseRef(context);
   if (!folder.length) {
     openedInMemory++;

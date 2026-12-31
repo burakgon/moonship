@@ -33,7 +33,9 @@ The keys here are a Mac's. On Linux, Ctrl takes the place of ⌘ (see
 
 Chromium's own toolbar stays at the top of each page: back, forward, reload,
 the address and its menu. A site that lets nobody in without a name and a
-password, as a staging site does, asks for them in a window of its own.
+password, as a staging site does, asks for them in a window of its own. A site
+cannot be installed as an app here: it would open outside of Moonship, where
+nothing lists it.
 
 ## Links
 
@@ -75,6 +77,7 @@ everything of its own in one line at its top, from the left:
 | --- | --- |
 | The tabs of its pages | Each has its site's picture and its title. Press one to show its page, drag it to another place, close it with its cross. Pages that have no room are behind **+3** at their end. |
 | **+** | A new page. |
+| The disc, half of it filled | [The page in light or in dark mode](#light-and-dark-mode). |
 | The mark of the profile | [Which sign-ins the page uses](#change-it-on-the-page), by name where there is room. |
 | The wrench | [The page's tools](#the-pages-tools). |
 | The two panes | [The browser beside the session](#beside-a-session), and back. |
@@ -129,8 +132,9 @@ the page in front:
 | Reload Without Cache ⇧⌘R | The page again, nothing taken from the cache. On macOS. |
 | Mute Page, Unmute Page | The page's sound off or on. On macOS. |
 | Size | Full Size, Phone Size (390 × 844) or Tablet Size (768 × 1024). |
+| Appearance | [Same as Moonship, Light Mode or Dark Mode](#light-and-dark-mode). |
 | Profile | The same menu as [the button of its profile](#change-it-on-the-page). |
-| Developer Tools ⌥⌘I | Chromium's tools for the page. |
+| Developer Tools ⌥⌘I | Chromium's tools for the page, in a window of their own. |
 | Open in Default Browser | The address, in your own browser. |
 | Browser Settings… | [The profiles, their sign-ins and who may use them](#in-settings). |
 
@@ -146,6 +150,28 @@ is behind **…**: **Save…** (⌘S) and **Copy Image**, and of a picture that 
 shared **Copy Request**, which puts a request for it on the clipboard, and
 **Revoke**, which takes it back from the agents. Closing the editor keeps the
 draft on the page for Review Capture…
+
+## Light and dark mode
+
+A site that has a light and a dark look shows the one your theme of Moonship is
+in. To see the other one, press the disc in the browser's line: the page changes
+where it stands, without loading again. The disc stays pressed in while a page is
+in a mode you chose, and says which under the pointer. Press it again to go back.
+
+**Appearance** among [the page's tools](#the-pages-tools) has the same by name:
+**Same as Moonship**, **Light Mode** and **Dark Mode**. **View ▸ Switch Page
+Between Light and Dark** does what the disc does, and Search finds it. It has no
+key until you give it one in Settings › Keyboard Shortcuts.
+
+The choice is the page's own. It holds from one link to the next, for the pages
+that page opens, in another browser profile and after **Undo**. Every other page,
+and every new one, stays with Moonship's theme.
+
+What changes is what the site is told of your system, `prefers-color-scheme` in
+its CSS and scripts. A site with a switch of its own may go by that instead, and
+one with a single look keeps it. Chromium's Developer Tools have the same choice
+under **Rendering**. Made there for a page whose disc is pressed in, it takes the
+place of yours, and the disc says so.
 
 ## Browser profiles
 
@@ -268,8 +294,9 @@ window:
   once it is back, and what broke off is loaded again.
 - A page that another window of Moonship shows, as one on that computer's own
   screen, is a quiet tab in the browser here, **Open on studio**. Press it to
-  take the page here: it opens at its address. What was typed in it stays there,
-  which the tab says before you press it.
+  take the page here: it opens at its address, and goes by the light or dark of
+  this computer. What was typed in it stays there, which the tab says before you
+  press it.
 
 **Settings › Browser** lists these browsers under **Other Computers**: which
 pages are open in each, and **Clear Data…**, which signs every site out. What
@@ -379,6 +406,7 @@ where to save its file.
 | Go back or forward | ⌘[ or ⌘] |
 | Open a link of a Terminal, or in the other browser | ⌘-click, or ⇧⌘-click |
 | Open a link elsewhere, or in the other browser | Click, or ⇧-click |
+| Open a link of a page in a new tab beside it | ⌘-click |
 | Mark up a screenshot | ⇧⌘M |
 | Open Developer Tools | ⌥⌘I |
 | Go to the next or previous tab, the browser's pages last | ⌃Tab or ⌃⇧Tab |
@@ -386,7 +414,8 @@ where to save its file.
 | Give both the same room | Double-click the line, or ⌃⌘= |
 
 In a page, the window's own keys (Search, the tabs, ⇧⌘B) work as in a
-Terminal.
+Terminal, and so do those you give a command yourself. A key that a page has for
+the same itself, as ⌘F to find something, does it in the page.
 
 ## Development servers
 
@@ -451,6 +480,9 @@ moonship browser list
   `text`, `html` (values and secrets left out), `styles` that are not
   defaults, `rect`, `role`, `name`, `note` and the `picture` file cut from
   the page. On Linux, `browser picked <page>` reads the one you pointed at.
+- `browser appearance <page> dark` tells the site of a page that the system is
+  dark, and `light` that it is light, for a picture of it in both. `reset` ends
+  that. The disc in the browser's line shows it to you meanwhile.
 - `browser record <page> start` and `stop <path>` record a page that is
   shown. Pressing Stop Recording yourself ends an agent's recording without
   a file.
@@ -470,6 +502,9 @@ Linux: Moonship's address row has back, forward, reload and the address, and
 a menu at its end with **Manage Extensions…** and **Visit Chrome Web
 Store…**, which open in a separate Chromium window of the page's profile, for
 Private of Default.
+A page goes by the desktop's own light or dark setting until you choose for it,
+not by Moonship's theme: **Appearance** says **Same as the System** there.
+Developer Tools open with F12 too.
 Chrome and the browsers made like it seal their cookies with a key in the
 desktop's key ring, which asks you where it is locked.
 Recording needs the system's FFmpeg with libx264 or libopenh264.

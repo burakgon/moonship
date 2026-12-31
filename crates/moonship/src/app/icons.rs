@@ -135,6 +135,9 @@ pub enum Icon {
     Clock,
     /// An agent that was put to sleep: a moon. It stands for nothing else.
     Moon,
+    /// Light or dark: a disc, one half of it filled, as macOS has it for the
+    /// same.
+    LightOrDark,
     /// Fewer rows of a list: a funnel.
     Filter,
     /// A box to put away what is done with: archived.
@@ -719,6 +722,7 @@ fn shape(icon: Icon) -> Vec<Part> {
             edge.extend(arc((10.8, 5.2), 2.8 * std::f64::consts::SQRT_2, 0.625, 0.125));
             vec![stroke(edge)]
         }
+        Icon::LightOrDark => vec![ring((8.0, 8.0), 5.6), Part { form: Form::Fill(vec![arc((8.0, 8.0), 5.6, 0.25, 0.75)]), ink: 1.0 }],
         Icon::Cup | Icon::CupNever => {
             // The drawing's cup, from its 14 points to these 16.
             let mut parts = vec![
@@ -773,7 +777,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 103] = [
+    const ALL: [Icon; 104] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -849,6 +853,7 @@ mod tests {
         Icon::Muted,
         Icon::Clock,
         Icon::Moon,
+        Icon::LightOrDark,
         Icon::Cup,
         Icon::CupNever,
         Icon::Filter,

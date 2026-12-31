@@ -86,7 +86,11 @@ enum PageNews {
   // `cookies-result`.
   PageImported = 11,
   // Ctrl-W was typed in it: the window closes it as its tab's cross does.
-  PageClose = 12
+  PageClose = 12,
+  // Keys of the window typed in a page, told with the number of their command,
+  // and a key let go there: which one is in the bits above the first eight.
+  PageCommand = 13,
+  PageReleased = 14
 };
 
 // The address row replaces the toolbar Chrome draws in its own windows.
@@ -132,12 +136,26 @@ struct Page : std::enable_shared_from_this<Page> {
   // last shown.
   unsigned opener = 0, operatorID = 0, lastAgent = 0;
   std::string origin, size = "fit";
+  // What it was told of its medium last, as Chromium's own command has it: the
+  // person's choice of a light or a dark system is in it, beside what an agent
+  // asked for. Whether it tells what it sees of that; the sessions that say it
+  // after Developer Tools, and whether one more is on its way; and until when
+  // those tools take it away as they come, and whether it is asked just now.
+  // Whether a press on its button waits for what it sees, and one more after it,
+  // which one in a page that Chromium still makes does too. How often it was
+  // told of its medium.
+  Json medium;
+  bool looksOut = false, joining = false, asking = false;
+  bool switching = false, switchAgain = false;
+  unsigned words = 0;
+  std::vector<std::string> lookSessions;
+  gint64 toolsUntil = 0;
   unsigned long shown = 0;
   bool focusWhenShown = false, markWhenShown = false, reportedRecording = false;
   bool loading = false, back = false, forward = false;
   // Only the pages the window shows are attached. The others sleep and
   // keep no pixels.
-  bool attached = false, awake = false, tools = false, internal = false, closing = false;
+  bool attached = false, awake = false, internal = false;
   // It has rested since an agent's input last waited for it.
   bool rested = false;
   int width = kDefaultWidth, height = kDefaultHeight - kToolbar;
@@ -162,6 +180,8 @@ struct Page : std::enable_shared_from_this<Page> {
   std::deque<Json> console, network;
   Completion pending;
   int serial = 0;
+  // The window's own questions that wait for an answer, by their ids.
+  std::map<int, Completion> asked;
   Response response;
   unsigned long generation = 0;
   std::unique_ptr<Capture> capture;
@@ -176,7 +196,7 @@ struct Page : std::enable_shared_from_this<Page> {
   void focus();
   void reveal();
   void requestClose();
-  void inspect();
+  bool inspect(const cef_point_t *at = nullptr);
   bool focusLocation();
   void navigate(const std::string &typed);
   void zoom(int direction);
@@ -186,10 +206,26 @@ struct Page : std::enable_shared_from_this<Page> {
   void settle();
 
   // Control
-  void inspection(const char *method, const Json &params);
+  void inspection(const char *method, const Json &params, const std::string &session = "");
+  void ask(const char *method, const Json &params, Completion done);
+  bool answered(int id, bool success, const void *bytes, size_t length);
   void pickElement();
   void stopPicking();
   void previewWidth(int width, int height);
+  // What it is told of the system instead of how that looks: "light" or "dark",
+  // empty for nothing.
+  std::string look() const;
+  void showLook(const std::string &look);
+  Json mediumWith(const std::string &look) const;
+  void tellLook();
+  void tookMedium(const Json &next);
+  void tellMedium(const Json &next);
+  unsigned nextWord();
+  void switchLook();
+  void seen(std::function<void(const std::string &look)> done, bool again);
+  void speakLast();
+  void watchLook();
+  void lookSeen(const std::string &look, bool fresh);
   void startObserving();
   void cancel(const std::string &reason);
   void received(const Json &result, const std::string &error);
@@ -222,6 +258,7 @@ void selectPage(const P &page);
 void tell(const P &page, PageNews news);
 // Cookies brought into a profile were written, or could not be.
 void tellImported();
+void tellKey(GtkWidget *overlay, unsigned command, guint keycode);
 // A page's capture or selection changed: the window hears of a recording.
 void refreshTabs(const P &page);
 void updateBrowserActivity(const P &page);
@@ -282,6 +319,7 @@ void syncToolbar(const P &page);
 void setPageCursor(const P &page);
 void setPageTooltip(const P &page);
 void setPaneColor(double r, double g, double b);
+void setChords(const std::vector<std::string> &words);
 void paneColor(double &r, double &g, double &b);
 // What a window drew over its pages, in points from its top left: each place
 // as x, y, width, height and round. It is cut out of them, as they lie over
@@ -361,6 +399,7 @@ bool flattenPNG(const std::string &png, std::string &out);
 // window that had the page, and in the browser it was in.
 void rememberTab(const P &page);
 std::string closedLast(GtkWidget *overlay, const std::string &computer);
-std::string reopenAddress(GtkWidget *overlay, const std::string &computer, std::string &profile);
+std::string reopenAddress(GtkWidget *overlay, const std::string &computer, std::string &profile,
+                          std::string &look);
 void takeClosed(unsigned number, GtkWidget *overlay);
 void leaveClosed(GtkWidget *overlay, GtkWidget *to);

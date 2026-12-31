@@ -50,7 +50,10 @@ PTY or Handoff data.
 Only the pages the window shows are attached. Switching tabs or opening
 an overlay detaches covered pages. The window's own keys typed in a page
 (the tabs, Search, ⇧⌘B) go to the menu bar, so a page needs no command
-numbers of its own; ⌘T in a page asks the App for another page.
+numbers of its own; ⌘T in a page asks the App for another page. Linux has no
+menu bar to ask: there the App tells the adapter the keys of its commands,
+and the adapter answers with the command. It passes on no key, for one that
+the window has no use for would be typed in the Terminal behind the page.
 
 Some Chrome menu commands create a top-level Chromium window outside
 CEF's popup delegate. The App handles the Web Store and browser utility
@@ -121,6 +124,68 @@ CEF exposes the native address field separately from the BrowserView.
 The focus command can succeed while leaving the web field active.
 Moonship asks the toolbar in its own window to focus and select the
 address through AppKit. No other application or web content is queried.
+
+## A page's ground, light and dark, and no apps
+
+A page that names no colour lies on white in every browser, and on #121212
+where it says that it has a dark look and the system is dark. CEF takes this
+ground away from each page in a window of Chrome's kind, for windows that
+let the desktop through: `ChromeBrowserHostImpl::CreateBrowser` calls
+`ContentsWebView::SetBackgroundVisible` with false. Until 0.60.1 the grey of
+Chrome's dark toolbar lay under such a page's black words then, as in App
+Store Connect, until it was loaded again. No setting of CEF's changes it
+([cef#3891](https://github.com/chromiumembedded/cef/issues/3891), open in
+December 2026). So `tools/chromium-ground.py` makes that one call say true,
+one instruction of the framework, before it is signed. It knows the place by
+the instructions around it and by the function that is called there, and it
+ends the build unless there is exactly one. Where a new CEF ends it, read
+that issue first: a CEF that leaves pages their ground needs no such change.
+Else find the two functions by the release symbols that CEF offers beside
+each build, and write their shapes anew. The integration test looks at the
+first pixel of such a page as it is loaded for the first time.
+
+On macOS Chromium is told whether Moonship's theme is light or dark, before
+the first page and as the theme changes. On Linux that call reaches no page,
+for pages have no window of Chromium's there: it asks the desktop itself.
+
+For one page a person or an agent chooses otherwise, to test its site in both.
+DevTools' `Emulation.setEmulatedMedia` says it, which holds from one document
+to the next, from its first line on and in embedded frames of other
+processes. Chromium's own Developer Tools say there, as they open, that they
+want no look. On each new document Chromium takes up what every session said
+in the order they began, and theirs began later: the choice was gone with the
+next reload. While they are open the adapter begins one more session with the
+page, after theirs, and says it there too. A page for which somebody chose
+tells what it sees from a script world of its own: what a person then chooses
+in Developer Tools takes the place of that, and the button in the browser's
+line shows it. A press on the button asks the page what it sees, so it needs
+to know neither the theme nor the desktop.
+
+Developer Tools have a window of Chromium's own on both systems. CEF opens them
+no other way (`ChromeBrowserDelegate::CreateDevToolsBrowser`), also for a page
+that Moonship draws itself, as all are on Linux. There they stand with the
+windows for extensions: outside of the pages, and of what an agent can reach.
+Until 0.60.1 Linux took them for a page as well, whose tab stayed empty beside
+the window, and which kept them from coming again while it could be undone.
+
+Chromium opens other windows by itself, as for the source of a page. CEF knows
+of no client for those unless `get_default_client` names one, and it cannot shut
+down with such a window open: Moonship 0.60.1 crashed as it quit. The adapter
+names one, keeps count of these windows, and closes each before Chromium ends. On
+macOS a ⌘-press on a link opened such a window as well. It comes through
+`on_open_urlfrom_tab` now, as on Linux, and opens a page beside the first.
+
+While a page is on its way, Chromium passes on only the first of the DevTools
+commands with the same id. The adapter's own have a number each, therefore,
+and a page that another page opened is told everything one turn of the loop
+after it was made. Before, such a page counted no errors and did not say
+that something was typed in it.
+
+No site becomes an app. Chromium would open it in a window of its own, for
+which Moonship has no place and no list. `profile.web_app.install_by_user_enabled`
+is off in every profile. Chromium reads that as it opens the profile the next
+time, so the adapter also leaves out Chrome's icon and menu rows for it, and on
+macOS keeps `beforeinstallprompt` from the page.
 
 ## Who can drive a page
 
@@ -218,8 +283,9 @@ CEF.
 
 `tools/chromium.sh` pins the macOS arm64 CEF binary archive and its
 SHA-256, compiles both entry points against those headers and bundles
-the license and credits. The helper enters the CEF sandbox before loading
-Chromium. Only the helper receives the JIT entitlement. The adapter and
+the license and credits. One instruction of the framework is changed first
+([above](#a-pages-ground-light-and-dark-and-no-apps)). The helper enters the
+CEF sandbox before loading Chromium. Only the helper receives the JIT entitlement. The adapter and
 helper check the CEF API hash. Keep the archive, digest, API version and
 helper version together when updating Chromium. Ship a fresh Moonship
 release promptly for Chromium security fixes.

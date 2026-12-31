@@ -389,6 +389,10 @@ impl Viewer {
                     self.does_not_fit(view, command);
                 }
             }
+            Command::SwitchPageLook => match self.bar.as_ref().and_then(|bar| bar.browsers.key(bar.page_in_front()?)) {
+                Some(key) => self.switch_page_look(view, key),
+                None => self.does_not_fit(view, command),
+            },
             // With a session in front, as after a paste: the page of its
             // browser used last comes to the front to be pointed at.
             Command::PointAtElements => {
@@ -1042,6 +1046,15 @@ impl Viewer {
                 let _ = self.browser(view, &format!("perform {page} pick-many"));
             }
             _ => {}
+        }
+    }
+
+    /// The site of a page is told that the system is light where it was told
+    /// that it is dark, or the other way round, for whoever tests how it looks
+    /// in both. The page itself says which it is in.
+    pub(super) fn switch_page_look(&mut self, view: View, key: u32) {
+        if let Some(page) = self.bar.as_ref().and_then(|bar| bar.browsers.page(key)) {
+            let _ = self.browser(view, &format!("perform {page} switch-look"));
         }
     }
 

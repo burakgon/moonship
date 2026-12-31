@@ -112,6 +112,9 @@ pub enum Button {
     PageMenu(u32),
     /// The browser's profile a page is in: a menu has the others.
     PageProfile(u32),
+    /// Whether the page's site is told that the system is light or dark:
+    /// pressed, it is the other of the two.
+    PageLook(u32),
     /// Of the browser, in its head: another page, and the pages there is no
     /// room for; beside the sessions, or a tab of its own again; the window
     /// for the browser alone, or what stands around it back; and its end, with
@@ -168,6 +171,7 @@ impl Button {
             // No "…": Chromium has one of its own right under it.
             Button::PageMenu(_) => Icon::Wrench,
             Button::PageProfile(_) => Icon::User,
+            Button::PageLook(_) => Icon::LightOrDark,
             Button::BrowserBeside => Icon::Columns,
             Button::BrowserFill => Icon::Larger,
             Button::BrowserBack => Icon::Smaller,
@@ -204,6 +208,7 @@ impl Button {
             Button::Close(id) => format!("{id}.close"),
             Button::PageMenu(id) => format!("{id}.page-menu"),
             Button::PageProfile(id) => format!("{id}.page-profile"),
+            Button::PageLook(id) => format!("{id}.page-look"),
             Button::BrowserNew => "browser.new".into(),
             Button::BrowserMore => "browser.more".into(),
             Button::BrowserBeside => "browser.beside".into(),
@@ -253,6 +258,7 @@ impl Button {
             Button::PageMenu(_) => "Tools and settings of the browser",
             // The bar says which.
             Button::PageProfile(_) => "Another browser profile for this page",
+            Button::PageLook(_) => return hint("Switch this page between light and dark mode", Command::SwitchPageLook).into(),
             Button::BrowserNew => return hint("New page", Command::BrowserTab).into(),
             Button::BrowserMore => "Show the other pages",
             // The bar says which, by how it stands.

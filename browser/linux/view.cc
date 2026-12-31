@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <map>
 #include <set>
 
 #include "include/capi/cef_context_menu_handler_capi.h"
@@ -884,13 +886,34 @@ bool shortcut(Pane *pane, guint keyval, guint keycode, GdkModifierType state, bo
   return false;
 }
 
+// The keys of the window's commands: what is held, the key, and the command. The
+// window says them as numbers (`for_pages` in shortcuts.rs), and which of them a
+// person chose: those are the window's in a page too. One whose command a page
+// does by itself as well, as to find something, comes after the page's own.
+struct Chord {
+  unsigned command;
+  bool own, after;
+};
+static std::map<std::pair<unsigned, guint>, Chord> chords;
+// The one these keys are. A key is named by what it types alone, as the window
+// names it: with Shift a digit types another character. A letter of another
+// script goes by its place, as in the window's menus.
+static Chord chordOf(guint keyval, guint keycode, unsigned held, GdkEvent *event) {
+  guint alone = keyval;
+  if (event && keycode)
+    gdk_display_translate_key(gdk_event_get_display(event), keycode, (GdkModifierType)0,
+                              (int)gdk_key_event_get_layout(event), &alone, nullptr, nullptr, nullptr);
+  auto found = chords.find({held, gdk_keyval_to_lower(alone)});
+  if (found == chords.end() && gdk_keyval_to_unicode(alone) > 0x24f)
+    found = chords.find({held, letter(alone, keycode)});
+  return found == chords.end() ? Chord{} : found->second;
+}
+
 // The window's own chords, typed in a page: its tabs and panes, Search (O)
-// and its commands (P), the browser (B), a page closed before (T), a new
-// workspace (N) and the next waiting agent (J). Every other chord stays the
-// page's: Ctrl+Shift+V or an arrow that selects a word must never reach the
-// Terminal behind.
-static bool windowChord(guint keyval, guint keycode, GdkModifierType state) {
-  unsigned held = state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK | GDK_SUPER_MASK);
+// and its commands (P), the browser (B), a new tab (T), a new workspace (N)
+// and the next waiting agent (J). Every other chord stays the page's, but for
+// those a person chose.
+static bool windowChord(guint keyval, guint keycode, unsigned held) {
   unsigned control = GDK_CONTROL_MASK, shift = GDK_SHIFT_MASK, alt = GDK_ALT_MASK;
   guint key = letter(keyval, keycode);
   bool tab = keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab;
@@ -909,15 +932,22 @@ gboolean rootKey(GtkEventControllerKey *controller, guint keyval, guint keycode,
   Pane *pane = (Pane *)data;
   GtkWidget *focus = gtk_root_get_focus(gtk_widget_get_root(pane->root));
   bool inWeb = focus == pane->web;
-  if (shortcut(pane, keyval, keycode, state, inWeb))
+  unsigned held = state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK | GDK_SUPER_MASK);
+  Chord chord = chordOf(keyval, keycode, held,
+                        gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller)));
+  if ((!chord.own || chord.after) && shortcut(pane, keyval, keycode, state, inWeb))
     return TRUE;
-  // The window's chords reach it from a page, as its menus do.
-  if (windowChord(keyval, keycode, state)) {
-    GtkWidget *terminal = gtk_overlay_get_child(GTK_OVERLAY(pane->overlay));
-    if (terminal)
-      return gtk_event_controller_key_forward(controller, terminal);
-  }
-  return FALSE;
+  // The window is told the command and never the key: one that it has no use
+  // for would be typed in the Terminal behind.
+  if (!chord.command || !(chord.own || windowChord(keyval, keycode, held)))
+    return FALSE;
+  tellKey(pane->overlay, chord.command, keycode);
+  return TRUE;
+}
+// The window knows which keys are down: one that is held comes again and again,
+// and in the Terminal by then where its command led there.
+void rootKeyReleased(GtkEventControllerKey *, guint, guint keycode, GdkModifierType, gpointer data) {
+  tellKey(((Pane *)data)->overlay, 0, keycode);
 }
 
 void typeText(Pane *pane, const std::string &typed, int code, guint keycode, unsigned modifiers) {
@@ -1520,6 +1550,7 @@ Pane *makePane(unsigned number, GtkWidget *overlay) {
   GtkEventController *keys = gtk_event_controller_key_new();
   gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
   g_signal_connect(keys, "key-pressed", G_CALLBACK(rootKey), pane);
+  g_signal_connect(keys, "key-released", G_CALLBACK(rootKeyReleased), pane);
   gtk_widget_add_controller(pane->root, keys);
   GtkEventController *within = gtk_event_controller_focus_new();
   g_signal_connect(within, "enter", G_CALLBACK(rootFocus), pane);
@@ -1784,6 +1815,20 @@ void imeRange(const P &page) {
   GdkRectangle caret = {page->caret.x, page->caret.y, MAX(1, page->caret.width),
                         MAX(1, page->caret.height)};
   gtk_im_context_set_cursor_location(pane->im, &caret);
+}
+void setChords(const std::vector<std::string> &words) {
+  chords.clear();
+  bool own = false;
+  for (auto &word : words) {
+    own |= word == "own";
+    unsigned held = 0, key = 0;
+    int command = 0;
+    if (sscanf(word.c_str(), "%u:%u:%d", &held, &key, &command) != 3)
+      continue;
+    std::pair<unsigned, guint> keys{held, key < 0xff00 ? gdk_unicode_to_keyval(key) : key};
+    if (own || !chords.count(keys))
+      chords[keys] = {(unsigned)abs(command), own, command < 0};
+  }
 }
 void setPaneColor(double r, double g, double b) {
   stripColor[0] = CLAMP(r, 0.0, 1.0);

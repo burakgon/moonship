@@ -138,8 +138,7 @@ fn the_browser_stands_beside_the_session_with_one_press_and_in_its_tab_again_wit
     let host = Client::new();
     let mut app = two(&host);
     let (_, number) = browse(&mut app);
-    let menus = app.ask("menus");
-    assert!(menus.contains("item Show Browser Beside\t") && menus.contains("item Show Browser Below\t"), "{menus}");
+    until(|| ["item Show Browser Beside\t", "item Show Browser Below\t"].iter().all(|item| app.ask("menus").contains(item)));
     app.click("button browser.beside");
     until(|| pages(&mut app)[0].2 == "beside |" && app.scene().contains("\npane 1 "));
     until(|| app.ask("menus").contains("item Split Right\t"));
@@ -493,6 +492,59 @@ fn a_page_whose_site_asks_before_it_is_left_asks_at_once_and_any_other_can_come_
     until(|| !app.scene().contains("\ntoast "));
 }
 
+/// What the menu says of a page that nobody chose light or dark for.
+const FOLLOWS: &str = if cfg!(target_os = "linux") { "Same as the System" } else { "Same as Moonship" };
+
+/// One press has the site of a page told that the system is light where it saw
+/// a dark one, and the next has it as before. The button stays pressed in
+/// between the two, the menu says which it is, and the command does the same.
+/// It is of that page alone, and of the one that opens beside it in another
+/// profile where something was typed in it.
+#[test]
+fn a_press_switches_a_page_between_light_and_dark_mode_and_its_button_says_which_it_is_in() {
+    let host = Client::new();
+    let mut app = two(&host);
+    let (key, number) = browse(&mut app);
+    let button = format!("button {key}.page-look");
+    let says = |app: &mut App, key: &str| {
+        let button = format!("button {key}.page-look ");
+        let line = app.scene().lines().find_map(|line| line.strip_prefix(&button).map(str::to_owned)).unwrap_or_else(|| panic!("{}", app.scene()));
+        line.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()
+    };
+    assert_eq!(says(&mut app, &key), "");
+    app.click(&button);
+    until(|| says(&mut app, &key) == "light");
+    assert!(done(&mut app).contains(&format!("perform {number} switch-look")));
+    app.menu_from(&format!("button {key}.page-menu"));
+    assert_eq!(ticked(&mut app), ["Full Size", "Light Mode", "Default", "Every Agent"]);
+    app.choose("Dark Mode");
+    until(|| says(&mut app, &key) == "dark");
+    app.ask("command 375");
+    until(|| says(&mut app, &key) == "light");
+    app.ask("command 375");
+    until(|| says(&mut app, &key).is_empty());
+    app.click(&button);
+    until(|| says(&mut app, &key) == "light");
+    app.ask("command 58");
+    until(|| page_tabs(&mut app).0.len() == 2);
+    let other = page_tabs(&mut app).1;
+    assert_eq!(says(&mut app, &other), "");
+    app.click(&format!("page-tab {key}"));
+    until(|| page_tabs(&mut app).1 == key);
+    app.ask(&format!("page typed {number}"));
+    app.menu_from(&format!("button {key}.page-menu"));
+    app.choose("Private");
+    until(|| page_tabs(&mut app).0.len() == 3);
+    let beside = page_tabs(&mut app).1;
+    assert_ne!(beside, key);
+    until(|| says(&mut app, &beside) == "light");
+    app.click(&format!("page-tab {key}"));
+    until(|| page_tabs(&mut app).1 == key);
+    app.menu_from(&format!("button {key}.page-menu"));
+    app.choose(FOLLOWS);
+    until(|| says(&mut app, &key).is_empty());
+}
+
 #[test]
 fn the_tools_of_a_page_are_one_menu_and_what_can_be_stopped_is_offered_while_it_can() {
     let host = Client::new();
@@ -503,9 +555,10 @@ fn the_tools_of_a_page_are_one_menu_and_what_can_be_stopped_is_offered_while_it_
     app.click(&format!("button {key}.page-menu"));
     // In groups: what it does with the page, what finds in it and plays it, how
     // it shows, and the browser's settings. A blank page has nothing to open
-    // elsewhere. Its size and its profile are menus of their own, listed after
-    // the rest, and in that of its profile which agents may use it; the stand-in
-    // browser keeps profiles as the Mac's does: the page is in Default.
+    // elsewhere. Its size, light or dark and its profile are menus of their own,
+    // listed after the rest, and in that of its profile which agents may use it;
+    // the stand-in browser keeps profiles as the Mac's does: the page is in
+    // Default.
     let all = [
         "Point at Elements",
         "Mark Up Screenshot…",
@@ -518,6 +571,9 @@ fn the_tools_of_a_page_are_one_menu_and_what_can_be_stopped_is_offered_while_it_
         "Full Size",
         "Phone Size",
         "Tablet Size",
+        FOLLOWS,
+        "Light Mode",
+        "Dark Mode",
         "Default",
         "Private",
         "New Profile",
@@ -526,11 +582,11 @@ fn the_tools_of_a_page_are_one_menu_and_what_can_be_stopped_is_offered_while_it_
         "Only You",
     ];
     assert_eq!(app.menu(), all);
-    assert_eq!(ticked(&mut app), ["Full Size", "Default", "Every Agent"]);
+    assert_eq!(ticked(&mut app), ["Full Size", FOLLOWS, "Default", "Every Agent"]);
     // What holds stands at the end of each one's row; the menu reaches
     // back from the button it came from, which is drawn lit.
     let scene = app.scene();
-    for (row, holds) in [("Size", "Full Size"), ("Profile", "Default")] {
+    for (row, holds) in [("Size", "Full Size"), ("Appearance", FOLLOWS), ("Profile", "Default")] {
         assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(&format!(" sub {row} | {holds}"))), "{row} {scene}");
     }
     let (more, menu) = (rect_of(&scene, &format!("button {key}.page-menu ")), rect_of(&scene, "menu shown "));
@@ -539,7 +595,7 @@ fn the_tools_of_a_page_are_one_menu_and_what_can_be_stopped_is_offered_while_it_
     app.choose("Phone Size");
     assert!(done(&mut app).contains(&format!("perform {number} phone")));
     app.menu_from(&format!("button {key}.page-menu"));
-    assert_eq!(ticked(&mut app), ["Phone Size", "Default", "Every Agent"]);
+    assert_eq!(ticked(&mut app), ["Phone Size", FOLLOWS, "Default", "Every Agent"]);
     app.choose("Record Page");
     until(|| pages(&mut app)[0].2 == "tab recording |");
     see(&mut app, " front 1 recording\n");

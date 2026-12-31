@@ -3,6 +3,7 @@
 Pass a .app on macOS or the packaged executable on Linux. Linux native
 pointer tests run separately in test-linux-web-input.py.
 """
+import base64
 import http.server
 import json
 import os
@@ -49,6 +50,19 @@ document.addEventListener('visibilitychange', () => hid++);
 </script>"""
 SILENCE = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 480036, b"WAVE", b"fmt ", 16, 1, 1, 8000, 8000, 1, 8,
                       b"data", 480000) + b"\x80" * 480000
+
+
+# A page for a light and for a dark system. It keeps what it saw at its first
+# line, and whether it was offered as an app.
+LOOK = b"""<!doctype html><meta charset=utf-8><meta name=color-scheme content="dark light"><title>Light or dark</title>
+<a id=apart href="/look?opened" target=_blank>Open</a> <a id=here href="/look?beside">Go</a> <input id=field autocomplete=off>
+<script>
+const dark = matchMedia('(prefers-color-scheme: dark)');
+first = dark.matches;
+changes = offered = 0;
+dark.addEventListener('change', () => changes++);
+addEventListener('beforeinstallprompt', () => offered++);
+</script>"""
 
 
 class Server(http.server.BaseHTTPRequestHandler):
@@ -104,6 +118,11 @@ for (const type of ['click','keydown'])
             self.reply(b"", "text/css")
         elif self.path == "/moves":
             self.reply(MOVES, "text/html")
+        elif self.path.partition("?")[0] == "/look":
+            self.reply(LOOK, "text/html")
+        elif self.path == "/bare":
+            # It names no colour, and says nothing of light and dark.
+            self.reply(b"<!doctype html><title>Bare</title><p id=words>Words</p>", "text/html")
         elif self.path == "/silence.wav":
             self.reply(SILENCE, "audio/wav")
         else:
@@ -197,6 +216,7 @@ def check_first_pages(ask, run, url):
     # computer knows of no profile called so, and one that it does not know is
     # closed to agents: they see that a page is there, and work with none of it.
     rows = retry(listed)
+    assert all("allowed" in rows[page] for page in opened), "below an agent the Core takes no App's word: start this test apart from it"
     for page in opened:
         assert rows[page]["allowed"] is False and "url" not in rows[page], rows[page]
         assert "not yours" in run("close", page, deny=True)
@@ -394,6 +414,138 @@ def check_moves(ask, run, page, other, type_z):
     ended, heard = clocks()
     assert (ended - began) - (heard - sound) < .5, ("its sound stopped", ended - began, heard - sound)
     print("A page went to another window and came back as it was", flush=True)
+
+
+def check_look(ask, run, scene, key, state, page_state, url, folder):
+    """A page has a ground of its own from its first load on, a dark one where
+    the system is dark. One press on its button has its site told that the
+    system is in the other mode, from the first line on wherever it goes and in
+    what it opens, also beside Developer Tools; another has it as before. No
+    site is offered as an app of its own."""
+    word = {True: "dark", False: "light"}
+    shots = iter(range(99))
+
+    def ground(page):
+        """The colour in the page's corner. In a PNG the first pixel is written
+        as it is, whatever the others are told by."""
+        shot = folder / f"look-{next(shots)}.png"
+        run("screenshot", page, str(shot))
+        data = shot.read_bytes()
+        at = data.index(b"IDAT") + 4
+        red, green, blue = zlib.decompressobj().decompress(data[at:], 4)[1:]
+        assert (red, green, blue) in ((18, 18, 18), (255, 255, 255)), (red, green, blue)
+        return red == 18
+
+    def began(page, dark):
+        saw = run("eval", page, "[first, changes, dark.matches]")
+        assert saw == [dark, 0, dark] and ground(page) == dark, (page, saw, dark)
+
+    def now(page):
+        return run("eval", page, "dark.matches")
+
+    def go(where):
+        run("navigate", page, url + where)
+        retry(lambda: run("eval", page, "location.href + ' ' + !!document.querySelector('#field')") == url + where + " true")
+
+    def button():
+        return re.search(rf"^button {key(page)}\.page-look \d+ \d+ \d+ \d+ ?(.*)$", scene(), re.M)[1]
+
+    ask("theme dark")
+    # Under a page that names no colour is white, from its first load on: as
+    # Chromium gives its pixels, before a picture has anything laid under them.
+    page = str(run("open", url + "bare"))
+    run("wait", page, "#words")
+    data = base64.b64decode(run("cdp", page, "Page.captureScreenshot", "{}")["data"])
+    first = zlib.decompressobj().decompress(data[data.index(b"IDAT") + 4:], 5)[1:4 if data[25] == 2 else 5]
+    assert first in (b"\xff" * 3, b"\xff" * 4), (data[25], first)
+    run("close", page)
+    page = str(run("open", url + "look"))
+    run("wait", page, "#field")
+    run("show", page)
+    # Without a choice it goes by Moonship, on Linux by the desktop.
+    own = now(page)
+    assert own or LINUX
+    began(page, own)
+    assert not button()
+    press = f"click-on button {key(page)}.page-look"
+    ask(press)
+    retry(lambda: button() == word[not own] and now(page) != own)
+    assert ground(page) != own
+    go("look?next")
+    began(page, not own)
+
+    def with_key():
+        """A plain link pressed with the key that asks for a tab of its own."""
+        x, y = run("eval", page, "(at => [at.x + at.width / 2, at.y + at.height / 2])(document.querySelector('#here').getBoundingClientRect())")
+        for kind in ("mousePressed", "mouseReleased"):
+            run("cdp", page, "Input.dispatchMouseEvent", json.dumps({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1, "modifiers": 2 if LINUX else 4}))
+
+    for press_link in (with_key, lambda: run("click", page, "#apart")):
+        had = [p["page"] for p in run("list")]
+        press_link()
+        opened = str(retry(lambda: next((p["page"] for p in run("list") if p["page"] not in had), None)))
+        run("wait", opened, "#field")
+        began(opened, not own)
+        # And no window of Chromium's own is there for it.
+        assert LINUX or not state()["own"]
+        if press_link is with_key:
+            run("close", opened)
+            retry(lambda: len(run("list")) == len(had))
+    # The page that another opened tells all that any page tells.
+    run("click", opened, "#field")
+    run("type", opened, "x")
+    run("eval", opened, "fetch('/missing').then(() => 1)")
+    run("show", opened)
+    retry(lambda: page_state()["typed"] and (LINUX or page_state()["errors"]))
+    run("close", opened)
+    run("show", page)
+    # An agent chooses, in a word or with the protocol's own command.
+    run("appearance", page, word[own])
+    retry(lambda: button() == word[own] and now(page) == own)
+    run("appearance", page, "blue", deny=True)
+    run("cdp", page, "Emulation.setEmulatedMedia", json.dumps({"features": [{"name": "prefers-color-scheme", "value": word[not own]}]}))
+    retry(lambda: button() == word[not own] and now(page) != own)
+    if LINUX and os.environ.get("MOONSHIP_TEST_BROWSER_WINDOWS") == "1":
+        # Developer Tools open in tests here alone, in a window of Chromium's
+        # own and as no page. They say that they want no look of their own as
+        # they come, and with every new page.
+        def tools(there):
+            retry(lambda: state()["tools"] == there and state()["admin"].startswith("devtools://") == there)
+            assert len(run("list")) == 2 and "DevTools" not in scene(), scene()
+
+        run("devtools", page)
+        tools(True)
+        for where in ("look?tools", "look?tools-still"):
+            time.sleep(1)
+            go(where)
+            began(page, not own)
+        # Closed and asked for again at once they are back.
+        assert state("click-menu-close-admin")["clicked"]
+        tools(False)
+        run("devtools", page)
+        tools(True)
+        assert state("click-menu-close-admin")["clicked"]
+        tools(False)
+        go("look?without-tools")
+        began(page, not own)
+    ask(press)
+    retry(lambda: not button() and now(page) == own)
+    # Two presses in one breath are two, and three are three.
+    for times in (2, 3):
+        for _ in range(times):
+            ask(press)
+        time.sleep(.5)
+        chosen = times == 3
+        assert button() == (word[not own] if chosen else "") and (now(page) != own) == chosen, (times, button())
+    ask(press)
+    retry(lambda: not button() and now(page) == own)
+    go("look?again")
+    began(page, own)
+    if not LINUX:
+        run("eval", page, "dispatchEvent(new Event('beforeinstallprompt', {cancelable: true}))")
+        assert run("eval", page, "offered") == 0
+    run("close", page)
+    print("A page has its own ground, and is light or dark as somebody chose", flush=True)
 
 
 def check_over(ask, state, run, page):
@@ -1654,6 +1806,8 @@ def exercise(home, cli, httpd, listener, window_input=False):
         run("close", remote)
         run("close", second)
         retry(lambda: state()["pages"] == 1)
+        check_look(ask, run, scene, key, state, page_state, url, home)
+        retry(lambda: state()["pages"] == 1)
         moving = str(run("open", url + "moves"))
         run("show", moving)
         run("wait", moving, "#field")
@@ -1681,6 +1835,10 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert url in ms("read", tid)
         proc.stdin.close()
         assert proc.wait(timeout=12) == 0
+        # No profile has Chromium make an app of a site: it would open in a
+        # window that Moonship has no place for, and no list here has it.
+        profiles = {file.parent.name: json.loads(file.read_text())["profile"] for file in home.rglob("Preferences")}
+        assert "Default" in profiles and all(one["web_app"]["install_by_user_enabled"] is False for one in profiles.values()), profiles
         print("Chromium integration passed")
     finally:
         for conn in clients:

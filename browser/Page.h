@@ -63,6 +63,19 @@ typedef NS_ENUM(unsigned, PageNews) {
 // The Terminal it was opened from, how it came, and when it was last shown.
 @property(nonatomic) unsigned opener, operatorID, lastAgent;
 @property(nonatomic, copy) NSString *origin, *size;
+// What it was told of its medium last, as Chromium's own command has it: the
+// person's choice of a light or a dark system is in it, beside what an agent
+// asked for. Whether it tells what it sees of that; the sessions that say it
+// after Developer Tools, and whether one more is on its way; and until when
+// those tools take it away as they come, and whether it is asked just now.
+// Whether a press on its button waits for what it sees, and one more after it.
+// How often it was told of its medium.
+@property(nonatomic, copy) NSDictionary *medium;
+@property(nonatomic) BOOL looksOut, joining, asking;
+@property(nonatomic) BOOL switching, switchAgain;
+@property(nonatomic) NSUInteger words;
+@property(nonatomic, strong) NSMutableArray<NSString *> *lookSessions;
+@property(nonatomic) CFTimeInterval toolsUntil;
 @property(nonatomic) NSUInteger shown;
 @property(nonatomic) BOOL focusWhenShown, markWhenShown, reportedRecording;
 @property(nonatomic, copy) NSString *objectGroup;
@@ -128,6 +141,12 @@ typedef NS_ENUM(unsigned, PageNews) {
 - (void)pickElement;
 - (void)stopPicking;
 - (void)previewWidth:(int)width height:(int)height;
+// What it is told of the system instead of how Moonship looks: "light" or
+// "dark", nil for nothing.
+- (NSString *)look;
+- (void)showLook:(NSString *)look;
+- (void)switchLook;
+- (void)watchLook;
 - (void)startObserving;
 - (void)cancel:(NSString *)reason;
 - (void)received:(NSDictionary *)result error:(NSString *)error;

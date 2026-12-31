@@ -119,7 +119,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         &[
             &["Browser", "Mark Up Browser Screenshot…"],
             &["New Browser Page", "New Private Browser Page", "Open Development Server…"],
-            &["Switch Browser Profile…", "Browser Profiles…", "Import Cookies…"],
+            &["Switch Browser Profile…", "Browser Profiles…", "Import Cookies…", "Switch Page Between Light and Dark"],
         ],
     ),
 ];

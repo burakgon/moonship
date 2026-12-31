@@ -82,6 +82,8 @@ impl Viewer {
             eprintln!("moonship: cannot set the menus' keys: {reason}");
             return;
         }
+        #[cfg(target_os = "linux")]
+        let _ = view.browser(&shortcuts::for_pages(&map));
         self.keymap = map.clone();
         shortcuts::set(map);
     }

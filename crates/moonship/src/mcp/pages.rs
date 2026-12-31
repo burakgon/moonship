@@ -40,7 +40,7 @@ const READ: &[&str] = &[
 ];
 const ACT: &[&str] = &[
     "show", "navigate", "back", "forward", "reload", "stop", "hover", "click", "fill", "select",
-    "type", "key", "scroll", "viewport", "reset", "close",
+    "type", "key", "scroll", "viewport", "reset", "appearance", "close",
 ];
 
 pub const TOOLS: &[&Tool] = &[
@@ -107,7 +107,7 @@ pub const TOOLS: &[&Tool] = &[
             Field::new(
                 "action",
                 Choice(ACT),
-                "Use selector for hover, click, fill and select. Use text for fill, select, type and key. Use url for navigate. Use x and y for scroll and viewport.",
+                "Use selector for hover, click, fill and select. Use text for fill, select, type and key. Use url for navigate. Use x and y for scroll and viewport. For appearance, text is light or dark, what the site is told the system is in, or reset.",
             ),
             SELECTOR.optional(),
             TEXT.optional(),
@@ -251,7 +251,7 @@ fn command<'a>(a: &Args<'a>) -> Result<Vec<&'a str>, String> {
         "click" | "hover" => &["selector"],
         "text" | "wait" if a.get("selector").is_some() => &["selector"],
         "fill" | "select" => &["selector", "text"],
-        "type" | "key" | "wait-text" => &["text"],
+        "type" | "key" | "wait-text" | "appearance" => &["text"],
         "scroll" | "viewport" => &["x", "y"],
         _ => &[],
     };

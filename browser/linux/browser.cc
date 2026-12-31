@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "handler.h"
+#include "include/cef_id_mappers.h"
 #include "profiles.h"
 
 #ifdef GDK_WINDOWING_X11
@@ -34,7 +35,7 @@ bool browserQuitting;
 static std::vector<P> pages;
 static std::map<int, cef_browser_t *> admin;
 static P selected, adopting;
-static int nextNumber, toolsFor;
+static int nextNumber;
 static void *library;
 
 bool browserTesting() { return testing; }
@@ -51,6 +52,7 @@ double monotonic() { return g_get_monotonic_time() / 1e6; }
 
 #define API(name) static __typeof__(&name) fn_##name
 API(cef_api_hash);
+API(cef_id_for_command_id_name);
 API(cef_initialize);
 API(cef_shutdown);
 API(cef_run_message_loop);
@@ -91,8 +93,12 @@ void countHandler(cef_base_ref_counted_t *base, size_t size) {
   base->has_at_least_one_ref = any;
 }
 
-static Handler<cef_client_t> client;
-static Handler<cef_life_span_handler_t> life;
+static Handler<cef_app_t> application;
+static Handler<cef_browser_process_handler_t> process;
+static Handler<cef_client_t> client, adminClient;
+static Handler<cef_life_span_handler_t> life, adminLife;
+static Handler<cef_load_handler_t> adminLoads;
+static Handler<cef_command_handler_t> adminCommands;
 static Handler<cef_display_handler_t> display;
 static Handler<cef_load_handler_t> loads;
 static Handler<cef_request_handler_t> navigation;
@@ -211,7 +217,9 @@ static void present(const P &page);
 static void fitBrowser();
 static P newPage(GtkWidget *overlay, unsigned opener, const std::string &url, std::string &error,
                  bool internal, const std::string &origin, const std::string &profile);
-static void enroll(const P &page);
+static void list(const P &page);
+static void begin(const P &page);
+static void watch(const P &page);
 
 // Chromium's Linux loop dispatches GTK sources on the same GLib context.
 // Enter it once, after the event that opened the first page returns. Leave
@@ -243,6 +251,10 @@ void tell(const P &page, PageNews news) {
   GtkWidget *overlay = browserOverlay(page);
   if (!browserQuitting && overlay && notifyPane && page && page->number)
     notifyPane(overlay, (unsigned)page->number, news);
+}
+void tellKey(GtkWidget *overlay, unsigned command, guint keycode) {
+  if (!browserQuitting && overlay && notifyPane)
+    notifyPane(overlay, command, (command ? PageCommand : PageReleased) | keycode << 8);
 }
 void tellImported() {
   GtkWidget *overlay = browserOverlay(nullptr);
@@ -522,7 +534,7 @@ static int CEF_CALLBACK beforePopup(cef_life_span_handler_t *, cef_browser_t *br
   Ref a{browser}, b{frame};
   P opener = pageFor(browser);
   std::string url = text(target);
-  if (browserQuitting || !opener || !opener->host || opener->tools || !gesture ||
+  if (browserQuitting || !opener || !opener->host || !gesture ||
       pages.size() >= kMaxPages ||
       !(url.empty() || webURL(url) || url == "about:blank" || prefixed(url, "blob:")))
     return 1;
@@ -531,28 +543,37 @@ static int CEF_CALLBACK beforePopup(cef_life_span_handler_t *, cef_browser_t *br
   settings->background_color = 0xffffffff;
   return 0;
 }
+// Developer Tools open, whoever asked for them, in a window of Chromium's own.
+// Here they change nothing but what the page was told of light and dark.
 static void CEF_CALLBACK beforeTools(cef_life_span_handler_t *, cef_browser_t *browser,
-                                     cef_window_info_t *info, cef_client_t **out,
-                                     cef_browser_settings_t *settings, cef_dictionary_value_t **,
-                                     int *useDefault) {
+                                     cef_window_info_t *, cef_client_t **out,
+                                     cef_browser_settings_t *, cef_dictionary_value_t **, int *) {
   Ref a{browser};
-  P source = pageFor(browser);
-  windowless(info, source ? source->width : kDefaultWidth, source ? source->height : 600);
-  settings->windowless_frame_rate = paneRefresh(browserOverlay(source));
-  settings->background_color = 0xffffffff;
-  if (out && *out != &client.value) {
+  if (*out != &adminClient.value) {
     releaseCEF(*out);
-    *out = lend(client);
+    *out = lend(adminClient);
   }
-  if (useDefault)
-    *useDefault = 0;
-  toolsFor = source ? source->number : 0;
+  if (P page = pageFor(browser)) {
+    page->toolsUntil = g_get_monotonic_time() + 10 * G_USEC_PER_SEC;
+    soon([page] { page->watchLook(); });
+  }
 }
 static void adopt(const P &page, cef_browser_t *browser) {
   page->browser = browser;
   page->identifier = browser->get_identifier(browser);
   page->host = browser->get_host(browser);
 }
+// What is no page of ours is kept until it has closed: Chromium ends after the
+// last of them. One that was on its way as Moonship quits closes at once, for
+// whoever closes the others has been there.
+static void keep(cef_browser_t *browser, bool close) {
+  admin.emplace(browser->get_identifier(browser), browser);
+  if (cef_browser_host_t *host = close ? browser->get_host(browser) : nullptr) {
+    host->close_browser(host, 1);
+    releaseCEF(host);
+  }
+}
+static void CEF_CALLBACK adminClosed(cef_life_span_handler_t *, cef_browser_t *browser);
 static void CEF_CALLBACK afterCreated(cef_life_span_handler_t *, cef_browser_t *browser) {
   if (adopting && adopting->identifier < 0) {
     adopt(adopting, browser);
@@ -561,22 +582,12 @@ static void CEF_CALLBACK afterCreated(cef_life_span_handler_t *, cef_browser_t *
   cef_browser_host_t *host = browser->get_host(browser);
   int source = host ? host->get_opener_identifier(host) : 0;
   P opener;
-  bool tools = false;
   for (auto &p : pages)
     if (source && p->identifier == source)
       opener = p;
-  if (!opener && toolsFor) {
-    for (auto &p : pages)
-      if (p->number == toolsFor)
-        opener = p;
-    tools = true;
-  }
-  toolsFor = 0;
   if (!host || !opener || !opener->host || browserQuitting || pages.size() >= kMaxPages) {
-    if (host)
-      host->close_browser(host, 1);
     releaseCEF(host);
-    releaseCEF(browser);
+    keep(browser, true);
     return;
   }
   P page = std::make_shared<Page>();
@@ -590,23 +601,32 @@ static void CEF_CALLBACK afterCreated(cef_life_span_handler_t *, cef_browser_t *
   page->computer = opener->computer;
   // A tab right after the page it came from: the window decides.
   page->origin = "page " + std::to_string(opener->number);
-  page->tools = tools;
   page->width = opener->width;
   page->height = opener->height;
   page->scale = opener->scale;
-  if (tools)
-    page->title = "Developer Tools";
-  enroll(page);
-  // Leave Chromium's creation of the page before the window hears of it.
+  if (!opener->look().empty())
+    page->medium = page->mediumWith(opener->look());
+  list(page);
+  begin(page);
+  // Leave Chromium's creation of the page before the window hears of it. Its
+  // page sets out only as this returns, too, and Chromium keeps back what it is
+  // told before that until the page is there. Told after, it knows all of it
+  // from its first line on, as any other page does.
   soon([page] {
-    if (page->host)
-      tell(page, PageOpened);
+    if (!page->host)
+      return;
+    watch(page);
+    tell(page, PageOpened);
   });
 }
 static void CEF_CALLBACK beforeClose(cef_life_span_handler_t *, cef_browser_t *browser) {
   P page = pageFor(browser);
+  if (!page) {
+    adminClosed(nullptr, browser);
+    return;
+  }
   releaseCEF(browser);
-  if (!page || page == adopting)
+  if (page == adopting)
     return;
   if (!browserQuitting)
     rememberTab(page);
@@ -868,39 +888,43 @@ static int CEF_CALLBACK beforeBrowse(cef_request_handler_t *, cef_browser_t *bro
   std::string url = userFree(request->get_url(request));
   // A page may not turn a web link into a local file or command.
   bool internal = prefixed(url, "chrome://");
-  bool inspector = prefixed(url, "devtools://") && (page ? page->tools : toolsFor != 0);
   bool fromChrome = page && prefixed(page->address, "chrome://");
   bool typed = page && page->internal;
   if (page && !redirect)
     page->internal = false;
   if (page)
     forgetSignIns(page);
-  bool allowed = webURL(url) || url == "about:blank" || prefixed(url, "blob:") || inspector ||
-                 writtenPages.count(url) ||
-                 (internal && (gesture || fromChrome || typed));
+  bool allowed = webURL(url) || url == "about:blank" || prefixed(url, "blob:") ||
+                 writtenPages.count(url) || (internal && (gesture || fromChrome || typed));
   if (page && allowed)
     captureDismiss(page);
   return !allowed;
 }
-// A modified click asks for another tab: right after this one.
+// A link of a page in a tab right after it: told what that one is told of light
+// and dark, as each page is that another opens.
+static void openLink(const std::weak_ptr<Page> &from, const std::string &url) {
+  soon([from, url] {
+    P source = from.lock();
+    if (!source || !source->host || browserQuitting)
+      return;
+    std::string error;
+    P page = newPage(source->overlay, source->opener, url, error, false,
+                     "page " + std::to_string(source->number), source->profile);
+    if (!page)
+      browserNotice(source, error);
+    else if (!source->look().empty())
+      page->showLook(source->look());
+  });
+}
+// A modified click asks for another tab.
 static int CEF_CALLBACK openFromTab(cef_request_handler_t *, cef_browser_t *browser,
                                     cef_frame_t *frame, const cef_string_t *target,
                                     cef_window_open_disposition_t disposition, int gesture) {
   Ref a{browser}, b{frame};
   P source = pageFor(browser);
   std::string url = text(target);
-  if (!source || !source->host || !gesture || !webURL(url))
-    return 1;
-  std::weak_ptr<Page> from = source;
-  soon([from, url] {
-    P source = from.lock();
-    if (!source || !source->host || browserQuitting)
-      return;
-    std::string error;
-    if (!newPage(source->overlay, source->opener, url, error, false,
-                 "page " + std::to_string(source->number), source->profile))
-      browserNotice(source, error);
-  });
+  if (source && source->host && gesture && webURL(url))
+    openLink(source, url);
   return 1;
 }
 static void CEF_CALLBACK processEnded(cef_request_handler_t *, cef_browser_t *browser,
@@ -1017,12 +1041,12 @@ static void CEF_CALLBACK beforeMenu(cef_context_menu_handler_t *, cef_browser_t 
          model->get_type_at(model, model->get_count(model) - 1) == MENUITEMTYPE_SEPARATOR)
     model->remove_at(model, model->get_count(model) - 1);
   std::string link = userFree(params->get_unfiltered_link_url(params));
-  if (page && !page->tools && webURL(link)) {
+  if (page && webURL(link)) {
     model->add_separator(model);
     model->add_item(model, MenuOpenTab, Wide("Open Link in New Tab"));
     model->add_item(model, MenuCopyLink, Wide("Copy Link Address"));
   }
-  if (page && !page->tools) {
+  if (page) {
     model->add_separator(model);
     model->add_item(model, MenuInspect, Wide("Inspect"));
   }
@@ -1048,7 +1072,8 @@ static int CEF_CALLBACK menuCommand(cef_context_menu_handler_t *, cef_browser_t 
   if (!page)
     return 0;
   if (command == MenuInspect) {
-    soon([page] { page->inspect(); });
+    cef_point_t at = {params->get_xcoord(params), params->get_ycoord(params)};
+    soon([page, at] { page->inspect(&at); });
     return 1;
   }
   std::string link = userFree(params->get_unfiltered_link_url(params));
@@ -1058,12 +1083,7 @@ static int CEF_CALLBACK menuCommand(cef_context_menu_handler_t *, cef_browser_t 
     return 1;
   }
   if (command == MenuOpenTab) {
-    soon([page, link] {
-      std::string error;
-      if (page->host)
-        newPage(page->overlay, page->opener, link, error, false,
-                "page " + std::to_string(page->number), page->profile);
-    });
+    openLink(page, link);
     return 1;
   }
   // Without a display of its own Chromium keeps a private clipboard.
@@ -1167,7 +1187,9 @@ static void CEF_CALLBACK methodResult(cef_dev_tools_message_observer_t *, cef_br
                                       int serial, int success, const void *bytes, size_t length) {
   P page = pageFor(browser);
   releaseCEF(browser);
-  if (!page || !page->pending || serial != page->serial)
+  if (!page || page->answered(serial, success, bytes, length))
+    return;
+  if (!page->pending || serial != page->serial)
     return;
   if (length > 32 * 1024 * 1024) {
     page->cancel("Chromium response too large");
@@ -1277,12 +1299,18 @@ static std::string language(const std::string &locales, std::string &accept) {
   return "en-US";
 }
 
-// Extension management needs Chrome's own UI. Keep those windows in the page's
-// profile but outside the page registry, the CDP observer and agent commands.
-static Handler<cef_client_t> adminClient;
-static Handler<cef_life_span_handler_t> adminLife;
+// Extension management and Developer Tools need Chrome's own UI. Keep those
+// windows in the page's profile but outside the page registry, the CDP observer
+// and agent commands. What else Chromium opens by itself, as another window of
+// one of those, is of them too: it cannot end with a window that nobody closes.
+static cef_browser_process_handler_t *CEF_CALLBACK getProcess(cef_app_t *) {
+  return lend(process);
+}
+static cef_client_t *CEF_CALLBACK getAdminClient(cef_browser_process_handler_t *) {
+  return lend(adminClient);
+}
 static void CEF_CALLBACK adminCreated(cef_life_span_handler_t *, cef_browser_t *browser) {
-  admin.emplace(browser->get_identifier(browser), browser);
+  keep(browser, browserQuitting);
 }
 static void CEF_CALLBACK adminClosed(cef_life_span_handler_t *, cef_browser_t *browser) {
   auto it = admin.find(browser->get_identifier(browser));
@@ -1296,6 +1324,45 @@ static void CEF_CALLBACK adminClosed(cef_life_span_handler_t *, cef_browser_t *b
 static cef_life_span_handler_t *CEF_CALLBACK getAdminLife(cef_client_t *) {
   return lend(adminLife);
 }
+// Developer Tools of a page are there. A moment later they have said what they
+// say as they come, and from then on a person chooses in them.
+static void CEF_CALLBACK adminLoaded(cef_load_handler_t *, cef_browser_t *browser,
+                                     cef_frame_t *frame, int) {
+  Ref a{browser}, b{frame};
+  if (!frame->is_main(frame) || !prefixed(userFree(frame->get_url(frame)), "devtools://"))
+    return;
+  cef_browser_host_t *host = browser->get_host(browser);
+  int of = host ? host->get_opener_identifier(host) : 0;
+  releaseCEF(host);
+  for (auto &p : pages)
+    if (of && p->identifier == of)
+      p->toolsUntil = MIN(p->toolsUntil, g_get_monotonic_time() + 3 * G_USEC_PER_SEC);
+}
+static cef_load_handler_t *CEF_CALLBACK getAdminLoads(cef_client_t *) {
+  return lend(adminLoads);
+}
+// No site becomes an app from there either: nothing here would list it. In the C
+// API a missing predicate returns zero.
+static std::set<int> appCommands;
+static int CEF_CALLBACK adminCommand(cef_command_handler_t *, cef_browser_t *browser, int command,
+                                     cef_window_open_disposition_t) {
+  releaseCEF(browser);
+  return appCommands.count(command);
+}
+static int CEF_CALLBACK adminMenuItem(cef_command_handler_t *, cef_browser_t *browser, int command) {
+  releaseCEF(browser);
+  return !appCommands.count(command);
+}
+static int CEF_CALLBACK adminPageIcon(cef_command_handler_t *,
+                                      cef_chrome_page_action_icon_type_t icon) {
+  return icon != CEF_CPAIT_PWA_INSTALL;
+}
+static int CEF_CALLBACK adminButton(cef_command_handler_t *, cef_chrome_toolbar_button_type_t) {
+  return 1;
+}
+static cef_command_handler_t *CEF_CALLBACK getAdminCommands(cef_client_t *) {
+  return lend(adminCommands);
+}
 static void closeAdmin() {
   std::vector<cef_browser_host_t *> hosts;
   for (auto &[_, b] : admin)
@@ -1306,15 +1373,20 @@ static void closeAdmin() {
     releaseCEF(host);
   }
 }
-static void extensions(const P &page, bool manage) {
+// Whether one can open here, up to so many. A person is told where it cannot.
+static bool hasWindows(const P &page, size_t most) {
   if (browserQuitting || (isolatedProfile && !g_getenv("MOONSHIP_TEST_BROWSER_WINDOWS")))
+    return false;
+  if (!bridged && admin.size() < most)
+    return true;
+  if (!testing)
+    noticeSheet(browserOverlay(page), "Chromium needs a window",
+                "Check the display or close another window of Chromium.");
+  return false;
+}
+static void extensions(const P &page, bool manage) {
+  if (!hasWindows(page, 8))
     return;
-  if (bridged || admin.size() >= 8) {
-    if (!testing)
-      noticeSheet(browserOverlay(page), "Chromium needs a window",
-                  "Check the display or close an extension window.");
-    return;
-  }
   // Private has none of its own: they are Default's, of the same computer.
   const std::string own = page->computer.empty() ? "default" : "@" + page->computer;
   withProfile(keepsNothing(page->profile) ? own : page->profile,
@@ -1386,6 +1458,7 @@ static std::string startChromium() {
   const char *hash = fn_cef_api_hash(CEF_API_VERSION, 0);
   if (!hash || strcmp(hash, CEF_API_HASH_PLATFORM))
     return "Incompatible Chromium framework";
+  LOAD(cef_id_for_command_id_name);
   LOAD(cef_initialize);
   LOAD(cef_shutdown);
   LOAD(cef_run_message_loop);
@@ -1406,9 +1479,25 @@ static std::string startChromium() {
   init(client);
   init(adminClient);
   init(adminLife);
+  init(adminLoads);
+  init(adminCommands);
+  init(application);
+  init(process);
+  application.value.get_browser_process_handler = getProcess;
+  process.value.get_default_client = getAdminClient;
   adminClient.value.get_life_span_handler = getAdminLife;
+  adminClient.value.get_load_handler = getAdminLoads;
+  adminClient.value.get_command_handler = getAdminCommands;
   adminLife.value.on_after_created = adminCreated;
   adminLife.value.on_before_close = adminClosed;
+  adminLoads.value.on_load_end = adminLoaded;
+  adminCommands.value.on_chrome_command = adminCommand;
+  adminCommands.value.is_chrome_app_menu_item_visible = adminMenuItem;
+  adminCommands.value.is_chrome_app_menu_item_enabled = adminMenuItem;
+  adminCommands.value.is_chrome_page_action_icon_visible = adminPageIcon;
+  adminCommands.value.is_chrome_toolbar_button_visible = adminButton;
+  for (const char *name : {"IDC_INSTALL_PWA", "IDC_CREATE_SHORTCUT", "IDC_OPEN_IN_PWA_WINDOW"})
+    appCommands.insert(fn_cef_id_for_command_id_name(name));
   init(life);
   init(display);
   init(loads);
@@ -1486,19 +1575,21 @@ static std::string startChromium() {
   // Never the App's own arguments. Chromium must load the toolkit the App
   // already uses, and leave the question for a name and a password to us: its
   // own wants a window of Chrome's, and ends the App with a page that has none.
-  // The key ring keeps the cookies' key where the desktop opens it. Both test
-  // modes use a private profile and no key ring.
+  // The desktop takes the windows of Chromium's own for the App's, by the name
+  // of its class. The key ring keeps the cookies' key where the desktop opens
+  // it. Both test modes use a private profile and no key ring.
   char *args[] = {exe ? exe : (char *)"moonship",
                   (char *)"--no-first-run",
                   (char *)"--no-default-browser-check",
                   (char *)"--disable-background-networking",
                   (char *)"--disable-chrome-login-prompt",
                   (char *)"--gtk-version=4",
+                  (char *)"--class=moonship",
                   (char *)platform.c_str(),
                   (char *)"--password-store=basic",
                   (char *)"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
                   nullptr};
-  cef_main_args_t argv = {isolatedProfile ? 9 : keyRing() ? 7 : 8, args};
+  cef_main_args_t argv = {isolatedProfile ? 10 : keyRing() ? 8 : 9, args};
   cef_settings_t options = {};
   options.size = sizeof(options);
   options.no_sandbox = 0;
@@ -1523,7 +1614,7 @@ static std::string startChromium() {
   options.locale = locale.s;
   options.accept_language_list = languages.s;
   forgetFolders();
-  started = fn_cef_initialize(&argv, &options, nullptr, nullptr);
+  started = fn_cef_initialize(&argv, &options, lend(application), nullptr);
   free(exe);
   if (started)
     soon(runBrowserLoop);
@@ -1556,12 +1647,15 @@ static void list(const P &page) {
 static void begin(const P &page) {
   page->host->was_hidden(page->host, 1);
   page->ensureObserver();
-  if (!page->tools)
-    page->startObserving();
 }
-static void enroll(const P &page) {
-  list(page);
-  begin(page);
+static void watch(const P &page) {
+  page->startObserving();
+  const bool pressed = page->switchAgain;
+  if (!page->look().empty())
+    page->showLook(page->look());
+  page->switchAgain = false;
+  if (pressed)
+    page->switchLook();
 }
 // Has Chromium make the page, in what the pages of its profile are made in.
 static bool make(const P &page, cef_request_context_t *context) {
@@ -1605,6 +1699,7 @@ static bool makeThere(const P &page, std::string &error) {
     page->making = false;
     if (context && make(page, context)) {
       begin(page);
+      watch(page);
       present(page);
       return;
     }
@@ -1746,6 +1841,15 @@ void Page::stopFinding() {
     host->stop_finding(host, 1);
 }
 void Page::perform(const std::string &op) {
+  if (op == "light" || op == "dark" || op == "follow")
+    return showLook(op == "follow" ? "" : op);
+  if (op == "switch-look") {
+    if (host)
+      switchLook();
+    else
+      switchAgain = !switchAgain;
+    return;
+  }
   if (!host)
     return;
   P self = shared_from_this();
@@ -1799,24 +1903,18 @@ void Page::perform(const std::string &op) {
     g_object_unref(launcher);
   }
 }
-// Developer Tools open as a tab right after the page. Chromium's own tools
-// window would need a display connection of its own.
-void Page::inspect() {
-  if (!host || tools)
-    return;
-  for (auto &p : pages)
-    if (p->tools && p->origin == "page " + std::to_string(number)) {
-      p->reveal();
-      return;
-    }
+// Developer Tools of the page, on what is at a point of it where one is given:
+// whether they are there. CEF opens them in a window of Chromium's alone, never
+// in one of our panes, and has that window in front where it is there already.
+bool Page::inspect(const cef_point_t *at) {
+  if (!host || (!host->has_dev_tools(host) && !hasWindows(shared_from_this(), kMaxPages)))
+    return false;
   cef_window_info_t info = {};
   info.size = sizeof(info);
-  windowless(&info, width, height);
   cef_browser_settings_t settings = {};
   settings.size = sizeof(settings);
-  settings.windowless_frame_rate = paneRefresh(browserOverlay(shared_from_this()));
-  toolsFor = number;
-  host->show_dev_tools(host, &info, lend(client), &settings, nullptr);
+  host->show_dev_tools(host, &info, lend(adminClient), &settings, at);
+  return host->has_dev_tools(host);
 }
 
 void browserNotice(const P &page, const std::string &message) {
@@ -2237,13 +2335,17 @@ static void quitChromium() {
   if (!started)
     return;
   stopBrowserLoop();
-  while ((!pages.empty() || !admin.empty()) && g_get_monotonic_time() < closeDeadline) {
+  auto left = [] { return !pages.empty() || !admin.empty(); };
+  while (left() && g_get_monotonic_time() < closeDeadline) {
     fn_cef_do_message_loop_work();
     g_usleep(2000);
   }
   started = false;
   closeProfiles();
-  fn_cef_shutdown();
+  // Chromium must not end while one is open, as one that still asks whether its
+  // page may be left. It goes with the App then.
+  if (!left())
+    fn_cef_shutdown();
 }
 
 static std::string actionResult;
@@ -2302,6 +2404,11 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   if (op == "color" && tokens.size() == 5) {
     setPaneColor(atof(tokens[1].c_str()) / 255, atof(tokens[2].c_str()) / 255,
                  atof(tokens[3].c_str()) / 255);
+    return "ok";
+  }
+  // The keys a person gave commands of the window themselves.
+  if (op == "keys") {
+    setChords(tokens);
     return "ok";
   }
   // Whether it is recorded, then the Terminals working with it.
@@ -2386,6 +2493,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     Json state = Json::object();
     state.set("profile", page->profile);
     state.set("typed", page->typed);
+    state.set("look", page->look());
     actionResult = state.dump();
     return actionResult.c_str();
   }
@@ -2435,6 +2543,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   // What holds of a page now, for its menu.
   if (op == "menu" && page) {
     actionResult = page->size;
+    if (!page->look().empty())
+      actionResult += " " + page->look();
     if (webURL(page->address))
       actionResult += " web";
     if (page->picking)
@@ -2501,6 +2611,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
                         profile);
     if (!p)
       return nullptr;
+    if (!page->look().empty())
+      p->showLook(page->look());
     page->elsewhere = true;
     if (page->host)
       page->host->close_browser(page->host, 1);
@@ -2536,9 +2648,10 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     }
     // In the profile it had. A page of another computer never goes out from
     // this one: with its computer gone it does not open.
+    std::string look;
     if (op == "reopen") {
       std::string had;
-      url = reopenAddress(overlay, tokens.size() > 2 ? computerOf(tokens[2]) : "", had);
+      url = reopenAddress(overlay, tokens.size() > 2 ? computerOf(tokens[2]) : "", had, look);
       if (url.empty())
         return nullptr;
       const std::string still = profileNamed(had);
@@ -2555,6 +2668,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
         g_printerr("moonship: browser: %s\n", error.c_str());
       return nullptr;
     }
+    if (!look.empty())
+      p->showLook(look);
     // A blank page takes the keys in its address once it is shown.
     p->focusWhenShown = blank;
     actionResult = std::to_string(p->number);
@@ -2653,7 +2768,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   state.set("found", shown ? shown->found : 0);
   state.set("selection", shown ? shown->selection.substr(0, 256) : "");
   state.set("bridged", bridged);
-  state.set("tools", shown && shown->tools);
+  state.set("tools", shown && shown->host && shown->host->has_dev_tools(shown->host));
   int resting = 0;
   for (auto &p : pages)
     resting += !p->awake;

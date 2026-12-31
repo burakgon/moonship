@@ -73,6 +73,10 @@ static NSMutableDictionary *lastClosed(NSView *home, NSString *computer) {
   return nil;
 }
 static int liveWindows;
+// The windows that are Chromium's own, by the numbers of their browsers: of
+// Developer Tools, of a page's source, and what else it opens by itself. No
+// page of ours is in them. They go with the App: it cannot end with one open.
+static NSMutableDictionary<NSNumber *, NSValue *> *ownWindows;
 static void *library;
 
 #define API(name) static __typeof__(&name) fn_##name
@@ -108,6 +112,9 @@ HANDLER(cef_app_t, application);
 HANDLER(cef_browser_process_handler_t, pump);
 HANDLER(cef_client_t, client);
 HANDLER(cef_life_span_handler_t, life);
+HANDLER(cef_client_t, ownClient);
+HANDLER(cef_life_span_handler_t, ownLife);
+HANDLER(cef_load_handler_t, ownLoads);
 HANDLER(cef_display_handler_t, display);
 HANDLER(cef_request_handler_t, navigation);
 HANDLER(cef_command_handler_t, commands);
@@ -140,6 +147,9 @@ static cef_command_handler_t *getCommands(cef_client_t *c) { RETURN_HANDLER(comm
 static cef_request_handler_t *getNavigation(cef_client_t *c) { RETURN_HANDLER(navigation); }
 static cef_load_handler_t *getLoads(cef_client_t *c) { RETURN_HANDLER(loads); }
 static cef_download_handler_t *getDownloads(cef_client_t *c) { RETURN_HANDLER(downloads); }
+static cef_client_t *getOwnClient(cef_browser_process_handler_t *p) { RETURN_HANDLER(ownClient); }
+static cef_life_span_handler_t *getOwnLife(cef_client_t *c) { RETURN_HANDLER(ownLife); }
+static cef_load_handler_t *getOwnLoads(cef_client_t *c) { RETURN_HANDLER(ownLoads); }
 
 static cef_string_t string(NSString *s) {
   size_t n = s.length;
@@ -178,12 +188,25 @@ static void roundCorners(Page *page);
 static void tell(Page *page, PageNews news);
 static void fitBrowser(void);
 static void checkTermination(void);
+static void closeOwn(cef_browser_t *browser);
 static void assistPump(void);
 static void finishBrowserInput(void);
 static Page *newPage(NSView *home, unsigned opener, NSString *url, NSString *origin,
                      NSString *profile, NSString **error);
 static Page *attachView(cef_browser_view_t *view, NSView *home, unsigned opener, NSString *origin,
                         NSString *profile, BOOL popup);
+
+// A page right after the one it comes from: the window decides where.
+static Page *openAfter(Page *source, NSString *url) {
+  if (quitting || !source->host)
+    return nil;
+  NSString *error = nil;
+  NSString *origin = [NSString stringWithFormat:@"page %d", source.number];
+  Page *page = newPage(source.home, source.opener, url, origin, source.profile, &error);
+  if (!page)
+    browserNotice(source, error);
+  return page;
+}
 
 static void chromeCommand(Page *page, const char *name) {
   if (!page || !page->host)
@@ -579,6 +602,8 @@ static __weak NSMenu *contextMenu;
     return;
   quitting = YES;
   assistPump();
+  for (NSValue *browser in ownWindows.allValues)
+    closeOwn(browser.pointerValue);
   for (Page *page in pages.copy) {
     [page cancel:@"Moonship is closing"];
     if (page->host)
@@ -589,10 +614,10 @@ static __weak NSMenu *contextMenu;
 @end
 
 static void checkTermination(void) {
-  if (!quitting || liveWindows || pages.count)
+  if (!quitting || liveWindows || pages.count || ownWindows.count)
     return;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (!started || liveWindows || pages.count)
+    if (!started || liveWindows || pages.count || ownWindows.count)
       return;
     started = NO;
     forgetElementFolder();
@@ -730,11 +755,77 @@ static void destroyed(cef_window_delegate_t *self, cef_window_t *window) {
   releaseCEF(window);
   checkTermination();
 }
-static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
+static void closeOwn(cef_browser_t *browser) {
+  cef_browser_host_t *host = browser->get_host(browser);
+  if (host)
+    host->close_browser(host, 1);
+  releaseCEF(host);
+}
+static void ownCreated(cef_life_span_handler_t *self, cef_browser_t *browser) {
+  if (!ownWindows)
+    ownWindows = [NSMutableDictionary dictionary];
+  ownWindows[@(browser->get_identifier(browser))] = [NSValue valueWithPointer:browser];
+  if (quitting)
+    closeOwn(browser);
+}
+static void ownClosed(cef_life_span_handler_t *self, cef_browser_t *browser) {
+  NSNumber *number = @(browser->get_identifier(browser));
+  releaseCEF(ownWindows[number].pointerValue);
+  [ownWindows removeObjectForKey:number];
+  releaseCEF(browser);
+  checkTermination();
+}
+// Developer Tools of a page are there. A moment later they have said what they
+// say as they come, and from then on a person chooses in them.
+static void ownLoaded(cef_load_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, int status) {
+  cef_string_userfree_t raw = frame->is_main(frame) ? frame->get_url(frame) : NULL;
+  if ([text(raw) hasPrefix:@"devtools://"]) {
+    cef_browser_host_t *host = browser->get_host(browser);
+    int of = host ? host->get_opener_identifier(host) : 0;
+    releaseCEF(host);
+    for (Page *p in pages)
+      if (of && p->browser && p->browser->get_identifier(p->browser) == of)
+        p.toolsUntil = MIN(p.toolsUntil, CACurrentMediaTime() + 3);
+  }
+  if (raw)
+    fn_cef_string_userfree_utf16_free(raw);
+  releaseCEF(frame);
+  releaseCEF(browser);
+}
+// Developer Tools open, whoever asked for them. They change nothing here but
+// what the page was told of light and dark (`watchLook`).
+static void beforeTools(cef_life_span_handler_t *self, cef_browser_t *browser, cef_window_info_t *info,
+                        cef_client_t **out, cef_browser_settings_t *settings,
+                        cef_dictionary_value_t **extra, int *useDefault) {
   Page *page = pageFor(browser);
   releaseCEF(browser);
-  if (!page)
+  if (*out != &ownClient.value) {
+    releaseCEF(*out);
+    retainCEF(&ownClient.value);
+    *out = &ownClient.value;
+  }
+  page.toolsUntil = CACurrentMediaTime() + 10;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [page watchLook];
+  });
+}
+// No page opens another as Moonship quits: nothing would close it.
+static int beforePopup(cef_life_span_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                       int number, const cef_string_t *url, const cef_string_t *name,
+                       cef_window_open_disposition_t where, int gesture,
+                       const cef_popup_features_t *features, cef_window_info_t *info, cef_client_t **out,
+                       cef_browser_settings_t *settings, cef_dictionary_value_t **extra, int *silent) {
+  releaseCEF(browser);
+  releaseCEF(frame);
+  return quitting;
+}
+static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
+  Page *page = pageFor(browser);
+  if (!page) {
+    ownClosed(NULL, browser);
     return;
+  }
+  releaseCEF(browser);
   // A private page leaves nothing behind, not even its address. One that
   // goes on in another window has not closed.
   if (!quitting && !page.elsewhere && page.address.length <= 8192 && webURL(page.address) &&
@@ -747,6 +838,7 @@ static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
       @"number" : @(page.number),
       @"address" : page.address,
       @"profile" : page.profile ?: @"default",
+      @"look" : page.look ?: @"",
       @"home" : page.home ?: (id)NSNull.null
     } mutableCopy]];
   }
@@ -916,6 +1008,30 @@ static int beforeBrowse(cef_request_handler_t *self, cef_browser_t *browser, cef
   releaseCEF(browser);
   return deny;
 }
+// A link pressed with ⌘, with ⇧ or with the wheel, and what the page's menu
+// opens in a new tab or window: a tab right after the page, told what that one
+// is told of light and dark. Chrome would open a window of its own for it.
+static int openFromTab(cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                       const cef_string_t *target, cef_window_open_disposition_t where, int gesture) {
+  Page *source = pageFor(browser);
+  NSString *url = text(target);
+  releaseCEF(frame);
+  releaseCEF(browser);
+  if (!source || (where != CEF_WOD_NEW_FOREGROUND_TAB && where != CEF_WOD_NEW_BACKGROUND_TAB &&
+                  where != CEF_WOD_NEW_POPUP && where != CEF_WOD_NEW_WINDOW))
+    return 0;
+  if (!gesture)
+    return 1;
+  if (!webURL(url) && !menuDestination(url))
+    return 0;
+  // Unwind the press and Chrome's menu before another page is in front.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    Page *page = openAfter(source, url);
+    if (source.look)
+      [page showLook:source.look];
+  });
+  return 1;
+}
 // Let Chromium split the envelope. Avoid parsing network data, script
 // sources and other traffic that won't be shown by the console or log.
 static NSDictionary *dictionary(const void *bytes, size_t length) {
@@ -1016,13 +1132,36 @@ static int popupCreated(cef_browser_view_delegate_t *self, cef_browser_view_t *s
   Page *opener = b ? pageFor(b) : nil;
   releaseCEF(b);
   releaseCEF(source);
-  if (!opener || !opener->host || devTools) {
+  if (devTools || !opener || !opener->host) {
+    // Chromium has a window of its own for it. That of Developer Tools stays;
+    // what a page that went meanwhile had opened closes at once.
+    cef_browser_t *made = devTools ? NULL : popup->get_browser(popup);
+    if (made) {
+      ownCreated(NULL, made);
+      if (!quitting)
+        closeOwn(made);
+    }
     releaseCEF(popup);
     return 0;
   }
   // A tab right after the page it came from: the window decides.
   NSString *origin = [NSString stringWithFormat:@"page %d", opener.number];
-  return attachView(popup, opener.home, opener.opener, origin, opener.profile, YES) != nil;
+  Page *page = attachView(popup, opener.home, opener.opener, origin, opener.profile, YES);
+  // It was on its way as Moonship quits: whoever closes the others has been there.
+  if (page && quitting)
+    page->host->close_browser(page->host, 1);
+  // Its page sets out only as this returns, and Chromium keeps back what it is
+  // told before that until the page is there. Told after, it knows all of it
+  // from its first line on, as any other page does.
+  NSString *look = opener.look;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!page || !page->host)
+      return;
+    [page startObserving];
+    if (look)
+      [page showLook:look];
+  });
+  return page != nil;
 }
 
 // The Chrome app menu can create a separate BrowserNativeWidgetWindow.
@@ -1053,16 +1192,22 @@ static void installMenuCommands(void) {
       @(fn_cef_id_for_command_id_name("IDC_NEW_INCOGNITO_WINDOW")),
       @(fn_cef_id_for_command_id_name("IDC_NEW_ISOLATED_WINDOW")),
       @(fn_cef_id_for_command_id_name("IDC_MOVE_TAB_TO_NEW_WINDOW")),
-      @(fn_cef_id_for_command_id_name("IDC_OPEN_FILE")), nil];
+      @(fn_cef_id_for_command_id_name("IDC_OPEN_FILE")),
+      // A site as an app of its own would be in a window of Chromium's that
+      // Moonship has no place for, and nothing here lists them.
+      @(fn_cef_id_for_command_id_name("IDC_INSTALL_PWA")),
+      @(fn_cef_id_for_command_id_name("IDC_CREATE_SHORTCUT")),
+      @(fn_cef_id_for_command_id_name("IDC_OPEN_IN_PWA_WINDOW")), nil];
 }
 // In the C API a missing predicate returns zero. Keep the normal menu except
-// for operations that would leave the managed profile or open a file.
+// for operations that would leave the managed profile, make an app of a site
+// or open a file.
 static int allowMenuItem(cef_command_handler_t *self, cef_browser_t *browser, int command) {
   releaseCEF(browser);
   return ![hiddenCommands containsObject:@(command)];
 }
 static int allowPageIcon(cef_command_handler_t *self, cef_chrome_page_action_icon_type_t icon) {
-  return 1;
+  return icon != CEF_CPAIT_PWA_INSTALL;
 }
 // The profile stands in the head over the toolbar, with its name and the
 // others to choose from: Chromium's own button for it would be a second one.
@@ -1074,19 +1219,16 @@ static int chromeMenu(cef_command_handler_t *self, cef_browser_t *browser, int c
                       cef_window_open_disposition_t disposition) {
   NSString *url = menuURLs[@(command)];
   Page *source = url ? pageFor(browser) : nil;
+  // A window of Chromium's own opens them in itself.
+  BOOL own = ownWindows[@(browser->get_identifier(browser))] != nil;
   releaseCEF(browser);
   if (!url)
     return [hiddenCommands containsObject:@(command)];
   if (!source)
-    return 1;
+    return !own;
   // Unwind Chrome's menu tracking before switching the key window.
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (quitting || !source->host)
-      return;
-    NSString *error = nil;
-    NSString *origin = [NSString stringWithFormat:@"page %d", source.number];
-    if (!newPage(source.home, source.opener, url, origin, source.profile, &error))
-      browserNotice(source, error);
+    openAfter(source, url);
   });
   return 1;
 }
@@ -1151,6 +1293,9 @@ static NSString *startChromium(void) {
   INIT(pump);
   INIT(client);
   INIT(life);
+  INIT(ownClient);
+  INIT(ownLife);
+  INIT(ownLoads);
   INIT(views);
   INIT(windows);
   INIT(observer);
@@ -1167,8 +1312,15 @@ static NSString *startChromium(void) {
   commands.value.is_chrome_app_menu_item_enabled = allowMenuItem;
   commands.value.is_chrome_page_action_icon_visible = allowPageIcon;
   commands.value.is_chrome_toolbar_button_visible = allowToolbarButton;
+  ownClient.value.get_life_span_handler = getOwnLife;
+  ownClient.value.get_load_handler = getOwnLoads;
+  ownClient.value.get_command_handler = getCommands;
+  ownLife.value.on_after_created = ownCreated;
+  ownLife.value.on_before_close = ownClosed;
+  ownLoads.value.on_load_end = ownLoaded;
   application.value.get_browser_process_handler = getPump;
   pump.value.on_schedule_message_pump_work = schedule;
+  pump.value.get_default_client = getOwnClient;
   client.value.get_life_span_handler = getLife;
   client.value.get_display_handler = getDisplay;
   client.value.get_request_handler = getNavigation;
@@ -1177,12 +1329,15 @@ static NSString *startChromium(void) {
   loads.value.on_load_start = loadStarted;
   loads.value.on_load_error = loadFailed;
   downloads.value.on_before_download = askWhereToSave;
+  life.value.on_before_popup = beforePopup;
   life.value.on_before_close = beforeClose;
+  life.value.on_before_dev_tools_popup = beforeTools;
   display.value.on_title_change = titleChanged;
   display.value.on_address_change = addressChanged;
   display.value.on_favicon_urlchange = iconsNamed;
   icons.value.on_download_image_finished = iconCame;
   navigation.value.on_before_browse = beforeBrowse;
+  navigation.value.on_open_urlfrom_tab = openFromTab;
   observer.value.on_dev_tools_method_result = methodResult;
   observer.value.on_dev_tools_event = devToolsEvent;
   windows.value.get_window_runtime_style = windowStyle;
@@ -1577,7 +1732,13 @@ static void observePage(Page *page) {
       [self previewWidth:768 height:1024];
     else
       [self previewWidth:0 height:0];
-  } else if ([op isEqual:@"pick"])
+  } else if ([op isEqual:@"light"] || [op isEqual:@"dark"])
+    [self showLook:op];
+  else if ([op isEqual:@"follow"])
+    [self showLook:nil];
+  else if ([op isEqual:@"switch-look"])
+    [self switchLook];
+  else if ([op isEqual:@"pick"])
     [self pickElement];
   else if ([op isEqual:@"copy"] && webURL(self.address)) {
     [NSPasteboard.generalPasteboard clearContents];
@@ -1656,7 +1817,8 @@ static Page *attachView(cef_browser_view_t *view, NSView *home, unsigned opener,
   applyTheme(page);
   assistPump();
   [page ensureObserver];
-  [page startObserving];
+  if (!popup)
+    [page startObserving];
   releaseCEF(toolbar);
   releaseCEF(view);
   tell(page, PageOpened);
@@ -2285,6 +2447,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   // What holds of a page now, for its menu.
   if ([op isEqual:@"menu"] && page) {
     NSMutableArray *words = [NSMutableArray arrayWithObject:page.size ?: @"fit"];
+    if (page.look)
+      [words addObject:page.look];
     if (webURL(page.address))
       [words addObject:@"web"];
     if (page.picking)
@@ -2326,8 +2490,12 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     Page *p = profile ? newPage(page.home, opener, url, @"", profile, &error) : nil;
     if (!p)
       return NULL;
+    if (page.look)
+      [p showLook:page.look];
     page.elsewhere = YES;
-    page->host->close_browser(page->host, 1);
+    // It may have closed by itself while the profile opened.
+    if (page->host)
+      page->host->close_browser(page->host, 1);
     actionResult = @(p.number).stringValue;
     return actionResult.UTF8String;
   }
@@ -2376,7 +2544,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   BOOL file = [op isEqual:@"show"];
   if ([op isEqual:@"open"] || file || [op isEqual:@"new"] || [op isEqual:@"reopen"]) {
     unsigned opener = tokens.count > 1 ? [tokens[1] intValue] : 0;
-    NSString *url = @"about:blank";
+    NSString *url = @"about:blank", *look = nil;
     NSString *error = nil;
     NSString *profile = profileNext ?: profileFor(opener, nil, &error);
     profileNext = nil;
@@ -2392,6 +2560,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       if (!last)
         return NULL;
       url = last[@"address"];
+      look = last[@"look"];
       NSString *had = profileOffered(last[@"profile"]);
       [closed removeObjectIdenticalTo:last];
       // A page of another computer never goes out from this one: with its
@@ -2410,6 +2579,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       }
       return NULL;
     }
+    if (look.length)
+      [p showLook:look];
     // A blank page takes the keys in its address once it is shown.
     p.focusWhenShown = [op isEqual:@"new"];
     actionResult = @(p.number).stringValue;
@@ -2461,6 +2632,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     @"ignoresDesktopMouse" : @(home.window.ignoresMouseEvents),
     @"started" : @(started),
     @"page" : @(page.number),
+    // The windows that are Chromium's own.
+    @"own" : @(ownWindows.count),
     @"activity" : [agentActivity(page) componentsJoinedByString:@" "],
     @"chrome" : @(page && page->host->get_runtime_style(page->host) == CEF_RUNTIME_STYLE_CHROME),
     @"toolbar" : @(page ? page->toolbar.height : 0),

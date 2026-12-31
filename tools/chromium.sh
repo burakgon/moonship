@@ -30,6 +30,9 @@ name='Chromium Embedded Framework'
 framework="$frameworks/$name.framework"
 mkdir -p "$framework/Versions"
 mv "$sdk/Release/$name.framework" "$framework/Versions/A"
+# One instruction of it is another, so that a page has a ground of its own as
+# soon as it is there (chromium-ground.py says why).
+python3 -I "$root/tools/chromium-ground.py" "$framework/Versions/A/$name"
 # Keep all Chromium locales. Only data files use transparent filesystem
 # compression. A same-volume clone would skip compression entirely.
 resources="$framework/Versions/A/Resources"

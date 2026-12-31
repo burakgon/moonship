@@ -2171,6 +2171,7 @@ fn aliases(command: Command) -> &'static str {
         Command::Welcome => "welcome start set up onboarding first run install agent sign in getting started hoş geldin kurulum başlangıç",
         Command::BrowserProfiles => "browser chromium cookies sign in accounts separate agents permission profil çerez oturum ajan izin",
         Command::SwitchBrowserProfile => "browser chrome chromium change profile account person user page profil değiştir geç hesap tarayıcı",
+        Command::SwitchPageLook => "browser page site dark mode light mode appearance theme prefers-color-scheme color scheme test koyu açık karanlık aydınlık mod tema görünüm tarayıcı",
         Command::ImportCookies => "browser cookies chrome safari firefox arc brave edge sign in session bring import çerez aktar oturum",
         Command::PrivateBrowser => "incognito private browser page window gizli",
         Command::OpenInNewWindow | Command::OpenInMainWindow | Command::CloseWindow | Command::MainWindow => "detach pop out second screen monitor ayrı pencere ikinci ekran taşı",

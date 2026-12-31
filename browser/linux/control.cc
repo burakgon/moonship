@@ -129,13 +129,76 @@ static std::string shortText(const Json &value) {
 }
 static const Json &first(const Json &a, const Json &b) { return a.isNull() ? b : a; }
 
+// Tells what the page sees of the system's look, as it begins and when that
+// changes. Developer Tools put their own choice in the place of any other, that
+// of nothing too, as they open and on each new page.
+static const char lookWorld[] = "Moonship look";
+// Why there is no answer from a page that hangs.
+static const char unanswered[] = "Chromium gave no answer";
+static const char lookScript[] =
+    "(() => { const send = globalThis.__moonshipLook;"
+    "if (window !== top || typeof send !== 'function' || globalThis.__moonshipDark) return;"
+    "const dark = globalThis.__moonshipDark = matchMedia('(prefers-color-scheme: dark)');"
+    "const say = how => send(how + (dark.matches ? 'dark' : 'light'));"
+    "say('new '); dark.addEventListener('change', () => say('')); })()";
+
 // Inspection belongs to the human. Its DevTools ids are separate from
 // the one in-flight CLI command so a hover cannot consume an agent reply.
-void Page::inspection(const char *method, const Json &params) {
-  std::string message =
-      obj({{"id", 1000000000}, {"method", method}, {"params", params}}).dump();
-  if (host)
-    host->send_dev_tools_message(host, message.data(), message.size());
+// No two are alike: of what a page is told while it is on its way somewhere,
+// as each that another page opened is at first, Chromium passes on only the
+// first of those with one id.
+static int inspectionID() {
+  static int last;
+  last = last % 99999999 + 1;
+  return 1000000000 + last;
+}
+static bool dispatch(const Page &page, int id, const char *method, const Json &params,
+                     const std::string &session) {
+  Json message = obj({{"id", id}, {"method", method}, {"params", params}});
+  if (!session.empty())
+    message.set("sessionId", session);
+  std::string words = message.dump();
+  return page.host && page.host->send_dev_tools_message(page.host, words.data(), words.size());
+}
+void Page::inspection(const char *method, const Json &params, const std::string &session) {
+  dispatch(*this, inspectionID(), method, params, session);
+}
+// The same with an answer, for `done` on the main thread. Chromium may give it
+// before this returns. A page that hangs or died gives none: after 15 seconds
+// it is not waited for any more.
+void Page::ask(const char *method, const Json &params, Completion done) {
+  int id = inspectionID();
+  asked[id] = std::move(done);
+  std::weak_ptr<Page> weak = shared_from_this();
+  auto over = [weak, id](const char *why) {
+    P self = weak.lock();
+    if (!self || !self->asked.count(id))
+      return;
+    Completion done = std::move(self->asked[id]);
+    self->asked.erase(id);
+    done(Json::object(), why);
+  };
+  if (dispatch(*this, id, method, params, ""))
+    after(15000, [over] { over(unanswered); });
+  else
+    over("Chromium rejected the command");
+}
+// Whether this answers one of those. An answer too large is none.
+bool Page::answered(int id, bool success, const void *bytes, size_t length) {
+  auto it = asked.find(id);
+  if (it == asked.end())
+    return false;
+  Completion done = std::move(it->second);
+  asked.erase(it);
+  auto value = std::make_shared<Json>();
+  success = success && length <= 1024 * 1024 && Json::parse((const char *)bytes, length, *value);
+  // Leave CEF's observer before anything more is sent.
+  P self = shared_from_this();
+  soon([self, done, value, success] {
+    if (self->host)
+      done(success ? *value : Json::object(), success ? "" : "Chromium command failed");
+  });
+  return true;
 }
 void Page::previewWidth(int w, int h) {
   if (!w) {
@@ -149,6 +212,226 @@ void Page::previewWidth(int w, int h) {
                   {"deviceScaleFactor", 1},
                   {"scale", MAX(0.05, fit)},
                   {"mobile", false}}));
+}
+std::string Page::look() const {
+  std::string look;
+  for (auto &feature : medium["features"].a)
+    if (feature["name"].str() == "prefers-color-scheme") {
+      const std::string &value = feature["value"].str();
+      look = value == "light" || value == "dark" ? value : "";
+    }
+  return look;
+}
+// The same medium with another look. Chromium is told all of it at once: each
+// such command takes the place of the one before.
+Json Page::mediumWith(const std::string &look) const {
+  Json features = Json::array();
+  for (auto &feature : medium["features"].a)
+    if (feature["name"].str() != "prefers-color-scheme")
+      features.push(feature);
+  if (!look.empty())
+    features.push(obj({{"name", "prefers-color-scheme"}, {"value", look}}));
+  return obj({{"media", medium["media"].str()}, {"features", features}});
+}
+void Page::tellLook() {
+  inspection("Emulation.setEmulatedMedia", medium);
+  if (!lookSessions.empty())
+    inspection("Emulation.setEmulatedMedia", medium, lookSessions.back());
+}
+void Page::tookMedium(const Json &next) {
+  medium = next;
+  if (look().empty()) {
+    for (auto &session : lookSessions)
+      inspection("Target.detachFromTarget", obj({{"sessionId", session}}));
+    lookSessions.clear();
+  } else if (host) {
+    if (!looksOut) {
+      looksOut = true;
+      inspection("Runtime.addBinding",
+                 obj({{"name", "__moonshipLook"}, {"executionContextName", lookWorld}}));
+      inspection("Page.addScriptToEvaluateOnNewDocument",
+                 obj({{"source", lookScript}, {"worldName", lookWorld}, {"runImmediately", true}}));
+    }
+    if (!lookSessions.empty())
+      inspection("Emulation.setEmulatedMedia", medium, lookSessions.back());
+    else if (host->has_dev_tools(host))
+      speakLast();
+    watchLook();
+  }
+  tell(shared_from_this(), PageState);
+}
+// One more word to it of its medium: each counts from the moment it is said. A
+// press that still waits for what the page sees has no say after it.
+unsigned Page::nextWord() {
+  switching = switchAgain = false;
+  return ++words;
+}
+// It holds from one address to the next, until the person says otherwise. A
+// page that Chromium has not made yet is told as it begins.
+void Page::showLook(const std::string &look) {
+  nextWord();
+  Json next = mediumWith(look);
+  inspection("Emulation.setEmulatedMedia", next);
+  tookMedium(next);
+}
+// What it sees of the system's look now: "light" or "dark", and empty where it
+// does not say. In a world of our own, for a site can have its scripts be told
+// something else. That world goes with the document: asked just as another one
+// came, it is asked `again`.
+void Page::seen(std::function<void(const std::string &look)> done, bool again) {
+  std::weak_ptr<Page> weak = shared_from_this();
+  Completion sees = [weak, done, again](const Json &result, const std::string &error) {
+    P self = weak.lock();
+    if (!error.empty() && error != unanswered && again && self) {
+      self->seen(done, false);
+      return;
+    }
+    const Json &dark = result["result"]["value"];
+    done(dark.type != Json::Bool ? "" : dark.b ? "dark" : "light");
+  };
+  ask("Page.getFrameTree", Json::object(), [weak, sees](const Json &tree, const std::string &error) {
+    P self = weak.lock();
+    if (!self || !error.empty()) {
+      sees(Json::object(), error);
+      return;
+    }
+    self->ask("Page.createIsolatedWorld",
+              obj({{"frameId", tree["frameTree"]["frame"]["id"].str()}, {"worldName", lookWorld}}),
+              [weak, sees](const Json &world, const std::string &error) {
+                P self = weak.lock();
+                if (!self || !error.empty()) {
+                  sees(Json::object(), error);
+                  return;
+                }
+                self->ask("Runtime.evaluate",
+                          obj({{"expression", "matchMedia('(prefers-color-scheme: dark)').matches"},
+                               {"contextId", world["executionContextId"]},
+                               {"silent", true},
+                               {"returnByValue", true}}),
+                          sees);
+              });
+  });
+}
+// The other of the two, for whoever tests a site in both. Where that is what
+// the page sees without a choice, nothing is chosen for it any more. Pressed
+// again before the page said what it sees, it is the other of that then. What
+// somebody chooses by name meanwhile stands.
+void Page::switchLook() {
+  if (switching) {
+    switchAgain = !switchAgain;
+    return;
+  }
+  const std::string had = look();
+  // What a session of its own said for it goes a moment later than the rest.
+  const unsigned rest = lookSessions.empty() ? 0 : 100;
+  if (!had.empty())
+    showLook("");
+  switching = true;
+  const unsigned word = words;
+  std::weak_ptr<Page> weak = shared_from_this();
+  after(rest, [weak, had, word] {
+    P self = weak.lock();
+    if (!self || self->words != word)
+      return;
+    self->seen([weak, had, word](const std::string &sees) {
+      P self = weak.lock();
+      if (!self || self->words != word)
+        return;
+      const bool again = self->switchAgain;
+      self->switching = self->switchAgain = false;
+      const std::string from = had.empty() ? sees : had, to = from == "dark" ? "light" : "dark";
+      if (!from.empty() && sees != to)
+        self->showLook(to);
+      if (again)
+        self->switchLook();
+    }, true);
+  });
+}
+// Has the look come after what Developer Tools say of it. On every new page
+// Chromium takes up what each of its sessions said in the order they began, and
+// theirs began after this one: that they say nothing would be the last word,
+// from the page's first line on. So one more session of ours says it.
+void Page::speakLast() {
+  if (joining || !host)
+    return;
+  joining = true;
+  std::weak_ptr<Page> weak = shared_from_this();
+  ask("Target.getTargetInfo", Json::object(), [weak](const Json &info, const std::string &) {
+    P self = weak.lock();
+    if (!self)
+      return;
+    self->ask("Target.attachToTarget",
+              obj({{"targetId", info["targetInfo"]["targetId"].str()}, {"flatten", true}}),
+              [weak](const Json &result, const std::string &) {
+                P self = weak.lock();
+                if (!self)
+                  return;
+                self->joining = false;
+                const std::string &session = result["sessionId"].str();
+                if (!session.empty() && !self->look().empty())
+                  self->lookSessions.push_back(session);
+                else if (!session.empty())
+                  self->inspection("Target.detachFromTarget", obj({{"sessionId", session}}));
+                if (!self->look().empty())
+                  self->tellLook();
+              });
+  });
+}
+// Developer Tools are opening: a moment later they say that they want no look of
+// their own, once, and a page out of sight behind them tells of nothing that
+// changes. So it is asked until then.
+void Page::watchLook() {
+  if (asking || !host || look().empty() || g_get_monotonic_time() >= toolsUntil)
+    return;
+  asking = true;
+  std::weak_ptr<Page> weak = shared_from_this();
+  seen([weak](const std::string &sees) {
+    P self = weak.lock();
+    if (!self)
+      return;
+    if (!sees.empty() && !self->look().empty() && sees != self->look() &&
+        g_get_monotonic_time() < self->toolsUntil) {
+      self->toolsUntil = MIN(self->toolsUntil, g_get_monotonic_time() + G_USEC_PER_SEC);
+      self->speakLast();
+    }
+    after(200, [weak] {
+      if (P self = weak.lock()) {
+        self->asking = false;
+        self->watchLook();
+      }
+    });
+  }, false);
+}
+// The page sees another look than was chosen for it, as it begins or suddenly.
+// Developer Tools took it away on a new page, or as they went. What a person
+// chooses in them while they are open is the page's look from then on.
+void Page::lookSeen(const std::string &sees, bool fresh) {
+  if (look().empty() || sees == look() || !host)
+    return;
+  if (!host->has_dev_tools(host))
+    tellLook();
+  else if (fresh)
+    speakLast();
+  else if (!joining && g_get_monotonic_time() >= toolsUntil)
+    showLook(sees);
+}
+// The same for an agent, which is answered once Chromium has it, and counts then:
+// one that it refuses says nothing. What was said since then came after it.
+void Page::tellMedium(const Json &next) {
+  P self = shared_from_this();
+  const unsigned word = words;
+  call("Emulation.setEmulatedMedia", next,
+       [self, next, word](const Json &result, const std::string &error) {
+         if (!error.empty()) {
+           self->cancel(error);
+           return;
+         }
+         if (self->words == word) {
+           self->nextWord();
+           self->tookMedium(next);
+         }
+         self->result(result);
+       });
 }
 void Page::stopPicking() {
   if (!picking)
@@ -309,6 +592,13 @@ void Page::observe(const std::string &event, const Json &info) {
   } else if (event == "Network.loadingFailed") {
     append(network, obj({{"requestId", info["requestId"].isString() ? info["requestId"] : Json("")},
                          {"error", shortText(info["errorText"])}}));
+  } else if (event == "Runtime.bindingCalled" && info["name"].str() == "__moonshipLook") {
+    const std::string &said = info["payload"].str();
+    const bool fresh = said.rfind("new ", 0) == 0;
+    const std::string sees = fresh ? said.substr(4) : said;
+    P self = shared_from_this();
+    if (sees == "light" || sees == "dark")
+      soon([self, sees, fresh] { self->lookSeen(sees, fresh); });
   } else if (event == "Runtime.bindingCalled" && info["name"].str() == "__moonshipTyped" && !typed) {
     typed = true;
     tell(shared_from_this(), PageState);
@@ -806,9 +1096,12 @@ void Page::act(const std::vector<std::string> &args) {
       browser->reload(browser);
     else if (op == "stop")
       browser->stop_load(browser);
-    else if (op == "devtools")
-      inspect();
-    else {
+    else if (op == "devtools") {
+      if (!inspect()) {
+        cancel("Developer Tools need a window of Chromium's own, and none can open here.");
+        return;
+      }
+    } else {
       cancel("See moonship browser help");
       return;
     }
@@ -843,6 +1136,10 @@ void Page::act(const std::vector<std::string> &args) {
     }
     if (op == "viewport" && arg == "reset") {
       simple("Emulation.clearDeviceMetricsOverride", Json::object());
+      return;
+    }
+    if (op == "appearance" && (arg == "light" || arg == "dark" || arg == "reset")) {
+      tellMedium(mediumWith(arg == "reset" ? "" : arg));
       return;
     }
   }
@@ -880,7 +1177,11 @@ void Page::act(const std::vector<std::string> &args) {
       cancel("The clipboard is the person's, on their own computer. Use type for text.");
       return;
     }
-    simple(args[2].c_str(), params);
+    // What it says of light and dark is the page's look from then on.
+    if (args[2] == "Emulation.setEmulatedMedia")
+      tellMedium(params);
+    else
+      simple(args[2].c_str(), params);
     return;
   }
   cancel("Invalid browser command or arguments. See moonship browser help");

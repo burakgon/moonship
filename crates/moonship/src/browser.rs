@@ -46,6 +46,7 @@ moonship browser record <page> stop <path> save your recording as MP4
 moonship browser console|network <page>    recent messages or responses
 moonship browser viewport <page> <width> <height>
 moonship browser viewport <page> reset
+moonship browser appearance <page> light|dark|reset  what the site is told the system is in
 moonship browser cdp <page> <method> [params-json]
 moonship browser devtools <page>
 

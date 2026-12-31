@@ -392,6 +392,7 @@ impl Viewer {
             Button::Close(id) => return self.close(view, id),
             Button::Add | Button::More | Button::BrowserMore | Button::PageMenu(_) | Button::PageProfile(_) | Button::PageErrors(_) => return,
             Button::PageSound(_) | Button::PageSend(_) | Button::PageDone(_) => return self.press_page_mark(view, button),
+            Button::PageLook(key) => return self.switch_page_look(view, key),
             Button::PageReach(_) => return self.reach_again(view),
             Button::BrowserNew => Command::BrowserTab,
             Button::BrowserBeside => {

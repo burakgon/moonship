@@ -451,7 +451,7 @@ impl Viewer {
     pub(super) fn switch_page(&mut self, view: View, page: u32, profile: &str) {
         let Some(bar) = &self.bar else { return };
         let Some(key) = bar.browsers.key(page) else { return };
-        let state = bar.browsers.state(key).cloned().unwrap_or_default();
+        let mut state = bar.browsers.state(key).cloned().unwrap_or_default();
         if state.profile == profile || state.profile.is_empty() && profile == DEFAULT {
             return;
         }
@@ -465,12 +465,17 @@ impl Viewer {
         if !state.typed && !self.browser(view, &format!("typed {page}")).is_ok_and(|typed| typed == "1") {
             return self.move_page(view, page, profile);
         }
+        state.read(&self.browser(view, &format!("state {page}")).unwrap_or_default());
         let from = self.bar.as_ref().and_then(|bar| bar.browsers.opener(key)).unwrap_or(0);
         let address = self.browser(view, &format!("address {page}")).unwrap_or_default();
         let url = Some(address.as_str()).filter(|url| url.contains("://"));
         let opened = self.opens_page_in(view, profile, from, url).and_then(|words| self.browser(view, &words));
         match opened.map(|number| number.trim().parse::<u32>()) {
             Ok(Ok(number)) => {
+                // Light or dark, as somebody chose it for the page.
+                if let Some(dark) = state.dark {
+                    let _ = self.browser(view, &format!("perform {number} {}", if dark { "dark" } else { "light" }));
+                }
                 self.place_page(view, number, key, Opening::After(key));
                 self.toast(view, Some(Icon::Browser), "What you typed stays in the tab before.", None);
             }

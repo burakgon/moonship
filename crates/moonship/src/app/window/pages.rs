@@ -22,6 +22,14 @@ use std::collections::VecDeque;
 /// may use them.
 const SETTINGS: &str = "Browser Settings…";
 
+/// A page's toolbar is of the card it lies in, light or dark as the theme is,
+/// and so is the system for its site where nobody chose otherwise. Said to the
+/// browser before its first page, which knows it from its first line on then.
+pub(super) fn paints(theme: &Theme) -> String {
+    let [r, g, b] = theme.background;
+    format!("color {r} {g} {b} {}", if theme.is_dark() { "dark" } else { "light" })
+}
+
 /// What the browser tells of a page, as `browser/Page.h` numbers it.
 pub(super) mod told {
     /// It opened a page of its own: an agent's, or one a page opened.
@@ -95,12 +103,8 @@ impl Viewer {
         }
     }
 
-    /// A page's toolbar is of the card it lies in, light or dark as the
-    /// theme is.
     pub(super) fn paint_pages(&mut self, view: View) {
-        let [r, g, b] = self.theme.background;
-        let mode = if self.theme.is_dark() { "dark" } else { "light" };
-        let _ = self.browser(view, &format!("color {r} {g} {b} {mode}"));
+        let _ = self.browser(view, &paints(&self.theme));
     }
 
     pub(super) fn place_page(&mut self, view: View, number: u32, opener: u32, opening: Opening) {
@@ -509,16 +513,20 @@ impl Viewer {
         // What finds in it, loads it again and plays it.
         self.browser_page_items(view, menu, page, key);
         menu.rule();
-        // How it shows: its size and its profile, each a menu of its own with
-        // what holds at its end, and its tools.
-        let sizes = [("fit", "Full Size"), ("phone", "Phone Size"), ("tablet", "Tablet Size")];
-        let size = if holds("phone") { "phone" } else if holds("tablet") { "tablet" } else { "fit" };
-        let mut sub = Menu::new();
-        for (word, title) in sizes {
-            sub.choose(title, size == word, Offer::Page(page, word));
-        }
-        menu.sub("Size", sub);
-        menu.key(sizes.iter().find(|(word, _)| *word == size).map_or("Full Size", |(_, title)| *title));
+        // How it shows: its size, light or dark, and its profile, each a menu of
+        // its own with what holds at its end, and its tools.
+        let mut one_of = |title: &str, rows: [(&'static str, &'static str); 3]| {
+            let (now, says) = rows.into_iter().find(|(word, _)| holds(word)).unwrap_or(rows[0]);
+            let mut sub = Menu::new();
+            for (word, title) in rows {
+                sub.choose(title, word == now, Offer::Page(page, word));
+            }
+            menu.sub(title, sub);
+            menu.key(says);
+        };
+        one_of("Size", [("fit", "Full Size"), ("phone", "Phone Size"), ("tablet", "Tablet Size")]);
+        let followed = if cfg!(target_os = "linux") { "Same as the System" } else { "Same as Moonship" };
+        one_of("Appearance", [("follow", followed), ("light", "Light Mode"), ("dark", "Dark Mode")]);
         self.profile_sub(view, menu, key);
         menu.command("Developer Tools", Offer::Page(page, "tools"), "i", COMMAND | modifiers::OPTION);
         if holds("web") {
@@ -799,14 +807,15 @@ impl StandIn {
     /// What `state N` answers of a page.
     fn state(page: &Fake) -> String {
         format!(
-            "{{\"profile\":{},\"muted\":{},\"sound\":{},\"errors\":{},\"elements\":{},\"pointing\":{},\"typed\":{}}}",
+            "{{\"profile\":{},\"muted\":{},\"sound\":{},\"errors\":{},\"elements\":{},\"pointing\":{},\"typed\":{},\"look\":\"{}\"}}",
             crate::json::quoted(&page.profile),
             page.muted,
             page.sound,
             page.errors,
             page.elements.len(),
             page.pointing,
-            page.typed
+            page.typed,
+            page.words.iter().find(|word| matches!(**word, "light" | "dark")).copied().unwrap_or_default()
         )
     }
 
@@ -1023,6 +1032,16 @@ impl StandIn {
                         "fit" | "phone" | "tablet" => {
                             page.words.retain(|w| !matches!(*w, "fit" | "phone" | "tablet"));
                             page.words.push(if what == "fit" { "fit" } else if what == "phone" { "phone" } else { "tablet" });
+                        }
+                        // Without a choice its pages see a dark system: what
+                        // switches a light one over chooses nothing.
+                        "light" | "dark" | "follow" | "switch-look" => {
+                            let light = page.words.contains(&"light");
+                            let now = if what == "switch-look" && !light { "light" } else { what };
+                            page.words.retain(|word| !matches!(*word, "light" | "dark"));
+                            page.words.extend(["light", "dark"].into_iter().filter(|look| *look == now));
+                            let number = page.number;
+                            self.tell(number, crate::app::window::browser_more::news::STATE);
                         }
                         "annotate" if !page.words.contains(&"draft") => page.words.push("draft"),
                         "mute" | "unmute" => {

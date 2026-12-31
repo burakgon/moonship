@@ -81,6 +81,10 @@ const PUNCTUATION: [(&str, &str); 15] = [
 
 const DIGITS: [&str; 10] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 
+/// GDK's numbers for the keys of `NAMED`, in their order.
+#[cfg(target_os = "linux")]
+const GDK: [u32; NAMED.len()] = [0xff52, 0xff54, 0xff51, 0xff53, 0xff0d, 0xff09, 0x20, 0xff08, 0xffff, 0xff1b, 0xff50, 0xff57, 0xff55, 0xff56];
+
 /// The number of an F key, from its character.
 fn function(key: &str) -> Option<usize> {
     let mut chars = key.chars();
@@ -1162,6 +1166,43 @@ pub fn set(map: impl Into<Rc<Keymap>>) {
     NOW.with(|now| *now.borrow_mut() = map.into());
 }
 
+/// The keys of the commands, for the host of pages on Linux, where a site has
+/// what is typed in it: what GDK says is held, the key by its character's
+/// number or by GDK's for one that types none, and the command, which the host
+/// tells the window where a page gives the keys away. After `own` come those
+/// of a person's own lines, and a page gives them all away; with a minus where
+/// it does the same by itself and has keys of its own for that, which come
+/// first. A key the window takes nowhere, as Backspace alone, is not there.
+#[cfg(target_os = "linux")]
+pub fn for_pages(map: &Keymap) -> String {
+    let given = Keymap::of(&[], &ghostty_now());
+    let mut words = [String::from("keys"), String::from(" own")];
+    for ((row, has), had) in table().iter().zip(&map.keys).zip(&given.keys) {
+        for keys in has {
+            let own = !had.iter().any(|had| had.same(keys));
+            let chord = keys.pressed_as();
+            if chord.held == 0 && function(&chord.key).is_none() {
+                continue;
+            }
+            let named = NAMED.iter().position(|named| named.key == chord.key).map(|at| GDK[at]);
+            let key = named.or_else(|| Some(0xffbd + function(&chord.key)? as u32)).or_else(|| chord.key.chars().next().map(u32::from));
+            let held: u32 = [(SHIFT, 1), (CONTROL, 1 << 2), (OPTION, 1 << 3), (COMMAND, 1 << 26)].iter().filter(|(flag, _)| chord.held & flag != 0).map(|(_, mask)| mask).sum();
+            if let Some(key) = key {
+                let after = own && a_page_does(row.command);
+                words[usize::from(own)].push_str(&format!(" {held}:{key}:{}{}", if after { "-" } else { "" }, row.command as isize));
+            }
+        }
+    }
+    words.concat()
+}
+
+/// Whether a page does by itself what a command does, by keys of its own.
+#[cfg(target_os = "linux")]
+fn a_page_does(command: Command) -> bool {
+    use Command::*;
+    matches!(command, Find | FindNext | FindPrevious | Bigger | Smaller | ActualSize | NewTerminal | CloseTerminal | NavigateBack | NavigateForward)
+}
+
 /// The keys a command has now, as its menu shows them.
 pub fn label(command: Command) -> String {
     now().label(command)
@@ -1199,6 +1240,38 @@ mod tests {
         assert_eq!(named("increase_font_size:2"), Some(Command::Bigger));
         assert_eq!(named("new_tab_card"), Some(Command::NewTabCard));
         assert_eq!(named("new_home_terminal"), Some(Command::NewHomeTerminal));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_page_gives_the_window_the_keys_a_person_chose_and_no_others() {
+        fn said(lines: &[&str]) -> (Vec<String>, Vec<String>) {
+            let said = for_pages(&Keymap::of(&lines.iter().map(|line| line.to_string()).collect::<Vec<_>>(), &[]));
+            let (menus, own) = said.strip_prefix("keys ").unwrap().split_once(" own").unwrap();
+            let words = |text: &str| -> Vec<String> { let mut all: Vec<String> = text.split_whitespace().map(String::from).collect(); all.sort_unstable(); all };
+            (words(menus), words(own))
+        }
+        let look = Command::SwitchPageLook as isize;
+        let (menus, own) = said(&[]);
+        assert!(own.is_empty(), "{own:?}");
+        // What a page gives away of the menus' keys: Ctrl and Tab, and
+        // Ctrl+Shift with some letters.
+        let of = |keys: &str| menus.iter().filter_map(|word| word.strip_prefix(keys)?.strip_prefix(':')?.parse().ok()).filter_map(Command::numbered).next();
+        let letters = [("o", Command::GoToTerminal), ("p", Command::Commands), ("t", Command::NewTerminal), ("n", Command::NewWorkspace), ("j", Command::ShowWaitingAgent)];
+        for (letter, command) in letters {
+            assert_eq!(of(&format!("5:{}", u32::from(letter.chars().next().unwrap()))), Some(command), "{letter} in {menus:?}");
+        }
+        assert_eq!((of("4:65289"), of("5:65289")), (Some(Command::NextTerminal), Some(Command::PreviousTerminal)), "{menus:?}");
+        // A person's own are told apart, a function key alone among them. No
+        // key that types or moves by itself is there, whatever a line says.
+        let lines = ["ctrl+alt+k=switch_page_look", "super+shift+ş=switch_page_look", "f7=switch_page_look", "ctrl+alt+arrow_up=switch_page_look", "super+alt+enter=switch_page_look", "backspace=switch_page_look", "ctrl+f=find"];
+        let (_, own) = said(&lines);
+        let mut want: Vec<String> = ["12:107", "5:351", "0:65476", "12:65362", "13:65293"].iter().map(|keys| format!("{keys}:{look}")).collect();
+        want.push(format!("4:102:-{}", Command::Find as isize));
+        want.sort_unstable();
+        assert_eq!(own, want);
+        // Taken from the menus' command, they are nobody's.
+        assert_eq!(said(&["super+shift+p=unbind"]).0.iter().filter(|word| word.starts_with("5:112:")).count(), 0);
     }
 
     #[test]

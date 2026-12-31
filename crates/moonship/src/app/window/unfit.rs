@@ -28,7 +28,7 @@ impl Viewer {
             Command::ShowWaitingAgent => "No agent waits.",
             Command::SwitchConversation => "There is no other conversation to go to.",
             Command::ReopenTab => "There is no closed tab to bring back.",
-            Command::SwitchBrowserProfile => "Open a browser page first.",
+            Command::SwitchBrowserProfile | Command::SwitchPageLook => "Open a browser page first.",
             Command::NavigateBack => "There is nothing to go back to.",
             Command::NavigateForward => "There is nothing to go forward to.",
             Command::SwitchForm => self.one_form(),

@@ -784,9 +784,9 @@ fn make_gtk_key(raw: Ptr, key: u32, hardware: u32, mask: u32, pressed: bool) -> 
     let (base, shifted) = translate_base_shifted(raw, key, hardware);
     let characters = characters_for_key(code, key, held, &base, &shifted);
     let repeat = if pressed {
-        !s.down.borrow_mut().insert(code)
+        !s.down.borrow_mut().insert(hardware)
     } else {
-        s.down.borrow_mut().remove(&code);
+        s.down.borrow_mut().remove(&hardware);
         false
     };
     let consumed = if !raw.is_null() {
@@ -1295,6 +1295,17 @@ pub(super) fn shortcut(key: &Key) -> bool {
     }
     let hit = match_shortcut(&s.menus.borrow(), key, s.browser_commands.get());
     hit.is_some_and(|hit| run(hit, key.repeat))
+}
+
+/// A command by its keys, typed in a page, and the key that was pressed.
+pub(super) fn command(tag: isize, hardware: u32) {
+    let repeats = !state().down.borrow_mut().insert(hardware);
+    run(MatchTarget::Command(tag), repeats);
+}
+
+/// A key let go in a page.
+pub(super) fn released(hardware: u32) {
+    state().down.borrow_mut().remove(&hardware);
 }
 
 /// Does what a key says, which `repeats` where it is held down.

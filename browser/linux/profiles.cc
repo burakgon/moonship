@@ -155,6 +155,9 @@ void CEF_CALLBACK contextOpened(cef_request_context_handler_t *, cef_request_con
           if (context->is_same(context, one.second.context))
             key = one.first;
         }
+    // Chromium offers no site as an app of its own: it would open in a window
+    // Moonship does not have, and no list here would show it.
+    prefer(context, "profile.web_app.install_by_user_enabled", "false");
     releaseCEF(context);
     if (!key.empty())
       settle(key, true);

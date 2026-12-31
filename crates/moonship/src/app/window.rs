@@ -432,6 +432,10 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
             Mode::Control => "bind-test",
             Mode::WindowInput => "bind-window-test",
         })?;
+        let (light, dark) = windows::settings().theme;
+        let _ = window.view().browser(&pages::paints(if app.dark().unwrap_or(true) { &dark } else { &light }));
+        #[cfg(target_os = "linux")]
+        let _ = window.view().browser(&super::shortcuts::for_pages(&super::shortcuts::now()));
         if let Err(reason) = crate::browser::listen() {
             eprintln!("moonship: browser control unavailable: {reason}");
         }
@@ -2807,7 +2811,7 @@ impl Viewer {
                         Command::Browser | Command::BrowserTab | Command::MarkupBrowser | Command::ReopenTab => {
                             self.browser_command(view, command);
                         }
-                        Command::BrowserProfiles | Command::ImportCookies | Command::PrivateBrowser | Command::PointAtElements | Command::SwitchBrowserProfile => self.browser_more_command(view, command),
+                        Command::BrowserProfiles | Command::ImportCookies | Command::PrivateBrowser | Command::PointAtElements | Command::SwitchBrowserProfile | Command::SwitchPageLook => self.browser_more_command(view, command),
                         Command::Help => self.open(HELP),
                         Command::Welcome => self.open_welcome(view, None),
                         Command::SetUpAgents => self.ask_about_agents(view),
@@ -3399,7 +3403,7 @@ impl Viewer {
         if itself && self.main() {
             self.tell_itself();
         }
-        let repaint = self.theme.background != theme.background && self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty());
+        let repaint = self.theme.background != theme.background;
         self.theme = theme;
         if repaint {
             self.paint_pages(view);
@@ -5734,9 +5738,7 @@ impl Viewer {
                 match Theme::named(&name) {
                     Some(theme) => {
                         self.theme = theme;
-                        if self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty()) {
-                            self.paint_pages(view);
-                        }
+                        self.paint_pages(view);
                         view.request_frame();
                         reply(Ok(()));
                     }
