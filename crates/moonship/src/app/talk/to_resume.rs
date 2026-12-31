@@ -234,10 +234,12 @@ mod tests {
         rows.push(Conversation { running: true, ..one("claude", "runs", "/w/orbit", 21) });
         rows.push(Conversation { chat: false, ..one("claude", "terminal-only", "/w/orbit", 22) });
         rows.push(Conversation { went: Some(crate::app::conversations::Went { to: "Work".into(), computer: false }), ..one("claude", "went", "/w/orbit", 23) });
+        // The copy another account has of the one that is open is not.
+        rows.push(Conversation { profile: "claude@home".into(), ..one("claude", "open", "/w/orbit", 2) });
         let ids = |whole| of_folder(&rows, "claude", "/w/orbit", whole).iter().map(|c| c.id.as_str()).collect::<Vec<_>>();
-        assert_eq!(ids(true), ["b", "e", "a"]);
+        assert_eq!(ids(true), ["b", "e", "open", "a"]);
         // Of a folder that is nobody's project only what was said right in it.
-        assert_eq!(ids(false), ["b", "a"]);
+        assert_eq!(ids(false), ["b", "open", "a"]);
         assert!(of_folder(&rows, "pi", "/w/orbit", true).is_empty());
         let many: Vec<Conversation> = (0..20).map(|n| one("claude", &n.to_string(), "/w", n)).collect();
         assert_eq!(of_folder(&many, "claude", "/w", true).len(), MOST);

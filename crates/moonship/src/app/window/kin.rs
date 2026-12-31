@@ -62,6 +62,7 @@ impl Viewer {
             chat: true,
             running: false,
             terminal: other.terminal,
+            listed: !other.profile.is_empty(),
             profile: other.profile,
             journal: false,
             went: None,

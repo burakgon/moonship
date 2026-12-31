@@ -21,8 +21,8 @@ class ConversationsTest {
         val rows = read(told(one, """{"agent":"antigravity","id":"d","title":"Draw","folder":"/v","used":2}"""))
         assertEquals(listOf(
             Conversation("claude", "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d", "Fix \"it\" 🚀 \\ now", "/w/Işık", 1797000400000, chat = true,
-                running = true, terminal = 3),
-            Conversation("antigravity", "d", "Draw", "/v", 2),
+                running = true, terminal = 3, profile = ""),
+            Conversation("antigravity", "d", "Draw", "/v", 2, profile = ""),
         ), rows)
         assertFalse("open in a Terminal of Moonship's: not elsewhere", rows[0].elsewhere)
         assertTrue(rows[0].copy(terminal = null).elsewhere)
@@ -64,10 +64,29 @@ class ConversationsTest {
         val rows = read(told(one, *cut.toTypedArray(), kept))
         assertEquals(listOf("6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d", "k"), rows.map { it.id })
         // A Terminal that cannot be one is not one; a flag is only `true`.
-        assertEquals(Conversation("codex", "k", "Kept", "/w", 4), rows[1])
+        assertEquals(Conversation("codex", "k", "Kept", "/w", 4, profile = ""), rows[1])
         // What is not an answer of this version is none.
         assertEquals(Failure.Unsupported, runCatching { read("""{"version":2,"conversations":[]}""") }.exceptionOrNull()?.let { (it as LinkException).failure })
         assertEquals(Failure.Invalid, runCatching { read("""{"version":1}""") }.exceptionOrNull()?.let { (it as LinkException).failure })
+    }
+
+    /** A person copied the file of a conversation to another account: both have it by one id, and one of them is open. */
+    @Test fun theCopyAnotherAccountHasByTheSameIdIsARowOfItsOwn() {
+        fun row(more: String) = """{"agent":"claude","id":"a","title":"A game studio","folder":"/w","used":4,"chat":true$more}"""
+        val rows = read(told(row(""","terminal":61,"profile":"claude@work""""), row(""","profile":"claude@home""""), row(""), row(""","profile":"claude@home""""),
+            // Whose it is cannot be read: it could not be named to the computer.
+            row(""","profile":7"""), row(""","profile":"a\u001b[2J"""")))
+        assertEquals(listOf("claude@work" to 61, "claude@home" to null, "" to null), rows.map { it.profile to it.terminal })
+        assertEquals(3, rows.map { it.key }.toSet().size)
+        assertTrue(rows[1].same(rows[1].copy(terminal = 9)))
+        assertFalse(rows[1].same(rows[0]) || rows[1].same(rows[2]) || rows[1].same(rows[1].copy(agent = "codex")))
+        // One that is known by its name alone may be either.
+        val named = Conversation("claude", "a", "A game studio", "/w", 4)
+        assertTrue(rows.all { it.same(named) && named.same(it) })
+        // Then it is the one that is open, or the first of them.
+        assertEquals("claude@work", rows.reversed().called("a", "claude")?.profile)
+        assertEquals("claude@home", rows.drop(1).called("a", "claude")?.profile)
+        assertNull(rows.called("a", "codex") ?: rows.called("b", "claude"))
     }
 
     @Test fun aConversationThatGoesOnElsewhereSaysWhere() {
@@ -140,6 +159,30 @@ class ConversationsTest {
         // An answer without a Terminal is no answer.
         val wrong = ProjectDirectory { framed("""{"version":1,"terminal":0}""") }
         assertEquals(Failure.Invalid, (runCatching { wrong.resume(claude, chat = false) }.exceptionOrNull() as LinkException).failure)
+    }
+
+    /** So that the copy of another account, which has the same id, does not go on in its place. */
+    @Test fun aResumeSaysWhoseItIsAndAnOlderComputerIsAskedWithout() = runBlocking {
+        val sent = mutableListOf<List<String>>()
+        var older = false
+        val directory = ProjectDirectory { request ->
+            sent += words(request.frame)
+            if (older && "through" in sent.last()) throw LinkException(Failure.Remote, "Unknown Projects command.")
+            framed("""{"version":1,"terminal":12}""")
+        }
+        val theirs = Conversation("claude", "6f1d", "Fix", "/w", 1, chat = true, profile = "claude@work")
+        directory.resume(theirs, chat = true)
+        directory.resume(theirs.copy(profile = ""), chat = false)
+        assertEquals(listOf(listOf("resume", "claude", "6f1d", "chat", "through", "claude@work"), listOf("resume", "claude", "6f1d", "through", "")), sent)
+        sent.clear()
+        older = true
+        assertEquals(12, directory.resume(theirs, chat = true).terminal)
+        assertEquals(listOf(listOf("resume", "claude", "6f1d", "chat", "through", "claude@work"), listOf("resume", "claude", "6f1d", "chat")), sent)
+        // Any other refusal stands: nothing is sent again.
+        var attempts = 0
+        val refusing = ProjectDirectory { attempts++; throw LinkException(Failure.Remote, "There is no profile called claude@work on this computer.") }
+        assertThrows(LinkException::class.java) { runBlocking { refusing.resume(theirs, chat = true) } }
+        assertEquals(1, attempts)
     }
 
     @Test fun aComputerSaysWhetherItTellsOfConversationsAndAnOlderOneSaysNothing() = runBlocking {

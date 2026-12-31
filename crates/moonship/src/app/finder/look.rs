@@ -99,7 +99,7 @@ impl Told {
 
 /// Which conversation it is, and as it was when it was last used: one that
 /// went on since is read again.
-type Key = (String, String, String, u64);
+type Key = (String, String, String, String, u64);
 
 /// What the computer of a conversation has told of it, or why nothing.
 type Read = Result<Told, String>;
@@ -294,7 +294,7 @@ impl Looks {
     /// Looks at this conversation of a computer, or at none: `place` says
     /// whose it is, and of what.
     pub fn at(&mut self, view: View, of: Option<(&Connection, &Conversation)>, place: impl FnOnce() -> String) {
-        let key = of.map(|(route, c)| (route.name().to_owned(), c.agent.clone(), c.id.clone(), c.used));
+        let key = of.map(|(route, c)| (route.name().to_owned(), c.agent.clone(), c.id.clone(), c.profile.clone(), c.used));
         if self.at.as_ref().map(|at| &at.key) == key.as_ref() {
             return;
         }
@@ -338,9 +338,9 @@ impl Looks {
             return news;
         }
         let (tx, rx) = mpsc::channel();
-        let (route, waker, agent, id) = (at.route.clone(), view.waker(), at.conversation.agent.clone(), at.conversation.id.clone());
+        let (route, waker, conversation) = (at.route.clone(), view.waker(), at.conversation.clone());
         let asked = std::thread::Builder::new().name("conversation-look".into()).spawn(move || {
-            if tx.send(ask(&route, &[&agent, &id])).is_ok() {
+            if tx.send(ask_of(&route, &conversation)).is_ok() {
                 waker.wake();
             }
         });
@@ -440,6 +440,21 @@ impl Looks {
 /// What is said where a computer could not read one.
 pub const UNREAD: &str = "This conversation could not be read.";
 
+/// How a computer from before 0.61 answers what says whose conversation is
+/// meant, which it does not know.
+const TAKES_NO_ACCOUNT: &str = "Name claude";
+
+/// Asks for a look at one that its computer listed, as the account it is of
+/// keeps it.
+pub fn ask_of(route: &Connection, conversation: &Conversation) -> Read {
+    let (own, whose) = ([conversation.agent.as_str(), &conversation.id], conversation.whose());
+    let which: Vec<&str> = own.into_iter().chain(whose.iter().map(String::as_str)).collect();
+    match ask(route, &which) {
+        Err(why) if !whose.is_empty() && why.starts_with(TAKES_NO_ACCOUNT) => ask(route, &own),
+        told => told,
+    }
+}
+
 /// Asks a conversation's computer for a look at it: by its agent and its id, or
 /// by the Terminal that holds it.
 pub fn ask(route: &Connection, which: &[&str]) -> Read {
@@ -477,7 +492,7 @@ mod tests {
     /// A look at a conversation whose computer told this, or has not yet.
     fn looks(told: Option<Read>) -> Looks {
         let conversation = Conversation { agent: "claude".into(), id: "a".into(), title: "The parser drops a row".into(), folder: "/w/orbit".into(), used: NOW - 60_000, ..Conversation::default() };
-        let key: Key = ("local".into(), "claude".into(), "a".into(), conversation.used);
+        let key: Key = ("local".into(), "claude".into(), "a".into(), String::new(), conversation.used);
         let at = At { key: key.clone(), route: Connection::default(), conversation, place: "Claude Code · orbit · mend-parser".into(), since: Instant::now() };
         Looks { at: Some(at), kept: told.into_iter().map(|told| (key.clone(), told)).collect(), ..Looks::default() }
     }

@@ -255,7 +255,8 @@ final class ComputerConversations {
                 ? $0
                 : Conversation(
                     agent: $0.agent, id: $0.id, title: $0.title, folder: $0.folder, used: $0.used, chat: $0.chat,
-                    running: $0.running, terminal: terminal, journal: $0.journal, wentOn: $0.wentOn)
+                    running: $0.running, terminal: terminal, journal: $0.journal, wentOn: $0.wentOn,
+                    profile: $0.profile)
         }
     }
 

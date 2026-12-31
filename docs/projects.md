@@ -908,6 +908,9 @@ middle of an empty chat.
   An agent that [sleeps](agents.md#put-to-sleep) there wakes.
 - One that runs outside Moonship, in another terminal or app, says
   **Running**. It is resumed once it has ended there.
+- One whose file you copied to another of your accounts is two conversations
+  from then on. Each is listed under its own account and goes on there, also
+  while the other is open, and what you say in one is not in the other.
 
 Before one goes on, you can look into it. Stay on its row for a moment, with
 the arrow keys or the pointer, and a card beside the list says what it was
@@ -1021,7 +1024,7 @@ moonship projects files WORKSPACE|FOLDER [KEY]
 moonship projects upload NAME BYTES
 moonship projects upload-part ID OFFSET BASE64
 moonship projects conversations
-moonship projects resume AGENT ID [chat]
+moonship projects resume AGENT ID [chat] [through PROFILE]
 moonship projects settings FOLDER|all [KEY VALUE]
 moonship projects value FOLDER NAME
 moonship projects about FOLDER
@@ -1228,7 +1231,10 @@ moonship projects remove FOLDER [--look | KEY]
   two from 0.29) and `used` is in milliseconds
   since 1970. `"chat":true` is on one that can go on as a chat there,
   `"running":true` on one that a program has open, and
-  `"terminal"` on one open in a Terminal there. `"branch"` (from 0.51) is the
+  `"terminal"` on one open in a Terminal there. `"profile":"claude@work"` is on
+  one kept in that profile's own folder; one in the agent's usual folder has
+  none. A copy of it in another account has the same `id` and is a row of its
+  own. `"branch"` (from 0.51) is the
   branch it was on, where its agent wrote that down, as Claude Code and Codex
   do. `"wentOn":{"to":"Work","of":"account"}` (from 0.54) is on one that goes on
   under another account or, with `"of":"computer"`, on another computer, for as
@@ -1286,6 +1292,13 @@ moonship projects remove FOLDER [--look | KEY]
   command, or as a chat with `chat`, and answers the Terminal as `open` does,
   with `"open":true` where it was open already. It refuses one that runs
   elsewhere. `list` says `"conversations":true` where the computer has them.
+- `conversation AGENT ID`, `conversation-delete` and `resume` take
+  `through PROFILE` after all their other words (from 0.61) and mean the one
+  of that account: PROFILE is the `profile` of its row, or `""` where that has
+  none. Without it `resume` leads to the one that is open. Else they take the
+  one in the agent's usual folder, then the first that a profile has; where
+  several accounts have one by that `id`, `conversation-delete` deletes none and
+  names them.
 - `settings` says a project's own settings with what all projects follow
   (`all`) and Moonship's own (`defaults`), or with `all` those of every
   project on the computer, and changes one: `name`, `color`, `mark`,

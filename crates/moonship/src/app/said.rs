@@ -174,7 +174,7 @@ impl Saying {
         // Further down the list: what came before stays, and one that moved
         // down as another was used is not told twice.
         if let Some(was) = self.found.take() {
-            found.talks.retain(|(c, _)| !was.talks.iter().any(|(had, _)| had.agent == c.agent && had.id == c.id));
+            found.talks.retain(|(c, _)| !was.talks.iter().any(|(had, _)| had.is(c)));
             found.talks.splice(0..0, was.talks);
             // What could not be read before was not searched.
             if let (Some(now), Some(was)) = (&mut found.looked, was.looked.filter(|_| before > 0)) {

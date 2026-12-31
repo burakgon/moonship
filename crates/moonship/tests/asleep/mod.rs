@@ -1176,6 +1176,34 @@ fn no_other_account_is_ever_taken() {
     assert_eq!(ran(&ms)[2], as_whom);
 }
 
+/// Another account has a conversation by the same id, as a copy that a person
+/// made of its file: open there, it keeps nobody from waking in their own.
+#[test]
+fn one_wakes_while_another_account_has_a_copy_by_its_id_open() {
+    let ms = person_of_several();
+    let mut open = ms.command(&["open", "--", "claude@work"]);
+    let mut claude = Claude::opened(&ms, &mut open);
+    claude.falls_asleep();
+    let record = claude.record();
+    let copy = ms.dir.join("home/other/projects").join(record.parent().unwrap().file_name().unwrap()).join(record.file_name().unwrap());
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::copy(&record, &copy).unwrap();
+    // Claude Code finds one by the folder it was had in.
+    let there = ms.dir.join("folder").display().to_string();
+    let other = Claude::typed(&ms, &format!("cd '{there}' && CLAUDE_CONFIG_DIR=~/other claude --resume {}", claude.session));
+    assert_eq!(other.session, claude.session);
+    claude.wakes(3);
+    let as_whom: Vec<String> = ran(&ms).iter().map(|line| line.split(' ').nth(2).unwrap().to_owned()).collect();
+    assert_eq!(as_whom, ["homes/work", "home/other", "homes/work"].map(|home| format!("home={}/{home}", ms.dir.display())));
+    // The same one, open in both, is not started twice.
+    claude.rests();
+    claude.falls_asleep();
+    let twice = Claude::typed(&ms, &format!("cd '{there}' && CLAUDE_CONFIG_DIR={}/homes/work claude --resume {}", ms.dir.display(), claude.session));
+    assert_eq!(Wire::new(&ms).types(&claude.id, b"\r"), 3);
+    let why = format!("Its conversation is open in Terminal {}.", twice.id);
+    claude.tells("error", &format!("It did not wake: {why}"), 4, &why);
+}
+
 #[test]
 fn one_that_did_not_wake_says_why_keeps_its_conversation_and_tries_again() {
     let ms = person_of_several();

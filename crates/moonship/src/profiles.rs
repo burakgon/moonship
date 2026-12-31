@@ -381,6 +381,14 @@ pub fn kept_by(agent: Agent, variables: &[(String, String)]) -> Option<PathBuf> 
     named.or_else(|| Some(whole("HOME")?.join(usual)))
 }
 
+/// The same of the program `pid`, in which `agent` runs or which starts it: by
+/// the variables it was started with itself. None where the system does not
+/// tell those.
+pub fn kept_by_program(agent: Agent, pid: crate::sys::Pid) -> Option<PathBuf> {
+    let variables = crate::sys::variables(pid).into_iter().filter_map(|(name, value)| Some((name, value.into_string().ok()?)));
+    kept_by(agent, &variables.collect::<Vec<_>>())
+}
+
 /// The variable that gives an agent a home of its own, for those whose
 /// login is known to follow it.
 pub fn home_variable(agent: Agent) -> Option<&'static str> {
@@ -1353,6 +1361,12 @@ pub fn runs(id: &str) -> Result<String, String> {
 /// in.
 pub fn homes() -> Vec<(String, Agent, PathBuf)> {
     read().homes()
+}
+
+/// The folder the profile `id` of this computer has its agent keep its own in:
+/// none where it leaves that as it is, or is not there.
+pub fn keeps(id: &str) -> Option<PathBuf> {
+    read().known(id)?.keeps()
 }
 
 /// The agents installed on this computer.

@@ -194,7 +194,7 @@ extension Fleet {
                 let all = try await bridge.conversations()
                 // They went elsewhere meanwhile.
                 guard currentTerminal === before else { return }
-                guard let one = all.first(where: { $0.agent == talk.agent && $0.id == talk.session }) else {
+                guard let one = all.called(talk.session, by: talk.agent) else {
                     notice = String(localized: "“\(talk.name)” is no longer among the conversations.")
                     return
                 }

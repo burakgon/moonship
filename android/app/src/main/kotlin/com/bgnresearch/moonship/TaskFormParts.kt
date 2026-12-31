@@ -409,7 +409,7 @@ private fun TalkNote(host: Computer, chosen: TaskFields) {
 }
 
 /** The conversations a task can add messages to, the last used first. */
-private fun talksOf(host: Computer): List<Conversation> = host.conversations.rows.orEmpty().filter { it.chat }.take(40)
+private fun talksOf(host: Computer): List<Conversation> = host.conversations.rows.orEmpty().filter { it.chat }.distinctBy { it.agent to it.id }.take(40)
 
 /** The conversation that goes on, by its title and its agent. */
 @Composable

@@ -2287,7 +2287,7 @@ mod tests {
     /// All were used at one time, so that each stays where it was told.
     fn talk(title: &str, agent: &str, folder: &str, terminal: Option<u32>, running: bool) -> Conversation {
         static NOW: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64);
-        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: *NOW - 3 * 3_600_000, chat: true, running, terminal, profile: String::new(), journal: false, branch: String::new(), went: None }
+        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: *NOW - 3 * 3_600_000, chat: true, running, terminal, profile: String::new(), listed: true, journal: false, branch: String::new(), went: None }
     }
 
     impl Finder {

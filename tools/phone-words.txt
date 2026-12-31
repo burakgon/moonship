@@ -128,6 +128,10 @@ moonship bridge through NAME [files | web PORT | reach HOST PORT | servers] --ph
 # What asks for a look at a conversation in the wrong words is told it.
 Give the number of a Terminal, or an agent and the id of one of its conversations.
 
+# A command is told it that deletes one which several accounts have, and does not say whose.
+More than one account has this conversation.
+Say whose goes, after its id: %s.
+
 # Codex says it, and Moonship only reads it.
 Updated the following files
 

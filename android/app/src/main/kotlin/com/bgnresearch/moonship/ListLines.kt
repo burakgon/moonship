@@ -826,7 +826,7 @@ private fun TalkFrame(page: ListPage, host: Computer, talk: Conversation, tag: S
     instead: Session? = null, refused: (ResumeNote) -> Unit, room: Dp = 0.dp, name: @Composable (laid: (TextLayoutResult) -> Unit) -> Unit) {
     val book = host.conversations
     val opening = book.opening
-    val mine = opening != null && opening.agent == talk.agent && opening.id == talk.id
+    val mine = opening != null && opening.same(talk)
     val (since, spoken) = when {
         talk.terminal != null -> t(R.string.resume_open) to t(R.string.resume_open_said)
         talk.elsewhere -> t(R.string.resume_running) to t(R.string.resume_running_said)
@@ -838,7 +838,7 @@ private fun TalkFrame(page: ListPage, host: Computer, talk: Conversation, tag: S
         book.press(page.fleet, talk, chat, instead, refused)
     }
     val age = @Composable { if (!mine) Text(since, color = if (talk.terminal != null) Brand.word else ink.quiet, style = ListType.age, maxLines = 1, softWrap = false) }
-    RowFrame(page, "talk/" + host.id + "/" + talk.agent + "/" + tag, tag, listOf(told, about, spoken).joinToString(", "),
+    RowFrame(page, "talk/" + host.id + "/" + talk.key + "/" + tag, tag, listOf(told, about, spoken).joinToString(", "),
         high = if (two) ListSize.tall else ListSize.low, press = if (opening != null) null else ({ go() }),
         menu = if (opening != null || ways.isEmpty()) null else ({
             group {

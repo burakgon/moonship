@@ -226,7 +226,7 @@ internal class ConversationBook(private val host: Computer) {
         host.scope.launch {
             try {
                 val terminal = ProjectDirectory(host::answerTo).resume(row, chat).terminal
-                told = told?.map { if (it.agent == row.agent && it.id == row.id) it.copy(terminal = terminal) else it }
+                told = told?.map { if (it.same(row)) it.copy(terminal = terminal) else it }
                 host.scope.launch { host.projects.refresh() }
                 host.awaitBack { terminal in host.sessions || !waits() }
                 host.awaitOpened(terminal, chat)

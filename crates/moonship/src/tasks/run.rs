@@ -927,8 +927,9 @@ fn marks_tasks(chat: &str, own: &str) -> Result<(), String> {
 pub fn conversation_now(core: &mut UnixStream, agent: &str, id: &str) -> String {
     let closed = J::obj().with("version", 1u64).with("open", false);
     let list = core.try_clone().ok().and_then(|stream| crate::projects::run(stream, false, &["conversations"]).ok()).and_then(|text| J::parse(&text));
-    let found = list.as_ref().and_then(|list| list.arr("conversations").iter().find(|c| c.str("agent") == Some(agent) && c.str("id") == Some(id)).cloned());
-    let terminal = found.and_then(|c| c.num("terminal")).filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
+    // Of two accounts that each have one by that name a run goes to the open one.
+    let mut named = list.iter().flat_map(|list| list.arr("conversations")).filter(|c| c.str("agent") == Some(agent) && c.str("id") == Some(id));
+    let terminal = named.find_map(|c| c.num("terminal")).filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
     let Some(chat) = terminal.and_then(|terminal| Chat::reach_now(terminal).ok()) else { return closed.text() };
     let mut j = J::obj().with("version", 1u64).with("open", true);
     if chat.state.flag("follows") {

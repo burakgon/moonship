@@ -629,7 +629,7 @@ impl Core {
         let own = self.layout.workspaces.get(&id).cloned();
         let (at, row) = self.wakes_elsewhere(id).unwrap_or_else(|| (sleeper.again(), own));
         // Someone opened it by hand meanwhile.
-        if let Some(there) = self.open_elsewhere(id, sleeper.agent.chat_name(), &sleeper.session) {
+        if let Some(there) = self.open_elsewhere(id, sleeper.agent.chat_name(), &sleeper.session, sleeper.keeps().as_deref()) {
             return Err(asleep::open_in(there));
         }
         let (named, extras) = (self.layout.profile(id).to_owned(), self.layout.extras(id).to_owned());

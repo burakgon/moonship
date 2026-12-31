@@ -3893,7 +3893,7 @@ mod tests {
         let lead = form.lead.rect;
         // Three conversations under it do not move it, nor does what is
         // written.
-        let talk = |n: u64| Conversation { agent: "claude".into(), id: n.to_string(), title: format!("Task {n}"), folder: "/work/orbit".into(), used: n, chat: false, running: false, terminal: None, profile: String::new(), journal: false, branch: String::new(), went: None };
+        let talk = |n: u64| Conversation { agent: "claude".into(), id: n.to_string(), title: format!("Task {n}"), folder: "/work/orbit".into(), used: n, chat: false, running: false, terminal: None, profile: String::new(), listed: true, journal: false, branch: String::new(), went: None };
         card.recent.rows = (1..=3).map(talk).collect();
         let form = card.form(&alone(&card, &bar), room());
         assert_eq!((form.lead.rect, form.under.as_ref().map(under::Under::shown)), (lead, Some(3)));

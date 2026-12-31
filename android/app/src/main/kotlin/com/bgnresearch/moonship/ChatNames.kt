@@ -7,6 +7,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import com.bgnresearch.moonship.bridge.called
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -79,7 +80,7 @@ internal fun Fleet.goTo(one: Reached, from: Computer) {
     book.freshen()
     host.scope.launch {
         snapshotFlow { book.awaited }.first { !it }
-        val row = book.rows?.firstOrNull { it.agent == one.agent && it.id == session }
+        val row = book.rows?.called(session, one.agent.orEmpty())
         if (row == null) from.notice = R.string.piece_talk_gone
         else book.press(this@goTo, row) { why ->
             host.scope.launch {

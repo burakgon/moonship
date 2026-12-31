@@ -23,6 +23,9 @@ data class Conversation(
     val journal: Boolean = false,
     /** Where it went on since (0.54). */
     val wentOn: WentOn? = null,
+    /** The account that has it, by the profile it goes on through, as `claude@work`; empty for the one its agent has as it is installed. None of one that is known by
+     * its name alone, and is no row of a computer's list. */
+    val profile: String? = null,
 ) {
     /** The name of the other account, or of the other computer. */
     data class WentOn(val to: String, val computer: Boolean)
@@ -34,6 +37,18 @@ data class Conversation(
 
     /** It runs outside the tabs: then it is not started a second time. */
     val elsewhere get() = running && terminal == null
+
+    /** What no other row of its computer goes by: a copy of it that another account has may have the same id. */
+    val key get() = if (profile.isNullOrEmpty()) "$agent/$id" else "$agent/$id/$profile"
+
+    /** Whether both are the same one of a computer; where one does not say whose it is, by its name. */
+    fun same(other: Conversation) = agent == other.agent && id == other.id && (profile == null || other.profile == null || profile == other.profile)
+}
+
+/** The one that [agent] calls [id], where no more than that is known: of two accounts that each have one by it, the one that is open. */
+fun List<Conversation>.called(id: String, agent: String): Conversation? {
+    val named = filter { it.agent == agent && it.id == id }
+    return named.firstOrNull { it.terminal != null } ?: named.firstOrNull()
 }
 
 /** What `projects resume` answered: the Terminal that has it, and whether it had it before. */
@@ -45,8 +60,7 @@ private val talking = AgentProgram.entries.map { it.chatName }.toSet() + AgentPr
 /** Every row that is whole, in the computer's order (newest first); one it told twice, once. */
 internal fun JSONObject.conversations(): List<Conversation> {
     val rows = getJSONArray("conversations")
-    val seen = HashSet<Pair<String, String>>()
-    return List(rows.length()) { (rows.opt(it) as? JSONObject)?.conversation() }.filterNotNull().filter { seen.add(it.agent to it.id) }
+    return List(rows.length()) { (rows.opt(it) as? JSONObject)?.conversation() }.filterNotNull().distinctBy { it.key }
 }
 
 internal fun JSONObject.conversation(): Conversation? {
@@ -61,8 +75,10 @@ internal fun JSONObject.conversation(): Conversation? {
         is Long -> n
         else -> return null
     }.takeIf { it >= 0 } ?: return null
+    // So is whose it is: a row that would name another's is left out.
+    val profile = if (has("profile")) text("profile")?.takeIf { it.safeLabel(512) } ?: return null else ""
     // A Terminal that cannot be one: the row stays, without it.
     val terminal = (opt("terminal") as? Int)?.takeIf { it > 0 }
     return Conversation(agent, id, title, folder, used, opt("chat") == true, opt("running") == true, terminal, opt("journal") == true,
-        (opt("wentOn") as? JSONObject)?.let { went -> went.written("to", 256).takeIf { it.isNotEmpty() && it.none(Char::isISOControl) }?.let { Conversation.WentOn(it, went.opt("of") == "computer") } })
+        (opt("wentOn") as? JSONObject)?.let { went -> went.written("to", 256).takeIf { it.isNotEmpty() && it.none(Char::isISOControl) }?.let { Conversation.WentOn(it, went.opt("of") == "computer") } }, profile)
 }

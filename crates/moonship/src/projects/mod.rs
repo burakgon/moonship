@@ -277,6 +277,8 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   conversation-delete AGENT ID          delete one for good: what is of it alone goes to
                                         the Trash of its computer; not one that is open
   resume AGENT ID [chat]                resume one in its folder, or show its tab
+                                        where several accounts have one by the same id,
+                                        end these three with: through PROFILE
   settings FOLDER|all [KEY VALUE]       a project's own settings, or those of all
                                         projects here, and change one; --follow
                                         leaves it to the one above
@@ -672,13 +674,15 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if !remote && let [crate::chat::by_name::ASKED, which @ ..] = args {
         return resuming::read(stream, which);
     }
-    if !remote && let ["conversation-delete", agent, id] = args {
-        return resuming::delete(stream, agent, id);
+    if !remote && let ["conversation-delete", agent, id, through @ ..] = args
+        && matches!(through, [] | ["through", _])
+    {
+        return resuming::delete(stream, agent, id, through);
     }
     if !remote && let ["resume", agent, id, how @ ..] = args
-        && matches!(how, [] | ["chat"] | ["chat", "asleep"])
+        && let Some(how) = resuming::How::of(how)
     {
-        return resuming::resume(stream, agent, id, !how.is_empty(), how.len() < 2);
+        return resuming::resume(stream, agent, id, &how);
     }
     if !remote && let ["files", id, key @ ..] = args
         && key.len() <= 1

@@ -67,7 +67,7 @@ internal fun ChatBeginning(room: ChatRoom, session: Session, fleet: Fleet?, abov
             Word(t(R.string.home_show_all), "chat-resume-all") { fleet.resume(host) }
         }
     }, {
-        if (page != null) for (talk in talks) key(talk.agent, talk.id) { TalkLine(page, host, talk, project = null, instead = session) { refusal = it } }
+        if (page != null) for (talk in talks) key(talk.key) { TalkLine(page, host, talk, project = null, instead = session) { refusal = it } }
     }), Modifier.fillMaxSize().padding(vertical = above)) { (tiles, words, heads, lines), constraints ->
         val own = Constraints(maxWidth = (constraints.maxWidth - SIDE.roundToPx() * 2).coerceAtLeast(0))
         val across = Constraints.fixedWidth(minOf(constraints.maxWidth, WIDE.roundToPx()))

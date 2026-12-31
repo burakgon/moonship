@@ -140,7 +140,10 @@ import Testing
         chat.computer.answers["conversations"] = { _ in
             #"""
             {"version":1,"conversations":[
-            {"agent":"claude","id":"a","title":"Fix the login","folder":"/shop","used":1797000000000,"chat":true},
+            {"agent":"claude","id":"a","title":"Fix the login","folder":"/shop","used":1797000000000,"chat":true,
+            "terminal":1,"profile":"claude@work"},
+            {"agent":"claude","id":"a","title":"Fix the login","folder":"/shop","used":1797000000000,"chat":true,
+            "profile":"claude@home"},
             {"agent":"codex","id":"b","title":"Of another agent","folder":"/shop","used":1797000000000,"chat":true}]}
             """#
         }
@@ -158,7 +161,7 @@ import Testing
         try await chat.until { chat.shows("chat-resume") }
         try await chat.press("chat-resume")
         try await chat.until { chat.computer.asked("resume").count == 1 }
-        #expect(chat.computer.asked("resume").first == ["resume", "claude", "a", "chat"])
+        #expect(chat.computer.asked("resume").first == ["resume", "claude", "a", "chat", "through", "claude@home"])
         var layout = chat.host.layout
         layout.rows.append(.terminal(7))
         layout.chats[7] = "c7"

@@ -36,7 +36,7 @@ impl Core {
         let told = J::parse(told).ok_or(crate::projects::UNKNOWN)?;
         let word = |key: &str| told.str(key).unwrap_or_default();
         let (agent, id) = (word("agent"), word("id"));
-        if let Some(terminal) = self.open_elsewhere(0, agent, id) {
+        if let Some(terminal) = self.open_elsewhere(0, agent, id, told.str("profile").and_then(crate::profiles::keeps).as_deref()) {
             return Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) });
         }
         let how = CarriedAs { model: word("model").into(), effort: word("effort").into(), mode: word("mode").into(), first: word("first").into() };

@@ -830,10 +830,13 @@ impl Layout {
     /// Each Terminal whose program reported that it is a chat, with the
     /// chat.
     pub fn chats(&self) -> Vec<(u32, String)> {
-        self.resumes
-            .iter()
-            .filter_map(|(&id, by)| by.values().find_map(|r| crate::chat::opened_by(&r.argv)).map(|chat| (id, chat.to_owned())))
-            .collect()
+        self.chats_by().into_iter().map(|(id, chat, _)| (id, chat)).collect()
+    }
+
+    /// The same, each with the process of the chat.
+    pub fn chats_by(&self) -> Vec<(u32, String, i32)> {
+        let chat = |by: &BTreeMap<i32, Resume>| by.iter().find_map(|(&pid, r)| Some((crate::chat::opened_by(&r.argv)?.to_owned(), pid)));
+        self.resumes.iter().filter_map(|(&id, by)| chat(by).map(|(chat, pid)| (id, chat, pid))).collect()
     }
 
     /// The conversation Terminal `id` shows in an agent's own program. The
@@ -1043,27 +1046,27 @@ impl Layout {
     }
 
     /// Each Terminal's conversation in an agent's own program, with its
-    /// agent: the one it shows, and any its programs told of, a Codex's or
-    /// an Antigravity's no server shows too, so that none is started a
-    /// second time.
-    pub fn held(&self) -> Vec<(u32, &'static str, String)> {
+    /// agent and the process it goes on in: the one it shows, and any its
+    /// programs told of, a Codex's or an Antigravity's no server shows too, so
+    /// that none is started a second time.
+    pub fn held(&self) -> Vec<(u32, &'static str, String, i32)> {
         let ids: BTreeSet<u32> = self.resumes.keys().chain(self.untold.keys()).copied().collect();
         let mut held = Vec::new();
         for id in ids {
-            let shown = self.conversation(id).map(|shown| (shown.agent, shown.session));
+            let shown = self.conversation(id).map(|shown| (shown.agent, shown.session, shown.pid));
             let told = self.resumes_by(id).filter(|(_, r)| r.uid == crate::sys::uid()).filter_map(|(pid, r)| {
                 let argv = crate::resume::trusted(&r.argv).or_else(|| crate::chat::pi_told(pid, &r.argv).map(|id| vec!["pi".into(), "--session".into(), id.into()]))?;
                 match argv.as_slice() {
-                    [agent, how, session] if agent == "claude" && how == "--resume" => Some(("claude", session.clone())),
-                    [agent, how, session, ..] if agent == "codex" && how == "resume" => Some(("codex", session.clone())),
-                    [agent, how, session] if agent == "agy" && how == "--conversation" => Some(("antigravity", session.clone())),
-                    [agent, how, session, ..] if agent == "pi" && how == "--session" => Some(("pi", session.clone())),
+                    [agent, how, session] if agent == "claude" && how == "--resume" => Some(("claude", session.clone(), pid)),
+                    [agent, how, session, ..] if agent == "codex" && how == "resume" => Some(("codex", session.clone(), pid)),
+                    [agent, how, session] if agent == "agy" && how == "--conversation" => Some(("antigravity", session.clone(), pid)),
+                    [agent, how, session, ..] if agent == "pi" && how == "--session" => Some(("pi", session.clone(), pid)),
                     _ => None,
                 }
             });
-            for (agent, session) in shown.into_iter().chain(told) {
-                if !held.iter().any(|(at, a, s)| *at == id && *a == agent && *s == session) {
-                    held.push((id, agent, session));
+            for (agent, session, pid) in shown.into_iter().chain(told) {
+                if !held.iter().any(|(at, a, s, _)| *at == id && *a == agent && *s == session) {
+                    held.push((id, agent, session, pid));
                 }
             }
         }
@@ -2815,7 +2818,7 @@ mod tests {
         assert_eq!(layout.talks(), [(1, old.to_owned())]);
         layout.set_resume(1, 10, told(&[]));
         assert_eq!(layout.conversation(1), Some(Conversation { agent: "pi", pid: 10, session: new.into(), folder: Some("/w".into()) }));
-        assert_eq!((layout.talks(), layout.held()), (vec![(1, new.to_owned())], vec![(1, "pi", new.to_owned())]));
+        assert_eq!((layout.talks(), layout.held()), (vec![(1, new.to_owned())], vec![(1, "pi", new.to_owned(), 10)]));
         // With its first message Pi tells of it itself, and of what it goes
         // to next, or that it is none.
         layout.set_resume(1, 10, told(&["pi", "--session", new]));
@@ -2854,7 +2857,7 @@ mod tests {
         // A Codex that tells nothing, found on its screen.
         layout.add(5);
         layout.show_untold(5, Some(Untold { pid: 15, session: one.replace("001", "005"), folder: "/w".into() }));
-        assert_eq!(layout.held(), [(1, "codex", one.to_owned()), (2, "claude", two.to_owned()), (3, "antigravity", three.to_owned()), (5, "codex", one.replace("001", "005"))]);
+        assert_eq!(layout.held(), [(1, "codex", one.to_owned(), 10), (2, "claude", two.to_owned(), 11), (3, "antigravity", three.to_owned(), 12), (5, "codex", one.replace("001", "005"), 15)]);
         layout.serves(10, true);
         assert_eq!(layout.held().len(), 4, "once, shown and told");
     }

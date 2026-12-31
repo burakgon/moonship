@@ -16,6 +16,7 @@ mod opencode;
 mod pi;
 pub mod said;
 
+use crate::agents::same;
 use crate::chat::js::J;
 use crate::json::quoted;
 use std::collections::{HashMap, HashSet};
@@ -78,15 +79,33 @@ type Place = (&'static Agent, Option<PathBuf>, String);
 /// Every folder conversations are read from: each agent's usual one, then
 /// those of `others`, a folder once whatever it is called.
 fn places(others: &[Elsewhere]) -> Vec<Place> {
-    let usual = AGENTS.iter().map(|agent| (agent, (agent.home)(), String::new())).collect();
+    let usual = AGENTS.iter().map(|agent| (agent, usual(agent), String::new())).collect();
     with_others(usual, others)
+}
+
+/// The variables that say where an agent keeps its own.
+const SAY_WHERE: [&str; 4] = ["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"];
+
+/// The folder `agent` keeps its own in where no profile gives it another. What
+/// a command finds in the Terminal of one is that account's alone: its own are
+/// in a folder of `others`, and go on through it.
+fn usual(agent: &Agent) -> Option<PathBuf> {
+    let given = std::env::var(crate::profiles::KEEP).unwrap_or_default();
+    let given = |name: &str| given.split(',').any(|given| given == name);
+    let own = crate::agents::Agent::offered(agent.name).filter(|_| SAY_WHERE.iter().any(|name| given(name)));
+    let variable = |name: &&str| {
+        let has = std::env::var_os(name);
+        // A shell that says nothing of it hands on what this one has.
+        let value = if given(name) { crate::agents::environment::terminals_variable(name).filter(|said| has.as_ref() != Some(said)) } else { has };
+        Some(((*name).to_owned(), value?.into_string().ok()?))
+    };
+    own.and_then(|own| crate::profiles::kept_by(own, &SAY_WHERE.iter().filter_map(variable).collect::<Vec<_>>())).or_else(agent.home)
 }
 
 fn with_others(mut places: Vec<Place>, others: &[Elsewhere]) -> Vec<Place> {
     for other in others {
         let Some(agent) = agent(&other.agent) else { continue };
-        let same = |known: &Path| known == other.folder || known.canonicalize().is_ok_and(|known| other.folder.canonicalize().is_ok_and(|folder| folder == known));
-        if !places.iter().any(|(of, known, _)| of.name == agent.name && known.as_deref().is_some_and(same)) {
+        if !places.iter().any(|(of, known, _)| of.name == agent.name && known.as_deref().is_some_and(|known| same(known, &other.folder))) {
             places.push((agent, Some(other.folder.clone()), other.profile.clone()));
         }
     }
@@ -285,11 +304,12 @@ pub fn list(others: &[Elsewhere]) -> (Vec<Conversation>, bool) {
 }
 
 /// One that was gone back in goes on as a copy up to there: it is listed once,
-/// where it goes on. What was said after that is found by its words still
-/// ([`said::search`]). One that a program has open is listed for itself.
+/// where it goes on, which is in its own account. What was said after that is
+/// found by its words still ([`said::search`]). One that a program has open is
+/// listed for itself.
 fn once(all: &mut Vec<Conversation>) {
-    let there: HashSet<(&str, String)> = all.iter().map(|c| (c.agent, c.id.clone())).collect();
-    all.retain(|c| c.running || crate::chat::left::goes_on(c.agent, &c.id, c.used).is_none_or(|now| !there.contains(&(c.agent, now))));
+    let there: HashSet<(&str, String, String)> = all.iter().map(|c| (c.agent, c.profile.clone(), c.id.clone())).collect();
+    all.retain(|c| c.running || crate::chat::left::goes_on(c.agent, &c.id, c.used).is_none_or(|now| !there.contains(&(c.agent, c.profile.clone(), now))));
 }
 
 /// Each folder here that an agent worked in, by its newest conversations: with
@@ -354,14 +374,53 @@ fn mark_running(homes: &[Place], all: &mut [&mut Conversation]) {
 /// it says through which profile it goes on, whatever the asker says. A
 /// chat known from its journal alone, by that.
 pub fn find(agent: &str, id: &str, others: &[Elsewhere]) -> Option<Conversation> {
+    find_among(agent, id, &places(others))
+}
+
+/// The same of one account alone, for another may have one by the same name,
+/// as a copy that a person made of its file has: the account that keeps its own
+/// in `folder`, or, where that is none, in its agent's usual one.
+pub fn find_kept_in(agent: &str, id: &str, others: &[Elsewhere], folder: Option<&Path>) -> Option<Conversation> {
+    let mut places = places(others);
+    places.retain(|(_, home, profile)| folder.map_or(profile.is_empty(), |folder| home.as_deref().is_some_and(|home| same(home, folder))));
+    find_among(agent, id, &places)
+}
+
+fn find_among(agent: &str, id: &str, places: &[Place]) -> Option<Conversation> {
     if crate::chat::journal::valid(id) {
         let mut found = journals::find(agent, id, &crate::chat::journal::folders(), moved::is_kept(id))?;
         mark_running(&[], &mut [&mut found]);
         return Some(found);
     }
     let agent = self::agent(agent)?;
-    let kept = |id: &str| places(others).into_iter().filter(|(of, ..)| of.name == agent.name).find_map(|(agent, home, profile)| find_in(agent, &home?, &profile, id));
+    let kept = |id: &str| places.iter().filter(|(of, ..)| of.name == agent.name).find_map(|(agent, home, profile)| find_in(agent, home.as_deref()?, profile, id));
     moved::find(agent.name, id, kept)
+}
+
+/// The folder of its agent that `c` is kept in: none of a chat known from its
+/// journal alone.
+pub fn home_of(c: &Conversation, others: &[Elsewhere]) -> Option<PathBuf> {
+    places(others).into_iter().find(|(of, _, profile)| of.name == c.agent && *profile == c.profile && !c.only_here()).and_then(|(_, home, _)| home)
+}
+
+/// Whether what `agent` has by the name `id` in its folder `one` and in its
+/// folder `other` are two conversations: each account has its own, and one may
+/// be a copy of the other that a person made. Where the two folders share it by
+/// a link, or one of them has none by that name, it is one.
+pub fn two_of_one_name(agent: &str, id: &str, one: &Path, other: &Path) -> bool {
+    let record = |home: &Path| {
+        let read = (self::agent(agent)?.read)(home, &mut Memo::default(), Some(id));
+        read.into_iter().find(|c| c.id == id).map(|c| c.file)
+    };
+    !same(one, other) && record(one).zip(record(other)).is_some_and(|(one, other)| !same(&one, &other))
+}
+
+/// The accounts that have another conversation of `agent` by the name `id` than
+/// the one in its folder `own`: by the profile each goes on through, which is
+/// none for its usual folder.
+pub fn others_by_that_name(agent: &str, id: &str, own: &Path, others: &[Elsewhere]) -> Vec<String> {
+    let another = |(of, home, _): &Place| of.name == agent && home.as_deref().is_some_and(|home| two_of_one_name(agent, id, own, home));
+    places(others).into_iter().filter(another).map(|(.., profile)| profile).collect()
 }
 
 /// Those of `agent` that it calls by a name which begins so, the newest first.
@@ -451,7 +510,13 @@ impl Conversation {
     /// Under which account or on which computer it goes on, where it went there
     /// and nothing was said here since: two of one name are told apart by it.
     fn went_on(&self) -> Option<crate::chat::carry::kept::Carried> {
-        crate::chat::carry::kept::went(self.agent, &self.id).filter(|went| self.used as f64 <= went.at + WRITES)
+        use crate::chat::carry::kept;
+        let went = kept::went(self.agent, &self.id).filter(|went| self.used as f64 <= went.at + WRITES)?;
+        // The one it goes on as knows which account it is from: another may
+        // have one by this name too.
+        let keeps = |profile: &str| Some(profile).filter(|profile| !profile.is_empty()).and_then(crate::profiles::keeps);
+        let own = |from: kept::Carried| from.profile == self.profile || keeps(&from.profile) == keeps(&self.profile);
+        kept::came(self.agent, &went.session).is_none_or(own).then_some(went)
     }
 
     /// As `projects conversations` tells it: whether it can go on as a

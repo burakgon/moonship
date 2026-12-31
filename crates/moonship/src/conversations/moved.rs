@@ -223,10 +223,11 @@ fn join_one(all: &mut Vec<Conversation>, moved: &Moved, journal: impl Fn(&str) -
         (one.journal, one.file) = (Some(journal), PathBuf::new());
     }
     moved.folder.clone_into(&mut one.folder);
-    let mut at = 0;
+    // Another account may have one by that name, which went nowhere.
+    let (profile, mut at) = (one.profile.clone(), 0);
     all.retain(|c| {
         at += 1;
-        at - 1 == shown || !its(c)
+        at - 1 == shown || !its(c) || c.profile != profile
     });
 }
 
@@ -317,6 +318,10 @@ mod tests {
         let mut one = all();
         join_one(&mut one, &moved("codex", "other", &[]), |_| None);
         assert_eq!(shown(&one)[1], ("other", "/home/dev/orbit"));
+        // Another account's by the old name is a copy that went nowhere.
+        let mut one = [all(), vec![Conversation { profile: "claude@home".into(), ..told("claude", "old", "/home/dev", 4) }]].concat();
+        join_one(&mut one, &moved("claude", "new", &["old"]), |_| None);
+        assert_eq!(shown(&one), [("new", "/home/dev/orbit"), ("other", "/home/dev"), ("old", "/home/dev")]);
         // Another agent's of that name is none of it, nor is there one to tell
         // of where nothing is kept.
         let mut one = all();

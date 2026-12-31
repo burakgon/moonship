@@ -144,7 +144,7 @@ struct There {
 
 impl Name<'_> {
     fn there(&self, here: &Here) -> Result<There, String> {
-        let there = |id: &str| There { id: id.to_owned(), terminal: here.terminal(self.agent, id), kept: conversations::find(self.agent, id, &here.others) };
+        let there = |id: &str| There { id: id.to_owned(), terminal: here.terminal(self.agent, id), kept: here.kept(self.agent, id) };
         if super::session_id(self.agent, self.id) || journal::valid(self.id) {
             let whole = there(conversations::moved::now(self.agent, self.id).as_deref().unwrap_or(self.id));
             if whole.terminal.is_some() || whole.kept.is_some() {

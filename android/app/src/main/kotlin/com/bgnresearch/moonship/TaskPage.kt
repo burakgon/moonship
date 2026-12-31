@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import com.bgnresearch.moonship.bridge.called
 import com.bgnresearch.moonship.kit.Answer as Reply
 import com.bgnresearch.moonship.kit.AskBeside
 import com.bgnresearch.moonship.kit.AtFirstLine
@@ -427,7 +428,7 @@ private fun way(host: Computer, run: JSONObject): RunWay? {
     val agent = run.text("agent", 32)
     val session = run.text("session", 512)
     val rows = host.conversations.rows
-    val talk = rows?.firstOrNull { it.agent == agent && it.id == session }
+    val talk = rows?.called(session, agent)
         // Which there are has not been told yet: its computer says then whether this one is.
         ?: if (rows != null || !host.conversations.able || session.isEmpty() || AgentProgram.entries.none { it.chatName == agent }) null
         else Conversation(agent, session, "", "", 0, chat = true)
@@ -439,7 +440,7 @@ private fun way(host: Computer, run: JSONObject): RunWay? {
 /** The conversation that [way] leads to is on its way. */
 private fun opens(host: Computer, way: RunWay?): Boolean {
     val talk = (way as? RunWay.Talk)?.conversation ?: return false
-    return host.conversations.opening?.let { it.agent == talk.agent && it.id == talk.id } == true
+    return host.conversations.opening?.same(talk) == true
 }
 
 /** Where a run that waits for the person can be answered. */

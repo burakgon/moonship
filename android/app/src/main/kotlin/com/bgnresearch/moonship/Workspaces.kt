@@ -176,7 +176,7 @@ private fun WorkspaceList(fleet: Fleet, all: List<Computer>, hosts: List<Compute
                 if (talks.isEmpty()) return@LazyColumn
                 item("talks", "title") { SectionTitle(t(R.string.resume_found)) }
                 for (host in hosts) refusals[host.id]?.let { note -> item("talks-note/" + host.id, "words") { WhyNot(note.words()) } }
-                items(talks, { (host, talk) -> "talk/" + host.id + "/" + talk.agent + "/" + talk.id }, { "talk" }) { (host, talk) ->
+                items(talks, { (host, talk) -> "talk/" + host.id + "/" + talk.key }, { "talk" }) { (host, talk) ->
                     val project = remember(host.projects.listing, talk) { Belongs.of(host.projects.listing, null).project(talk.folder) }
                     TalkLine(page, host, talk, project, on = if (lone != null) null else visibleText(host.profile.name)) { refusals[host.id] = it }
                 }

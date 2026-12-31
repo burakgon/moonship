@@ -1,7 +1,7 @@
 //! A conversation an agent keeps, found in Search, resumed on its
 //! computer: in the tab that has it, or in a new one in its own folder.
 use super::*;
-use crate::app::conversations::{Conversation, Conversations};
+use crate::app::conversations::{Conversation, Conversations, THROUGH};
 use super::kept::Which;
 use super::menu::{Menu, Offer};
 use crate::app::finder::{Belongs, Known};
@@ -69,6 +69,7 @@ impl Viewer {
         if chat {
             args.push("chat".into());
         }
+        args.extend(conversation.whose());
         // A chat in front that holds nothing gives it its place.
         let instead_of = self.gives_its_place(&conversation.folder);
         self.goes_on(&conversation);
@@ -87,7 +88,14 @@ impl Viewer {
         let waker = view.waker();
         let resuming = std::thread::Builder::new().name("resume".into()).spawn(move || {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            let answer = projects::request(&route, &args).and_then(|body| {
+            // A computer of before is not asked whose it is: it takes the one
+            // it finds first.
+            let bare = args.iter().position(|word| *word == THROUGH).map_or(&args[..], |at| &args[..at]);
+            let answer = match projects::request(&route, &args) {
+                Err(reason) if reason == crate::projects::UNKNOWN && bare.len() < args.len() => projects::request(&route, bare),
+                answer => answer,
+            };
+            let answer = answer.and_then(|body| {
                 projects::read(&body)
                     .and_then(|v| projects::number(&body, v.get("terminal")?))
                     .ok_or_else(|| "Check this computer before resuming another conversation.".to_owned())

@@ -100,7 +100,7 @@ private fun Rows(fleet: Fleet, sheet: ResumeSheet, shelf: Shelf, said: SaidSearc
     // Who scrolls looks at the rows.
     LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) keyboard?.hide() } }
     // Other words begin at the first they find; and at its top the list stays there, whatever comes in before the row that was the first.
-    val found = typed to (shelf.here.firstOrNull() ?: shelf.other.firstOrNull() ?: said.found.firstOrNull()?.conversation)?.id
+    val found = typed to (shelf.here.firstOrNull() ?: shelf.other.firstOrNull() ?: said.found.firstOrNull()?.conversation)?.key
     SideEffect {
         val before = sheet.found
         if (before != found && (before?.first != typed || !list.canScrollBackward)) list.requestScrollToItem(0)
@@ -111,7 +111,7 @@ private fun Rows(fleet: Fleet, sheet: ResumeSheet, shelf: Shelf, said: SaidSearc
     val heard = t(R.string.said_title)
     LazyColumn(Modifier.fillMaxSize().fades(16.dp, vertical = true, { if (list.canScrollBackward) 0f else 1f }, { if (list.canScrollForward) 0f else 1f })
         .testTag("resume-rows"), list, contentPadding = PaddingValues(bottom = Measure.margin)) {
-        fun LazyListScope.talks(rows: List<Conversation>) = items(rows, key = { it.agent + "/" + it.id }) { talk ->
+        fun LazyListScope.talks(rows: List<Conversation>) = items(rows, key = { it.key }) { talk ->
             TalkLine(page, sheet.host, talk, belongs.project(talk.folder)) { sheet.refused(fleet, it) }
         }
         val front = belongs.front
@@ -120,7 +120,7 @@ private fun Rows(fleet: Fleet, sheet: ResumeSheet, shelf: Shelf, said: SaidSearc
         if (front != null && shelf.other.isNotEmpty()) item("other") { SectionTitle(other, tag = "resume-other") }
         talks(shelf.other)
         if (said.found.isNotEmpty()) item("said") { SectionTitle(heard, tag = "resume-said") }
-        for (one in said.found) itemsIndexed(one.lines, key = { at, _ -> "said/" + one.conversation.agent + "/" + one.conversation.id + "/" + at }) { at, line ->
+        for (one in said.found) itemsIndexed(one.lines, key = { at, _ -> "said/" + one.conversation.key + "/" + at }) { at, line ->
             SaidLine(page, sheet.host, one.conversation, line, at) { sheet.refused(fleet, it) }
         }
         item("foot") { SaidFoot(said, visibleText(sheet.host.profile.name)) { fleet.openUpdates(sheet.host) } }

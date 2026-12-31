@@ -42,7 +42,7 @@ type Find<'a> = &'a dyn Fn(&str, &str) -> Option<Conversation>;
 /// As `{"do":"kin"}` is answered.
 pub fn told(of: &Of) -> J {
     let here = Here::look();
-    let find = |agent: &str, id: &str| conversations::find(agent, moved::now(agent, id).as_deref().unwrap_or(id), &here.others);
+    let find = |agent: &str, id: &str| here.kept(agent, moved::now(agent, id).as_deref().unwrap_or(id));
     look(of, &journal::folders(), &here, &find)
 }
 

@@ -129,8 +129,8 @@ internal class SaidSearch(question: Question? = null) {
 
     /** Further down its list: what came before stays, and one that moved down as another was used is not told twice. */
     private fun take(answer: SaidAnswer) {
-        val had = found.mapTo(HashSet()) { it.conversation.agent to it.conversation.id }
-        found = found + answer.found.filter { it.conversation.agent to it.conversation.id !in had }
+        val had = found.mapTo(HashSet()) { it.conversation.key }
+        found = found + answer.found.filter { it.conversation.key !in had }
         // What could not be read before was not searched.
         val before = agents?.whole?.takeIf { read > 0 }
         agents = answer.agents?.let { now -> if (before == null) now else now.copy(whole = now.whole.filter { it in before }) }

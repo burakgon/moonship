@@ -27,6 +27,10 @@ pub struct Conversation {
     /// The profile that keeps it, where that is not in its agent's usual
     /// home: `claude@work`. It goes on through it.
     pub profile: String,
+    /// As its computer lists it: whose it is is known then, also where
+    /// `profile` is empty. Of one that is known by its name alone it is not,
+    /// and two accounts may each have one by that.
+    pub listed: bool,
     /// It is known from Moonship's journal of the chat it was: it opens
     /// again as that chat, and in no Terminal.
     pub journal: bool,
@@ -63,9 +67,18 @@ impl Conversation {
 
     /// Whether both are the same one of a computer, as told at two times.
     pub fn is(&self, other: &Conversation) -> bool {
-        (&self.agent, &self.id) == (&other.agent, &other.id)
+        (&self.agent, &self.id) == (&other.agent, &other.id) && (self.profile == other.profile || !self.listed || !other.listed)
+    }
+
+    /// The words that say whose it is, after its agent and its id, where that
+    /// is known. A computer from before 0.61 takes none of them.
+    pub fn whose(&self) -> Vec<String> {
+        if self.listed { vec![THROUGH.to_owned(), self.profile.clone()] } else { Vec::new() }
     }
 }
+
+/// The word before the profile, as `projects` takes it.
+pub const THROUGH: &str = "through";
 
 /// The conversations of an answer, and whose were looked through for them:
 /// none of a computer that does not say it yet.
@@ -177,6 +190,7 @@ pub fn row(row: &J) -> Option<Conversation> {
         running: row.flag("running"),
         terminal,
         profile: text("profile").unwrap_or_default(),
+        listed: true,
         journal: row.flag("journal"),
         went: Went::read(row),
     })
@@ -191,11 +205,16 @@ mod tests {
         let body = r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"Fix \"it\" 🚀","folder":"/w","used":5,"chat":true,"running":true,"terminal":3,"later":1},{"agent":"codex","id":"b","title":"","folder":"/w","used":4},{"agent":"codex","id":"c","title":"Bad\u001b[2J","folder":"/w","used":4},{"agent":"antigravity","id":"d","title":"Draw","folder":"/v","used":2}]}"#;
         let (rows, looked) = read(body).unwrap();
         assert_eq!((rows.len(), looked), (2, None));
-        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, chat: true, running: true, terminal: Some(3), profile: String::new(), journal: false, branch: String::new(), went: None });
+        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, chat: true, running: true, terminal: Some(3), profile: String::new(), listed: true, journal: false, branch: String::new(), went: None });
         assert!(!rows[0].elsewhere() && !rows[1].chat && !rows[1].running && rows[1].terminal.is_none());
         // One another account keeps is told with its profile.
         let (theirs, _) = read(r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"x","folder":"/w","used":5,"profile":"claude@work"}]}"#).unwrap();
         assert_eq!(theirs[0].profile, "claude@work");
+        // By one name they are two, and each says whose it is; one that is
+        // known by its name alone may be either.
+        let known = Conversation { agent: "claude".into(), id: "a".into(), ..Conversation::default() };
+        assert_eq!((rows[0].is(&theirs[0]), theirs[0].is(&theirs[0]), known.is(&rows[0]), known.is(&theirs[0])), (false, true, true, true));
+        assert_eq!((rows[0].whose(), theirs[0].whose(), known.whose()), (vec!["through".to_owned(), String::new()], vec!["through".to_owned(), "claude@work".to_owned()], vec![]));
         // A chat known from its journal, and whose were looked through.
         let (chats, looked) = read(r#"{"version":1,"conversations":[{"agent":"gemini","id":"a","title":"x","folder":"/w","used":5,"chat":true,"journal":true}],"agents":[{"name":"pi","title":"Pi"}]}"#).unwrap();
         assert!(chats[0].journal && chats[0].chat && !theirs[0].journal);

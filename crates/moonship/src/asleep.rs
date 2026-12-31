@@ -14,7 +14,7 @@ use crate::app::page::names_that;
 use crate::chat::js::J;
 use crate::projects;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How an agent stands with sleep, as `wire::Facts::sleep` tells it. Nothing
@@ -300,21 +300,25 @@ pub fn wake(core: &mut UnixStream, ids: &[u32]) -> Vec<u32> {
     ids.iter().copied().filter(|id| projects::access_with(core, &["wake-now", &id.to_string()]).is_ok()).collect()
 }
 
-/// Whether `agent` keeps the conversation `session` where the variables of its
-/// `home` say, each with a value or as one that is not there, and then whether
-/// a program has it. None where it is not found.
-pub fn kept(agent: Agent, session: &str, home: &[(&str, Option<&str>)]) -> Option<bool> {
+/// The folder `agent` keeps its own in by the variables of its `home`, each
+/// with a value or as one that is not there. None of one in whose folder
+/// Moonship keeps nothing.
+pub fn folder(agent: Agent, home: &[(&str, Option<&str>)]) -> Option<PathBuf> {
     let value = |name: &str| match home.iter().find(|(known, _)| *known == name) {
         Some((_, value)) => value.map(str::to_owned),
         None => std::env::var(name).ok(),
     };
-    let folder = match agent {
-        Agent::Antigravity => Path::new(&value("HOME")?).join(crate::antigravity::FOLDER),
-        _ => {
-            let variables: Vec<(String, String)> = ["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"].into_iter().filter_map(|name| Some((name.to_owned(), value(name)?))).collect();
-            crate::profiles::kept_by(agent, &variables)?
-        }
-    };
+    if agent == Agent::Antigravity {
+        return Some(Path::new(&value("HOME")?).join(crate::antigravity::FOLDER));
+    }
+    let variables: Vec<(String, String)> = ["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"].into_iter().filter_map(|name| Some((name.to_owned(), value(name)?))).collect();
+    crate::profiles::kept_by(agent, &variables)
+}
+
+/// Whether `agent` keeps the conversation `session` where the variables of its
+/// `home` say, and then whether a program has it. None where it is not found.
+pub fn kept(agent: Agent, session: &str, home: &[(&str, Option<&str>)]) -> Option<bool> {
+    let folder = folder(agent, home)?;
     let found = crate::conversations::kept_in(agent.chat_name(), &folder, session);
     match agent {
         Agent::Antigravity => found.filter(|_| crate::antigravity::keeps(&folder, session)),

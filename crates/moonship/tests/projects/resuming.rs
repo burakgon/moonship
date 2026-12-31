@@ -141,17 +141,31 @@ fn a_conversation_goes_on_in_the_project_it_was_had_in_and_else_without_one() {
     assert_eq!(rows(super::temps::temps(&host.ok(&["projects", "list"]))), [at(&host.0, home)]);
 }
 
-#[test]
-fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_through_it() {
+/// Claude Code, whose stand-in also writes down the folder it was told to keep
+/// its own in. The computer tells of it, as of the real one, what it was started
+/// with: a Mac does not of its own perl, but of a copy.
+fn claude_of_accounts(host: &Host) {
     use std::os::unix::fs::PermissionsExt;
-    let host = Host::new();
     claude(&host.0);
-    // The stand-in also writes down the folder it was told to keep its own in.
+    if cfg!(target_os = "macos") {
+        fs::copy("/usr/bin/perl", host.0.join("perl")).unwrap();
+    }
     let program = host.0.join(".local/bin/claude");
-    let wrapper = "#!/bin/sh\necho \"claude $* in $(pwd -P)\" >> \"$HOME/started\"\necho \"${CLAUDE_CONFIG_DIR-usual} $*\" >> \"$HOME/kept\"\nexec /usr/bin/perl \"$HOME/claude.pl\" \"$@\"\n";
+    let wrapper = "#!/bin/sh\necho \"claude $* in $(pwd -P)\" >> \"$HOME/started\"\necho \"${CLAUDE_CONFIG_DIR-usual} $*\" >> \"$HOME/kept\"\n[ -x \"$HOME/perl\" ] || exec /usr/bin/perl \"$HOME/claude.pl\" \"$@\"\nexec \"$HOME/perl\" \"$HOME/claude.pl\" \"$@\"\n";
     fs::write(&program, wrapper).unwrap();
     crate::stand_ins::ready_to_run(&program);
     fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// The profile a Terminal runs in, as the layout tells it.
+fn profile(host: &Host, terminal: u64) -> Option<String> {
+    host.ok(&["layout"]).lines().find_map(|line| line.strip_prefix(&format!("profile {terminal} ")).map(str::to_owned))
+}
+
+#[test]
+fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_through_it() {
+    let host = Host::new();
+    claude_of_accounts(&host);
     let orbit = host.0.join("Orbit");
     fs::create_dir(&orbit).unwrap();
     let orbit = orbit.to_str().unwrap().to_owned();
@@ -165,8 +179,7 @@ fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_throug
     let kept = work.join(".claude");
     assert_eq!(host.ok(&["profiles", "add", "claude", "Work"]), "claude@work");
     host.ok(&["profiles", "set", "claude@work", "home", kept.to_str().unwrap()]);
-    // Which profile a Terminal runs in, as the layout tells it.
-    let profile = |terminal: u64| host.ok(&["layout"]).lines().find_map(|line| line.strip_prefix(&format!("profile {terminal} ")).map(str::to_owned));
+    let profile = |terminal: u64| profile(&host, terminal);
     let through = r#","profile":"claude@work""#;
     let all = |terminals: [&str; 3]| {
         format!(
@@ -222,6 +235,113 @@ fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_throug
     until(|| said().matches(&format!("--resume {ONE}\n")).count() == 2);
     assert_eq!(said().matches(&format!("usual --resume {ONE}\n")).count(), 2, "{}", said());
     assert_eq!(profile(again), None);
+}
+
+/// A person copied the file of a conversation to another account, so that both
+/// have one by the same id. They are two: with one open the other is still one
+/// to resume, each is led to its own Terminal and told as its own account keeps
+/// it, and one is deleted without anything of the other.
+#[test]
+fn a_copy_that_another_account_has_by_the_same_id_is_one_of_its_own() {
+    let host = Host::new();
+    claude_of_accounts(&host);
+    let orbit = host.0.join("Orbit");
+    fs::create_dir(&orbit).unwrap();
+    let orbit = orbit.to_str().unwrap().to_owned();
+    fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{{orbit:?}:{{"hasTrustDialogAccepted":true}}}}}}"#)).unwrap();
+    // In the usual folder, in Work's and in Home's, whose is the newest.
+    let homes = [host.0.clone(), host.0.join("work"), host.0.join("home")];
+    let whose = ["", "claude@work", "claude@home"];
+    let used = 1_797_000_400_000;
+    for (at, home) in homes.iter().enumerate() {
+        claude_conversation(home, &orbit, ONE, "A game studio", "The studio", used + at as u64);
+    }
+    for (name, home) in [("Work", &homes[1]), ("Home", &homes[2])] {
+        host.ok(&["profiles", "add", "claude", name, "home", home.join(".claude").to_str().unwrap()]);
+    }
+    // The list, with what is told of each in the order of `whose`.
+    let row = |at: usize, more: &str| {
+        let profile = if whose[at].is_empty() { String::new() } else { format!(r#","profile":"{}""#, whose[at]) };
+        listed("claude", ONE, "The studio", &orbit, used + at as u64, &format!("{CHAT}{more}{profile}"))
+    };
+    let all = |[usual, work, home]: [&str; 3]| format!(r#"{{"version":1,"conversations":[{},{},{}],{LOOKED}}}"#, row(2, home), row(1, work), row(0, usual));
+    let conversations = || host.ok(&["projects", "conversations"]);
+    let at = |terminal: u64| format!(r#","terminal":{terminal}"#);
+    assert_eq!(conversations(), all(["", "", ""]));
+    // As a program in Work's Terminal asks: the usual folder is read as well,
+    // and what Work has is told as Work's.
+    let of_work = |args: &[&str]| {
+        let out = host.command(args).env("CLAUDE_CONFIG_DIR", homes[1].join(".claude")).env("MOONSHIP_PROFILE_KEEP", "CLAUDE_CONFIG_DIR").output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+    };
+    assert_eq!(of_work(&["projects", "conversations"]), all(["", "", ""]));
+
+    let resume = |more: &[&str]| host.ok(&[&["projects", "resume", "claude", ONE], more].concat());
+    let read = |terminal: u64| String::from_utf8_lossy(&host.run(&["chat", "read", &terminal.to_string(), "--json"]).stdout).contains("A game studio");
+    // Work's is open: the two others are there to go on with, before its agent
+    // told of it and after.
+    let work = integer(&resume(&["chat", "through", "claude@work"]), "terminal");
+    assert_eq!(conversations(), all(["", &at(work), ""]));
+    until(|| read(work));
+    assert_eq!(conversations(), all(["", &at(work), ""]));
+    // So each goes on in a Terminal of its own, through its own account.
+    let home = integer(&resume(&["chat", "through", "claude@home"]), "terminal");
+    let usual = integer(&resume(&["chat", "through", ""]), "terminal");
+    until(|| read(home) && read(usual));
+    assert_eq!([usual, work, home].map(|terminal| profile(&host, terminal)), [None, Some("claude@work".into()), Some("claude@home".into())]);
+    until(|| conversations() == all([&at(usual), &at(work), &at(home)]));
+    // Asked for again, each is where it is; and looked at, by its account or by
+    // its Terminal, it is that account's.
+    for (at, terminal) in [usual, work, home].into_iter().enumerate() {
+        assert_eq!(resume(&["chat", "through", whose[at]]), format!(r#"{{"version":1,"terminal":{terminal},"open":true}}"#));
+        let there = format!(r#""record":"{}/.claude/projects/"#, homes[at].display());
+        for which in [&["claude", ONE, "through", whose[at]][..], &[&terminal.to_string()]] {
+            let look = host.ok(&[&["projects", "conversation"], which].concat());
+            assert!(look.contains(&there), "{which:?}: {look}");
+        }
+    }
+    // An account that is none, or another agent's, has none of it.
+    host.ok(&["profiles", "add", "codex", "Work"]);
+    for named in ["claude@gone", "codex@work"] {
+        assert_eq!(host.fails(&["projects", "resume", "claude", ONE, "chat", "through", named]), format!("moonship: There is no profile called {named} on this computer.\n"));
+    }
+
+    // Opened by a command it is as well known whose it is, as a chat and in
+    // Claude Code's own program.
+    host.ok(&["close", &home.to_string()]);
+    until(|| conversations() == all([&at(usual), &at(work), ""]));
+    let opened = host.command(&["open", "--tab", "--", "chat:claude@home", "--resume", ONE]).current_dir(&orbit).output().unwrap();
+    let home: u64 = String::from_utf8(opened.stdout).unwrap().trim().parse().unwrap();
+    until(|| conversations() == all([&at(usual), &at(work), &at(home)]));
+    host.ok(&["close", &home.to_string()]);
+    until(|| conversations() == all([&at(usual), &at(work), ""]));
+    let home = integer(&resume(&["through", "claude@home"]), "terminal");
+    until(|| fs::read_to_string(host.0.join("kept")).unwrap().contains(&format!("{}/.claude --resume {ONE}\n", homes[2].display())));
+    until(|| conversations() == all([&at(usual), &at(work), &format!(r#","running":true{}"#, at(home))]));
+
+    // One of several goes only once it is said whose, and not while that one is
+    // open. What the two others have stays, also what Moonship keeps of their
+    // chats.
+    let delete = |more: &[&str]| host.run(&[&["projects", "conversation-delete", "claude", ONE], more].concat());
+    let refused = |more: &[&str]| String::from_utf8(delete(more).stderr).unwrap();
+    assert_eq!(refused(&[]), "moonship: More than one account has this conversation. Say whose goes, after its id: through \"\" or through claude@work or through claude@home.\n");
+    assert_eq!(refused(&["through", "claude@home"]), "moonship: This conversation is open in a tab. Close that first.\n");
+    host.ok(&["close", &home.to_string()]);
+    let chats = || fs::read_dir(host.0.join(CHATS)).unwrap().flatten().filter(|file| file.path().extension().is_some_and(|ending| ending == "jsonl")).count();
+    assert_eq!(chats(), 4);
+    until(|| delete(&["through", "claude@home"]).status.success());
+    let two = format!(r#"{{"version":1,"conversations":[{},{}],{LOOKED}}}"#, row(1, &at(work)), row(0, &at(usual)));
+    assert_eq!(conversations(), two);
+    assert!(read(work) && read(usual));
+    // Whose the closed chats were is written nowhere: they stay, too.
+    assert_eq!(chats(), 4);
+    // Work's gone as well, the last one is anybody's who asks for it.
+    host.ok(&["close", &work.to_string()]);
+    until(|| delete(&["through", "claude@work"]).status.success());
+    assert_eq!(refused(&[]), "moonship: This conversation is open in a tab. Close that first.\n");
+    host.ok(&["close", &usual.to_string()]);
+    until(|| delete(&[]).status.success());
+    assert_eq!((conversations(), chats()), (format!(r#"{{"version":1,"conversations":[],{LOOKED}}}"#), 0));
 }
 
 /// The copy of a conversation that goes on as another account opens beside it,

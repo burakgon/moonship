@@ -144,6 +144,12 @@ impl Sleeper {
         super::sleep::Again { folder: self.folder.clone(), command: self.command.clone(), words: self.words.clone(), there: self.there }
     }
 
+    /// The folder its agent keeps its own in, by the variables it had.
+    pub fn keeps(&self) -> Option<PathBuf> {
+        let home: Vec<(&str, Option<&str>)> = self.home.iter().map(|(name, value)| (name.as_str(), value.as_deref())).collect();
+        crate::asleep::folder(self.agent, &home)
+    }
+
     /// Where its whole conversation is, if it could be kept.
     pub fn conversation(&self) -> Option<PathBuf> {
         conversation(&self.key)

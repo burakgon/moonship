@@ -230,6 +230,48 @@ fn a_new_chat_offers_the_old_conversations_of_its_agent_under_its_field() {
     see(&mut app, "\nsearch conversations ");
 }
 
+/// A person copied the file of a conversation to another account and has the
+/// first one open still. An empty chat of the other account offers its copy
+/// under its field, and a press goes on with it there, beside that one.
+#[test]
+fn a_new_chat_offers_the_copy_its_account_has_of_one_that_is_open_in_another() {
+    let host = Client::new();
+    let (orbit, ..) = made_up(&host);
+    let mut profiles = String::new();
+    for name in ["Work", "Home"] {
+        let home = host.0.join(format!("of-{name}"));
+        claude_conversation(&home, &orbit, HELD, "Sort the list", "List sorting", now() - 31 * MINUTE);
+        profiles += &format!("[claude@{}]\nname = {name}\nhome = {}\n", name.to_lowercase(), home.join(".claude").display());
+    }
+    fs::create_dir_all(host.0.join("config")).unwrap();
+    fs::write(host.0.join("config/profiles"), profiles).unwrap();
+    let open = |profile: &str| -> Option<String> {
+        let list = host.ok(&["projects", "conversations"]);
+        let row = list.split(r#"{"agent":"#).find(|row| row.contains(HELD) && row.contains(&format!(r#""profile":"{profile}""#)))?;
+        Some(row.split_once(r#""terminal":"#)?.1.split(',').next()?.to_owned())
+    };
+    host.ok(&["projects", "resume", "claude", HELD, "chat", "through", "claude@work"]);
+    until(|| open("claude@work").is_some());
+    let mut app = window(&host);
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code · Home"));
+    app.pick("Claude Code · Home");
+    let rows = |app: &mut App| -> Vec<String> {
+        let scene = app.scene();
+        scene.lines().filter_map(|line| line.strip_prefix("talk-dock resume-")).filter(|line| !line.starts_with("all ")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect()
+    };
+    // Its own first; that of the usual account says whose it is.
+    until(|| rows(&mut app).len() == 2);
+    let shown = rows(&mut app);
+    assert!(shown[0].starts_with("claude | Flaky bridge test | Claude Code · 1") && shown[1].starts_with("claude | List sorting | 3"), "{shown:?}");
+    let work = open("claude@work").unwrap();
+    app.click("talk-dock resume-1");
+    until(|| open("claude@home").is_some());
+    let home = open("claude@home").unwrap();
+    assert_eq!((home != work, open("claude@work")), (true, Some(work)));
+    until(|| app.scene().contains(&format!("\ntalk-composer {home} ")));
+    assert!(host.ok(&["layout"]).lines().any(|line| line == format!("profile {home} claude@home")));
+}
+
 #[test]
 fn the_list_to_resume_from_is_as_tall_as_its_conversations_and_its_top_stays() {
     let host = Client::new();

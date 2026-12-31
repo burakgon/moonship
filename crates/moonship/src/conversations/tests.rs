@@ -506,6 +506,38 @@ fn one_a_live_program_holds_is_running_by_each_agents_own_sign() {
 }
 
 #[test]
+fn two_accounts_have_two_of_one_name_unless_a_link_makes_them_one() {
+    let home = Home::new("one-name");
+    let kept = |account: &str| home.write(&format!("{account}/projects/-w-orbit/{ONE}.jsonl"), &(person("/w/orbit", "A game studio") + "\n"));
+    let folder = |account: &str| home.0.join(account);
+    kept("work");
+    kept("copy");
+    let two = |one: &str, other: &str| two_of_one_name("claude", ONE, &folder(one), &folder(other));
+    assert!(two("work", "copy") && two("copy", "work"));
+    // One account is one, also by another way to its folder.
+    std::os::unix::fs::symlink(folder("work"), folder("work-too")).unwrap();
+    assert!(!two("work", "work") && !two("work", "work-too"));
+    // Two that keep their conversations in one place, all or this one, which
+    // is not listed of the account that has a link to it alone.
+    std::fs::create_dir_all(folder("all")).unwrap();
+    std::os::unix::fs::symlink(folder("work").join("projects"), folder("all/projects")).unwrap();
+    std::fs::create_dir_all(folder("this/projects/-w-orbit")).unwrap();
+    std::os::unix::fs::symlink(folder(&format!("work/projects/-w-orbit/{ONE}.jsonl")), folder(&format!("this/projects/-w-orbit/{ONE}.jsonl"))).unwrap();
+    assert!(!two("work", "all") && two("copy", "all") && !two("work", "this"));
+    // Where one has none by that name nobody can tell, and it may be the same.
+    std::fs::create_dir_all(folder("empty/projects")).unwrap();
+    assert!(!two("work", "empty") && !two("empty", "work") && !two("work", "gone"));
+    let other = |profile: &str, account: &str| Elsewhere { profile: profile.into(), agent: "claude".into(), folder: folder(account) };
+    let others = [other("claude@work", "work"), other("claude@copy", "copy"), other("claude@all", "all"), other("claude@empty", "empty")];
+    assert_eq!(others_by_that_name("claude", ONE, &folder("work"), &others), ["claude@copy"]);
+    assert_eq!(others_by_that_name("claude", ONE, &folder("copy"), &others), ["claude@work", "claude@all"]);
+    // By its account it is that one's, and by none the first.
+    let whose = |folder: Option<&str>| find_kept_in("claude", ONE, &others, folder.map(|account| home.0.join(account)).as_deref()).map(|c| c.profile);
+    assert_eq!((whose(Some("work")).as_deref(), whose(Some("copy")).as_deref(), whose(Some("empty")), whose(None)), (Some("claude@work"), Some("claude@copy"), None, None));
+    assert_eq!(find("claude", ONE, &others).map(|c| (home_of(&c, &others), c.profile)), Some((Some(folder("work")), "claude@work".to_owned())));
+}
+
+#[test]
 fn a_title_is_one_line_of_at_most_120_characters_that_shows() {
     assert_eq!(titled("\n\n  first\u{1b}[31m line \u{202e}here\nsecond").as_deref(), Some("first[31m line here"));
     let long = "ğ".repeat(119) + "👩‍💻 and more";

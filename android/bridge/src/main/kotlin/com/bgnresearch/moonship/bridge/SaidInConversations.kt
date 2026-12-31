@@ -41,11 +41,11 @@ val LinkException.unknownThere get() = failure == Failure.Remote && detail == Re
 
 internal fun JSONObject.saidAnswer(): SaidAnswer {
     fun count(name: String) = (opt(name) as? Int ?: 0).coerceAtLeast(0)
-    val seen = HashSet<Pair<String, String>>()
+    val seen = HashSet<String>()
     // What is not whole is left out, and the others stay; one it told twice is one.
     val found = getJSONArray("conversations").objects().mapNotNull { row ->
         val lines = (row.opt("hits") as? JSONArray).objects().mapNotNull { it.saidMessage() }
-        row.conversation()?.takeIf { lines.isNotEmpty() && seen.add(it.agent to it.id) }?.let { SaidConversation(it, lines) }
+        row.conversation()?.takeIf { lines.isNotEmpty() && seen.add(it.key) }?.let { SaidConversation(it, lines) }
     }
     return SaidAnswer(found, count("read"), count("of"), (opt("agents") as? JSONArray)?.searched())
 }

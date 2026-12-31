@@ -503,9 +503,11 @@ impl Core {
     }
 
     /// Which conversation each Terminal holds: in an agent's own program,
-    /// and in a chat, whose conversation its file tells.
+    /// and in a chat, whose conversation its file tells. And whose it is, for
+    /// two accounts may each have one by the same name: by the program that has
+    /// it (`pid`), or by the folder its agent keeps its own in (`home`).
     fn holding(&mut self) -> String {
-        let mut held = self.layout.held();
+        let held = self.layout.held();
         let told: BTreeSet<u32> = held.iter().map(|(terminal, ..)| *terminal).collect();
         let terminals = &self.terminals;
         // Until its agent tells, and a short while at most: one that never
@@ -513,12 +515,13 @@ impl Core {
         self.resuming.retain(|terminal, (.., since)| {
             !told.contains(terminal) && since.elapsed() < COMES && terminals.get(terminal).is_some_and(|t| t.exit_status.is_none())
         });
-        held.extend(self.resuming.iter().map(|(terminal, (agent, id, _))| (*terminal, *agent, id.clone())));
-        let held = held.into_iter().map(|(terminal, agent, id)| format!(r#"{{"terminal":{terminal},"agent":"{agent}","id":{}}}"#, crate::json::quoted(&id)));
+        let held = held.into_iter().map(|(terminal, agent, id, pid)| format!(r#"{{"terminal":{terminal},"agent":"{agent}","id":{},"pid":{pid}}}"#, crate::json::quoted(&id)));
+        let home = |home: Option<PathBuf>| home.map_or_else(String::new, |home| format!(r#","home":{}"#, crate::json::quoted(&home.to_string_lossy())));
+        let coming = self.resuming.iter().map(|(terminal, (agent, id, _))| format!(r#"{{"terminal":{terminal},"agent":"{agent}","id":{}{}}}"#, crate::json::quoted(id), home(self.opened_through(*terminal))));
         // One that sleeps has its conversation still, and is woken for it.
-        let asleep = self.sleepers().map(|(terminal, sleeper)| format!(r#"{{"terminal":{terminal},"agent":"{}","id":{},"asleep":{}}}"#, sleeper.agent.chat_name(), crate::json::quoted(&sleeper.session), sleeper.sleeps()));
-        let held = held.chain(asleep);
-        let chats = self.layout.chats().into_iter().map(|(terminal, chat)| format!(r#"{{"terminal":{terminal},"chat":{}}}"#, crate::json::quoted(&chat)));
+        let asleep = self.sleepers().map(|(terminal, sleeper)| format!(r#"{{"terminal":{terminal},"agent":"{}","id":{},"asleep":{}{}}}"#, sleeper.agent.chat_name(), crate::json::quoted(&sleeper.session), sleeper.sleeps(), home(sleeper.keeps())));
+        let held = held.chain(coming).chain(asleep);
+        let chats = self.layout.chats_by().into_iter().map(|(terminal, chat, pid)| format!(r#"{{"terminal":{terminal},"chat":{},"pid":{pid}}}"#, crate::json::quoted(&chat)));
         // Where the profiles have their agents keep their own: the worker
         // that reads conversations reads them there too, by this one file.
         let homes: Vec<String> = crate::profiles::read()
@@ -530,13 +533,22 @@ impl Core {
         format!(r#"{{"version":1,"held":[{}],"chats":[{}]{homes}}}"#, held.collect::<Vec<_>>().join(","), chats.collect::<Vec<_>>().join(","))
     }
 
+    /// The folder that the agent of Terminal `id` keeps its own in, by the
+    /// profile it was opened through: none where that leaves it as it is.
+    fn opened_through(&self, id: u32) -> Option<PathBuf> {
+        Some(self.layout.profile(id)).filter(|profile| !profile.is_empty()).and_then(crate::profiles::keeps)
+    }
+
     /// The Terminal other than `id` that has the conversation `session` of
     /// `agent`, as `chatAgents` names it: in the agent's own program, told or
-    /// on its way there, or in a chat. One asleep has it for itself.
-    pub(super) fn open_elsewhere(&self, id: u32, agent: &str, session: &str) -> Option<u32> {
-        let held = self.layout.held().into_iter().find(|(there, a, s)| *there != id && *a == agent && s == session).map(|(there, ..)| there);
-        let coming = || self.resuming.iter().find(|(there, (a, s, since))| **there != id && *a == agent && s == session && since.elapsed() < COMES && self.live(**there)).map(|(there, _)| *there);
-        let chat = || self.layout.chats().into_iter().find(|(there, chat)| self.live(*there) && crate::chat::journal::session(chat).is_some_and(|(a, s)| a == agent && s == session)).map(|(there, _)| there);
+    /// on its way there, or in a chat. One asleep has it for itself. Kept in
+    /// `home`, it is not the one that another account has by the same name.
+    pub(super) fn open_elsewhere(&self, id: u32, agent: &str, session: &str, home: Option<&Path>) -> Option<u32> {
+        let another = |theirs: Option<PathBuf>| home.zip(theirs.as_deref()).is_some_and(|(own, theirs)| crate::conversations::two_of_one_name(agent, session, own, theirs));
+        let by = |pid| crate::agents::Agent::offered(agent).and_then(|agent| crate::profiles::kept_by_program(agent, pid));
+        let held = self.layout.held().into_iter().find(|(there, a, s, pid)| *there != id && *a == agent && s == session && !another(by(*pid))).map(|(there, ..)| there);
+        let coming = || self.resuming.iter().find(|(there, (a, s, since))| **there != id && *a == agent && s == session && since.elapsed() < COMES && self.live(**there) && !another(self.opened_through(**there))).map(|(there, _)| *there);
+        let chat = || self.layout.chats_by().into_iter().find(|(there, chat, pid)| self.live(*there) && crate::chat::journal::session(chat).is_some_and(|(a, s)| a == agent && s == session) && !another(by(*pid))).map(|(there, ..)| there);
         held.or_else(coming).or_else(chat)
     }
 
@@ -550,7 +562,7 @@ impl Core {
         if let Some(profile) = again.through.filter(|to| *to == own).and_then(|to| crate::profiles::read().known(to)) {
             return Err(crate::chat::carried_already(&profile));
         }
-        if let Some(terminal) = self.open_elsewhere(0, agent, id) {
+        if let Some(terminal) = self.open_elsewhere(0, agent, id, again.through.and_then(crate::profiles::keeps).as_deref()) {
             return Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) });
         }
         self.resume_conversation(agent, id, folder, again)

@@ -16,13 +16,16 @@ pub(super) struct Sought {
 }
 
 /// The one of `rows` that `talked` is: by its whole name, or by the letters
-/// that name begins with where they are no other's.
+/// that name begins with where they are no other's. Of two accounts that each
+/// have one by that name it is the one that is open.
 fn found(rows: Vec<Conversation>, talked: &Talked) -> Option<Conversation> {
     let mut like: Vec<Conversation> = rows.into_iter().filter(|row| row.agent == talked.agent && row.id.starts_with(&talked.session)).collect();
-    match like.iter().position(|row| row.id == talked.session) {
-        Some(whole) => Some(like.swap_remove(whole)),
-        None => like.pop().filter(|_| like.is_empty()),
+    if like.iter().any(|row| row.id == talked.session) {
+        like.retain(|row| row.id == talked.session);
     }
+    let one = like.windows(2).all(|two| two[0].id == two[1].id);
+    let open = like.iter().position(|row| row.terminal.is_some()).unwrap_or(0);
+    (one && !like.is_empty()).then(|| like.swap_remove(open))
 }
 
 impl Viewer {
@@ -80,7 +83,7 @@ mod tests {
     /// another agent's.
     #[test]
     fn a_conversation_is_found_by_its_name_or_by_the_letters_it_begins_with() {
-        let row = |agent: &str, id: &str| Conversation { agent: agent.into(), id: id.into(), title: id.into(), folder: String::new(), used: 0, chat: true, running: false, terminal: None, profile: String::new(), journal: false, branch: String::new(), went: None };
+        let row = |agent: &str, id: &str| Conversation { agent: agent.into(), id: id.into(), title: id.into(), folder: String::new(), used: 0, chat: true, running: false, terminal: None, profile: String::new(), listed: true, journal: false, branch: String::new(), went: None };
         let rows = || vec![row("claude", "3f2a9c1e-7a10"), row("claude", "3f2a9c1e"), row("claude", "3f2b"), row("codex", "77")];
         let find = |agent: &str, session: &str| found(rows(), &Talked { name: "Mend".into(), on: None, agent: agent.into(), session: session.into() }).map(|row| row.id);
         assert_eq!(find("claude", "3f2a9c1e").as_deref(), Some("3f2a9c1e"));
@@ -88,5 +91,11 @@ mod tests {
         assert_eq!(find("claude", "3f2").as_deref(), None);
         assert_eq!(find("claude", "77"), None);
         assert_eq!(find("codex", "7").as_deref(), Some("77"));
+        // Two accounts have one by that name: the one that is open is meant,
+        // and of two that are closed the first.
+        let of = |profile: &str, terminal: Option<u32>| Conversation { profile: profile.into(), terminal, ..row("pi", "9c4d") };
+        let whose = |rows: Vec<Conversation>, session: &str| found(rows, &Talked { name: "Mend".into(), on: None, agent: "pi".into(), session: session.into() }).map(|row| row.profile);
+        assert_eq!(whose(vec![of("pi@home", None), of("pi@work", Some(7))], "9c4d").as_deref(), Some("pi@work"));
+        assert_eq!(whose(vec![of("pi@home", None), of("pi@work", None)], "9c").as_deref(), Some("pi@home"));
     }
 }

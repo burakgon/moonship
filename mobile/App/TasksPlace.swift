@@ -811,9 +811,7 @@ struct TaskPage: View {
     private func way(_ run: TaskRun) -> Way? {
         let terminal = TerminalID(run.terminal)
         if run.terminal > 0, host.terminals[terminal] != nil { return .tab(terminal) }
-        if !run.session.isEmpty,
-            let talk = host.conversations.rows?.first(where: { $0.agent == run.agent && $0.id == run.session })
-        {
+        if !run.session.isEmpty, let talk = host.conversations.rows?.called(run.session, by: run.agent) {
             return .talk(talk)
         }
         return run.workspace.isEmpty

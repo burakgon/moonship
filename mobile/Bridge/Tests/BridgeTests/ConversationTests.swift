@@ -94,13 +94,32 @@ private func row(
     #expect(read.filter(\.chat).count == 58)
 }
 
+/// A person copied the file of a conversation to another account: both have it
+/// by one id, and one of them is open.
+@Test @MainActor func theCopyAnotherAccountHasByTheSameIdIsOneOfItsOwn() async throws {
+    let rows = [
+        row("claude", "a", "A game studio", #","chat":true,"terminal":61,"profile":"claude@work""#),
+        row("claude", "a", "A game studio", #","chat":true,"profile":"claude@home""#),
+        row("claude", "a", "A game studio", #","chat":true"#),
+        // Whose it is cannot be read: it could not be named to the computer.
+        row("claude", "a", "A game studio", #","chat":true,"profile":7"#),
+    ]
+    let read = try await conversations(#"{"version":1,"conversations":[\#(rows.joined(separator: ","))]}"#)
+    #expect(read.map(\.profile) == ["claude@work", "claude@home", ""])
+    #expect(read.map(\.terminal) == [61, nil, nil] && Set(read.map(\.key)).count == 3)
+    // By its name alone it is the one that is open, or the first of them.
+    #expect(read.reversed().called("a", by: "claude")?.profile == "claude@work")
+    #expect(read.dropFirst().called("a", by: "claude")?.profile == "claude@home")
+    #expect(read.called("a", by: "codex") == nil && read.called("b", by: "claude") == nil)
+}
+
 @Test @MainActor func aConversationIsResumedByItsAgentAndIdAsAChatOrNotAndARefusalIsItsSentence() async throws {
     var sent = [Data]()
     let bridge = Bridge(send: { sent.append($0) }, stop: {})
     try bridge.receive(hello)
     let one = Conversation(
         agent: "claude", id: "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d", title: "Flaky bridge test", folder: "/w", used: 1,
-        chat: true, running: false, terminal: nil)
+        chat: true, running: false, terminal: nil, profile: "claude@work")
     func asked(_ words: [String]) -> Data {
         var call = Writer()
         call.tag(56, UInt32(words.count))
@@ -108,12 +127,18 @@ private func row(
         return call.data
     }
     let chat = Task.immediate { try await bridge.resume(one, chat: true) }
-    #expect(sent.last == Packet.make(1, 1) + Packet.make(2, 1, frame(asked(["resume", "claude", one.id, "chat"]))))
+    let whose = ["through", "claude@work"]
+    #expect(
+        sent.last == Packet.make(1, 1) + Packet.make(2, 1, frame(asked(["resume", "claude", one.id, "chat"] + whose))))
     try bridge.receive(Packet.make(2, 1, frame(Data([18]) + frame(Data(#"{"version":1,"terminal":41}"#.utf8)))))
     #expect(try await chat.value == 41)
-    // Open already: the Terminal that has it.
-    let again = Task.immediate { try await bridge.resume(one, chat: false) }
-    #expect(sent.last == Packet.make(1, 2) + Packet.make(2, 2, frame(asked(["resume", "claude", one.id]))))
+    // Open already: the Terminal that has it. The account its agent has as it
+    // is installed is named by no profile.
+    let usual = Conversation(
+        agent: "claude", id: one.id, title: one.title, folder: "/w", used: 1, chat: true, running: false, terminal: 41)
+    let again = Task.immediate { try await bridge.resume(usual, chat: false) }
+    #expect(
+        sent.last == Packet.make(1, 2) + Packet.make(2, 2, frame(asked(["resume", "claude", one.id, "through", ""]))))
     try bridge.receive(
         Packet.make(2, 2, frame(Data([18]) + frame(Data(#"{"version":1,"terminal":41,"open":true}"#.utf8)))))
     #expect(try await again.value == 41)
@@ -126,6 +151,19 @@ private func row(
     await #expect(
         throws: BridgeFailure.remote("This conversation is running outside Moonship. Resume it once it has ended there.")
     ) { try await refused.value }
+    // Said once: only a computer that does not know the account's words, and
+    // began nothing by them, is asked again, without them.
+    let older = Task.immediate { try await bridge.resume(one, chat: true) }
+    var unknown = Writer()
+    unknown.data.append(4)
+    unknown.string("Unknown Projects command.")
+    try bridge.receive(Packet.make(2, 4, frame(unknown.data)))
+    let without = Packet.make(1, 5) + Packet.make(2, 5, frame(asked(["resume", "claude", one.id, "chat"])))
+    for _ in 0..<500 where !sent.contains(without) { try await Task.sleep(for: .milliseconds(10)) }
+    // It would wait for its answer without an end.
+    try #require(sent.contains(without))
+    try bridge.receive(Packet.make(2, 5, frame(Data([18]) + frame(Data(#"{"version":1,"terminal":42}"#.utf8)))))
+    #expect(try await older.value == 42)
 }
 
 @Test func readingConversationsMayBeAskedAgainButResumingIsNot() {

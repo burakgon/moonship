@@ -4,7 +4,7 @@
 //! chat here, with the files of that. The folder it worked in stays as it is,
 //! and so does every other conversation.
 use super::look::record;
-use super::{Conversation, Elsewhere, find_in, moved, places, title};
+use super::{Conversation, Elsewhere, find_in, home_of, moved, others_by_that_name, places, title};
 use crate::chat::{journal, left};
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,14 @@ pub const OPEN: &str = "This conversation is open in a tab. Close that first.";
 /// Why one is not that a program outside Moonship has.
 pub const RUNNING: &str = "This conversation is running outside Moonship. Delete it once it has ended there.";
 
+/// Why one is not that more than one account has, as a copy that a person made
+/// of its file has its name: `accounts` have it, by the profile each goes on
+/// through.
+pub fn whose(accounts: &[String]) -> String {
+    let named: Vec<String> = accounts.iter().map(|profile| if profile.is_empty() { "through \"\"".to_owned() } else { format!("through {profile}") }).collect();
+    format!("More than one account has this conversation. Say whose goes, after its id: {}.", named.join(" or "))
+}
+
 /// Why one is not whose agent keeps every one in one file.
 pub fn shared(agent: &str) -> String {
     format!("{} keeps all its conversations in one file, so Moonship cannot delete one of them.", title(agent))
@@ -21,8 +29,9 @@ pub fn shared(agent: &str) -> String {
 
 /// Deletes `c`, which no program has open, by `trash`, which moves a file or a
 /// folder to the Trash. Where its own record cannot go there, nothing is
-/// changed; else what could not go after it is told.
-pub fn delete(c: &Conversation, others: &[Elsewhere], trash: impl Fn(&Path) -> Result<(), String>) -> Result<Vec<PathBuf>, String> {
+/// changed; else what could not go after it is told. Of the chats here `theirs`
+/// have the conversation of another account that is called the same.
+pub fn delete(c: &Conversation, others: &[Elsewhere], theirs: &[&str], trash: impl Fn(&Path) -> Result<(), String>) -> Result<Vec<PathBuf>, String> {
     let main = record(c).ok_or_else(|| shared(c.agent))?;
     // What it was before it went on in another folder is listed no more, but
     // is there still: its words are this conversation's too.
@@ -40,12 +49,20 @@ pub fn delete(c: &Conversation, others: &[Elsewhere], trash: impl Fn(&Path) -> R
             next.push(id);
         }
     }
-    let chats = if c.only_here() { Vec::new() } else { journal::of_sessions(c.agent, &[&[c.id.clone()][..], &was[..]].concat()) };
-    if chats.iter().any(|(chat, _)| journal::held(chat)) {
+    // Whose a chat is nothing says once it is closed: by a name that another
+    // account has too it may be of that one's, and stays.
+    let home = home_of(c, others);
+    let shared = |id: &String| home.as_deref().is_some_and(|own| !others_by_that_name(c.agent, id, own, others).is_empty());
+    let (both, own): (Vec<String>, Vec<String>) = [&[c.id.clone()][..], &was[..]].concat().into_iter().partition(shared);
+    let of = |ids: &[String]| if c.only_here() { Vec::new() } else { journal::of_sessions(c.agent, ids) };
+    let chats = of(&own);
+    if chats.iter().chain(&of(&both)).any(|(chat, _)| !theirs.contains(&chat.as_str()) && journal::held(chat)) {
         return Err(RUNNING.into());
     }
     let left = throw_away(if c.only_here() { "" } else { c.agent }, &records, &chats, trash)?;
-    moved::forget(c.agent, &c.id);
+    if both.is_empty() {
+        moved::forget(c.agent, &c.id);
+    }
     Ok(left)
 }
 

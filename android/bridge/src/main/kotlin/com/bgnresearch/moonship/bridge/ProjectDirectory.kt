@@ -350,11 +350,18 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
     }
 
     /** Goes on with [conversation] in its own folder, as a chat or in a Terminal, or answers the Terminal that has it.
-     * One write, never repeated: after a lost answer the list tells whether it went on. */
+     * One write, never repeated: after a lost answer the list tells whether it went on. Whose it is goes along, for a copy of it in another account has the same id;
+     * a computer from before 0.61 does not know those words, begins nothing by them and is asked without: it takes the one it finds first. */
     suspend fun resume(conversation: Conversation, chat: Boolean): Resumed {
         verify(!chat || conversation.chat)
         val args = listOfNotNull("resume", conversation.agent, conversation.id, "chat".takeIf { chat })
-        return call(*args.toTypedArray()) { Resumed(terminal(), enabled("open")) }
+        suspend fun ask(vararg whose: String) = call(*args.toTypedArray(), *whose) { Resumed(terminal(), enabled("open")) }
+        val whose = conversation.profile ?: return ask()
+        return try {
+            ask("through", whose)
+        } catch (refused: LinkException) {
+            if (refused.unknownThere) ask() else throw refused
+        }
     }
 
     /** The ports of [workspace] that programs of its Terminals have, by the Terminal: of several the first. What runs outside Moonship is left out, and one

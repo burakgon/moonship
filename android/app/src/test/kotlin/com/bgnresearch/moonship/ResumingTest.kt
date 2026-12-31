@@ -71,6 +71,10 @@ class ResumingTest {
         assertEquals(emptyList<String>(), offered(null, "/w/orbit"))
         assertEquals(emptyList<String>(), offered(AgentProgram.Claude, ""))
         assertEquals(6, instead(List(30) { talk("Talk $it", "claude", "/w/atlas", it * minute) }, AgentProgram.Claude, "/w/atlas", true).size)
+        // The copy another account has of one that is open is not open.
+        val studio = talk("A game studio", "claude", "/w/game", minute, terminal = 61).copy(profile = "claude@work")
+        val copy = studio.copy(terminal = null, profile = "claude@home")
+        assertEquals(listOf(copy), instead(listOf(studio, copy), AgentProgram.Claude, "/w/game", true))
     }
 
     @Test fun anotherProjectIsNamedByTheWorkspaceItIsInElseByItsFolder() {

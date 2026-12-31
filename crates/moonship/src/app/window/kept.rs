@@ -101,7 +101,7 @@ impl Viewer {
         let waker = view.waker();
         let asking = std::thread::Builder::new().name("conversation".into()).spawn(move || {
             let told = match &which {
-                Which::Listed(conversation) => look::ask(&route, &[&conversation.agent, &conversation.id]),
+                Which::Listed(conversation) => look::ask_of(&route, conversation),
                 Which::Open(id) => look::ask(&route, &[&id.to_string()]),
             };
             if tx.send(told).is_ok() {
@@ -154,9 +154,13 @@ impl Viewer {
     pub(super) fn delete_conversation(&mut self, view: View, route: Connection, conversation: Conversation) {
         let (tx, answer) = mpsc::channel();
         let waker = view.waker();
-        let (to, agent, id) = (route.clone(), conversation.agent.clone(), conversation.id.clone());
+        let (to, one) = (route.clone(), conversation.clone());
         let deleting = std::thread::Builder::new().name("delete-conversation".into()).spawn(move || {
-            let answer = projects::request(&to, &["conversation-delete", &agent, &id]);
+            // Whose it is goes along always: a computer of before, which does
+            // not know that, would delete another account's.
+            let whose = one.whose();
+            let args: Vec<&str> = ["conversation-delete", &one.agent, &one.id].into_iter().chain(whose.iter().map(String::as_str)).collect();
+            let answer = projects::request(&to, &args);
             let done = answer.map(|body| crate::chat::js::J::parse(&body).is_none_or(|told| told.arr("left").is_empty())).map_err(|why| match (why.as_str(), to.name()) {
                 (crate::projects::UNKNOWN, "local") => "Update Moonship on this computer to delete its conversations.".to_owned(),
                 (crate::projects::UNKNOWN, name) => format!("Update Moonship on {name} to delete its conversations."),

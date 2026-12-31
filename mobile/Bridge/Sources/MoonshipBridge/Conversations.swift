@@ -22,6 +22,9 @@ public struct Conversation: Sendable, Equatable {
     public let journal: Bool
     /// Where it goes on since: what is said here now is not heard there (0.54).
     public let wentOn: WentOn?
+    /// The account that has it, by the profile it goes on through, as
+    /// `claude@work`; empty for the one its agent has as it is installed.
+    public let profile: String
 
     public struct WentOn: Sendable, Equatable {
         /// The account's name, or the computer's.
@@ -36,7 +39,7 @@ public struct Conversation: Sendable, Equatable {
 
     public init(
         agent: String, id: String, title: String, folder: String, used: UInt64, chat: Bool, running: Bool,
-        terminal: TerminalID?, journal: Bool = false, wentOn: WentOn? = nil
+        terminal: TerminalID?, journal: Bool = false, wentOn: WentOn? = nil, profile: String = ""
     ) {
         self.agent = agent
         self.id = id
@@ -48,10 +51,12 @@ public struct Conversation: Sendable, Equatable {
         self.terminal = terminal
         self.journal = journal
         self.wentOn = wentOn
+        self.profile = profile
     }
 
-    /// One of two agents may have the same id.
-    public var key: String { agent + " " + id }
+    /// One of two agents may have the same id, and so may a copy that another
+    /// account has of it.
+    public var key: String { profile.isEmpty ? agent + " " + id : agent + " " + id + " " + profile }
 
     /// It runs outside the tabs: it is not started again.
     public var elsewhere: Bool { running && terminal == nil }
@@ -63,8 +68,17 @@ public struct Conversation: Sendable, Equatable {
     ]
 }
 
+extension Sequence<Conversation> {
+    /// The one that `agent` calls `id`, where no more than that is known: of
+    /// two accounts that each have one by it, the one that is open.
+    public func called(_ id: String, by agent: String) -> Conversation? {
+        let named = filter { $0.agent == agent && $0.id == id }
+        return named.first { $0.terminal != nil } ?? named.first
+    }
+}
+
 extension Conversation: Decodable {
-    private enum Key: String, CodingKey { case agent, id, title, folder, used, chat, running, terminal, journal, wentOn }
+    private enum Key: String, CodingKey { case agent, id, title, folder, used, chat, running, terminal, journal, wentOn, profile }
     private enum Went: String, CodingKey { case to, of }
 
     public init(from decoder: any Decoder) throws {
@@ -86,6 +100,7 @@ extension Conversation: Decodable {
         running = try row.decodeIfPresent(Bool.self, forKey: .running) == true
         terminal = try row.decodeIfPresent(TerminalID.self, forKey: .terminal)
         journal = try row.decodeIfPresent(Bool.self, forKey: .journal) == true
+        profile = try row.decodeIfPresent(String.self, forKey: .profile) ?? ""
         let went = try? row.nestedContainer(keyedBy: Went.self, forKey: .wentOn)
         let to = (try? went?.decode(String.self, forKey: .to))?.filter { !$0.isNewline } ?? ""
         wentOn = to.isEmpty ? nil : WentOn(to: to, isComputer: (try? went?.decode(String.self, forKey: .of)) == "computer")
@@ -128,9 +143,18 @@ extension Bridge {
     /// Terminal, and answers the Terminal that has it: the one it was open in
     /// already, if it was. It starts a program, so it is never sent again by
     /// itself; a refusal is the computer's sentence.
+    ///
+    /// Whose it is goes along, for a copy of it in another account has the same
+    /// id. A computer from before 0.61 does not know those words and begins
+    /// nothing by them: it is asked without, and takes the one it finds first.
     public func resume(_ conversation: Conversation, chat: Bool) async throws -> TerminalID {
         let args = [conversation.agent, conversation.id] + (chat ? ["chat"] : [])
-        let result: ProjectLaunch = try await project("resume", args: args)
+        let result: ProjectLaunch
+        do {
+            result = try await project("resume", args: args + ["through", conversation.profile])
+        } catch let failure as BridgeFailure where failure.unknownThere {
+            result = try await project("resume", args: args)
+        }
         return result.terminal
     }
 }
