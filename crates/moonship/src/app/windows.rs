@@ -520,6 +520,11 @@ fn views() -> Vec<View> {
     REGISTER.with_borrow(|register| register.open.iter().map(|known| known.view).collect())
 }
 
+/// Whether a window has not closed.
+pub fn open(view: View) -> bool {
+    views().contains(&view)
+}
+
 /// Wakes each window, as something they all show is other than before.
 pub fn wake_all() {
     views().into_iter().for_each(|view| view.waker().wake());

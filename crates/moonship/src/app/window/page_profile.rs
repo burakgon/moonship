@@ -91,9 +91,21 @@ thread_local! {
     static BRINGING: RefCell<Option<Bringing>> = const { RefCell::new(None) };
 }
 
+/// Whether sign-ins are on their way. What was asked in a window that has closed
+/// since went with that.
+fn on_its_way() -> bool {
+    BRINGING.with_borrow_mut(|bringing| {
+        bringing.take_if(|bringing| !windows::open(bringing.view));
+        bringing.is_some()
+    })
+}
+
 /// The window that waits for the browser to have taken cookies, where that is
 /// not Settings.
 pub(super) fn gives() -> Option<View> {
+    if !on_its_way() {
+        return None;
+    }
     BRINGING.with_borrow(|bringing| bringing.as_ref().filter(|bringing| matches!(bringing.step, Step::Giving)).map(|bringing| bringing.view))
 }
 
@@ -285,7 +297,7 @@ impl Viewer {
 
     /// Reads them, off the window's thread, as the system may ask the person.
     pub(super) fn bring_now(&mut self, view: View, what: Bring, agents: bool) {
-        if BRINGING.with_borrow(Option::is_some) {
+        if on_its_way() {
             return self.toast_failed(view, "Sign-ins of another profile are on their way. Try again in a moment.");
         }
         let (source, keys) = (what.source.clone(), self.browsers_place().1);
