@@ -331,6 +331,22 @@ cookies of how many sites came, and which were left out because Chromium
 would not take them. The cookies are copied on this computer and go nowhere
 else.
 
+## Sign in with a passkey
+
+On a Mac, a site that asks for a passkey opens Chromium's own window over the
+page:
+
+- **Use a phone or tablet**: the passkey stays on the phone. The first time,
+  macOS asks whether Moonship may use Bluetooth, by which the two know that they
+  are near each other. Then scan the QR code with the phone's camera and confirm
+  there.
+- **USB security key**: put it in and touch it.
+
+The passkeys a Mac keeps itself, in iCloud Keychain or behind Touch ID, are not
+offered there: Apple opens them only to browsers it has approved. Your iPhone has
+those of iCloud Keychain as well, so take the first way. Or sign in to the site in
+your own browser and [use its profile here](#use-a-profile-of-your-chrome).
+
 ## Sound and errors on a page's tab
 
 On macOS, a page's tab shows a **speaker** while the page plays sound. Press

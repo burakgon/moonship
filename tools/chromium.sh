@@ -63,9 +63,15 @@ PLIST
 printf 'APPL????' > "$helper/Contents/PkgInfo"
 # Chromium keeps its own site permission prompts. Give macOS the purpose
 # strings it needs if the user then elects to grant a device permission.
+# macOS ends the App the moment Chromium asks for one that has no sentence
+# here: Bluetooth is asked for by a passkey on a phone nearby. Under the
+# hardened runtime the camera and the place want a right as well, in
+# moonship.entitlements. test-chromium.py looks for all of them.
 for plist in "$app/Contents/Info.plist" "$helper/Contents/Info.plist"; do
     plutil -insert NSCameraUsageDescription -string 'Allow camera access for websites you approve in Moonship.' "$plist"
     plutil -insert NSLocationUsageDescription -string 'Share your location with websites you approve in Moonship.' "$plist"
+    plutil -insert NSBluetoothAlwaysUsageDescription -string 'Sign in to a website with a passkey on your phone nearby, and connect to devices you choose for websites in Moonship.' "$plist"
+    plutil -insert NSAudioCaptureUsageDescription -string 'Share the sound of your Mac with websites you approve in Moonship.' "$plist"
 done
 # The App's own plist has its microphone sentence already (bundle.sh), one
 # for talking and for websites both: `plutil -insert` refuses a key that is

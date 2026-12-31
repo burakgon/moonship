@@ -7,6 +7,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import select
 import shlex
@@ -531,6 +532,25 @@ def check_cover(path, share):
         if y == height - 1:
             assert row[-channels:] != black
         above = row
+
+
+def asks_the_mac(app):
+    """macOS ends an App that asks for one of these without a sentence of its
+    own, and one with the hardened runtime needs a right for some, too."""
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    wanted = ("AudioCapture", "BluetoothAlways", "Camera", "LocalNetwork", "Location", "Microphone", "ScreenCapture")
+    missing = [name for name in wanted if not info.get(f"NS{name}UsageDescription")]
+    assert not missing, ("Info.plist tells no reason for", missing)
+
+    def signature(*words):
+        return subprocess.run(["codesign", "-d", *words, app], check=True, capture_output=True)
+
+    if b"runtime" in re.search(rb"flags=\S+", signature("-v").stderr)[0]:
+        rights = plistlib.loads(signature("--entitlements", "-", "--xml").stdout or plistlib.dumps({}))
+        wanted = ("device.audio-input", "device.camera", "personal-information.location")
+        missing = [name for name in wanted if not rights.get("com.apple.security." + name)]
+        assert not missing, ("the signature has no right to", missing)
+    print("What a website can ask of this Mac has its reason", flush=True)
 
 
 def exercise(home, cli, httpd, listener, window_input=False):
@@ -1684,6 +1704,7 @@ if __name__ == "__main__":
     else:
         cli = Path(sys.argv[1]).resolve()
         if not LINUX:
+            asks_the_mac(cli)
             cli /= "Contents/MacOS/moonship"
         elif "--window-input" in sys.argv[2:]:
             raise SystemExit("Use tools/test-linux-web-input.py on Linux")
