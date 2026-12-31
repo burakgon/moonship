@@ -10,13 +10,14 @@
 use crate::choice::Choice;
 use crate::names::Names;
 use crate::pace::Pace;
+use crate::router::Router;
 use crate::stream::{Giver, OPENING, REFUSED, Taker, channel, framed, preface};
 use crate::way::{Name, Way};
 use iroh::address_lookup::{AddressLookup, EndpointInfo, Error as LookupError, Item};
 use iroh::dns::DnsResolver;
 use iroh::endpoint::{
-    BindOpts, ConnectError, ConnectOptions, ConnectingError, Connection, ConnectionError, Incoming, PortmapperConfig,
-    QuicTransportConfig, RecvStream, SendStream, ServerConfig, VarInt, presets,
+    BindOpts, ConnectError, ConnectOptions, ConnectingError, Connection, ConnectionError, Incoming, QuicTransportConfig,
+    RecvStream, SendStream, ServerConfig, VarInt, presets,
 };
 use iroh::{Endpoint, EndpointId, NetReportConfig, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher};
 use n0_future::boxed::BoxStream;
@@ -241,6 +242,8 @@ struct Inner {
     relays: Mutex<Vec<RelayUrl>>,
     /// One for each that is coming in.
     knocks: Arc<Semaphore>,
+    /// What has the router let others in, where it is to be asked.
+    router: Option<Router>,
 }
 
 /// An endpoint, and what chooses between the ways from there.
@@ -503,10 +506,6 @@ impl Base {
                 .path_selector(choice.clone())
                 .dns_resolver(DnsResolver::custom(Names))
                 .net_report_config(NetReportConfig::minimal())
-                .portmapper_config(match settings.mapper {
-                    true => PortmapperConfig::default(),
-                    false => PortmapperConfig::Disabled,
-                })
                 .clear_ip_transports()
                 .bind_addr((four, port))
                 .map_err(|why| why.to_string())?;
@@ -523,6 +522,11 @@ impl Base {
             Err(why) => return Err(why.to_string()),
         };
         Ok(Self { endpoint, choice })
+    }
+
+    fn port(&self) -> u16 {
+        let all = self.endpoint.bound_sockets();
+        all.iter().find(|at| at.is_ipv4()).or(all.first()).map_or(0, SocketAddr::port)
     }
 
     /// Says to every other side that it is gone.
@@ -550,7 +554,8 @@ impl Road {
         let base = Base::begin(&settings, &known, serves.is_some()).await?;
         let relays = Mutex::new(settings.relay.clone().into_iter().collect());
         let knocks = Arc::new(Semaphore::new(KNOCKS));
-        let road = Self(Arc::new(Inner { settings, base, known, peers: Mutex::default(), serves, relays, knocks }), Clock::Quick);
+        let router = settings.mapper.then(|| Router::begin(base.endpoint.clone(), base.port()));
+        let road = Self(Arc::new(Inner { settings, base, known, peers: Mutex::default(), serves, relays, knocks, router }), Clock::Quick);
         if road.0.serves.is_some() {
             tokio::spawn(road.clone().doors());
         }
@@ -574,8 +579,12 @@ impl Road {
 
     /// The port that others find this side on.
     pub fn port(&self) -> u16 {
-        let all = self.0.base.endpoint.bound_sockets();
-        all.iter().find(|at| at.is_ipv4()).or(all.first()).map_or(0, SocketAddr::port)
+        self.0.base.port()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn endpoint(&self) -> Endpoint {
+        self.0.base.endpoint.clone()
     }
 
     /// Where this side can be found: the addresses of its networks, what the
@@ -952,6 +961,9 @@ impl Road {
 
     /// The network of this device changed: ways are looked for at once.
     pub async fn moved(&self) {
+        if let Some(router) = &self.0.router {
+            router.again();
+        }
         self.0.base.endpoint.network_change().await;
         for line in self.lines() {
             if let Some(own) = &line.own {
@@ -988,7 +1000,12 @@ impl Road {
                 own.end().await;
             }
         }
-        self.0.base.end().await;
+        let shuts = async {
+            if let Some(router) = &self.0.router {
+                router.end().await;
+            }
+        };
+        tokio::join!(shuts, self.0.base.end());
     }
 }
 

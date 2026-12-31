@@ -1190,7 +1190,6 @@ dependencies = [
  "papaya",
  "pin-project",
  "portable-atomic",
- "portmapper",
  "rand",
  "reqwest",
  "rustc-hash",
@@ -1544,6 +1543,7 @@ name = "moonship-link"
 version = "0.0.0"
 dependencies = [
  "flate2",
+ "igd-next",
  "iroh",
  "n0-error",
  "n0-future",
@@ -2032,32 +2032,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "portmapper"
-version = "0.20.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22ed50a148a024a1a11b0e3162ac9ddb5fd540fa43f6cc67ec21fb698dbb154a"
-dependencies = [
- "bytes",
- "derive_more",
- "hyper-util",
- "igd-next",
- "iroh-metrics",
- "libc",
- "n0-error",
- "n0-future",
- "netwatch",
- "num_enum",
- "rand",
- "serde",
- "smallvec",
- "socket2",
- "tokio",
- "tokio-util",
- "tracing",
- "url",
 ]
 
 [[package]]

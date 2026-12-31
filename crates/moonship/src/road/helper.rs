@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 /// Which `link/` this Moonship has: raised with every change of what is built
 /// there, so that the one that runs gives way to it. A test sees to it.
-pub const EDITION: u32 = 1;
+pub const EDITION: u32 = 2;
 
 const SOCKET: &str = "link.sock";
 
@@ -292,10 +292,19 @@ mod tests {
     /// so whoever changes it has to say so.
     #[test]
     fn the_edition_rises_with_whatever_is_built_of_the_program() {
-        const BUILT: (u32, &str) = (EDITION, "a456e55cf550cc7e");
+        const BUILT: (u32, &str) = (EDITION, "e743c7a21f747e35");
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../link");
-        let mut files = vec![root.join("Cargo.toml"), root.join("Cargo.lock"), root.join("src/lib.rs"), root.join("src/main.rs")];
-        files.extend(["choice.rs", "names.rs", "pace.rs", "pack.rs", "road.rs", "stream.rs", "way.rs", "helper/guests.rs", "helper/home.rs", "helper/local.rs", "helper/rooms.rs"].map(|name| root.join("src").join(name)));
+        let (mut files, mut folders) = (vec![root.join("Cargo.toml"), root.join("Cargo.lock")], vec![root.join("src")]);
+        while let Some(folder) = folders.pop() {
+            for one in fs::read_dir(folder).unwrap().map(|one| one.unwrap().path()) {
+                if one.is_dir() {
+                    folders.push(one);
+                } else if one.extension().is_some_and(|kind| kind == "rs") {
+                    files.push(one);
+                }
+            }
+        }
+        files.sort();
         let all: Vec<u8> = files.iter().flat_map(|file| fs::read(file).unwrap_or_else(|why| panic!("{}: {why}", file.display()))).collect();
         let now = crate::network::me::hex(&sys::sha256(&all)[..8]);
         assert_eq!(BUILT.1, now, "link/ was changed: raise EDITION where a release has this one, and write {now:?} here");

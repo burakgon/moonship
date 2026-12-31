@@ -23,7 +23,8 @@ its own](../link/Cargo.lock), and these crates:
 
 | Crates | Locked version | What they do |
 | --- | --- | --- |
-| iroh | 1.7.0 | Finds a device by its key, holds a QUIC connection to it over every way there is, and asks a router for a port |
+| iroh | 1.7.0 | Finds a device by its key, and holds a QUIC connection to it over every way there is |
+| igd-next | 0.18.0 | Asks the router of a home for a port (UPnP) |
 | noq-proto | 1.7.0 | iroh's own QUIC; named here only to choose BBRv3 |
 | n0-error, n0-future | 1.0.3, 0.3.2 | What iroh's own interface is written with |
 | tokio | 1.55.1 | Runs all of it, and the program's own socket |
@@ -31,7 +32,7 @@ its own](../link/Cargo.lock), and these crates:
 | serde_json | 1.0.157 | The lines of JSON between Moonship and the program |
 
 - **What it would add:** 4.7 MB to the Mac app and 6.9 MB to the Linux package before it is packed. A program alone for a server carries it within, 3 MB more to send. The Terminal, the Core and the window contain nothing of it.
-- **What it pulls in:** 231 crates with those above, for all systems together. All may be used under MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 or the Unlicense, but for Mozilla's list of certificate authorities, which is under CDLA-Permissive-2.0. The packages carry [the notices](../link/NOTICES.txt), which `tools/crate-notices.py link` writes.
+- **What it pulls in:** 230 crates with those above, for all systems together. All may be used under MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 or the Unlicense, but for Mozilla's list of certificate authorities, which is under CDLA-Permissive-2.0. The packages carry [the notices](../link/NOTICES.txt), which `tools/crate-notices.py link` writes.
 - **Why we do not write it ourselves:** finding a way between two networks, going over from one to the next in the middle of a stream, and a congestion control that keeps its speed where packets are lost. Linux has none of it in the system, and each took others years against real networks.
 - **What it does not do:** ask any server of iroh's. No device is published, and without a relay that a person named there is none.
 - **A new version** is looked at again with `link/tests` and `crates/moonship/tests/road`, which cut lines, put devices to sleep and begin the other side anew.

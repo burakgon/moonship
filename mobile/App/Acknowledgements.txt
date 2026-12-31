@@ -5184,8 +5184,6 @@ polyval 0.7.3  Apache-2.0 OR MIT
 https://crates.io/crates/polyval/0.7.3
 portable-atomic 1.15.0  Apache-2.0 OR MIT
 https://crates.io/crates/portable-atomic/1.15.0
-portmapper 0.20.3  MIT OR Apache-2.0
-https://crates.io/crates/portmapper/0.20.3
 postcard 1.2.0  MIT OR Apache-2.0
 https://crates.io/crates/postcard/1.2.0
 potential_utf 0.1.6  Unicode-3.0
@@ -5417,11 +5415,6 @@ objc2-system-configuration 0.3.2
 Zlib OR Apache-2.0 OR MIT
 https://crates.io/crates/objc2-system-configuration/0.3.2
 
-
-portmapper 0.20.3
-MIT OR Apache-2.0
-https://crates.io/crates/portmapper/0.20.3
-n0 team
 
 rustls-platform-verifier-android 0.2.0
 MIT OR Apache-2.0
