@@ -1,5 +1,25 @@
 # Moonship release notes
 
+## 0.59.0 · 2026-12-31
+
+### The browser
+
+- Change the browser profile of a page with one press. The mark of its profile stands over every page: press it, or ⌥⌘B, and choose another. The page opens again there, in its place, and an agent that works with it goes on. A page you typed something in stays, and the other one opens beside it.
+- The profiles of your own Chrome are in the same menu, and so are those of Brave, Microsoft Edge, Arc, Vivaldi, Opera and others made like it. The first time you choose one, its sign-ins are copied into a profile here, once you said so. From then on it is one press, and your browser stays as it is.
+- You say which agents may use each profile: every agent, only you, or some of them by their accounts. One that came from your own browser is yours alone until you open it to an agent. An agent that wants a page in a closed profile says so, and Allow lets it in. An agent can also have a profile of its own, in which its pages always open.
+- Linux has browser profiles too, and Import Cookies.
+- In a workspace of another computer you choose among that computer's profiles, each with sign-ins of its own here, or take the page into one of yours.
+- A workspace of another computer always has its browser now. At times it was missing until that computer was connected again.
+
+### The window
+
+- If an error ever closes Moonship, it opens again by itself, and what runs in your terminals goes on meanwhile. If it happens twice within ten minutes, it stays closed.
+
+### On your phone (iPhone 171, Android 69)
+
+- The same mark stands at the head of the address. A tap shows the computer's browser profiles, and the page opens in the one you choose. Each keeps sign-ins of its own on the phone.
+- Browser Profiles, on the computer's page, makes a profile, names and colours it, and says which agents may use it and which projects always open in it. What you change there is changed on the computer at once.
+
 ## 0.58.0 · 2026-12-31
 
 ### Connections
