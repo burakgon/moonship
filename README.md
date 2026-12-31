@@ -1,7 +1,9 @@
-<!-- Safari works out each picture of a moving AVIF anew from the last whole one on, and is too slow for a long one. So Safari (the only one that knows inverted-colors) gets one of its own, with a whole picture every sixth. What knows no AVIF at all shows a picture that stands still. The addresses are whole ones: not everything that shows this page completes them. -->
+<!-- Safari works out each picture of a moving AVIF anew from the last whole one on, and is too slow for a long one. So Safari (the only one that knows inverted-colors) gets one of its own, with a whole picture every sixth. A telephone gets square ones (-up), which are as wide as it is and nearly twice as large to look at. What knows no AVIF at all shows a picture that stands still. The addresses are whole ones: not everything that shows this page completes them. -->
 <p align="center">
   <a href="https://bgnresearch.com/moonship/#film">
     <picture>
+      <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/chart-up-safari.avif">
+      <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/chart-up.avif">
       <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/chart-safari.avif">
       <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/chart.avif">
       <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/chart.webp" width="100%" alt="A chat in Moonship. Claude answers with a wall of text. “Show me.” The words come loose, fly out of the window and pour into the bars of a chart, which stand far above it. Then the chart lies in the chat.">
@@ -38,6 +40,8 @@ Say “show me”, and an agent answers with a page: a chart you point at, a glo
 ## Let them argue
 
 <picture>
+  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/argue-up-safari.avif">
+  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/argue-up.avif">
   <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/argue-safari.avif">
   <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/argue.avif">
   <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/argue.webp" width="100%" alt="“I say it is the database”, Claude says. “No”, says Codex: “The database takes 4 ms.” “No”, says Gemini: “38 prices, 38 requests.” “So one request for all 38?” asks Claude. Yes. Yes. And what they found out stands in the chat.">
@@ -48,6 +52,8 @@ Tell Claude to ask the others. Codex and Gemini answer, each in a chat of its ow
 ## Claude to Codex. Same chat
 
 <picture>
+  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/switch-up-safari.avif">
+  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/switch-up.avif">
   <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/switch-safari.avif">
   <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/switch.avif">
   <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/switch.webp" width="100%" alt="In the menu of a chat with Claude Code somebody presses Go On Here with Codex. The words of the chat wind round Claude’s mark, it bursts, and out of it comes the mark of Codex with the same words. It gives them back to the chat and mends the fault.">
@@ -58,6 +64,8 @@ Tell Claude to ask the others. Codex and Gemini answer, each in a chat of its ow
 ## Undo the agent
 
 <picture>
+  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/undo-up-safari.avif">
+  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/undo-up.avif">
   <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/undo-safari.avif">
   <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/undo.avif">
   <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/undo.webp" width="100%" alt="“Make the pay button pop.” The button pops now, says the agent, and I also rewrote the rest of the app in Rust. Rust eats the window. Edit from Here is pressed, all of it flakes off, and the message stands in the field again.">
@@ -68,6 +76,8 @@ Edit any message and go on from there, also while the agent works. The files go 
 ## Three accounts. One window
 
 <picture>
+  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/accounts-up-safari.avif">
+  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/accounts-up.avif">
   <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/accounts-safari.avif">
   <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/accounts.avif">
   <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/accounts.webp" width="100%" alt="Personal has 0 % left, and the lights go out in the middle of a line. Continue as Work is pressed, and the line is written to its end. Then three accounts work side by side, each with a ring that shows what is left.">
@@ -78,6 +88,8 @@ Your own Claude, your employer’s and a client’s, all at work at once, and yo
 ## Every computer. One sentence
 
 <picture>
+  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/computers-up-safari.avif">
+  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/computers-up.avif">
   <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/computers-safari.avif">
   <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/computers.avif">
   <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/computers.webp" width="100%" alt="One sentence connects two computers and a phone, and lines of light run between them. A conversation flies from a laptop to another computer, line by line, and the laptop falls shut. Ten thousand pointers whirl into the test. “Put it live?” comes to the phone and is answered there, and the last bar of the orders grows out of it to a million.">
