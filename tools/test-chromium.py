@@ -186,10 +186,14 @@ def check_first_pages(ask, run, url):
                 for name, folder in (("default", "Default"), ("work", "Work-1"), ("home", "Home-2"))]
     ask("page elsewhere profiles " + json.dumps({"profiles": profiles, "default": "default", "terminals": {}, "gone": []}))
     opened = [ask(f"page elsewhere open-in {name} 0 {url}") for name in ("work", "home")]
-    # No window of Moonship told of these: an agent has them from the list.
-    assert {int(page) for page in opened} <= {p["page"] for p in run("list")}
+    # No window of Moonship told of these: an agent has them from the list. This
+    # computer knows of no profile called so, and one that it does not know is
+    # closed to agents: they see that a page is there, and work with none of it.
+    rows = {str(p["page"]): p for p in run("list")}
     for page in opened:
-        run("close", page)
+        assert rows[page]["allowed"] is False and "url" not in rows[page], rows[page]
+        assert "not yours" in run("close", page, deny=True)
+        ask(f"page elsewhere drop {page}")
     ask("page elsewhere close")
     print("The first page of each profile opened", flush=True)
 
@@ -890,9 +894,18 @@ def exercise(home, cli, httpd, listener, window_input=False):
         # Open the real Chrome app menu and press its submenu items. Tests block external DNS,
         # so validate the committed destination and lifecycle, not page text.
         def open_extension_page(command, destination):
-            assert state("click-app-menu")["clicked"]
-            retry(lambda: state("click-chrome-extensions")["clicked"])
-            retry(lambda: state("click-chrome-" + command)["clicked"])
+            # Chromium shuts its menu where somebody clicks elsewhere on this Mac
+            # meanwhile: it is opened anew then.
+            for left in range(5, -1, -1):
+                assert state("click-app-menu")["clicked"]
+                try:
+                    for item in ("extensions", command):
+                        retry(lambda: state("click-chrome-" + item)["clicked"], 3)
+                    break
+                except TimeoutError:
+                    print("Chromium's menu was shut before", command, flush=True)
+                    if not left:
+                        raise
             retry(lambda: state()["pages"] == 2 and state()["address"] == destination)
             page = state()
             assert page["attached"]
