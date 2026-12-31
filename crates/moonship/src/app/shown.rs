@@ -398,7 +398,6 @@ impl Shown {
         self.lines.retain(|_, line| ways.iter().any(|(way, _)| way.same(&line.route)));
         for (computer, line) in &mut self.lines {
             match line.stands() {
-                KNOWN if !line.told => drop(self.knows.insert(computer.clone())),
                 OLDER => drop(self.knows.remove(computer)),
                 BROKE if line.over.is_none() => (line.over, line.told) = (Some(now), false),
                 _ => {}
@@ -512,8 +511,10 @@ impl Shown {
         };
         for (computer, line) in self.lines.iter_mut().filter(|(_, line)| line.stands() == KNOWN) {
             let anew = !std::mem::replace(&mut line.told, true);
-            // A Core of before that passes the word over.
             if anew {
+                // Noted by whoever tells it first, as that is not always `tend`.
+                self.knows.insert(computer.clone());
+                // A Core of before that passes the word over.
                 line.say(&["knows", "profiles"], Vec::new());
             }
             for ((_, terminal), (at, told)) in self.used.iter_mut().filter(|((of, _), _)| of == computer) {
@@ -646,6 +647,23 @@ mod tests {
         // One that opens anew in another profile is the same to its computer.
         assert!(shown.turns(5, 8) && !shown.turns(4, 9) && !shown.turns(7, 9));
         assert!(shown.pages[&8].number == Some(50) && shown.pages[&8].told.is_none() && !shown.pages.contains_key(&9));
+    }
+
+    /// Its line says that it knows this window at any moment, and a page that
+    /// is told then goes there first.
+    #[test]
+    fn a_computer_that_knows_this_window_has_a_browser_here_whatever_it_is_told_first() {
+        let mut shown = Shown::default();
+        let (says, hears) = mpsc::channel();
+        let stands = Arc::new(AtomicU8::new(ASKS));
+        shown.lines.insert("studio".into(), Line { route: Connection::default(), ends_at: None, says, stands: stands.clone(), told: false, over: None });
+        shown.row(page(5, "studio"));
+        shown.flush(Instant::now());
+        assert!(!shown.knows.contains("studio") && hears.try_recv().is_err());
+        stands.store(KNOWN, Ordering::Release);
+        shown.flush(Instant::now());
+        shown.tend(&[(shown.lines["studio"].route.clone(), None)]);
+        assert!(shown.knows.contains("studio") && hears.try_iter().count() > 1);
     }
 
     /// What another window shows is a quiet tab here, unless it is one of this
