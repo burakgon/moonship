@@ -179,10 +179,17 @@ const (
 	throughChannel = 13
 	// Leads from the computer to a name or an address, for what a page loads.
 	reachChannel = 14
+	// The computer's simulators and emulators. What lies between is not a
+	// phone's to open.
+	devicesChannel = 17
 )
 
+func isChannel(channel int) bool {
+	return channel >= 1 && channel <= reachChannel || channel == devicesChannel
+}
+
 func direct(ctx context.Context, r request, out *result) (*transport, error) {
-	if r.Channel < 1 || r.Channel > reachChannel || len(r.Opening) > 4096 {
+	if !isChannel(r.Channel) || len(r.Opening) > 4096 {
 		return nil, invalid
 	}
 	cert, err := r.Ticket.certificate()

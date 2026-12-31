@@ -118,8 +118,9 @@ internal fun LiveViewer(playback: LivePlayback, dismiss: () -> Unit) {
 private fun Modifier.area(region: LiveRegion) = absoluteOffset(region.x.dp, region.y.dp)
     .size(region.width.dp, region.height.dp)
 
+/** The system's bars go out of sight, and come back for a moment by a swipe over an edge. */
 @Composable
-private fun CinemaBars() {
+internal fun CinemaBars() {
     val window = LocalActivity.current?.window ?: return
     DisposableEffect(window) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)

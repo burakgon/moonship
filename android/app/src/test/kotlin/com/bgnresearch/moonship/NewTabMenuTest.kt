@@ -52,6 +52,7 @@ class NewTabMenuTest {
         assertEquals("no agent", listOf(listOf("launch-shell", "launch-browser")), tags(menu(NewTabOffers())))
         assertEquals("no agent, with conversations of before", listOf(listOf("launch-shell", "launch-browser"), listOf("launch-resume")),
             tags(menu(NewTabOffers(resumes = true))))
+        assertEquals("simulators and emulators, where it has any", listOf("launch-shell", "launch-browser", "launch-devices"), tags(menu(NewTabOffers(devices = true))).single())
         // One of before profiles knows its agents by their programs, and tells nothing of accounts and plans.
         val earlier = menu(NewTabOffers(listOf(AgentOffer(AgentProgram.Claude), AgentOffer(AgentProgram.Codex))))
         assertEquals(listOf(listOf("new-tab-agent-claude", "new-tab-agent-codex"), listOf("launch-shell", "launch-browser"), listOf("new-tab-with-options")), tags(earlier))

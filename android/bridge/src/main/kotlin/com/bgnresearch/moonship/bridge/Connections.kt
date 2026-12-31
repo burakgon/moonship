@@ -140,6 +140,8 @@ enum class Capability(val code: Int) {
     Through(13),
     /** The way from the computer to a name or an address, for what a page loads. */
     Reach(14),
+    /** The computer's simulators and emulators ([DeviceLine]). */
+    Devices(17),
 }
 
 /** What opens the channels of a computer that knows this phone by its key, so that nobody signs in: the [road] to it, or Moonship Direct at the address [host]. */
@@ -250,5 +252,6 @@ object Desktop {
     const val BRIDGE = "exec /usr/bin/env MOONSHIP_BRIDGE_GATES=5 ${SHELL}bridge serve"
     const val BROWSER = PREFIX + "browser status"
     const val SKILL = PREFIX + "skill status"
+    const val DEVICES = PREFIX + "bridge devices"
     internal fun command(arguments: String) = PREFIX + arguments
 }

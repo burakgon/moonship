@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 
 /** What a row of the session's menu does. */
 internal enum class SessionAct {
-    Changes, Files, Pull, Turn, Find, About, Account, Browser, Screens, Full, AsChat, Rename, Number, Sleep, Close,
+    Changes, Files, Pull, Turn, Find, About, Account, Browser, Screens, Devices, Full, AsChat, Rename, Number, Sleep, Close,
 }
 
 /** What the tab in front, its workspace and its computer can do now, and what stands beside a word of the menu. */
@@ -36,6 +36,8 @@ internal class SessionOffers(
     /** The pull request in a few words; none where there is none. */
     val pull: String? = null,
     val screens: Boolean = false,
+    /** Whether its computer has simulators or emulators to look at (0.61). */
+    val devices: Boolean = false,
     /** Whether what goes on in it has no project and can go on in one, on the [computer] of that name. */
     val turn: TurnOffer? = null, val computer: String = "",
     /** An agent whose computer can only put a chat in its Terminal's place. A conversation that has both forms changes them at the session's
@@ -65,6 +67,7 @@ internal fun MenuRows.sessionRows(can: SessionOffers, actions: (MenuRows.() -> U
         if (can.chat) item(t(R.string.session_about), G.Info, "chat-status") { act(SessionAct.About) }
         item(t(R.string.browser), G.Globe, "workspace-browser") { act(SessionAct.Browser) }
         if (can.screens) item(t(R.string.space_screens), G.Monitor, "workspace-screens") { act(SessionAct.Screens) }
+        if (can.devices) item(t(R.string.dev_title), G.Smartphone, "workspace-devices") { act(SessionAct.Devices) }
         item(t(R.string.session_full), G.Maximize, "workspace-full") { act(SessionAct.Full) }
         if (actions != null) more(t(R.string.actions_title), G.Zap, "workspace-actions", rows = actions)
     }
@@ -108,6 +111,8 @@ internal fun SessionMenu(state: WorkspaceState, target: Target, actions: Project
         focus.clearFocus()
         offered = ws != null && actions.offers(ws)
         if (room != null) host.scope.launch { host.readPlans() }
+        // For the next time it is opened, where none was there yet.
+        host.scope.launch { host.lookForDevices() }
         if (ws != null) actions.read(ws)
     }) {
         sessionRows(can, if (ws != null && offered) ({ projectRows(actions, ws, trouble) }) else null) { act -> state.act(act, target, room, ws, can.sleep) }
@@ -125,7 +130,7 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
         changed = host.projects.active?.let { changedWords(host.ships.looksOf(it).values) },
         branch = ws?.branchOn?.let(::visibleText)?.ifEmpty { null },
         files = host.canUseFiles || !session.raw, pull = ws?.let { row -> host.request(row)?.let { pullWords(it, row.called(it.number, it.of), watched = host.board.pulls[it.of] != null) } },
-        screens = host.canReadVideo,
+        screens = host.canReadVideo, devices = host.hasDevices,
         turn = if (document == null) state.fleet.turnOffer(host, session.id) else null, computer = host.profile.name,
         // Before 0.19 a computer can show no conversation that goes on in its Terminal: there a chat takes its place.
         asChat = document == null && state.otherForm(session) == null && !host.sidebar.follows && AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
@@ -187,6 +192,7 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
         SessionAct.Account -> if (target.selected && room != null) fleet.about(session, room, AboutPart.Agent)
         SessionAct.Browser -> open { BrowserPage(host) }
         SessionAct.Screens -> open { LivePage(host) }
+        SessionAct.Devices -> if (target.selected) fleet.openDevices(host, terminal = session.id)
         SessionAct.Full -> host.full()
         SessionAct.AsChat -> continueAsChat(target)
         SessionAct.Rename -> rename = target

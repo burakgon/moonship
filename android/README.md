@@ -247,6 +247,16 @@ When an agent waits on the computer for you to sign in somewhere, the service se
 
 **Screens** lists what a Mac that you connected by its code can show: its displays, app and browser windows, and simulators. Tap one to watch it; where the computer allows, take control with touch and keys.
 
+## Devices
+
+**Devices**, in the **…** of a session and under **+**, has the simulators and emulators of the computer, live, wherever you are: an app that an agent builds is in your hand while it is made (0.61). Nothing is set up for it, and it stands there only where the computer has any; a Mac's iPhone simulators are there on your Android phone too. [All of it, on every screen](../docs/devices.md).
+
+The one that runs is in front at once. Touch it with as many fingers as you like. Its buttons stand under it, each with its name: **Home Screen**, **Lock**, **Rotate** and **Keyboard** for an iPhone, **Back**, **Home Screen** and **Recents** for an Android phone, **Fold** for one that folds. **Full Screen** leaves the picture alone. With **Keyboard** you write in the letters of your phone's own keyboard. Those that run stand in a row over the picture, and the arrow at the top left has all of them: tap one to start it, and **New Simulator…** or **New Emulator…** makes one of the computer's own kinds and systems.
+
+**…** has the rest: links, apps with what each may use, a picture to share, a film of the screen, logs in a Terminal, light and dark, text sizes, places, Face ID and more. Pictures and films come onto this phone, and you say where they go. **Picture Quality** follows the line by itself; **Low Data** holds it small.
+
+While an agent works with one in a chat, that device stands small and live in a corner over it, and what it ran there has **Show** with the device's name. A tap opens it here. The computer needs Moonship 0.61, a Mac's code or an SSH address alike.
+
 ## Wide screens
 
 From 600 dp the four places stand in a rail at the left. From 776 dp, on a tablet or an open foldable, a place's list stays beside what is open from it: a workspace, a task, a setting. On a foldable held like a book, the list and the workspace each take one half.
@@ -279,6 +289,7 @@ The version name comes from the workspace's `../Cargo.toml`; raise `versionCode`
 - Unit tests of the app, the bridge and the terminal: the list's order and its drawers, its marks and colours and where each press leads, names of new workspaces, branches, what waits to be started, the ship answer, chosen files, drafts of files, key layouts and diffs. Set `MOONSHIP_TEST_BIN` to a freshly built `moonship` to also run the bridge against a real Core.
 - UI tests on emulators against a private test host with a sample of workspaces, agents, a stand-in GitHub CLI and a local remote: the list, a project's page and the start of new work, a session with its tabs, menus, Terminal and chat, a new tab and one that closes, Notifications, Tasks, Changes with commit, push, pull request, conflicts and branches, a project with several repositories from its ticks to its deletion, a project taken out of Moonship, the browser and Settings; on a phone, the cover and the inner screen of a foldable, and a tablet, in light and OLED, in English and Turkish.
 - The browser in the phone's own web view, with computers that are made up: names that only they know, their `localhost`, sign-ins that stay apart, and other apps that are kept out. By hand, over SSH to a Linux computer: a sign-in in Chrome that comes back to the computer while the app is out of sight, a page that loads by itself once its computer is back, and Clear Browser Data.
-- Not tested here: a physical phone, camera scanning, approving on a real Mac and GitHub itself.
+- The simulators and emulators of a Mac: its own iPhone simulator and an Android emulator, on a foldable that was open, half folded, closed and on its side, and in a window as large as a tablet. By hand: touch, the buttons of both systems, folding, the keyboard, links, apps and their permissions, places, pictures and films, the device that an agent works with in a chat, and what becomes of it all when the device restarts or is shut down, when the phone has no network, and after the app was out of sight. What happens to the pictures on their way has tests on an emulator, with a computer that is made up.
+- Not tested here: a physical phone, camera scanning, approving on a real Mac, GitHub itself, and devices over a line that is really slow.
 
 Read [the transport and engine notes](DEPENDENCIES.md) before changing the Go networking library or the Rust terminal. [The cross-platform checklist](../docs/cross-platform.md) lists what every client does.

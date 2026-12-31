@@ -18,7 +18,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /** What a row of the menu at "+" does, besides opening an agent. */
-internal enum class NewTabAct { Terminal, Browser, Options, Resume }
+internal enum class NewTabAct { Terminal, Browser, Devices, Options, Resume }
 
 /** An agent that "+" opens at a press: [profile] as it is set up there, or, on a computer of before profiles, the program. [note] is the
  * account and how its plan stands. */
@@ -34,6 +34,8 @@ internal class NewTabOffers(
     /** What the project's work starts with, a profile or "" for a Terminal only: there the keys of a keyboard begin. */
     val last: String? = null,
     val resumes: Boolean = false,
+    /** Whether the computer has simulators or emulators to look at (0.61). */
+    val devices: Boolean = false,
 )
 
 /** "+" of a session, one menu: each account of each agent, opened at once by a press; a Terminal and the Browser; then a tab that is
@@ -46,6 +48,7 @@ internal fun MenuRows.newTabRows(can: NewTabOffers, open: (AgentOffer) -> Unit, 
     group {
         item(t(R.string.terminal), G.SquareTerminal, "launch-shell", first = can.last == "") { act(NewTabAct.Terminal) }
         item(t(R.string.browser), G.Globe, "launch-browser") { act(NewTabAct.Browser) }
+        if (can.devices) item(t(R.string.dev_title), G.Smartphone, "launch-devices") { act(NewTabAct.Devices) }
     }
     group {
         if (can.agents.isNotEmpty()) item(t(R.string.tab_with_options), G.SlidersHorizontal, "new-tab-with-options") { act(NewTabAct.Options) }
@@ -71,12 +74,14 @@ internal fun newTabMenu(state: WorkspaceState): NewTabMenu {
         offers = host.newTabOffers(say, PlanClock(host.clockNow, TimeZone.getDefault(), locale))
         // For the next time it is opened.
         host.scope.launch { host.readAgents() }
+        host.scope.launch { host.lookForDevices() }
     }) { newTabRows(offers, { host.launch(it, state.fleet) }) { state.act(it) } }
 }
 
 private fun WorkspaceState.act(act: NewTabAct) = when (act) {
     NewTabAct.Terminal -> stateNewTab()
     NewTabAct.Browser -> fleet.open(BrowserPage(host))
+    NewTabAct.Devices -> fleet.openDevices(host, terminal = host.selected)
     NewTabAct.Options -> fleet.open(NewTab(host))
     NewTabAct.Resume -> fleet.resume(host)
 }
@@ -98,7 +103,7 @@ private fun Computer.newTabOffers(say: Words, clock: PlanClock) = NewTabOffers(
     agentProfiles?.filter { !it.hidden }?.map { AgentOffer(it.program, it, offerNote(it.account, standing(it, say, clock)), standIn(it, say, clock)) }
         ?: installedAgents.map { AgentOffer(it) },
     // Where a project's work starts in a Terminal only that is no reason to pass over the agents here: a Terminal has a row of its own.
-    lastStarted(projects.active?.folder).profile?.takeUnless { it.isEmpty() && projects.listing.lastStart?.always != null }, conversations.able,
+    lastStarted(projects.active?.folder).profile?.takeUnless { it.isEmpty() && projects.listing.lastStart?.always != null }, conversations.able, hasDevices,
 )
 
 /** The account and how its plan stands, in one line; none where there is nothing to say. */

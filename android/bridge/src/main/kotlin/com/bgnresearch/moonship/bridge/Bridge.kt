@@ -348,6 +348,9 @@ class Bridge private constructor(
         return wire
     }
 
+    /** What there is of simulators and emulators there. Only a Moonship of 0.61.0 or newer is asked. */
+    suspend fun deviceGlance(): DeviceGlance? = (request(Request.devices) as? Reply.Text)?.let { DeviceGlance.of(it.text) }
+
     /** What this computer can hear with. One before 0.30 cannot, and refuses. */
     suspend fun hearModels(): HearModels = HearModels.of((request(Request.hear("models")) as? Reply.Text ?: throw LinkException(Failure.Unsupported)).text)
 

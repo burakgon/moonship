@@ -81,6 +81,9 @@ internal class SharedDocument private constructor(val file: File, val mime: Stri
     val size get() = file.length()
     val name get() = file.name
 
+    /** Where another app finds it, once it is given to one. */
+    fun shared(context: Context): Uri = FileProvider.getUriForFile(context, context.packageName + ".exports", file).also { granted = true }
+
     fun present(context: Context, share: Boolean, text: String? = null) {
         val uri = FileProvider.getUriForFile(context, context.packageName + ".exports", file)
         val intent = if (share) Intent(Intent.ACTION_SEND).apply {

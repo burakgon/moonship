@@ -17,6 +17,7 @@ import com.bgnresearch.moonship.bridge.Greeting
 import com.bgnresearch.moonship.bridge.RemoteFiles
 import com.bgnresearch.moonship.bridge.Road
 import com.bgnresearch.moonship.bridge.Credential
+import com.bgnresearch.moonship.bridge.DeviceGlance
 import com.bgnresearch.moonship.bridge.Direct
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Failure
@@ -101,6 +102,12 @@ internal class Computer(
     val plans = mutableStateMapOf<String, com.bgnresearch.moonship.bridge.PlanReading>()
     /** The computer's Moonship as request 69 told it (0.31's More). */
     var coreVersion by mutableStateOf<String?>(null)
+    /** Whether it has simulators or emulators to look at, as it last said, and which of them run. */
+    var devices by mutableStateOf<DeviceGlance?>(null)
+    /** The one of them that was looked at last. */
+    var deviceInFront: String? = null
+    /** Whether its Moonship can be asked for them, by the connection on which it said how new it is. */
+    var devicesSaid: Pair<Long, Boolean>? = null
     /** The readings being asked now, by the id they are asked by, and how many times at once. */
     val askingPlans = mutableStateMapOf<String, Int>()
     private val steady = SteadyClock(app.settings.file, id)

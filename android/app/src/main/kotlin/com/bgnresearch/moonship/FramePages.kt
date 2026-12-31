@@ -40,6 +40,7 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         is PageProfilesPage -> PageProfilesScreen(fleet, page)
         is PageProfilePage -> PageProfileScreen(fleet, page)
         is LivePage -> LiveScreens(fleet, page)
+        is DevicesPage -> DevicesScreen(fleet, page)
         is MarkupPage -> MarkupScreen(fleet, page)
         is PullPage -> PullScreen(fleet, page)
         is TasksPage -> TasksScreen(fleet, page)
@@ -85,10 +86,16 @@ internal fun FormBeside(fleet: Fleet, form: Panel) {
 /** It has the whole window, also where a list would stand beside it: what needs all the room there is, and the private pages that a
  * computer is added with. */
 internal val Panel.covers: Boolean get() = when (this) {
-    is BrowserPage, is MarkupPage, is PageLarge, Panel.Add, is Pairing, is Address, is SignIn, is DiscoveryPage -> true
+    is BrowserPage, is DevicesPage, is MarkupPage, is PageLarge, Panel.Add, is Pairing, is Address, is SignIn, is DiscoveryPage -> true
     is LivePage -> playback != null
     else -> false
 }
+
+/** It is as high with the keyboard as without, and sees to itself what that covers: a picture that is made smaller under a finger would be another one there. */
+internal val Panel.steady: Boolean get() = this is DevicesPage
+
+/** What it shows is a picture on black, whatever the app looks like else. */
+internal val Panel.cinema: Boolean get() = this is LivePage && playback != null || this is DevicesPage && dark
 
 /** What it shows is for nobody else: while it is in front no picture of the window can be taken. */
 internal val Panel.secret: Boolean get() = when (this) {
@@ -123,6 +130,7 @@ internal val Panel.computer: Computer? get() = when (this) {
     is PageProfilesPage -> host
     is PageProfilePage -> host
     is LivePage -> host
+    is DevicesPage -> host
     is MarkupPage -> destination.host
     is PullPage -> host
     is TaskPage -> host

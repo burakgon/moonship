@@ -11,6 +11,8 @@ class AvcFormat private constructor(
     private val setup: List<ByteArray>,
     private val sequence: ByteArray,
     private val picture: ByteArray,
+    val width: Int,
+    val height: Int,
 ) {
     private fun config(bytes: ByteArray): ByteBuffer = ByteBuffer.allocateDirect(bytes.size).apply {
         put(bytes)
@@ -34,19 +36,24 @@ class AvcFormat private constructor(
         }
 
         @androidx.annotation.OptIn(UnstableApi::class)
-        internal fun parse(header: VideoHeader, setup: List<ByteArray>, previous: AvcFormat?): AvcFormat {
+        internal fun parse(header: VideoHeader?, setup: List<ByteArray>, previous: AvcFormat?): AvcFormat {
             if (previous != null && (setup.isEmpty() || previous.matches(setup))) return previous
             val sps = mutableListOf<ByteArray>()
             val pps = mutableListOf<ByteArray>()
             val ids = mutableSetOf<Int>()
             val pictures = mutableSetOf<Int>()
+            var (width, height) = (header?.width ?: 0) to (header?.height ?: 0)
             try {
                 for (unit in setup) {
                     verify(unit.isNotEmpty() && unit[0] >= 0)
                     when (unit[0].toInt() and 31) {
                         7 -> {
                             val info = NalUnitUtil.parseSpsNalUnit(unit, 0, unit.size)
-                            verify(info.width == header.width && info.height == header.height)
+                            if (width == 0) {
+                                width = info.width
+                                height = info.height
+                            }
+                            verify(info.width == width && info.height == height && width in 16..4096 && height in 16..4096)
                             verify(info.seqParameterSetId in 0..31 && ids.add(info.seqParameterSetId))
                             verify(info.maxNumRefFrames in 0..16)
                             sps += unit
@@ -63,7 +70,7 @@ class AvcFormat private constructor(
             } catch (_: RuntimeException) {
                 throw LinkException(Failure.Invalid)
             }
-            return AvcFormat(setup, sps.annex(), pps.annex())
+            return AvcFormat(setup, sps.annex(), pps.annex(), width, height)
         }
     }
 }
@@ -86,15 +93,16 @@ class VideoFrame private constructor(
 
     companion object {
         const val MAXIMUM = 6 * MIB
+        /** Without a [header] the picture says itself how large it is, and whoever reads it which number it was to have ([DevicePictures]). */
         internal fun decode(
-            header: VideoHeader, bytes: ByteArray, expected: Long, previous: AvcFormat?,
+            header: VideoHeader?, bytes: ByteArray, expected: Long?, previous: AvcFormat?,
         ): VideoFrame {
             verify(bytes.size in 22..MAXIMUM)
             val body = ByteBuffer.wrap(bytes)
             val number = body.long
             val micros = body.long
             val count = body.get().toInt() and 0xff
-            verify(number > 0 && number == expected && micros in 0 until Long.MAX_VALUE)
+            verify(number > 0 && (expected == null || number == expected) && micros in 0 until Long.MAX_VALUE)
             verify(count == 0 || count in 2..8)
             val setup = List(count) {
                 verify(body.remaining() >= 2)

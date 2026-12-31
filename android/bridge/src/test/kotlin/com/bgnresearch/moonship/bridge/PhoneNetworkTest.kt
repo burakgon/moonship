@@ -137,6 +137,7 @@ class PhoneNetworkTest {
             Triple(Through.Purpose.Web(5173), "through-web.json", "bridge through studio web 5173 --phone $id"),
             Triple(Through.Purpose.Reach(FarPlace("wiki.acme.example", 8443)), "through-reach.json", "bridge through studio reach wiki.acme.example 8443 --phone $id"),
             Triple(Through.Purpose.Servers, "through-servers.json", "bridge through studio servers --phone $id"),
+            Triple(Through.Purpose.Devices, "through-devices.json", "bridge through studio devices --phone $id"),
         )) {
             same(file, purpose.opening())
             assertEquals(words, Through.command("studio", purpose, id))

@@ -394,7 +394,7 @@ class Request private constructor(
         else -> 20_000L
     }
     internal val blocksRecovery get() = when (tag) {
-        8, 11, 21, 39, 42, 64, 65, 77, 130, 131, 132 -> false
+        8, 11, 21, 39, 42, 64, 65, 77, 78, 130, 131, 132 -> false
         40 -> variant != 2 && variant != 11 && variant != 14
         62 -> directoryOperation == null
         // What only reads, and what is asked again with the key it was asked with.
@@ -456,6 +456,9 @@ class Request private constructor(
         /** Opens a Terminal's chat: from here on the stream carries its lines (tag 59, the id, and 0: a phone is no
          * program inside a Terminal). */
         internal fun chat(terminal: Int) = command(59, terminal, 0)
+        /** Whether the computer has simulators or emulators, and which of them run (0.61, tag 78): a look that begins nothing there, answered with [DeviceGlance]'s words. A Moonship
+         * of before ends the talk at it, so only one that knows it is asked. */
+        internal val devices get() = command(78, 1)
         /** Speech heard with a model of the computer (0.30, tag 140): `models`, answered with what is there; or `listen MODEL LANGUAGE 0`, after which the stream takes [sound] and
          * says what is heard. */
         internal fun hear(vararg words: String) = command(140, words.size) { words.forEach(::string) }

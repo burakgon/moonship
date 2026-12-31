@@ -138,7 +138,7 @@ func roadStands() json.RawMessage {
 
 func byRoad(ctx context.Context, r request, out *result) (*transport, error) {
 	ask := r.Road
-	if ask == nil || !ask.Way.valid() || len(r.Key) != 32 || r.Channel < 1 || r.Channel > reachChannel ||
+	if ask == nil || !ask.Way.valid() || len(r.Key) != 32 || !isChannel(r.Channel) ||
 		len(r.Opening) > 4096 || ask.Within < 1 || ask.Answers < 1 {
 		return nil, invalid
 	}

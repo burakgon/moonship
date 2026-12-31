@@ -79,7 +79,7 @@ object Road {
         val key = key ?: throw LinkException(Failure.Offline)
         val packed = when (channel) {
             // Eight bytes, and what is packed already.
-            Capability.Latency, Capability.Video, Capability.Input -> false
+            Capability.Latency, Capability.Video, Capability.Input, Capability.Devices -> false
             // Of these a fast line brings more than a computer packs: how far it is decides that.
             Capability.Files, Capability.Browser, Capability.Reach -> null
             else -> true

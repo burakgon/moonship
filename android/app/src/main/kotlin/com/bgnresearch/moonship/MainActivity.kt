@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
         resources.configuration.let { fleet.window(it.screenWidthDp to it.screenHeightDp) }
         setContent {
             val fold by posture.collectAsStateWithLifecycle(null)
-            MoonTheme(fleet.settings, cinema = (fleet.panel as? LivePage)?.playback != null) {
+            MoonTheme(fleet.settings, cinema = fleet.panel?.cinema == true) {
                 val dark = ink.dark
                 // Also the page under a sheet: it is still in sight.
                 val secret = fleet.panel?.secret == true || fleet.below?.secret == true

@@ -142,6 +142,7 @@ private fun Watched(fleet: Fleet, computer: Computer) {
     if (!computer.profile.isBridge || !computer.interactive) return
     val sidebar = computer.sidebar
     LaunchedEffect(computer.bridge, sidebar.projectsRevision, sidebar.ordered) { computer.projects.refresh() }
+    LaunchedEffect(computer.connectionId) { computer.lookForDevices() }
     WatchSessionTitles(computer)
     WatchClones(fleet, computer)
 }
@@ -223,7 +224,7 @@ private fun Places(fleet: Fleet, plan: FramePlan, kept: SaveableStateHolder, lis
                     }
                     val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
                     // What to choose is said in the middle of what is seen, whoever writes.
-                    val all = if (writing || front == null && host == null) WindowInsets.safeDrawing.union(bars) else bars
+                    val all = if ((writing || front == null && host == null) && front?.page?.steady != true) WindowInsets.safeDrawing.union(bars) else bars
                     val insets = all.only(WindowInsetsSides.Vertical).union(Beside(all, before, after))
                     Pane(workEdge, ground, Modifier.weight(1f), insets, Modifier.onFocusChanged { if (it.hasFocus) writing = true }.testTag("work")) {
                         CompositionLocalProvider(LocalAtRoot provides (lists && host == null && !fleet.deep)) {

@@ -170,12 +170,17 @@ internal fun CardPress(words: String, tag: String = "", tint: Color = Brand.word
 
 /** A row whose value is one of several, which a press opens in a menu at its end. */
 @Composable
-internal fun ChoiceRow(name: String, value: String, tag: String = "", enabled: Boolean = true, choices: MenuGroup.() -> Unit) {
+internal fun ChoiceRow(name: String, value: String, tag: String = "", enabled: Boolean = true, choices: MenuGroup.() -> Unit) =
+    ChoicesRow(name, value, tag, enabled) { group(rows = choices) }
+
+/** The same where what can be chosen stands in groups. */
+@Composable
+internal fun ChoicesRow(name: String, value: String, tag: String = "", enabled: Boolean = true, choices: MenuRows.() -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         PressRow(name, tag, enabled, Role.DropdownList, { open = true }) { Value(value, G.ChevronsUpDown, enabled) }
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
-            Box(Modifier.fillMaxHeight().padding(end = Measure.inset)) { MenuPopup(open, { open = false }) { group(rows = choices) } }
+            Box(Modifier.fillMaxHeight().padding(end = Measure.inset)) { MenuPopup(open, { open = false }, rows = choices) }
         }
     }
 }

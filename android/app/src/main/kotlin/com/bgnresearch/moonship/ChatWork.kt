@@ -506,6 +506,7 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
             ListChanges(item)
             val seen = remember(item, open) { if (open && verb == "run") pageAddress(item, room.items) else null }
             if (seen != null) WordButton(t(R.string.step_page), "step-page-${item.id}", Modifier.padding(start = Work.words), arrow = true) { state.fleet.browse(room.host, seen) }
+            if (open && !doing) StepDevice(state.fleet, room.host, session, item)
             if (json.opt("cut") == true) WorkNote(t(R.string.chat_cut_whole), ink.muted)
             // An agent that told only part of it says so, in its words.
             json.optString("partial").takeIf { it.isNotEmpty() }?.let { WorkNote(said(it), ink.warning) }

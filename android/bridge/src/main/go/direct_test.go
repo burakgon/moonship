@@ -353,8 +353,10 @@ func TestAWayToAnotherComputerStandsOrSaysWhyNot(t *testing.T) {
 			}
 		})
 	}
-	if _, err := direct(ctx, request{Host: "127.0.0.1", Channel: 15, Ticket: pass}, &result{}); !errors.Is(err, invalid) {
-		t.Fatalf("opened a channel nobody has: %v", err)
+	for _, channel := range []int{-1, 0, 15, 16, 18} {
+		if _, err := direct(ctx, request{Host: "127.0.0.1", Channel: channel, Ticket: pass}, &result{}); !errors.Is(err, invalid) {
+			t.Fatalf("opened a channel no phone has: %d %v", channel, err)
+		}
 	}
 }
 
@@ -366,9 +368,14 @@ func TestAComputerReachesAPlaceOrSaysWhyNot(t *testing.T) {
 	defer cancel()
 	opening := framed(`{"host":"wiki.acme.example","port":8443}`)
 	for _, c := range []struct {
-		answer string
-		why    failure
-	}{{"\x01hello", ""}, {"\x00", denied}, {"\x04", notFound}, {"\x05", silent}, {"", ended}} {
+		channel int
+		answer  string
+		why     failure
+	}{
+		{14, "\x01hello", ""}, {14, "\x00", denied}, {14, "\x04", notFound}, {14, "\x05", silent}, {14, "", ended},
+		// The devices of a computer, and one that knows nothing of them.
+		{17, "\x01hello", ""}, {17, "\x00", denied}, {17, "", ended},
+	} {
 		opened := make(chan error, 1)
 		go func() {
 			conn, err := l.Accept(ctx)
@@ -381,7 +388,7 @@ func TestAComputerReachesAPlaceOrSaysWhyNot(t *testing.T) {
 				opened <- err
 				return
 			}
-			want := append([]byte("MSDIRECT\x01\x0e"), opening...)
+			want := append(append([]byte("MSDIRECT\x01"), byte(c.channel)), opening...)
 			read := make([]byte, len(want))
 			if _, err = io.ReadFull(stream, read); err != nil || !bytes.Equal(read, want) {
 				opened <- invalid
@@ -391,7 +398,7 @@ func TestAComputerReachesAPlaceOrSaysWhyNot(t *testing.T) {
 			_ = stream.Close()
 			opened <- err
 		}()
-		stream, err := direct(ctx, request{Host: "127.0.0.1", Channel: 14, Ticket: pass, Opening: opening}, &result{})
+		stream, err := direct(ctx, request{Host: "127.0.0.1", Channel: c.channel, Ticket: pass, Opening: opening}, &result{})
 		if told := <-opened; told != nil {
 			t.Fatal(told)
 		}

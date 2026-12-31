@@ -26,12 +26,15 @@ class Through private constructor(
         data class Reach(val place: FarPlace) : Purpose { override val what get() = "reach" }
         /** Which programs serve something: one message, and the end. */
         data object Servers : Purpose { override val what get() = "servers" }
+        /** Its simulators and emulators. */
+        data object Devices : Purpose { override val what get() = "devices" }
     }
 
     val active get() = usable()
 
     suspend fun terminal(millis: Long = LONGEST): Passage = open(Purpose.Terminal, millis)
     suspend fun files(): Passage = open(Purpose.Files, LONGEST)
+    suspend fun devices(): Passage = open(Purpose.Devices, LONGEST)
     suspend fun web(port: Int): Passage {
         verify(port in 1..65535)
         return open(Purpose.Web(port), LONGEST)
@@ -85,7 +88,7 @@ class Through private constructor(
         internal fun command(name: String, purpose: Purpose, phone: String): String {
             val more = when (purpose) {
                 Purpose.Terminal -> emptyList()
-                Purpose.Files, Purpose.Servers -> listOf(purpose.what)
+                Purpose.Files, Purpose.Servers, Purpose.Devices -> listOf(purpose.what)
                 is Purpose.Web -> listOf(purpose.what, purpose.port)
                 is Purpose.Reach -> listOf(purpose.what, purpose.place.host, purpose.place.port)
             }

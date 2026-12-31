@@ -411,28 +411,28 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     // A quote leads to the file whose lines it has.
     LaunchedEffect(room.leadsTo) { room.leadsTo?.let { room.leadsTo = null; link(it) } }
     val pages = chatPages(room, state.fleet, list, hold, link)
-    // The page its agent works with in the browser stands small in a corner. Over a card, and where the chat has little room, it is not.
-    val works = remember(room.items) { LittlePage.of(room.items) }
+    // What its agent works with, a page of the browser or a device, stands small in a corner. Over a card, and where the chat has little room, it is not.
+    val works = remember(room.items) { LittleSight.of(room.items, host.clockNow * 1000) }
+    val full = room.outer == null && room.writing.full && room.finding == null
     var feed by remember { mutableStateOf(IntSize.Zero) }
     var around by remember { mutableStateOf(IntSize.Zero) }
     val settings = prefs
     val corner = settings.littleCorner
     val pinching = remember { Pinching() }
-    val wanted = works?.takeIf { working && !room.kept.shows && room.finding == null && it.turn != room.littleGone }
-    var stands by remember { mutableStateOf(false) }
-    val little = wanted?.takeIf {
-        val high = with(density) { feed.height.toDp().value } + if (stands && corner.low) Little.ROOM else 0
-        Little.fits(high) && room.card == null
-    }
-    SideEffect { stands = little != null }
+    val wanted = works?.takeIf { (working || it.device != null && host.online) && !room.kept.shows && room.finding == null && it.turn != room.littleGone }
+    // How much of the chat it takes in a lower corner: a device none before its screen is here.
+    var taken by remember { mutableIntStateOf(0) }
+    val large = wanted?.size(room)
+    val little = wanted?.takeIf { Little.fits(with(density) { feed.height.toDp().value } + taken, large ?: Little.PAGE) && room.card == null }
+    val takes = if (little != null && corner.low && !full) large?.room ?: 0 else 0
+    SideEffect { taken = takes }
     val empty by remember(list) { derivedStateOf { list.layoutInfo.let { seen -> seen.visibleItemsInfo.firstOrNull { it.key != SPACE }?.let { it.offset + seen.beforeContentPadding } ?: 0 }.coerceAtLeast(0) } }
-    val full = room.outer == null && room.writing.full && room.finding == null
     val files by remember(room, session) { derivedStateOf { CodeFiles(room.folder(session), session.repositories.map { it.folder } + session.workspaceFolder) } }
     Box(modifier.fillMaxSize().background(chatGround()).testTag("chat").onSizeChanged { around = it }.then(marking.around), contentAlignment = Alignment.TopCenter) {
         OverFoot(list, { stand.along }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = {
             CompositionLocalProvider(LocalChatLink provides link, LocalCodeFiles provides files) { Column((if (full) Modifier.fillMaxSize().background(chatGround()) else Modifier).foot()) {
                 // In a lower corner the conversation ends over it: it covers nothing of that.
-                if (little != null && corner.low && !full) Spacer(Modifier.height(Little.ROOM.dp))
+                if (takes > 0) Spacer(Modifier.height(takes.dp))
                 if (room.outer == null) ChatFoot(state, session, room) else HelperFoot(state.fleet, session, room)
             } }
         },
@@ -476,7 +476,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             }
         }
         if (little != null && feed != IntSize.Zero) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
-            LittlePageOver(room, state.fleet, little, corner, feed, { empty }, around.width, prefs::littleCorner)
+            LittleOver(room, state.fleet, little, corner, feed, { empty }, around.width, prefs::littleCorner)
         }
         MarksOver(marking)
         SideEffect { marking.offers = true }

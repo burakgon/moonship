@@ -2909,3 +2909,86 @@ Moonship keeps at most %s profiles: delete one first.	Moonship en fazla %s profi
 That browser profile is gone.	Bu tarayıcı profili artık yok.
 The profiles could not be kept: %s.	Profiller saklanamadı: %s.
 This Moonship does not know that of the browser's profiles.	Bu Moonship, tarayıcı profilleri için bunu henüz bilmiyor.
+The app may not show notifications yet. Open it, allow them, then send it again.	Uygulamanın bildirim izni yok. Uygulamayı açıp izin verin, sonra yeniden gönderin.
+Xcode is not installed on this Mac. Get it from the App Store, open it once and choose iOS.	Bu Mac’te Xcode kurulu değil. App Store’dan yükleyin, bir kez açın ve iOS’i seçin.
+The Android SDK was not found on this computer. Install Android Studio, open it once and follow its setup.	Bu bilgisayarda Android SDK bulunamadı. Android Studio’yu kurun, bir kez açın ve kurulumunu tamamlayın.
+This Moonship cannot show simulators: its helper for them is missing.	Bu Moonship simülatörleri gösteremiyor: bunun için gereken yardımcısı eksik.
+The simulators cannot be shown: %s	Simülatörler gösterilemiyor: %s
+Android %s with Google APIs	Google API’leri ile Android %s
+Android %s with Google Play	Google Play ile Android %s
+The simulators cannot be reached now.	Simülatörlere şu an ulaşılamıyor.
+Xcode’s simulators are not there.	Xcode’un simülatörleri bulunamadı.
+Moonship there is older than 0.61. Update it to see its simulators and emulators.	Oradaki Moonship 0.61’den eski. Simülatör ve emülatörlerini görmek için güncelleyin.
+Moonship’s part for simulators and emulators does not start.	Moonship’in simülatör ve emülatör bölümü başlamıyor.
+Moonship’s part for simulators and emulators has ended.	Moonship’in simülatör ve emülatör bölümü kapandı.
+The device does not answer.	Cihaz yanıt vermiyor.
+The simulator does not answer.	Simülatör yanıt vermiyor.
+The emulator does not answer.	Emülatör yanıt vermiyor.
+The emulator does not let itself be reached.	Emülatöre ulaşılamıyor.
+The emulator does not let itself be reached: %s	Emülatöre ulaşılamıyor: %s
+The emulator takes unusually long to start.	Emülatörün açılması alışılmadık kadar uzun sürüyor.
+%s takes unusually long to start.	Açılması alışılmadık kadar uzun sürüyor: %s
+%s cannot be started.	Başlatılamıyor: %s
+%s runs. Stop it first.	%s çalışıyor. Önce kapatın.
+The emulator does not start: %s	Emülatör başlamıyor: %s
+The emulator ended as it began.	Emülatör açılırken kapandı.
+The emulator has ended.	Emülatör kapandı.
+The emulator refused.	Emülatör bunu reddetti.
+The emulator refused: %s	Emülatör bunu reddetti: %s
+The emulator does not take a key.	Emülatör anahtarı kabul etmiyor.
+This computer’s openssl cannot sign for the emulator.	Bu bilgisayardaki openssl emülatör için imzalayamıyor.
+The emulator’s picture has no place: %s	Emülatörün görüntüsüne yer yok: %s
+The emulator does not encode its picture.	Emülatör görüntüsünü iletemiyor.
+This Mac cannot encode its picture.	Bu Mac görüntüsünü iletemiyor.
+Too many emulators run.	Çok fazla emülatör çalışıyor.
+No port is free.	Boş bağlantı noktası yok.
+Its screen is off.	Ekranı kapalı.
+Its screen is not there yet.	Ekranı henüz hazır değil.
+It shows nothing yet.	Henüz bir şey göstermiyor.
+The device was shut down.	Cihaz kapatıldı.
+It was shut down.	Kapatıldı.
+There is no such device any more.	Bu cihaz artık yok.
+No such device.	Böyle bir cihaz yok.
+Its system is not installed in Xcode any more.	Sistemi artık Xcode’da kurulu değil.
+Its files are gone.	Dosyaları artık yok.
+Its system image is not installed any more.	Sistem görüntüsü artık kurulu değil.
+This version of the system takes no touches from outside.	Sistemin bu sürümü dışarıdan dokunuş kabul etmiyor.
+It takes no touches.	Dokunuş kabul etmiyor.
+It cannot be turned now.	Şu an döndürülemiyor.
+Its keyboard cannot be changed.	Klavyesi değiştirilemiyor.
+The part for the simulator cannot be written.	Simülatöre konacak bölüm yazılamadı.
+A simulator cannot do that.	Bir simülatörde bu yapılamaz.
+An emulator cannot do that.	Bir emülatörde bu yapılamaz.
+The simulator refused.	Simülatör bunu reddetti.
+Android refused.	Android bunu reddetti.
+Android is not up yet.	Android henüz açılmadı.
+No app is open.	Açık uygulama yok.
+No app on it opens that.	Üzerindeki hiçbir uygulama bunu açamıyor.
+“%1$s” is not on %2$s, or has no screen of its own.	“%1$s” orada (%2$s) yok ya da kendi ekranı yok.
+An emulator takes an .apk file.	Emülatöre .apk dosyası yüklenir.
+There is nothing at %s.	Orada bir şey yok: %s
+It needs a name.	Bir adı olmalı.
+That system is not installed.	O sistem kurulu değil.
+No system image is installed that it runs with. Android Studio’s SDK Manager has them, under SDK Platforms.	Kurulu sistem görüntülerinin hiçbiri bununla çalışmıyor. Android Studio’daki SDK Manager’da, SDK Platforms altında bulunurlar.
+This Moonship does not know that.	Bu Moonship bunu bilmiyor.
+This Moonship cannot reach the simulators.	Bu Moonship simülatörlere ulaşamıyor.
+This Moonship has no moonship-simulator.	Bu Moonship’te moonship-simulator yok.
+Xcode does not say what it has.	Xcode neyin kurulu olduğunu söylemiyor.
+The simulator does not say which apps it has.	Simülatör hangi uygulamaların yüklü olduğunu söylemiyor.
+%s is off.	%s kapalı.
+It takes no touches: %s	Dokunuş kabul etmiyor: %s
+The emulator’s picture cannot be read.	Emülatörün görüntüsü okunamıyor.
+The emulator ended: %s	Emülatör kapandı: %s
+The emulator refused the word for its console.	Emülatör konsolunun parolasını kabul etmedi.
+The emulator refused to be shown here.	Emülatör burada gösterilmeyi reddetti.
+It is not open yet.	Henüz açık değil.
+openssl made no key.	openssl anahtar üretemedi.
+openssl signed in a way that is not known.	openssl bilinmeyen bir biçimde imzaladı.
+%1$s cannot be written: %2$s	%1$s yazılamıyor: %2$s
+%1$s cannot be read: %2$s	%1$s okunamıyor: %2$s
+%1$s cannot be made: %2$s	%1$s oluşturulamıyor: %2$s
+%s is not an emulator’s own folder. Take it away yourself.	%s bir emülatörün kendi klasörü değil. Onu kendiniz silin.
+Its files cannot be taken away: %s	Dosyaları silinemiyor: %s
+%1$s does not start: %2$s	%1$s başlamıyor: %2$s
+%1$s took longer than %2$s seconds.	%1$s %2$s saniyede bitmedi.
+Android device	Android cihazı

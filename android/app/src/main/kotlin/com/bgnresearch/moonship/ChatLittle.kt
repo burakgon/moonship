@@ -27,6 +27,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -53,8 +54,8 @@ import com.bgnresearch.moonship.kit.Plane
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
-/* The page that a chat's agent works with in its computer's browser, small over the chat (0.53). It is made of what the chat tells anyway: which page the agent's steps speak of, and the last
- * picture it took of that. */
+/* What a chat's agent works with, small over the chat: the page in its computer's browser (0.53), or a simulator or an emulator (0.61, [LittleDevice]). The page is made of what the chat tells
+ * anyway: which one the agent's steps speak of, and the last picture it took of that. */
 
 /** One command of Moonship's browser, as a step ran it: `moonship browser WHAT …`. */
 internal class BrowserCommand(val what: String, private val rest: List<String>, out: String) {
@@ -183,64 +184,85 @@ internal enum class LittleCorner(val low: Boolean, val end: Boolean) {
     }
 }
 
+/** How large it stands, in dp. */
+internal data class LittleSize(val wide: Int, val high: Int) {
+    /** What it takes from the chat in a lower corner, so that it covers nothing there. */
+    val room get() = high + Little.APART
+}
+
 /** Its measures, in dp. */
 internal object Little {
-    const val WIDE = 144
-    const val HIGH = 90
+    val PAGE = LittleSize(144, 90)
     const val APART = 12
-    /** So much of a chat is left at the least, with the room it takes. */
-    const val LEAST = 280
-    /** What it takes from the chat in a lower corner, so that it covers nothing there. */
-    const val ROOM = HIGH + APART
+    /** So much of a chat is left at the least, with the room a page takes. */
+    private const val LEAST = 280
 
-    /** Whether it has a place in a chat that is so [high]. */
-    fun fits(high: Float) = high >= LEAST
+    /** The screen of a device, whichever way that is turned: it is known by its shape. */
+    fun of(width: Int, height: Int): LittleSize {
+        val by = 156f / maxOf(1, width, height)
+        return LittleSize((width * by).roundToInt().coerceAtLeast(56), (height * by).roundToInt().coerceAtLeast(56))
+    }
+
+    /** Whether something of this [size] has a place in a chat that is so [high]. */
+    fun fits(high: Float, size: LittleSize = PAGE) = high >= LEAST + size.high - PAGE.high
 
     /** How far down it stands. In an upper corner it lies over what was said long since; where the conversation ends beside it, [free] over its lower edge, it goes down into that empty room. */
-    fun top(corner: LittleCorner, high: Float, free: Float): Float = when {
+    fun top(corner: LittleCorner, high: Float, free: Float, size: LittleSize = PAGE): Float = when {
         corner.low -> high
-        high - free < HIGH + APART * 2 && free >= HIGH + APART * 2 -> high - HIGH - APART
+        high - free < size.high + APART * 2 && free >= size.high + APART * 2 -> high - size.high - APART
         else -> APART.toFloat()
     }
 }
 
-/** The page small in its corner: over the chat, whose room is [feed] in size and has [free] of it empty under the last row, both in pixels. A finger takes it to any corner, a press opens the page, and
- * X has it gone until the agent begins with the browser in another turn. */
+/** It, small in its corner: over the chat, whose room is [feed] in size and has [free] of it empty under the last row, both in pixels. A finger takes it to any corner, a press opens it, and X has it
+ * gone until the agent begins with one in another turn. */
 @Composable
-internal fun LittlePageOver(room: ChatRoom, fleet: Fleet, page: LittlePage, corner: LittleCorner, feed: IntSize, free: () -> Int, wide: Int, moves: (LittleCorner) -> Unit) {
+internal fun LittleOver(room: ChatRoom, fleet: Fleet, sight: LittleSight, corner: LittleCorner, feed: IntSize, free: () -> Int, wide: Int, moves: (LittleCorner) -> Unit) {
     val density = LocalDensity.current
+    val known = sight.size(room)
+    val size = known ?: Little.PAGE
     val under = free()
     val still = prefs.reduceMotion
     val to = with(density) {
         val left = (wide - feed.width) / 2f
-        Offset(if (corner.end) left + feed.width - (Little.WIDE + Little.APART).dp.toPx() else left + Little.APART.dp.toPx(),
-            Little.top(corner, feed.height.toDp().value, under.toDp().value).dp.toPx())
+        Offset(if (corner.end) left + feed.width - (size.wide + Little.APART).dp.toPx() else left + Little.APART.dp.toPx(),
+            Little.top(corner, feed.height.toDp().value, under.toDp().value, size).dp.toPx())
     }
     val at = remember { Animatable(to, Offset.VectorConverter) }
     var held by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val goes by rememberUpdatedState(to)
+    var shown by remember { mutableStateOf(known != null) }
     LaunchedEffect(to, held) {
         if (held || at.value == to) return@LaunchedEffect
         // The chat moves under it with each line that comes over the field: it goes along at once, and glides only from corner to corner.
-        if (still || (at.value - to).getDistance() < with(density) { 60.dp.toPx() }) at.snapTo(to) else at.animateTo(to)
+        if (still || !shown || (at.value - to).getDistance() < with(density) { 60.dp.toPx() }) at.snapTo(to) else at.animateTo(to)
     }
     val moved by rememberUpdatedState(moves)
-    val size = rememberUpdatedState(feed)
+    val around by rememberUpdatedState(feed)
+    val large by rememberUpdatedState(size)
     fun lands() {
         held = false
-        val middle = at.value + with(density) { Offset((Little.WIDE / 2).dp.toPx(), (Little.HIGH / 2).dp.toPx()) }
-        val left = (wide - size.value.width) / 2f
-        moved(LittleCorner.near((middle.x - left) / size.value.width.coerceAtLeast(1), middle.y / size.value.height.coerceAtLeast(1)))
+        val middle = at.value + with(density) { Offset((large.wide / 2).dp.toPx(), (large.high / 2).dp.toPx()) }
+        val left = (wide - around.width) / 2f
+        moved(LittleCorner.near((middle.x - left) / around.width.coerceAtLeast(1), middle.y / around.height.coerceAtLeast(1)))
     }
-    val host = page.host
-    val name = if (host == null) t(R.string.little_page) else t(R.string.little_page_of, visibleText(host))
+    LaunchedEffect(known != null) { shown = known != null }
+    val page = sight.page
+    val host = page?.host
+    val name = when {
+        page == null -> t(R.string.dev_little, visibleText(room.littleScreen?.name.orEmpty()))
+        host == null -> t(R.string.little_page)
+        else -> t(R.string.little_page_of, visibleText(host))
+    }
     val open = t(R.string.waits_open)
     val another = t(R.string.little_moves)
     val shape = RoundedCornerShape(12.dp)
     val turn by rememberUpdatedState(corner.next)
-    Box(Modifier.offset { IntOffset(at.value.x.roundToInt(), at.value.y.roundToInt()) }.size(Little.WIDE.dp, Little.HIGH.dp)) {
-        Box(Modifier.fillMaxSize().shadow(4.dp, shape).background(Plane.field, shape).border(1.dp, Plane.line, shape).clip(shape)
+    // A device is watched before it is seen, and takes no room until its screen is here.
+    val seen = known != null
+    Box(Modifier.offset { IntOffset(at.value.x.roundToInt(), at.value.y.roundToInt()) }.size(size.wide.dp, size.high.dp).alpha(if (seen) 1f else 0f)) {
+        Box(Modifier.fillMaxSize().shadow(4.dp, shape).background(Plane.field, shape).border(1.dp, Plane.line, shape).clip(shape).then(if (!seen) Modifier else Modifier
             .pointerInput(Unit) {
                 detectDragGestures({ held = true }, ::lands, { held = false }) { change, by ->
                     change.consume()
@@ -248,14 +270,20 @@ internal fun LittlePageOver(room: ChatRoom, fleet: Fleet, page: LittlePage, corn
                 }
             }
             .clickable(onClickLabel = open, role = Role.Button) {
-                val address = page.address
-                if (address == null) fleet.open(BrowserPage(room.host)) else fleet.browse(room.host, address)
+                val address = page?.address
+                when {
+                    page == null -> fleet.openDevices(room.host, room.littleScreen?.id ?: sight.device?.name, room.terminal, straight = true)
+                    address == null -> fleet.open(BrowserPage(room.host))
+                    else -> fleet.browse(room.host, address)
+                }
             }
             .semantics {
                 contentDescription = name
                 customActions = listOf(CustomAccessibilityAction(another) { moved(turn); true })
-            }.testTag("little-page"), Alignment.Center) { LittlePicture(room, page.picture, host) }
-        Box(Modifier.align(Alignment.TopEnd).offset(11.dp, (-11).dp).size(Measure.target).clickable(role = Role.Button) { room.littleGone = page.turn }
+            }.testTag(if (page == null) "little-device" else "little-page")), Alignment.Center) {
+            if (page != null) LittlePicture(room, page.picture, host) else sight.device?.let { LittleDeviceView(room, it) }
+        }
+        if (seen) Box(Modifier.align(Alignment.TopEnd).offset(11.dp, (-11).dp).size(Measure.target).clickable(role = Role.Button) { room.littleGone = sight.turn }
             .semantics { contentDescription = room.app(R.string.little_close) }.testTag("little-close"), Alignment.Center) {
             Box(Modifier.size(22.dp).background(Plane.field, CircleShape).border(1.dp, Plane.line, CircleShape), Alignment.Center) { Glyph(G.X, tint = ink.text, size = 12.dp) }
         }
