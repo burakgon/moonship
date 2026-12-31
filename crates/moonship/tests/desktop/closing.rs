@@ -387,19 +387,24 @@ fn a_tab_closed_on_one_computer_comes_back_from_another() {
     assert!(lives(&pair.here, "1") && toasts(&mut app).is_empty());
 }
 
-/// A page beside a Terminal that closes is a tab for as long as that is
-/// away, and beside it again after Undo.
+/// The browser beside a Terminal that closes stands beside the one that comes in
+/// its place, and beside it again after Undo.
 #[test]
-fn a_page_beside_a_closed_terminal_stands_beside_it_again() {
+fn the_browser_beside_a_closed_terminal_stands_beside_the_next_and_beside_it_again() {
     let host = Client::new();
     let mut app = window(&host);
     app.ask("page on");
     app.ask("resize 1600 900");
-    let page = app.ask("page agent 1 http://localhost:5173/docs").trim_start_matches("ok").trim().to_owned();
-    until(|| pages(&mut app).iter().any(|(_, n, place)| *n == page && place == "beside 1 |"));
+    app.ask("command 55");
+    until(|| app.scene().contains("\nbutton browser.beside "));
+    app.click("button browser.beside");
+    until(|| pages(&mut app).iter().all(|(.., place)| place == "beside |"));
+    app.click("tab 1");
+    until(|| tabs(&mut app).1 == "1");
     let (before, places) = (pages(&mut app), panes(&mut app));
     app.click("button 1.close");
-    until(|| pages(&mut app).iter().all(|(.., place)| place == "tab |"));
+    until(|| app.scene().contains("\npane 2 ") && !app.scene().contains("\npane 1 "));
+    assert_eq!(pages(&mut app), before);
     app.ask("command 60");
     until(|| pages(&mut app) == before && panes(&mut app) == places);
     assert!(!done(&mut app).contains("close "), "{}", done(&mut app));

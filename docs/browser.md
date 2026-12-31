@@ -1,31 +1,35 @@
 # The browser
 
-Chromium comes with Moonship and updates with it. A page is a tab of the
-workspace, like a Terminal, or it stands beside one Terminal. You and the
-agents in Moonship's Terminals use the same pages, each agent in the [browser
-profiles](#browser-profiles) you open to it. A workspace on another computer
-has [a browser of its own](#the-browser-of-another-computer).
+Chromium comes with Moonship and updates with it. A project's browser is one
+tab, **Browser**, at the end of the tabs of its sessions, and has tabs of its
+own for its pages. You and the agents in Moonship's Terminals use the same
+pages, each agent in the [browser profiles](#browser-profiles) you open to it.
+A workspace on another computer has [a browser of its
+own](#the-browser-of-another-computer).
 
 The keys here are a Mac's. On Linux, Ctrl takes the place of ⌘ (see
 [Linux](#linux)).
 
 ## Open a page
 
-- **+ ▸ Browser**, **View ▸ New Browser Page**, or ⌘T while you type in a
-  page: a new tab, in front, with the cursor in the address.
-- A link to this computer, or a development server from Search: the page
-  opens beside the Terminal or the chat it was pressed in when both keep 480
-  points, else as a tab in front. See [Links](#links).
+- **+ ▸ Browser**, **View ▸ New Browser Page**, the **+** after the browser's
+  own tabs, or ⌘T while you type in a page: a new page, in front, with the
+  cursor in the address.
+- A link to this computer, or a development server from Search: the page comes
+  in front in the browser, or beside your session where you keep [the browser
+  there](#beside-a-session). See [Links](#links).
 - A link that opens a new page, or a popup, becomes a tab right after the
   page it came from.
-- ⇧⌘B goes to the page you used last in this workspace, or opens one. From a
-  page, ⇧⌘B goes back to the Terminal.
+- A page that an agent opens waits in the browser: what you look at stays. A
+  dot on the **Browser** tab says that an agent works in it.
+- ⇧⌘B goes to the browser, or opens it with a new page. From a page, ⇧⌘B goes
+  back to the session.
 - A page you close can come back for eight seconds: **Undo** in the window's
   corner, or ⇧⌘T, shows it as it stood, with what you typed in it. After that
-  ⇧⌘T opens the page you closed last again, where it was: beside its Terminal
-  or as a tab between the same two. Moonship remembers the last ten until it
-  quits, and no private page. One whose site asks before you leave it closes
-  once you answer, and **Reopen** stands in the corner.
+  ⇧⌘T opens the page you closed last again, between the same two tabs.
+  Moonship remembers the last ten until it quits, and no private page. One
+  whose site asks before you leave it closes once you answer, and **Reopen**
+  stands in the corner.
 
 Chromium's own toolbar stays at the top of each page: back, forward, reload,
 the address and its menu. A site that lets nobody in without a name and a
@@ -61,42 +65,66 @@ Pull Request**, and for **Add to Chat** or **Remove from Chat**.
 
 On a phone, see [Browser and Screens](../mobile/README.md#browser-and-screens).
 
-## Tabs and the page beside a Terminal
+## The Browser tab and its pages
 
-A page's tab has a globe, its title and a cross. ⌃Tab, Search and the tab's
-place in the strip work as for a Terminal. Right-click it for Reload, Copy
-Address, Open in Default Browser, Move to Right Split, Move to Bottom Split
-(or Move Back to Tabs) and Close.
+The **Browser** tab is there while the project has a page open: one tab for all
+of them, however many there are. Press it, and the browser stands in front with
+everything of its own in one line at its top, from the left:
 
-Drag a page's tab onto an edge of a Terminal to put it beside that Terminal.
-Drag a page by the line over it back into the strip to give it a tab again.
-One page stands beside a Terminal at a time: another one that goes there
-takes its place, and the earlier page becomes the tab right after.
+| | |
+| --- | --- |
+| The tabs of its pages | Each has its site's picture and its title. Press one to show its page, drag it to another place, close it with its cross. Pages that have no room are behind **+3** at their end. |
+| **+** | A new page. |
+| The mark of the profile | [Which sign-ins the page uses](#change-it-on-the-page), by name where there is room. |
+| The wrench | [The page's tools](#the-pages-tools). |
+| The two panes | [The browser beside the session](#beside-a-session), and back. |
+| The two arrows | [The browser alone in the window](#alone-in-the-window), and back. |
+| The cross | Closes the browser with its pages. **Undo** in the corner brings all of them back for eight seconds. |
 
-**A page over the whole window.** Press the button with the two arrows in the strip,
-or at the end of the page's line where it stands beside a Terminal, or ⇧⌘↩: the
-list, the panel and the Terminal beside it make way, and the page has all of the
-window under its tabs. The same press brings them back, and so do ⌘B, the panel's
-key and another tab in front. **Fill the Window** in the page's **…** does it too.
+⌃Tab goes through the sessions and then through the browser's pages, one after
+the other, and Search finds each of them. ⌘W closes the page in front, and the
+browser with the last one. Right-click a page's tab for Reload, Copy Address,
+Open in Default Browser and Close, or the **Browser** tab for what is there for
+the browser as a whole.
 
 A page belongs to the workspace you opened it in, and goes with it into [a
 window of its own](projects.md#open-it-in-a-window-of-its-own) and back as it is:
 what you typed in it stays, and nothing loads again. It stays until you close
-it, even when the Terminal that opened it closes. When a workspace has only
-pages left, they are its tabs; closing the last one leaves the workspace as
-closing its last Terminal does. Pages end when Moonship quits and are not
-restored.
+it, even when the Terminal that opened it closes. When a project has only the
+browser left, closing it leaves the project as closing its last Terminal does.
+Pages end when Moonship quits and are not restored.
 
-## The page's menu
+### Alone in the window
 
-**…** stands in the strip while a page is in front, and at the end of its
-line while it stands beside a Terminal:
+Press the two arrows, or ⇧⌘↩: the list, the panel and the tabs of the sessions
+make way, and the browser has all of the window with its own tabs at the top.
+**Exit Full Window** stands at the right then, where the two arrows and the
+cross were, and brings them back. So do the same keys, ⌘B, the panel's key and
+a session that comes in front.
+
+### Beside a session
+
+Press the two panes to have the browser at the right of your session, or drag
+the **Browser** tab onto an edge of the session to put it at that side. From a
+page, ⌘D puts it at the right and ⇧⌘D below. It stays there while you go from
+one session of the project to the next, and a link you press opens in it. Drag
+the line between them to give either more room, and double-click it for equal
+parts.
+
+The same button, or dragging the browser's line back up to the tabs, gives it
+its own tab again. A window without room for both, 480 points for each, shows it
+as a tab meanwhile. Each project keeps its own choice until Moonship quits.
+
+## The page's tools
+
+The wrench at the right end of the browser's line has what there is to do with
+the page in front:
 
 | Item | What it does |
 | --- | --- |
 | Point at Elements | On macOS: press parts of the page one after another, then **Send 2 Elements…** in the line over it. A card takes a note on each and sends them, to a chat with their pictures or to a Terminal as words. On Linux it is Point at an Element: click one part, and agents read it with `browser picked`. |
 | Mark Up Screenshot… ⇧⌘M | Draw on a picture of the page and share it with agents. |
-| Record Page | Up to 60 seconds of the page, silent. The tab shows a red dot. |
+| Record Page | Up to 60 seconds of the page, silent. A red dot stands on its tab and on the **Browser** tab meanwhile. |
 | Find in Page… ⌘F | Chromium's find bar. On macOS. |
 | Reload Without Cache ⇧⌘R | The page again, nothing taken from the cache. On macOS. |
 | Mute Page, Unmute Page | The page's sound off or on. On macOS. |
@@ -104,8 +132,7 @@ line while it stands beside a Terminal:
 | Profile | The same menu as [the button of its profile](#change-it-on-the-page). |
 | Developer Tools ⌥⌘I | Chromium's tools for the page. |
 | Open in Default Browser | The address, in your own browser. |
-| Fill the Window ⇧⌘↩ | [The page over the whole window](#tabs-and-the-page-beside-a-terminal), and back. |
-| Put Beside Terminal, Move to Its Own Tab | Where the page stands. |
+| Browser Settings… | [The profiles, their sign-ins and who may use them](#in-settings). |
 
 Stop Recording, Review Capture… and Stop Sharing Capture are there while
 there is something to stop or review.
@@ -138,12 +165,12 @@ phone all show the same ones, and each of them can add and change them.
 
 ### Change it on the page
 
-The button with the mark of the page's profile stands over every page: in the
-strip, or on the page's line beside a Terminal. A profile of yours has its first
-letter on its colour, Default a head, Private a hat and glasses. Press it, or
-**⌥⌘B**, and choose another: the page opens again there at its address, in its
-place, and an agent that works with it goes on. If you typed something in the
-page it stays, and the other one opens beside it.
+The button with the mark of the page's profile stands at the right end of the
+browser's line, with the profile's name where there is room. A profile of yours
+has its first letter on its colour, Default a head, Private a hat and glasses.
+Press it, or **⌥⌘B**, and choose another: the page opens again there at its
+address, in its place, and an agent that works with it goes on. If you typed
+something in the page it stays, and the other one opens in the tab after it.
 
 The same menu has:
 
@@ -191,8 +218,7 @@ open it too. **New Profile** is at its top. The profiles are at its left; the on
 you choose is at its right:
 
 - **Name**, at most 48 characters. Leaving the field keeps it.
-- **Colour**, one of eight. The profile's pages show it as a dot on the globe
-  of their tab.
+- **Colour**, one of eight. The profile's pages show it as a dot on their tabs.
 - **May use it** and **Always here**, [above](#choose-which-agents-may-use-it).
 - **Open new pages in this profile**: a page you open yourself goes there,
   unless its project has a profile of its own.
@@ -205,9 +231,9 @@ you choose is at its right:
 - **Delete Profile…** asks first and closes its pages. Projects that used it
   open their pages where new pages open.
 
-A page's tab tells whose it is: the plain globe for Default, a coloured dot
-for a profile of yours, a hat and glasses for Private. Rest the pointer on
-the tab to read the profile's name.
+A page's tab tells whose it is: the site's picture alone for Default, with a
+coloured dot for a profile of yours, and a hat and glasses in its place for
+Private. Rest the pointer on the tab to read the profile's name.
 
 **A private page** opens with **View ▸ New Private Browser Page** (⌃⌘N) or
 **New Private Page** on the Private profile. In a workspace of another computer
@@ -219,10 +245,10 @@ A workspace on a [connected computer](bridges.md) has **that computer's
 browser**, as it has its Terminals and its files, and you use it here, in this
 window:
 
-- A page is a tab beside that computer's Terminals, whether you opened it
-  (**+ ▸ Browser**, ⌘T, ⇧⌘B, a press on a link to one of its servers) or an
-  agent there did. The agent and you see the same page: sign in where it
-  cannot, and it goes on.
+- The **Browser** tab stands after that computer's sessions, with the pages you
+  opened (**+ ▸ Browser**, ⌘T, ⇧⌘B, a press on a link to one of its servers)
+  and those an agent there did. The agent and you see the same page: sign in
+  where it cannot, and it goes on.
 - **What the page asks for goes out from that computer.**
   `http://localhost:3000` is the server that runs there, its network and its
   VPN are the ones that are reached, and a sign-in that comes back to
@@ -241,9 +267,9 @@ window:
 - While that computer is not connected its pages stay as they are. They go on
   once it is back, and what broke off is loaded again.
 - A page that another window of Moonship shows, as one on that computer's own
-  screen, is a quiet tab here, **Open on studio**. Press it to take the page
-  here: it opens at its address. What was typed in it stays there, which the
-  tab says before you press it.
+  screen, is a quiet tab in the browser here, **Open on studio**. Press it to
+  take the page here: it opens at its address. What was typed in it stays there,
+  which the tab says before you press it.
 
 **Settings › Browser** lists these browsers under **Other Computers**: which
 pages are open in each, and **Clear Data…**, which signs every site out. What
@@ -310,7 +336,7 @@ else.
 On macOS, a page's tab shows a **speaker** while the page plays sound. Press
 it to mute the page; a muted page shows the speaker crossed out, and
 pressing it again lets the sound play. **Mute Page** and **Unmute Page** are
-in the page's **…** and the tab's menu too.
+among the page's tools and in the tab's menu too.
 
 A red **count** on the tab tells how many errors the page logged since it
 loaded. Press it for the list, newest first, with **Copy** for one,
@@ -323,8 +349,10 @@ where to save its file.
 
 | To | Press |
 | --- | --- |
-| Go to the page used last, or back to the Terminal | ⇧⌘B |
+| Go to the browser, or back to the session | ⇧⌘B |
 | Open a new page while you type in one | ⌘T |
+| Have the browser alone in the window, and back | ⇧⌘↩ |
+| From a page, put the browser at the right of the session, or below it | ⌘D or ⇧⌘D |
 | Bring back what you closed last | ⇧⌘T |
 | Open the page in another browser profile | ⌥⌘B |
 | Open a private page | ⌃⌘N |
@@ -337,9 +365,9 @@ where to save its file.
 | Open a link elsewhere, or in the other browser | Click, or ⇧-click |
 | Mark up a screenshot | ⇧⌘M |
 | Open Developer Tools | ⌥⌘I |
-| Go to the next or previous tab | ⌃Tab or ⌃⇧Tab |
-| Resize the split | Drag the line between them, or ⌃⌘ and an arrow |
-| Balance the split | Double-click the line, or ⌃⌘= |
+| Go to the next or previous tab, the browser's pages last | ⌃Tab or ⌃⇧Tab |
+| Give the browser beside a session more or less room | Drag the line between them, or ⌃⌘ and an arrow |
+| Give both the same room | Double-click the line, or ⌃⌘= |
 
 In a page, the window's own keys (Search, the tabs, ⇧⌘B) work as in a
 Terminal.
@@ -349,13 +377,13 @@ Terminal.
 **View ▸ Open Development Server…**, **Servers** in Search, or a press on “3
 servers” in the bar at the bottom lists the development servers of every
 connected computer, by port, workspace and tool, those of the computer in front
-first; the bar counts these alone. Return opens one in Moonship,
-beside your Terminal when there is room. **→**, or a right click, offers your
-default browser, **Copy Address** and **Use HTTPS**. A server of another
-computer opens in that computer's browser, by its own address there. Your
-default browser reaches it through a port of this computer, until **Stop
-Forwarding**.
-Discovery uses `lsof` and lists the tools you run on ports 1024 and above.
+first; the bar counts these alone. Return opens one in the browser. **→**, or
+a right click, offers your default browser, **Copy Address** and **Use HTTPS**.
+A server of another computer opens in that computer's browser, by its own
+address there. Your default browser reaches it through a port of this computer,
+until **Stop Forwarding**. A page of a server says its port under the pointer,
+and on its tab where another one has the same title. Discovery
+uses `lsof` and lists the tools you run on ports 1024 and above.
 
 ## What an agent can do
 
@@ -380,19 +408,17 @@ moonship browser list
   `name`, `allowed` (open to the agent that asks) and `default` (where its
   pages open). `browser list` gives each page's `profile`, and of a page in a
   closed one nothing else but `"allowed":false`.
-- `browser open` puts the page beside the agent's own Terminal when both
-  keep 480 points and no page stands there yet; else it opens a tab after
-  the agent's, behind. It never takes the keyboard. `open --background`
-  always opens a tab behind.
-- While an agent works with a page, its tab shows the agent's star and its
-  name after the title. Two seconds after its last command, the globe
-  comes back.
+- `browser open` opens the page in the browser of the agent's project, behind
+  what you look at: the page in front stays the one you chose, and so does the
+  place of your keys. `browser show <page>` brings it in front.
+- While an agent works with a page, a dot stands on the page's tab and on the
+  **Browser** tab, and either says under the pointer which agent it is. The dot
+  goes two seconds after its last command.
 - `browser list` tells each page's number, the Terminal that opened it
   (`terminal`), whether it is shown now (`visible`) and which page
   `current` means for the caller: the one it opened and saw last, or else
   the only page shown, which it may only read. Use the number to act on a
   page another Terminal opened.
-- `browser show <page>` brings a page in front.
 - You may look at an agent's Terminal from another computer. Its page then
   opens in the window there, which `browser open` and `browser status` say
   (“In the window on MacBook.”), and every command goes on as before. Where no

@@ -627,7 +627,7 @@ mod tests {
             bar.starting.push(starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "New".into(), folder: String::new(), agent: String::new(), profile: String::new(), far: None, failed: None });
             let task = |folder: &str, session: &str, terminal| TaskLine { folder: folder.into(), session: session.into(), terminal, ..TaskLine::default() };
             bar.tasks = vec![task("/code/orbit", "", Some(6)), task("/w/port", "kept", None), task("/code/orbit", "", None)];
-            let (page, _) = bar.open_page(700, 6, Opening::Link(6));
+            let (page, _) = bar.open_page(700, 6, Opening::Tab);
             let doors = [
                 // A row of the list, or Search.
                 (row("id-orbit"), &orbit),

@@ -1,9 +1,9 @@
-//! What a page's tab and the line over a page say beside its title: the
-//! profile it is in, by its colour or as Private; the sound it plays, or
-//! that it is muted; and how many errors it had since it last loaded. The
-//! last two are pressed: one mutes the page or lets it play again, the
-//! other shows the errors. While elements are pointed at in a page, a line
-//! over it says so, how many are kept, and has Send and Done Pointing.
+//! What a page's tab in the browser says beside its title: the profile it is
+//! in, by its colour or as Private; the sound it plays, or that it is muted;
+//! and how many errors it had since it last loaded. The last two are pressed:
+//! one mutes the page or lets it play again, the other shows the errors. While
+//! elements are pointed at in a page, a line under the browser's head says so,
+//! how many are kept, and has Send and Done Pointing.
 use super::*;
 use crate::app::browser_pane::PageState;
 use crate::app::browser_profiles::{DEFAULT, PRIVATE, there};
@@ -13,16 +13,19 @@ fn send_words(elements: usize) -> String {
     if elements == 1 { "Send 1 Element…".to_owned() } else { format!("Send {elements} Elements…") }
 }
 
-/// From the left of a page's tab past its globe and the first letters of
-/// its name.
-const NAMED: f64 = 64.0;
+/// From the left of a page's tab past its globe, and the first letters of its
+/// name with the gap after them.
+const NAME: f64 = 29.0;
+const LETTERS: f64 = 27.0;
+const AFTER: f64 = 4.0;
 
 impl Bar {
-    /// The marks pressed at the right end of a page's tab or of the line
-    /// over it, `end` being where they stop: errors last, the sound before.
+    /// The marks pressed at the right end of a page's tab, `end` being where
+    /// they stop: errors last, the sound before.
     pub(super) fn page_marks(&self, key: u32, r: Rect, end: i32) -> Vec<(Button, Rect)> {
         let Some(state) = self.browsers.state(key) else { return Vec::new() };
         let side = self.px(20.);
+        let named = self.px(NAME) + self.wide(browser::TITLE, &self.page_tab_title(key)).min(self.px(LETTERS)) + self.px(AFTER);
         let mut end = end;
         let mut marks = Vec::new();
         if state.errors > 0 {
@@ -33,29 +36,17 @@ impl Bar {
         }
         // A tab with no room for both and a few letters of its name keeps
         // the errors and the name: its menu mutes the page too.
-        if (state.sound || state.muted) && end - side >= r.x + self.px(NAMED) {
+        if (state.sound || state.muted) && end - side >= r.x + named {
             end -= side;
             marks.push((Button::PageSound(key), Rect { x: end, y: r.y + (r.height - side) / 2, width: side, height: side }));
         }
         marks
     }
 
-    /// The page in front that is a tab of its own, or zoomed: it has no line
-    /// of its own over it, so that its menu is in the strip.
-    pub(super) fn page_alone(&self) -> Option<u32> {
-        let shows = |key: u32| self.browsers.host(key).is_none() || self.zoomed_page() == Some(key);
-        self.browsers.selection().filter(|&key| shows(key) && self.new_work.is_none() && !self.file_replaces_terminal())
-    }
-
     /// The room a page's marks take on its tab, with the gap before them.
     pub(super) fn page_marks_wide(&self, key: u32) -> i32 {
         let wide = self.px(1000.);
         self.page_marks(key, Rect { width: wide, ..Rect::default() }, wide).last().map_or(0, |(_, r)| wide - r.x + self.px(4.))
-    }
-
-    /// Where the marks of the page on a tab stop: where its cross is.
-    fn tab_marks_end(&self, r: Rect) -> i32 {
-        r.x + r.width - self.px(26.)
     }
 
     /// The buttons of the line over a page: of a computer that does not
@@ -114,37 +105,25 @@ impl Bar {
 
     /// The mark pressed at a pixel, on a tab or on the line over a page.
     pub(super) fn page_mark_at(&self, x: f64, y: f64) -> Option<Button> {
-        let pointing = self.pages_in_sight().iter().filter_map(|slot| Some((slot.key, slot.notice_line()?))).find(|(_, line)| line.contains(x, y));
+        let pointing = self.page_in_sight().and_then(|slot| Some((slot.key, slot.notice_line()?))).filter(|(_, line)| line.contains(x, y));
         if let Some((key, line)) = pointing {
             return self.notice_buttons(key, line).into_iter().find(|(_, r)| r.contains(x, y)).map(|(button, _)| button);
         }
         self.marks_shown().into_iter().find(|(_, at)| at.contains(x, y)).map(|(button, _)| button)
     }
 
-    /// Every mark pressed on the pages' tabs and on the lines over pages.
+    /// Every mark pressed on the pages' tabs.
     fn marks_shown(&self) -> Vec<(Button, Rect)> {
-        let on_tabs = self.page_tabs().into_iter().map(|(key, r)| (key, r, self.tab_marks_end(r)));
-        on_tabs.chain(self.page_lines()).flat_map(|(key, r, end)| self.page_marks(key, r, end)).collect()
+        self.page_tabs().iter().flat_map(|&(key, r)| self.page_marks(key, self.page_words(r), self.page_marks_end(r))).collect()
     }
 
-    /// The lines over pages that stand beside Terminals, or over the one
-    /// zoomed, and where each page's marks stop on its own.
-    fn page_lines(&self) -> Vec<(u32, Rect, i32)> {
-        let beside = self.pages_in_sight().iter().filter_map(|slot| slot.header().map(|line| (slot.key, line, self.page_buttons(slot.key, line)[0].1.x - self.px(4.))));
-        let zoomed = self.zoomed_page().and_then(|key| Some((key, self.zoom_line()?.1, self.unzoom_button()?.0.x - self.px(8.))));
-        beside.chain(zoomed).collect()
-    }
-
-    /// Where a page's mark is, for its menu to stand under: the one under
-    /// the pointer where its tab and the line over it both have it.
+    /// Where a page's mark is, for its menu to stand under.
     pub(super) fn page_mark_rect(&self, button: Button) -> Option<Rect> {
-        let mut places: Vec<Rect> = self.marks_shown().into_iter().filter(|(mark, _)| *mark == button).map(|(_, r)| r).collect();
-        places.sort_by_key(|r| !self.pointer.is_some_and(|(x, y)| r.contains(x, y)));
-        places.first().copied()
+        self.marks_shown().into_iter().find(|(mark, _)| *mark == button).map(|(_, r)| r)
     }
 
-    /// Draws a page's marks, its tab's or its line's: where its title must
-    /// end so as not to run into them.
+    /// Draws a page's marks on its tab: where its title must end so as not to
+    /// run into them.
     pub(super) fn draw_page_marks(&self, key: u32, r: Rect, end: i32, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> i32 {
         let Some(state) = self.browsers.state(key) else { return end };
         let c = &theme.chrome;
@@ -174,8 +153,8 @@ impl Bar {
     }
 
     /// The tab's mark of its profile: a dot of its colour over the globe,
-    /// or the glasses of Private instead of it.
-    pub(super) fn page_profile_mark(&self, key: u32, r: Rect, points: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> bool {
+    /// or the glasses of Private instead of it. `behind` is what it lies on.
+    pub(super) fn page_profile_mark(&self, key: u32, r: Rect, points: f64, behind: Rgb, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> bool {
         let Some(state) = self.browsers.state(key) else { return false };
         let mut p = Paint { marks, scale: self.scale };
         if there(&state.profile).1 == PRIVATE {
@@ -183,13 +162,12 @@ impl Bar {
             return true;
         }
         if let Some(colour) = self.browsers.profile_colour(&state.profile) {
-            p.sized(r, Icon::Browser, points, theme.chrome.secondary);
+            self.page_globe(key, r, points, theme, p.marks);
             let side = p.px(7.);
             let edge = p.px(1.5).max(1);
             let middle = (r.x + r.width / 2, r.y + r.height / 2);
             let dot = Rect { x: middle.0 + p.px(points / 2.) - side + p.px(1.), y: middle.1 + p.px(points / 2.) - side + p.px(1.), width: side, height: side };
-            let behind = tint(theme.chrome.card, 255);
-            p.fill(Rect { x: dot.x - edge, y: dot.y - edge, width: side + 2 * edge, height: side + 2 * edge }, 5., behind);
+            p.fill(Rect { x: dot.x - edge, y: dot.y - edge, width: side + 2 * edge, height: side + 2 * edge }, 5., tint(behind, 255));
             p.fill(dot, 3.5, tint(colour, 255));
             return true;
         }
@@ -221,53 +199,58 @@ impl Bar {
         for (button, r) in self.marks_shown() {
             let _ = writeln!(text, "button {} {r}", button.name());
         }
-        for slot in &self.browsers.slots {
-            // `pointing KEY RECT N kept`, and its buttons.
-            if let Some(line) = slot.notice_line() {
-                if let Some((says, _)) = &self.lost {
-                    let _ = writeln!(text, "page-away {} {line} {says}", slot.key);
-                } else {
-                    let elements = self.browsers.state(slot.key).map_or(0, |state| state.elements);
-                    let _ = writeln!(text, "pointing {} {line} {elements} kept", slot.key);
-                }
-                for (button, r) in self.notice_buttons(slot.key, line) {
-                    let _ = writeln!(text, "button {} {r}", button.name());
-                }
+        // `pointing KEY RECT N kept`, and its buttons.
+        if let Some((slot, line)) = self.browsers.slot.and_then(|slot| Some((slot, slot.notice_line()?))) {
+            if let Some((says, _)) = &self.lost {
+                let _ = writeln!(text, "page-away {} {line} {says}", slot.key);
+            } else {
+                let elements = self.browsers.state(slot.key).map_or(0, |state| state.elements);
+                let _ = writeln!(text, "pointing {} {line} {elements} kept", slot.key);
+            }
+            for (button, r) in self.notice_buttons(slot.key, line) {
+                let _ = writeln!(text, "button {} {r}", button.name());
             }
         }
     }
 
-    /// Draws what a page is called: where `r` has no room for all of it, its
-    /// title is cut and the port of its server stays.
+    /// What a page's tab says: its title, and the port of its server only where
+    /// that tells it from another page beside it that is called the same.
+    pub(super) fn page_tab_title(&self, key: u32) -> Cow<'_, str> {
+        let Some(bare) = self.browsers.bare_title(key) else { return self.name(key) };
+        let port = self.browsers.port(key);
+        let told = port.is_some() && self.pages_in_front().iter().any(|&page| page != key && self.browsers.bare_title(page) == Some(bare) && self.browsers.port(page) != port);
+        if told { self.name(key) } else { Cow::Borrowed(bare) }
+    }
+
+    /// Draws that. Where `r` has no room for all of it, it is cut at a letter: a
+    /// tab has too little room to lose a word. A port it says stays whole, as long
+    /// as some of the name is left before it.
     pub(super) fn draw_page_title(&self, key: u32, r: Rect, style: Style, ink: Rgb, marks: &mut Vec<Mark<'_>>) {
-        let title = self.name(key);
+        use crate::app::page::cut;
+        let title = self.page_tab_title(key);
         let mut p = Paint { marks, scale: self.scale };
         let wide = |words: &str| (style.wide(words) * self.scale).ceil() as i32;
+        if wide(&title) <= r.width {
+            return p.text(r, &title, style, Align::Start, ink);
+        }
         if let Some(port) = self.browsers.port(key).map(|port| format!(" · {port}"))
-            && wide(&title) > r.width
             && let Some(name) = title.strip_suffix(&port)
         {
-            let name = crate::app::page::cut(style, name, r.width - wide(&port), self.scale);
-            if !name.is_empty() {
+            let name = cut(style, name, r.width - wide(&port), self.scale);
+            if name.chars().count() > NAMED {
                 let at = wide(&name);
                 p.text(Rect { width: at + 1, ..r }, &name, style, Align::Start, ink);
                 return p.text(Rect { x: r.x + at, width: r.width - at, ..r }, &port, style, Align::Start, ink);
             }
         }
-        p.text(r, &title, style, Align::Start, ink);
-    }
-
-    /// The pages with tabs of their own, and their tabs.
-    fn page_tabs(&self) -> Vec<(u32, Rect)> {
-        self.browsers.keys().filter(|&key| self.browsers.host(key).is_none()).filter_map(|key| Some((key, self.tab_rect(key)?))).collect()
-    }
-
-    /// Where the title on a page's tab ends: before its marks.
-    pub(super) fn page_tab_end(&self, key: u32, tab: Rect, end: i32, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> i32 {
-        let ends = self.tab_marks_end(tab);
-        self.draw_page_marks(key, tab, ends, theme, marks).min(end)
+        let bare = self.browsers.bare_title(key).unwrap_or(&title);
+        p.text(r, &cut(style, bare, r.width, self.scale), style, Align::Start, ink);
     }
 }
+
+/// How many letters of a page's name, its ellipsis with them, are too few to
+/// say its port after them.
+const NAMED: usize = 4;
 
 /// How the number of a page's errors is written: 99+ past that.
 fn errors_word(errors: usize) -> String {

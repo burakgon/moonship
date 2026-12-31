@@ -1,16 +1,19 @@
-//! ⌘D and ⇧⌘D with a page in front (0.31): a file, a pull request or a
-//! browser page does what its tab's "Move to Right Split" and "Move to
-//! Bottom Split" do, never a split of a Terminal that is not in front; and
-//! the Panes menu calls them so while such a page is in front.
+//! ⌘D and ⇧⌘D with a page in front (0.31): a file or a pull request does what
+//! its tab's "Move to Right Split" does, and the browser stands beside the
+//! session, at its right or below it; never a split of a Terminal that is not
+//! in front. The Panes menu calls them so while such a page is in front.
 use super::*;
 use crate::app::menus::Command;
-use crate::app::sidebar::To;
+
+/// What the two commands are called now.
+pub(super) type Titles = (&'static str, &'static str);
+pub(super) const SPLITS: Titles = ("Split Right", "Split Down");
 
 /// What stands in front in place of a Terminal.
 enum PageFront {
     /// A file's or a pull request's tab, by its key; a review's.
     Document(u64, bool),
-    Browser(u32),
+    Browser,
 }
 
 impl Viewer {
@@ -23,10 +26,9 @@ impl Viewer {
                 return Some(PageFront::Document(document.key, document.review));
             }
         }
-        let key = bar.browsers.selection()?;
-        // A page beside a Terminal is in a split already: the Terminal's
-        // split goes on as ever.
-        (bar.split_of(key).len() <= 1).then_some(PageFront::Browser(key))
+        // Beside a session it is in a split already: the session's split goes on
+        // as ever.
+        (bar.browsers.active.is_some() && !bar.browser_is_beside()).then_some(PageFront::Browser)
     }
 
     /// ⌘D (`right`) or ⇧⌘D with a page in front: its tab's move, or
@@ -41,18 +43,11 @@ impl Viewer {
                     self.move_document(view, key, true);
                 }
             }
-            PageFront::Browser(key) => {
-                let to = if right { To::Right } else { To::Bottom };
-                let Some(bar) = &mut self.bar else { return true };
-                let moves = bar.tab_moves(key);
-                if (if right { moves.right } else { moves.bottom }).is_ok() {
-                    let (requests, shown) = bar.move_tab(key, to);
-                    for request in requests {
-                        let _ = self.requests.send((request, None));
-                    }
-                    if let Some(id) = shown {
-                        self.look_at(view, id);
-                    }
+            // Where it fills the window it goes back to its place so.
+            PageFront::Browser => {
+                self.unfill(view);
+                if self.bar.as_ref().is_some_and(Bar::can_stand_beside) {
+                    self.stand_browser(view, true, Some(if right { Side::Right } else { Side::Down }));
                 }
             }
         }
@@ -61,15 +56,17 @@ impl Viewer {
     }
 
     /// The Panes menu says what ⌘D and ⇧⌘D will do: with a page in front,
-    /// the tab's move.
+    /// the tab's move, or the browser's.
     pub(super) fn title_splits(&mut self, view: View) {
-        let page = self.page_front().is_some();
-        if self.split_titled == page {
+        let titles = match self.page_front() {
+            Some(PageFront::Document(..)) => ("Move to Right Split", "Move to Bottom Split"),
+            Some(PageFront::Browser) => ("Show Browser Beside", "Show Browser Below"),
+            None => SPLITS,
+        };
+        if std::mem::replace(&mut self.split_titled, titles) == titles {
             return;
         }
-        self.split_titled = page;
-        let (right, down) = if page { ("Move to Right Split", "Move to Bottom Split") } else { ("Split Right", "Split Down") };
-        let _ = view.retitle(Command::NewPaneRight as isize, right);
-        let _ = view.retitle(Command::NewPaneBelow as isize, down);
+        let _ = view.retitle(Command::NewPaneRight as isize, titles.0);
+        let _ = view.retitle(Command::NewPaneBelow as isize, titles.1);
     }
 }

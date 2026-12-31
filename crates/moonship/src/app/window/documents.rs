@@ -777,31 +777,30 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Steps through the tabs where files stand among them: whether they do.
     fn step_document(&mut self, view: View, delta: isize) -> bool {
         let Some(bar) = &self.bar else { return false };
         let documents = bar.open_documents();
         if documents.is_empty() {
             return false;
         }
-        let ids = bar.tab_order();
-        let from = if self.active_document().is_some() {
-            documents.iter().position(|d| d.active).map(|i| ids.len() + i)
-        } else {
-            ids.iter().position(|&id| Some(id) == bar.selection())
-        };
-        let Some(from) = from else { return false };
-        let i = (from as isize + delta).rem_euclid((ids.len() + documents.len()) as isize) as usize;
-        if let Some(&id) = ids.get(i) {
-            if bar.file_dock().is_some()
-                && let Some(f) = &mut self.files
-            {
-                f.terminal_focus = true;
-            } else {
-                self.park_editor();
+        let file = documents.iter().find(|document| document.active).filter(|_| self.active_document().is_some());
+        let Some(front) = file.map(|file| Tab::File(file.key)).or_else(|| Some(Tab::Panes(vec![bar.selection()?]))) else { return false };
+        let mut turn = bar.in_turn();
+        let Some(from) = turn.iter().position(|tab| *tab == front) else { return false };
+        let next = (from as isize + delta).rem_euclid(turn.len() as isize) as usize;
+        match turn.swap_remove(next) {
+            Tab::Panes(ids) => {
+                if bar.file_dock().is_some()
+                    && let Some(f) = &mut self.files
+                {
+                    f.terminal_focus = true;
+                } else {
+                    self.park_editor();
+                }
+                self.look_at(view, ids[0]);
             }
-            self.look_at(view, id);
-        } else {
-            self.show_document(view, documents[i - ids.len()].key);
+            Tab::File(key) => self.show_document(view, key),
         }
         view.request_frame();
         true

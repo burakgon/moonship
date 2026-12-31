@@ -82,6 +82,8 @@ API(cef_shutdown);
 API(cef_browser_view_create);
 API(cef_window_create_top_level);
 API(cef_string_userfree_utf16_free);
+API(cef_string_list_size);
+API(cef_string_list_value);
 
 // CEF passes one reference for each ref-counted argument to a callback.
 // Likewise, give it a reference when passing a structure back across the ABI.
@@ -114,6 +116,7 @@ HANDLER(cef_window_delegate_t, windows);
 HANDLER(cef_browser_view_delegate_t, views);
 HANDLER(cef_load_handler_t, loads);
 HANDLER(cef_download_handler_t, downloads);
+HANDLER(cef_download_image_callback_t, icons);
 static _Atomic int *refs(cef_base_ref_counted_t *b) { return (_Atomic int *)((char *)b + b->size); }
 static void add(cef_base_ref_counted_t *b) { atomic_fetch_add(refs(b), 1); }
 static int drop(cef_base_ref_counted_t *b) { return atomic_fetch_sub(refs(b), 1) == 1; }
@@ -797,6 +800,75 @@ static void addressChanged(cef_display_handler_t *self, cef_browser_t *browser, 
   releaseCEF(browser);
 }
 
+// The picture that a site has for the tabs of its pages: the first of a few it
+// names that Chromium can read, twice as large as a tab shows it.
+enum { kIcon = 32, kIcons = 4 };
+static void askIcon(Page *page) {
+  if (!page->host || page.iconAsked >= page.icons.count)
+    return;
+  cef_string_t url = string(page.icons[page.iconAsked]);
+  retainCEF(&icons.value);
+  page->host->download_image(page->host, &url, 1, kIcon, 0, &icons.value);
+  free(url.str);
+}
+static void setIcon(Page *page, NSString *icon) {
+  if ([page.icon ?: @"" isEqual:icon])
+    return;
+  page.icon = icon;
+  tell(page, PageTitle);
+}
+static void iconsNamed(cef_display_handler_t *self, cef_browser_t *browser,
+                       cef_string_list_t urls) {
+  Page *page = pageFor(browser);
+  releaseCEF(browser);
+  if (!page)
+    return;
+  NSMutableArray<NSString *> *named = [NSMutableArray array];
+  for (size_t i = 0; i < fn_cef_string_list_size(urls) && named.count < kIcons; i++) {
+    cef_string_t url = {0};
+    if (fn_cef_string_list_value(urls, i, &url) && url.length)
+      [named addObject:text(&url)];
+    if (url.dtor)
+      url.dtor(url.str);
+  }
+  if ([named isEqual:page.icons])
+    return;
+  page.icons = named;
+  page.iconAsked = 0;
+  if (named.count)
+    askIcon(page);
+  else
+    setIcon(page, @"");
+}
+static void iconCame(cef_download_image_callback_t *self, const cef_string_t *url, int status,
+                     cef_image_t *image) {
+  NSString *from = text(url), *icon = @"";
+  int width = 0, height = 0;
+  cef_binary_value_t *pixels =
+      image && !image->is_empty(image)
+          ? image->get_as_bitmap(image, 2, CEF_COLOR_TYPE_RGBA_8888, CEF_ALPHA_TYPE_PREMULTIPLIED,
+                                 &width, &height)
+          : NULL;
+  NSMutableData *raw = [NSMutableData dataWithLength:pixels ? pixels->get_size(pixels) : 0];
+  if (width > 0 && height > 0 && width <= 4 * kIcon && height <= 4 * kIcon &&
+      raw.length == (size_t)width * height * 4 &&
+      pixels->get_data(pixels, raw.mutableBytes, raw.length, 0) == raw.length)
+    icon = [NSString
+        stringWithFormat:@"%d %d %@", width, height, [raw base64EncodedStringWithOptions:0]];
+  releaseCEF(pixels);
+  releaseCEF(image);
+  // Every page that waits for this one has it, or asks for its next.
+  for (Page *page in pages.copy) {
+    if (page.iconAsked >= page.icons.count || ![page.icons[page.iconAsked] isEqual:from])
+      continue;
+    page.iconAsked = icon.length ? page.icons.count : page.iconAsked + 1;
+    if (page.iconAsked < page.icons.count)
+      askIcon(page);
+    else
+      setIcon(page, icon);
+  }
+}
+
 // A page that loads anew starts with no errors and no sound.
 static void loadStarted(cef_load_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
                         cef_transition_type_t transition) {
@@ -992,9 +1064,11 @@ static int allowMenuItem(cef_command_handler_t *self, cef_browser_t *browser, in
 static int allowPageIcon(cef_command_handler_t *self, cef_chrome_page_action_icon_type_t icon) {
   return 1;
 }
+// The profile stands in the head over the toolbar, with its name and the
+// others to choose from: Chromium's own button for it would be a second one.
 static int allowToolbarButton(cef_command_handler_t *self,
                               cef_chrome_toolbar_button_type_t button) {
-  return 1;
+  return button != CEF_CTBT_AVATAR;
 }
 static int chromeMenu(cef_command_handler_t *self, cef_browser_t *browser, int command,
                       cef_window_open_disposition_t disposition) {
@@ -1066,6 +1140,8 @@ static NSString *startChromium(void) {
   LOAD(cef_browser_view_create);
   LOAD(cef_window_create_top_level);
   LOAD(cef_string_userfree_utf16_free);
+  LOAD(cef_string_list_size);
+  LOAD(cef_string_list_value);
 #undef LOAD
   NSString *missing = loadProfileFunctions(library);
   if (missing)
@@ -1083,6 +1159,7 @@ static NSString *startChromium(void) {
   INIT(commands);
   INIT(loads);
   INIT(downloads);
+  INIT(icons);
   installMenuCommands();
   client.value.get_command_handler = getCommands;
   commands.value.on_chrome_command = chromeMenu;
@@ -1103,6 +1180,8 @@ static NSString *startChromium(void) {
   life.value.on_before_close = beforeClose;
   display.value.on_title_change = titleChanged;
   display.value.on_address_change = addressChanged;
+  display.value.on_favicon_urlchange = iconsNamed;
+  icons.value.on_download_image_finished = iconCame;
   navigation.value.on_before_browse = beforeBrowse;
   observer.value.on_dev_tools_method_result = methodResult;
   observer.value.on_dev_tools_event = devToolsEvent;
@@ -1827,7 +1906,7 @@ static void agentRequest(NSString *computer, unsigned caller, NSArray<NSString *
       reply(nil, @"Expected an HTTP or HTTPS URL");
       return;
     }
-    // Beside the agent's own Terminal, or a tab behind: never the keys.
+    // In the browser of the agent's project, behind: never the keys.
     // In the profile the window says, which knows what is open to the agent;
     // for one of another computer in that one's browser.
     NSString *error = nil;
@@ -2197,6 +2276,10 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   if ([op isEqual:@"origin"]) {
     actionResult = page.origin ?: @"";
+    return actionResult.UTF8String;
+  }
+  if ([op isEqual:@"icon"]) {
+    actionResult = page.icon ?: @"";
     return actionResult.UTF8String;
   }
   // What holds of a page now, for its menu.

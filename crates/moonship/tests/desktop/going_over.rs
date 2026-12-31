@@ -7,7 +7,7 @@ use super::closing::{ANSWERED, toasts};
 use super::computers::{both, both_and_list, works_in};
 use super::keeper_ended::kill_keeper;
 use super::own_window::{keys_to, main_window, numbers, open, project, within};
-use super::pages::{done, pages, tabs};
+use super::pages::{BROWSER, done, page_tabs, pages, tabs};
 use super::placing::program;
 use super::shipping::{git_in, repository};
 use super::talking::{composer, play};
@@ -285,9 +285,11 @@ fn pages_of_the_browser_stay_as_the_background_program_ends_behind_another_compu
     until(|| app.row("local.Atlas").is_some());
     app.ask("page agent 2 http://localhost:5173/");
     app.back_to("local.Atlas");
-    until(|| pages(&mut app).len() == 3 && tabs(&mut app).0.len() == 3);
+    until(|| pages(&mut app).len() == 3 && tabs(&mut app).0 == ["2", BROWSER]);
+    app.click("tab-browser strip");
+    until(|| page_tabs(&mut app).0.len() == 2);
     app.back_to("local.Orbit");
-    until(|| tabs(&mut app).0.len() == 2);
+    until(|| tabs(&mut app).0 == ["1", BROWSER]);
     let done = done(&mut app);
     assert!(!done.contains("close "), "{done}");
 }

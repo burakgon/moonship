@@ -239,7 +239,7 @@ impl Bar {
             return self.list.row_of(place.kind);
         }
         // Folded away, it is still known by its workspace.
-        let focus = self.selection().filter(|_| self.new_work.is_none())?;
+        let focus = self.session_in_front().filter(|_| self.new_work.is_none())?;
         let ws = self.workspace_id(focus)?.to_owned();
         let group = self.list.groups.iter().find(|group| group.name == self.list.active)?;
         let entry = group.rows.iter().find(|entry| entry.workspace == ws)?;

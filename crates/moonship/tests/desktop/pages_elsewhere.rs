@@ -3,7 +3,7 @@
 //! them with `moonship browser` in their own Terminals there. What Chromium
 //! does with them is a stand-in's, as for the pages of this computer.
 use super::computers::{both, cut_off, dials, runs};
-use super::pages::{done, pages, pages_in, tabs};
+use super::pages::{BROWSER, done, page_tabs, pages, pages_in, tabs};
 use super::*;
 use std::io::{Read, Write};
 use std::os::unix::{fs::FileTypeExt, net::UnixStream};
@@ -117,12 +117,12 @@ fn in_front(app: &mut App, workspace: &str, agent: &Agent) {
     agent.seen();
 }
 
-/// An agent of studio opens a page: it stands in the window here, beside its
-/// own Terminal, without the keys. All that the agent does with it reaches
+/// An agent of studio opens a page: it stands in the window here, in the browser
+/// of its own project, without the keys. All that the agent does with it reaches
 /// that window, and what is large comes back whole. Of the person's own page
 /// it hears nothing, whether it lists the pages or guesses its number.
 #[test]
-fn an_agents_page_of_another_computer_opens_beside_its_terminal_here_and_it_reaches_none_of_the_persons() {
+fn an_agents_page_of_another_computer_opens_in_its_projects_browser_here_and_it_reaches_none_of_the_persons() {
     let pair = Pair::new();
     let agent = Agent::of(&pair.there, "Orbit");
     let mut app = at(&pair, &agent);
@@ -134,9 +134,9 @@ fn an_agents_page_of_another_computer_opens_beside_its_terminal_here_and_it_reac
 
     let (number, place) = agent.opens("http://localhost:3000/flights");
     assert_eq!(place, format!("In the window on {name}."));
-    let beside = format!("beside {} |", agent.id);
-    until(|| pages(&mut app).iter().any(|(_, n, place)| *n == number && *place == beside));
-    assert!(!app.scene().contains("\nbrowser-focus "), "{}", app.scene());
+    until(|| pages(&mut app).iter().any(|(_, n, place)| *n == number && place == "tab |"));
+    let (all, front) = tabs(&mut app);
+    assert!(!app.scene().contains("\nbrowser-focus ") && all.last().is_some_and(|tab| tab == BROWSER) && front == agent.id, "{}", app.scene());
     assert_eq!(agent.list(), [&*number]);
     for args in [format!("text {number}"), format!("click {number} button.primary"), format!("fill {number} input[name=mail] ada@example.com"), format!("eval {number} document.title")] {
         assert_eq!(agent.told(&args), format!("{} {args}\n", agent.id));
@@ -194,8 +194,7 @@ fn a_page_that_a_person_opens_in_a_workspace_of_another_computer_is_of_its_brows
         app.ask("link").trim() == format!("ok {link}")
     });
     app.ask(&format!("click {at} 0 command"));
-    let beside = format!("beside {} |", agent.id);
-    until(|| shown(&mut app).iter().any(|(_, place)| *place == beside));
+    until(|| shown(&mut app).len() == 2 && tabs(&mut app).1 == BROWSER);
     assert!(done(&mut app).contains(&format!("open-in @studio {} {link}", agent.id)), "{}", done(&mut app));
     until(|| agent.list().len() == 2);
     let own = Agent::of(&pair.here, "Orbit");
@@ -203,12 +202,13 @@ fn a_page_that_a_person_opens_in_a_workspace_of_another_computer_is_of_its_brows
     assert_eq!(own.list().len(), 1);
 
     // Closed by a slip, it opens again in the same browser.
-    let (key, number, _) = pages(&mut app).into_iter().find(|(.., place)| *place == beside).unwrap();
+    let (key, number, _) = pages(&mut app).into_iter().find(|(_, number, _)| *number != blank).unwrap();
+    assert_eq!(page_tabs(&mut app).1, key);
     app.click(&format!("button {key}.close"));
     until(|| done(&mut app).contains(&format!("close {number}")));
     app.ask("command 60");
     let again = format!("reopen {} @studio", agent.id);
-    until(|| done(&mut app).contains(&again) || shown(&mut app).iter().any(|(_, place)| *place == beside));
+    until(|| done(&mut app).contains(&again) || shown(&mut app).len() == 2);
     until(|| agent.list().len() == 2);
 
     let told = app.ask("page computers");
@@ -326,12 +326,12 @@ fn an_end_that_does_not_judge_who_asks_shows_no_page_of_another_computer_and_goe
     assert!(said.ends_with("\r\n\r\nOK"), "{said}");
 }
 
-/// A page stands open on studio's own screen, where nobody sits. Here it is a
-/// quiet tab that says where it is, and a press has it here: it opens at its
-/// address, the window there lets go of it, and its agent goes on by the same
-/// number. There it is the quiet tab now, and closed there it is gone here.
+/// A page stands open on studio's own screen, where nobody sits. Here the
+/// browser's tab says where it is, and a press on it has the page here: it opens
+/// at its address, the window there lets go of it, and its agent goes on by the
+/// same number. There it is a quiet one now, and closed there it is gone here.
 #[test]
-fn a_page_on_the_other_computers_own_screen_is_a_quiet_tab_here_and_comes_over_with_a_press() {
+fn a_page_on_the_other_computers_own_screen_is_told_of_here_and_comes_over_with_a_press() {
     let pair = Pair::new();
     let agent = Agent::of(&pair.there, "Orbit");
     let mut app = both(&pair);
@@ -350,16 +350,17 @@ fn a_page_on_the_other_computers_own_screen_is_a_quiet_tab_here_and_comes_over_w
     until(|| agent.browser("status").1 == "available\n");
     let (number, place) = agent.opens("http://localhost:3000/console");
     assert_eq!(place, "");
-    until(|| shown(&mut there) == [(number.clone(), format!("beside {} |", agent.id))]);
+    until(|| shown(&mut there) == [(number.clone(), "tab |".to_owned())]);
+    there.ask(&format!("page title {number} Console"));
 
     app.back_to("studio.Orbit");
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
     until(|| quiet(&mut app).len() == 1);
-    let (key, tip) = quiet(&mut app).remove(0);
+    let (_, tip) = quiet(&mut app).remove(0);
     assert!(tip.starts_with("Open on ") && !tip.contains("typed"), "{tip}");
-    assert!(tabs(&mut app).0.contains(&key) && shown(&mut app).is_empty(), "{}", app.scene());
-    let menu = app.menu_of(&format!("tab {key}"));
-    assert!(menu.ends_with(&["Open Here", "Copy Address", "Close"].map(str::to_owned)), "{menu:?}");
+    assert!(tabs(&mut app).0.last().is_some_and(|tab| tab == BROWSER) && shown(&mut app).is_empty(), "{}", app.scene());
+    until(|| app.menu_of("tab-browser strip").first().is_some_and(|row| row == "Open “Console” Here"));
+    assert_eq!(app.menu()[1..], ["New Page", "Browser Settings…", "Close Browser"]);
     // What was typed in it stays there: that is said before the press.
     there.ask(&format!("page typed {number}"));
     until(|| quiet(&mut app).first().is_some_and(|(_, tip)| tip.ends_with(" · What was typed in it stays there")));
@@ -371,7 +372,7 @@ fn a_page_on_the_other_computers_own_screen_is_a_quiet_tab_here_and_comes_over_w
     assert_eq!(quiet(&mut app).len(), 1);
 
     // Pressed twice, as many do, it opens once.
-    let [x, y, w, h] = rect_of(&app.scene(), &format!("tab {key} "));
+    let [x, y, w, h] = rect_of(&app.scene(), "tab-browser strip ");
     let press = format!("click {} {}", x + w / 2, y + h / 2);
     app.at_once(&[press.clone(), press]);
     until(|| shown(&mut app).len() == 1 && quiet(&mut app).is_empty());
@@ -384,9 +385,8 @@ fn a_page_on_the_other_computers_own_screen_is_a_quiet_tab_here_and_comes_over_w
     assert!(list.contains(&format!("{{\"page\":{number},")) && list.contains("\"window\":\""), "{list}");
 
     until(|| quiet(&mut there).len() == 1);
-    let (key, _) = quiet(&mut there).remove(0);
-    assert!(there.menu_of(&format!("tab {key}")).contains(&"Close".to_owned()));
-    there.choose("Close");
+    there.menu_of("tab-browser strip");
+    there.choose("Close Browser");
     until(|| shown(&mut app).is_empty() && quiet(&mut there).is_empty());
     until(|| agent.list().is_empty());
 }
@@ -402,6 +402,8 @@ fn a_page_whose_computer_is_away_stays_in_sight_and_goes_on_by_its_number_once_t
     let name = agent.seen();
     let (number, _) = agent.opens("http://localhost:3000/flights");
     until(|| shown(&mut app).len() == 1);
+    app.click("tab-browser strip");
+    until(|| tabs(&mut app).1 == BROWSER);
     let gate = cut_off(&mut app, &pair);
     see(&mut app, "\npage-away ");
     let line = app.scene().lines().find(|line| line.starts_with("page-away ")).unwrap().to_owned();
@@ -559,6 +561,10 @@ fn a_page_taken_into_ones_own_profile_is_lost_to_its_computer_and_a_removed_comp
     let numbers = ["a", "b"].map(|path| agent.opens(&format!("http://localhost:3000/{path}")).0);
     until(|| shown(&mut app).len() == 2 && app.scene().contains("profile=@studio"));
     let key = pages(&mut app).into_iter().find(|(_, number, _)| *number == numbers[0]).unwrap().0;
+    app.click("tab-browser strip");
+    see(&mut app, &format!("\npage-tab {key} "));
+    app.click(&format!("page-tab {key}"));
+    until(|| page_tabs(&mut app).1 == key);
     // Studio's own profiles stand first, and the person's under them.
     app.menu_from(&format!("button {key}.page-profile"));
     let (this, here) = if cfg!(target_os = "macos") { ("This Mac", "this Mac") } else { ("This Computer", "this computer") };
@@ -642,7 +648,7 @@ fn settings_has_the_browser_of_another_computer_which_is_cleared_there_and_goes_
 
     // Its page is where it was, and the person's own is the same one still.
     in_front(&mut app, "studio.Orbit", &agent);
-    until(|| shown(&mut app).iter().map(|(_, place)| place.as_str()).eq([format!("beside {} |", agent.id).as_str()]));
+    until(|| shown(&mut app).iter().map(|(_, place)| place.as_str()).eq(["tab |"]));
     app.back_to("local.Orbit");
     until(|| shown(&mut app).iter().map(|(number, _)| number).eq([&own]));
 

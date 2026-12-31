@@ -1,7 +1,8 @@
 //! The strip along the top of the card: the tabs of the project in front, a
-//! branch's with its sign. A tab shows one Terminal, browser page or Helper,
-//! or the Panes of a Split, a page beside a Terminal among them; open files
-//! and the review of changes, those of the folder in front, come after them.
+//! branch's with its sign. A tab shows one Terminal or Helper, or the Panes of
+//! a Split; open files and the review of changes, those of the folder in front,
+//! come after them, and last the project's browser, one tab for all its pages.
+use super::browser::GLOBE;
 use super::*;
 use crate::app::projects::Workspace;
 use std::fmt::Write as _;
@@ -24,6 +25,9 @@ pub(super) struct Strip {
     pub actions: Vec<(Button, Rect)>,
     /// The tabs there was no room for.
     more: Vec<Tab>,
+    /// The browser's, which is always in sight: after the others, and before
+    /// the page new work is written on.
+    pub browser: Option<Rect>,
     /// The tab of the page new work is written on, after its project's.
     new: Option<Rect>,
     /// What the conversation in front became, or can become.
@@ -58,7 +62,7 @@ const FORM_STYLE: Style = Style::Message;
 
 /// Distribute the remaining space equally among labels still truncated.
 /// A short shell name gives its unused width to a longer file name.
-fn fit(ideal: &[i32], available: i32) -> Vec<i32> {
+pub(super) fn fit(ideal: &[i32], available: i32) -> Vec<i32> {
     let mut widths = ideal.to_vec();
     let mut left = available.max(0);
     let mut order: Vec<_> = (0..widths.len()).collect();
@@ -93,7 +97,7 @@ impl Bar {
     pub(super) fn workspace_tabs(&self) -> Vec<Vec<u32>> {
         let mut tabs = Vec::new();
         // Beside the page new work is written on stand its project's.
-        let front = self.selection().filter(|_| self.new_work.is_none());
+        let front = self.session_in_front().filter(|_| self.new_work.is_none());
         let root = front.map(|front| if self.browsers.page(front).is_some() { front } else { self.sidebar.helpers.root(front) });
         let workspace = match &self.new_work {
             Some(page) => page.of.as_deref().filter(|of| self.here(of)),
@@ -112,7 +116,7 @@ impl Bar {
             }
             let helpers: Vec<_> = ids.iter().flat_map(|&id| self.helpers_of(id)).collect();
             tabs.push(ids);
-            tabs.extend(helpers.into_iter().map(|helper| self.own_tab(helper)));
+            tabs.extend(helpers.into_iter().map(|helper| vec![helper]));
         }
         tabs
     }
@@ -128,13 +132,26 @@ impl Bar {
 
     /// The Pane of a tab that a press on it goes to: the one used last.
     pub fn tab_choice(&self, ids: &[u32]) -> u32 {
-        let selected = self.selection().filter(|id| ids.contains(id));
+        let selected = self.session_in_front().filter(|id| ids.contains(id));
         selected.or_else(|| self.projects.most_recent(ids)).unwrap_or(ids[0])
     }
 
-    /// The tabs the keys step through, a Terminal for each.
+    /// What the keys for the next tab and the one before it go through, in the
+    /// order the strip has it: the sessions, a Terminal for each, the files, and
+    /// then the browser's pages one by one. A step takes no page from another
+    /// window: a press does.
+    pub fn in_turn(&self) -> Vec<Tab> {
+        let sessions = self.workspace_tabs().into_iter().map(|ids| Tab::Panes(vec![self.tab_choice(&ids)]));
+        let files = self.documents.iter().map(|document| Tab::File(document.key));
+        let pages = self.browser_pages().into_iter().filter(|&key| !self.is_elsewhere(key)).map(|key| Tab::Panes(vec![key]));
+        sessions.chain(files).chain(pages).collect()
+    }
+
+    /// A Terminal for each of the strip's sessions, and the browser's pages.
+    #[cfg(test)]
     pub fn tab_order(&self) -> Vec<u32> {
-        self.workspace_tabs().iter().map(|ids| self.tab_choice(ids)).collect()
+        let sessions = self.workspace_tabs();
+        sessions.iter().map(|ids| self.tab_choice(ids)).chain(self.browser_pages()).collect()
     }
 
     /// Whether two Terminals, Helpers or pages stand in one folder.
@@ -182,6 +199,11 @@ impl Bar {
     }
 
     pub(super) fn arrange_tabs(&mut self) {
+        // The browser alone has the window: its head stands in this place.
+        if self.filled.is_some() {
+            self.tabs = Strip::default();
+            return;
+        }
         self.tabs = self.arranged(0);
         // The sign of what is talked into elsewhere has its place between the
         // tabs and the controls: where there is none for it, these make some,
@@ -212,7 +234,10 @@ impl Bar {
         // and before what opens another. What else the strip has is for a
         // conversation: beside the page is the panel's button alone.
         let page = self.new_work.is_some();
-        let panes = !tabs.is_empty() && !page;
+        let browser = !self.browser_pages().is_empty();
+        let panes = (!tabs.is_empty() || browser) && !page;
+        // The browser's tab keeps its globe, whatever else has no room.
+        let globe = if browser { px(GLOBE + GAP) } else { 0 };
         // Beside the files of a workspace alone in its window too.
         let files = !self.documents.is_empty() && self.held_workspace().is_some();
         let adds = if page { self.workspace_in_front().is_some() } else { panes || files };
@@ -226,10 +251,10 @@ impl Bar {
             // What the panel's button tells never takes the room of a tab,
             // beside the buttons that open and split one. The branch before it
             // leaves two or three of them so much that they can be read.
-            let needs = (tabs.len() + self.documents.len()).min(2) as i32 * px(LEAST + GAP) + (1 + i32::from(panes)) * (side + px(GAP));
+            let needs = (tabs.len() + self.documents.len()).min(2) as i32 * px(LEAST + GAP) + (1 + i32::from(panes)) * (side + px(GAP)) + globe;
             let forms = if panes && self.form.is_some() { self.forms_wide() + px(GAP) } else { 0 };
             let folded = if panes { self.folded_room() } else { 0 };
-            let beside = tile + forms + folded + side + px(super::actions::NAMED) + 2 * px(GAP);
+            let beside = tile + forms + folded + side + globe + px(super::actions::NAMED) + 2 * px(GAP);
             let told = Some(self.pill_width()).filter(|width| end - width - px(GAP) - x - tile >= needs).unwrap_or(side);
             let (width, kept) = self.pill_on(end - x - beside).unwrap_or((told, told));
             strip.actions.push((Button::Panel, Rect { width, ..square(end - width) }));
@@ -242,7 +267,7 @@ impl Bar {
         // with the others and "+" keep their room beside them and the
         // actions folded into one "…"; the actions fold first.
         let more = self.more_wide(tabs.len());
-        let one_tab = px(LEAST + GAP) + more + px(GAP) + side + kept;
+        let one_tab = px(LEAST + GAP) + more + px(GAP) + globe + side + kept;
         let folded = if panes { self.folded_room() } else { 0 };
         if panes {
             let forms = if self.form.is_some() { self.forms_wide() + px(GAP) } else { 0 };
@@ -254,7 +279,7 @@ impl Bar {
         // could not be read beside them, and the tile stays. The actions,
         // which fold before that, stay folded then.
         let own = if page { self.wide(Style::Tab, NEW) + px(32. + 12. + GAP) } else { 0 };
-        let read = own + (tabs.len() as i32).clamp(i32::from(!page), 2) * px(READS + GAP) + side + kept;
+        let read = own + (tabs.len() as i32).clamp(i32::from(!page), 2) * px(READS + GAP) + globe + side + kept;
         let named = if end - x - name - folded - keep >= read { name } else { tile };
         if panes {
             end = self.place_actions(&mut strip, x + name + keep + kept, end, y);
@@ -266,51 +291,28 @@ impl Bar {
         if forms {
             end = self.place_forms(&mut strip, end, y) - px(GAP);
         }
-        // A page in front alone has its menu in the strip: a "…" of its
-        // own, or the one the actions fold into.
-        if let Some(key) = self.page_alone()
-            && !strip.actions.iter().any(|(button, _)| *button == Button::Folded)
-        {
-            end -= side;
-            strip.actions.push((Button::PageMenu(key), square(end)));
-            end -= px(GAP);
-        }
-        // Before it what fills the window with the page, and leads back, and
-        // the profile the page is in: each where a tab still has its room,
-        // the profile first.
-        if let Some(key) = self.page_alone() {
-            let least = one_tab.min(px(LEAST + GAP) + more) + side + px(GAP) + kept;
-            let profile = self.profile_room(key, x, end, least);
-            let taken = profile.map_or(0, |width| width + px(GAP));
-            if end - taken - x - side - px(GAP) >= least {
-                end -= side;
-                strip.actions.push((self.fill_button(key), square(end)));
-                end -= px(GAP);
-            }
-            if let Some(width) = profile {
-                end -= width;
-                strip.actions.push((Button::PageProfile(key), Rect { width, ..square(end) }));
-                end -= px(GAP);
-            }
-        }
         // What opens another stays in reach, however many there are, and so
-        // does the page's own tab.
-        let mut room = end - x - side - px(GAP) - kept;
+        // do the browser's tab and the page's own.
+        let mut room = end - x - side - px(GAP) - kept - globe;
         // The page's own tab leaves the button with the others its place.
         let others = if tabs.is_empty() { 0 } else { more + px(GAP) };
         let new = page.then(|| (self.wide(Style::Tab, NEW) + px(32. + 12.)).min(room + px(GAP) - others).max(side));
         room -= new.map_or(0, |new| new + px(GAP));
+        // The colour of its profile, as a mark before its title.
         let who = |tab: &Tab| match tab {
-            Tab::Panes(ids) if ids.len() == 1 && self.browsers.page(ids[0]).is_some() => {
-                let who = self.page_agents(ids[0]);
-                self.page_marks_wide(ids[0]) + if who.is_empty() { 0 } else { self.wide(Style::Tab, &who) + px(5.) }
-            }
-            // The colour of its profile, as a mark before its title.
-            Tab::Panes(ids) if self.browsers.page(ids[0]).is_none() && self.tab_hue(ids).is_some() => px(crate::app::new_tab::MARK),
+            Tab::Panes(ids) if self.tab_hue(ids).is_some() => px(crate::app::new_tab::MARK),
             _ => 0,
         };
         let sign = |tab: &Tab| matches!(tab, Tab::Panes(ids) if self.branch_of(ids[0]).is_some()).then(|| px(BRANCH)).unwrap_or_default();
         let ideal: Vec<_> = tabs.iter().map(|tab| (self.wide(Style::Tab, &self.tab_title(tab)) + sign(tab) + who(tab) + px(AROUND)).clamp(px(LEAST), px(MOST)) + px(GAP)).collect();
+        // The browser's says its name where the others have what they need
+        // beside it, or can be read there.
+        let browser = browser.then(|| {
+            let (named, all) = (self.browser_tab_wide(), ideal.iter().sum::<i32>());
+            let few = tabs.len().min(FEW) as i32 * px(READS + GAP) + if tabs.len() > FEW { more + px(GAP) } else { 0 };
+            if room - (named - px(GLOBE)) >= all.min(few) { named } else { px(GLOBE) }
+        });
+        room -= browser.map_or(0, |wide| wide - px(GLOBE));
         let fits = |space: i32| {
             // Beside the page's own tab a tab reads, or it is one press away.
             if page && space < px(LEAST) {
@@ -322,10 +324,12 @@ impl Bar {
         let all = |shown: &[usize], space: i32| shown.iter().map(|&at| ideal[at]).sum::<i32>() <= space || shown.len() <= fits(space);
         let mut shown: Vec<usize> = (0..tabs.len()).collect();
         let space = if all(&shown, room) { room } else { room - more - px(GAP) };
+        // The session that is in front, or that the browser stands before.
+        let at_hand = |tab: &Tab| self.tab_in_front(tab) || self.new_work.is_none() && matches!(tab, Tab::Panes(ids) if self.browsers.active.is_some() && self.session_in_front().is_some_and(|id| ids.contains(&id)));
         if space < room {
             // The Helpers at rest give way before anything else does, the
             // oldest first.
-            let mut rest: Vec<_> = shown.iter().filter(|&&at| !self.tab_in_front(&tabs[at])).filter_map(|&at| Some((self.helper_at_rest(&tabs[at])?, at))).collect();
+            let mut rest: Vec<_> = shown.iter().filter(|&&at| !at_hand(&tabs[at])).filter_map(|&at| Some((self.helper_at_rest(&tabs[at])?, at))).collect();
             rest.sort_unstable();
             for (_, helper) in rest {
                 if all(&shown, space) {
@@ -335,7 +339,7 @@ impl Bar {
             }
         }
         let count = if all(&shown, space) { shown.len() } else { fits(space) };
-        let front = shown.iter().rposition(|&at| self.tab_in_front(&tabs[at])).unwrap_or(0);
+        let front = shown.iter().rposition(|&at| at_hand(&tabs[at])).unwrap_or(0);
         let skip = (front + 1).saturating_sub(count);
         let shown = &shown[skip.min(shown.len())..(skip + count).min(shown.len())];
         let widths = fit(&shown.iter().map(|&at| ideal[at]).collect::<Vec<_>>(), space);
@@ -351,6 +355,10 @@ impl Bar {
         if !strip.more.is_empty() {
             let width = self.more_wide(strip.more.len());
             strip.actions.push((Button::More, Rect { width, ..square(x) }));
+            x += width + px(GAP);
+        }
+        if let Some(width) = browser {
+            strip.browser = Some(Rect { x, y, width, height: side });
             x += width + px(GAP);
         }
         if let Some(width) = new {
@@ -382,9 +390,10 @@ impl Bar {
     }
 
     /// The room between the tabs and the controls, where that is in sight:
-    /// the list or the panel of a narrow window may lie over it.
+    /// the list or the panel of a narrow window may lie over it. In a window
+    /// that the browser fills it is that of its head.
     pub fn strip_free(&self) -> Option<Rect> {
-        let r = self.tabs.free;
+        let r = if self.filled.is_some() { self.head.free } else { self.tabs.free };
         let ends = [r.x, r.x + r.width].map(f64::from);
         (r.width > 0 && !ends.iter().any(|&x| self.owns(x) || self.panel_covers(x))).then_some(r)
     }
@@ -417,8 +426,7 @@ impl Bar {
     }
 
     /// The icon a tab shows before its name, as that menu shows it too: a
-    /// file's, a page's, or how the Terminal that speaks for the others
-    /// stands.
+    /// file's, or how the Terminal that speaks for the others stands.
     pub fn tab_icon(&self, tab: &Tab, theme: &Theme) -> Icon {
         match tab {
             Tab::File(key) => match self.document(*key) {
@@ -426,7 +434,6 @@ impl Bar {
                 Some(document) if document.pull => Icon::PullRequest,
                 _ => Icon::File,
             },
-            Tab::Panes(ids) if ids.iter().all(|&id| self.browsers.page(id).is_some()) => Icon::Browser,
             Tab::Panes(ids) => self.speaks(ids).map_or(Icon::Prompt, |id| self.icon(id, theme).0),
         }
     }
@@ -435,26 +442,22 @@ impl Bar {
     /// for the others: of two at rest an agent before a shell, and one that
     /// is awake before one asleep.
     fn speaks(&self, ids: &[u32]) -> Option<u32> {
-        let terminals = ids.iter().copied().filter(|&id| self.browsers.page(id).is_none());
-        terminals.max_by_key(|&id| {
+        ids.iter().copied().max_by_key(|&id| {
             let state = self.state(id);
             (state.max(State::Quiet), self.agent(id).is_some(), state, std::cmp::Reverse(id))
         })
     }
 
-    /// How many tabs a workspace holds, as the strip counts them.
+    /// How many tabs a workspace holds, as the strip counts them: the pages
+    /// of its browser are one.
     pub fn tabs_in(&self, workspace: &str) -> usize {
-        self.groups().iter().filter(|(_, ids)| ids.iter().any(|&id| self.workspace_id(id) == Some(workspace))).count()
+        let of_it = |id: u32| self.workspace_id(id) == Some(workspace);
+        self.groups().iter().filter(|(_, ids)| ids.iter().any(|&id| of_it(id))).count() + usize::from(self.browsers.keys().any(of_it))
     }
 
     fn tab_title<'a>(&'a self, tab: &Tab) -> Cow<'a, str> {
         match tab {
-            // A page beside a Terminal goes by the Terminal's name.
-            Tab::Panes(ids) if ids.len() > 1 => {
-                let terminals: Vec<_> = ids.iter().filter(|&&id| self.browsers.page(id).is_none()).collect();
-                let names = if terminals.is_empty() { ids.iter().collect() } else { terminals };
-                Cow::Owned(names.into_iter().map(|&id| self.pane_title(id)).collect::<Vec<_>>().join(" · "))
-            }
+            Tab::Panes(ids) if ids.len() > 1 => Cow::Owned(ids.iter().map(|&id| self.pane_title(id)).collect::<Vec<_>>().join(" · ")),
             Tab::Panes(ids) => ids.first().map_or(Cow::Borrowed(""), |&id| self.pane_title(id)),
             Tab::File(key) => Cow::Borrowed(self.document(*key).map_or("", |document| document.label(&self.documents))),
         }
@@ -466,11 +469,8 @@ impl Bar {
         let counts = (1..=tabs.len() + self.documents.len()).map(|count| (MORE_STYLE, format!("+{count}")));
         let files = self.documents.iter().map(|document| Tab::File(document.key));
         let titles = tabs.into_iter().map(Tab::Panes).chain(files).map(|tab| (Style::Tab, self.tab_title(&tab).into_owned()));
-        // A page's agents after its title, and the titles over pages.
-        let agents = self.browsers.keys().map(|key| (Style::Tab, self.page_agents(key)));
-        let lines = self.browsers.slots.iter().filter(|slot| slot.line > 0).map(|slot| (Style::Helper, self.name(slot.key).into_owned()));
         let forms = FORMS.map(|(_, name)| (FORM_STYLE, name.to_owned()));
-        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).chain(self.action_texts()).chain(self.profile_texts()).chain(self.own_name_texts()).chain(counts).collect()
+        titles.chain(self.browser_texts()).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).chain(self.action_texts()).chain(self.profile_texts()).chain(self.own_name_texts()).chain(counts).collect()
     }
 
     /// Whether a tab is of what the card shows.
@@ -522,26 +522,21 @@ impl Bar {
     }
 
     /// Where a tab is closed, at its end.
-    fn cross(&self, tab: Rect) -> Rect {
+    pub(super) fn cross(&self, tab: Rect) -> Rect {
         let side = self.px(20.);
         Rect { x: tab.x + tab.width - side - self.px(4.), y: tab.y + (tab.height - side) / 2, width: side, height: side }
     }
 
-    /// What a tab's cross closes: its one Terminal, a page beside it staying,
-    /// or its page. A Split is closed Pane by Pane, at the lines over them.
-    fn closer(&self, ids: &[u32]) -> Option<u32> {
-        let terminals: Vec<_> = ids.iter().copied().filter(|&id| self.browsers.page(id).is_none()).collect();
-        match (&terminals[..], ids) {
-            ([terminal], _) => Some(*terminal),
-            ([], [page]) => Some(*page),
-            _ => None,
-        }
+    /// What a tab's cross closes: its one Terminal. A Split is closed Pane by
+    /// Pane, at the lines over them.
+    fn closer(ids: &[u32]) -> Option<u32> {
+        if let [id] = ids { Some(*id) } else { None }
     }
 
     pub(super) fn tab_close_at(&self, x: f64, y: f64) -> Option<Button> {
         let item = self.item_at(x, y)?;
         match &item.tab {
-            Tab::Panes(ids) if self.cross(item.rect).contains(x, y) => self.closer(ids).map(Button::Close),
+            Tab::Panes(ids) if self.cross(item.rect).contains(x, y) => Self::closer(ids).map(Button::Close),
             _ => None,
         }
     }
@@ -561,11 +556,11 @@ impl Bar {
                 let folder = self.works_in(ids[0]).map(|folder| self.abbreviate(folder)).unwrap_or_default();
                 let title = self.tab_title(&item.tab);
                 // The profile it runs in, where the title does not say it.
-                let profile = self.profile_title(ids[0]).or_else(|| self.page_profile_name(ids[0])).filter(|profile| !title.contains(profile)).unwrap_or_default();
+                let profile = self.profile_title(ids[0]).filter(|profile| !title.contains(profile)).unwrap_or_default();
                 // And whose account that is: one without a name is told by
                 // nothing else (0.55).
                 let who = self.profile_of(ids[0]).map(|profile| super::super::text_field::visible(self.foot.who(profile))).unwrap_or_default();
-                let asleep = self.speaks(ids).and_then(|id| self.asleep_since(id)).or_else(|| self.page_there_tip(ids[0])).unwrap_or_default();
+                let asleep = self.speaks(ids).and_then(|id| self.asleep_since(id)).unwrap_or_default();
                 // Which branch it stands on, where that is not its project's.
                 let branch = self.branch_of(ids[0]).filter(|branch| !branch.is_empty()).map(|branch| format!("On {branch}")).unwrap_or_default();
                 if [profile, &who, &branch, &folder, &asleep].iter().all(|said| said.is_empty()) {
@@ -623,8 +618,7 @@ impl Bar {
         self.tabs.items.iter().any(|item| matches!(&item.tab, Tab::Panes(ids) if ids.iter().any(|&id| turns(id))))
     }
 
-    /// The icon and name of a tab, in its colors: a page's with the agents
-    /// that work with it, in grey after its title. A branch's has its sign
+    /// The icon and name of a tab, in its colors. A branch's has its sign
     /// before the name, where the tab has room for more than that.
     pub(super) fn tab_face(&self, ids: &[u32], r: Rect, ink: Rgb, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let mut x = r.x + self.px(32.);
@@ -634,24 +628,6 @@ impl Bar {
             let mut p = Paint { marks, scale: self.scale };
             p.sized(Rect { x, width: p.px(11.), ..r }, Icon::Branch, 11., theme.chrome.secondary);
             x += p.px(BRANCH);
-        }
-        if let [key] = ids[..]
-            && self.browsers.page(key).is_some()
-        {
-            self.page_icon(key, Rect { x: r.x + self.px(10.), width: self.px(14.), ..r }, 14., true, theme, marks);
-            let end = match self.tab_rect(key).filter(|tab| (tab.x, tab.y) == (r.x, r.y)) {
-                Some(tab) => self.page_tab_end(key, tab, end, theme, marks),
-                None => end,
-            };
-            let who = self.page_agents(key);
-            let wide = if who.is_empty() { end - x } else { self.wide(Style::Tab, &title).min(end - x) + 1 };
-            self.draw_page_title(key, Rect { x, width: wide, ..r }, Style::Tab, ink, marks);
-            let at = x + wide + self.px(5.);
-            if !who.is_empty() && at < end {
-                let mut p = Paint { marks, scale: self.scale };
-                p.text(Rect { x: at, width: end - at, ..r }, &who, Style::Tab, Align::Start, theme.chrome.tertiary);
-            }
-            return;
         }
         let Some(id) = self.speaks(ids) else { return };
         let (icon, color) = self.icon(id, theme);
@@ -668,14 +644,29 @@ impl Bar {
 
     /// The colour of the profile a tab's first agent runs in.
     fn tab_hue(&self, ids: &[u32]) -> Option<usize> {
-        ids.iter().filter(|&&id| self.browsers.page(id).is_none()).find_map(|&id| self.profile_hue(id))
+        ids.iter().find_map(|&id| self.profile_hue(id))
+    }
+
+    /// The cross of a tab.
+    pub(super) fn cross_marks(&self, cross: Rect, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let c = &theme.chrome;
+        let hot = self.pointer.is_some_and(|(x, y)| cross.contains(x, y));
+        let mut p = Paint { marks, scale: self.scale };
+        if hot {
+            p.fill(cross, 6., c.tab);
+        }
+        p.sized(cross, Icon::Close, 13., if hot { c.label } else { c.secondary });
     }
 
     pub(super) fn tab_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        // The browser's head stands in its place.
+        if self.filled.is_some() {
+            return;
+        }
         let c = &theme.chrome;
         let bounds = self.strip();
         let line = self.px(0.5).max(1);
-        if !self.tabs.items.is_empty() || self.tabs.new.is_some() {
+        if !self.tabs.items.is_empty() || self.tabs.new.is_some() || self.tabs.browser.is_some() {
             marks.push(filled(Rect { y: bounds.y + bounds.height - line, height: line, ..bounds }, 0., self.scale, c.rule));
         }
         if let Some(r) = self.tabs.new {
@@ -694,34 +685,31 @@ impl Bar {
         for item in &self.tabs.items {
             let r = item.rect;
             let front = self.tab_in_front(&item.tab);
+            let shown = matches!(&item.tab, Tab::Panes(ids) if self.session_seen(front, ids) == browser::Seen::Shown);
             let over = pointed == Some(r);
-            if front || over {
+            if front || shown || over {
                 marks.push(filled(r, 8., self.scale, if front { c.tab } else { c.hover }));
             }
-            let ink = if front || over { c.label } else { c.secondary };
+            let ink = if front || shown || over { c.label } else { c.secondary };
             let cross = self.cross(r);
             let closes = match &item.tab {
-                Tab::Panes(ids) => self.closer(ids).is_some(),
+                Tab::Panes(ids) => Self::closer(ids).is_some(),
                 Tab::File(_) => true,
             };
             // A tab narrower than the least has room for one of them: its
             // name, until the pointer is on it.
-            let shows = closes && (over || front && r.width >= self.px(LEAST));
+            let closer = closes && (over || front && r.width >= self.px(LEAST));
             // The name ends where the cross starts, if that shows.
-            let face = if shows { Rect { width: cross.x - r.x + self.px(8.), ..r } } else { r };
+            let face = if closer { Rect { width: cross.x - r.x + self.px(8.), ..r } } else { r };
             match &item.tab {
                 Tab::Panes(ids) => self.tab_face(ids, face, ink, theme, marks),
                 Tab::File(key) => self.document_face(*key, face, ink, theme, marks),
             }
-            if shows {
-                let hot = self.pointer.is_some_and(|(x, y)| cross.contains(x, y));
-                let mut p = Paint { marks, scale: self.scale };
-                if hot {
-                    p.fill(cross, 6., c.tab);
-                }
-                p.sized(cross, Icon::Close, 13., if hot { c.label } else { c.secondary });
+            if closer {
+                self.cross_marks(cross, theme, marks);
             }
         }
+        self.browser_tab_marks(theme, marks);
         if let Some(control) = self.forms_control() {
             crate::app::look::segment_ground(&mut Paint { marks, scale: self.scale }, control, theme);
         }
@@ -747,10 +735,6 @@ impl Bar {
             }
             if button == Button::OwnName {
                 self.own_name_marks(r, theme, marks);
-                continue;
-            }
-            if let Button::PageProfile(key) = button {
-                self.profile_marks(key, r, theme, marks);
                 continue;
             }
             if matches!(button, Button::Turn | Button::TurnBack) {
@@ -789,11 +773,11 @@ impl Bar {
         for item in &self.tabs.items {
             let Tab::Panes(ids) = &item.tab else { continue };
             let title = self.tab_title(&item.tab);
-            let front = if self.tab_in_front(&item.tab) { "front" } else { "back" };
+            let stands = self.session_seen(self.tab_in_front(&item.tab), ids).word();
             for id in ids {
-                let _ = writeln!(out, "tab {id} {} {front} {title}", item.rect);
+                let _ = writeln!(out, "tab {id} {} {stands} {title}", item.rect);
             }
-            if let Some(id) = self.closer(ids) {
+            if let Some(id) = Self::closer(ids) {
                 let _ = writeln!(out, "button {id}.close {}", self.cross(item.rect));
             }
         }
@@ -809,7 +793,6 @@ impl Bar {
                     Button::Form(form) if self.form == Some(*form) => " shown".into(),
                     Button::Run | Button::OpenIn | Button::Folded => self.action_words(*button),
                     Button::More => format!(" +{}", self.tabs.more.len()),
-                    Button::PageProfile(key) => self.profile_words(*key),
                     _ if self.lit.get() == Some(*button) => " open".into(),
                     _ => String::new(),
                 };

@@ -1,10 +1,9 @@
 //! A tab moved into a split, from its right-click menu (0.31): beside what
 //! is in front, to its right or below it, or back among the tabs. Nothing
 //! is started and nothing ends: a Terminal (a chat's too) joins the split
-//! as a drag onto a pane does (`Request::Join`), a browser page stands
-//! beside a Terminal as it does when dropped there, and back it is a tab
-//! again (`Request::Tab`). The layout is the Core's, kept and restored as
-//! every split is.
+//! as a drag onto a pane does (`Request::Join`), and back it is a tab again
+//! (`Request::Tab`). The layout is the Core's, kept and restored as every
+//! split is.
 use super::*;
 
 /// Where a tab goes.
@@ -35,7 +34,7 @@ pub const THERE: &str = "It stands there already";
 impl Bar {
     /// Where a pane stands in the main area now, where it is shown.
     fn pane_rect(&self, id: u32) -> Option<Rect> {
-        self.shown.iter().find(|shown| shown.id == id).map(|shown| shown.part).or_else(|| self.browsers.slots.iter().find(|slot| slot.key == id).map(|slot| slot.frame))
+        self.shown.iter().find(|shown| shown.id == id).map(|shown| shown.part)
     }
 
     /// The other tabs of the folder `id` is in, each by its panes: beside
@@ -44,13 +43,9 @@ impl Bar {
         self.workspace_tabs().into_iter().filter(|tab| !tab.contains(&id) && self.in_one_folder(id, tab[0])).collect()
     }
 
-    /// The pane of `tab` a move goes beside: a Terminal, the one used last.
+    /// The pane of `tab` a move goes beside: the one used last.
     fn beside_in(&self, tab: &[u32]) -> Option<u32> {
-        let terminals: Vec<u32> = tab.iter().copied().filter(|&id| self.browsers.page(id).is_none()).collect();
-        if terminals.is_empty() {
-            return tab.first().copied();
-        }
-        Some(self.selection().filter(|id| terminals.contains(id)).or_else(|| self.projects.most_recent(&terminals)).unwrap_or(terminals[0]))
+        self.session_in_front().filter(|id| tab.contains(id)).or_else(|| self.projects.most_recent(tab)).or(tab.first().copied())
     }
 
     /// Whether `a` stands to the right of `b`, or below it.
@@ -74,16 +69,8 @@ impl Bar {
             let side = |side| if on(side) { Err(THERE) } else { Ok(()) };
             return Moves { right: side(To::Right), bottom: side(To::Bottom), back: true };
         }
-        let alone = self.other_tabs(id).is_empty();
-        // A page stands beside a Terminal: a workspace of pages alone has
-        // none.
-        let page_alone = self.browsers.page(id).is_some() && self.other_tabs(id).iter().flatten().all(|&other| self.browsers.page(other).is_some());
-        let why = if alone {
+        let why = if self.other_tabs(id).is_empty() {
             Err(if self.workspace_tabs().iter().all(|tab| tab.contains(&id)) { ALONE } else { APART })
-        } else if self.is_elsewhere(id) {
-            Err("This page is open in another window")
-        } else if page_alone {
-            Err("A page stands beside a Terminal, and this workspace has none")
         } else {
             Ok(())
         };
@@ -99,14 +86,7 @@ impl Bar {
             To::Right => Side::Right,
             To::Bottom => Side::Down,
             To::Tabs => {
-                let pages: Vec<u32> = self.split_of(id).into_iter().filter(|&other| other != id && self.browsers.page(other).is_some()).collect();
-                match self.browsers.page(id) {
-                    Some(_) => self.page_to_tab(id),
-                    // Beside pages alone it has its own tab, a Helper too:
-                    // they go to theirs.
-                    None if pages.len() + 1 == self.split_of(id).len() => pages.into_iter().for_each(|page| self.page_to_tab(page)),
-                    None => requests.push(Request::Tab { id, at: 0 }),
-                }
+                requests.push(Request::Tab { id, at: 0 });
                 return (requests, Some(id));
             }
         };
@@ -117,58 +97,26 @@ impl Bar {
             let others: Vec<u32> = split.iter().copied().filter(|&other| other != id).collect();
             self.beside_in(&others)
         } else {
-            let front = self.selection().map(|front| self.split_of(front)).filter(|tab| !tab.contains(&id) && tab.first().is_some_and(|&other| self.in_one_folder(id, other)));
+            let front = self.session_in_front().map(|front| self.split_of(front)).filter(|tab| !tab.contains(&id) && tab.first().is_some_and(|&other| self.in_one_folder(id, other)));
             match front {
                 Some(tab) => {
                     let target = self.beside_in(&tab);
                     // What stood on that side of it goes back to its tab.
                     if let Some(target) = target {
-                        let there: Vec<u32> = tab.iter().copied().filter(|&other| other != target && self.on_side(other, target, to)).collect();
-                        for other in there {
-                            match self.browsers.page(other) {
-                                Some(_) => self.page_to_tab(other),
-                                None => requests.push(Request::Tab { id: other, at: 0 }),
-                            }
-                        }
+                        let there = tab.iter().copied().filter(|&other| other != target && self.on_side(other, target, to));
+                        requests.extend(there.map(|other| Request::Tab { id: other, at: 0 }));
                     }
                     target
                 }
                 None => {
                     let all: Vec<u32> = self.other_tabs(id).into_iter().flatten().collect();
-                    let terminals: Vec<u32> = all.iter().copied().filter(|&other| self.browsers.page(other).is_none()).collect();
-                    self.projects.most_recent(&terminals).or_else(|| terminals.first().copied()).or_else(|| all.first().copied())
+                    self.projects.most_recent(&all).or_else(|| all.first().copied())
                 }
             }
         };
         let Some(target) = target else { return (requests, None) };
-        match (self.browsers.page(id), self.browsers.page(target)) {
-            // A page stands beside the Terminal.
-            (Some(page), None) => {
-                self.browsers.dock(page, Dock::Beside(target));
-                self.browsers.set_side(page, Some(side));
-                self.browsers.active = None;
-                self.lay_out(self.size, self.scale);
-                return (requests, Some(target));
-            }
-            // A Terminal beside a page: the page stands beside it instead,
-            // on the other side, as a drop on a page does.
-            (None, Some(page)) => {
-                match self.browsers.host(target) {
-                    Some(host) if host != id => requests.push(Request::Join { id, target: host, side: side_code(side) }),
-                    Some(_) => {}
-                    None => requests.push(Request::Tab { id, at: 0 }),
-                }
-                let opposite = if side == Side::Right { Side::Left } else { Side::Up };
-                self.browsers.dock(page, Dock::Beside(id));
-                self.browsers.set_side(page, Some(opposite));
-                self.browsers.active = None;
-            }
-            (Some(_), Some(_)) => return (requests, None),
-            (None, None) => {
-                requests.push(Request::Join { id, target, side: side_code(side) });
-                requests.push(Request::Focus { id });
-            }
-        }
+        requests.push(Request::Join { id, target, side: side_code(side) });
+        requests.push(Request::Focus { id });
         self.lay_out(self.size, self.scale);
         (requests, Some(id))
     }

@@ -401,14 +401,9 @@ impl Viewer {
     }
 
     /// The one button both fold into in a narrow window: the actions'
-    /// menu, then Open In's. A page in front alone has its own menu there
-    /// too, first.
+    /// menu, then Open In's.
     pub(super) fn folded_menu(&mut self, view: View) -> bool {
         let mut menu = Menu::new();
-        if let Some(key) = self.bar.as_ref().and_then(|bar| bar.page_folded()) {
-            self.page_items(view, &mut menu, key);
-            menu.rule();
-        }
         self.action_items(&mut menu);
         if let Some(target) = self.front_target() {
             menu.rule();
@@ -417,7 +412,7 @@ impl Viewer {
         if menu.is_empty() {
             return false;
         }
-        // It ends the strip, as a page's own "…" does.
+        // It ends the strip: the menu reaches back from under it.
         menu.end();
         let under = self.actions_place(Button::Folded);
         self.offer_at(view, menu, Some(under));
@@ -701,16 +696,16 @@ impl Viewer {
 
     /// A server said its address: its page comes in front where its Terminal
     /// is in front still. Who went on to something else until then is left
-    /// alone, and what they type goes where it went: the page waits beside
-    /// its Terminal, and one of a computer whose browser is not used here in
-    /// the action's menu.
+    /// alone, and what they type goes where it went: the page waits in the
+    /// browser of its project, and one of a computer whose browser is not used
+    /// here in the action's menu.
     fn address_said(&mut self, view: View, terminal: u32, url: &str) {
         let there = self.bar.as_ref().is_some_and(|bar| bar.selection() == Some(terminal)) && !self.has_dialog() && !self.page_in_front();
         if there || !self.connection.remote() && !self.has_browser() {
             return self.open_link(view, Some(terminal), url);
         }
         if self.has_browser()
-            && let Err(reason) = self.open_page(view, terminal, Some(url), sidebar::Opening::Agent { background: false })
+            && let Err(reason) = self.open_page(view, terminal, Some(url), sidebar::Opening::Agent)
         {
             eprintln!("moonship: {reason}");
         }

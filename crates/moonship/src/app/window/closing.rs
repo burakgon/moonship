@@ -45,10 +45,13 @@ pub(super) struct Closings {
     held: Vec<Held>,
     /// What is being ended, until its computer says so.
     ending: Vec<Ending>,
-    /// The page asked whether its site asks before it is left.
-    asked: Option<PageAsked>,
+    /// The pages asked whether their sites ask before they are left.
+    asked: Option<PagesAsked>,
     /// The pages told to go, and since when.
     leaving: Vec<(u32, Instant)>,
+    /// How many times pages were closed: what one press closed comes back
+    /// together.
+    presses: u32,
 }
 
 /// What of them goes to another window with its workspace: what can be
@@ -59,7 +62,7 @@ pub(super) struct Part {
     held: Vec<Held>,
     line: Option<Shown>,
     ending: Vec<Ending>,
-    asked: Option<PageAsked>,
+    asked: Option<PagesAsked>,
     leaving: Vec<(u32, Instant)>,
 }
 
@@ -75,6 +78,8 @@ struct Held {
     /// What stood in the fields of its chats, put aside in the drafts of
     /// their project.
     written: Vec<Written>,
+    /// Which press closed it: 0 for one that closed nothing beside it.
+    press: u32,
 }
 
 enum What {
@@ -119,10 +124,31 @@ impl Ending {
     }
 }
 
+/// Pages that close together, each asked by itself.
+struct PagesAsked {
+    until: Instant,
+    pages: Vec<PageAsked>,
+}
+
 struct PageAsked {
     number: u32,
-    until: Instant,
-    answer: mpsc::Receiver<Result<Vec<u8>, String>>,
+    /// Whether its site asks, once that is known.
+    asks: Option<bool>,
+    answer: Option<mpsc::Receiver<Result<Vec<u8>, String>>>,
+}
+
+impl PageAsked {
+    /// Takes in what the page said, or that it said nothing until its time was
+    /// `over`: then it does not ask.
+    fn hear(&mut self, over: bool) {
+        if self.asks.is_none() {
+            self.asks = match self.answer.as_ref().map(mpsc::Receiver::try_recv) {
+                Some(Ok(answer)) => Some(answer.is_ok_and(|told| told.trim_ascii() == b"true")),
+                Some(Err(mpsc::TryRecvError::Empty)) if !over => None,
+                _ => Some(false),
+            };
+        }
+    }
 }
 
 pub(super) fn closed(name: &str) -> String {
@@ -154,7 +180,7 @@ impl Viewer {
             held,
             line,
             ending: self.closings.ending.extract_if(.., |ending| of(&ending.held)).collect(),
-            asked: self.closings.asked.take_if(|asked| pages.contains(&asked.number)),
+            asked: self.closings.asked.take_if(|asked| asked.pages.iter().any(|page| pages.contains(&page.number))),
             leaving: self.closings.leaving.extract_if(.., |(number, _)| pages.contains(number)).collect(),
         }
     }
@@ -242,7 +268,7 @@ impl Viewer {
             let _ = self.requests.send((Request::Focus { id: now }, None));
         }
         let says = if aside { format!("{}. {ASIDE}", closed(&name)) } else { closed(&name) };
-        self.closings.held.push(Held { route: route.clone(), name, says: (icon, says), what: What::Terminals { ids: all, requests }, stood, written });
+        self.closings.held.push(Held { route: route.clone(), name, says: (icon, says), what: What::Terminals { ids: all, requests }, stood, written, press: 0 });
         self.offer_last(view);
     }
 
@@ -255,50 +281,88 @@ impl Viewer {
         }
     }
 
-    /// The pages of a row that is closed.
-    pub(super) fn close_pages(&mut self, view: View, pages: &[u32]) {
-        for &page in pages {
-            self.close_page(view, page);
-        }
+    /// Closes the browser of the project in front with its pages. Those that
+    /// other windows show stay open there, and are what a press closes where
+    /// there are no others.
+    pub(super) fn close_browser(&mut self, view: View) {
+        let Some(bar) = &self.bar else { return };
+        let pages = bar.browser_pages();
+        let own: Vec<u32> = pages.iter().copied().filter(|&key| !bar.is_elsewhere(key)).collect();
+        self.close_pages(view, if own.is_empty() { &pages } else { &own });
     }
 
-    /// Closes a page, as its cross or ⌘W does. One whose site asks before it
-    /// is left is closed now, for the site to ask while it is looked at; any
-    /// other goes out of sight, and is closed once the line that offers it
-    /// back goes.
+    /// Closes a page, as its cross or ⌘W does: whether it is one.
     pub(super) fn close_page(&mut self, view: View, key: u32) -> bool {
-        let Some(number) = self.bar.as_ref().and_then(|bar| bar.browsers.page(key)) else { return false };
-        match self.closings.asked.take() {
-            Some(asked) if asked.number == number => {
+        let page = self.bar.as_ref().is_some_and(|bar| bar.browsers.page(key).is_some());
+        self.close_pages(view, &[key]);
+        page
+    }
+
+    /// Closes pages, by their row keys, for one press of the person's: they
+    /// come back together, too. One whose site asks before it is left stays
+    /// for that while it is looked at; any other goes out of sight, and is
+    /// closed once the line that offers it back goes.
+    pub(super) fn close_pages(&mut self, view: View, keys: &[u32]) {
+        let Some(bar) = &self.bar else { return };
+        let numbers: Vec<u32> = keys.iter().filter_map(|&key| bar.browsers.page(key)).collect();
+        if numbers.is_empty() {
+            return;
+        }
+        if let Some(mut asked) = self.closings.asked.take() {
+            if numbers.iter().all(|number| asked.pages.iter().any(|page| page.number == *number)) {
                 self.closings.asked = Some(asked);
-                return true;
+                return;
             }
-            Some(asked) => self.leave_site(view, asked.number, false),
-            None => {}
-        }
-        // One that another window shows has no site here to ask.
-        if number_there(number).is_some() {
-            self.leave_site(view, number, false);
-            return true;
-        }
-        if let Some(asks) = super::pages::stand_in(|browser| browser.asks(number)) {
-            self.leave_site(view, number, asks);
-            return true;
+            // Those pressed before wait for no answer any longer.
+            asked.pages.iter_mut().for_each(|page| page.hear(true));
+            self.leave_sites(view, asked.pages);
         }
         let near = self.bar.as_ref().and_then(Bar::focus).unwrap_or_default();
-        match self.ask_page(view, number, near, ASKS, PAGE_SAYS) {
-            Ok(answer) => {
-                self.closings.asked = Some(PageAsked { number, until: Instant::now() + PAGE_SAYS, answer });
-                view.waker().wake_after(PAGE_SAYS + Duration::from_millis(5));
-            }
-            Err(_) => self.leave_site(view, number, false),
+        let asked = numbers.into_iter().map(|number| {
+            // One that another window shows has no site here to ask.
+            let known = if number_there(number).is_some() { Some(false) } else { super::pages::stand_in(|browser| browser.asks(number)) };
+            let answer = if known.is_some() { None } else { self.ask_page(view, number, near, ASKS, PAGE_SAYS).ok() };
+            PageAsked { number, asks: known.or(answer.is_none().then_some(false)), answer }
+        });
+        let pages: Vec<PageAsked> = asked.collect();
+        if pages.iter().all(|page| page.asks.is_some()) {
+            return self.leave_sites(view, pages);
         }
-        true
+        self.closings.asked = Some(PagesAsked { until: Instant::now() + PAGE_SAYS, pages });
+        view.waker().wake_after(PAGE_SAYS + Duration::from_millis(5));
     }
 
-    fn leave_site(&mut self, view: View, number: u32, asks: bool) {
-        let Some(key) = self.bar.as_ref().and_then(|bar| bar.browsers.key(number)) else { return };
-        if asks {
+    /// Those whose sites do not ask go out of sight together; the first whose
+    /// site does is looked at, for that.
+    fn leave_sites(&mut self, view: View, pages: Vec<PageAsked>) {
+        let Some(bar) = &self.bar else { return };
+        // One that closed by itself meanwhile is not there to be left.
+        let mut there: Vec<(u32, u32, bool)> = pages.iter().filter_map(|page| Some((page.number, bar.browsers.key(page.number)?, page.asks == Some(true)))).collect();
+        let asking = there.iter().find(|(.., asks)| *asks).copied();
+        there.retain(|(.., asks)| !asks);
+        self.closings.presses += 1;
+        let press = self.closings.presses;
+        let says = |name: &str| if there.len() == 1 { closed(name) } else { format!("Closed {} pages", there.len()) };
+        let held: Vec<Held> = there
+            .iter()
+            .map(|&(number, key, _)| {
+                let hushed = number_there(number).is_none() && bar.browsers.state(key).is_none_or(|state| !state.muted);
+                let name = bar.name(key).into_owned();
+                let says = (Icon::Browser, says(&name));
+                Held { route: self.connection.clone(), name, says, what: What::Page { number, hushed }, stood: bar.stood(&[key]), written: Vec::new(), press }
+            })
+            .collect();
+        self.pages_leave(view, &there.iter().map(|&(number, ..)| number).collect::<Vec<_>>(), true);
+        for held in held {
+            if let What::Page { number, hushed: true } = held.what {
+                let _ = self.browser(view, &format!("perform {number} mute"));
+            }
+            self.closings.held.push(held);
+        }
+        if !there.is_empty() {
+            self.offer_last(view);
+        }
+        if let Some((number, key, _)) = asking {
             if self.bar.as_ref().is_some_and(|bar| bar.browsers.active != Some(number)) {
                 self.look_at(view, key);
             }
@@ -306,33 +370,32 @@ impl Viewer {
                 bar.browsers.closing = Some(number);
             }
             let _ = self.browser(view, &format!("close {number}"));
-            return;
         }
-        let Some(bar) = &self.bar else { return };
-        let (name, stood) = (bar.name(key).into_owned(), bar.stood(&[key]));
-        let hushed = number_there(number).is_none() && bar.browsers.state(key).is_none_or(|state| !state.muted);
-        self.page_leaves(view, number, true);
-        if hushed {
-            let _ = self.browser(view, &format!("perform {number} mute"));
-        }
-        let says = (Icon::Browser, closed(&name));
-        self.closings.held.push(Held { route: self.connection.clone(), name, says, what: What::Page { number, hushed }, stood, written: Vec::new() });
-        self.offer_last(view);
         view.request_frame();
     }
 
-    /// Brings back what was closed last, as it was, and offers what was
-    /// closed before it: whether there was anything to bring back.
+    /// Brings back what was closed last, as it was, with all that the same
+    /// press closed, and offers what was closed before it: whether there was
+    /// anything to bring back.
     pub(super) fn undo_close(&mut self, view: View) -> bool {
-        let Some(mut held) = self.closings.held.pop() else { return false };
+        let Some(last) = self.closings.held.pop() else { return false };
+        let press = last.press;
+        let mut back = vec![last];
+        while let Some(held) = self.closings.held.pop_if(|held| press != 0 && held.press == press) {
+            back.push(held);
+        }
         self.offer_last(view);
-        // What was written in one that ended by itself meanwhile stays in
-        // the drafts.
-        let bar = self.bar_of(&held.route);
-        held.written.retain(|written| bar.as_ref().is_some_and(|bar| bar.closes(written.terminal())));
-        talk::take_back(&mut held.written);
-        self.show_closed(view, &held);
-        if let Some(front) = held.stood.front {
+        for held in &mut back {
+            // What was written in one that ended by itself meanwhile stays in
+            // the drafts.
+            let bar = self.bar_of(&held.route);
+            held.written.retain(|written| bar.as_ref().is_some_and(|bar| bar.closes(written.terminal())));
+            talk::take_back(&mut held.written);
+            self.show_closed(view, held);
+        }
+        if let Some(held) = back.into_iter().find(|held| held.stood.front.is_some())
+            && let Some(front) = held.stood.front
+        {
             self.visit_terminal(view, &held.route, front);
             if self.bar_of(&held.route).is_some_and(|bar| bar.zoom_again(held.stood)) {
                 self.show(view);
@@ -349,9 +412,6 @@ impl Viewer {
             What::Terminals { ids, .. } => {
                 bar.show_again(ids);
                 self.show_list_of(view, &held.route);
-                if let Some(bar) = self.bar_of(&held.route) {
-                    bar.stand_again(&held.stood);
-                }
                 if self.connection.same(&held.route) {
                     self.show(view);
                 }
@@ -438,16 +498,11 @@ impl Viewer {
 
     /// Ends what was closed once its line is gone, and hears how that went.
     pub(super) fn tend_closing(&mut self, view: View) {
-        if let Some(asked) = &self.closings.asked {
-            let asks = match asked.answer.try_recv() {
-                Ok(answer) => Some(answer.is_ok_and(|told| told.trim_ascii() == b"true")),
-                Err(mpsc::TryRecvError::Empty) if Instant::now() < asked.until => None,
-                Err(_) => Some(false),
-            };
-            if let Some(asks) = asks {
-                let number = asked.number;
-                self.closings.asked = None;
-                self.leave_site(view, number, asks);
+        if let Some(asked) = &mut self.closings.asked {
+            let over = Instant::now() >= asked.until;
+            asked.pages.iter_mut().for_each(|page| page.hear(over));
+            if let Some(asked) = self.closings.asked.take_if(|asked| asked.pages.iter().all(|page| page.asks.is_some())) {
+                self.leave_sites(view, asked.pages);
             }
         }
         if !self.closings.held.is_empty() && !self.undo_stands() {

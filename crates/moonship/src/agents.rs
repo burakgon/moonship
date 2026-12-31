@@ -274,17 +274,17 @@ Work in the pages the request is about. For an existing page, run
     moonship browser screenshot "$page" /tmp/page.png
     moonship browser close "$page"
 
-Keep the id from open. A page opens beside your Terminal where there is
-room, else as a tab behind; it never takes the user's keys. For a
-background check, use `moonship browser open --background <url>`. In
-`browser list`, terminal is the Terminal that opened a page. The current
-flag marks the page `current` means from here: the one you opened and saw
-last, or else the only page shown, which you may only read. Use the
-numeric id for actions, scripts and recordings on other pages. Check
-visible before asking the user to look. Automation targets web content.
+Keep the id from open. The browser is one tab of the project, with tabs of
+its own for its pages. Yours opens there behind what the user looks at, and
+you work with it there. When the user wants to see it, `moonship browser show
+"$page"` brings it in front. In `browser list`, terminal is the Terminal that
+opened a page. The current flag marks the page `current` means from here: the
+one you opened and saw last, or else the only page shown, which you may only
+read. Use the numeric id for actions, scripts and recordings on other pages.
+Check visible before asking the user to look. Automation targets web content.
 Chromium settings and extension screens are user-managed. If another agent
-is busy, retry after it finishes. `moonship browser show "$page"` brings
-the page in front. While you work with a page, its tab shows your name.
+is busy, retry after it finishes. While you work with a page, its tab shows
+your name.
 
 Browser commands must come from a Moonship Terminal. If a shared tool
 process lacks Terminal ancestry, run the command in a Helper under your

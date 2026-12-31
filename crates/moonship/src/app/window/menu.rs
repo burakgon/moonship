@@ -129,13 +129,8 @@ pub(super) enum Offer {
     /// Add a Computer…, from the "…" of Computers and Phones.
     AddComputer,
     Network(usize),
-    /// Something the browser does with a page, by its number; a page goes
-    /// to a tab of its own, or beside a Terminal, by its row key.
+    /// Something the browser does with a page, by its number.
     Page(u32, &'static str),
-    PageTab(u32),
-    PageBeside(u32),
-    /// It fills the window, or goes back to its place.
-    PageFill(u32),
     /// A value of an option of the chat in a Terminal.
     Talk(u32, String, String),
     /// What a ⋯ of the Agents card does to a profile of a computer there.
@@ -863,6 +858,14 @@ impl Viewer {
                     menu.icon(icon);
                 }
             }
+            // The pages of the browser whose tabs there is no room for.
+            Button::BrowserMore => {
+                let Some(bar) = &self.bar else { return false };
+                for (key, title) in bar.more_pages() {
+                    menu.add(title, Offer::Tab(Tab::Panes(vec![key])));
+                    menu.icon(crate::app::icons::Icon::Browser);
+                }
+            }
             Button::PageMenu(key) => return self.page_menu(view, key),
             Button::PageProfile(key) => return self.page_profile_menu(view, key),
             Button::OwnName => match self.bar.as_ref().and_then(Bar::own_name) {
@@ -876,14 +879,15 @@ impl Viewer {
             Button::PageErrors(key) => return self.page_errors_menu(view, key),
             _ => return false,
         }
-        let under = self.bar.as_ref().and_then(|bar| bar.place_of(button));
+        let under = self.bar.as_ref().and_then(|bar| bar.button_rect(button));
         self.offer_at(view, menu, under);
         true
     }
 
     /// What a right click shows: on a row or a heading of the list, on a
-    /// tab, the line over a Pane or a button of the strip, or on a Pane
-    /// whose program does not take the mouse, or does with Shift held.
+    /// tab, the browser or one of its pages, the line over a Pane or a button
+    /// of the strip, or on a Pane whose program does not take the mouse, or
+    /// does with Shift held.
     pub(super) fn context_menu(&mut self, view: View, x: f64, y: f64, held: usize) -> bool {
         self.context = None;
         let Some(bar) = &self.bar else { return false };
@@ -903,6 +907,13 @@ impl Viewer {
         }
         if let Some(Document::Select(key) | Document::Close(key)) = bar.document_at(x, y) {
             let menu = self.document_menu(key);
+            self.offer(view, menu);
+            return true;
+        }
+        // The browser by its tab, with the cross there, or by the free room of
+        // its head.
+        if bar.browser_tab_at(x, y) || bar.button_at(x, y).is_none() && bar.browser_at(x, y).is_some_and(|(_, whole)| whole) {
+            let menu = self.browser_menu();
             self.offer(view, menu);
             return true;
         }
@@ -1084,7 +1095,7 @@ impl Viewer {
         self.move_items(menu, id);
         menu.rule();
         // ⌘W closes one Pane.
-        let panes: Vec<_> = bar.split_of(id).iter().copied().filter(|&id| bar.browsers.page(id).is_none()).collect();
+        let panes = bar.split_of(id);
         if sleeps {
             let agents = if whole { &panes[..] } else { &[id] };
             self.sleep_item(menu, &agents.iter().map(|&id| (self.connection.name().to_owned(), id)).collect::<Vec<_>>(), 1);
@@ -1289,7 +1300,6 @@ impl Viewer {
         let opens = matches!(
             &offer,
             Offer::Shell(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Rename(_) | Offer::Beside(..)
-                | Offer::PageTab(_) | Offer::PageBeside(_) | Offer::PageFill(_)
         );
         if opens {
             // And of a page, with New Work among them unless it is what
@@ -1434,7 +1444,7 @@ impl Viewer {
                     card.choose_network(at);
                 }
             }
-            offer @ (Offer::Page(..) | Offer::PageTab(_) | Offer::PageBeside(_) | Offer::PageFill(_)) => self.page_offer(view, offer),
+            offer @ Offer::Page(..) => self.page_offer(view, offer),
             Offer::Browser(what) => self.browser_offer(view, what),
             Offer::Mcp(what) => self.mcp_offer(view, what),
             Offer::Close(id) => self.close(view, id),

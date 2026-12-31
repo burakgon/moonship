@@ -38,9 +38,13 @@ fn a_page_of_an_agent_opens_in_its_window_while_the_main_one_shows_another_compu
     until(|| app.row("local.Orbit").is_some_and(|row| row.front));
     until(|| page_numbers(&mut app) == [&*opened]);
     app.ask(&format!("page title {} Docs", agents[1]));
-    within(&mut app, own, |app| see(app, " Docs · 5173\n"));
+    within(&mut app, own, |app| {
+        app.click("tab-browser strip");
+        see(app, " Docs\n");
+    });
     app.ask(&format!("page title {opened} Start"));
-    see(&mut app, " Start · 5173\n");
+    app.click("tab-browser strip");
+    see(&mut app, " Start\n");
     assert_eq!(page_numbers(&mut app), [&*opened], "{}", app.scene());
     within(&mut app, own, |app| assert_eq!(page_numbers(app), agents, "{}", app.scene()));
 }
@@ -63,7 +67,10 @@ fn a_page_opened_out_of_sight_goes_with_its_workspace_into_a_window_of_its_own()
     app.back_to("local.Orbit");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front));
     app.ask(&format!("page title {opened} Docs"));
-    within(&mut app, 2, |app| see(app, " Docs · 5173\n"));
+    within(&mut app, 2, |app| {
+        app.click("tab-browser strip");
+        see(app, " Docs\n");
+    });
     assert!(page_numbers(&mut app).is_empty(), "{}", app.scene());
 }
 

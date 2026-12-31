@@ -66,20 +66,18 @@ impl Viewer {
     }
 
     /// The tab after the page's, or before it, or after that of what is in
-    /// front of it: the project's Terminals, its files, the page.
+    /// front of it: the project's Terminals, its files, the pages of its
+    /// browser, the page.
     fn step_from_page(&mut self, view: View, by: isize) {
         let Some(bar) = &self.bar else { return };
-        let (ids, documents) = (bar.tab_order(), bar.open_documents());
-        let page = ids.len() + documents.len();
-        let at = documents.iter().position(|document| document.active).map_or(page, |i| ids.len() + i);
-        let next = (at as isize + by).rem_euclid(page as isize + 1) as usize;
-        if next == page {
-            self.write_on(view);
-        } else if let Some(&id) = ids.get(next) {
-            self.look_at(view, id);
-        } else {
-            let key = documents[next - ids.len()].key;
-            self.show_document(view, key);
+        let turn = bar.in_turn();
+        let file = bar.open_documents().iter().find(|document| document.active).map(|document| Tab::File(document.key));
+        let at = file.and_then(|file| turn.iter().position(|tab| *tab == file)).unwrap_or(turn.len());
+        let next = (at as isize + by).rem_euclid(turn.len() as isize + 1) as usize;
+        match turn.get(next) {
+            None => self.write_on(view),
+            Some(Tab::Panes(ids)) => self.look_at(view, ids[0]),
+            Some(&Tab::File(key)) => self.show_document(view, key),
         }
     }
 

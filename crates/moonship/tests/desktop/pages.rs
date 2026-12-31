@@ -1,7 +1,11 @@
-//! Pages of the browser as tabs, and beside a Terminal, as the window shows
-//! them. Without Chromium the window keeps its pages as words: what it asks
-//! of the browser is read back with `page done`.
+//! The browser of a project in the window: one tab at the end of the sessions'
+//! tabs, and over the page in front a head with the tabs of its pages. Without
+//! Chromium the window keeps its pages as words: what it asks of the browser is
+//! read back with `page done`.
 use super::*;
+
+/// The browser's own tab, as `tabs` names it.
+pub(super) const BROWSER: &str = "browser";
 
 /// The page a `page` line of the scene names: its row key and its number.
 pub(super) fn pages(app: &mut App) -> Vec<(String, String, String)> {
@@ -19,21 +23,53 @@ pub(super) fn pages_in(scene: &str) -> Vec<(String, String, String)> {
         .collect()
 }
 
-/// The tabs from the left, each by its first id, and the one in front.
+/// The tabs of the strip from the left, each by its first id, and the one that
+/// the keys are in.
 pub(super) fn tabs(app: &mut App) -> (Vec<String>, String) {
     let scene = app.scene();
     let (mut ids, mut seen, mut front) = (Vec::new(), Vec::new(), String::new());
-    for line in scene.lines().filter_map(|line| line.strip_prefix("tab ")) {
-        let words: Vec<_> = line.split(' ').collect();
-        if !seen.contains(&words[1..5].join(" ")) {
-            seen.push(words[1..5].join(" "));
-            ids.push(words[0].to_owned());
-            if words[5] == "front" {
-                front = words[0].to_owned();
+    for line in scene.lines() {
+        let Some((id, rest)) = line.strip_prefix("tab ").and_then(|rest| rest.split_once(' ')).or_else(|| Some((BROWSER, line.strip_prefix("tab-browser strip ")?))) else { continue };
+        let words: Vec<_> = rest.split(' ').collect();
+        if !seen.contains(&words[..4].join(" ")) {
+            seen.push(words[..4].join(" "));
+            ids.push(id.to_owned());
+            if words[4] == "front" {
+                front = id.to_owned();
             }
         }
     }
     (ids, front)
+}
+
+/// The tabs of the browser's pages from the left, each by its row key, and the
+/// one shown: none while the browser is out of sight.
+pub(super) fn page_tabs(app: &mut App) -> (Vec<String>, String) {
+    let scene = app.scene();
+    let rows: Vec<Vec<&str>> = scene.lines().filter_map(|line| line.strip_prefix("page-tab ")).map(|line| line.split(' ').collect()).collect();
+    let front = rows.iter().find(|words| words[5] == "front").map(|words| words[0].to_owned()).unwrap_or_default();
+    (rows.iter().map(|words| words[0].to_owned()).collect(), front)
+}
+
+/// Opens a page as `words` of the stand-in say, and returns its number.
+pub(super) fn opens(app: &mut App, words: &str) -> String {
+    let number = app.ask(&format!("page {words}")).trim_start_matches("ok").trim().to_owned();
+    until(|| pages(app).iter().any(|(_, page, _)| *page == number));
+    number
+}
+
+/// The row key of the page with this number.
+pub(super) fn key_of(app: &mut App, number: &str) -> String {
+    pages(app).into_iter().find(|(_, page, _)| page == number).unwrap_or_else(|| panic!("no page {number}: {}", app.scene())).0
+}
+
+/// Opens the browser with a page from "+", and returns its row key and its
+/// number.
+fn browse(app: &mut App) -> (String, String) {
+    app.add_tab("Browser");
+    until(|| pages(app).len() == 1 && page_tabs(app).0.len() == 1);
+    let (key, number, _) = pages(app).remove(0);
+    (key, number)
 }
 
 /// The items of the open menu that have a tick.
@@ -61,124 +97,217 @@ pub(super) fn two(host: &Client) -> App {
 }
 
 #[test]
-fn a_page_from_the_plus_is_a_tab_in_front_and_closing_it_brings_back_the_terminal() {
+fn the_browser_is_one_tab_for_all_its_pages_and_closing_the_last_brings_back_the_terminal() {
     let host = Client::new();
     let mut app = two(&host);
-    app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 1);
-    let (key, number, place) = pages(&mut app).remove(0);
-    assert_eq!(place, "tab |");
-    assert_eq!(tabs(&mut app), (vec!["1".into(), "2".into(), key.clone()], key.clone()));
+    let (key, number) = browse(&mut app);
+    assert_eq!(tabs(&mut app), (vec!["1".into(), "2".into(), BROWSER.into()], BROWSER.into()));
+    assert_eq!((page_tabs(&mut app), pages(&mut app)[0].2.as_str()), ((vec![key.clone()], key.clone()), "tab |"));
     let scene = app.scene();
-    assert!(scene.contains(&format!("\nbrowser-focus {number}\n")) && scene.contains(&format!("\nbrowser-pane {number} ")), "{scene}");
-    assert!(scene.contains(&format!("\nbutton {key}.page-menu ")) && !scene.contains("\npane "), "{scene}");
+    for line in [format!("browser-focus {number}\n"), format!("browser-head {number} "), format!("browser-pane {number} "), format!("button {key}.page-menu "), "button browser.beside ".into(), "button browser.fill ".into(), "button browser.close ".into()] {
+        assert!(scene.contains(&format!("\n{line}")), "{line:?} in {scene}");
+    }
+    assert!(!scene.contains("\npane "), "{scene}");
     assert!(done(&mut app).contains("new 1"));
-    // ⌘W closes the page, and the Terminal comes back with the keys. The
-    // page itself goes a little later.
+    // Another page is a tab in the browser, and none among the sessions'.
+    app.click("button browser.new");
+    until(|| page_tabs(&mut app).0.len() == 2);
+    let (all, second) = page_tabs(&mut app);
+    assert_eq!((&all, tabs(&mut app).0.len()), (&vec![key.clone(), second.clone()], 3));
+    app.click(&format!("page-tab {key}"));
+    until(|| page_tabs(&mut app).1 == key);
+    // ⌘W closes the page, and the next one is there. With the last the browser
+    // goes, and the Terminal comes back with the keys. The page itself goes a
+    // little later.
+    app.ask("command 7");
+    until(|| page_tabs(&mut app) == (vec![second.clone()], second.clone()));
     app.ask("command 7");
     until(|| pages(&mut app).is_empty());
-    assert!(!done(&mut app).contains(&format!("close {number}")));
-    until(|| app.scene().contains("\npane 2 ") || app.scene().contains("\npane 1 "));
+    assert!(!done(&mut app).contains("close "));
+    until(|| tabs(&mut app) == (vec!["1".into(), "2".into()], "1".into()) && app.scene().contains("\npane 1 "));
     app.ask("commit after-the-page");
-    until(|| host.ok(&["read", "1"]).contains("after-the-page") || host.ok(&["read", "2"]).contains("after-the-page"));
+    until(|| host.ok(&["read", "1"]).contains("after-the-page"));
     until(|| done(&mut app).contains(&format!("close {number}")));
 }
 
-/// One press has a page fill the window, and the same brings back all that
-/// stood around it: the list, the panel, and the Terminal it stands beside. So
-/// do its keys, its menu, and another tab in front.
+/// Its button puts the browser beside the session, where it stands for every
+/// session of the project until the same button has it in its tab again. The
+/// divider between them is dragged, and the split keys say on which side.
 #[test]
-fn a_page_fills_the_window_with_one_press_and_the_same_brings_all_back() {
+fn the_browser_stands_beside_the_session_with_one_press_and_in_its_tab_again_with_another() {
     let host = Client::new();
     let mut app = two(&host);
-    app.ask("page agent 1 http://localhost:5173/docs");
-    until(|| pages(&mut app).len() == 1);
-    let (key, number, place) = pages(&mut app).remove(0);
-    assert_eq!(place, "beside 1 |");
-    app.click(&format!("header {key}"));
-    see(&mut app, &format!("\nbrowser-focus {number}\n"));
+    let (_, number) = browse(&mut app);
+    let menus = app.ask("menus");
+    assert!(menus.contains("item Show Browser Beside\t") && menus.contains("item Show Browser Below\t"), "{menus}");
+    app.click("button browser.beside");
+    until(|| pages(&mut app)[0].2 == "beside |" && app.scene().contains("\npane 1 "));
+    until(|| app.ask("menus").contains("item Split Right\t"));
+    app.still();
+    let scene = app.scene();
+    let (pane, session, divider) = (rect_of(&scene, &format!("browser-pane {number} ")), rect_of(&scene, "pane 1 "), rect_of(&scene, &format!("browser-divider {number} ")));
+    assert!(session[0] + session[2] <= divider[0] && divider[0] + divider[2] <= pane[0], "{scene}");
+    assert_eq!(tabs(&mut app), (vec!["1".into(), "2".into(), BROWSER.into()], BROWSER.into()));
+    assert!(scene.lines().any(|line| line.starts_with("button browser.beside ") && line.ends_with(" beside")), "{scene}");
+    // Another session of the project has it beside it, too.
+    app.click("tab 2");
+    until(|| tabs(&mut app).1 == "2" && app.scene().contains("\npane 2 ") && app.scene().contains(&format!("\nbrowser-pane {number} ")));
+    let (x, y) = middle(divider);
+    drag(&mut app, (x, y), (x - 300, y));
+    until(|| rect_of(&app.scene(), &format!("browser-pane {number} "))[2] >= pane[2] + 280);
+    assert_eq!(tabs(&mut app).1, "2", "the keys stay where they were");
+    app.click("button browser.beside");
+    until(|| pages(&mut app)[0].2 == "tab |" && !app.scene().contains("\npane "));
+    // ⇧⌘D has it below.
+    app.ask("command 20");
+    until(|| app.scene().contains("\npane 2 ") && pages(&mut app)[0].2 == "beside |");
+    let scene = app.scene();
+    assert!(rect_of(&scene, &format!("browser-pane {number} "))[1] > rect_of(&scene, "pane 2 ")[1], "{scene}");
+}
+
+/// One press has the browser fill the window, and the same brings back all that
+/// stood around it: the list, the panel, and the session it stands beside. So
+/// do its keys, its menu, and another tab in front.
+#[test]
+fn the_browser_fills_the_window_with_one_press_and_the_same_brings_all_back() {
+    let host = Client::new();
+    let mut app = two(&host);
+    let (_, number) = browse(&mut app);
+    app.click("button browser.beside");
+    until(|| app.scene().contains("\npane 1 "));
     app.still();
     let pane = |app: &mut App| rect_of(&app.scene(), &format!("browser-pane {number} "));
     let around = |app: &mut App| {
         let scene = app.scene();
-        (scene.contains("\nworkspace local.Orbit "), scene.contains("\npanel right "), scene.contains("\npane 1 "))
+        ["workspace local.Orbit ", "tab 1 ", "tab-browser ", "pane 1 ", "button sidebar "].map(|what| scene.contains(&format!("\n{what}")))
     };
     let (before, stood) = (pane(&mut app), around(&mut app));
-    assert_eq!((stood.0, stood.2), (true, true), "{}", app.scene());
+    assert_eq!(stood, [true; 5], "{}", app.scene());
     let fills = |app: &mut App| {
-        until(|| app.scene().contains(&format!("\nbutton {key}.page-back ")));
-        assert_eq!(around(app), (false, false, false), "{}", app.scene());
+        until(|| app.scene().contains("\nbutton browser.back "));
+        assert_eq!(around(app), [false; 5], "{}", app.scene());
         let [x, _, width, _] = pane(app);
         assert!(x < 40 && width > 3100, "{:?}: {}", pane(app), app.scene());
     };
     let back = |app: &mut App| {
-        until(|| app.scene().contains(&format!("\nbutton {key}.page-fill ")));
+        until(|| app.scene().contains("\nbutton browser.fill "));
         assert_eq!((pane(app), around(app)), (before, stood), "{}", app.scene());
     };
-    app.click(&format!("button {key}.page-fill"));
+    app.click("button browser.fill");
     fills(&mut app);
-    app.click(&format!("button {key}.page-back"));
+    app.click("button browser.back");
     back(&mut app);
     app.ask("command 40"); // Zoom Pane
     fills(&mut app);
-    app.menu_from(&format!("button {key}.page-menu"));
-    assert!(ticked(&mut app).contains(&"Fill the Window".to_owned()), "{:?}", ticked(&mut app));
-    app.choose("Fill the Window");
+    // The menu of the browser itself is of the room its head has left.
+    let free = |app: &mut App| {
+        let [x, y, w, h] = rect_of(&app.scene(), "button browser.new ");
+        (x + w + 60, y + h / 2)
+    };
+    let own_menu = |app: &mut App| {
+        let (x, y) = free(app);
+        app.ask(&format!("mouse down 1 {x} {y}"));
+        app.ask(&format!("mouse up 1 {x} {y}"));
+        app.menu()
+    };
+    assert_eq!(own_menu(&mut app), ["New Page", "Show in Its Own Tab", "Full Window", "Browser Settings…", "Close Browser"]);
+    assert_eq!(ticked(&mut app), ["Full Window"]);
+    app.choose("Full Window");
     back(&mut app);
-    app.menu_from(&format!("button {key}.page-menu"));
-    app.choose("Fill the Window");
+    assert_eq!(own_menu(&mut app), ["New Page", "Show in Its Own Tab", "Full Window", "Browser Settings…", "Close Browser"]);
+    assert!(ticked(&mut app).is_empty(), "{:?}", ticked(&mut app));
+    app.choose("Full Window");
     fills(&mut app);
     // The key of the list brings it back at once, where it was hidden for this.
     app.ask("command 26"); // Toggle Sidebar
     back(&mut app);
-    app.click(&format!("button {key}.page-fill"));
+    // So does a session that comes in front, by Go to Terminal or a row.
+    app.click("button browser.fill");
     fills(&mut app);
-    app.click("tab 2");
-    see(&mut app, "\npane 2 ");
-    assert!(app.scene().contains("\nworkspace local.Orbit "), "{}", app.scene());
-    app.click("tab 1");
-    until(|| app.scene().contains(&format!("\nbrowser-pane {number} ")));
-    assert_eq!(around(&mut app), stood, "{}", app.scene());
+    app.ask("command 55"); // Browser: back to the session
+    until(|| tabs(&mut app).1 == "1");
+    assert_eq!((pane(&mut app), around(&mut app)), (before, stood), "{}", app.scene());
 }
 
+/// A link that a person presses comes in front in the project's browser. What
+/// an agent opens waits there, and the browser's tab says so: nothing of what
+/// is in sight moves for it, nor does the page that is looked at.
 #[test]
-fn a_link_opens_beside_its_terminal_and_an_agents_page_beside_its_own_without_the_keys() {
+fn a_link_opens_in_front_in_the_browser_and_an_agents_page_behind_what_is_in_sight() {
     let host = Client::new();
     let mut app = two(&host);
     let link = "http://localhost:5173/flight";
     host.ok(&["write", "1", &format!("{link}\r")]);
     until(|| host.ok(&["read", "1"]).contains(link));
-    let [x, y, ..] = rect_of(&app.scene(), "pane 1 ");
+    // An agent's first: the session stays as it is, with the keys.
+    let before = rect_of(&app.scene(), "pane 1 ");
+    let agents = opens(&mut app, "agent 2 http://localhost:5173/docs");
+    until(|| tabs(&mut app) == (vec!["1".into(), "2".into(), BROWSER.into()], "1".into()));
+    let scene = app.scene();
+    assert!(rect_of(&scene, "pane 1 ") == before && !scene.contains("\nbrowser-pane ") && !scene.contains("\nbrowser-focus "), "{scene}");
+    app.ask(&format!("page agents {agents} 2"));
+    see(&mut app, " back 1 at-work\n");
+    app.ask(&format!("page agents {agents}"));
+    until(|| !app.scene().contains(" at-work\n"));
+
+    let [x, y, ..] = before;
     until(|| {
         app.ask(&format!("mouse move 0 {} {} 1 command", x + 28, y + 8));
         app.ask("link").trim() == format!("ok {link}")
     });
     app.ask(&format!("click {} {} 0 command", x + 28, y + 8));
-    until(|| pages(&mut app).len() == 1);
-    let (key, number, place) = pages(&mut app).remove(0);
-    assert_eq!(place, "beside 1 |");
+    until(|| pages(&mut app).len() == 2);
     assert!(done(&mut app).contains(&format!("open 1 {link}")));
-    let scene = app.scene();
-    for line in [format!("\nheader {key} "), format!("\nbutton {key}.page-menu "), format!("\nbutton {key}.close "), "\npane 1 ".into()] {
-        assert!(scene.contains(&line), "{line:?} in {scene}");
+    let number = pages(&mut app).into_iter().find(|(_, page, _)| *page != agents).unwrap().1;
+    see(&mut app, &format!("\nbrowser-focus {number}\n"));
+    let (agents_key, key) = (key_of(&mut app, &agents), key_of(&mut app, &number));
+    assert_eq!((tabs(&mut app).1.as_str(), page_tabs(&mut app)), (BROWSER, (vec![agents_key.clone(), key.clone()], key.clone())));
+    // Another one of an agent's, and the page that is looked at stays.
+    let more = opens(&mut app, "agent 1 http://localhost:5173/more");
+    let more = key_of(&mut app, &more);
+    until(|| page_tabs(&mut app) == (vec![agents_key.clone(), key.clone(), more.clone()], key.clone()));
+    assert!(app.scene().contains(&format!("\nbrowser-focus {number}\n")), "{}", app.scene());
+    // The keys that go through the tabs go through the pages one by one.
+    let mut met = Vec::new();
+    for _ in 0..5 {
+        app.ask("command 3"); // Next Tab
+        app.still();
+        let front = tabs(&mut app).1;
+        met.push(if front == BROWSER { page_tabs(&mut app).1 } else { front });
     }
-    assert!(scene.contains(&format!("\nbrowser-focus {number}\n")), "{scene}");
-    // The tab goes by the Terminal's name, and the page's line by its own.
-    assert_eq!(tabs(&mut app).0, ["1", "2"]);
+    assert_eq!(met, [more, "1".into(), "2".into(), agents_key, key]);
+}
 
-    // An agent's page comes beside its own Terminal, behind; the keys stay.
-    let agent = app.ask("page agent 2 http://localhost:5173/docs");
-    let agent = agent.trim_start_matches("ok").trim().to_owned();
-    until(|| pages(&mut app).iter().any(|(_, n, place)| *n == agent && place == "beside 2 |"));
-    assert!(app.scene().contains(&format!("\nbrowser-focus {number}\n")));
-    // Another one there would take the place of the first: it becomes a tab.
-    let second = app.ask("page agent 2 http://localhost:5173/more");
-    let second = second.trim_start_matches("ok").trim().to_owned();
-    until(|| pages(&mut app).iter().any(|(_, n, place)| *n == second && place == "tab |"));
-    let pages_now = pages(&mut app);
-    assert!(pages_now.iter().any(|(_, n, place)| *n == agent && place == "beside 2 |"), "{pages_now:?}");
-    let key = |n: &str| pages_now.iter().find(|(_, number, _)| number == n).unwrap().0.clone();
-    assert_eq!(tabs(&mut app).0, ["1".to_owned(), "2".into(), key(&second)]);
+/// The browser closes as a whole, with all its pages, and one Undo has them all
+/// again as they were. A page whose site asks before it is left is looked at for
+/// that, and stays until it is answered.
+#[test]
+fn the_browser_closes_with_all_its_pages_and_one_undo_brings_them_all_back() {
+    let host = Client::new();
+    let mut app = two(&host);
+    let (first, number) = browse(&mut app);
+    let numbers = [number, opens(&mut app, "agent 2 http://localhost:5173/docs"), opens(&mut app, "agent 1 http://localhost:5173/form")];
+    app.still();
+    let (before, shown) = (pages(&mut app), page_tabs(&mut app));
+    assert_eq!((before.len(), &shown.1), (3, &first));
+    app.click("button browser.close");
+    until(|| pages(&mut app).is_empty() && tabs(&mut app) == (vec!["1".into(), "2".into()], "1".into()));
+    assert_eq!(super::closing::toasts(&mut app), ["Closed 3 pages | Undo"]);
+    super::closing::press_offer(&mut app);
+    until(|| pages(&mut app) == before && page_tabs(&mut app) == shown && tabs(&mut app).1 == BROWSER);
+    assert!(super::closing::toasts(&mut app).is_empty() && !done(&mut app).contains("close "), "{}", app.scene());
+    // From its tab's cross while the session is in front, where one asks.
+    app.ask(&format!("page asks {}", numbers[1]));
+    app.click("tab 1");
+    until(|| tabs(&mut app).1 == "1");
+    let [x, y, w, h] = rect_of(&app.scene(), "tab-browser strip ");
+    app.ask(&format!("mouse move 0 {} {} 0", x + w / 2, y + h / 2));
+    app.click("button browser-tab.close");
+    until(|| pages(&mut app).len() == 1 && tabs(&mut app).1 == BROWSER);
+    assert_eq!((pages(&mut app).remove(0).1, super::closing::toasts(&mut app)), (numbers[1].clone(), vec!["Closed 2 pages | Undo".to_owned()]));
+    until(|| done(&mut app).contains(&format!("close {}", numbers[1])));
+    // Left alone, the others go once the line is gone.
+    until(|| [0, 2].iter().all(|&at| done(&mut app).contains(&format!("close {}", numbers[at]))));
 }
 
 /// The window shows another computer while the pages of this one tell
@@ -191,9 +320,7 @@ fn what_pages_tell_while_another_computer_is_in_front_is_in_the_tabs_on_the_way_
     let mut app = super::computers::both(&pair);
     app.ask("page on");
     app.ask("resize 1600 900");
-    app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 1);
-    let (key, first, _) = pages(&mut app).remove(0);
+    let (key, first) = browse(&mut app);
     app.back_to("studio.Orbit");
     see(&mut app, "active-computer studio ");
     let mut opens = |from: &str| app.ask(&format!("page {from} http://localhost:5173/")).trim_start_matches("ok").trim().to_owned();
@@ -208,16 +335,17 @@ fn what_pages_tell_while_another_computer_is_in_front_is_in_the_tabs_on_the_way_
     app.back_to("local.Orbit");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front));
     let there = |app: &mut App| pages(app).into_iter().map(|(_, number, place)| (number, place)).collect::<Vec<_>>();
-    let all = [(first, "tab |"), (docs, "beside 1 |"), (behind, "tab | Orbit shell"), (popup.clone(), "tab |")].map(|(number, place)| (number, place.to_owned()));
+    let all = [(first, "tab |"), (docs, "tab |"), (behind, "tab | Orbit shell"), (popup.clone(), "tab |")].map(|(number, place)| (number, place.to_owned()));
     until(|| there(&mut app) == all);
+    assert_eq!(tabs(&mut app).1, "1", "{}", app.scene());
+    app.click("tab-browser strip");
+    until(|| page_tabs(&mut app).1 == key);
     let scene = app.scene();
-    assert!(scene.contains(" Flights\n") && scene.contains(" Docs · 5173\n"), "{scene}");
-    assert_eq!(tabs(&mut app).1, "1", "{scene}");
+    assert!(scene.contains(" Flights\n") && scene.contains(" Docs\n"), "{scene}");
     // What one of them tells now is of the same page.
     app.ask(&format!("page title {popup} Start"));
-    see(&mut app, " Start · 5173\n");
+    see(&mut app, " Start\n");
     assert_eq!(there(&mut app), all);
-    app.click(&format!("tab {key}"));
     see(&mut app, &format!("\nbutton {key}.page-sound "));
 }
 
@@ -245,7 +373,7 @@ fn a_servers_page_comes_in_front_only_where_its_terminal_is_in_front_still() {
         std::fs::write(folder.join("go"), "").unwrap();
         until(|| pages(&mut app).len() == 1);
         let (_, number, place) = pages(&mut app).remove(0);
-        assert_eq!(place, "beside 4 |");
+        assert_eq!(place, "tab |");
         app.still();
         assert_eq!(app.scene().contains(&format!("\nbrowser-focus {number}\n")), stays, "{}", app.scene());
         if !stays {
@@ -257,21 +385,20 @@ fn a_servers_page_comes_in_front_only_where_its_terminal_is_in_front_still() {
 }
 
 /// A page closed by mistake is a press away: the same page for some seconds,
-/// and after them its address, where it was: beside its Terminal, or as a
-/// tab between the same two.
+/// and after them its address, between the same two as it was.
 #[test]
 fn a_page_closed_by_mistake_is_offered_again_and_comes_back_where_it_was() {
     let host = Client::new();
     let mut app = two(&host);
     let offer = |app: &mut App| app.scene().lines().find(|line| line.starts_with("toast ")).map(str::to_owned);
-    let page = |app: &mut App, words: &str| app.ask(words).trim_start_matches("ok").trim().to_owned();
-    let agent = page(&mut app, "page agent 1 http://localhost:5173/flight");
-    until(|| pages(&mut app).iter().any(|(_, n, place)| *n == agent && place == "beside 1 |"));
+    let agent = opens(&mut app, "agent 1 http://localhost:5173/flight");
     app.ask(&format!("page title {agent} Flight Plan"));
-    let (key, ..) = pages(&mut app).remove(0);
+    app.click("tab-browser strip");
+    let key = key_of(&mut app, &agent);
+    until(|| page_tabs(&mut app).1 == key);
     let before = pages(&mut app);
     app.click(&format!("button {key}.close"));
-    until(|| pages(&mut app).is_empty());
+    until(|| pages(&mut app).is_empty() && tabs(&mut app).1 == "1");
     let line = offer(&mut app).unwrap();
     assert!(line.ends_with(" Closed “Flight Plan · 5173” | Undo"), "{line}");
     // The notice hides nothing of the bar at the window's bottom.
@@ -282,48 +409,44 @@ fn a_page_closed_by_mistake_is_offered_again_and_comes_back_where_it_was() {
     // The word at the notice's end brings back the page itself: silent only
     // while it was out of sight.
     super::closing::press_offer(&mut app);
-    until(|| pages(&mut app) == before);
+    until(|| pages(&mut app) == before && page_tabs(&mut app).1 == key);
     assert!(offer(&mut app).is_none(), "{}", app.scene());
     let asked = done(&mut app);
     assert!(!asked.contains("reopen") && !asked.contains("close ") && asked.find(&format!("perform {agent} mute")) < asked.find(&format!("perform {agent} unmute")), "{asked}");
 
-    // A tab between two others comes back between them, also at its address
-    // once it is gone.
-    let docs = page(&mut app, "page agent 2 http://localhost:5173/docs");
-    until(|| pages(&mut app).iter().any(|(_, n, place)| *n == docs && place == "beside 2 |"));
-    let more = page(&mut app, "page agent 2 http://localhost:5173/more");
-    until(|| pages(&mut app).iter().any(|(_, n, place)| *n == more && place == "tab |"));
-    app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 4);
-    let key_of = |app: &mut App, number: &str| pages(app).iter().find(|(_, n, _)| n == number).unwrap().0.clone();
-    let (tab, blank) = (key_of(&mut app, &more), tabs(&mut app).1);
-    let order = vec!["1".to_owned(), "2".into(), tab.clone(), blank.clone()];
-    assert_eq!(tabs(&mut app).0, order);
-    app.click(&format!("tab {tab}"));
-    until(|| tabs(&mut app).1 == tab);
+    // One between two others comes back between them, also at its address once
+    // it is gone.
+    let more = opens(&mut app, "agent 2 http://localhost:5173/more");
+    app.click("button browser.new");
+    until(|| page_tabs(&mut app).0.len() == 3);
+    let (tab, blank) = (key_of(&mut app, &more), page_tabs(&mut app).1);
+    let order = vec![key.clone(), tab.clone(), blank.clone()];
+    assert_eq!(page_tabs(&mut app).0, order);
+    app.click(&format!("page-tab {tab}"));
+    until(|| page_tabs(&mut app).1 == tab);
     app.ask("command 7");
-    until(|| tabs(&mut app) == (vec!["1".into(), "2".into(), blank.clone()], blank.clone()));
+    until(|| page_tabs(&mut app) == (vec![key.clone(), blank.clone()], blank.clone()));
     app.ask("command 60");
-    until(|| tabs(&mut app) == (order.clone(), tab.clone()));
+    until(|| page_tabs(&mut app) == (order.clone(), tab.clone()));
     app.ask("command 7");
-    until(|| tabs(&mut app).0.len() == 3 && done(&mut app).contains(&format!("close {more}")));
+    until(|| page_tabs(&mut app).0.len() == 2 && done(&mut app).contains(&format!("close {more}")));
     assert!(offer(&mut app).is_none(), "{}", app.scene());
     app.ask("command 60");
-    until(|| tabs(&mut app).0.len() == 4);
-    let (now, front) = tabs(&mut app);
-    assert!(now[2] == front && now[3] == blank && done(&mut app).contains("reopen 2"), "{now:?} {front}");
+    until(|| page_tabs(&mut app).0.len() == 3);
+    let (now, front) = page_tabs(&mut app);
+    assert!(now[1] == front && now[2] == blank && done(&mut app).contains("reopen 2"), "{now:?} {front}");
 
     // A blank page comes back too while it can; after that there is nothing
     // to come back to, which is said. An agent closes its own unasked.
-    app.click(&format!("tab {blank}"));
-    until(|| tabs(&mut app).1 == blank);
+    app.click(&format!("page-tab {blank}"));
+    until(|| page_tabs(&mut app).1 == blank);
     app.ask("command 7");
-    until(|| tabs(&mut app).0.len() == 3);
+    until(|| page_tabs(&mut app).0.len() == 2);
     app.ask("command 60");
-    until(|| tabs(&mut app).1 == blank);
+    until(|| page_tabs(&mut app).1 == blank);
     let number = pages(&mut app).into_iter().find(|(key, ..)| *key == blank).unwrap().1;
     app.ask(&format!("page closes {number}"));
-    until(|| tabs(&mut app).0.len() == 3);
+    until(|| page_tabs(&mut app).0.len() == 2);
     assert!(offer(&mut app).is_none(), "{}", app.scene());
     app.ask("command 60");
     until(|| offer(&mut app).is_some_and(|line| line.ends_with(" There is no closed tab to bring back.")));
@@ -337,9 +460,9 @@ fn a_page_closed_by_mistake_is_offered_again_and_comes_back_where_it_was() {
 fn a_page_whose_site_asks_before_it_is_left_asks_at_once_and_any_other_can_come_back() {
     let host = Client::new();
     let mut app = two(&host);
-    let page = |app: &mut App, words: &str| app.ask(words).trim_start_matches("ok").trim().to_owned();
-    let agent = page(&mut app, "page agent 1 http://localhost:5173/form");
-    until(|| pages(&mut app).iter().any(|(_, n, _)| *n == agent));
+    let agent = opens(&mut app, "agent 1 http://localhost:5173/form");
+    app.click("tab-browser strip");
+    until(|| page_tabs(&mut app).0.len() == 1);
     let before = pages(&mut app);
     app.ask(&format!("page asks {agent}"));
     app.click(&format!("button {}.close", before[0].0));
@@ -371,47 +494,41 @@ fn a_page_whose_site_asks_before_it_is_left_asks_at_once_and_any_other_can_come_
 }
 
 #[test]
-fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can() {
+fn the_tools_of_a_page_are_one_menu_and_what_can_be_stopped_is_offered_while_it_can() {
     let host = Client::new();
     let mut app = two(&host);
-    app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 1);
-    let (key, number, _) = pages(&mut app).remove(0);
+    let (key, number) = browse(&mut app);
     app.ask(&format!("page title {number} Orbit · Flight control"));
     until(|| app.scene().contains(" front Orbit · Flight control\n"));
     app.click(&format!("button {key}.page-menu"));
-    // In four groups: what it does with the page, what finds in it and
-    // plays it, how it shows, where else it goes. A blank page has nothing
-    // to open elsewhere. Its size and its profile are menus of their own,
-    // listed after the rest, and in that of its profile which agents may use
-    // it; the stand-in browser keeps profiles as the Mac's does: the page is
-    // in Default.
-    assert_eq!(
-        app.menu(),
-        [
-            "Point at Elements",
-            "Mark Up Screenshot…",
-            "Record Page",
-            "Find in Page…",
-            "Reload Without Cache",
-            "Mute Page",
-            "Fill the Window",
-            "Developer Tools",
-            "Put Beside Terminal",
-            "Full Size",
-            "Phone Size",
-            "Tablet Size",
-            "Default",
-            "Private",
-            "New Profile",
-            "Browser Profiles…",
-            "Every Agent",
-            "Only You"
-        ]
-    );
+    // In groups: what it does with the page, what finds in it and plays it, how
+    // it shows, and the browser's settings. A blank page has nothing to open
+    // elsewhere. Its size and its profile are menus of their own, listed after
+    // the rest, and in that of its profile which agents may use it; the stand-in
+    // browser keeps profiles as the Mac's does: the page is in Default.
+    let all = [
+        "Point at Elements",
+        "Mark Up Screenshot…",
+        "Record Page",
+        "Find in Page…",
+        "Reload Without Cache",
+        "Mute Page",
+        "Developer Tools",
+        "Browser Settings…",
+        "Full Size",
+        "Phone Size",
+        "Tablet Size",
+        "Default",
+        "Private",
+        "New Profile",
+        "Browser Profiles…",
+        "Every Agent",
+        "Only You",
+    ];
+    assert_eq!(app.menu(), all);
     assert_eq!(ticked(&mut app), ["Full Size", "Default", "Every Agent"]);
     // What holds stands at the end of each one's row; the menu reaches
-    // back from the "…" it came from, which is drawn lit.
+    // back from the button it came from, which is drawn lit.
     let scene = app.scene();
     for (row, holds) in [("Size", "Full Size"), ("Profile", "Default")] {
         assert!(scene.lines().any(|line| line.starts_with("menu-row ") && line.ends_with(&format!(" sub {row} | {holds}"))), "{row} {scene}");
@@ -425,54 +542,45 @@ fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can(
     assert_eq!(ticked(&mut app), ["Phone Size", "Default", "Every Agent"]);
     app.choose("Record Page");
     until(|| pages(&mut app)[0].2 == "tab recording |");
+    see(&mut app, " front 1 recording\n");
     app.click(&format!("button {key}.page-menu"));
     let menu = app.menu();
     assert!(menu.contains(&"Stop Recording".to_owned()) && !menu.contains(&"Record Page".to_owned()), "{menu:?}");
-    app.choose("Put Beside Terminal");
-    until(|| pages(&mut app)[0].2.starts_with("beside 1"));
-    // Its tab's menu now takes it back: what it does itself, where else it
-    // goes, Close last.
-    app.right_click(&format!("header {key}"));
-    assert_eq!(app.menu(), ["Reload", "Reload Without Cache", "Mute Page", "Copy Address", "Open in Default Browser", "Move to Bottom Split", "Move Back to Tabs", "Close"]);
-    app.choose("Move Back to Tabs");
+    // The menu of a page's tab has what is done with that page, Close last;
+    // that of the browser's tab what is done with the browser as a whole.
+    assert_eq!(app.menu_of(&format!("page-tab {key}")), ["Reload", "Reload Without Cache", "Mute Page", "Copy Address", "Open in Default Browser", "Close"]);
+    assert_eq!(app.menu_of("tab-browser strip"), ["New Page", "Show Beside the Session", "Full Window", "Browser Settings…", "Close Browser"]);
+    app.choose("Show Beside the Session");
+    until(|| pages(&mut app)[0].2.starts_with("beside"));
+    app.menu_of("tab-browser strip");
+    app.choose("Show in Its Own Tab");
     until(|| pages(&mut app)[0].2.starts_with("tab"));
-    assert_eq!(tabs(&mut app).0, ["1".to_owned(), key.clone(), "2".into()]);
+    app.menu_of("tab-browser strip");
+    app.choose("New Page");
+    until(|| page_tabs(&mut app).0.len() == 2);
 }
 
-/// In a window too narrow for the names of what runs an action and opens
-/// the folder, the one "…" they fold into has a page's menu too, first:
-/// no second "…" stands beside it, and at no width is the page without.
+/// In a window as narrow as they get the strip has one "…" for what is of the
+/// project, and the browser its own buttons still, for what is of it.
 #[test]
-fn the_one_button_of_a_narrow_strip_has_the_pages_menu_first() {
+fn a_narrow_window_has_the_browsers_buttons_in_the_browser_and_none_of_them_in_the_strips_menu() {
     let host = Client::new();
     host.has_editors(&["code", "zed"]);
     let mut app = two(&host);
-    app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 1);
-    let (key, number, _) = pages(&mut app).remove(0);
-    let own = format!("\nbutton {key}.page-menu ");
-    see(&mut app, &own);
-    for (width, size) in [(640, "Phone Size"), (420, "Full Size")] {
+    let (key, _) = browse(&mut app);
+    for width in [640, 420] {
         app.ask(&format!("resize {width} 700"));
         see(&mut app, "\nbutton actions.folded ");
         app.still();
-        assert!(!app.scene().contains(&own), "{}", app.scene());
-        let menu = app.menu_from("button actions.folded");
-        assert_eq!(menu[..5], ["Point at Elements", "Mark Up Screenshot…", "Record Page", "Find in Page…", "Reload Without Cache"], "{menu:?}");
-        let at = |name: &str| menu.iter().position(|row| row == name).unwrap_or_else(|| panic!("{name}: {menu:?}"));
-        assert!(at("Put Beside Terminal") < at("Open in VS Code"), "{menu:?}");
-        // It ends where its button ends, as the page's own "…" has it, but
-        // where that would leave the window.
         let scene = app.scene();
-        let (more, menu) = (rect_of(&scene, "button actions.folded "), rect_of(&scene, "menu shown "));
-        let end = more[0] + more[2];
-        assert!(menu[0] + menu[2] == end || end < menu[2] + menu[0] && menu[0] <= 16, "{scene}");
-        app.choose(size);
-        let word = if size == "Phone Size" { "phone" } else { "fit" };
-        until(|| done(&mut app).contains(&format!("perform {number} {word}")));
+        for button in [format!("{key}.page-menu"), "browser.fill".into(), "browser.close".into(), "browser.new".into()] {
+            assert!(scene.contains(&format!("\nbutton {button} ")), "{width}: {button} in {scene}");
+        }
+        let menu = app.menu_from("button actions.folded");
+        assert!(menu.contains(&"Open in VS Code".to_owned()) && !menu.iter().any(|row| ["Record Page", "Full Window", "Developer Tools"].contains(&row.as_str())), "{menu:?}");
+        app.ask("key down 35 0 1b 1b 1b");
+        until(|| !app.scene().contains("\nmenu shown "));
     }
-    app.ask("resize 1300 700");
-    see(&mut app, &own);
 }
 
 /// While elements are pointed at in a page, a line over it says so and
@@ -483,9 +591,7 @@ fn the_one_button_of_a_narrow_strip_has_the_pages_menu_first() {
 fn a_line_over_a_page_tells_of_the_pointing_and_ends_it() {
     let host = Client::new();
     let mut app = two(&host);
-    app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 1);
-    let (key, number, _) = pages(&mut app).remove(0);
+    let (key, number) = browse(&mut app);
     let page = format!("browser-pane {number} ");
     let before = rect_of(&app.scene(), &page);
     app.click(&format!("button {key}.page-menu"));
@@ -525,9 +631,7 @@ fn a_line_over_a_page_tells_of_the_pointing_and_ends_it() {
 fn a_note_on_an_element_is_edited_as_every_text() {
     let host = Client::new();
     let mut app = two(&host);
-    app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 1);
-    let (_, number, _) = pages(&mut app).remove(0);
+    let (_, number) = browse(&mut app);
     app.ask(&format!("page point {number} 2"));
     see(&mut app, "\nbrowser-elements ");
     app.click("browser-elements-button note-1");
@@ -547,13 +651,11 @@ fn a_note_on_an_element_is_edited_as_every_text() {
 fn a_pages_marks_have_their_room_on_its_tab_and_the_errors_menu_stands_under_theirs() {
     let host = Client::new();
     let mut app = two(&host);
-    app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 1);
-    let (key, number, _) = pages(&mut app).remove(0);
+    let (key, number) = browse(&mut app);
     app.ask(&format!("page title {number} Orbit"));
     until(|| app.scene().contains(" front Orbit\n"));
     app.still();
-    let bare = rect_of(&app.scene(), &format!("tab {key} "));
+    let bare = rect_of(&app.scene(), &format!("page-tab {key} "));
     app.ask(&format!("page errors {number} 2"));
     app.ask(&format!("page sound {number} on"));
     let (errors_at, sound_at) = (format!("button {key}.page-errors"), format!("button {key}.page-sound"));
@@ -563,13 +665,13 @@ fn a_pages_marks_have_their_room_on_its_tab_and_the_errors_menu_stands_under_the
     });
     app.still();
     let scene = app.scene();
-    let (tab, errors, sound) = (rect_of(&scene, &format!("tab {key} ")), rect_of(&scene, &format!("{errors_at} ")), rect_of(&scene, &format!("{sound_at} ")));
+    let (tab, errors, sound) = (rect_of(&scene, &format!("page-tab {key} ")), rect_of(&scene, &format!("{errors_at} ")), rect_of(&scene, &format!("{sound_at} ")));
     assert!(tab[2] >= bare[2] + errors[2] + sound[2], "{scene}");
     assert!(sound[0] + sound[2] <= errors[0] && errors[0] + errors[2] <= tab[0] + tab[2], "{scene}");
     app.menu_from(&errors_at);
     let scene = app.scene();
     assert!(rect_of(&scene, "menu shown ")[1] >= errors[1] + errors[3] && scene.contains(" 2 errors since the page loaded\n"), "{scene}");
-    let own = app.menu_of(&format!("tab {key}"));
+    let own = app.menu_of(&format!("page-tab {key}"));
     assert!(own.contains(&"Copy Address".to_owned()), "{own:?}");
     assert_eq!(app.menu_of(&sound_at), own);
 }
@@ -578,9 +680,7 @@ fn a_pages_marks_have_their_room_on_its_tab_and_the_errors_menu_stands_under_the
 fn an_agent_at_work_on_a_page_is_named_on_its_tab_and_a_page_it_opens_comes_right_after_it() {
     let host = Client::new();
     let mut app = two(&host);
-    app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 1);
-    let (key, number, _) = pages(&mut app).remove(0);
+    let (key, number) = browse(&mut app);
     app.ask(&format!("page agents {number} 2"));
     until(|| pages(&mut app)[0].2 == "tab | Server");
     app.ask(&format!("page agents {number}"));
@@ -590,7 +690,7 @@ fn an_agent_at_work_on_a_page_is_named_on_its_tab_and_a_page_it_opens_comes_righ
     until(|| pages(&mut app).len() == 2);
     let popup_key = pages(&mut app).into_iter().find(|(_, n, _)| *n == popup).unwrap().0;
     // The page that opened it was in front: so is the new one.
-    assert_eq!(tabs(&mut app), (vec!["1".into(), "2".into(), key.clone(), popup_key.clone()], popup_key));
+    until(|| page_tabs(&mut app) == (vec![key.clone(), popup_key.clone()], popup_key.clone()));
 }
 
 #[test]
@@ -599,19 +699,20 @@ fn browser_goes_to_the_page_used_last_and_from_it_back_to_the_terminal() {
     let mut app = two(&host);
     // None yet: one opens.
     app.ask("command 55");
-    until(|| pages(&mut app).len() == 1);
-    let (key, ..) = pages(&mut app).remove(0);
-    until(|| tabs(&mut app).1 == key);
+    until(|| pages(&mut app).len() == 1 && tabs(&mut app).1 == BROWSER);
+    let key = page_tabs(&mut app).1;
     app.ask("command 55");
     until(|| tabs(&mut app).1 == "1");
+    // An agent's that came meanwhile does not take its place.
+    opens(&mut app, "agent 1 http://localhost:5173/docs");
     app.ask("command 55");
-    until(|| tabs(&mut app).1 == key);
-    assert_eq!(pages(&mut app).len(), 1);
-    // A page stays when the Terminal that opened it closes.
+    until(|| page_tabs(&mut app).1 == key);
+    assert_eq!(pages(&mut app).len(), 2);
+    // The pages stay when the Terminal that opened them closes.
     app.ask("command 55");
     until(|| tabs(&mut app).1 == "1");
     host.ok(&["close", "1"]);
-    until(|| tabs(&mut app).0 == ["2".to_owned(), key.clone()]);
+    until(|| tabs(&mut app).0 == ["2".to_owned(), BROWSER.into()] && pages(&mut app).len() == 2);
 }
 
 fn drag(app: &mut App, from: (i32, i32), to: (i32, i32)) {
@@ -628,24 +729,39 @@ fn middle([x, y, w, h]: [i32; 4]) -> (i32, i32) {
 }
 
 #[test]
-fn a_page_dragged_onto_a_terminal_stands_beside_it_and_by_its_line_goes_back_to_the_strip() {
+fn the_browser_dragged_onto_a_terminal_stands_beside_it_and_dragged_onto_the_strip_is_a_tab_again() {
     let host = Client::new();
     let mut app = two(&host);
-    app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 1);
-    let (key, ..) = pages(&mut app).remove(0);
+    let (key, number) = browse(&mut app);
     app.click("tab 2");
     until(|| app.scene().contains("\npane 2 "));
-    let tab = rect_of(&app.scene(), &format!("tab {key} "));
+    let tab = rect_of(&app.scene(), "tab-browser strip ");
     let [x, y, w, h] = rect_of(&app.scene(), "pane 2 ");
-    drag(&mut app, middle(tab), (x + w - 30, y + h / 2));
-    until(|| pages(&mut app)[0].2 == "beside 2 |");
-    assert_eq!(tabs(&mut app).0, ["1", "2"]);
-    let line = rect_of(&app.scene(), &format!("header {key} "));
-    let first = rect_of(&app.scene(), "tab 1 ");
-    drag(&mut app, (line[0] + 60, line[1] + line[3] / 2), (first[0] + 4, first[1] + first[3] / 2));
-    until(|| pages(&mut app)[0].2 == "tab |");
-    assert_eq!(tabs(&mut app).0, [key.clone(), "1".into(), "2".into()]);
+    drag(&mut app, middle(tab), (x + 30, y + h / 2));
+    until(|| pages(&mut app)[0].2 == "beside |");
+    app.still();
+    let scene = app.scene();
+    let (pane, session) = (rect_of(&scene, &format!("browser-pane {number} ")), rect_of(&scene, "pane 2 "));
+    assert!(pane[0] + pane[2] <= session[0] && session[0] + session[2] >= x + w - 4, "{scene}");
+    // By the free room of its head it is taken along as by its tab.
+    let [x, y, w, h] = rect_of(&scene, "button browser.new ");
+    drag(&mut app, (x + w + 40, y + h / 2), middle(rect_of(&scene, "tab 1 ")));
+    until(|| pages(&mut app)[0].2 == "tab |" && !app.scene().contains("\npane "));
+    // A page goes to another place among the others, and stays in front.
+    app.click("button browser.new");
+    until(|| page_tabs(&mut app).0.len() == 2);
+    app.still();
+    let second = page_tabs(&mut app).1;
+    let first = rect_of(&app.scene(), &format!("page-tab {key} "));
+    let from = rect_of(&app.scene(), &format!("page-tab {second} "));
+    drag(&mut app, (from[0] + 40, from[1] + from[3] / 2), (first[0] + 6, first[1] + first[3] / 2));
+    until(|| page_tabs(&mut app) == (vec![second.clone(), key.clone()], second.clone()));
+    // A session let go of over the browser stands beside it, on that side.
+    let shown = pages(&mut app).remove(0).1;
+    let [x, y, _, h] = rect_of(&app.scene(), &format!("browser-pane {shown} "));
+    let session = rect_of(&app.scene(), "tab 1 ");
+    drag(&mut app, middle(session), (x + 40, y + h / 2));
+    until(|| tabs(&mut app).1 == "1" && pages(&mut app)[0].2 == "beside |" && app.scene().contains("\npane 1 "));
 }
 
 #[test]
@@ -659,22 +775,20 @@ fn a_workspace_whose_last_tab_is_a_page_keeps_it_and_closing_it_leaves_as_a_term
     app.ask("page on");
     app.ask("resize 1600 900");
     until(|| app.row("local.Atlas").is_some() && tabs(&mut app).0 == ["1", "2"]);
-    app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 1);
-    let (key, ..) = pages(&mut app).remove(0);
-    // Another workspace and back: the page is in front again.
+    let (key, _) = browse(&mut app);
+    // Another workspace and back: the browser is in front again.
     app.back_to("local.Atlas");
     until(|| tabs(&mut app) == (vec!["3".into()], "3".into()));
     app.back_to("local.Orbit");
-    until(|| tabs(&mut app).1 == key);
+    until(|| tabs(&mut app).1 == BROWSER);
     // Its Terminals close; the page stays, its workspace in front.
     host.ok(&["close", "1"]);
     host.ok(&["close", "2"]);
-    until(|| tabs(&mut app) == (vec![key.clone()], key.clone()) && app.row("local.Orbit").is_some_and(|row| row.front));
+    until(|| tabs(&mut app) == (vec![BROWSER.into()], BROWSER.into()) && app.row("local.Orbit").is_some_and(|row| row.front));
     // Browser has no Terminal of this workspace to go back to: it stays.
     app.ask("command 55");
     std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!(tabs(&mut app), (vec![key.clone()], key.clone()));
+    assert_eq!(tabs(&mut app), (vec![BROWSER.into()], BROWSER.into()));
     // Its cross closes it, and the window goes on as after a last Terminal.
     app.click(&format!("button {key}.close"));
     until(|| pages(&mut app).is_empty() && tabs(&mut app).1 == "3");
@@ -684,8 +798,7 @@ fn a_workspace_whose_last_tab_is_a_page_keeps_it_and_closing_it_leaves_as_a_term
 fn search_finds_a_page_as_a_tab_of_its_workspace_and_brings_it_in_front() {
     let host = Client::new();
     let mut app = two(&host);
-    let agent = app.ask("page agent 2 http://localhost:5173/flight");
-    let number = agent.trim_start_matches("ok").trim().to_owned();
+    let number = opens(&mut app, "agent 2 http://localhost:5173/flight");
     app.ask(&format!("page title {number} Flight control"));
     until(|| pages(&mut app).len() == 1);
     let (key, ..) = pages(&mut app).remove(0);
@@ -707,14 +820,12 @@ fn a_new_tab_beside_the_pages_of_a_workspace_without_terminals_opens_in_that_wor
     app.ask("page on");
     app.ask("resize 1600 900");
     until(|| app.row("local.Atlas").is_some() && tabs(&mut app).0 == ["1"]);
-    app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 1);
-    let (key, ..) = pages(&mut app).remove(0);
+    browse(&mut app);
     host.ok(&["close", "1"]);
-    until(|| tabs(&mut app) == (vec![key.clone()], key.clone()));
-    // It comes in front, in this workspace, its tab before the page's.
+    until(|| tabs(&mut app) == (vec![BROWSER.into()], BROWSER.into()));
+    // It comes in front, in this workspace, its tab before the browser's.
     app.add_tab("Terminal");
-    until(|| tabs(&mut app).0.len() == 2 && tabs(&mut app).0[1] == key && tabs(&mut app).1 != key);
+    until(|| tabs(&mut app).0.len() == 2 && tabs(&mut app).0[1] == BROWSER && tabs(&mut app).1 != BROWSER);
     assert!(app.row("local.Orbit").is_some_and(|row| row.front), "{}", app.scene());
     assert!(!tabs(&mut app).0.contains(&"2".to_owned()), "{:?}", tabs(&mut app));
 }
@@ -774,6 +885,7 @@ fn a_picture_handed_to_an_agent_outlives_its_page_and_one_never_handed_goes_with
     app.ask("command 7");
     until(|| !app.scene().contains("\nbrowser-elements "));
     assert_eq!(the_pages().len(), 2);
+    app.click("tab-browser strip");
     app.click(&format!("button {key}.close"));
     until(|| pages(&mut app).is_empty());
     until(|| the_pages().is_empty());

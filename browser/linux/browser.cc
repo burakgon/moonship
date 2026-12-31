@@ -61,6 +61,8 @@ API(cef_string_userfree_utf16_free);
 API(cef_string_list_alloc);
 API(cef_string_list_append);
 API(cef_string_list_free);
+API(cef_string_list_size);
+API(cef_string_list_value);
 
 void retainCEF(void *p) {
   auto *base = (cef_base_ref_counted_t *)p;
@@ -664,6 +666,76 @@ static void CEF_CALLBACK addressChanged(cef_display_handler_t *, cef_browser_t *
   // A page without a title goes by its address.
   tell(page, PageTitle);
   syncToolbar(page);
+}
+
+// The picture that a site has for the tabs of its pages: the first of a few it
+// names that Chromium can read, twice as large as a tab shows it.
+enum { kIcon = 32, kIcons = 4 };
+static Handler<cef_download_image_callback_t> icons;
+static void askIcon(const P &page) {
+  if (page->host && page->iconAsked < page->icons.size())
+    page->host->download_image(page->host, Wide(page->icons[page->iconAsked]), 1, kIcon, 0,
+                               lend(icons));
+}
+static void setIcon(const P &page, const std::string &icon) {
+  if (page->icon == icon)
+    return;
+  page->icon = icon;
+  tell(page, PageTitle);
+}
+static void CEF_CALLBACK iconsNamed(cef_display_handler_t *, cef_browser_t *browser,
+                                    cef_string_list_t urls) {
+  P page = pageFor(browser);
+  releaseCEF(browser);
+  if (!page)
+    return;
+  std::vector<std::string> named;
+  for (size_t i = 0; i < fn_cef_string_list_size(urls) && named.size() < kIcons; i++) {
+    cef_string_t url = {};
+    if (fn_cef_string_list_value(urls, i, &url) && url.length)
+      named.push_back(text(&url));
+    if (url.dtor)
+      url.dtor(url.str);
+  }
+  if (named == page->icons)
+    return;
+  page->icons = std::move(named);
+  page->iconAsked = 0;
+  if (page->icons.empty())
+    setIcon(page, "");
+  else
+    askIcon(page);
+}
+static void CEF_CALLBACK iconCame(cef_download_image_callback_t *, const cef_string_t *url, int,
+                                  cef_image_t *image) {
+  Ref held{image};
+  int width = 0, height = 0;
+  cef_binary_value_t *pixels =
+      image && !image->is_empty(image)
+          ? image->get_as_bitmap(image, 2, CEF_COLOR_TYPE_RGBA_8888, CEF_ALPHA_TYPE_PREMULTIPLIED,
+                                 &width, &height)
+          : nullptr;
+  Ref kept{pixels};
+  std::string raw(pixels ? pixels->get_size(pixels) : 0, 0), icon, from = text(url);
+  if (width > 0 && height > 0 && width <= 4 * kIcon && height <= 4 * kIcon &&
+      raw.size() == (size_t)width * height * 4 &&
+      pixels->get_data(pixels, raw.data(), raw.size(), 0) == raw.size()) {
+    gchar *coded = g_base64_encode((const guchar *)raw.data(), raw.size());
+    icon = std::to_string(width) + " " + std::to_string(height) + " " + coded;
+    g_free(coded);
+  }
+  // Every page that waits for this one has it, or asks for its next.
+  std::vector<P> waiting;
+  for (const P &page : pages)
+    if (page->iconAsked < page->icons.size() && page->icons[page->iconAsked] == from)
+      waiting.push_back(page);
+  for (const P &page : waiting) {
+    page->iconAsked = icon.empty() ? page->iconAsked + 1 : page->icons.size();
+    if (page->iconAsked < page->icons.size())
+      askIcon(page);
+    else
+      setIcon(page, icon);
+  }
 }
 static const char *cursorName(cef_cursor_type_t type) {
   switch (type) {
@@ -1324,6 +1396,8 @@ static std::string startChromium() {
   LOAD(cef_string_list_alloc);
   LOAD(cef_string_list_append);
   LOAD(cef_string_list_free);
+  LOAD(cef_string_list_size);
+  LOAD(cef_string_list_value);
 #undef LOAD
   std::string why = loadProfiles();
   if (!why.empty())
@@ -1346,6 +1420,8 @@ static std::string startChromium() {
   init(downloads);
   init(finds);
   init(observer);
+  init(icons);
+  icons.value.on_download_image_finished = iconCame;
   client.value.get_life_span_handler = getLife;
   client.value.get_display_handler = getDisplay;
   client.value.get_load_handler = getLoads;
@@ -1362,6 +1438,7 @@ static std::string startChromium() {
   life.value.on_before_close = beforeClose;
   display.value.on_title_change = titleChanged;
   display.value.on_address_change = addressChanged;
+  display.value.on_favicon_urlchange = iconsNamed;
   display.value.on_cursor_change = cursorChanged;
   display.value.on_tooltip = tooltipChanged;
   loads.value.on_loading_state_change = loadingChanged;
@@ -1943,7 +2020,7 @@ static void agentRequest(const std::string &computer, unsigned caller,
                                     ". See moonship browser profiles.");
       return;
     }
-    // Beside the agent's own Terminal, or a tab behind: never the keys.
+    // In the browser of the agent's project, behind: never the keys.
     auto open = [profile, caller, args, background, reply] {
       std::string error;
       std::string origin = (background ? "agent-background " : "agent ") + std::to_string(caller);
@@ -2349,6 +2426,10 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   if (op == "origin") {
     actionResult = page ? page->origin : "";
+    return actionResult.c_str();
+  }
+  if (op == "icon") {
+    actionResult = page ? page->icon : "";
     return actionResult.c_str();
   }
   // What holds of a page now, for its menu.

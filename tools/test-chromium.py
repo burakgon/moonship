@@ -22,6 +22,7 @@ import zlib
 LINUX = sys.platform == "linux"
 
 DOC = """<!doctype html><html lang="tr"><meta charset=utf-8><title>Moonship Chromium Test</title>
+<link rel=icon href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='red'/%3E%3C/svg%3E">
 <label for=name>Mesaj</label><input id=name autocomplete=off> <button id=send>Gönder</button>
 <output></output><a id=popup href="/next" target="_blank">Open</a>
 <select id=language><option value=en>English</option><option value=tr>Türkçe</option></select>
@@ -58,7 +59,7 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; connect-src 'self'; media-src 'self'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'",
+            "default-src 'none'; connect-src 'self'; img-src data:; media-src 'self'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'",
         )
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -186,10 +187,15 @@ def check_first_pages(ask, run, url):
                 for name, folder in (("default", "Default"), ("work", "Work-1"), ("home", "Home-2"))]
     ask("page elsewhere profiles " + json.dumps({"profiles": profiles, "default": "default", "terminals": {}, "gone": []}))
     opened = [ask(f"page elsewhere open-in {name} 0 {url}") for name in ("work", "home")]
-    # No window of Moonship told of these: an agent has them from the list. This
+    def listed():
+        rows = {str(p["page"]): p for p in run("list")}
+        return rows if set(opened) <= set(rows) else None
+
+    # No window of Moonship told of these: an agent has them from the list, on
+    # Linux as soon as Chromium has opened the profile's folder. This
     # computer knows of no profile called so, and one that it does not know is
     # closed to agents: they see that a page is there, and work with none of it.
-    rows = {str(p["page"]): p for p in run("list")}
+    rows = retry(listed)
     for page in opened:
         assert rows[page]["allowed"] is False and "url" not in rows[page], rows[page]
         assert "not yours" in run("close", page, deny=True)
@@ -391,9 +397,9 @@ def check_moves(ask, run, page, other, type_z):
 
 def check_over(ask, state, run, page):
     """What the window shows over a page is cut out of it where it stands, and
-    the page stays in sight: the menu of its own "…", and the editors' over
-    the strip. With one press it has the whole window, and is back with the
-    next."""
+    the page stays in sight: the menus of its profile and of its tools, and
+    that of the browser's own tab. With one press the browser has the whole
+    window, and is back with the next."""
     def scene():
         return ask("describe").replace("\\n", "\n")
 
@@ -419,15 +425,15 @@ def check_over(ask, state, run, page):
     retry(lambda: state()["page"] == int(page) and state()["attached"])
     none()
     here = width()
-    for button in (r"\S*page-menu", r"actions\.editors"):
-        x, y, w, h = map(int, retry(lambda: re.search(rf"^button {button} (\d+) (\d+) (\d+) (\d+)", scene(), re.M)).groups())
-        ask(f"click {x + w // 2} {y + h // 2}")
+    for what, button in ((r"button \S*page-profile", 0), (r"button \S*page-menu", 0), ("tab-browser strip", 1)):
+        x, y, w, h = map(int, retry(lambda: re.search(rf"^{what} (\d+) (\d+) (\d+) (\d+)", scene(), re.M)).groups())
+        ask(f"click {x + w // 2} {y + h // 2} {button}")
         over()
         ask("key down 35 0 1b 1b 1b")
         none()
     ask("command 40")
     retry(lambda: width() > here)
-    assert ".page-back " in scene(), scene()
+    assert "\nbutton browser.back " in scene() and "\ntab " not in scene(), scene()
     ask("command 40")
     retry(lambda: width() == here)
     print("Menus stood over a page, and it filled the window and came back", flush=True)
@@ -813,24 +819,42 @@ def exercise(home, cli, httpd, listener, window_input=False):
             return row[1] if row else None
 
         def where(number):
-            """Where a page is: "tab", "beside 1" or "beside 1 recording"."""
+            """Where a page is: "tab" while the browser stands in its own tab,
+            "beside" while it stands beside the session, or "beside recording"."""
             return (place(number) or "").split(" |")[0]
 
+        def press(kind, name, button=0):
+            x, y = center(rect(kind, name))
+            ask(f"click {x} {y} {button}")
+
         def front_tab():
-            row = re.search(r"^tab (\d+) \d+ \d+ \d+ \d+ front ", scene(), re.M)
+            """The page the browser shows, where it is in sight."""
+            row = re.search(r"^page-tab (\d+) \d+ \d+ \d+ \d+ front ", scene(), re.M)
             return row[1] if row else None
 
         def choose(number, item):
-            """An item of the page's "…" menu."""
-            x, y = center(rect("button", key(number) + ".page-menu"))
-            ask(f"click {x} {y} 0")
+            """An item of the page's tools."""
+            press("button", key(number) + ".page-menu")
             assert item in scene(), scene()
             ask("context-choose " + item)
 
         def show_terminal():
-            x, y = center(rect("tab", tid))
-            ask(f"click {x} {y} 0")
+            press("tab", tid)
             retry(lambda: "browser-focus " not in scene())
+
+        def stand(beside, number):
+            """The button of the browser's head has it beside the session, or in
+            its own tab again."""
+            assert where(number).split(" ")[0] == ("tab" if beside else "beside"), scene()
+            press("button", "browser.beside")
+            retry(lambda: where(number).split(" ")[0] == ("beside" if beside else "tab") and (width() is not None) == beside)
+            retry(lambda: state()["attached"])
+
+        def head():
+            """The free room of the browser's head, which it is dragged by."""
+            buttons = [tuple(map(int, row)) for row in re.findall(r"^button (?:browser|\d+)\.\S+ (\d+) (\d+) (\d+) (\d+)", scene(), re.M)]
+            x, y, w, h = rect("button", "browser.new")
+            return x + w, y, min(b[0] for b in buttons if b[0] > x and b[1] == y) - x - w, h
 
         wide()
         m = retry(lambda: re.search(r"^pane " + tid + r" (\d+) (\d+)", scene(), re.M))
@@ -845,7 +869,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert ask("link") == url, (x, y, ask("link"))
         ask(f"click {x} {y} 0 command+shift")
         assert ask("links") == url and not state()["started"]
-        # ⌘-click: beside its Terminal, in front. Chromium brings an allocator
+        # ⌘-click: in front, in the browser's own tab. Chromium brings an allocator
         # of its own: what the App's threads free meanwhile must not end it.
         if not LINUX:
             state("click-allocate")
@@ -854,7 +878,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         first = state()
         print("Command-click", first)
         assert first["windowless" if LINUX else "chrome"] and first["toolbar"] and first["content"]
-        assert first["opener"] == int(tid) and where(first["page"]) == f"beside {tid}"
+        assert first["opener"] == int(tid) and where(first["page"]) == "tab"
         if not LINUX:
             assert first["ignoresDesktopMouse"], "the offscreen test window accepts desktop clicks"
             # Chromium's window has no title's round corners to cut its
@@ -866,10 +890,15 @@ def exercise(home, cli, httpd, listener, window_input=False):
                 scheme = "light" if theme == "light" else "dark"
                 retry(lambda: state()["scheme"] == scheme)
             print("Chromium's window and colours follow the theme", flush=True)
-        retry(lambda: width() < original)
+        retry(lambda: width() is None and f"browser-focus {first['page']}\n" in scene())
         retry(lambda: state()["loaded"] and state()["visible"])
         first_key = key(first["page"])
-        assert rect("header", first_key) and rect("button", first_key + ".close")
+        assert rect("page-tab", first_key) and rect("button", first_key + ".close")
+        assert rect("browser-head", first["page"])[2] == rect("browser-pane", first["page"])[2] == rect("card", "window")[2]
+        # Its tab has the picture of its site.
+        retry(lambda: re.search(rf"^page-icon {first_key} ", scene(), re.M))
+        stand(True, first["page"])
+        assert width() < original
 
         # Require a native address field.
         assert state("click-location")["clicked"]
@@ -909,8 +938,9 @@ def exercise(home, cli, httpd, listener, window_input=False):
             retry(lambda: state()["pages"] == 2 and state()["address"] == destination)
             page = state()
             assert page["attached"]
-            # A tab right after the page it came from, in front.
-            assert place(page["page"]).startswith("tab")
+            # Right after the page it came from, in front.
+            assert re.findall(r"^page-tab (\d+) ", scene(), re.M) == [first_key, key(page["page"])], scene()
+            assert front_tab() == key(page["page"])
             return page["page"]
 
         store_url = "https://chromewebstore.google.com/"
@@ -947,8 +977,12 @@ def exercise(home, cli, httpd, listener, window_input=False):
             print("Chromium's own menu opens its pages as tabs", flush=True)
 
         def front_page(number):
-            x, y = center(rect("tab", key(number)) if where(number) == "tab" else rect("header", key(number)))
-            ask(f"click {x} {y} 0")
+            """A press on its tab, and before on the browser's where that is not
+            in sight."""
+            if not front_tab():
+                press("tab-browser", "strip")
+                retry(front_tab)
+            press("page-tab", key(number))
             retry(lambda: f"browser-focus {number}\n" in scene())
 
         # Cross both native windows through NSApplication. Calling the Rust
@@ -964,7 +998,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
                 assert state(f"click-content-{xy[0]}-{xy[1]}")["clicked"]
                 retry(lambda: f"browser-focus {tab}\n" in scene())
                 retry(lambda: run("eval", tab, "document.activeElement.id") == "name")
-                x, y = center(rect(("pane", "header", "browser-divider")[i % 3], tid if i % 3 < 2 else tab))
+                x, y = center(rect(("pane", "tab", "browser-divider")[i % 3], tid if i % 3 < 2 else tab))
                 result = state(f"click-main-{x}-{y}")
                 assert result["clicked"] and result["firstMouse"] and result["terminalResponder"]
                 retry(lambda: "browser-focus " not in scene())
@@ -992,23 +1026,24 @@ def exercise(home, cli, httpd, listener, window_input=False):
             assert not state()["dragging"]
 
         retry(lambda: run("list")[0]["title"] == "Moonship Chromium Test")
-        # By its line, the page goes to a tab of its own; its tab onto the
-        # Terminal's edge puts it back beside it; a cancelled drag leaves it.
-        line = rect("header", first_key)
+        # By the free room of its head the browser goes to its own tab; that onto
+        # the Terminal's edge puts it back beside it; a cancelled drag leaves it.
         tx, ty, tw, th = rect("tab", tid)
-        drag(line, (tx + tw + 6, ty + th // 2))
+        drag(head(), (tx + tw + 6, ty + th // 2))
         # Let go of, it is the tab in front, the whole card its own.
         retry(lambda: where(first["page"]) == "tab" and width() is None)
         retry(lambda: state()["attached"])
         assert rect("browser-pane", first["page"])[2] == rect("card", "window")[2]
         show_terminal()
         original = width()
+        assert "browser-pane " not in scene() and not state()["attached"]
         px, py, pw, ph = rect("pane")
-        drag(rect("tab", first_key), (px + pw - 6, py + ph // 2))
-        retry(lambda: where(first["page"]) == f"beside {tid}" and width() < original)
-        drag(rect("header", first_key), (tx + tw + 6, ty + th // 2), cancel=True)
-        assert where(first["page"]) == f"beside {tid}" and state()["attached"]
-        print("A page goes to a tab of its own and back beside its Terminal", flush=True)
+        drag(rect("tab-browser", "strip"), (px + pw - 6, py + ph // 2))
+        retry(lambda: where(first["page"]) == "beside" and (width() or original) < original)
+        retry(lambda: state()["attached"])
+        drag(head(), (tx + tw + 6, ty + th // 2), cancel=True)
+        assert where(first["page"]) == "beside" and state()["attached"]
+        print("The browser goes to its own tab and back beside the Terminal", flush=True)
         if not LINUX:
             assert state()["ignoresDesktopMouse"], "test clicks must leave the offscreen window isolated"
 
@@ -1084,9 +1119,10 @@ def exercise(home, cli, httpd, listener, window_input=False):
             assert state("click-key-new")["clicked"]
             retry(lambda: state()["pages"] == 2 and state()["page"] != first["page"])
             typed = state()["page"]
-            assert where(typed) == "tab" and front_tab() == key(typed)
+            retry(lambda: front_tab() == key(typed))
+            # After the last page comes the first session.
             assert state("click-key-next-tab")["clicked"]
-            retry(lambda: front_tab() != key(typed))
+            retry(lambda: "browser-focus " not in scene())
             front_page(typed)
             assert state("click-key-close")["clicked"]
             closed(lambda: state()["pages"] == 1)
@@ -1095,16 +1131,20 @@ def exercise(home, cli, httpd, listener, window_input=False):
             retry(lambda: "browser-focus " not in scene())
             print("⌘T, ⌃Tab, ⌘W and ⇧⌘B in a page passed", flush=True)
 
-        # View ▸ New Browser Page: a tab of its own, in front; ⌘W closes it
-        # and the Terminal it was opened from comes back.
+        # View ▸ New Browser Page: another tab of the browser, in front; ⌘W
+        # closes it and the page before it is in front again.
         ask("command 58")
         retry(lambda: state()["pages"] == 2 and state()["page"] != first["page"])
         new_page = state()["page"]
-        assert where(new_page) == "tab" and front_tab() == key(new_page)
+        assert where(new_page) == "beside" and front_tab() == key(new_page)
         assert state("click-location")["clicked"]
         ask("command 7")
         closed(lambda: state()["pages"] == 1)
-        # ⇧⌘B: the page used last, and from it back to the Terminal.
+        assert front_tab() == first_key
+        # ⇧⌘B: from the browser to the Terminal, and back to the page used last.
+        front_page(first["page"])
+        ask("command 55")
+        retry(lambda: "browser-focus " not in scene())
         ask("command 55")
         retry(lambda: f"browser-focus {first['page']}\n" in scene())
         ask("command 55")
@@ -1116,7 +1156,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         ask("command 60")
         retry(lambda: state()["pages"] == 2 and state()["address"] == url + "next")
         reopened = state()["page"]
-        assert where(reopened) == "tab" and front_tab() == key(reopened)
+        assert where(reopened) == "beside" and front_tab() == key(reopened)
         # Closed by mistake, the same page is there again, not another.
         ask("command 7")
         retry(lambda: f"browser-focus {first['page']}\n" in scene() or "browser-focus " not in scene())
@@ -1126,13 +1166,12 @@ def exercise(home, cli, httpd, listener, window_input=False):
         closed(lambda: state()["pages"] == 1 and reopened not in [p["page"] for p in run("list")])
         assert run("list")[0]["page"] == first["page"]
         assert run("eval", str(first["page"]), "1") == 1
-        # The page's tab menu closes it.
-        x, y = center(rect("header", first_key))
-        ask(f"click {x} {y} 1")
-        assert "Move Back to Tabs" in scene()
+        # The menu of the last page's tab closes it, and the browser with it.
+        press("page-tab", first_key, 1)
+        assert "Copy Address" in scene()
         ask("context-choose Close")
         closed(lambda: not state()["pages"])
-        assert "page " not in scene() and url in ms("read", tid)
+        assert "page " not in scene() and "tab-browser " not in scene() and url in ms("read", tid)
         retry(lambda: width() == original)
         proc.stdin.close()
         assert proc.wait(timeout=12) == 0
@@ -1153,13 +1192,22 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert not state()["started"]
         wide()
         run("open", "file:///tmp", deny=True)
+        original = width()
         tab = str(run("open", url))
-        # An agent's page: beside its own Terminal, without the keys.
-        retry(lambda: where(tab) == f"beside {tid}")
-        assert "browser-focus " not in scene()
+        # An agent's page: behind what the person looks at, and their Terminal
+        # keeps its room. The browser's tab says that somebody works there.
+        retry(lambda: where(tab) == "tab")
+        run("wait", tab, "#name", owner="unset")
+        assert re.search(r"^tab-browser strip \d+ \d+ \d+ \d+ back 1 at-work$", scene(), re.M), scene()
+        assert "browser-pane " not in scene() and width() == original
+        assert not run("list")[0]["visible"]
+        # Asked for, it comes in front; beside the session it is where the person
+        # wants it there, and the browser stays so from then on.
+        run("show", tab)
+        retry(lambda: state()["page"] == int(tab) and state()["attached"] and width() is None)
         print("Agent page", state())
         assert state()["opener"] == int(tid)
-        run("wait", tab, "#name", owner="unset")
+        stand(True, int(tab))
         # At laptop width the same page stacks under its Terminal.
         ask("resize 700 700")
         retry(lambda: rect("pane")[1] + rect("pane")[3] <= rect("browser-pane", tab)[1])
@@ -1181,7 +1229,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         mcp("screenshot")
         hidden = run("mcp-test", "open", {"url": url + "next"})["data"]["page"]
         assert not next(p for p in run("list") if p["page"] == hidden)["visible"]
-        assert where(hidden) == "tab"
+        assert where(hidden) == "beside" and front_tab() == key(tab)
         assert not run("mcp-test", "act", {"page": hidden, "action": "close"})["failed"]
         print("MCP discovery, inspection, input, screenshot and background tab passed", flush=True)
         front_page(tab)
@@ -1263,7 +1311,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         run("wait", bg, "#send")
         assert run("eval", "current", "location.pathname") == "/"
         assert not next(p for p in run("list") if str(p["page"]) == bg)["visible"]
-        assert where(bg) == "tab"
+        assert where(bg) == "beside" and front_tab() == key(tab)
         run("record", bg, "start", deny=True)
         run("close", bg)
         retry(lambda: state()["pages"] == 1)
@@ -1380,10 +1428,10 @@ def exercise(home, cli, httpd, listener, window_input=False):
             assert (path.stat().st_mode & 0o777) == 0o600
 
         # An agent may neither stop nor fetch a user recording before it is
-        # shared. While recorded, the page shows it on its line.
+        # shared. While recorded, the page shows it on its tab.
         choose(int(tab), "Record Page")
         assert state()["recording"] and run("list")[0]["recording"], state()
-        retry(lambda: where(tab) == f"beside {tid} recording")
+        retry(lambda: where(tab) == "beside recording")
         run("record", tab, "stop", str(home / "unshared.mp4"), deny=True)
         run("eval", tab, "document.body.style.backgroundColor='#d8eef8'")
         time.sleep(0.6)
@@ -1456,10 +1504,9 @@ def exercise(home, cli, httpd, listener, window_input=False):
         run("navigate", tab, url + "next")
         run("wait", tab)
         assert run("eval", tab, "location.pathname") == "/next"
-        # Chromium's own toolbar, through the native event loop: the page as
-        # a tab of its own is wide enough for all of it.
-        drag(rect("header", key(tab)), (tx + tw + 6, ty + th // 2))
-        retry(lambda: where(tab) == "tab")
+        # Chromium's own toolbar, through the native event loop: the browser in
+        # its own tab is wide enough for all of it.
+        stand(False, int(tab))
         front_page(tab)
         state("click-back")
         retry(lambda: run("list")[0]["url"] == url)
@@ -1482,7 +1529,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         field = "document.querySelector('#name').value"
         run("fill", tab, "#name", "Yenilendi")
         assert run("eval", tab, field) == "Yenilendi"
-        # A popup: a tab right after its page, in front as its page was.
+        # A popup: right after its page, in front as its page was.
         run("eval", tab, "localStorage.check = 'shared'")
         run("click", tab, "#popup")
         retry(lambda: state()["pages"] == 2)
@@ -1490,8 +1537,8 @@ def exercise(home, cli, httpd, listener, window_input=False):
         run("wait", popup)
         assert run("eval", popup, "location.pathname") == "/next"
         assert run("eval", popup, "localStorage.check") == "shared"
-        strip = re.findall(r"^tab (\d+) ", scene(), re.M)
-        assert strip.index(key(popup)) == strip.index(key(tab)) + 1, strip
+        assert re.findall(r"^page-tab (\d+) ", scene(), re.M) == [key(tab), key(popup)], scene()
+        assert front_tab() == key(popup)
         # Behind its page now. Chromium draws no page that cannot be seen, nor
         # what it loads there, and until it has drawn that it drops each press
         # and key and answers as if the page had them.

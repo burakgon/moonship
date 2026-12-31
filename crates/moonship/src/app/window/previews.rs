@@ -175,9 +175,9 @@ impl Viewer {
         (Rc::new(preview), items)
     }
 
-    /// Where Moonship's browser opens a server: beside a Terminal of the
-    /// computer in front, or where that one's browser is not used here beside
-    /// one of this computer.
+    /// Where Moonship's browser opens a server: in the project of a Terminal of
+    /// the computer in front, or where that one's browser is not used here in
+    /// that of one of this computer.
     fn local_preview(&self) -> Option<Local> {
         if !self.browser_there() {
             return None;
@@ -187,8 +187,8 @@ impl Viewer {
         (!route.stale()).then(|| Local { route: route.clone(), anchor })
     }
 
-    /// Opens a page in Moonship's browser beside Terminal `beside`, or
-    /// beside what is in front: where the browser of the computer in front is
+    /// Opens a page in Moonship's browser, in the project of Terminal `beside`,
+    /// or of what is in front: where the browser of the computer in front is
     /// not used here that is on this one, which comes in front.
     pub(super) fn open_page_here(&mut self, view: View, beside: Option<u32>, url: &str) -> Result<(), &'static str> {
         let mut local = self.local_preview().ok_or(MISSING)?;
@@ -200,9 +200,9 @@ impl Viewer {
         self.open_page_at(view, &local, url)
     }
 
-    /// Opens a page beside a Terminal, in front: what lay over the card goes,
-    /// and a file waits in its tab, one beside the Terminal too, so that the
-    /// page has its room.
+    /// Opens a page in the browser of a Terminal's project, in front: what lay
+    /// over the card goes, and a file waits in its tab, one beside the Terminal
+    /// too, so that the browser has its room.
     fn open_page_at(&mut self, view: View, local: &Local, url: &str) -> Result<(), &'static str> {
         if !self.connection.same(&local.route) {
             self.visit_terminal(view, &local.route, local.anchor);
@@ -212,7 +212,7 @@ impl Viewer {
         }
         self.unveil();
         self.leave_front(view);
-        self.open_page(view, local.anchor, Some(url), sidebar::Opening::Link(local.anchor)).map_err(|_| "The browser is not available.")?;
+        self.open_page(view, local.anchor, Some(url), sidebar::Opening::Tab).map_err(|_| "The browser is not available.")?;
         self.leave_document_in_its_tab();
         Ok(())
     }

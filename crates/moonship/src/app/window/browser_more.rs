@@ -151,6 +151,13 @@ pub(super) enum Do {
     /// What the menu of a profile's row there does, by its id: as the
     /// button of its page.
     Row(String, browser_page::Spot),
+    /// The browser of the project in front stands beside the session, or in
+    /// its own tab again.
+    Stand(bool),
+    /// It fills the window, or goes back to its place.
+    Fill,
+    /// It closes with its pages.
+    Close,
 }
 
 /// The questions before a profile's data goes, and before what a browser of
@@ -382,19 +389,15 @@ impl Viewer {
                     self.does_not_fit(view, command);
                 }
             }
-            // With a Terminal in front, as after a paste: the page of its
-            // workspace used last comes to the front to be pointed at.
+            // With a session in front, as after a paste: the page of its
+            // browser used last comes to the front to be pointed at.
             Command::PointAtElements => {
                 let front = self.bar.as_ref().and_then(Bar::page_in_front);
-                let behind = self.bar.as_ref().filter(|_| front.is_none()).and_then(|bar| {
-                    let focus = bar.focus()?;
-                    bar.browsers.last_used(|key| bar.in_one_folder(focus, key))
-                });
-                if let Some(key) = behind {
+                let behind = self.bar.as_ref().filter(|_| front.is_none()).and_then(Bar::last_page);
+                if let Some(key) = behind.and_then(|page| self.bar.as_ref()?.browsers.key(page)) {
                     self.look_at(view, key);
                 }
-                let page = front.or_else(|| self.bar.as_ref().zip(behind).and_then(|(bar, key)| bar.browsers.page(key)));
-                if let Some(page) = page
+                if let Some(page) = front.or(behind)
                     && self.browser_can(view, "elements")
                 {
                     let _ = self.browser(view, &format!("perform {page} pick-many"));
@@ -964,6 +967,13 @@ impl Viewer {
             }
             Do::Elements(page) => self.open_elements(view, page),
             Do::ProjectProfiles(root) => self.project_profiles_menu(view, &root),
+            Do::Stand(beside) => self.stand_browser(view, beside, None),
+            Do::Fill => {
+                if let Some(key) = self.bar.as_ref().and_then(Bar::page_of_tab) {
+                    self.fill_window(view, key);
+                }
+            }
+            Do::Close => self.close_browser(view),
         }
     }
 
@@ -1208,8 +1218,8 @@ impl Viewer {
         self.bar.as_ref().map_or_else(String::new, |bar| bar.terminal_title(terminal).into_owned())
     }
 
-    /// The card of a page's elements, sending them to the agent of its
-    /// workspace that opened it, or the one in front there.
+    /// The card of a page's elements, sending them to the agent whose session
+    /// is in front with it, or else to one of its project.
     fn open_elements(&mut self, view: View, page: u32) {
         let words = self.browser(view, &format!("elements {page}")).unwrap_or_default();
         let elements = browser_elements::read(&words);
@@ -1255,19 +1265,19 @@ impl Viewer {
         }
     }
 
-    /// The Terminals of a page's workspace that run an agent.
-    fn agents_of(&self, key: u32) -> Vec<u32> {
+    /// The Terminals of the project a page's browser is of: first those of the
+    /// folder that the page was opened from.
+    fn sessions_of(&self, key: u32) -> Vec<u32> {
         let Some(bar) = &self.bar else { return Vec::new() };
-        self.workspace_terminals(key).into_iter().filter(|&id| bar.agent_in(id).is_some() || bar.chat_of(id).is_some()).collect()
+        let mut ids: Vec<u32> = bar.ids().into_iter().filter(|&id| bar.browsers.page(id).is_none() && bar.in_one_strip(id, key)).collect();
+        ids.sort_by_key(|&id| bar.workspace_id(id) != bar.workspace_id(key));
+        ids
     }
 
-    /// The Terminals of a page's workspace: the page is not one of the
-    /// workspace's own, so it is found by the workspace the page is of.
-    fn workspace_terminals(&self, key: u32) -> Vec<u32> {
+    /// Those of them that run an agent.
+    fn agents_of(&self, key: u32) -> Vec<u32> {
         let Some(bar) = &self.bar else { return Vec::new() };
-        let Some(ws) = bar.workspace_id(key) else { return Vec::new() };
-        let Some(ws) = bar.projects.workspaces.iter().find(|w| w.id == ws) else { return Vec::new() };
-        bar.open_in(ws).filter(|&id| bar.browsers.page(id).is_none()).collect()
+        self.sessions_of(key).into_iter().filter(|&id| bar.agent_in(id).is_some() || bar.chat_of(id).is_some()).collect()
     }
 
     fn elements_input(&mut self, view: View, event: &Event) -> bool {
@@ -1337,11 +1347,11 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let Some(key) = bar.browsers.key(card.page) else { return };
         let mut menu = Menu::new();
-        // The agents of the page's workspace first, then the one beside the
-        // page, then every other Terminal of the workspace.
+        // The agents of the page's project first, then the session it is
+        // beside, then every other Terminal there.
         let mut ids = self.agents_of(key);
-        for id in bar.terminal_for(key).into_iter().chain(self.workspace_terminals(key)) {
-            if !ids.contains(&id) && bar.browsers.page(id).is_none() {
+        for id in bar.terminal_for(key).into_iter().chain(self.sessions_of(key)) {
+            if !ids.contains(&id) {
                 ids.push(id);
             }
         }

@@ -3,7 +3,7 @@
 //! who has one of them, and in the settings of its project.
 use super::*;
 use super::keys::key;
-use super::pages::{pages, tabs};
+use super::pages::{page_tabs, pages, tabs};
 use super::shipping::{git_in, repository, shell_in};
 use std::path::Path;
 use std::process::{Child, Stdio};
@@ -123,40 +123,44 @@ impl Drop for Holder {
 }
 
 /// Two workspaces of one project run the same server at once. Its port is on
-/// the button of each and on the tab of its page, and Search names the
-/// workspace beside it.
+/// the button of each, and on the tabs of the pages as soon as there are two of
+/// one name; Search names the workspace beside it.
 #[test]
 fn a_servers_port_is_on_its_button_its_pages_tab_and_in_search_with_its_workspace() {
     let _turn = turn();
     let host = Client::new();
-    let made = orbit(&host, &["Retry", "Status"]);
+    let all = orbit(&host, &["Retry", "Status"]);
     // No room for a page beside a Terminal: it is a tab after it.
     let mut app = window(&host, "1100 800");
-    for made in &made {
+    for (at, made) in all.iter().enumerate() {
         to(&host, &mut app, made);
         button(&mut app, " Dev idle");
         app.ask("command 210");
         button(&mut app, &format!(" Dev running {}", made.port));
         let deadline = patience();
         let (page, number) = loop {
-            let front = tabs(&mut app).1;
+            let front = page_tabs(&mut app).1;
             if let Some((key, number, _)) = pages(&mut app).into_iter().find(|(key, ..)| *key == front) {
                 break (key, number);
             }
             assert!(std::time::Instant::now() < deadline, "no page in front: {}", app.scene());
         };
         app.ask(&format!("page title {number} orbit"));
-        until(|| app.scene().lines().any(|line| line.starts_with(&format!("tab {page} ")) && line.ends_with(&format!(" front orbit · {}", made.port))));
+        let says = if at == 0 { " front orbit".into() } else { format!(" front orbit · {}", made.port) };
+        until(|| app.scene().lines().any(|line| line.starts_with(&format!("page-tab {page} ")) && line.ends_with(&says)));
+        if at == 1 {
+            see(&mut app, &format!(" back orbit · {}\n", all[0].port));
+        }
         let menu = app.menu_from("button actions.run");
         assert_eq!(menu, ["Restart Dev", "Stop Dev", &format!("Open localhost:{}/", made.port)]);
         key(&mut app, 0x35, 0, "\u{1b}");
     }
-    assert_ne!(made[0].port, made[1].port);
+    assert_ne!(all[0].port, all[1].port);
     // The first one's still runs, as its button says once it is in front.
-    to(&host, &mut app, &made[0]);
-    button(&mut app, &format!(" Dev running {}", made[0].port));
-    app.search(&format!("localhost:{}", made[1].port));
-    see(&mut app, &format!("localhost:{} | Status · Python", made[1].port));
+    to(&host, &mut app, &all[0]);
+    button(&mut app, &format!(" Dev running {}", all[0].port));
+    app.search(&format!("localhost:{}", all[1].port));
+    see(&mut app, &format!("localhost:{} | Status · Python", all[1].port));
 }
 
 /// Another program has the workspace's port: the line over what the action

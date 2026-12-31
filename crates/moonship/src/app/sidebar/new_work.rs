@@ -91,13 +91,14 @@ impl Bar {
         *self.window_of_project(root) == Holds::Everything && !self.projects.archived(root)
     }
 
-    /// Whether a workspace is the one in front: that of what the Main area
-    /// shows, or the one new work is written for. Never one that is in
-    /// another window, where that is written for its folder here.
+    /// Whether a workspace is the one in front: that of the session in front,
+    /// also while its project's browser is, or the one new work is written for.
+    /// Never one that is in another window, where that is written for its
+    /// folder here.
     pub(super) fn shows(&self, workspace: &str) -> bool {
         match &self.new_work {
             Some(page) => page.of.as_deref() == Some(workspace) && self.here(workspace),
-            None => self.selection().and_then(|id| self.workspace_id(id)) == Some(workspace),
+            None => self.session_in_front().and_then(|id| self.workspace_id(id)) == Some(workspace),
         }
     }
 

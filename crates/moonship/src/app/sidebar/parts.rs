@@ -118,9 +118,8 @@ impl Part {
     }
 
     /// What is left of it once its Terminals are gone and their numbers are
-    /// others': the pages, each a tab, and which repositories are out.
-    pub fn without_terminals(mut self) -> Part {
-        self.pages.stand_alone();
+    /// others': the pages, and which repositories are out.
+    pub fn without_terminals(self) -> Part {
         Part { pages: self.pages, out: self.out, ..Part::default() }
     }
 }
@@ -172,8 +171,10 @@ impl Bar {
         let used = self.projects.in_turn(goes.ids.iter().copied());
         let closing: Vec<u32> = self.closing.ids().filter(|&id| goes.has(id)).collect();
         self.show_again(&closing);
+        // Its browser stands there as it stood here.
+        let strips: Vec<String> = self.projects.workspaces.iter().filter(|ws| goes.workspace(&ws.id)).map(|ws| self.strip_key_of(&ws.id)).collect();
         Part {
-            pages: self.browsers.part(goes),
+            pages: self.browsers.part(goes, &strips),
             reading: self.reading.extract_if(|&id, _| goes.has(id)).collect(),
             left_on: self.left_on.extract_if(|workspace, _| goes.workspace(workspace)).collect(),
             out: self.projects.out_of(|row| goes.workspace(row)),

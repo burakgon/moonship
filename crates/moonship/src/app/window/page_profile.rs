@@ -1,6 +1,6 @@
 //! The menu of the profile a page is in (ADR-0088), under its button over the
-//! page, in the page's "…" and by a key: the page opens anew in the one chosen,
-//! in its place. It has the profiles of the browser the page is in, and those
+//! page, in the browser's tools and by a key: the page opens anew in the one
+//! chosen, in its place. It has the profiles of the browser the page is in, and those
 //! of the person's Chrome and other Chromium browsers. The first time one of
 //! these is chosen its sign-ins are brought into a profile of its own here,
 //! once the person said so; from then on it is one press like the others. What
@@ -137,8 +137,8 @@ impl Viewer {
         true
     }
 
-    /// The same as a row of the page's "…", with the name of the one it is in
-    /// at its end.
+    /// The same as a row of the browser's tools, with the name of the one it is
+    /// in at its end.
     pub(super) fn profile_sub(&mut self, view: View, menu: &mut Menu, key: u32) {
         if let Some((sub, name)) = self.profile_choices(view, key) {
             menu.sub("Profile", sub);
@@ -471,7 +471,7 @@ impl Viewer {
         let opened = self.opens_page_in(view, profile, from, url).and_then(|words| self.browser(view, &words));
         match opened.map(|number| number.trim().parse::<u32>()) {
             Ok(Ok(number)) => {
-                self.place_page(view, number, key, Opening::Tab);
+                self.place_page(view, number, key, Opening::After(key));
                 self.toast(view, Some(Icon::Browser), "What you typed stays in the tab before.", None);
             }
             Ok(Err(_)) => self.toast_failed(view, "The page could not be opened in that profile."),

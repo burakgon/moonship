@@ -103,7 +103,7 @@ impl Viewer {
         } else if self.starting.writing() {
             Err("Select something to add it to a chat.")
         } else if let Some(key) = bar.browsers.selection() {
-            let (page, near) = (bar.browsers.page(key), bar.browsers.opener(key).or(focus));
+            let (page, near) = (bar.browsers.page(key), bar.terminal_for(key).or(focus));
             match (page, near) {
                 (Some(page), Some(near)) => return self.quote_page(view, page, near),
                 _ => Err("Select words on the page to add them to a chat."),

@@ -7,16 +7,20 @@
 //! With one, `page elsewhere` has another window for its pages, for tests of
 //! a page that goes from window to window.
 use super::*;
-use super::browser_more::news;
+use super::browser_more::{Do, news};
 use super::menu::{COMMAND, Menu, Offer, SHIFTED};
 use super::previews::Open;
-use crate::app::browser_pane::{Dock, Place, number_there};
+use crate::app::browser_pane::number_there;
 use crate::app::browser_profiles::{PRIVATE, computer_of, there};
 use crate::app::icons::Icon;
 use crate::app::shown;
 use crate::app::sidebar::{Opening, Tab};
 use std::cell::RefCell;
 use std::collections::VecDeque;
+
+/// What leads to the browser's settings: its profiles, their sign-ins and who
+/// may use them.
+const SETTINGS: &str = "Browser Settings…";
 
 /// What the browser tells of a page, as `browser/Page.h` numbers it.
 pub(super) mod told {
@@ -74,7 +78,7 @@ impl Viewer {
         let words = self.opens_page_in(view, &profile, from, url)?;
         let number = self.browser(view, &words)?.trim().parse::<u32>().map_err(|_| String::from("The browser did not open the page."))?;
         // One that comes by itself waits behind new work that is written.
-        if !matches!(opening, Opening::Agent { .. }) {
+        if opening != Opening::Agent {
             self.page_gives_way(view);
         }
         self.place_page(view, number, opener, opening);
@@ -118,8 +122,9 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// Takes in what a page is called, and the port of the development
-    /// server it is of, which tells the pages of two workspaces apart.
+    /// Takes in what a page is called, the picture its site has for its tab,
+    /// and the port of the development server it is of, which tells the pages
+    /// of two workspaces apart.
     pub(super) fn read_title(&mut self, view: View, number: u32) {
         // What another window shows its computer tells.
         if number_there(number).is_some() {
@@ -127,11 +132,13 @@ impl Viewer {
         }
         let Ok(title) = self.browser(view, &format!("title {number}")) else { return };
         let address = self.browser(view, &format!("address {number}")).unwrap_or_default();
+        let icon = self.browser(view, &format!("icon {number}")).unwrap_or_default();
         let here = self.browser_with(view, number) == "local";
         let port = self.server_port(&address, here);
         if let Some(bar) = self.page_bar(number) {
             bar.browsers.set_title(number, &title, port);
             bar.browsers.set_address(number, &address);
+            bar.browsers.set_icon(number, &icon);
         }
     }
 
@@ -166,7 +173,7 @@ impl Viewer {
             (None, told::CLOSED) => self.fleet.page_gone(number),
             (Some(bar), told::CLOSED) => {
                 if !bar.browsers.gone(number)
-                    && let Some(was) = bar.browsers.close(number, None)
+                    && let Some(was) = bar.browsers.close(number)
                 {
                     bar.browsers.remember(was);
                 }
@@ -218,8 +225,7 @@ impl Viewer {
     fn opened_by(&mut self, view: View, number: u32) -> Option<(u32, Opening)> {
         let origin = self.browser(view, &format!("origin {number}")).unwrap_or_default();
         match origin.split(' ').collect::<Vec<_>>()[..] {
-            ["agent", terminal] => Some((terminal.parse().unwrap_or(0), Opening::Agent { background: false })),
-            ["agent-background", terminal] => Some((terminal.parse().unwrap_or(0), Opening::Agent { background: true })),
+            ["agent" | "agent-background", terminal] => Some((terminal.parse().unwrap_or(0), Opening::Agent)),
             ["page", page] => {
                 let page = page.parse().ok()?;
                 let from = self.page_bar(page)?.browsers.key(page)?;
@@ -296,7 +302,7 @@ impl Viewer {
         let Some(key) = bar.browsers.key(number) else { return };
         let asked = bar.browsers.closing.take_if(|closing| *closing == number).is_some();
         let words = super::closing::closed(&bar.name(key));
-        self.page_leaves(view, number, false);
+        self.pages_leave(view, &[number], false);
         if asked && self.closed_last(view) == Some(number) {
             // The offer is of the page closed last, and of no other.
             self.withdraw(Command::ReopenTab as isize);
@@ -304,43 +310,33 @@ impl Viewer {
         }
     }
 
-    /// Takes a page out of the strip, gone or only out of sight: what was
-    /// beside it or after it comes in front, if it was in front.
-    pub(super) fn page_leaves(&mut self, view: View, number: u32, hide: bool) {
+    /// Takes pages out of the browser, gone or only out of sight: the one after
+    /// them comes in front, if one of them was. As the last one goes the browser
+    /// goes with it, and the session is there again.
+    pub(super) fn pages_leave(&mut self, view: View, numbers: &[u32], hide: bool) {
         let Some(bar) = &mut self.bar else { return };
-        let Some((key, dock)) = bar.browsers.key(number).and_then(|key| Some((key, bar.browsers.dock_of(key)?))) else { return };
-        let front = bar.browsers.active == Some(number);
-        let order = bar.tab_order();
-        let at = order.iter().position(|&id| id == key);
-        // Those of its own folder come before the others of the strip.
-        let of_its: Vec<bool> = order.iter().map(|&id| bar.in_one_folder(id, key)).collect();
-        // As a tab it opens again between the same two.
-        let between = at.map(|at| at.checked_sub(1).map_or(Place::First, |before| Place::After(order[before])));
-        if hide {
-            bar.browsers.hide(number, between);
-        } else if let Some(was) = bar.browsers.close(number, between) {
-            bar.browsers.remember(was);
+        let leaving: Vec<u32> = numbers.iter().filter_map(|&number| bar.browsers.key(number)).collect();
+        if leaving.is_empty() {
+            return;
+        }
+        let front = bar.browsers.selection().filter(|key| leaving.contains(key));
+        let shown = bar.browsers.slot.map(|slot| slot.key).filter(|key| leaving.contains(key));
+        let next = front.or(shown).and_then(|key| bar.page_after(key, &leaving));
+        for &number in numbers {
+            if hide {
+                bar.browsers.hide(number);
+            } else if let Some(was) = bar.browsers.close(number) {
+                bar.browsers.remember(was);
+            }
         }
         bar.lay_out(self.size, self.glyphs.scale);
-        if front {
-            let next = match dock {
-                Dock::Beside(terminal) => Some(terminal),
-                // One that another window shows would come over with that.
-                Dock::Tab(_) => at.and_then(|at| {
-                    let near = || (at + 1..order.len()).chain((0..at).rev());
-                    near().filter(|&i| of_its[i]).chain(near()).map(|i| order[i]).find(|&id| !bar.is_elsewhere(id))
-                }),
-            };
-            match next.filter(|&id| bar.has_terminal(id)) {
-                Some(id) => self.comes_in_front(view, id),
-                None => {
-                    if let Some(id) = bar.focus() {
-                        self.comes_in_front(view, id);
-                    } else {
-                        self.show(view);
-                    }
-                }
+        if front.is_none() {
+            if let Some(next) = next {
+                bar.show_beside(next);
             }
+            self.show(view);
+        } else if let Some(id) = next.or_else(|| bar.focus()) {
+            self.comes_in_front(view, id);
         } else {
             self.show(view);
         }
@@ -367,14 +363,14 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let here = bar.selection().unwrap_or(0);
         match command {
-            // From a page back to its Terminal; else to the page used last
-            // here, or a new one.
-            Command::Browser if bar.browsers.active.is_some() => {
-                if let Some(id) = bar.focus().filter(|&id| bar.in_one_folder(id, here)) {
+            // From the browser back to the session; else to the page used last
+            // in it, or a new one.
+            Command::Browser if bar.browser_in_front() => {
+                if let Some(id) = bar.focus().filter(|&id| bar.in_one_strip(id, here)) {
                     self.look_at(view, id);
                 }
             }
-            Command::Browser if let Some(key) = bar.last_page().and_then(|page| bar.browsers.key(page)) => self.look_at(view, key),
+            Command::Browser if let Some(key) = bar.page_of_tab() => self.look_at(view, key),
             Command::Browser | Command::BrowserTab => {
                 if let Err(reason) = self.open_page(view, here, None, Opening::Tab) {
                     eprintln!("moonship: {reason}");
@@ -410,15 +406,31 @@ impl Viewer {
         }
     }
 
-    /// A page of the strip or of a split fills the window, or what stands
-    /// around it comes back.
+    /// The browser fills the window with a page of it, or what stands around it
+    /// comes back.
     pub(super) fn fill_window(&mut self, view: View, key: u32) {
-        if self.bar.as_ref().is_some_and(|bar| bar.selection() != Some(key)) {
+        let Some(bar) = &self.bar else { return };
+        if bar.fills() != Some(key) {
+            // What lies over it goes, and a file beside it waits in its tab.
+            self.leave_front(view);
             self.look_at(view, key);
+            self.leave_document_in_its_tab();
+            self.sync_document_tabs(view);
         }
         if self.bar.as_mut().is_some_and(|bar| bar.fill(key)) {
             self.show(view);
         }
+    }
+
+    /// The browser stands beside the session from now on, on `side` or where
+    /// there is most room, or in its own tab again: in front either way.
+    pub(super) fn stand_browser(&mut self, view: View, beside: bool, side: Option<Side>) {
+        let Some(key) = self.bar.as_ref().and_then(Bar::page_of_tab) else { return };
+        self.leave_front(view);
+        if let Some(bar) = &mut self.bar {
+            bar.stand_browser(beside, side);
+        }
+        self.look_at(view, key);
     }
 
     /// The list and the panel come back beside a page that filled the window.
@@ -446,27 +458,27 @@ impl Viewer {
     /// Shows the page a workspace of this computer comes back to, if any.
     pub(super) fn resume_page(&mut self, view: View, computer: &str, workspace: &str) -> bool {
         let here = computer == self.connection.name() && !self.connection.stale();
-        let Some(key) = self.bar.as_ref().filter(|_| here).and_then(|bar| bar.page_to_resume(workspace)) else { return false };
+        let Some(key) = self.bar.as_mut().filter(|_| here).and_then(|bar| bar.resume(workspace)) else { return false };
         self.look_at(view, key);
         true
     }
 
-    /// What can be done with a page besides what its tab's menu has: as
-    /// the browser tells what holds of it now.
+    /// The browser's tools and settings, for the page it shows: as the browser
+    /// tells what holds of it now.
     pub(super) fn page_menu(&mut self, view: View, key: u32) -> bool {
         let mut menu = Menu::new();
         if !self.page_items(view, &mut menu, key) {
             return false;
         }
-        // Its "…" ends the strip or the page's line: the menu reaches back
-        // from under it, and what opens beside a row opens before it.
+        // Its button is near the end of the head: the menu reaches back from
+        // under it, and what opens beside a row opens before it.
         menu.end();
         let under = self.bar.as_ref().and_then(|bar| bar.button_rect(Button::PageMenu(key)));
         self.offer_at(view, menu, under);
         true
     }
 
-    /// The rows of that menu, in four groups; whether there are any.
+    /// The rows of that menu, in groups; whether there are any.
     pub(super) fn page_items(&mut self, view: View, menu: &mut Menu, key: u32) -> bool {
         let Some(page) = self.bar.as_ref().and_then(|bar| bar.browsers.page(key)) else { return false };
         let state = self.browser(view, &format!("menu {page}")).unwrap_or_default();
@@ -497,13 +509,8 @@ impl Viewer {
         // What finds in it, loads it again and plays it.
         self.browser_page_items(view, menu, page, key);
         menu.rule();
-        // How it shows: whether it fills the window, its size and its
-        // profile, each a menu of its own with what holds at its end, and its
-        // tools.
-        if let Some(bar) = self.bar.as_ref().filter(|bar| bar.selection() == Some(key) || bar.browsers.slots.iter().any(|slot| slot.key == key)) {
-            menu.choose("Fill the Window", bar.fills() == Some(key), Offer::PageFill(key));
-            menu.key(&crate::app::shortcuts::label(Command::ZoomPane));
-        }
+        // How it shows: its size and its profile, each a menu of its own with
+        // what holds at its end, and its tools.
         let sizes = [("fit", "Full Size"), ("phone", "Phone Size"), ("tablet", "Tablet Size")];
         let size = if holds("phone") { "phone" } else if holds("tablet") { "tablet" } else { "fit" };
         let mut sub = Menu::new();
@@ -514,23 +521,44 @@ impl Viewer {
         menu.key(sizes.iter().find(|(word, _)| *word == size).map_or("Full Size", |(_, title)| *title));
         self.profile_sub(view, menu, key);
         menu.command("Developer Tools", Offer::Page(page, "tools"), "i", COMMAND | modifiers::OPTION);
-        menu.rule();
-        // Where else it goes.
         if holds("web") {
             menu.add("Open in Default Browser", Offer::Page(page, "external"));
         }
-        self.place_items(menu, key);
+        menu.rule();
+        menu.add(SETTINGS, Offer::Command(Command::BrowserProfiles));
         true
     }
 
-    /// Where a page can go: beside a Terminal, or to its own tab.
-    pub(super) fn place_items(&self, menu: &mut Menu, key: u32) {
-        let Some(bar) = &self.bar else { return };
-        if bar.browsers.host(key).is_some() {
-            menu.add("Move to Its Own Tab", Offer::PageTab(key));
-        } else if bar.terminal_for(key).is_some() {
-            menu.add("Put Beside Terminal", Offer::PageBeside(key));
+    /// The menu of the browser as a whole, of its tab and of the free room of
+    /// its head.
+    pub(super) fn browser_menu(&self) -> Menu {
+        let mut menu = Menu::new();
+        let Some(bar) = &self.bar else { return menu };
+        let pages = bar.browser_pages();
+        // Where other windows have all of them there is nothing to place yet.
+        let elsewhere = pages.iter().all(|&key| bar.is_elsewhere(key));
+        if elsewhere {
+            for &key in &pages {
+                menu.add(format!("Open “{}” Here", bar.name(key)), Offer::Tab(Tab::Panes(vec![key])));
+            }
+            menu.rule();
         }
+        menu.add("New Page", Offer::Command(Command::BrowserTab));
+        menu.rule();
+        if !elsewhere {
+            if bar.browser_beside() {
+                menu.add("Show in Its Own Tab", Offer::Browser(Do::Stand(false)));
+            } else if bar.can_stand_beside() {
+                menu.add("Show Beside the Session", Offer::Browser(Do::Stand(true)));
+            }
+            menu.choose("Full Window", bar.fills().is_some(), Offer::Browser(Do::Fill));
+            menu.key(&crate::app::shortcuts::label(Command::ZoomPane));
+            menu.rule();
+        }
+        menu.add(SETTINGS, Offer::Command(Command::BrowserProfiles));
+        menu.rule();
+        menu.add("Close Browser", Offer::Browser(Do::Close));
+        menu
     }
 
     /// The menu of a page's tab.
@@ -552,9 +580,6 @@ impl Viewer {
         menu.add("Copy Address", Offer::Page(page, "copy"));
         menu.add("Open in Default Browser", Offer::Page(page, "external"));
         menu.rule();
-        // Into a split beside what is in front, or back (0.31).
-        self.move_items(&mut menu, key);
-        menu.rule();
         menu.keyed("Close", Offer::Close(key), Command::CloseTerminal);
         menu
     }
@@ -571,14 +596,6 @@ impl Viewer {
             Offer::Page(page, what) => {
                 let _ = self.browser(view, &format!("perform {page} {what}"));
             }
-            Offer::PageTab(key) => {
-                if let Some(bar) = &mut self.bar {
-                    bar.page_to_tab(key);
-                }
-                self.look_at(view, key);
-            }
-            Offer::PageBeside(key) if self.bar.as_mut().and_then(|bar| bar.page_beside(key)).is_some() => self.look_at(view, key),
-            Offer::PageFill(key) => self.fill_window(view, key),
             _ => {}
         }
     }

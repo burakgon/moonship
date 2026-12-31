@@ -1,12 +1,11 @@
-//! The button that says which profile of the browser a page is in, over the
-//! page: in the strip for one that is a tab of its own, on the line over one
-//! that stands beside a Terminal. It has the profile's colour with its first
-//! letter, and its name where the tabs keep their room beside it; pressed, it
+//! The button that says which profile of the browser its page in sight is in,
+//! at the right of its head. It has the profile's colour with its first letter,
+//! and its name where the pages' tabs keep their room beside it; pressed, it
 //! shows the profiles the page can be in instead (ADR-0088).
 use super::*;
 use crate::app::browser_profiles::{PRIVATE, there};
 
-/// Written as the strip's other names are.
+/// Written as the names in the strip are.
 const STYLE: Style = Style::Message;
 const PAD: f64 = 8.0;
 /// The mark, and the chevron after the name, with the gaps beside them.
@@ -15,11 +14,6 @@ const GAP: f64 = 6.0;
 const DOWN: f64 = 11.0;
 /// The most a name takes: the menu has all of it.
 const NAME: f64 = 120.0;
-/// What the tabs keep before the profile says its name, as beside the
-/// project's actions, and before the line of a page does.
-const NAMED: f64 = 320.0;
-const LINE: f64 = 420.0;
-
 /// What stands for a profile before its name: the first letter of one of the
 /// person's in its colour, a head for Default and the glasses of Private.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,29 +70,11 @@ impl Bar {
         Some((state.profile.as_str(), self.browsers.profile_name(&state.profile)?))
     }
 
-    /// The button of page `key` where it says its name, and how wide it is.
-    fn named_profile(&self, key: u32) -> i32 {
-        let name = self.page_profile(key).map_or(0, |(_, name)| self.wide(STYLE, name).min(self.px(NAME)));
-        self.px(PAD + MARK + GAP + GAP + DOWN + PAD) + name
-    }
-
-    /// How wide the button is in the strip, whose tabs begin at `x` and which
-    /// has room up to `end`: with its name, its mark alone, or not there, where
-    /// the tabs would have less than `least`.
-    pub(super) fn profile_room(&self, key: u32, x: i32, end: i32, least: i32) -> Option<i32> {
-        self.page_profile(key)?;
-        let (named, side) = (self.named_profile(key), self.px(size::TAB));
-        if end - x - named >= self.px(NAMED) {
-            Some(named)
-        } else {
-            (end - x - side - self.px(4.) >= least).then_some(side)
-        }
-    }
-
-    /// The same on the line over a page.
-    pub(super) fn profile_on_line(&self, key: u32, line: Rect) -> Option<i32> {
-        self.page_profile(key)?;
-        Some(if line.width >= self.px(LINE) { self.named_profile(key) } else { self.px(20.) })
+    /// How wide the button of page `key` is where it says its name: none while
+    /// there is nothing to say.
+    pub(super) fn profile_wide(&self, key: u32) -> Option<i32> {
+        let (_, name) = self.page_profile(key)?;
+        Some(self.px(PAD + MARK + GAP + GAP + DOWN + PAD) + self.wide(STYLE, name).min(self.px(NAME)))
     }
 
     /// Draws it: a face where the pointer is.
@@ -112,12 +88,11 @@ impl Bar {
             p.fill(r, 7., c.hover);
         }
         let ink = if over { c.label } else { c.secondary };
-        let side = if r.height > p.px(22.) { MARK } else { 14. };
         if r.width <= r.height {
-            return sign.draw(&mut p, r, side, ink);
+            return sign.draw(&mut p, r, MARK, ink);
         }
         let mark = Rect { x: r.x + p.px(PAD), width: p.px(MARK), ..r };
-        sign.draw(&mut p, mark, side, ink);
+        sign.draw(&mut p, mark, MARK, ink);
         let x = mark.x + mark.width + p.px(GAP);
         let down = Rect { x: r.x + r.width - p.px(PAD + DOWN), width: p.px(DOWN), ..r };
         p.text(Rect { x, width: down.x - p.px(GAP) - x + 1, ..r }, name, STYLE, Align::Start, ink);

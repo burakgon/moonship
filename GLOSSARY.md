@@ -115,7 +115,7 @@ A program of the work on a computer that listens on one of its ports: one that r
 _Avoid_: listener, port
 
 **Tab**:
-A way to select a Terminal, a Split, a browser page or a file in the workspace in front.
+A way to select a Terminal, a Split, the **Browser** or a file in the workspace in front.
 _Avoid_: window, page
 
 **Pane**:
@@ -515,6 +515,10 @@ The one **Run**, at wake, for the times a computer slept through.
 **Welcome page**:
 The page of first steps, shown at a first start and from Help ▸ Welcome…: the agents, with those that are a **Chat** through the **Agent Client Protocol** under More agents, chat or terminal, the look, alerts, the `moonship` command, a first Project and other devices. Each step can be skipped.
 _Avoid_: onboarding, wizard
+
+**Browser**:
+The pages of a **Project**, behind one Tab at the end of its other ones, with a line of its own over them: their tabs, the page's **Browser profile** and tools, and where the Browser stands: as a Tab, beside a session or alone in the window (ADR-0089). The tab of a page is said with the word page.
+_Avoid_: web view, web pane, preview
 
 **Browser profile**:
 A set of browser pages that share cookies, storage and cache with each other and with no other, kept by the computer they were made on, and open to the agents the user chose (ADR-0088). Always called by both words: a **Profile** is an Agent's.

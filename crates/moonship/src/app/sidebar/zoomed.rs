@@ -1,6 +1,7 @@
-//! One Pane of a split, a Terminal, a chat or a page, zoomed to fill the
-//! Main area: a line over it says so, and which of how many it is, and leads
-//! back to them all. The line is there only while one is zoomed.
+//! One Pane of a split, a Terminal or a chat, zoomed to fill the Main area,
+//! before the browser beside it too: a line over it says so, and which of how
+//! many it is, and leads back to them all. The line is there only while one is
+//! zoomed. The browser itself has the whole window instead (`filled`).
 use super::*;
 use crate::app::look::{self, State as Look};
 use crate::app::{menus::Command, shortcuts};
@@ -16,9 +17,9 @@ impl Bar {
             self.lay_out_main();
             return true;
         }
-        let Some(front) = self.selection() else { return false };
-        let members = self.split_ids();
-        if members.len() < 2 {
+        let Some(front) = self.selection().filter(|&id| self.browsers.page(id).is_none()) else { return false };
+        let members = self.split_of(front);
+        if self.zoomed_among(&members) < 2 {
             return false;
         }
         self.zoomed = Some((front, members));
@@ -26,7 +27,13 @@ impl Bar {
         true
     }
 
-    /// The Pane zoomed, by its Terminal or its page's row key.
+    /// How many stand beside each other with it: the Panes of its tab, and the
+    /// browser where that stands beside them.
+    fn zoomed_among(&self, members: &[u32]) -> usize {
+        members.len() + usize::from(self.browser_by.is_some())
+    }
+
+    /// The Pane zoomed, by its Terminal.
     pub fn zoomed_pane(&self) -> Option<u32> {
         self.zoomed.as_ref().map(|&(id, _)| id)
     }
@@ -34,28 +41,23 @@ impl Bar {
     /// The Pane zoomed, and the line over it, unless a document or the page
     /// new work is written on stands over both.
     pub(super) fn zoom_line(&self) -> Option<(u32, Rect)> {
-        // One that fills the window has the way back in the strip.
-        Some((self.zoomed_pane().filter(|_| self.filled.is_none() && self.new_work.is_none() && !self.file_replaces_terminal())?, self.zoom_line))
+        Some((self.zoomed_pane().filter(|_| self.new_work.is_none() && !self.file_replaces_terminal())?, self.zoom_line))
     }
 
-    /// Ends the zoom once another is in front, or its split is another; and
-    /// takes the room of its line out of `area`.
+    /// Ends the zoom once another is in front, or its split is another, or
+    /// nothing stands beside it any more; and takes the room of its line out of
+    /// `area`.
     pub(super) fn settle_zoom(&mut self, area: &mut Rect) {
         if let Some((id, members)) = &self.zoomed
-            && (self.selection() != Some(*id) || self.split_of(*id) != *members)
+            && (self.selection() != Some(*id) || self.split_of(*id) != *members || self.zoomed_among(members) < 2)
         {
             self.zoomed = None;
         }
-        if self.zoomed.is_some() && self.filled.is_none() {
+        if self.zoomed.is_some() {
             let height = self.px(size::HEADER).min(area.height);
             self.zoom_line = Rect { height, ..*area };
             (area.y, area.height) = (area.y + height, area.height - height);
         }
-    }
-
-    /// The page zoomed.
-    pub(super) fn zoomed_page(&self) -> Option<u32> {
-        self.zoomed_pane().filter(|&id| self.browsers.page(id).is_some())
     }
 
     /// The button that leads back, with its keys where the line has room for
@@ -73,8 +75,10 @@ impl Bar {
     /// Which Pane it is of how many, in the order their tab names them.
     fn zoom_says(&self) -> Option<String> {
         let (id, members) = self.zoomed.as_ref()?;
-        let at = members.iter().position(|member| member == id)? + 1;
-        Some(format!("Zoomed · {at} of {} panes", members.len()))
+        // The browser at the left of them, or above, comes before them.
+        let before = self.browser_by.is_some_and(|(_, side)| matches!(side, Side::Left | Side::Up));
+        let at = members.iter().position(|member| member == id)? + 1 + usize::from(before);
+        Some(format!("Zoomed · {at} of {} panes", self.zoomed_among(members)))
     }
 
     fn zoom_wide(&self, words: &str) -> i32 {
@@ -89,15 +93,11 @@ impl Bar {
         let c = &theme.chrome;
         let rule = self.px(0.5).max(1);
         marks.push(filled(Rect { y: line.y + line.height - rule, height: rule, ..line }, 0., self.scale, c.rule));
-        let end = self.draw_page_marks(id, line, button.x - self.px(8.), theme, marks);
+        let end = button.x - self.px(8.);
         let mark = Rect { x: line.x + self.px(12.), width: self.px(13.), ..line };
-        if self.browsers.page(id).is_some() {
-            self.page_icon(id, mark, 13., true, theme, marks);
-        } else {
-            let (icon, ink) = self.icon(id, theme);
-            Paint { marks, scale: self.scale }.sized(mark, icon, 13., ink);
-        }
+        let (icon, ink) = self.icon(id, theme);
         let mut p = Paint { marks, scale: self.scale };
+        p.sized(mark, icon, 13., ink);
         let (x, gap) = (line.x + p.px(32.), p.px(8.));
         let (name, says_wide) = (self.pane_title(id), self.zoom_wide(&says));
         // The name keeps a few letters, or goes.
@@ -180,33 +180,36 @@ mod tests {
         assert_eq!(bar.panes()[0].part, area);
     }
 
+    /// The browser beside a session gives its room to that one while it is
+    /// zoomed, whatever goes on in it meanwhile.
     #[test]
-    fn a_page_beside_a_terminal_is_zoomed_as_a_pane_is_and_keeps_its_menu_and_marks() {
+    fn a_session_is_zoomed_over_the_browser_beside_it_and_the_browser_never_is() {
         let mut bar = window(&[1, 2], (1800, 900));
-        let (key, _) = bar.open_page(700, 1, Opening::Link(1));
-        bar.browsers.set_state(700, r#"{"sound":true,"errors":2}"#);
-        bar.look_at(key);
         let area = bar.main_area();
-        assert!(bar.toggle_zoom());
-        let (line, scene) = (place(&bar, &format!("zoomed {key}")).unwrap(), bar.describe());
-        assert!(scene.contains(" Zoomed · 2 of 2 panes\n"), "{scene}");
-        let [slot] = bar.browsers.slots[..] else { panic!("{:?}", bar.browsers.slots) };
-        assert_eq!((slot.key, slot.page_rect(), slot.header()), (key, Rect { y: area.y + 26, height: area.height - 26, ..area }, None));
-        assert!(bar.panes().is_empty());
-        // Its menu is in the strip, as that of a page in a tab of its own; its
-        // errors and its sound are on the line, before what leads back.
-        let marks = ["page-menu", "page-errors", "page-sound"].map(|name| place(&bar, &format!("button {key}.{name}")).unwrap());
-        assert!(marks[0].y < line.y && marks[1].y >= line.y && marks[2].x < marks[1].x, "{marks:?}");
-        assert!(marks[1].x + marks[1].width < place(&bar, "button unzoom").unwrap().x);
-        assert_eq!(bar.button_at(middle(marks[2]).0, middle(marks[2]).1), Some(Button::PageSound(key)));
-        // The Terminal beside it, and from there the page.
-        assert_eq!(bar.pane_in(Side::Left), Some(1));
+        let (key, _) = bar.open_page(700, 1, Opening::Tab);
+        bar.look_at(key);
+        assert!(bar.stand_browser(true, None) && !bar.toggle_zoom());
+        let beside = bar.browsers.slot.unwrap();
         bar.look_at(1);
-        assert!(bar.zoomed.is_none() && bar.browsers.slots.len() == 1);
-        assert!(bar.toggle_zoom() && bar.browsers.slots.is_empty());
-        assert_eq!((bar.panes()[0].id, bar.pane_in(Side::Right)), (1, Some(key)));
-        // The page closed, the Terminal is alone.
-        bar.browsers.close(700, None);
+        assert!(bar.toggle_zoom() && bar.browsers.slot.is_none());
+        assert!(bar.describe().contains(" Zoomed · 1 of 2 panes\n"), "{}", bar.describe());
+        assert_eq!((bar.panes()[0].id, bar.panes()[0].part), (1, Rect { y: area.y + 26, height: area.height - 26, ..area }));
+        assert_eq!((bar.pane_in(Side::Right), bar.pane_in(Side::Left)), (Some(key), None));
+        // Another page that an agent opens behind it changes nothing.
+        bar.open_page(701, 1, Opening::Agent);
+        assert_eq!((bar.zoomed_pane(), bar.page_of_tab()), (Some(1), Some(key)));
+        // The keys in the browser end it, and both are there as before.
+        bar.look_at(key);
+        assert!(bar.zoomed.is_none() && bar.browsers.slot == Some(beside) && bar.panes().len() == 1);
+        // The browser at the left counts before the session.
+        assert!(bar.stand_browser(true, Some(Side::Left)));
+        bar.look_at(1);
+        assert!(bar.toggle_zoom() && bar.describe().contains(" Zoomed · 2 of 2 panes\n"));
+        // Its pages closed, the session is alone and has nothing to be zoomed
+        // from.
+        for number in [700, 701] {
+            bar.browsers.close(number);
+        }
         bar.lay_out((1800, 900), 1.0);
         assert!(bar.zoomed.is_none() && bar.panes()[0].part == area);
     }

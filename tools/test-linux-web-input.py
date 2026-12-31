@@ -227,10 +227,13 @@ def check_sign_in(web, xdo, server, app, named, windows):
     site asks takes the question along, and not the App."""
     door = f"http://127.0.0.1:{server.server_port}/members"
 
-    def knock(path, *how):
+    def knock(path, shown=True):
+        # What an agent opens waits behind what the person looks at.
         before = len(server.knocks)
-        page = str(web("open", *how, door + path))
+        page = str(web("open", door + path))
         retry(lambda: len(server.knocks) > before)
+        if shown:
+            web("show", page)
         return page
 
     def answer(*keys):
@@ -242,7 +245,7 @@ def check_sign_in(web, xdo, server, app, named, windows):
     def shows(page, title):
         retry(lambda: web("eval", page, "document.title") == title)
 
-    page = knock("/closed")
+    page = knock("/closed", shown=False)
     time.sleep(1)
     web("close", page)
     time.sleep(1)
@@ -252,7 +255,7 @@ def check_sign_in(web, xdo, server, app, named, windows):
     page = knock("/cancelled")
     answer("Escape")
     shows(page, "Not let in")
-    behind = knock("/behind", "--background")
+    behind = knock("/behind", shown=False)
     time.sleep(1)
     assert not named("Sign In"), "a page that nobody sees asked for a password"
     web("show", behind)
@@ -360,8 +363,8 @@ def exercise(cli, home, server, listener):
                     if ask("link").strip() == "ok " + url:
                         return x, y
 
-            # A link's page stands beside its Terminal where both keep 480
-            # points: the sidebar and the right panel make way for it.
+            # The browser stands beside a Terminal where both keep 480 points:
+            # the sidebar and the right panel make way for it.
             def make_room():
                 scene = ask("describe")
                 for button, shown in (("sidebar", "\nedge sidebar "), ("panel", "\npanel right ")):
@@ -378,6 +381,11 @@ def exercise(cli, home, server, listener):
             retry(lambda: any(p["title"] == "Mouse input" for p in web("list")))
             page = str(web("list")[0]["page"])
             retry(lambda: rect("browser-pane", page))
+            # The link is in front in the browser's own tab: beside the Terminal
+            # each of the two takes what is meant for it.
+            bx, by, bw, bh = rect("button", "browser.beside")
+            ask(f"click {bx + bw // 2} {by + bh // 2}")
+            retry(lambda: rect("pane"))
             time.sleep(1.5)
             check_sandbox(app.pid)
             # Chromium shares GTK's settings with the window. The desktop of
@@ -428,6 +436,7 @@ def exercise(cli, home, server, listener):
             assert reopened != page
             retry(lambda: any(p["title"] == "Mouse input" for p in web("list")))
             web("wait", reopened, "#target")
+            web("show", reopened)
             px, py, pw, ph = retry(lambda: rect("browser-pane", reopened))
             click(px + pw // 2, py + ph // 2)
             check_keys(web, reopened, xdo, out)

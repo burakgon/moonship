@@ -524,7 +524,7 @@ pub const TOPICS: &[Topic] = &[
         commands: &[
             "browser status",
             "browser list",
-            "browser open --background URL",
+            "browser open URL",
             "browser profiles",
             "browser open --profile NAME URL",
             "browser snapshot PAGE",

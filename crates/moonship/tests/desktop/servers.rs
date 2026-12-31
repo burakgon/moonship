@@ -268,8 +268,8 @@ fn a_server_of_another_computer_is_found_and_opened_with_this_one_in_front() {
     until(|| app.ask("page done").contains(&format!("open-in @studio 1 http://127.0.0.1:{}/", server.port)));
 }
 
-/// A server of another computer opens in that one's browser, in Moonship
-/// beside the Terminal it was pressed in and by the address it has there; and
+/// A server of another computer opens in that one's browser, in Moonship in
+/// front of the Terminal it was pressed in and by the address it has there; and
 /// in the default browser with Shift, through a port of this computer, never
 /// as this computer's own localhost.
 #[test]

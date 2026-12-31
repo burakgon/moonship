@@ -1,64 +1,52 @@
-//! A page of the browser that fills the window under the strip, with one press
-//! of its button or of its keys: the list, the panel and what it stands beside
-//! are away for as long, and none of that is what the person chose for them.
-//! The same press brings all back, and so does another tab in front.
+//! The browser that fills the window alone, with one press of its button or of
+//! its keys: the list, the panel and the sessions are away for as long, and
+//! none of that is what the person chose for them. Its head stands at the
+//! window's top then, and has the way back in words. The same keys bring all
+//! back, and so does a session, a file or new work in front; another of its
+//! pages does not.
 use super::*;
 
-/// The page, by its row key, and whether it was zoomed over what it stands
-/// beside for this.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Filled {
-    key: u32,
-    zoomed: bool,
-}
-
 impl Bar {
-    /// The page in front fills the window, or goes back to its place. Whether
-    /// that changed anything.
+    /// The browser in front fills the window, or goes back to its place: `key`
+    /// is the page of it that has the keys. Whether that changed anything.
     pub fn fill(&mut self, key: u32) -> bool {
-        if self.selection() != Some(key) || self.browsers.page(key).is_none() || self.new_work.is_some() {
+        if self.selection() != Some(key) || self.browsers.page(key).is_none() || self.is_elsewhere(key) || self.stands_before_browser() {
             return false;
         }
         if !self.unfill() {
-            let zoomed = self.browsers.host(key).is_some() && self.zoomed_page() != Some(key);
-            if zoomed {
-                self.zoomed = Some((key, self.split_ids()));
-            }
-            self.filled = Some(Filled { key, zoomed });
+            self.zoomed = None;
+            self.filled = Some(self.strip_key());
             self.lay_out(self.size, self.scale);
         }
         true
     }
 
-    /// The page that fills the window.
+    /// The page that the window shows alone.
     pub fn fills(&self) -> Option<u32> {
-        self.filled.map(|filled| filled.key)
+        self.filled.as_ref().and(self.browsers.slot).map(|slot| slot.key)
     }
 
-    /// Whether `key` does, or could: the button that says which.
-    pub(super) fn fill_button(&self, key: u32) -> Button {
-        if self.fills() == Some(key) { Button::PageBack(key) } else { Button::PageFill(key) }
-    }
-
-    /// What stands around the page comes back. Whether one filled the window.
+    /// What stands around the browser comes back. Whether it filled the
+    /// window.
     pub fn unfill(&mut self) -> bool {
-        let Some(filled) = self.filled.take() else { return false };
-        if filled.zoomed {
-            self.zoomed = None;
+        if self.filled.take().is_none() {
+            return false;
         }
         self.lay_out(self.size, self.scale);
         true
     }
 
-    /// It ends once another is in front, or the split it stands in is another.
+    /// Something else is in front of the sessions and of the browser: a file,
+    /// beside them too, or the page new work is written on.
+    fn stands_before_browser(&self) -> bool {
+        self.new_work.is_some() || self.documents.iter().any(|document| document.active)
+    }
+
+    /// It ends once something else is in front, or the browser of another
+    /// project.
     pub(super) fn settle_filled(&mut self) {
-        if let Some(filled) = self.filled
-            && (self.selection() != Some(filled.key) || self.new_work.is_some() || filled.zoomed && self.zoomed_page() != Some(filled.key))
-        {
+        if self.filled.is_some() && (self.browsers.selection().is_none() || self.stands_before_browser() || self.filled.as_ref() != Some(&self.strip_key())) {
             self.filled = None;
-            if filled.zoomed {
-                self.zoomed = None;
-            }
         }
     }
 }
@@ -69,45 +57,66 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_page_fills_the_window_from_its_line_and_its_own_button_brings_all_back() {
-        let mut bar = window(&[1, 2], (1800, 900));
-        let (key, _) = bar.open_page(700, 1, Opening::Link(1));
-        bar.look_at(key);
-        let before = bar.describe();
-        let at = |bar: &Bar, name: &str| place(bar, &format!("button {key}.{name}"));
-        let button = at(&bar, "page-fill").unwrap();
-        assert_eq!(bar.button_at(middle(button).0, middle(button).1), Some(Button::PageFill(key)));
-        // Only what is in front fills it.
-        assert!(!bar.fill(1) && bar.fills().is_none());
-        assert!(bar.fill(key) && bar.fills() == Some(key));
-        let [slot] = bar.browsers.slots[..] else { panic!("{:?}", bar.browsers.slots) };
-        assert!(slot.page_rect().x < 20 && slot.page_rect().width > 1760, "{slot:?}");
-        assert!(bar.panes().is_empty() && !bar.describe().contains("\nworkspace "), "{}", bar.describe());
-        assert!(at(&bar, "page-fill").is_none());
-        let button = at(&bar, "page-back").unwrap();
-        assert_eq!(bar.button_at(middle(button).0, middle(button).1), Some(Button::PageBack(key)));
-        assert!(bar.fill(key) && bar.fills().is_none());
-        assert_eq!(bar.describe(), before);
-        // Another one in front ends it, and nothing of it is left.
-        assert!(bar.fill(key));
-        bar.look_at(2);
-        bar.lay_out((1800, 900), 1.0);
-        assert!(bar.fills().is_none() && bar.zoomed.is_none() && !bar.unfill());
-        bar.look_at(key);
-        bar.lay_out((1800, 900), 1.0);
-        assert_eq!(bar.describe(), before);
+    fn the_browser_fills_the_window_alone_from_its_button_and_has_the_way_back_in_its_head() {
+        for beside in [false, true] {
+            let mut bar = window(&[1, 2], (1800, 900));
+            let (first, _) = bar.open_page(700, 1, Opening::Tab);
+            let (second, _) = bar.open_page(701, 1, Opening::Tab);
+            bar.look_at(second);
+            if beside {
+                assert!(bar.stand_browser(true, None));
+            }
+            let before = bar.describe();
+            let button = place(&bar, "button browser.fill").unwrap();
+            assert_eq!(bar.button_at(middle(button).0, middle(button).1), Some(Button::BrowserFill));
+            // Only the browser fills it, and only where it has the keys.
+            assert!(!bar.fill(1) && !bar.fill(first) && bar.fills().is_none());
+            assert!(bar.fill(second) && bar.fills() == Some(second));
+            let scene = bar.describe();
+            for away in ["\ntab ", "\ntab-browser ", "\nworkspace ", "\nbutton sidebar ", "\nbutton browser.beside ", "\nbutton browser.close ", "\nbutton new-tab ", "\nbrowser-divider "] {
+                assert!(!scene.contains(away), "{away:?}: {scene}");
+            }
+            let slot = bar.browsers.slot.unwrap();
+            assert!(bar.panes().is_empty() && slot.page_rect().x < 20 && slot.page_rect().width > 1760, "{slot:?}");
+            // Its pages have the window's top, where the sessions' tabs were.
+            let head = place(&bar, "browser-head 701").unwrap();
+            assert_eq!((head, slot.page_rect().y), (bar.strip(), head.y + head.height));
+            assert_eq!(bar.page_tabs().iter().map(|&(key, _)| key).collect::<Vec<_>>(), [first, second]);
+            // Another of its pages leaves it so.
+            bar.look_at(first);
+            assert_eq!(bar.fills(), Some(first));
+            bar.look_at(second);
+            let button = place(&bar, "button browser.back").unwrap();
+            assert_eq!(bar.button_at(middle(button).0, middle(button).1), Some(Button::BrowserBack));
+            assert!(bar.fill(second) && bar.fills().is_none());
+            assert_eq!(bar.describe(), before);
+            // A session in front ends it, and nothing of it is left.
+            assert!(bar.fill(second));
+            bar.look_at(2);
+            assert!(bar.fills().is_none() && !bar.unfill() && !bar.panes().is_empty());
+        }
     }
 
-    /// A page in a tab of its own has the button in the strip.
+    /// Its head is where a person takes hold of the window then, but for its
+    /// tabs and its buttons.
     #[test]
-    fn a_page_in_a_tab_fills_the_window_from_the_strip() {
-        let mut bar = window(&[1, 2], (1800, 900));
+    fn a_window_that_the_browser_fills_is_moved_by_the_free_room_of_its_head() {
+        let mut bar = window(&[1], (1400, 900));
         let (key, _) = bar.open_page(700, 1, Opening::Tab);
         bar.look_at(key);
-        let (button, area) = (place(&bar, &format!("button {key}.page-fill")).unwrap(), bar.main_area());
-        assert_eq!(bar.button_at(middle(button).0, middle(button).1), Some(Button::PageFill(key)));
-        assert!(bar.fill(key) && bar.main_area().width > area.width);
-        assert!(place(&bar, &format!("button {key}.page-back")).is_some() && !bar.describe().contains("zoomed"), "{}", bar.describe());
-        assert!(bar.unfill() && bar.main_area() == area);
+        let head = bar.browsers.slot.unwrap().head_rect();
+        let free = |bar: &Bar| (f64::from(bar.head.free.x + 20), f64::from(bar.browsers.slot.unwrap().head_rect().y + 16));
+        assert!(head.contains(free(&bar).0, free(&bar).1) && !bar.moves_window(free(&bar).0, free(&bar).1));
+        assert!(bar.fill(key));
+        let (x, y) = free(&bar);
+        assert!(bar.moves_window(x, y) && bar.strip_free() == Some(bar.head.free));
+        let (_, tab) = bar.page_tabs()[0];
+        assert!(!bar.moves_window(middle(tab).0, middle(tab).1));
+        assert!(!bar.moves_window(middle(place(&bar, "button browser.new").unwrap()).0, y));
+        // A file in front of it ends it, beside it too.
+        let file = documents::Document { key: 9, review: false, pull: false, path: "/Code/orbit/README.md".into(), edited: false, active: true, split: None };
+        bar.set_documents(vec![file]);
+        bar.lay_out((1400, 900), 1.0);
+        assert!(bar.fills().is_none() && !bar.fill(key));
     }
 }

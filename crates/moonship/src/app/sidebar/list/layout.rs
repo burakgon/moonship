@@ -347,7 +347,7 @@ impl Bar {
         }
         // The page new work is written on lights the row it is of, and none
         // of an agent there.
-        let focus = self.selection().filter(|_| self.new_work.is_none());
+        let focus = self.session_in_front().filter(|_| self.new_work.is_none());
         let rest = |entry: &Entry| !focus.is_some_and(|focus| entry.has_row(focus)) && self.shows(&entry.workspace);
         match kind {
             Kind::Helper(_, _, at) => entry.helpers.get(at).is_some_and(|helper| focus == Some(helper.terminal)),
@@ -364,7 +364,7 @@ impl Bar {
     /// How what is in front was put away, where it was: by itself, or with the
     /// work it is in.
     fn front_put(&self, group: &Group, first: usize) -> Option<Put> {
-        let focus = self.selection().filter(|_| self.new_work.is_none());
+        let focus = self.session_in_front().filter(|_| self.new_work.is_none());
         let put = |entry: &Entry| {
             let agent = entry.agents.iter().find(|agent| Some(agent.terminal) == focus);
             entry.put.or_else(|| agent?.put)
@@ -376,7 +376,7 @@ impl Bar {
     /// is lit: not one of its Helpers, which has a row of its own.
     pub(super) fn holds_front(&self, entry: &Entry) -> bool {
         let helps = |id: u32| entry.helpers.iter().any(|helper| helper.terminal == id);
-        self.shows(&entry.workspace) && (self.new_work.is_some() || self.selection().is_some_and(|id| !helps(id)))
+        self.shows(&entry.workspace) && (self.new_work.is_some() || self.session_in_front().is_some_and(|id| !helps(id)))
     }
 
     /// Where the name of a workspace of a computer stands.

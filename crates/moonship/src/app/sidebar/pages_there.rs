@@ -1,7 +1,7 @@
 //! The pages of a computer's browser that other windows show (ADR-0073):
-//! each is a quiet tab in its workspace here, which says where it is open
-//! and comes over with a press. And the line over the pages of a computer
-//! that does not answer, which stay as they were last seen.
+//! each is a quiet tab in the browser here, which says where it is open and
+//! comes over with a press. And the line over the pages of a computer that does
+//! not answer, which stay as they were last seen.
 use super::*;
 use crate::app::shown::{Row, There};
 
@@ -65,7 +65,7 @@ impl Bar {
 
     /// Whether a page in sight says that.
     pub fn says_away(&self) -> bool {
-        self.lost.is_some() && self.pages_in_sight().iter().any(|slot| slot.notice > 0)
+        self.lost.is_some() && self.page_in_sight().is_some_and(|slot| slot.notice > 0)
     }
 
     /// The button of that line, at its end.
@@ -108,10 +108,12 @@ mod tests {
         let mut bar = window(&[1, 2], (1400, 800));
         assert!(!bar.pages_there(&[]));
         assert!(bar.pages_there(&[there(7, 1, "console")]) && !bar.pages_there(&[there(7, 1, "console")]));
-        let [1, key, 2] = bar.tab_order()[..] else { panic!("no tab for it: {:?}", bar.tab_order()) };
+        let [1, 2, key] = bar.tab_order()[..] else { panic!("no tab for it: {:?}", bar.tab_order()) };
         assert!(bar.is_elsewhere(key) && !bar.is_elsewhere(1));
-        assert_eq!((bar.name(key).as_ref(), bar.page_agents(key).as_str()), ("console", "on studio"));
-        assert!(bar.tab_moves(key).right.is_err() && bar.tab_moves(key).bottom.is_err());
+        assert_eq!((bar.name(key).as_ref(), bar.page_place(key).as_deref()), ("console", Some("on studio")));
+        // The browser has a tab for it, and nothing that stands beside a
+        // session before the page is here.
+        assert!(bar.browser_tab().is_some() && bar.page_of_tab() == Some(key) && !bar.can_stand_beside());
         // It has no place of its own to come back to, nor does it count among
         // the pages here.
         assert_eq!((bar.last_page(), bar.page_news("studio")), (None, Some(vec![])));
@@ -136,9 +138,9 @@ mod tests {
         let (key, _) = bar.open_page(501, 1, Opening::Tab);
         bar.browsers.set_state(501, r#"{"profile":"@studio"}"#);
         bar.look_at(key);
-        assert!(!bar.says_away() && bar.browsers.slots[0].notice == 0);
+        assert!(!bar.says_away() && bar.browsers.slot.unwrap().notice == 0);
         assert!(bar.tell_away(Some(("studio does not answer. Retrying…".into(), Some("Try Again")))));
-        assert!(bar.says_away() && bar.browsers.slots[0].notice > 0);
+        assert!(bar.says_away() && bar.browsers.slot.unwrap().notice > 0);
         let again = place(&bar, &format!("button {key}.reach")).expect("its button");
         let middle = (f64::from(again.x + again.width / 2), f64::from(again.y + again.height / 2));
         assert_eq!(bar.button_at(middle.0, middle.1), Some(Button::PageReach(key)));

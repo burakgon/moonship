@@ -48,6 +48,11 @@ typedef NS_ENUM(unsigned, PageNews) {
 }
 @property(nonatomic) int number;
 @property(nonatomic, copy) NSString *title, *address;
+// The pictures that its site names for its tab, the one Chromium is asked for
+// among them, and what came of it: width, height and pixels.
+@property(nonatomic, copy) NSArray<NSString *> *icons;
+@property(nonatomic) NSUInteger iconAsked;
+@property(nonatomic, copy) NSString *icon;
 @property(nonatomic, weak) NSWindow *nativeWindow;
 // The view of the window that has it, and where that one shows it, in
 // points from its top left, with the card's bottom corners it reaches.

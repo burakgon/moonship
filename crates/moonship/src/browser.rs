@@ -16,7 +16,6 @@ const HELP: &str = r#"Open a web page in Moonship from a Moonship Terminal.
 
 moonship browser status
 moonship browser open <http(s)://url>     print a new page id
-moonship browser open --background <url>  a tab behind; the keys stay where they are
 moonship browser open --profile <name> <url>  in that browser profile
 moonship browser list                      every open page, with its profile
 moonship browser profiles                  the browser profiles, and which are open to you
@@ -57,10 +56,10 @@ which profile that is. If a task needs one, tell the user what for.
 The person may look from another computer: a page then stands in the window
 there, which open and status say. It goes out from this computer all the same:
 localhost is this one.
-open puts the page beside your Terminal where there is room, else a tab
-behind; it never takes the keys. Each row in list has the Terminal that
-opened the page and whether it is shown. Use the numeric page id for a
-stable target. The current alias is the page this Terminal opened and saw
+open puts the page in the browser of your project, behind what the user looks
+at; show brings it in front when they want to see it. Each row in list has the
+Terminal that opened the page and whether it is shown. Use the numeric page id
+for a stable target. The current alias is the page this Terminal opened and saw
 last or, if none, the only page shown, which it may only read. The current
 flag marks that row. Use a numeric id to act on a page another Terminal
 opened. Chromium and extension screens are user-managed.

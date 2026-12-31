@@ -25,6 +25,8 @@ pub enum Icon {
     /// The panel at the window's left, and the one at its right.
     Sidebar,
     Panel,
+    /// One beside the other, as the browser beside a session.
+    Columns,
     /// A Terminal running a shell, or any program but an Agent.
     Prompt,
     /// An Agent: a star of four points, for one without a mark of its own.
@@ -402,6 +404,7 @@ fn shape(icon: Icon) -> Vec<Part> {
         Icon::Search => vec![ring((7.1, 7.1), 4.1), line([(10.2, 10.2), (13.2, 13.2)])],
         Icon::Sidebar => vec![window(), line([(6.4, 3.0), (6.4, 13.0)])],
         Icon::Panel => vec![window(), line([(9.6, 3.0), (9.6, 13.0)])],
+        Icon::Columns => vec![window(), line([(8.0, 3.0), (8.0, 13.0)])],
         Icon::Prompt => vec![line([(3.4, 4.4), (7.0, 8.0), (3.4, 11.6)]), line([(8.6, 11.8), (12.6, 11.8)])],
         Icon::Agent => {
             let tips = [(8.0, 1.8), (14.2, 8.0), (8.0, 14.2), (1.8, 8.0)];
@@ -770,7 +773,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 102] = [
+    const ALL: [Icon; 103] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -784,6 +787,7 @@ mod tests {
         Icon::Search,
         Icon::Sidebar,
         Icon::Panel,
+        Icon::Columns,
         Icon::Prompt,
         Icon::Agent,
         Icon::Claude,

@@ -2360,7 +2360,7 @@ impl App {
         let mut before = Vec::new();
         until(|| {
             std::thread::sleep(std::time::Duration::from_millis(60));
-            let strip: Vec<String> = self.scene().lines().filter(|line| ["tab ", "button ", "forms strip "].iter().any(|kind| line.starts_with(kind))).map(str::to_owned).collect();
+            let strip: Vec<String> = self.scene().lines().filter(|line| ["tab ", "tab-browser ", "page-tab ", "browser-", "button ", "forms strip "].iter().any(|kind| line.starts_with(kind))).map(str::to_owned).collect();
             let same = strip == before;
             before = strip;
             same

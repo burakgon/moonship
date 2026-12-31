@@ -163,7 +163,7 @@ use super::glyphs::{Glyphs, Size, Style};
 use super::menus::{self, Command};
 use super::pane::{self, Ask, Asker, Copied, Marked, Pane, lock};
 use super::renderer::{Align, Mark, Renderer};
-use super::sidebar::{self, Bar, Button, Divider, Rect};
+use super::sidebar::{self, Bar, Button, Divider, Rect, Tab};
 use super::theme::{DARK, LIGHT, Theme};
 use super::windows::{self, Role};
 use super::SCALE;
@@ -688,7 +688,7 @@ fn open(
         offers: Default::default(),
         webs: super::webs::Webs::new(control),
         titled: String::new(),
-        split_titled: false,
+        split_titled: page_split::SPLITS,
         windows_unfit: None,
         secured: false,
         setting_up: None,
@@ -1469,7 +1469,7 @@ pub(super) struct Viewer {
     titled: String,
     /// The Panes menu calls Split Right and Split Down the tab's moves
     /// while a page is in front (0.31).
-    split_titled: bool,
+    split_titled: page_split::Titles,
     /// Which commands of windows the menu bar was told to leave out.
     windows_unfit: Option<Vec<Command>>,
     /// Whether the keys are held for the App now, as Secure Keyboard Entry
@@ -2779,18 +2779,18 @@ impl Viewer {
                         Command::DividerRight => self.nudge(view, Side::Right),
                         Command::DividerUp => self.nudge(view, Side::Up),
                         Command::DividerDown => self.nudge(view, Side::Down),
+                        // The split of the session with the keys, else the
+                        // browser beside it.
                         Command::BalanceSplit => {
-                            if let Some(bar) = &mut self.bar && let Some(page) = bar.page_in_front()
-                                && let Some(slot) = bar.browsers.slots.iter().find(|s| s.page == page && s.line > 0 && !s.zoom).copied()
-                            {
-                                bar.browsers.resize(slot, None);
-                                self.place();
-                                view.request_frame();
-                            } else if let Some(bar) = &self.bar
-                                && let Some(id) = bar.focus()
-                                && bar.split_ids().len() > 1
-                            {
-                                let _ = self.requests.send((Request::Balance { id }, None));
+                            if let Some(bar) = &mut self.bar {
+                                let split = bar.selection().filter(|&id| bar.browsers.page(id).is_none() && bar.split_of(id).len() > 1);
+                                if let Some(id) = split {
+                                    let _ = self.requests.send((Request::Balance { id }, None));
+                                } else if let Some(slot) = bar.browsers.slot.filter(|slot| slot.side.is_some()) {
+                                    bar.resize_browser(slot, None);
+                                    self.place();
+                                    view.request_frame();
+                                }
                             }
                         }
                         Command::NavigateBack => self.navigate(view, -1),
@@ -3017,14 +3017,17 @@ impl Viewer {
                     self.pressed = None;
                 }
                 // A neutral press makes the parent key, but has no pane
-                // action of its own. Give its visible Terminal the keyboard.
+                // action of its own. The session beside the browser gets the
+                // keyboard then.
                 if mouse.kind == MouseKind::Down
                     && !self.starting.writing()
                     && matches!(target, None | Some(Pressed::BrowserDivider(_) | Pressed::Divider(_) | Pressed::Chrome | Pressed::Edge { .. }))
                     && let Some(bar) = &self.bar
-                    && let Some(host) = bar.browsers.selection().and_then(|key| bar.browsers.host(key))
+                    && bar.browsers.active.is_some()
+                    && bar.browser_is_beside()
+                    && let Some(id) = bar.focus()
                 {
-                    self.look_at(view, host);
+                    self.look_at(view, id);
                 }
                 self.point(mouse.x, mouse.y);
                 match target {
@@ -3070,7 +3073,8 @@ impl Viewer {
                             }
                             view.request_frame();
                         }
-                        MouseKind::Up if mouse.clicks == 2 => self.start_rename(view, Named::Tab(id)),
+                        // A page goes by its own title.
+                        MouseKind::Up if mouse.clicks == 2 && self.bar.as_ref().is_some_and(|bar| bar.browsers.page(id).is_none()) => self.start_rename(view, Named::Tab(id)),
                         MouseKind::Up => {
                             // A pull request in front goes behind its tab,
                             // with what was written in it (0.31).
@@ -3088,7 +3092,7 @@ impl Viewer {
                         let reset = mouse.kind == MouseKind::Down && mouse.clicks > 1;
                         if reset { self.pressed = None; }
                         if (reset || matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up)) && let Some(bar) = &mut self.bar {
-                            bar.browsers.resize(slot, (!reset).then_some((mouse.x,mouse.y)));
+                            bar.resize_browser(slot, (!reset).then_some((mouse.x, mouse.y)));
                             self.place();
                             view.request_frame();
                         }
@@ -3734,14 +3738,11 @@ impl Viewer {
             Some(bar) if bar.panel_grip(x, y) => {
                 Some(Pressed::Edge { at: x, width: f64::from(bar.panel()?.width) / self.glyphs.scale, right: true })
             }
-            Some(bar) if let Some(slot) = bar.browsers.slots.iter().find(|slot| slot.grabbed(x, y, self.glyphs.scale)) => {
-                Some(Pressed::BrowserDivider(*slot))
-            }
-            Some(bar) if let Some(id) = bar.tab_at(x, y) => {
-                let whole = bar.browsers.page(id).is_none();
-                Some(Pressed::Tab { id, at: (x, y), dragged: false, whole })
-            }
+            Some(bar) if let Some(slot) = bar.page_in_sight().filter(|slot| slot.grabbed(x, y, self.glyphs.scale)) => Some(Pressed::BrowserDivider(slot)),
+            Some(bar) if let Some(id) = bar.tab_at(x, y) => Some(Pressed::Tab { id, at: (x, y), dragged: false, whole: true }),
             Some(bar) if bar.moves_window(x, y) => Some(Pressed::Chrome),
+            // The browser by its tab or by its head, or one of its pages.
+            Some(bar) if let Some((id, whole)) = bar.browser_at(x, y) => Some(Pressed::Tab { id, at: (x, y), dragged: false, whole }),
             // The Terminals are behind the page new work is written on.
             Some(_) if self.starting.writing() => None,
             Some(bar) if let Some(divider) = bar.divider_at(x, y) => Some(Pressed::Divider(divider)),
@@ -4138,8 +4139,7 @@ impl Viewer {
     /// Step through the active workspace, wrapping at either end.
     fn step_terminal(&mut self, view: View, by: isize) {
         let Some(bar) = &self.bar else { return };
-        // A step takes no page from another window: a press does.
-        let ids: Vec<u32> = bar.tab_order().into_iter().filter(|&id| !bar.is_elsewhere(id)).collect();
+        let ids: Vec<u32> = bar.in_turn().into_iter().filter_map(|tab| if let Tab::Panes(ids) = tab { ids.first().copied() } else { None }).collect();
         let Some(at) = bar.selection().and_then(|focus| ids.iter().position(|&id| id == focus)) else { return };
         let id = ids[(at as isize + by).rem_euclid(ids.len() as isize) as usize];
         self.look_at(view, id);
@@ -4165,18 +4165,16 @@ impl Viewer {
         self.look_at(view, id);
     }
 
-    /// Moves a divider of the focused Pane a step toward `side`; the Core
-    /// tells the Split as it is then.
+    /// Moves a divider of the focused Pane a step toward `side`, or that of
+    /// the browser beside it; the Core tells the Split as it is then.
     fn nudge(&mut self, view: View, side: Side) {
-        if let Some(bar) = &mut self.bar && let Some(page) = bar.page_in_front()
-            && bar.browsers.nudge(page, side)
-        {
+        let Some(bar) = &mut self.bar else { return };
+        let request = if bar.browsers.active.is_some() { None } else { bar.nudge(side) };
+        if let Some(request) = request {
+            let _ = self.requests.send((request, None));
+        } else if bar.nudge_browser(side) {
             self.place();
             view.request_frame();
-            return;
-        }
-        if let Some(request) = self.bar.as_ref().and_then(|bar| bar.nudge(side)) {
-            let _ = self.requests.send((request, None));
         }
     }
 
@@ -4190,7 +4188,7 @@ impl Viewer {
     /// Zooms the focused Pane of a Split to fill the Main area, or puts it
     /// back.
     fn zoom_pane(&mut self, view: View) {
-        // A page fills the window, alone in its tab as well.
+        // The browser fills the window.
         if let Some(key) = self.bar.as_ref().and_then(|bar| bar.browsers.selection()) {
             return self.fill_window(view, key);
         }
@@ -4755,6 +4753,9 @@ impl Viewer {
         // In a narrow window the panel lies over everything the card shows.
         let veiled = self.bar.as_ref().is_some_and(|bar| bar.panel_over().is_some());
         let mut over = Vec::new();
+        if let Some(bar) = &self.bar {
+            bar.page_pictures(&self.theme, &mut over);
+        }
         // After how many of them the window's own buttons are drawn.
         let mut framed = 0;
         // First of what is over the Terminals, and so under every card: only

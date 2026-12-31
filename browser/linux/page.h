@@ -115,6 +115,11 @@ struct Page : std::enable_shared_from_this<Page> {
   GdkRectangle frame = {0, 0, 0, 0};
   unsigned corners = 0;
   std::string title, address, status;
+  // The pictures that its site names for its tab, the one Chromium is asked
+  // for among them, and what came of it: width, height and pixels.
+  std::vector<std::string> icons;
+  size_t iconAsked = 0;
+  std::string icon;
   // The profile it is in, as the window says it, and the other computer whose
   // browser that is of: empty for this one's.
   std::string profile = "default", computer;

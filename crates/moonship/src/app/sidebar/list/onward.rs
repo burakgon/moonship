@@ -62,7 +62,7 @@ impl Bar {
     /// it the nearest above. From where none of them is in front, the first.
     pub fn next_in_list(&self, leaving: &[(String, Row)]) -> Option<(String, u32)> {
         let stops = self.stops();
-        let front = self.selection().map(|id| self.root(id));
+        let front = self.session_in_front().map(|id| self.root(id));
         let row = self.row_in_front();
         let at = row.and_then(|(computer, row)| stops.iter().position(|stop| stop.of(&computer, &row))).unwrap_or(0);
         let here = |stop: &Stop| stop.computer == self.list.active && Some(stop.terminal) == front;

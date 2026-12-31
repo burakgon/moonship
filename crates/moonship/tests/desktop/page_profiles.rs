@@ -45,7 +45,9 @@ fn a_page_goes_into_another_profile_with_one_press_and_an_agent_has_it_where_tha
     // The Core says which agent asks: the window answers this one itself.
     until(|| agent.browser("profiles").0);
     let (number, _) = agent.opens("http://localhost:3000/flights");
-    until(|| pages(&mut app).len() == 1 && profile(&mut app) == "default");
+    until(|| pages(&mut app).len() == 1);
+    app.click("tab-browser strip");
+    until(|| profile(&mut app) == "default");
 
     let (key, menu) = press_profile(&mut app);
     assert_eq!(menu[..4], ["Default", "Private", "New Profile", "Browser Profiles…"], "{menu:?}");

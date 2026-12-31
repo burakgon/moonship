@@ -61,7 +61,9 @@ fn a_link_of_a_chat_opens_this_computers_pages_in_moonship_and_every_other_in_th
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1600 900");
     app.ask("page on");
+    // The page that the press before opened is in front of the chat.
     let press = |app: &mut App, row: &str, held: &str| {
+        app.click("tab 1");
         let (x, y) = words_of(app, row);
         app.ask(&format!("click {x} {y} 0{held}"));
     };
@@ -75,10 +77,12 @@ fn a_link_of_a_chat_opens_this_computers_pages_in_moonship_and_every_other_in_th
     press(&mut app, "talk-text i2", " shift");
     opened(&mut app, &[SERVER, NOTES], &[NOTES, SERVER]);
     // The menu of a link has both by name, first the one a press opens.
+    app.click("tab 1");
     let at = words_of(&mut app, "talk-text i2");
     assert_eq!(menu_at(&mut app, at)[..3], ["Open in Default Browser", "Open in Moonship", "Copy Link"]);
     app.choose("Open in Moonship");
     opened(&mut app, &[SERVER, NOTES, NOTES], &[NOTES, SERVER]);
+    app.click("tab 1");
     let at = words_of(&mut app, "talk-text i3");
     assert_eq!(menu_at(&mut app, at)[..3], ["Open in Moonship", "Open in Default Browser", "Copy Link"]);
     app.choose("Open in Default Browser");
@@ -133,6 +137,7 @@ fn a_link_in_a_terminal_opens_where_one_of_a_chat_does() {
     app.ask("resize 1600 900");
     app.ask("page on");
     let press = |app: &mut App, link: &str, held: &str| {
+        app.click("tab 1");
         let (x, y) = link_in_terminal(app, link);
         app.ask(&format!("click {x} {y} 0 {held}"));
     };
@@ -281,6 +286,7 @@ fn a_page_pressed_in_a_chat_of_another_computer_opens_here_as_one_of_its_termina
         until(|| app.row("studio.Orbit").is_some());
         app.back_to("studio.Orbit");
         see(app, "active-computer studio ");
+        app.click("tab 2");
         let (x, y) = words_of(app, row);
         app.ask(&format!("click {x} {y} 0{held}"));
     };
@@ -359,8 +365,8 @@ fn a_file_named_in_a_terminal_opens_in_files_and_a_picture_from_elsewhere_as_one
     assert!(app.scene().contains("\nfiles-lines 3 "), "{}", app.scene());
 }
 
-/// A file beside the Terminal makes way for the page too: it waits in its
-/// tab, and shows beside both once that is chosen.
+/// A file beside the Terminal makes way for the browser too: it waits in its
+/// tab, and stands beside what is in front once that is chosen.
 #[test]
 fn a_page_opened_from_a_terminal_takes_the_place_of_a_file_beside_it() {
     let host = Client::new();
@@ -381,13 +387,13 @@ fn a_page_opened_from_a_terminal_takes_the_place_of_a_file_beside_it() {
     opened(&mut app, &[SERVER], &[]);
     until(|| app.scene().contains("\nbrowser-pane ") && !app.scene().contains("\nfile-divider right "));
     let scene = app.scene();
-    assert!(scene.contains("\npane 1 ") && scene.lines().any(|line| line.starts_with("file-tab README.md ") && line.ends_with(" false false")), "{scene}");
-    // Its tab brings it back beside the Terminal, and the page stays drawn.
+    assert!(!scene.contains("\npane 1 ") && scene.lines().any(|line| line.starts_with("file-tab README.md ") && line.ends_with(" false false")), "{scene}");
+    // Its tab brings it back, and the page beside it stays drawn.
     let page = |app: &mut App| app.scene().lines().find(|line| line.starts_with("browser-pane ")).map(|line| line.ends_with(" covered"));
     app.click("file-tab README.md");
     see(&mut app, "\nfile-divider right ");
     assert_eq!(page(&mut app), Some(false), "{}", app.scene());
-    // In the Terminal's place it covers it.
+    // In its place it covers it.
     app.dock_file(false);
     until(|| !app.scene().contains("\nfile-divider right "));
     until(|| page(&mut app) == Some(true));

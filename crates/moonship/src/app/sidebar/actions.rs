@@ -144,12 +144,6 @@ impl Bar {
         end
     }
 
-    /// The page in front alone whose menu is in the one "…" the actions
-    /// fold into: two side by side would look the same.
-    pub fn page_folded(&self) -> Option<u32> {
-        self.place_of(Button::Folded).and_then(|_| self.page_alone())
-    }
-
     /// The mark before the action's name: how it stands, where it runs, its
     /// server is up, it failed or did its work; none while it waits to be
     /// run.
@@ -262,12 +256,12 @@ impl Bar {
             Button::OpenIn => self.editor.map(|name| hint(&format!("Open in {name}"), Command::OpenInEditor)),
             Button::Editors => Some("Open in another editor".into()),
             Button::Folded => {
-                let holds = if self.page_folded().is_some() { "This page, actions and Open In" } else { "Actions and Open In" };
+                const HOLDS: &str = "Actions and Open In";
                 Some(match self.button_action() {
-                    Some((action, state @ State::Running(_))) => format!("{} · {holds}", self.runs_at(action, state)),
-                    Some((action, State::Failed(_, code))) => format!("{} failed (exit {code}) · {holds}", action.name),
-                    Some((action, _)) => format!("{} · {holds}", hint(&format!("Run {}", action.name), Command::RunAction)),
-                    None => holds.into(),
+                    Some((action, state @ State::Running(_))) => format!("{} · {HOLDS}", self.runs_at(action, state)),
+                    Some((action, State::Failed(_, code))) => format!("{} failed (exit {code}) · {HOLDS}", action.name),
+                    Some((action, _)) => format!("{} · {HOLDS}", hint(&format!("Run {}", action.name), Command::RunAction)),
+                    None => HOLDS.into(),
                 })
             }
             _ => None,

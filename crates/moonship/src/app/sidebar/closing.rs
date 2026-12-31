@@ -69,12 +69,10 @@ impl Closing {
 
 /// How what is closed stood, for it to come back as it was.
 pub struct Stood {
-    /// What was in front, if it closed or stood beside a Terminal that did.
+    /// What was in front, if it closed.
     pub front: Option<u32>,
     /// The Pane zoomed among them, and its Split.
     zoomed: Option<(u32, Vec<u32>)>,
-    /// The pages that stood beside its Terminals.
-    beside: Vec<Was>,
 }
 
 impl Stood {
@@ -120,12 +118,11 @@ impl Bar {
         Some(ws.root.clone())
     }
 
-    /// How Terminals or a page stand that are about to close.
+    /// How Terminals or pages stand that are about to close.
     pub fn stood(&self, closing: &[u32]) -> Stood {
-        let front = self.selection().filter(|key| closing.contains(key) || self.browsers.host(*key).is_some_and(|host| closing.contains(&host)));
+        let front = self.selection().filter(|key| closing.contains(key));
         let zoomed = self.zoomed.clone().filter(|(id, _)| closing.contains(id));
-        let beside = closing.iter().filter_map(|&id| self.browsers.stands(self.browsers.beside(id)?)).collect();
-        Stood { front, zoomed, beside }
+        Stood { front, zoomed }
     }
 
     /// Takes Terminals out of everything shown, in the order they close, as
@@ -170,20 +167,6 @@ impl Bar {
         self.closing.along.retain(|id| !ids.contains(id));
         self.closing.facts.retain(|id, _| !ids.contains(id));
         lock(&self.told).changed = true;
-    }
-
-    /// Puts beside the Terminals that came back the pages that stood there,
-    /// unless they were moved since.
-    pub fn stand_again(&mut self, stood: &Stood) {
-        for was in &stood.beside {
-            let Dock::Beside(terminal) = was.dock else { continue };
-            let left = self.browsers.key(was.number).and_then(|key| self.browsers.dock_of(key)) == Some(Dock::Tab(Place::Last));
-            if left && self.sidebar.contains(terminal) && self.browsers.beside(terminal).is_none() {
-                self.browsers.dock(was.number, was.dock);
-                self.browsers.share_as(was.number, was);
-            }
-        }
-        self.lay_out(self.size, self.scale);
     }
 
     /// Shows a page again that was closed here, where it was: its row key.

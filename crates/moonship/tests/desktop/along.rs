@@ -4,7 +4,7 @@
 //! where one was here.
 use super::closing::{lives, press_offer, shell, toasts};
 use super::own_window::{kept_tabs, listed, main_window, numbers, open, project, within};
-use super::pages::{done, pages, tabs};
+use super::pages::{done, opens, page_tabs, pages, tabs};
 use super::shipping::{git_in, repository, shell_in};
 use super::talking::{COMMAND, OPTION, RUNNING, SHIFT, composer, first_in_view, one_question, play, press};
 use super::*;
@@ -699,18 +699,20 @@ fn pages_of_the_browser_go_along_and_an_agents_opens_where_the_agent_is() {
     let beside = terminal_in(&host, "Atlas", "Notes");
     until(|| app.row("local.Atlas").is_some());
     app.ask("focus in");
-    app.ask("page agent 1 http://localhost:5173/docs");
-    until(|| pages(&mut app).iter().any(|(.., place)| place == "beside 1 |"));
+    opens(&mut app, "agent 1 http://localhost:5173/docs");
     app.add_tab("Browser");
-    until(|| pages(&mut app).len() == 2);
-    let front = tabs(&mut app).1;
+    until(|| pages(&mut app).len() == 2 && page_tabs(&mut app).0.len() == 2);
+    // Beside the session, where it stands in the other window, too.
+    app.click("button browser.beside");
+    until(|| pages(&mut app).iter().all(|(.., place)| place == "beside |"));
+    let front = page_tabs(&mut app).1;
     let number = pages(&mut app).into_iter().find(|(key, ..)| *key == front).unwrap().1;
     app.ask(&format!("page point {number} 2"));
     see(&mut app, "\nbrowser-elements ");
     app.click("browser-elements-button note-1");
     app.ask("commit Make it");
     let note = |app: &mut App| app.scene().lines().find(|line| line.starts_with("browser-element 1 ")).and_then(|line| line.split_once("note=")).map(|(_, note)| note.to_owned());
-    let was = (pages(&mut app), tabs(&mut app));
+    let was = (pages(&mut app), page_tabs(&mut app), tabs(&mut app));
     round_trip(&mut app, &project(&host, "Orbit"));
 
     let own = open(&mut app, &project(&host, "Orbit"));
@@ -723,8 +725,9 @@ fn pages_of_the_browser_go_along_and_an_agents_opens_where_the_agent_is() {
         assert_eq!(note(app).as_deref(), Some("Make it"));
         app.ask("commit  blue");
         assert_eq!(note(app).as_deref(), Some("Make it blue"));
-        until(|| pages(app).iter().any(|(_, page, place)| *page == agents && place == "beside 2 |"));
-        assert_eq!((pages(app).into_iter().filter(|(_, page, _)| *page != agents).collect::<Vec<_>>(), tabs(app)), was);
+        until(|| pages(app).iter().any(|(_, page, place)| *page == agents && place == "beside |"));
+        assert_eq!((pages(app).into_iter().filter(|(_, page, _)| *page != agents).collect::<Vec<_>>(), tabs(app)), (was.0.clone(), was.2.clone()));
+        assert_eq!((page_tabs(app).0[..2].to_vec(), page_tabs(app).1), was.1);
         see(app, &format!("\nbrowser-pane {number} "));
         // The browser tells the window that has a page what becomes of it.
         app.ask(&format!("page title {number} Flight control"));

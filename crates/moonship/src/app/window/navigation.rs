@@ -123,7 +123,7 @@ impl Viewer {
             Some(Pressed::BrowserDivider(slot)) => {
                 had = true;
                 let Rect { x, y, width, height } = slot.divider;
-                bar.browsers.resize(slot, Some((f64::from(x) + f64::from(width) / 2., f64::from(y) + f64::from(height) / 2.)));
+                bar.resize_browser(slot, Some((f64::from(x) + f64::from(width) / 2., f64::from(y) + f64::from(height) / 2.)));
             }
             Some(Pressed::Tab { .. }) => had = true,
             _ => {}
@@ -318,7 +318,7 @@ impl Viewer {
                     return true;
                 }
                 if !left {
-                    let on_chrome = hit.is_some() || bar.owns(m.x) || bar.tab_at(m.x, m.y).is_some() || bar.document_at(m.x, m.y).is_some();
+                    let on_chrome = hit.is_some() || bar.owns(m.x) || bar.tab_at(m.x, m.y).is_some() || bar.browser_at(m.x, m.y).is_some() || bar.document_at(m.x, m.y).is_some();
                     return on_chrome && (self.context_menu(view, m.x, m.y, m.modifiers) || hit.is_some());
                 }
                 if let Some(Held::Button(button)) = hit
@@ -390,10 +390,21 @@ impl Viewer {
                 return;
             }
             Button::Close(id) => return self.close(view, id),
-            Button::Add | Button::More | Button::PageMenu(_) | Button::PageProfile(_) | Button::PageErrors(_) => return,
+            Button::Add | Button::More | Button::BrowserMore | Button::PageMenu(_) | Button::PageProfile(_) | Button::PageErrors(_) => return,
             Button::PageSound(_) | Button::PageSend(_) | Button::PageDone(_) => return self.press_page_mark(view, button),
             Button::PageReach(_) => return self.reach_again(view),
-            Button::PageFill(key) | Button::PageBack(key) => return self.fill_window(view, key),
+            Button::BrowserNew => Command::BrowserTab,
+            Button::BrowserBeside => {
+                let beside = self.bar.as_ref().is_some_and(Bar::browser_is_beside);
+                return self.stand_browser(view, !beside, None);
+            }
+            Button::BrowserFill | Button::BrowserBack => {
+                if let Some(key) = self.bar.as_ref().and_then(Bar::page_of_tab) {
+                    self.fill_window(view, key);
+                }
+                return;
+            }
+            Button::BrowserClose => return self.close_browser(view),
             Button::Run => return self.run_button(view),
             Button::OpenIn => return self.open_in_button(view),
             Button::OwnName | Button::Actions | Button::Editors | Button::Folded => return,

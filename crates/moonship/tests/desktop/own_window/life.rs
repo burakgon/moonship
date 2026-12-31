@@ -280,6 +280,7 @@ fn the_main_window_out_of_sight_shows_no_page_until_it_is_there_again() {
         let line = scene.lines().find(|line| line.starts_with(&format!("browser-pane {page} ")))?;
         Some(!line.ends_with(" covered"))
     };
+    app.ask(&format!("page show {first}"));
     until(|| shows(&mut app, &first) == Some(true));
     let own = open(&mut app, &project(&host, "Atlas"));
     keys_to(&mut app, Some(1));

@@ -127,8 +127,9 @@ address through AppKit. No other application or web content is queried.
 Since 0.1.11 all Moonship terminals can use every page. A single
 persistent request context covers manually opened pages, agent commands
 and popups. The user and agents can interact concurrently. An agent's
-`open` puts the page beside its own Terminal where there is room and no
-page stands, else a tab behind; it never takes the keyboard. A numeric
+`open` puts the page in the browser of its project, behind what the person
+looks at ([ADR-0089](0089-the-browser-of-a-project-is-one-tab-with-tabs-of-its-own.md));
+it never takes the keyboard. A numeric
 page ID is stable until closure. The current alias uses the page the
 caller opened and saw last or, when absent, the only page shown. Multiple
 possible targets require a page ID. The fallback only supports reads.

@@ -103,9 +103,9 @@ impl Bar {
         if self.new_work.is_some() || self.file_replaces_terminal() { &[] } else { &self.shown }
     }
 
-    /// The browser pages among them.
-    pub(super) fn pages_in_sight(&self) -> &[Slot] {
-        if self.new_work.is_some() || self.file_replaces_terminal() { &[] } else { &self.browsers.slots }
+    /// The browser, where that can be.
+    pub fn page_in_sight(&self) -> Option<Slot> {
+        self.browsers.slot.filter(|_| self.new_work.is_none() && !self.file_replaces_terminal())
     }
 
     pub fn open_documents(&self) -> &[Document] {
