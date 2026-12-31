@@ -1,5 +1,12 @@
 # Moonship release notes
 
+## 0.60.1 · 2026-12-31
+
+### The browser
+
+- Signing in to a site with a passkey no longer closes Moonship on a Mac. Choose Use a phone or tablet, allow Bluetooth once when macOS asks, and scan the QR code with your phone's camera.
+- Sites can use the camera and your location on a Mac, once you allow it. macOS had refused both without a word.
+
 ## 0.60.0 · 2026-12-31
 
 ### The browser
