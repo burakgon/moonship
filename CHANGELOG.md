@@ -1,5 +1,22 @@
 # Moonship release notes
 
+## 0.60.0 · 2026-12-31
+
+### The browser
+
+- The browser is one tab now, Browser, at the end of your sessions' tabs, and it has tabs of its own for its pages, each with its site's picture. One line over the page holds all that belongs to it, always in the same order: its pages, a new page, the profile, the page's tools, beside your session, the whole window, and close.
+- In the full window the browser is alone. No session's tab stands over it any more, and Exit Full Window leads back.
+- It stands beside your session only where you put it there, with its button or by dragging its tab to an edge, and stays while you go from one session of the project to the next.
+- A page that an agent opens waits in the browser and leaves what you look at alone. A dot on the tab says that an agent works there.
+- ⇧⌘B goes from your session to the browser and back. Its cross closes it with all its pages, and one Undo brings them back.
+- The sign-ins of your own browser come into a profile again after the window that asked for them was closed meanwhile. Until Moonship was opened anew, it only said that some were on their way.
+
+### Connections
+
+- After an update your other computers and phones are connected again at once. For up to half a minute nobody could come in.
+- Moonship asks your router for its port until it opens, always for the same one, and gives it back as it quits. Where your provider gives your home an address of its own, a phone then finds the computer from outside without Tailscale.
+- A phone or a computer that is not let in says so every time. Now and then it said that the computer did not answer.
+
 ## 0.59.0 · 2026-12-31
 
 ### The browser
