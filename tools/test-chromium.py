@@ -530,13 +530,19 @@ def check_look(ask, run, scene, key, state, page_state, url, folder):
         began(page, not own)
     ask(press)
     retry(lambda: not button() and now(page) == own)
-    # Two presses in one breath are two, and three are three.
+    # Two presses in one breath are two, and three are three. With each of them
+    # the page is asked what it sees, which takes a busy computer its time: what
+    # they come to is what stays.
     for times in (2, 3):
         for _ in range(times):
             ask(press)
-        time.sleep(.5)
-        chosen = times == 3
-        assert button() == (word[not own] if chosen else "") and (now(page) != own) == chosen, (times, button())
+
+        def there(chosen=times == 3):
+            return button() == (word[not own] if chosen else "") and (now(page) != own) == chosen
+
+        def stays():
+            return there() and not time.sleep(.5) and there()
+        retry(stays)
     ask(press)
     retry(lambda: not button() and now(page) == own)
     go("look?again")
