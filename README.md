@@ -1,12 +1,10 @@
-<!-- Safari works out each picture of a moving AVIF anew from the last whole one on, and is too slow for a long one. So Safari (the only one that knows inverted-colors) gets one of its own, with a whole picture every sixth, and a telephone gets upright ones. What knows no AVIF at all shows a picture that stands still. The addresses are whole ones: not everything that shows this page completes them. -->
+<!-- Safari works out each picture of a moving AVIF anew from the last whole one on, and is too slow for a long one. So Safari (the only one that knows inverted-colors) gets one of its own, with a whole picture every sixth. What knows no AVIF at all shows a picture that stands still. The addresses are whole ones: not everything that shows this page completes them. -->
 <p align="center">
   <a href="https://bgnresearch.com/moonship/#film">
     <picture>
-      <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/top-up-safari.avif">
-      <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/top-up.avif">
-      <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/top-safari.avif">
-      <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/top.avif">
-      <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/top.webp" width="100%" alt="Moonship’s window stands over a calm sea at night, before a huge moon. The window breaks like glass, and the agent’s words go on. A wall of text falls into the sea, and bars grow out of a chat. A handle draws the night over a bright day. Towers grow out of a telephone. At the end the name stands in the water: One chat. Whatever happens.">
+      <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/chart-safari.avif">
+      <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/chart.avif">
+      <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/chart.webp" width="100%" alt="A chat in Moonship. Claude answers with a wall of text. “Show me.” The words come loose, fly out of the window and pour into the bars of a chart, which stand far above it. Then the chart lies in the chat.">
     </picture>
   </a>
 </p>
@@ -14,9 +12,9 @@
 <h1 align="center">Moonship</h1>
 
 <p align="center">
-  <b>All your coding agents in one window.</b><br>
-  Claude Code, Codex, OpenCode, Pi, Antigravity and Gemini CLI.<br>
-  On your Mac, on Linux, on every computer you connect and on your phone.
+  <b>One chat. Every agent. Every computer.</b><br>
+  Claude Code, Codex, OpenCode, Pi, Antigravity and Gemini CLI in one window,<br>
+  with all your accounts, on your Mac, on Linux and on your phone.
 </p>
 
 <p align="center">
@@ -33,39 +31,66 @@
   Free and open source. No account. No telemetry.
 </p>
 
-## Agents that ask each other
+## It draws the answer
+
+Say “show me”, and an agent answers with a page: a chart you point at, a globe you turn, a table you sort, a screen you try. It stands right in the chat, on your phone too, and everything on it can be pressed. [Try a few in your browser](https://bgnresearch.com/moonship/#live)
+
+## Let them argue
 
 <picture>
-  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/argue-up-safari.avif">
-  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/argue-up.avif">
   <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/argue-safari.avif">
   <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/argue.avif">
-  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/argue.webp" width="100%" alt="Night, a calm sea, a huge moon. Claude is sure that the database is slow, and asks three other agents. Their windows land on the water. Codex says no. Pi says no. So does Gemini. Claude looks again, all three say yes, and it mends what was really wrong.">
+  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/argue.webp" width="100%" alt="“I say it is the database”, Claude says. “No”, says Codex: “The database takes 4 ms.” “No”, says Gemini: “38 prices, 38 requests.” “So one request for all 38?” asks Claude. Yes. Yes. And what they found out stands in the chat.">
 </picture>
 
-Tell Claude to ask the others. Codex, Pi and Gemini answer, each in a chat of its own under yours and on its own plan, and you can read every word they said. In a terminal it is one line: `moonship ask codex "Which edge case did I miss?"` [Commands and MCP](docs/agent-tools.md)
+Tell Claude to ask the others. Codex and Gemini answer, each in a chat of its own under yours and on its own plan, and you can read every word they said. In a terminal it is one line: `moonship ask codex "Which edge case did I miss?"` [Commands and MCP](docs/agent-tools.md)
 
-## Plan used up? Keep going
+## Claude to Codex. Same chat
 
 <picture>
-  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/limit-up-safari.avif">
-  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/limit-up.avif">
-  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/limit-safari.avif">
-  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/limit.avif">
-  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/limit.webp" width="100%" alt="The lights of the night go out: the weekly limit is used up. Continue as Work is pressed, the window turns round, and the same conversation goes on under another account.">
+  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/switch-safari.avif">
+  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/switch.avif">
+  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/switch.webp" width="100%" alt="In the menu of a chat with Claude Code somebody presses Go On Here with Codex. The words of the chat wind round Claude’s mark, it bursts, and out of it comes the mark of Codex with the same words. It gives them back to the chat and mends the fault.">
 </picture>
 
-Have two accounts of one agent, or five, and see what each plan has left. When a Claude Code plan runs out, the whole conversation goes on under another account with one press. Or it waits for the reset, and goes on by itself.
+**Go On Here with** hands a chat to another agent right in the middle of it. All that was said stays above, the new one is told of it with your next message, and **Undo** gives the chat back. [What the other one knows](docs/agents.md#another-agent-in-the-same-chat)
 
-## Kill it. Nothing dies
+## Undo the agent
 
 <picture>
-  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/kill-up-safari.avif">
-  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/kill-up.avif">
-  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/kill-safari.avif">
-  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/kill.avif">
-  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/kill.webp" width="100%" alt="Somebody types kill -9 and the number of the window. It breaks like glass and falls into the sea, and the agent’s words go on in the moonlight, until a new window comes back round them.">
+  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/undo-safari.avif">
+  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/undo.avif">
+  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/undo.webp" width="100%" alt="“Make the pay button pop.” The button pops now, says the agent, and I also rewrote the rest of the app in Rust. Rust eats the window. Edit from Here is pressed, all of it flakes off, and the message stands in the field again.">
 </picture>
+
+Edit any message and go on from there, also while the agent works. The files go back too, if you tick that. Undo brings everything back.
+
+## Three accounts. One window
+
+<picture>
+  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/accounts-safari.avif">
+  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/accounts.avif">
+  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/accounts.webp" width="100%" alt="Personal has 0 % left, and the lights go out in the middle of a line. Continue as Work is pressed, and the line is written to its end. Then three accounts work side by side, each with a ring that shows what is left.">
+</picture>
+
+Your own Claude, your employer’s and a client’s, all at work at once, and you see what each plan has left. When one runs out, the whole conversation goes on under another account with one press. Or it waits for the reset, and goes on by itself. [Accounts](docs/agents.md#a-conversation-under-another-account)
+
+## Every computer. One sentence
+
+<picture>
+  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/computers-safari.avif">
+  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/computers.avif">
+  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/computers.webp" width="100%" alt="One sentence connects two computers and a phone, and lines of light run between them. A conversation flies from a laptop to another computer, line by line, and the laptop falls shut. Ten thousand pointers whirl into the test. “Put it live?” comes to the phone and is answered there, and the last bar of the orders grows out of it to a million.">
+</picture>
+
+Tell an agent “Connect office-mac, home-pc and my iPhone”, and press Allow. The work of all your computers stands in one list, and your phone reaches every one of them. They find each other by themselves, encrypted from end to end, and no server of ours is in between.
+
+- **Continue on office-mac…** takes a conversation with Claude Code there with everything it knows, and its code too, also what you have not committed. Shut the laptop.
+- **On your iPhone, iPad or Android phone** are the same chats, live. Answer a question on the train, read the diff, push, start the next thing.
+
+[Computers](docs/bridges.md) · [iPhone and iPad](mobile/README.md) · [Android](android/README.md)
+
+## Quit it. They go on
 
 The window only shows your agents. They run in a small process of their own that holds them and does nothing else.
 
@@ -79,93 +104,11 @@ The window only shows your agents. They run in a small process of their own that
 
 Each line is a test, and `tools/survives.sh` runs them on your computer. [What survives, and what does not](docs/survives.md)
 
-## Move a chat to another computer
-
-<picture>
-  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/move-up-safari.avif">
-  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/move-up.avif">
-  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/move-safari.avif">
-  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/move.avif">
-  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/move.webp" width="100%" alt="A laptop has 4 % left. The conversation lifts off its screen and flies over the sea to a large display under the moon, and the laptop sinks.">
-</picture>
-
-**Continue on studio…** takes a conversation with Claude Code there with everything it knows, and its code too, also what you have not committed.
-
-## Leave your desk
-
-<picture>
-  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/phone-up-safari.avif">
-  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/phone-up.avif">
-  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/phone-safari.avif">
-  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/phone.avif">
-  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/phone.webp" width="100%" alt="An agent asks whether it should put the shop live. A telephone rises out of the water with the same conversation, Now is chosen and Answer is pressed, and a light runs over the sea to the computer.">
-</picture>
-
-The same chats, live on your iPhone, iPad or Android phone. Answer a question on the train, read the diff, push, start the next thing. Sign in to Tailscale in the app and it works from anywhere, without a VPN.
-
-## Answers, not essays
-
-<picture>
-  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/answers-up-safari.avif">
-  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/answers-up.avif">
-  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/answers-safari.avif">
-  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/answers.avif">
-  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/answers.webp" width="100%" alt="Another wall of text? It rises out of the sea, falls over and breaks into letters. Ask why: the bars of a chart grow out of the window into the night. Ask where: a globe comes out and hangs beside the moon, and a hand turns it. Ask for dark mode: the handle on a page draws the night over a bright day.">
-</picture>
-
-Ask to be shown, and an agent answers with a page: a chart you point at, a globe you turn, a table you sort, a screen you try. It stands inside the chat, on your phone too, and everything on it can be pressed. [Try a few in your browser](https://bgnresearch.com/moonship/#live)
-
-## Take it back
-
-<picture>
-  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/back-up-safari.avif">
-  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/back-up.avif">
-  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/back-safari.avif">
-  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/back.avif">
-  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/back.webp" width="100%" alt="Make the pay button pop, somebody writes, and the agent rewrites the whole app in Rust. A storm of code stands round the window. Edit from Here is pressed, and the storm goes back to where it came from.">
-</picture>
-
-Edit any message and go on from there, also while the agent works. The files go back too, if you tick that. Undo brings everything back.
-
-## One sentence. Every computer
-
-<picture>
-  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/connect-up-safari.avif">
-  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/connect-up.avif">
-  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/connect-safari.avif">
-  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/connect.avif">
-  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/connect.webp" width="100%" alt="Connect studio, pc and my iPhone, somebody writes. Two displays and a telephone rise out of the sea, and lines of light run between all of them.">
-</picture>
-
-Tell an agent “Connect studio, pc and my iPhone”, and press Allow. The work of all your computers stands in one list, and your phone reaches every one of them. They find each other by themselves, encrypted from end to end, and no server of ours is in between.
-
-## One task. Four agents
-
-<picture>
-  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/race-up-safari.avif">
-  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/race-up.avif">
-  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/race-safari.avif">
-  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/race.avif">
-  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/race.webp" width="100%" alt="Two windows are the sails of two boats. They race over the sea at night, one with Claude Code and one with Codex, and at the finish both answers lie side by side.">
-</picture>
-
-Give the same words to up to four agents, each on a branch of its own. Compare what came out, keep the best one, and the others go.
-
-## See who needs you
-
-<picture>
-  <source media="(max-width: 700px) and (inverted-colors: none), (max-width: 700px) and (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/need-up-safari.avif">
-  <source media="(max-width: 700px)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/need-up.avif">
-  <source media="(inverted-colors: none), (inverted-colors: inverted)" type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/need-safari.avif">
-  <source type="image/avif" srcset="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/need.avif">
-  <img src="https://raw.githubusercontent.com/burakgon/moonship/main/docs/film/need.webp" width="100%" alt="Twelve windows lie on the sea like a fleet, with blue lights on their masts. Three turn amber. Two keys lead from one to the next, each gets its answer, and all the lights are blue again.">
-</picture>
-
-One list has every agent on every computer. Blue is at work, amber waits for you, with its question under its name. **⌘J** takes you to the next one that waits, and **⌘Return** lets it go on. [The list](docs/tour.md#see-who-needs-you)
-
 ## And then
 
 <table>
+<tr><td><b>Four agents, one task</b></td><td>Give the same words to up to four agents, each on a branch of its own. Compare what came out and keep the best.</td></tr>
+<tr><td><b>See who needs you</b></td><td>One list has every agent on every computer. <b>⌘J</b> takes you to the next one that waits, and <b>⌘Return</b> lets it go on. <a href="docs/tour.md#see-who-needs-you">The list</a></td></tr>
 <tr><td><b>Chat or terminal</b></td><td>The same conversation both ways. Change over whenever you like, also in the middle of an answer. <a href="docs/tour.md#as-a-chat-or-in-a-terminal">Chats</a></td></tr>
 <tr><td><b>Review it and ship it</b></td><td>Diffs with notes on their lines for the agent, commits, the pull request with its checks and threads, and Merge. <a href="docs/tour.md#review-it-and-ship-it">Review</a></td></tr>
 <tr><td><b>Tests told straight</b></td><td>“42 tests passed” is read from the commands themselves, never from what the agent says.</td></tr>
