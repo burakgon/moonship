@@ -1,5 +1,37 @@
 # Moonship release notes
 
+## 0.61.0 · 2026-12-31
+
+### Simulators and emulators
+
+- The iOS simulators and Android emulators of your computer stand in Moonship, live, under Devices in the panel at the right: iPhone, iPad, Apple Watch, Android phones, tablets and foldables. Whoever starts one, you, an agent, Xcode or Android Studio, it is there. There is nothing to set up.
+- Use it as if it were in your hand. Press, swipe in from the edge, scroll and spread with the trackpad, hold ⌥ for a second finger, type with your own keyboard, copy and paste. Drop an app on it to install it, or a picture to put it into its photos.
+- Your agents use the same device. They start one, install your app, read what is on the screen, tap a button by its name, type, take pictures and films, and read the app's logs, with moonship device or over MCP. A line over the device says which session uses it.
+- Under More are dark mode, text sizes, permissions, notifications, places, Face ID and fingerprints, links, logs and films. New devices are made in the list, and renamed, emptied and deleted there.
+- The devices of another computer are in its sessions: the simulators of a Mac at home in the window of a Linux laptop, over the connection that is there already.
+
+### On your phone (iPhone 172, Android 70)
+
+- The simulators and emulators of your computers are on your phone and your tablet, live. Open Devices under + in a session, or press the device that an agent uses in a chat, and touch it there: swipe, spread, type with the phone's keyboard, turn it, fold it. The picture follows the line, also on the go.
+- Start a device from there, make a new one, open links and apps on it, change dark mode and text sizes, and keep pictures and films of its screen on the phone.
+- In a chat the device that an agent works with stands small in a corner over the conversation while it does, and a press opens it.
+- A conversation that you copied to another of your accounts stands in each account's own list there too.
+
+### The browser
+
+- Pages have their own background from the first load on. In a dark theme some sites, App Store Connect among them, showed dark words on dark grey until you loaded them again.
+- See a site in light or in dark mode with one press on the half-filled disc in the browser's line, and go back with the next. Appearance in the page's tools has the same by name, and your agents have moonship browser appearance.
+- Websites can no longer be installed as apps. They opened outside of Moonship, where nothing listed them.
+- On the Mac a ⌘-click on a link in a page opens it in a tab beside. It opened a window outside of Moonship, and quitting with that window open ended in a crash.
+- On Linux Developer Tools open in a window of their own, as on the Mac, without an empty tab beside it. Asked for again they come to the front, and Inspect shows the element you pressed.
+- On Linux the window's keys work while you type in a page: Ctrl+Shift+Enter gives the browser all of the window and brings it back, Ctrl+Shift+D puts it beside the session, and those you gave a command yourself.
+
+### Conversations
+
+- Continue in the list goes on with the conversations that a restart cut off. The press did nothing where Claude Code had lost several commands with it or wrote in the conversation by itself as it came back, and where Pi was at work.
+- Under that offer stands why it is there, and which computer restarted: “Cut off by a restart on studio”.
+- A conversation that you copied to another of your accounts is listed under each of them and goes on in each, also while the other is open. With one of them open in a tab, a new chat of the other account offered no conversation to go on with.
+
 ## 0.60.1 · 2026-12-31
 
 ### The browser
