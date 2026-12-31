@@ -55,6 +55,8 @@ enum Plane: ShapeStyle {
 extension EnvironmentValues {
     /// The page stands on the system's own ground, not on the theme's.
     @Entry var onSystemGround = false
+    /// It stands over a picture, which may be of any brightness.
+    @Entry var overPicture = false
 }
 
 extension Theme {

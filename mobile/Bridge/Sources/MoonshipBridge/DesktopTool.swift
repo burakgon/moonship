@@ -13,6 +13,8 @@ enum DesktopTool {
     case bridge
     /// Takes a question about this phone on its standard input.
     case network
+    /// Its simulators and emulators.
+    case devices
     /// The way to another computer, for the phone with this id: signing in
     /// tells nobody which phone it is.
     case through(ThroughRequest, phone: String)
@@ -21,11 +23,12 @@ enum DesktopTool {
         switch self {
         case .bridge: return "bridge serve"
         case .network: return "network phone"
+        case .devices: return "bridge devices"
         case .through(let request, let phone):
             var words = ["bridge through", request.computer]
             switch request.purpose {
             case .terminal: break
-            case .files, .servers: words.append(request.what)
+            case .files, .servers, .devices: words.append(request.what)
             case .web(let port): words += [request.what, String(port)]
             case .reach(let place): words += [request.what, place.host, String(place.port)]
             }

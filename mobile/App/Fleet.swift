@@ -25,6 +25,9 @@ enum Panel: Identifiable {
     case resume(UUID)
     case browser(UUID)
     case live(UUID)
+    /// The simulators and emulators of a computer, and the one that is looked
+    /// for where one is, as an agent's command names it.
+    case devices(UUID, String? = nil)
     case send(UUID, TerminalID)
     /// A name for a tab, a workspace or a project, or for a session.
     case name(NameAsked)
@@ -47,7 +50,7 @@ enum Panel: Identifiable {
 
     var presentation: Presentation {
         switch self {
-        case .browser, .live: .fullScreen
+        case .browser, .live, .devices: .fullScreen
         case .name, .close: .question
         default: .sheet
         }
@@ -65,7 +68,7 @@ enum Panel: Identifiable {
     var ownsNavigation: Bool {
         switch self {
         // A page of More, or the first step of adding, brings the pages under it.
-        case .live, .connections, .connection, .settings, .add, .startFrom: true
+        case .live, .devices, .connections, .connection, .settings, .add, .startFrom: true
         default: false
         }
     }
@@ -83,7 +86,7 @@ enum Panel: Identifiable {
     var computer: UUID? {
         switch self {
         case .computer(let id), .login(let id), .options(let id), .resume(let id), .browser(let id), .live(let id),
-            .connection(let id), .sessions(let id):
+            .connection(let id), .sessions(let id), .devices(let id, _):
             id
         case .delete(let id, _): id
         case .send(let id, _), .close(let id, _, _), .copyMode(let id, _): id

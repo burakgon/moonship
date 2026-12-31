@@ -7,7 +7,7 @@ extension HostStore.Settings {
         switch channel {
         // Which computers a phone reaches through this Mac is not for all
         // phones alike: it stands in what Moonship keeps of each.
-        case .terminal, .resume, .latency, .files, .network, .through: return true
+        case .terminal, .resume, .latency, .files, .network, .through, .devices: return true
         case .servers, .browser, .reach: return opensPages
         // An older phone asks for it.
         case .openLink: return false
@@ -171,6 +171,8 @@ actor HostRuntime {
             try await TerminalRelay.installed().serving(pin).network(stream)
         case .through:
             try await TerminalRelay.installed().serving(pin).through(stream)
+        case .devices:
+            try await TerminalRelay.installed().devices(stream)
         case .latency:
             try await stream.confirm()
             while !Task.isCancelled {

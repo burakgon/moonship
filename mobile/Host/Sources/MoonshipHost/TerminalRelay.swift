@@ -71,14 +71,20 @@ struct TerminalRelay: Sendable {
         } else {
             proof = nil
         }
-        try await relay(stream, files: false, proof: proof)
+        try await relay(stream, .terminals, proof: proof)
     }
 
     /// The account's existing terminal grant includes file operations.
     /// Use the system SFTP implementation on binary pipes with no SSH
     /// daemon, network port, remote command, environment or path argument.
     func files(_ stream: DirectStream) async throws {
-        try await relay(stream, files: true, proof: nil)
+        try await relay(stream, .files, proof: nil)
+    }
+
+    /// This Mac's simulators and emulators: what they show, and what a hand
+    /// does with them, as the window itself has them.
+    func devices(_ stream: DirectStream) async throws {
+        try await relay(stream, .devices, proof: nil)
     }
 
     /// Who the phone is, and which computers it reaches through this Mac: one
@@ -218,16 +224,19 @@ struct TerminalRelay: Sendable {
         }
     }
 
-    private func relay(_ stream: DirectStream, files: Bool, proof: Data?) async throws {
+    private enum Work { case terminals, files, devices }
+
+    private func relay(_ stream: DirectStream, _ work: Work, proof: Data?) async throws {
         let command =
-            files
+            work == .files
             ? try Command(
                 URL(filePath: "/usr/libexec/sftp-server"),
                 [
                     "-u", "077", "-p",
                     "open,close,read,write,lstat,fstat,fsetstat,opendir,readdir,remove,mkdir,realpath,stat,rename,posix-rename,fsync",
                 ], environment: ["HOME": directory.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"], in: directory)
-            : try Command(executable, ["bridge", "serve"], environment: environment, in: directory)
+            : try Command(
+                executable, ["bridge", work == .devices ? "devices" : "serve"], environment: environment, in: directory)
         let (input, output) = (command.input, command.output)
         defer { command.end() }
 
@@ -264,7 +273,7 @@ struct TerminalRelay: Sendable {
                         try Self.readPacket(output, maximum: stream.terminalReadLimit)
                     }
                     guard !packet.isEmpty else { return }
-                    try await stream.send(files ? packet : stream.terminalOutput(packet))
+                    try await stream.send(work == .terminals ? stream.terminalOutput(packet) : packet)
                 }
             }
             defer {

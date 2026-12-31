@@ -463,6 +463,8 @@ struct PanelContent: View {
         case .resume(let h):
             if let c = host(h) { ResumeSheet(host: c) } else { unavailable }
         case .live(let h): if let c = host(h) { LiveScreens(host: c, words: fleet.forms) } else { unavailable }
+        case .devices(let h, let wanted):
+            if let c = host(h) { DevicesPage(host: c, wanted: wanted) } else { unavailable }
         case .browser(let h):
             if let c = host(h) { BrowserView(host: c).id(ObjectIdentifier(c.browser)) } else { unavailable }
         case .send(let h, let id):

@@ -250,6 +250,10 @@ public enum Request: Sendable {
     /// and gives words.
     case hear([String])
     case sound(Data)
+    /// Whether the computer has simulators or emulators, and which of them run
+    /// (0.61): a look that begins nothing there. One of before ends the talk
+    /// at it.
+    case devices
     case review(GitReview)
     case workspace(WorkspaceRequest)
     case projects(ProjectRequest)
@@ -455,6 +459,7 @@ public enum Request: Sendable {
         case .sound(let bytes):
             w.tag(141)
             w.blob(bytes)
+        case .devices: w.tag(78, 1)
         }
         guard w.data.count <= 16 << 20 else { throw BridgeFailure.overflow }
         return Data(little: UInt32(w.data.count)) + w.data

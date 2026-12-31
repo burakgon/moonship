@@ -15,6 +15,8 @@ public struct ThroughRequest: Encodable, Hashable, Sendable {
         case reach(FarPlace)
         /// Which programs serve something: one message, and the end.
         case servers
+        /// Its simulators and emulators.
+        case devices
     }
 
     /// As the computer in between calls it.
@@ -50,6 +52,7 @@ public struct ThroughRequest: Encodable, Hashable, Sendable {
         case .web: "web"
         case .reach: "reach"
         case .servers: "servers"
+        case .devices: "devices"
         }
     }
 
@@ -64,7 +67,7 @@ public struct ThroughRequest: Encodable, Hashable, Sendable {
         case .reach(let place):
             try list.encode(place.host, forKey: .host)
             try list.encode(place.port, forKey: .port)
-        case .terminal, .files, .servers: break
+        case .terminal, .files, .servers, .devices: break
         }
     }
 }

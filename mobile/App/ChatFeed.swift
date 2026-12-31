@@ -162,8 +162,10 @@ final class ChatFeed {
     /// The answer of it that is read aloud, or that one could not be.
     var aloud: AloudReading?
     var aloudFailed: AloudLost?
-    /// The turn whose page of the browser was put away, small as it stood over the chat.
+    /// The turn whose page of the browser, or whose device, was put away, small as it stood over the chat.
     var littleGone: String?
+    /// The device that is seen there now.
+    var littleScreen: LittleScreen.Seen?
     /// What came of the last Stop.
     var stopping = ChatStopping()
     /// The field has all of the chat's height, for a long text.

@@ -326,7 +326,8 @@ struct ChatListFoot: View {
     }
 }
 
-private struct ShareSheet: UIViewControllerRepresentable {
+/// The system's own page to keep a file, or to send it.
+struct ShareSheet: UIViewControllerRepresentable {
     let file: URL
 
     func makeUIViewController(context: Context) -> UIActivityViewController {

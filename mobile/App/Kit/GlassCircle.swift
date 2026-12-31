@@ -58,6 +58,7 @@ struct GlassCircleMenu<Items: View>: View {
 private struct GlassCircleFace: View {
     let symbol: String
     var busy = false
+    @Environment(\.overPicture) private var over
 
     var body: some View {
         Image(systemName: symbol).font(.body).imageScale(.large)
@@ -67,6 +68,6 @@ private struct GlassCircleFace: View {
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .frame(width: Measure.target, height: Measure.target)
             .contentShape(.circle)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .glassEffect((over ? Glass.regular.tint(.black.opacity(0.55)) : .regular).interactive(), in: .circle)
     }
 }

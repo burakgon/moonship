@@ -81,28 +81,53 @@ extension View {
 
 /// What was just done, or why it was not, said at a place's foot for a moment.
 struct Said: Equatable, Identifiable {
+    /// What a person may do next, by its name.
+    struct Way {
+        let name: Text
+        let id: String
+        let go: () -> Void
+    }
+
     let id = UUID()
     let words: String
+    let way: Way?
+    /// It is under way, and stays until its end is said.
+    let busy: Bool
 
-    init(_ words: String) { self.words = words }
+    init(_ words: String, way: Way? = nil, busy: Bool = false) {
+        self.words = words
+        self.way = way
+        self.busy = busy
+    }
     static func == (a: Said, b: Said) -> Bool { a.id == b.id }
 }
 
-/// The line that says it, gone after `NoticeLine.shown`.
+/// The line that says it, gone after a while.
 struct SaidLine: View {
     @Binding var said: Said?
     @Environment(\.footMargin) private var margin
 
     var body: some View {
         if let said {
-            NoticeLine(Text(verbatim: said.words), undo: nil)
-                .accessibilityElement(children: .combine)
+            let way = said.way
+            NoticeLine(
+                Text(verbatim: said.words), busy: said.busy, actionTitle: way?.name ?? Text(verbatim: ""),
+                actionID: way?.id,
+                action: way.map { way in
+                    {
+                        withAnimation(.snappy) { self.said = nil }
+                        way.go()
+                    }
+                }
+            )
+                .accessibilityElement(children: way == nil ? .combine : .contain)
                 .accessibilityIdentifier("place-said")
                 .padding(.horizontal, margin ?? Measure.margin).padding(.bottom, Measure.gap)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: said.id) {
                     AccessibilityNotification.Announcement(said.words).post()
-                    try? await Task.sleep(for: NoticeLine.shown)
+                    guard !said.busy else { return }
+                    try? await Task.sleep(for: way == nil ? NoticeLine.shown : NoticeLine.undone)
                     if !Task.isCancelled, self.said?.id == said.id { withAnimation(.snappy) { self.said = nil } }
                 }
         }

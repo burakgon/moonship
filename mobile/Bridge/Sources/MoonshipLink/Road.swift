@@ -103,7 +103,7 @@ public enum Roads {
         let packed: Bool? =
             switch channel {
             // Eight bytes, and what is packed already.
-            case .latency, .video, .input: false
+            case .latency, .video, .input, .devices: false
             // Of these a fast line brings more than a computer packs.
             case .files, .browser, .reach: nil
             default: true

@@ -48,20 +48,21 @@ struct ChatView: View {
         return ChatOverField.shows(feed) ? .work : nil
     }
 
-    /// The page its agent works with in the browser, as long as it may stand over the chat: a card, Find and the
-    /// keyboard leave it no room.
-    private var little: LittlePage? {
+    /// The page its agent works with in the browser, or the device, as long as it may stand over the chat: a card,
+    /// Find and the keyboard leave it no room.
+    private var little: LittleSight? {
         guard host.online, !feed.over, feed.ready, feed.finding == nil, layer != .card, layer != .net,
-            let page = feed.littlePage, page.turn != feed.littleGone
+            let sight = feed.little, sight.turn != feed.littleGone,
+            shown > Little.least + Little.room(sight.size(in: feed) ?? Little.page)
         else { return nil }
-        return page
+        return sight
     }
 
     /// It stands in this corner, where the chat has room for it: in a lower one the conversation ends over it.
     private var corner: LittleCorner { Preferences.shared.littleCorner }
 
     var body: some View {
-        let little = shown > Little.least + Little.room ? little : nil
+        let little = little
         let full = feed.writesFull && feed.finding == nil
         ChatOverFoot(full: full) {
             // As tall as what it says; the conversation has the rest.
@@ -85,12 +86,13 @@ struct ChatView: View {
                         }
                     }
                 }
-                .padding(.bottom, little != nil && corner.isLow ? Little.room : 0)
+                .padding(.bottom, corner.isLow ? little?.size(in: feed).map(Little.room) ?? 0 : 0)
                 .overlay {
                     if let little {
-                        LittlePageOver(page: little, host: host, feed: feed, free: list.free, corner: corner) {
-                            Preferences.shared.littleCorner = $0
-                        }
+                        LittleOver(
+                            sight: little, host: host, terminal: terminal.id, feed: feed,
+                            inFront: inFront && !fleet.covered, free: list.free, corner: corner
+                        ) { Preferences.shared.littleCorner = $0 }
                     }
                 }
                 // Its own room, with that of the page.
@@ -1612,7 +1614,13 @@ struct ChatStep: View {
                     .accessibilityIdentifier("chat-step-memory")
             }
             if open { detail.padding(.top, 4).padding(.bottom, ChatType.gap) }
-            if open, !running { ChatStepPage(step: item, feed: feed, host: host).padding(.leading, mark + ChatType.gap) }
+            if open, !running {
+                Group {
+                    ChatStepPage(step: item, feed: feed, host: host)
+                    ChatStepDevice(step: item, host: host)
+                }
+                .padding(.leading, mark + ChatType.gap)
+            }
             // What let it run without asking, in the quiet ink of a thought.
             if open, let why = item["why"]?.string, !why.isEmpty {
                 Text(verbatim: ChatVisible.text(ChatWords.sentences(why))).chatFont(size: ChatType.line)

@@ -464,7 +464,8 @@ While an agent works with a page in its computer's browser, that page stands
 small in a corner of the chat (0.53), with the last picture the agent took of
 it. Drag it to another corner. Tap it to open the browser there; **X** has it
 gone until the agent works in the browser in another turn. It never covers the
-field, a card or the last line.
+field, a card or the last line. A simulator or an emulator stands there live
+([Devices](#devices)).
 
 Over the field stand, one line each (0.53): that the agent takes much memory on
 a computer that is short of it, with **Put to Sleep** where that can be done now;
@@ -768,6 +769,44 @@ to dragging, or to a trackpad under the picture; the others are the Mac's
 keys, a field for text, and the end of control. One device controls the
 Mac at a time: the last that took it. Control ends with the picture and as
 you leave the app; nothing stays pressed on the Mac.
+
+## Devices
+
+**Devices**, under **+** in a session and in the **…** of a Terminal, has the
+simulators and emulators of the computer, live, wherever you are: an app that an
+agent builds is in your hand while it is made (0.61). Nothing is set up for it,
+and it stands there only where the computer has any. [All of it, on every
+screen](../docs/devices.md).
+
+The one that runs is in front at once. Touch it with as many fingers as you
+like, also in from an edge. Its buttons stand under it, each with its name:
+**Home Screen**, **Lock**, **Rotate** and **Keyboard** for an iPhone, **Back**,
+**Home Screen** and **Recents** for an Android phone, **Fold** for one that
+folds. **Full Screen** leaves the picture alone. On a phone on its side the
+buttons go beside it, and on a half folded one they have the other half.
+
+With **Keyboard** you write in the letters of your phone's own keyboard, whatever
+language it has; over it stand the arrows, Tab, Esc and **Paste**. A keyboard that
+is connected goes to the device once you touch it.
+
+Those that run stand in a row over the picture, and the arrow at the top left
+has all of them. Tap one to start it. **New Simulator…** and **New Emulator…**
+make one of the computer's own kinds and systems, and a held row renames,
+shuts down and deletes.
+
+**…** has the rest: links, apps with what each may use, a picture to share, a
+film of the screen, logs in a Terminal, light and dark, text sizes, places, Face
+ID and more. Pictures and films come onto this phone, and you say where they go.
+**Picture Quality** follows the line by itself; **Low Data** holds it small, as it
+is on a connection that saves data. While the computer cannot be reached the page
+says so, with **Connect**, and the device is live again by itself.
+
+While an agent works with one in a chat, that device stands small and live in a
+corner over it, as a page of the browser does, and what it ran there has **Show**
+and the device's name. A tap opens it here. When an agent shows one while you use
+another, a line says so and yours stays.
+
+The computer needs Moonship 0.61, a Mac's code or an SSH address alike.
 
 ## Wide screens and keyboards
 

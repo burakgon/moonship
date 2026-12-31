@@ -426,6 +426,7 @@ struct SessionMenu: View, Equatable {
                     .accessibilityIdentifier("chat-menu-about")
             } else {
                 Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
+                DevicesItem(host: host)
                 if host.hasScreens {
                     Button("Screens", systemImage: "display") { fleet.panel = .live(host.id) }
                 }

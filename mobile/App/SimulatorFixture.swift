@@ -286,6 +286,8 @@
         /// - `offline`: the computer in front is no longer reached.
         /// - `browse:ADDRESS`: the browser of the Terminal in front goes there,
         ///   and `profile:NAME` has it in that profile; `sheet:browser` shows it.
+        /// - `devices[:NAME]`: its simulators and emulators, the one of that name
+        ///   in front.
         /// - `none`: no tab of it is in front, as where none is open; how it
         ///   stands then: a `net:` after it.
         /// - `task[:NAME]`: its page, NAME part of its name; none: the first.
@@ -483,6 +485,7 @@
                     editTask(task, on: host)
                 default: return openAdding(value)
                 }
+            case "devices": panel = .devices(host.id, value.isEmpty ? nil : value)
             case "task":
                 let tasks = taskBook(host).tasks
                 guard

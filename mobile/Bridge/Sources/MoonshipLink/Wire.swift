@@ -8,6 +8,10 @@ public enum LinkChannel: UInt8, Sendable, Codable {
     case terminal = 1
     case latency, directory, displays, video, input, browser, resume, servers, openLink, files, network, through,
         reach
+    /// The computer's simulators and emulators, as `moonship bridge devices`
+    /// speaks of them: a message each, and the pictures of those that are
+    /// watched between them.
+    case devices = 17
 
     private static let prefix = Data("MSDIRECT".utf8) + Data([1])
     public var preface: Data { Self.prefix + Data([rawValue]) }

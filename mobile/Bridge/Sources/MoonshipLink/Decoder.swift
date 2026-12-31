@@ -28,21 +28,28 @@ public final class DecodedImage: @unchecked Sendable {
 /// A single ordered decoder per live view. Decode each reference frame,
 /// but allow the UI to skip a late paint without losing H.264 state.
 public actor LiveDecoder {
-    private let header: VideoHeader
+    /// What the pictures are said to be; none for those of a simulator or an
+    /// emulator, which say it themselves and change as it is turned.
+    private let header: VideoHeader?
     private var format: CMVideoFormatDescription?
     private var parameters = [Data]()
     private var session: VTDecompressionSession?
-    private var next: UInt64 = 1
+    /// The number of the next picture. Without a header it begins with any
+    /// that has all a decoder needs.
+    private var next: UInt64?
     public init(_ header: VideoHeader) throws {
         guard header.valid else { throw LinkFailure.invalid }
         self.header = header
+        next = 1
     }
+    public init() { header = nil }
 
     private func configure(_ setup: [Data]) throws {
         if setup.isEmpty || setup == parameters { return }
         let description = try CMVideoFormatDescription(h264ParameterSets: setup, nalUnitHeaderLength: 4)
         let dimensions = CMVideoFormatDescriptionGetDimensions(description)
-        guard Int(dimensions.width) == header.width, Int(dimensions.height) == header.height else {
+        let (width, height) = (Int(dimensions.width), Int(dimensions.height))
+        guard header.map({ width == $0.width && height == $0.height }) ?? (max(width, height) <= 4096) else {
             throw LinkFailure.invalid
         }
         // Let Core Image sample the decoder's NV12 planes directly. Without
@@ -65,7 +72,8 @@ public actor LiveDecoder {
     }
 
     public func decode(_ frame: VideoFrame) async throws -> DecodedImage {
-        guard frame.number == next, frame.payload.count <= VideoFrame.maximum,
+        let follows = next.map { frame.number == $0 || header == nil && frame.number > $0 && !frame.setup.isEmpty }
+        guard follows ?? !frame.setup.isEmpty, frame.payload.count <= VideoFrame.maximum,
             frame.micros < UInt64(Int64.max)
         else { throw LinkFailure.invalid }
         try configure(frame.setup)
@@ -73,13 +81,13 @@ public actor LiveDecoder {
         let block = try CMBlockBuffer(length: frame.payload.count)
         try frame.payload.withUnsafeBytes { try block.replaceDataBytes(with: $0) }
         let timing = CMSampleTimingInfo(
-            duration: CMTime(value: 1, timescale: Int32(header.rate)),
+            duration: CMTime(value: 1, timescale: Int32(header?.rate ?? 60)),
             presentationTimeStamp: CMTime(value: Int64(frame.micros), timescale: 1_000_000), decodeTimeStamp: .invalid)
         let sample = try CMSampleBuffer(
             dataBuffer: block, formatDescription: format, numSamples: 1, sampleTimings: [timing],
             sampleSizes: [frame.payload.count])
         if frame.setup.isEmpty { sample.sampleAttachments[0][.notSync] = true }
-        next &+= 1
+        next = frame.number &+ 1
         return try await withCheckedThrowingContinuation { result in
             let status = VTDecompressionSessionDecodeFrame(
                 session, sampleBuffer: sample,

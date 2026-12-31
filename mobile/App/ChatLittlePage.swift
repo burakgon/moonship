@@ -3,7 +3,8 @@ import MoonshipLink
 import SwiftUI
 
 // The page that a chat's agent works with in its computer's browser, small over the chat (0.53). It is made of what
-// the chat tells anyway: which page the agent's steps speak of, and the last picture it took of that.
+// the chat tells anyway: which page the agent's steps speak of, and the last picture it took of that. A simulator or
+// an emulator that it works with stands there the same way, live (`ChatLittleDevice.swift`).
 
 /// One command of Moonship's browser, as a step ran it: `moonship browser WHAT …`.
 struct BrowserCommand: Equatable {
@@ -142,12 +143,34 @@ struct LittlePage: Equatable {
     }
 }
 
+/// What stands small over a chat: what its agent worked with last.
+enum LittleSight: Equatable {
+    case page(LittlePage)
+    case device(LittleDevice)
+
+    var turn: String {
+        switch self {
+        case .page(let page): page.turn
+        case .device(let device): device.turn
+        }
+    }
+
+    /// How large it stands there; none of a device until its screen is to be seen.
+    @MainActor func size(in feed: ChatFeed) -> CGSize? {
+        switch self {
+        case .page: Little.page
+        case .device: feed.littleScreen.map { Little.size(of: $0.size) }
+        }
+    }
+}
+
 extension ChatFeed {
     /// Of the conversation as it is now, read anew only as that changes.
-    var littlePage: LittlePage? {
-        // Most conversations never open the browser, and a turn that is over has none.
+    var little: LittleSight? {
+        if let device = LittleDevice(items) { return .device(device) }
+        // Most conversations never open the browser, and a turn that is over has no page.
         guard let turn = items.last(where: { $0.kind == "turn" }), turn["end"] == nil else { return nil }
-        return LittlePage(items)
+        return LittlePage(items).map(LittleSight.page)
     }
 }
 
@@ -169,28 +192,38 @@ enum LittleCorner: String, CaseIterable, Codable {
 }
 
 enum Little {
-    static let size = CGSize(width: 144, height: 90)
+    static let page = CGSize(width: 144, height: 90)
     static let apart: CGFloat = 12
-    /// What it takes from the chat in a lower corner, so that it covers nothing there.
-    static let room = size.height + apart
-    /// So much of a chat is left at the least, with that room.
+    /// So much of a chat is left at the least, with the room that it takes.
     static let least: CGFloat = 280
+
+    /// The screen of a device, whichever way that is turned: it is known by its shape.
+    static func size(of screen: CGSize) -> CGSize {
+        let by = 156 / max(1, screen.width, screen.height)
+        return CGSize(width: max(56, (screen.width * by).rounded()), height: max(56, (screen.height * by).rounded()))
+    }
+
+    /// What one takes from the chat in a lower corner, so that it covers nothing there.
+    static func room(_ size: CGSize) -> CGFloat { size.height + apart }
 
     /// How far down it stands in a chat that is so high. In an upper corner it lies over what was said long since;
     /// where the conversation ends beside it, with `free` of it empty under the last row, it goes into that room.
-    static func top(_ corner: LittleCorner, high: CGFloat, free: CGFloat) -> CGFloat {
+    static func top(_ corner: LittleCorner, _ size: CGSize = page, high: CGFloat, free: CGFloat) -> CGFloat {
         if corner.isLow { return high - size.height - apart }
         return high - free < size.height + 2 * apart && free >= size.height + 2 * apart
             ? high - size.height - apart : apart
     }
 }
 
-/// The page small in its corner. A finger takes it to any other, a press opens the page, and X has it gone until the
-/// agent begins with the browser in another turn.
-struct LittlePageOver: View {
-    let page: LittlePage
+/// It, small in its corner. A finger takes it to any other, a press opens it, and X has it gone until the agent begins
+/// with one in another turn.
+struct LittleOver: View {
+    let sight: LittleSight
     let host: Computer
+    let terminal: TerminalID
     let feed: ChatFeed
+    /// The chat is what is looked at.
+    let inFront: Bool
     /// How much of the chat is empty under its last row.
     let free: CGFloat
     /// The corner it stands in; and it was taken to another one.
@@ -204,11 +237,15 @@ struct LittlePageOver: View {
 
     var body: some View {
         GeometryReader { place in
+            let known = sight.size(in: feed), size = known ?? Little.page
             let width = min(place.size.width, measure), left = (place.size.width - width) / 2
-            let x = corner.isRight ? left + width - Little.size.width - Little.apart : left + Little.apart
-            let y = Little.top(corner, high: place.size.height, free: free)
-            sight
+            let x = corner.isRight ? left + width - size.width - Little.apart : left + Little.apart
+            let y = Little.top(corner, size, high: place.size.height, free: free)
+            card(size)
                 .overlay(alignment: .topTrailing) { close }
+                // A device has its picture before it is seen.
+                .opacity(known == nil ? 0 : 1).allowsHitTesting(known != nil).accessibilityHidden(known == nil)
+                .animation(still ? nil : .easeOut(duration: 0.2), value: known == nil)
                 .offset(x: x + drag.width, y: y + drag.height)
                 // It glides from corner to corner alone; with the chat under it, it goes along at once.
                 .animation(still || isHeld ? nil : .snappy(duration: 0.3), value: corner)
@@ -219,8 +256,8 @@ struct LittlePageOver: View {
                             drag = $0.translation
                         }
                         .onEnded { _ in
-                            let across = (x + drag.width + Little.size.width / 2 - left) / max(1, width)
-                            let down = (y + drag.height + Little.size.height / 2) / max(1, place.size.height)
+                            let across = (x + drag.width + size.width / 2 - left) / max(1, width)
+                            let down = (y + drag.height + size.height / 2) / max(1, place.size.height)
                             isHeld = false
                             withAnimation(still ? nil : .snappy(duration: 0.3)) {
                                 drag = .zero
@@ -231,26 +268,41 @@ struct LittlePageOver: View {
         }
     }
 
-    private var sight: some View {
+    private func card(_ size: CGSize) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12)
         return Button(action: open) {
-            LittlePicture(page: page, feed: feed)
-                .frame(width: Little.size.width, height: Little.size.height)
-                .background(Plane.field, in: shape).clipShape(shape)
-                .overlay { shape.strokeBorder(Plane.line) }
-                .contentShape(shape)
+            Group {
+                switch sight {
+                case .page(let page): LittlePicture(page: page, feed: feed)
+                case .device(let device):
+                    LittleScreen(device: device, host: host, terminal: terminal, feed: feed, inFront: inFront)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .background(Plane.field, in: shape).clipShape(shape)
+            .overlay { shape.strokeBorder(Plane.line) }
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
-        .accessibilityLabel(page.host.map { Text("The agent’s browser, \($0)") } ?? Text("The agent’s browser"))
+        .accessibilityLabel(name)
         .accessibilityHint("Open")
         .accessibilityAction(named: Text("Move to Another Corner")) { moves(corner.next) }
-        .accessibilityIdentifier("little-page")
+        .accessibilityIdentifier(isDevice ? "little-device" : "little-page")
+    }
+
+    private var isDevice: Bool { if case .device = sight { true } else { false } }
+
+    private var name: Text {
+        switch sight {
+        case .page(let page): page.host.map { Text("The agent’s browser, \($0)") } ?? Text("The agent’s browser")
+        case .device: Text("The agent’s device, \(feed.littleScreen?.name ?? "")")
+        }
     }
 
     private var close: some View {
         Button {
-            feed.littleGone = page.turn
+            feed.littleGone = sight.turn
         } label: {
             Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.primary)
                 .frame(width: 22, height: 22).background(Plane.field, in: .circle)
@@ -261,10 +313,14 @@ struct LittlePageOver: View {
         .accessibilityLabel(Text("Close")).accessibilityIdentifier("little-close")
     }
 
-    /// The browser of its computer, on this phone, at the same address.
+    /// The browser of its computer, on this phone, at the same address; or the device, to be used.
     private func open() {
-        if let address = page.address { host.browser.open(address) }
-        fleet.panel = .browser(host.id)
+        switch sight {
+        case .page(let page):
+            if let address = page.address { host.browser.open(address) }
+            fleet.panel = .browser(host.id)
+        case .device(let device): fleet.panel = .devices(host.id, feed.littleScreen?.id ?? device.name)
+        }
     }
 }
 
@@ -279,7 +335,7 @@ private struct LittlePicture: View {
             if let picture = page.picture, let seen = shelf.tiles[picture.id] {
                 // A page is read from its top.
                 Image(uiImage: seen).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
-                    .frame(width: Little.size.width, height: Little.size.height, alignment: .top)
+                    .frame(width: Little.page.width, height: Little.page.height, alignment: .top)
             } else {
                 VStack(spacing: 6) {
                     Image(systemName: "globe").font(.system(size: 20))

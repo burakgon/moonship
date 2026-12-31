@@ -284,6 +284,11 @@ final class Computer: Identifiable {
     @ObservationIgnored private(set) lazy var pageProfiles = PageProfiles(of: id)
     @ObservationIgnored private(set) lazy var pageHome = makePageHome()
     @ObservationIgnored var reaching: (connection: UUID, able: Bool)?
+    /// What it has of simulators and emulators, once it has said so.
+    var devices: DeviceGlance?
+    /// The one of them that this phone looked at last.
+    @ObservationIgnored var deviceInFront: Device.ID?
+    @ObservationIgnored var deviceSaid: (connection: UUID, able: Bool)?
     @ObservationIgnored private lazy var standaloneBrowser = Browser { [weak self] in
         self?.pageHome
     } profile: { [weak self] in

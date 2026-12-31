@@ -33,23 +33,25 @@ struct PresentationFrame {
 private struct FullScreenSurface: ViewModifier {
     let expanded: Bool
     let source: CGSize?
+    /// It has a camera there itself: nothing of it stands under this one.
+    let whole: Bool
 
     func body(content: Content) -> some View {
         GeometryReader { proxy in
             let holes =
-                expanded
+                expanded && !whole
                 ? proxy.reservedRegions(kind: .occlusion).filter(\.isActive)
                     .map { $0.frame.insetBy(dx: -5, dy: -5) } : []
             let usable = PresentationFrame(size: proxy.size, avoiding: holes, source: source).bounds
             content.frame(width: usable.width, height: usable.height)
                 .position(x: usable.midX, y: usable.midY)
-        }.ignoresSafeArea(.container, edges: expanded ? [.horizontal, .bottom] : [])
+        }.ignoresSafeArea(.container, edges: !expanded ? [] : whole ? .all : [.horizontal, .bottom])
     }
 }
 
 extension View {
-    func fullScreenSurface(_ expanded: Bool, source: CGSize? = nil) -> some View {
-        modifier(FullScreenSurface(expanded: expanded, source: source))
+    func fullScreenSurface(_ expanded: Bool, source: CGSize? = nil, whole: Bool = false) -> some View {
+        modifier(FullScreenSurface(expanded: expanded, source: source, whole: whole))
     }
 }
 

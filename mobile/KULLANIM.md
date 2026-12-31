@@ -464,7 +464,8 @@ Yanıtta kod olarak duran bir HTML sayfasının **Önizlemeyi Göster** düğmes
 Ajan, bilgisayarının tarayıcısında bir sayfayla çalışırken o sayfa sohbetin bir
 köşesinde küçük durur (0.53). Başka bir köşeye sürükleyin. Dokununca tarayıcı o
 sayfada açılır; **X** onu, ajan başka bir turda yeniden tarayıcıda çalışana kadar
-kaldırır. Alanın, bir kartın ya da son satırın üstüne gelmez.
+kaldırır. Alanın, bir kartın ya da son satırın üstüne gelmez. Bir simülatör ya
+da emülatör orada canlı durur ([Cihazlar](#cihazlar)).
 
 Aynı iş birkaç ajana verildiyse alanın üstünde bu söylenir (0.53).
 **Karşılaştır** her birinin neyi değiştirdiğini, son testlerini ve son yanıtını
@@ -747,6 +748,49 @@ görüntünün altındaki bir izleme dörtgenine çevirir; ötekiler Mac’in
 tuşları, metin alanı ve denetimin sonudur. Mac’i aynı anda tek aygıt
 denetler: denetimi en son alan. Denetim, görüntü kesilince ve uygulamadan
 çıkınca biter; Mac’te hiçbir şey basılı kalmaz.
+
+## Cihazlar
+
+Bir oturumdaki **+** altında ve bir Terminal’in **…** menüsünde duran
+**Cihazlar**, bilgisayardaki simülatörleri ve emülatörleri nerede olursanız olun
+canlı gösterir: ajanın derlediği uygulama, yapılırken elinizdedir (0.61). Bunun
+için hiçbir şey kurulmaz; yalnızca bilgisayarda simülatör ya da emülatör varsa
+görünür.
+[Bütün ekranlardaki hâli](../docs/devices.md) (İngilizce).
+
+Çalışan cihaz hemen öne gelir. İstediğiniz kadar parmakla dokunun, kenardan da
+kaydırın. Düğmeleri altında, adlarıyla durur: iPhone’da **Ana Ekran**,
+**Kilitle**, **Döndür** ve **Klavye**; Android’de **Geri**, **Ana Ekran** ve
+**Son Açılanlar**; katlanan bir cihazda **Katla**. **Tam Ekran** yalnızca
+görüntüyü bırakır. Telefon yan duruyorsa düğmeler görüntünün yanına, yarı
+katlanmışsa öteki yarıya geçer.
+
+**Klavye** ile telefonunuzun kendi klavyesinden, hangi dildeyse o harflerle
+yazarsınız; üstünde oklar, Tab, Esc ve **Yapıştır** vardır. Bağlı bir klavye,
+cihaza dokunduktan sonra ona yazar.
+
+Çalışanlar görüntünün üstünde bir sırada durur; sol üstteki ok hepsini açar.
+Başlatmak için birine dokunun. **Yeni Simülatör…** ve **Yeni Emülatör…**
+bilgisayardaki türlerden ve sistemlerden birini oluşturur; satırı basılı tutunca
+adı değişir, cihaz kapatılır ya da silinir.
+
+Gerisi **…** menüsündedir: bağlantılar, izinleriyle birlikte uygulamalar,
+paylaşılacak bir resim, ekranın filmi, bir Terminal’de günlük, açık ve koyu tema,
+yazı boyutları, konumlar, Face ID ve daha fazlası. Resimler ve filmler bu
+telefona gelir, nereye gideceklerini siz söylersiniz. **Görüntü Kalitesi**
+bağlantıya kendisi uyar; **Az Veri** onu küçük tutar, veri tasarrufu açık bir
+bağlantıda bu kendiliğinden olur. Bilgisayara ulaşılamadığında sayfa bunu
+**Bağlan** ile birlikte söyler; bağlantı dönünce cihaz kendiliğinden yeniden
+canlanır.
+
+Sohbette ajan bir cihazla çalışırken o cihaz, tarayıcının sayfası gibi, sohbetin
+bir köşesinde küçük ve canlı durur; orada çalıştırdığı adımın altında da
+**Göster:** ve cihazın adı vardır. Dokununca burada açılır. Siz bir cihazı
+kullanırken ajan başka birini gösterirse bunu tek satır söyler, sizinki yerinde
+kalır.
+
+Bilgisayarda Moonship 0.61 gerekir; ister Mac’in koduyla ister SSH adresiyle
+bağlanmış olsun.
 
 ## Geniş ekranlar ve klavye
 

@@ -32,7 +32,8 @@ struct NewTabMenu: View {
             guard host.canInteract, host.profile.mode == .moonship else { return }
             async let profiles: Void = host.readProfiles()
             async let plans: Void = host.readPlans()
-            _ = await (profiles, plans)
+            async let devices: Void = host.lookForDevices()
+            _ = await (profiles, plans, devices)
             await withDiscardingTaskGroup { group in
                 for agent in Set((host.agentProfiles ?? []).filter { !$0.model.isEmpty }.map(\.agent)) {
                     group.addTask { await host.readModels(agent) }
@@ -65,6 +66,7 @@ struct NewTabMenu: View {
                 .accessibilityIdentifier("new-tab-terminal")
             Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
                 .accessibilityIdentifier("new-tab-browser")
+            DevicesItem(host: host)
         }
         Section {
             if host.opensAgents {

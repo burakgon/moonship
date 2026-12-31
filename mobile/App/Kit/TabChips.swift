@@ -98,6 +98,9 @@ struct TabChips<ID: Hashable>: View {
         var symbol: String?
         /// What goes on there, which VoiceOver says after the name.
         var value: String?
+        /// There is something to be looked at, which `value` tells: a dot
+        /// after the name.
+        var news = false
         /// It is on a branch of its own, whose sign stands before the name.
         var branch = false
         /// The number that leads to it with ⌘, in place of its sign while that is held.
@@ -208,6 +211,7 @@ struct TabChips<ID: Hashable>: View {
                 Text(verbatim: tab.title)
                     .font(.footnote.weight(on ? .semibold : .regular))
                     .lineLimit(1).truncationMode(.middle)
+                if tab.news { Circle().fill(Brand.blue).frame(width: 7, height: 7).accessibilityHidden(true) }
             }
             .foregroundStyle(on ? Color.primary : Ink.secondary)
             .padding(.horizontal, 10).frame(minHeight: 28)
