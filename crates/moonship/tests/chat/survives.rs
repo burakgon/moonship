@@ -358,6 +358,42 @@ fn what_was_at_work_before_a_restart_goes_on_with_one_press_in_the_list() {
     assert_eq!((went(GO_ON), went(WAITS), there(&ms)), (1, 1, 1), "{}", log(&ms));
 }
 
+/// As on a computer with much to do: the whole turn it goes on with is over
+/// before the Core looks once.
+#[test]
+fn a_chat_that_went_on_while_the_core_did_not_look_is_told_as_cut_off_no_more() {
+    let ms = person();
+    let exe = ms.dir.join("moonship");
+    let chat = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
+    let (mut client, _) = Client::hello(&ms, &chat, r#"{"hello":1,"app":"test","last":40}"#);
+    send(&mut client, "wait for me");
+    client.until(|l| l.contains(r#""text":"Working""#));
+    wait("it to work", || {
+        let status = ms.ok(&["status"]);
+        wanted(status.contains(&format!("{chat}\tworking\t")), || status)
+    });
+    // What the Core heard is kept a moment later.
+    std::thread::sleep(Duration::from_millis(2500));
+    ms.reboot();
+    let back = ms.ok(&["restore"]).trim().to_owned();
+    let offers = |line: &str| line.contains(r#""action":{"id":"carry-on""#);
+    let (mut client, first) = Client::hello(&ms, &back, r#"{"hello":1,"app":"test","last":40}"#);
+    let told = first.iter().cloned().chain(client.told(&first, offers)).rfind(|line| offers(line)).unwrap();
+    // All that was said before it stands in one line.
+    let note = told.split(r#"{"id":""#).filter(|item| item.contains(r#"","kind":"note""#)).last().and_then(|item| item.split('"').next()).unwrap();
+    assert!(ms.ok(&["list", "rows"]).contains(&format!(r#""cut":[{back}]"#)));
+    let core = pid_of(&ms, "core");
+    let signal = |to: &str| assert!(Command::new("kill").args([to, &core]).status().unwrap().success());
+    signal("-STOP");
+    assert!(client.ask(&format!(r#"{{"do":"act","id":"{note}","action":"carry-on"}}"#)).contains(r#""ok":true"#));
+    client.until(|l| l.contains(r#""kind":"turn""#) && l.contains(r#""end":"done""#));
+    signal("-CONT");
+    wait("it to be told as cut off no more", || {
+        let rows = ms.ok(&["list", "rows"]);
+        wanted(!rows.contains(r#""cut":"#), || rows)
+    });
+}
+
 /// Two of Pi in their Terminals. One that is killed leaves its turn open in its
 /// file, and one that hears its Terminal go writes there that it was stopped, as
 /// where a person stops it: the Core knows that both were at work, and each goes

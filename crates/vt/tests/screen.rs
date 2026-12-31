@@ -1571,6 +1571,19 @@ fn feeding_with_replacement_drops_prior_records_only_when_a_report_arrives() {
 }
 
 #[test]
+fn a_program_that_worked_for_less_than_a_look_is_known_to_have_worked() {
+    use vt::Status;
+    let mut s = Screen::new(10, 2);
+    // It waits, only starts, or something of it works.
+    for said in ["state=idle:app=claude", "state=working:app=claude:starts=1", "state=working:id=build", "state=error:app=claude"] {
+        s.feed(&report(said));
+        assert!(!s.has_worked(), "{said}");
+    }
+    s.feed(&[report("state=working:app=claude"), report("state=done:app=claude")].concat());
+    assert!(s.has_worked() && s.records().last().is_some_and(|record| record.status == Status::Done));
+}
+
+#[test]
 fn a_painter_keeps_any_screen_in_step_and_letting_go_leaves_fresh_modes_and_the_other_programs_keyboard_flags() {
     use vt::Painter;
     let (seed, cases) = search(2026, 3_000);

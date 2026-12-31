@@ -220,6 +220,7 @@ impl Screen {
                 records: Vec::new(),
                 records_version: 0,
                 cleared: 0,
+                worked: false,
                 history_lines: HISTORY_LINES,
                 history_bytes: HISTORY_BYTES,
                 encoded: Vec::new(),
@@ -470,6 +471,12 @@ impl Screen {
     /// something else.
     pub fn records_cleared(&self) -> u64 {
         self.grid.cleared
+    }
+
+    /// Whether the program ever reported that it works at something, and not
+    /// only that it starts: also where that was over before anybody looked.
+    pub fn has_worked(&self) -> bool {
+        self.grid.worked
     }
 
     /// Tells the screen its program has exited: records of work under way
@@ -1681,6 +1688,8 @@ struct Grid {
     records_version: u64,
     /// Counts the times the program took all of them back.
     cleared: u64,
+    /// The root record once said that it works.
+    worked: bool,
     /// The text of clusters too long for their cells.
     clusters: Clusters,
     /// The hyperlinks cells and pens hold.
@@ -3192,6 +3201,7 @@ impl Actions for Grid {
                 let len = 2 + data.len() + if bell { 1 } else { 2 };
                 match status::parse(text, len) {
                     Some(status::Report::Set(record)) => {
+                        self.worked |= record.id.is_empty() && record.status == Status::Working && !record.starts;
                         self.records.retain(|r| r.id != record.id);
                         if self.records.len() == RECORDS_MAX {
                             self.records.remove(0);

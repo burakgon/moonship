@@ -221,15 +221,19 @@ impl Core {
 
     /// Those that were cut off and work again are told as cut off no more
     /// (`rows.rs`). A chat that came back starts its agent, which goes on with
-    /// nothing by that.
+    /// nothing by that; and it has a Terminal of its own since, so that what it
+    /// did there counts also where its turn was over before this looked.
     fn tend_cut(&mut self, now: u64) {
-        let chat = |id: u32| self.layout.chats().iter().any(|(chat, _)| *chat == id);
-        let works = |id: u32| {
+        let chats = self.layout.chats();
+        let went = |id: u32| {
+            let t = self.terminals.get(&id)?;
+            if chats.iter().any(|(chat, _)| *chat == id) {
+                return Some(t.screen.has_worked());
+            }
             let (phase, since) = self.layout.since_of(id)?;
-            let t = self.terminals.get(&id).filter(|t| at_work(Some(phase), t))?;
-            (phase == Phase::Works).then_some((t.rest.typed, since))
+            Some(phase == Phase::Works && at_work(Some(phase), t) && goes_on(t.rest.typed, since, now))
         };
-        let over: Vec<u32> = self.list.rows.cut().filter(|&id| works(id).is_some_and(|(typed, since)| goes_on(typed, since, now) || chat(id))).collect();
+        let over: Vec<u32> = self.list.rows.cut().filter(|&id| went(id) == Some(true)).collect();
         for id in over {
             self.list.rows.went_on(id);
         }
