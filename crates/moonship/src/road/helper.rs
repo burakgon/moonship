@@ -292,7 +292,7 @@ mod tests {
     /// so whoever changes it has to say so.
     #[test]
     fn the_edition_rises_with_whatever_is_built_of_the_program() {
-        const BUILT: (u32, &str) = (EDITION, "e743c7a21f747e35");
+        const BUILT: (u32, &str) = (EDITION, "b691a41d5b5a8610");
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../link");
         let (mut files, mut folders) = (vec![root.join("Cargo.toml"), root.join("Cargo.lock")], vec![root.join("src")]);
         while let Some(folder) = folders.pop() {

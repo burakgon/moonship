@@ -50,6 +50,11 @@ impl Door {
         Ok(Self { place, listener, owner: own.uid(), which: (own.dev(), own.ino()) })
     }
 
+    /// Whether anybody is asked there now.
+    pub fn answers(folder: &Path) -> bool {
+        std::os::unix::net::UnixStream::connect(folder.join("link.sock")).is_ok()
+    }
+
     /// Whether whoever asks still comes here.
     pub fn stands(&self) -> bool {
         std::fs::metadata(&self.place).is_ok_and(|now| (now.dev(), now.ino()) == self.which)

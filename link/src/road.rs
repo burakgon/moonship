@@ -27,10 +27,11 @@ use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 use tokio::sync::{Notify, Semaphore};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 /// How often each connection is looked at.
@@ -44,6 +45,9 @@ const IDLE: Duration = Duration::from_secs(60);
 const LISTENS: Duration = Duration::from_secs(10);
 /// How long iroh takes at most to see that a connection has ended.
 const SEES: Duration = Duration::from_millis(50);
+/// How long a port may still be held by the one that had it before: another
+/// one in its place is one where nobody looks.
+const LETS_GO: Duration = Duration::from_secs(1);
 /// The streams that one side may have open at the other.
 const STREAMS: u32 = 256;
 /// So many may be coming in at once. A router may have opened the port to
@@ -279,6 +283,8 @@ struct Line {
     out: Notify,
     streams: AtomicUsize,
     used: Mutex<Instant>,
+    /// As `Line::why` says, once it has ended.
+    ended: OnceLock<Why>,
 }
 
 /// What was heard on a connection.
@@ -334,6 +340,13 @@ impl Line {
         self.connection.close_reason().is_none()
     }
 
+    /// Why it ended. What it was dialled from is let go after it, and then
+    /// iroh tells of that end instead of what the other side said.
+    fn why(&self) -> Option<Why> {
+        let told = self.connection.close_reason();
+        self.ended.get().cloned().or_else(|| told.map(|why| (&why).into()))
+    }
+
     fn is_fresh(&self) -> bool {
         let heard = locked(&self.heard);
         self.is_open() && heard.awake && heard.last.elapsed() < self.clock.fresh()
@@ -349,7 +362,7 @@ impl Line {
     /// Opens a stream and says what it is for. It stands as soon as the other
     /// side said something.
     async fn begin(&self, channel: u8, opening: &[u8], packed: bool) -> Result<(Giver, Taker), Why> {
-        let (to, from) = self.connection.open_bi().await.map_err(|why| Why::from(&why))?;
+        let (to, from) = self.connection.open_bi().await.map_err(|why| self.why().unwrap_or_else(|| (&why).into()))?;
         let (mut giver, mut taker) = (Giver::new(to, channel, false), Taker::new(from, packed));
         let mut begun = preface(channel, packed);
         begun.extend_from_slice(opening);
@@ -359,8 +372,8 @@ impl Line {
         };
         match said.await {
             Ok(()) => Ok((giver, taker)),
-            Err(why) => Err(match self.connection.close_reason() {
-                Some(why) => (&why).into(),
+            Err(why) => Err(match self.why() {
+                Some(why) => why,
                 None if why.kind() == std::io::ErrorKind::PermissionDenied => Why::Refused,
                 None => Why::Other(why.to_string()),
             }),
@@ -516,10 +529,14 @@ impl Base {
             }
             Ok::<_, String>(plan)
         };
-        let endpoint = match build(settings.port)?.bind().await {
-            Ok(endpoint) => endpoint,
-            Err(_) if settings.port != 0 => build(0)?.bind().await.map_err(|why| why.to_string())?,
-            Err(why) => return Err(why.to_string()),
+        let until = Instant::now() + LETS_GO;
+        let endpoint = loop {
+            match build(settings.port)?.bind().await {
+                Ok(endpoint) => break endpoint,
+                Err(why) if settings.port == 0 => return Err(why.to_string()),
+                Err(_) if Instant::now() < until => sleep(LETS_GO / 20).await,
+                Err(_) => break build(0)?.bind().await.map_err(|why| why.to_string())?,
+            }
         };
         Ok(Self { endpoint, choice })
     }
@@ -640,7 +657,11 @@ impl Road {
                     // The connection stands, and this stream is not answered.
                     opened.map_err(|_| Why::Silent)?
                 }
-                () = line.0.stale() => continue,
+                () = line.0.stale() => match line.0.why() {
+                    // It ended while it was asked, and may have said why.
+                    Some(why) => Err(why),
+                    None => continue,
+                },
             };
             match opened {
                 Ok((giver, taker)) => return Ok(Stream { giver, taker, channel, line }),
@@ -770,6 +791,7 @@ impl Road {
             out: Notify::new(),
             streams: AtomicUsize::new(0),
             used: Mutex::new(Instant::now()),
+            ended: OnceLock::new(),
         });
         let peer = self.with(line.clock).peer(line.connection.remote_id());
         let mut lines = locked(&peer.lines);
@@ -788,6 +810,9 @@ impl Road {
             match road.0.serves.clone() {
                 Some(serves) => road.take(&kept, serves).await,
                 None => drop(kept.connection.closed().await),
+            }
+            if let Some(why) = kept.connection.close_reason() {
+                let _ = kept.ended.set((&why).into());
             }
             locked(&peer.lines).retain(|line| !Arc::ptr_eq(line, &kept));
             match &kept.own {
@@ -994,18 +1019,21 @@ impl Road {
 
     /// Says to every other side that this one is gone.
     pub async fn close(&self) {
+        let mut ends = JoinSet::new();
         for line in self.lines() {
             line.replaced();
-            if let Some(own) = &line.own {
-                own.end().await;
-            }
+            ends.spawn(async move {
+                if let Some(own) = &line.own {
+                    own.end().await;
+                }
+            });
         }
         let shuts = async {
             if let Some(router) = &self.0.router {
                 router.end().await;
             }
         };
-        tokio::join!(shuts, self.0.base.end());
+        tokio::join!(shuts, self.0.base.end(), async { while ends.join_next().await.is_some() {} });
     }
 }
 

@@ -161,8 +161,10 @@ async fn after_the_other_side_began_anew_the_next_stream_stands() {
     tokio::time::timeout(SECOND * 2, stream.lost()).await.expect("its end was not said");
     assert!(stream.taker.exactly(&mut [0; 2]).await.is_err());
     drop(host);
-    let _host = Road::begin(settings(1, port), Some(Arc::new(Echo(AtomicBool::new(true))))).await.unwrap();
-    assert!(open(&guest, &way, Pack::Always).await.is_ok());
+    let host = Road::begin(settings(1, port), Some(Arc::new(Echo(AtomicBool::new(true))))).await.unwrap();
+    assert_eq!(host.port(), port, "it is not where it is looked for");
+    let comes = open(&guest, &way, Pack::Always).await;
+    assert!(comes.is_ok(), "{:?}", comes.err());
 }
 
 /// Whoever only waits on a stream asks for no other one: it has to hear by
@@ -224,7 +226,8 @@ async fn what_ran_while_this_device_slept_for_a_moment_runs_on() {
     says(&mut stream, &[]).await;
     guest.woken();
     let began = Instant::now();
-    assert!(open(&guest, &way, Pack::Always).await.is_ok());
+    let comes = open(&guest, &way, Pack::Always).await;
+    assert!(comes.is_ok(), "{:?}", comes.err());
     assert!(began.elapsed() < SECOND, "{:?}", began.elapsed());
     stream.taker.exactly(&mut [0]).await.unwrap();
     says(&mut stream, b"and on").await;
@@ -411,4 +414,31 @@ fn a_helper_that_is_told_to_leave_lets_another_one_in_with_the_same_key_and_port
         assert!(Instant::now() < end, "it stayed");
         std::thread::sleep(SECOND / 20);
     }
+}
+
+/// As after an update of Moonship: one is told to leave, and the next is begun
+/// at once. A phone that sleeps does not say that it heard the end. The one
+/// that leaves waits for that a while, and so the next one waits, too.
+#[test]
+fn the_next_helper_follows_one_that_is_still_taking_leave() {
+    let near = Helper::begin("sleeps", "");
+    let id = near.way()["id"].as_str().unwrap().to_owned();
+    let mut far = Helper::begin("follows", &format!("{id} computer\n"));
+    let before = far.way();
+    let (answer, _stream) = near.ask(&json!({"open": before, "channel": 15}));
+    assert_eq!(answer["ok"], true, "{answer}");
+    let stops = Command::new("kill").arg("-STOP").arg(near.child.id().to_string()).status();
+    assert!(stops.unwrap().success());
+    let began = Instant::now();
+    assert_eq!(far.ask(&json!({"leave": true})).0["ok"], true);
+    while far.folder.join("link.sock").exists() {
+        std::thread::sleep(SECOND / 500);
+    }
+    let next = Helper::run(&far.folder);
+    let mut first = std::mem::replace(&mut far.child, next);
+    assert!(first.wait().unwrap().success());
+    eprintln!("took leave for {:?}", began.elapsed());
+    let after = far.way();
+    assert_eq!((&after["id"], &after["port"]), (&before["id"], &before["port"]));
+    assert!(began.elapsed() < SECOND * 7, "{:?}", began.elapsed());
 }

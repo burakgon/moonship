@@ -24,9 +24,13 @@ use rooms::Rooms;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
+
+/// The longest that another one takes leave: it waits a while for each other
+/// side to have heard it.
+const LEAVES: Duration = Duration::from_secs(10);
 
 fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
@@ -37,7 +41,11 @@ fn main() -> ExitCode {
     let runtime_folder = PathBuf::from(runtime);
     let built = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build();
     let done = built.map_err(|why| why.to_string()).and_then(|threads| {
-        threads.block_on(run_until_told(PathBuf::from(home), runtime_folder, PathBuf::from(program), version.clone()))
+        let ran = threads.block_on(run_until_told(PathBuf::from(home), runtime_folder, PathBuf::from(program), version.clone()));
+        // The key is given back last: whoever has it next finds the port free
+        // as well.
+        threads.shutdown_timeout(Duration::from_secs(1));
+        ran.map(drop)
     });
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -53,11 +61,23 @@ fn usage() -> ExitCode {
     ExitCode::from(2)
 }
 
-async fn run_until_told(home: PathBuf, runtime: PathBuf, program: PathBuf, version: String) -> Result<(), String> {
+/// Holds the endpoint until another one is to take its place. What that one
+/// waits for is given back.
+async fn run_until_told(home: PathBuf, runtime: PathBuf, program: PathBuf, version: String) -> Result<Option<Home>, String> {
     let folder = home;
     let words = |why: std::io::Error| why.to_string();
-    // Another one has the key: it is asked instead of this one.
-    let Some(home) = Home::take(&folder, &version).map_err(words)? else { return Ok(()) };
+    let until = Instant::now() + LEAVES;
+    let home = loop {
+        if let Some(home) = Home::take(&folder, &version).map_err(words)? {
+            break home;
+        }
+        // Another one has the key, and is asked instead of this one. Where it
+        // answers no more it is taking leave, and this one follows it.
+        if Door::answers(&runtime) || Instant::now() >= until {
+            return Ok(None);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
     let plan = home.plan();
     let port = std::fs::read_to_string(folder.join("port")).ok().and_then(|port| port.trim().parse().ok());
     let settings = Settings {
@@ -105,7 +125,7 @@ async fn run_until_told(home: PathBuf, runtime: PathBuf, program: PathBuf, versi
     }
     drop(door);
     road.close().await;
-    Ok(())
+    Ok(Some(home))
 }
 
 /// What this computer is called in its own network, where a name leads to it
