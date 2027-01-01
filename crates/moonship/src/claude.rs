@@ -597,7 +597,7 @@ mod tests {
         assert_eq!(takes(&["--continue"]), "--continue");
         let shut = home.join("projects/-home-dev-shut");
         std::fs::create_dir(&shut).unwrap();
-        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
         let seen = it();
         std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(sys::uid() == 0 || seen == up, "{seen}");
