@@ -10,6 +10,8 @@
 //! be written is read by the same reader first. And whatever stands in the way
 //! is said in words, with the file as it was.
 
+pub mod whose;
+
 use crate::fall;
 use crate::restore::{self, beside};
 use std::fmt;
@@ -221,7 +223,7 @@ impl Store {
         let file = match crate::sys::open_regular(path) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return trouble(Why::Unread(words(&e))),
+            Err(e) => return trouble(Why::Unread(whose::why(path, &e))),
         };
         let mut bytes = Vec::new();
         match file.take(self.most + 1).read_to_end(&mut bytes) {

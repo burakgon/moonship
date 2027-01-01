@@ -2997,6 +2997,8 @@ Its files cannot be taken away: %s	Dosyaları silinemiyor: %s
 %1$s took longer than %2$s seconds.	%1$s %2$s saniyede bitmedi.
 Android device	Android cihazı
 Tabs of before cannot be read	Önceki sekmeler okunamıyor
+%1$s: it belongs to another user, as after a start with sudo (%2$s gives it back).	%1$s: başka bir kullanıcıya ait, sudo ile başlatıldıktan sonra olduğu gibi (%2$s geri verir).
+Cannot read %1$s: it belongs to another user, as after a start with sudo (%2$s gives it back).	%1$s okunamıyor: başka bir kullanıcıya ait, sudo ile başlatıldıktan sonra olduğu gibi (%2$s geri verir).
 Tabs of before are lost	Önceki sekmeler kayboldu
 The file that has them is damaged. It is kept at %s.	Onları tutan dosya bozuk. Dosya şurada duruyor: %s.
 Some tabs may be missing	Bazı sekmeler eksik olabilir

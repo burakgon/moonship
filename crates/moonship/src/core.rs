@@ -500,6 +500,10 @@ impl Core {
     /// Keeper holds before serving anyone, so that no client ever finds a
     /// Terminal missing.
     fn start(runtime: Runtime) -> io::Result<Self> {
+        // Before any of them is read or written.
+        if let Some(path) = restore::path() {
+            crate::store::whose::ready(&path);
+        }
         let mut keeper = UnixStream::from(inherited(KEEPER_FD_VAR)?);
         // A Keeper of before made the socket with the system's 8 KiB.
         sys::socket_buffers(keeper.as_raw_fd())?;

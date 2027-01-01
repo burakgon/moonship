@@ -763,6 +763,11 @@ The files were taken back too%s, but for %s that stayed as %s: %s.
 New files%s were not taken back: %s.
 New files of this turn%s were not kept: %s.
 Taking its files back leaves new files%s as they are.
+# Said in the Terminal where it was started with sudo, and in the log.
+Run Moonship without sudo.
+As root it would write files in %s that your own Moonship could not open any more.
+moonship: %s was no %s.
+It is kept as %s
 %s not kept (over 10 MB, unreadable or not a regular file) and %s: %s.
 1 file was
 %s files were

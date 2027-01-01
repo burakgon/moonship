@@ -117,6 +117,16 @@ fn main() -> ExitCode {
     vt::set_version(version!());
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if !matches!(args.as_slice(), ["version" | "--version" | "help" | "--help" | "-h", ..])
+        && let Some(refused) = store::whose::refused_as_root()
+    {
+        // Claude Code shows what a hook of its says, and goes on without this.
+        if matches!(args.as_slice(), ["hook", ..]) {
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("moonship: {refused}");
+        return ExitCode::FAILURE;
+    }
     #[cfg(target_os = "linux")]
     {
         sys::boot_is_kept_in(runtime::Runtime::locate().boot_file());

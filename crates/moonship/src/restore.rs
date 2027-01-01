@@ -166,7 +166,7 @@ pub fn look(path: &Path) -> Found {
         Ok(Some(bytes)) => Ok(bytes),
         // None that Moonship wrote.
         Err(e) if e.kind() == io::ErrorKind::InvalidData => Ok(vec![u8::MAX]),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(crate::store::whose::why(path, &e)),
     };
     if here.as_ref().is_ok_and(|bytes| whole(bytes) && bytes.get(4).is_some_and(|version| *version > VERSION)) {
         return Found::Unread("it is of a later version of Moonship".into());

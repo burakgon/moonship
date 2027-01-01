@@ -8,6 +8,14 @@ tools/survives.sh
 
 It builds Moonship's tests, runs these alone, and prints this table with yes or no, the version and the day. It takes minutes, shows no window, needs no agent and no account, and leaves your own Moonship alone. A dash stands where no test shows anything.
 
+Beside the table stands a test by chance. It makes some computers of its own, each in a folder, on which a person opens, names, splits and closes things with names that nobody would think of, and talks with agents; then the engine falls, an update comes, the system shuts down or the power goes, also in the middle of what the person does and again while things come back, and all is compared with what was there before:
+
+```sh
+python3 -I tools/test-soak.py path/to/moonship --seconds 600
+```
+
+With `--damage` one of Moonship’s files is changed by chance too while nothing runs, as by a broken disk. Moonship has to come up all the same, and nothing may be other but what was in that file.
+
 | What happens | Programs and their screens | Chats | Words not sent | A message that waits | Version | Day |
 |---|---|---|---|---|---|---|
 | You quit Moonship | Go on, their screens as they were | Go on | In the field again | Goes once the agent is free | 0.42.4 | 2026-12-25 |
@@ -31,6 +39,8 @@ An agent comes back in its conversation where it tells Moonship how: Claude Code
 The tabs of before a restart wait on the disk in a place of their own until each of them is back. What ends in between, a crash, a second restart or the power, costs none of them and brings none back twice. An agent whose folder is away or whose profile was removed comes back asleep in its place and says so, and Return wakes it once that is there again: it never goes on in another folder or through another account. A tab that cannot come back now is named in the notifications with the reason, and is tried again the next time Moonship opens. If the file of your tabs is damaged, all of it that can be read comes back, the notifications say that some may be missing, and the damaged file is kept. Where your tabs cannot be written for more than a few seconds, as in a folder that takes no files, the notifications say so for as long as that lasts.
 
 Your list of projects, with their names, order, repositories and ports, is flushed to the disk before a change counts as made, and so are Moonship’s settings. Each change is read back before it is written, so that the next start has what this one had. Where a disk or an earlier version left one of the list’s files cut short or damaged, Moonship goes on with all of it that can be read and with the copy it flushed last, keeps the files as they were beside it, and says so once in the notifications. One entry that cannot be read costs no other. [How to go back to one](projects.md#storage-and-compatibility).
+
+Moonship runs as you alone. Started with `sudo` in your home it refuses: what it wrote there would be root’s, and your own Moonship could not open it any more. Where an earlier version left such files, it says so, with the command that gives them back to you. Where something else stands in the place of a file of its own, as a folder or a link that leads nowhere, that is kept beside it under another name, and every other file is kept as ever.
 
 What an agent had at work in the background, its sub-agents and commands, ends with its program, whatever ends that. The chat of Claude Code names each of them, says whether the computer restarted or its Terminal was closed, and **Continue** has it go on with them.
 

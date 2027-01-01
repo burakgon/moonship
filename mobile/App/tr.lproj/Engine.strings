@@ -2998,6 +2998,8 @@
 "%1$@ took longer than %2$@ seconds." = "%1$@ %2$@ saniyede bitmedi.";
 "Android device" = "Android cihazı";
 "Tabs of before cannot be read" = "Önceki sekmeler okunamıyor";
+"%1$@: it belongs to another user, as after a start with sudo (%2$@ gives it back)." = "%1$@: başka bir kullanıcıya ait, sudo ile başlatıldıktan sonra olduğu gibi (%2$@ geri verir).";
+"Cannot read %1$@: it belongs to another user, as after a start with sudo (%2$@ gives it back)." = "%1$@ okunamıyor: başka bir kullanıcıya ait, sudo ile başlatıldıktan sonra olduğu gibi (%2$@ geri verir).";
 "Tabs of before are lost" = "Önceki sekmeler kayboldu";
 "The file that has them is damaged. It is kept at %@." = "Onları tutan dosya bozuk. Dosya şurada duruyor: %@.";
 "Some tabs may be missing" = "Bazı sekmeler eksik olabilir";

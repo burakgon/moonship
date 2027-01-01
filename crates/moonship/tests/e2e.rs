@@ -11313,6 +11313,32 @@ fn how_to_resume_a_program_outlives_crashes_and_handoffs_unless_it_ended_while_n
     assert_eq!(after_reboot(&ms), [resumed.clone(), resumed, "shell".to_owned(), "shell".to_owned()]);
 }
 
+/// One of the files that are kept beside the tabs is a folder, and another a link
+/// that leads nowhere: what was put there is kept, and the tabs are all the same.
+#[test]
+fn nothing_in_the_place_of_one_file_keeps_the_tabs_from_the_disk() {
+    let ms = Moonship::with_agents();
+    let state = ms.dir.join("state");
+    std::fs::create_dir_all(state.join("list/of somebody")).unwrap();
+    std::fs::create_dir_all(state.join("notifications.flushed/with something")).unwrap();
+    std::os::unix::fs::symlink(state.join("nowhere"), state.join("restore.flushed")).unwrap();
+    let id = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    for round in 0..2 {
+        ms.ok(&["rename", ms.ok(&["layout"]).split_whitespace().nth(1).unwrap(), &format!("round {round}")]);
+        assert_eq!(after_reboot(&ms), ["shell"]);
+        let kept = std::fs::read(state.join("restore")).unwrap();
+        assert!(String::from_utf8_lossy(&kept).contains(&format!("round {round}")), "{}", String::from_utf8_lossy(&kept));
+    }
+    // It is on the disk for sure too, and nothing of the restart waits on.
+    let deadline = patience();
+    while state.join("restore.waits").exists() || !state.join("restore.flushed").is_file() {
+        assert!(Instant::now() < deadline, "{:?}", std::fs::read_dir(&state).unwrap().map(|file| file.unwrap().file_name()).collect::<Vec<_>>());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(state.join("list.aside-1/of somebody").is_dir() && state.join("notifications.flushed.aside-1/with something").is_dir());
+}
+
 /// What a program told while the Core was ending, the Keeper alone has heard.
 /// Nobody tells it twice, so that an agent which began then was none to Moonship
 /// any more, and a shell after the next restart of the computer.
