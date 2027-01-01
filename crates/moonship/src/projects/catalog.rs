@@ -813,7 +813,7 @@ impl Data {
     /// right (ADR-0091).
     fn decode(&mut self, bytes: &[u8]) -> Option<Told> {
         let (mut r, whole) = framed(bytes, VERSION)?;
-        let mut told = Told::default();
+        let (mut told, none) = (Told::default(), r.0.starts_with(&[0; 4]));
         let mut rows = || {
             for _ in 0..r.u32()? {
                 match Workspace::read(&mut r)? {
@@ -823,8 +823,9 @@ impl Data {
             }
             Some(())
         };
-        // The count of the bots ends it, until a later version says more.
-        told.cut = rows().is_none() || !whole || zeros(r.0.get(4..).unwrap_or_default());
+        // The count of the bots ends it, until a later version says more. Each
+        // was of a workspace, so with bots and no row it is another file of ours.
+        told.cut = rows().is_none() || !whole || zeros(r.0.get(4..).unwrap_or_default()) || none && holds_bots(Reader(r.0));
         told.bots = !told.cut && holds_bots(r);
         Some(told)
     }
@@ -1138,14 +1139,20 @@ pub(crate) fn read_private(path: &Path, limit: usize) -> io::Result<Option<Vec<u
             path.file_name().and_then(|n| n.to_str()).ok_or_else(invalid)?,
         )
     };
-    let file = match open() {
+    let mut file = match open() {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.uid() != crate::sys::uid() || meta.mode() & 0o077 != 0 || meta.len() > limit as u64 {
+    if !meta.is_file() || meta.uid() != crate::sys::uid() || meta.mode() & 0o077 != 0 {
         return Err(invalid());
+    }
+    if meta.len() > limit as u64 {
+        // One that is whole is of a version that has room for more.
+        let mut len = [0; 4];
+        let whole = file.read_exact(&mut len).is_ok() && u64::from(u32::from_le_bytes(len)) + 4 == meta.len();
+        return Err(if whole { invalid() } else { io::ErrorKind::FileTooLarge.into() });
     }
     let mut bytes = Vec::new();
     file.take(limit as u64 + 1).read_to_end(&mut bytes)?;

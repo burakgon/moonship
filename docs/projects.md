@@ -1706,7 +1706,10 @@ As the Core starts it takes all that can be read. A row that is none costs no
 other one, two workspaces of a folder by one name are told apart by a number
 behind the older one’s, and of a file that is cut short, empty, ends in
 zeros or is damaged in places everything that can still be read counts, with
-what the copy has besides. Where neither gives anything it
+what the copy has besides. So it is with one that is gone while its copy is
+there, or that is larger than any Moonship writes and not whole: the copy goes
+on. To begin with no projects on purpose, take the copy away too. Where neither
+gives anything it
 begins empty. Where something of a file was lost, the files as they were get a
 second name first that ends in `.aside-1`, the next time `.aside-2`: the
 damaged one, and with the list or the names all five, as what has no row

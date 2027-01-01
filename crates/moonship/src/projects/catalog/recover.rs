@@ -194,7 +194,8 @@ mod tests {
         std::fs::create_dir(&list).unwrap();
         assert!(says(&opened(&lab)).contains("cannot be read (") || says(&opened(&lab)).contains("is not a file of your own"), "{}", says(&opened(&lab)));
         std::fs::remove_dir(&list).unwrap();
-        restore::write(&list, &vec![0; MAX_BYTES + 1]).unwrap();
+        // Whole all the same: a version that has room for more wrote it.
+        restore::write(&list, &[&(MAX_BYTES as u32).to_le_bytes()[..], &vec![VERSION; MAX_BYTES][..]].concat()).unwrap();
         assert!(says(&opened(&lab)).contains("is larger than any list of projects"), "{}", says(&opened(&lab)));
         // Its folder is on a disk that is away: none of the two ways is there,
         // and nothing is taken for none.

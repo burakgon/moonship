@@ -426,6 +426,8 @@ fn an_earlier_version_sees_one_repository_and_its_removal_leaves_every_folder() 
         let kept = std::fs::read(file(host)).unwrap();
         let away = host.0.join("state/away");
         std::fs::rename(file(host), &away).unwrap();
+        // Its copy would be taken in its place.
+        std::fs::remove_file(file(host).with_extension("repositories.flushed")).unwrap();
         let acme = host.0.join("acme");
         if acme.exists() {
             listing(&acme, false);

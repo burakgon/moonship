@@ -25,9 +25,11 @@ fn names_and_shared_workspaces_are_kept_beside_the_catalog_earlier_versions_read
     assert_eq!((bytes[4], &bytes[5..9]), (1, &2u32.to_le_bytes()[..]), "two folders, as version one has them");
     assert!(has("sidebar-review") && !has("Sidebar review") && !has("Reading list") && !has(&reading));
 
-    // Without that file this is what an earlier version sees and changes.
+    // Without that file, and the copy that would be taken in its place, this is
+    // what an earlier version sees and changes.
     let away = host.0.join("state/away");
     std::fs::rename(&beside, &away).unwrap();
+    std::fs::remove_file(beside.with_extension("names.flushed")).unwrap();
     host.ok(&["handoff"]);
     let old = host.ok(&["projects", "list"]);
     assert_eq!(old.matches(r#""folder":"#).count(), 2, "{old}");

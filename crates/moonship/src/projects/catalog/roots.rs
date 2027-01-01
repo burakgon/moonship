@@ -27,7 +27,8 @@ pub(super) fn encode(rows: &BTreeMap<String, String>) -> Vec<u8> {
     w.finish()
 }
 
-/// The rows of another project. None where a later version wrote it.
+/// The rows of another project. None where another version wrote it, which is
+/// whole then: what is damaged says what it still can.
 pub(super) fn decode(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
     let mut rows = said(bytes)?;
     rows.retain(|_, root| !root.is_empty());
@@ -37,10 +38,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
 /// All that it says and reads.
 fn said(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
     let mut rows = BTreeMap::new();
-    if bytes.is_empty() {
-        return Some(rows);
-    }
-    let (mut r, _) = framed(bytes, VERSION)?;
+    let Some((mut r, _)) = framed(bytes, VERSION) else { return (!restore::whole(bytes)).then_some(rows) };
     for _ in 0..r.u32().unwrap_or(0) {
         let Some((id, root)) = r.bytes().zip(r.bytes()) else { break };
         if let Some((id, root)) = text(id).zip(text(root)).filter(|(id, root)| super::super::valid_id(id) && (root.is_empty() || path_ok(root))) {
@@ -68,7 +66,11 @@ pub(in crate::projects) fn now() -> BTreeMap<String, String> {
 fn read(catalog: &Path) -> io::Result<Vec<u8>> {
     let file = file(catalog);
     close(&file);
-    read_private(&file, MAX_BYTES).map(Option::unwrap_or_default)
+    match read_private(&file, MAX_BYTES) {
+        // It is none of Moonship's, and the folders say it all again.
+        Err(e) if e.kind() == io::ErrorKind::FileTooLarge => Ok(Vec::new()),
+        read => read.map(Option::unwrap_or_default),
+    }
 }
 
 /// What the file beside `catalog` holds and says: no bytes where it did not
@@ -169,6 +171,14 @@ mod tests {
         for held in [rows(&[("", "/work/orbit"), (&"b".repeat(32), "work")]), good[..].to_vec()] {
             std::fs::write(&its, &held).unwrap();
             assert_eq!(opened(&lab).root(&first), Some("/work/orbit"));
+        }
+        // What says nothing any more is written anew as soon as somebody looked.
+        for held in [good[..3].to_vec(), vec![9; 40], vec![b'x'; MAX_BYTES + 1]] {
+            std::fs::write(&its, &held).unwrap();
+            let mut catalog = opened(&lab);
+            assert!(catalog.root(&first).is_none());
+            catalog.seen(&[[&first, "/trees/one", "/work/orbit"]]);
+            assert_eq!(opened(&lab).root(&first), Some("/work/orbit"), "{}", held.len());
         }
         // A later version's, and one that the system does not hand out.
         for (held, mode) in [(vec![1, 0, 0, 0, 9], 0o600), (good, 0)] {
