@@ -5,6 +5,7 @@ use crate::{
 use std::{
     fmt, fs,
     io::Write,
+    os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -135,9 +136,13 @@ pub(super) fn tells(says: &str) {
 
 /// What is at `url`: a few lines, so that this may end by the clock.
 pub(super) fn small(url: &str, protocols: &str, most: u64) -> Result<Vec<u8>, String> {
+    lines(url, protocols, most, &["--retry", "2", "--connect-timeout", "10", "--retry-max-time", "45", "--max-time", "30"])
+}
+
+fn lines(url: &str, protocols: &str, most: u64, patience: &[&str]) -> Result<Vec<u8>, String> {
     let mut curl = Command::new("/usr/bin/curl");
-    curl.args(["--disable", "--globoff", "--fail", "--silent", "--show-error", "--location", "--retry", "2"]);
-    curl.args(["--proto", protocols, "--proto-redir", "=https", "--connect-timeout", "10", "--retry-max-time", "45", "--max-time", "30"]);
+    curl.args(["--disable", "--globoff", "--fail", "--silent", "--show-error", "--location"]).args(patience);
+    curl.args(["--proto", protocols, "--proto-redir", "=https"]);
     let got = curl.args(["--max-filesize", &most.to_string(), "--url", url]).stdin(Stdio::null()).output().map_err(|e| format!("curl: {e}"))?;
     if !got.status.success() || got.stdout.len() as u64 > most {
         return Err(format!("could not fetch {url}: {}", String::from_utf8_lossy(&got.stderr).trim()));
@@ -161,14 +166,102 @@ pub(super) fn bring(wanted: &Wanted, part: &Path, right: impl Fn(&Path) -> Resul
     })
 }
 
-/// Holds the updates' cache for one update at a time.
-pub struct Lock(#[allow(dead_code)] std::fs::File);
+/// Whether `version` may come now with nobody asking for it, or why not.
+pub fn comes_by_itself(version: Version) -> Result<(), String> {
+    if !super::back::may_come(version) {
+        return Err(format!("Moonship {version} could not start on this computer, and comes only where it is asked for"));
+    }
+    Ok(())
+}
+
+/// For tests only: a program that is run with the bundle in place of what
+/// opens the App.
+pub(super) fn stands_in_for_open(bundle: &str) -> Option<Result<std::process::Child, String>> {
+    let program = std::env::var_os("MOONSHIP_TEST_OPEN")?;
+    Some(Command::new(program).arg(bundle).spawn().map_err(|e| e.to_string()))
+}
+
+/// A minute, for whoever waits for a version to come up: in a test as long as
+/// that says.
+pub(super) fn minute() -> Duration {
+    let told = std::env::var("MOONSHIP_TEST_MINUTE").ok().filter(|_| cfg!(debug_assertions));
+    told.and_then(|ms| ms.parse().ok()).map_or(Duration::from_secs(60), Duration::from_millis)
+}
+
+/// Holds the updates' cache for one update at a time, or the place that a
+/// Moonship stands in. The file for a place goes with the lock, as it lies
+/// where a person keeps their programs.
+pub struct Lock {
+    _held: std::fs::File,
+    beside: Option<PathBuf>,
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // While it is held still: whoever opened it before looks whether it is
+        // the one that lies there.
+        if let Some(file) = &self.beside {
+            let _ = fs::remove_file(file);
+        }
+    }
+}
 
 /// How long an update waits for another one, which may be a large download.
 const PATIENCE: Duration = Duration::from_secs(30 * 60);
 const IN_THE_WAY: &str = "another update is under way";
 
+/// How long one that puts a version in its place waits for another that does:
+/// what came over the network came before that.
+const TURN: Duration = Duration::from_secs(120);
+
 impl Lock {
+    /// The place itself, an app, a package or a server's program alone. Each
+    /// way of installing has it from before it looks at what stands there until
+    /// the Core has gone on as what it put there: so that no older version comes
+    /// over a newer one, and none in the middle of another.
+    pub fn at(place: &Path) -> Result<Lock, String> {
+        Lock::within(place, TURN)
+    }
+
+    /// The same, for one that waits no longer than `turn`.
+    pub(super) fn within(place: &Path, turn: Duration) -> Result<Lock, String> {
+        let since = Instant::now();
+        loop {
+            match Lock::of_place(place) {
+                Ok(Some(held)) => return Ok(held),
+                Ok(None) if since.elapsed() < turn => std::thread::sleep(Duration::from_millis(50)),
+                Ok(None) => return Err(IN_THE_WAY.into()),
+                Err(e) => return Err(format!("cannot write beside {}: {e}", place.display())),
+            }
+        }
+    }
+
+    /// The same, where nobody has it now.
+    pub(super) fn at_once(place: &Path) -> Option<Lock> {
+        Lock::of_place(place).ok().flatten()
+    }
+
+    fn of_place(place: &Path) -> std::io::Result<Option<Lock>> {
+        // A server's program stands where the program of a package does.
+        let whole = if place.ends_with("moonship/bin/moonship") { place.ancestors().nth(2).unwrap_or(place) } else { place };
+        let name = whole.file_name().unwrap_or_default().to_string_lossy();
+        let path = whole.with_file_name(format!(".{name}.lock"));
+        loop {
+            let file = std::fs::File::options().create(true).truncate(false).write(true).open(&path);
+            // Of another account that may install here too: it can be held all
+            // the same.
+            let file = file.or_else(|e| std::fs::File::open(&path).map_err(|_| e))?;
+            if !sys::try_lock(&file)? {
+                return Ok(None);
+            }
+            // Whoever had it may have taken it away since it was opened here.
+            let of = |file: std::fs::Metadata| (file.dev(), file.ino());
+            if path.metadata().ok().map(of) == Some(of(file.metadata()?)) {
+                return Ok(Some(Lock { _held: file, beside: Some(path) }));
+            }
+        }
+    }
+
     /// That of `take`; where another update has it, and this one `waits`,
     /// once that is over.
     pub fn of(cache: &Path, waits: bool) -> Result<Lock, String> {
@@ -199,9 +292,51 @@ impl Lock {
             .open(cache.join("lock"))
             .map_err(|e| e.to_string())?;
         match sys::try_lock(&file) {
-            Ok(true) => Ok(Lock(file)),
+            Ok(true) => Ok(Lock { _held: file, beside: None }),
             Ok(false) => Err(IN_THE_WAY.into()),
             Err(e) => Err(e.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_place_has_one_lock_for_a_package_and_for_a_program_alone() {
+        let lib = std::env::temp_dir().join(format!("ms-place-{}", std::process::id()));
+        fs::create_dir_all(lib.join("moonship/bin")).unwrap();
+        let held = Lock::at(&lib.join("moonship")).unwrap();
+        assert!(Lock::at_once(&lib.join("moonship/bin/moonship")).is_none() && Lock::at_once(&lib.join("other")).is_some());
+        drop(held);
+        assert!(Lock::at_once(&lib.join("moonship/bin/moonship")).is_some());
+        // Nothing of it stays among a person's programs.
+        assert_eq!(fs::read_dir(&lib).unwrap().map(|entry| entry.unwrap().file_name()).collect::<Vec<_>>(), ["moonship"]);
+        fs::remove_dir_all(&lib).unwrap();
+    }
+
+    /// Its file goes with each lock, and comes with the next.
+    #[test]
+    fn of_many_that_want_one_place_each_has_it_alone() {
+        let lib = std::env::temp_dir().join(format!("ms-turns-{}", std::process::id()));
+        fs::create_dir_all(&lib).unwrap();
+        let (place, inside) = (lib.join("moonship"), std::sync::atomic::AtomicUsize::new(0));
+        std::thread::scope(|all| {
+            for _ in 0..8 {
+                all.spawn(|| {
+                    for _ in 0..200 {
+                        let held = loop {
+                            if let Some(held) = Lock::of_place(&place).unwrap() { break held }
+                            std::thread::yield_now();
+                        };
+                        assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0, "two had it at once");
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                        drop(held);
+                    }
+                });
+            }
+        });
+        fs::remove_dir_all(&lib).unwrap();
     }
 }

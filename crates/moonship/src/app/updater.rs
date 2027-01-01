@@ -3,6 +3,7 @@
 //! tell of it, and installs it when asked. The Sidebar's version button
 //! also shows where the update stands.
 
+use crate::update::taken::Taken;
 use crate::update::{self, Release, Source, Version};
 use super::releases::{self, Preview};
 use desktop::window::Waker;
@@ -285,13 +286,19 @@ impl Updater {
     }
 }
 
-/// Installs `app` in the bundle's place, one update at a time.
+/// Installs `app` in the bundle's place, one update at a time. Where the Core
+/// does not go on as it, the App does all the same: it asks it again as it
+/// opens.
 fn install(source: &Source, app: &Path, bundle: &Path, expected: Version) -> Result<Version, String> {
     let cache = update::cache();
     let _lock = update::Lock::take(&cache)?;
-    let version = update::install(source, app, bundle, expected)?;
-    let _ = std::fs::remove_dir_all(cache.join(version.to_string()));
-    Ok(version)
+    match update::install(source, app, bundle, expected)? {
+        Taken::Waits(why) => eprintln!("moonship: {}", update::taken::says_it_waits(expected, &why)),
+        Taken::Fell => return Err(update::back::says_it_fell(expected)),
+        _ => {}
+    }
+    let _ = std::fs::remove_dir_all(cache.join(expected.to_string()));
+    Ok(expected)
 }
 
 impl Worker {
@@ -376,6 +383,8 @@ impl Worker {
                             // only where a person asks for it.
                             if mode == Mode::Check || !manual && !crate::before::may_come(version) {
                                 tell(Stage::Available(version));
+                            } else if !manual && let Err(why) = update::comes_by_itself(version) {
+                                eprintln!("moonship: {why}");
                             } else {
                                 self.fetch(&source, &tell, manual);
                             }

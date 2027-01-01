@@ -1791,6 +1791,10 @@
 "~/.local cannot be written on %@. Check who owns it there, then try again." = "%@ bilgisayarında ~/.local klasörüne yazılamıyor. Orada kime ait olduğuna bakın, sonra yeniden deneyin.";
 "The Moonship on %1$@ is at %2$@. Update it there." = "%1$@ bilgisayarındaki Moonship şurada: %2$@. Onu orada güncelleyin.";
 "You gave %1$@ as the Moonship on %2$@. Update it there." = "%2$@ bilgisayarındaki Moonship olarak %1$@ yolunu vermiştiniz. Onu orada güncelleyin.";
+"Moonship %1$@ could not start on %2$@." = "Moonship %1$@, %2$@ bilgisayarında başlayamadı.";
+"The one before goes on there." = "Orada önceki sürüm çalışmaya devam ediyor.";
+"Moonship %1$@ is on %2$@ now, and the terminals there go on in another one, at %3$@." = "Moonship %1$@ artık %2$@ bilgisayarında, ama oradaki terminaller başka bir Moonship’te sürüyor: %3$@.";
+"Update that one there." = "Onu orada güncelleyin.";
 "There is no room for Moonship on %1$@. It needs %2$@." = "%1$@ bilgisayarında Moonship için yer yok. %2$@ gerekiyor.";
 "The connection to %@ broke on the way." = "%@ bilgisayarıyla bağlantı yarıda kesildi.";
 "The Moonship that was there goes on." = "Oradaki Moonship çalışmayı sürdürüyor.";
@@ -1820,6 +1824,15 @@
 "Moonship %@ runs in its place, with everything that was open, until a newer one is installed." = "Daha yenisi kurulana kadar onun yerine, açık olan her şeyle birlikte, Moonship %@ çalışıyor.";
 "Moonship's engine ended %@ times in a row before this one came up." = "Moonship’in motoru bu kez açılana kadar art arda %@ kez kapandı.";
 "Moonship %1$@ installed. Terminal handoff failed: %2$@" = "Moonship %1$@ kuruldu. Terminal’ler ona geçemedi: %2$@";
+"Moonship %1$@ is installed and waits to be taken on, as the one that runs could not go on as it: %2$@." = "Moonship %1$@ kuruldu ve geçilmeyi bekliyor; çalışan Moonship ona geçemedi: %2$@.";
+"Update asks it again." = "Yeniden denemek için Güncelle’ye basın.";
+"Moonship %1$@ could not start on this computer, so this is Moonship %2$@ again." = "Moonship %1$@ bu bilgisayarda başlayamadı, bu yüzden bu yine Moonship %2$@.";
+"It does not come by itself a second time." = "Kendiliğinden bir daha gelmez.";
+"Moonship %@ could not start on this computer, and comes only where it is asked for" = "Moonship %@ bu bilgisayarda başlayamadı ve yalnızca siz isterseniz gelir";
+"Moonship %1$@ is there, which is newer than %2$@" = "Orada Moonship %1$@ var, bu %2$@ sürümünden yeni";
+"%@ cannot be written down" = "%@ not edilemiyor";
+"it did not say why" = "nedenini söylemedi";
+"another update is under way" = "başka bir güncelleme sürüyor";
 "Moonship runs on Macs with Apple silicon. %@ has an Intel processor." = "Moonship, Apple silicon işlemcili Mac’lerde çalışır. %@ bilgisayarında Intel işlemci var.";
 "Moonship runs on Linux and macOS, on Intel, AMD and Arm processors. %1$@ has %2$@." = "Moonship, Linux ve macOS’ta, Intel, AMD ve Arm işlemcilerde çalışır. %1$@ bilgisayarındaki sistem: %2$@.";
 "This build of Moonship cannot put itself on another computer." = "Bu Moonship derlemesi kendini başka bir bilgisayara kuramıyor.";

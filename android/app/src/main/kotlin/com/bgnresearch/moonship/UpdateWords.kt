@@ -97,10 +97,11 @@ private fun UpdateThing.versions(entry: UpdateEntry?): UpdateLine? {
     }
 }
 
-/** Why nothing is done about it from here, or why its newest version is not known, where that takes a sentence. */
+/** Why nothing is done about it from here, or why its newest version is not known, where that takes a sentence; and why one that is installed already is not taken on. */
 private fun why(reading: VersionReading): Say? = when {
-    reading.state == VersionReading.State.Current || reading.runs && reading.state == VersionReading.State.Behind -> null
+    reading.state == VersionReading.State.Current -> null
     reading.said.isNotEmpty() -> Say.theirs(reading.said)
+    reading.runs && reading.state == VersionReading.State.Behind -> null
     reading.state != VersionReading.State.Behind || reading.command.isNotEmpty() -> null
     else -> Say.of(when (reading.method) {
         "app" -> R.string.updates_by_app

@@ -145,6 +145,8 @@ fn line(title: &str, reading: &J, entry: Option<&Entry>) -> String {
     }
     match said("state") {
         "current" => format!("{title} {installed}"),
+        // One that is installed already, and why it waits.
+        "behind" if reading.str("profile") == Some(own::NAME) && !said("said").is_empty() => format!("{title} {installed} → {newest}: {}", said("said")),
         "behind" => format!("{title} {installed} → {newest}"),
         _ => format!("{title} {installed}: {}", said("said")).replace(" :", ":"),
     }
@@ -206,6 +208,8 @@ mod tests {
         assert_eq!(line("Pi", &reading("behind"), None), "Pi 1.0.0 → 1.1.0");
         assert_eq!(line("Pi", &reading("current"), None), "Pi 1.0.0");
         assert_eq!(line("Pi", &reading("unknown"), None), "Pi 1.0.0: The network could not be reached.");
+        let waits = reading("behind").with("profile", own::NAME).with("said", "Moonship 1.1.0 is installed and waits to be taken on.");
+        assert_eq!(line("Moonship", &waits, None), "Moonship 1.0.0 → 1.1.0: Moonship 1.1.0 is installed and waits to be taken on.");
         let entry = |state: super::super::State| Entry { profile: "pi".into(), from: "1.0.0".into(), to: "1.1.0".into(), state, ..Entry::default() };
         assert_eq!(line("Pi", &reading("behind"), Some(&entry(super::super::State::Waits(2)))), "Pi 1.0.0 → 1.1.0: Waits for 2 agents at work");
         assert_eq!(line("Pi", &reading("current"), Some(&entry(super::super::State::Done))), "Pi 1.0.0");

@@ -2,14 +2,14 @@
 //! Sparkle does for Rex and Ghostty, with the system's own tools: curl for
 //! the feed and the archive, tar or ditto to unpack it, and codesign to
 //! check that BGN Research signed it. A version takes the running bundle's
-//! place by two renames, and the Keeper and the Core hand off to it
-//! (ADR-0005): no Terminal closes.
+//! place in one step, and the Keeper and the Core hand off to it (ADR-0005):
+//! no Terminal closes. The one before stays beside it until it has come up
+//! (ADR-0095).
 
 mod delta;
 
 use crate::download::{Ended, QUIET, Wanted};
 use crate::sys;
-use crate::wire::Reply;
 use std::fs;
 #[cfg(target_os = "macos")]
 use std::os::macos::fs::MetadataExt;
@@ -31,10 +31,15 @@ pub const TRUST: &str = concat!(
 );
 
 mod alone;
+pub mod back;
 mod own;
 mod shared;
-pub use own::{Own, run_command};
-pub use shared::{Lock, Version, aloud};
+pub mod taken;
+pub use alone::{ANOTHER, FELL, PACKAGE, PLACED, WAITS, place_here};
+pub use own::{Own, only_waits, run_command};
+pub use shared::{Lock, Version, aloud, comes_by_itself};
+use taken::Taken;
+pub use back::may_come;
 
 /// Why a Moonship does not update itself: one that lies where somebody else
 /// put it, and one of nobody's release.
@@ -455,16 +460,18 @@ pub fn fetch(source: &Source, release: &Release, cache: &Path, bundle: &Path) ->
     unreachable!("the feed always includes a ZIP")
 }
 
-/// Puts `app` in place of `bundle`: copied beside it and checked again
-/// there, then renamed in, the old one renamed out first. The Keeper and
-/// the Core then hand off to it: its version.
-pub fn install(source: &Source, app: &Path, bundle: &Path, expected: Version) -> Result<Version, String> {
+/// Puts `app`, which is `expected`, in place of `bundle`: copied beside it and
+/// checked again there, then the two change places. The Keeper and the Core then
+/// hand off to it: what came of that.
+pub fn install(source: &Source, app: &Path, bundle: &Path, expected: Version) -> Result<Taken, String> {
     if bundle.components().any(|part| part.as_os_str() == "AppTranslocation") {
         return Err("macOS runs this Moonship from a copy it made to check it: move Moonship.app into Applications and open it from there to update it".into());
     }
     let (Some(parent), Some(name)) = (bundle.parent(), bundle.file_name()) else {
         return Err(format!("{} is not an app to replace", bundle.display()));
     };
+    let notes = back::Notes::here().ok_or("there is no home folder to note in what is replaced")?;
+    let held = Lock::at(bundle)?;
     let stage = parent.join(format!(".moonship-update-{}", std::process::id()));
     std::fs::create_dir(&stage).map_err(|e| format!("cannot write beside {}: {e}", bundle.display()))?;
     let placed = (|| {
@@ -476,38 +483,21 @@ pub fn install(source: &Source, app: &Path, bundle: &Path, expected: Version) ->
         if bundle_version(bundle) != Some(Version::current()) {
             return Err("Moonship changed on disk. Reopen it to check for updates.".into());
         }
-        let old = stage.join("replaced.app");
-        std::fs::rename(bundle, &old).map_err(|e| format!("cannot move {} aside: {e}", bundle.display()))?;
-        if let Err(e) = std::fs::rename(&new, bundle) {
-            let _ = std::fs::rename(&old, bundle);
-            return Err(format!("cannot put the new version in place of {}: {e}", bundle.display()));
-        }
-        Ok(version)
+        notes.put(&held, &new, bundle, version)
     })();
+    let taken = placed.map(|()| taken::follow(held, bundle, expected));
     let _ = std::fs::remove_dir_all(&stage);
-    let version = placed?;
-    // The replacement knows its own skill revision. Run it even when no
-    // App will be opened (CLI updates). A skill failure must not stop Handoff.
-    let refreshed = Command::new(bundle.join("Contents/MacOS/moonship"))
-        .args(["skill", "refresh"])
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    if !refreshed.is_ok_and(|status| status.success()) {
-        eprintln!("moonship: could not refresh skills, will retry on next launch");
-    }
-    match crate::program::take_on(&bundle.join("Contents/MacOS/moonship")) {
-        Ok(None | Some(Reply::Done)) => Ok(version),
-        Ok(Some(Reply::Failed { reason })) => Err(format!("Moonship {version} is installed, but the Terminals stay on this version until Moonship starts again: {reason}")),
-        Ok(Some(_)) => Err(format!("Moonship {version} is installed, but the Core answered the Handoff oddly")),
-        Err(e) => Err(format!("Moonship {version} is installed, but the Core could not be asked to take it on: {e}")),
-    }
+    taken
 }
 
 /// `moonship relaunch [--behind] <pid> <bundle>`, which the App starts as it
 /// quits after an update: opens the bundle anew once process `pid` is gone,
 /// and `behind` what a person works in where it was not in front.
+/// An App of another version may say these words, to have this one open it or
+/// be opened (ADR-0095): they stay as they are.
 pub fn relaunch(pid: &str, bundle: &str, behind: bool) -> Result<(), String> {
     quit(pid, std::time::Duration::from_secs(30))?;
-    if behind { run("/usr/bin/open", &[Path::new("-g"), Path::new(bundle)]) } else { open(bundle) }
+    open(bundle, behind)
 }
 
 /// Waits until the App, process `pid`, has quit, and no longer than `patience`.
@@ -523,9 +513,14 @@ pub fn quit(pid: &str, patience: std::time::Duration) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens the App in `bundle`, as the Finder does.
-pub fn open(bundle: &str) -> Result<(), String> {
-    run("/usr/bin/open", &[Path::new(bundle)])
+/// Opens the App in `bundle`, as the Finder does, and stays until it has come
+/// up where that is new there (`back`).
+pub fn open(bundle: &str, behind: bool) -> Result<(), String> {
+    back::opens(Path::new(bundle), || match shared::stands_in_for_open(bundle) {
+        Some(opened) => opened.map(Some),
+        None if behind => run("/usr/bin/open", &[Path::new("-g"), Path::new(bundle)]).map(|()| None),
+        None => run("/usr/bin/open", &[Path::new(bundle)]).map(|()| None),
+    })
 }
 
 #[cfg(test)]

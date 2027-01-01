@@ -119,7 +119,7 @@ pub fn due() -> Result<(), String> {
     if by_itself.moonship == Mode::Download {
         let reading = J::parse(&own::reading(false)).unwrap_or_default();
         missed |= reading.flag("runs") && reading.str("newest").is_none();
-        due.extend(own::due(&reading));
+        due.extend(own::due(&reading).filter(comes));
         due.extend(bridge::computers().unwrap_or_default().iter().filter(|computer| computer.state == "online").filter_map(|computer| {
             let version = computer.version.filter(|version| *version < FIRST)?;
             Some(own::entry(&version.to_string(), &Version::current().to_string(), &computer.name))
@@ -127,6 +127,13 @@ pub fn due() -> Result<(), String> {
     }
     println!("{}", J::obj().with("due", due.iter().map(Entry::asked).map(|entry| J::from(entry.as_str())).collect::<Vec<_>>()).with("missed", missed).text());
     Ok(())
+}
+
+/// Whether the Moonship of `entry` comes now that nobody asked for it: one that
+/// is installed, and only waits for the Core to go on as it, does at once.
+fn comes(entry: &Entry) -> bool {
+    let Some(version) = Version::parse(&entry.to) else { return false };
+    crate::update::may_come(version) && (version <= Version::current() || crate::update::comes_by_itself(version).is_ok())
 }
 
 /// What `due` said: what there is to bring, and whether a source did not

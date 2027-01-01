@@ -526,6 +526,9 @@ pub fn follow(told: &Shared, line: &super::connection::Line, restore: bool) {
                 match Reply::decode(&message) {
                     Some(Reply::Sidebar(sidebar)) => {
                         line.follow(true);
+                        if !line.route.remote() {
+                            crate::update::back::answered();
+                        }
                         let sidebar = told.put_right(*sidebar, crate::core::seconds());
                         told.hears(sidebar);
                     }

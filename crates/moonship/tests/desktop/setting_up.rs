@@ -113,7 +113,7 @@ pub(super) fn gets(there: &Client, has: Has) {
         Has::This => program(&at, &format!("exec '{bin}' \"$@\"")),
         Has::Earlier(version) => {
             let [ask, tell] = Pair::as_of(version);
-            program(&at, &format!("[ \"$1\" = --version ] && echo Moonship {version}.0 && exit\n[ \"$1 $2\" = \"bridge serve\" ] || exec '{bin}' \"$@\"\n{ask}'{bin}' \"$@\"{tell}"));
+            program(&super::placing::put_by_moonship(there), &format!("[ \"$1\" = --version ] && echo Moonship {version}.0 && exit\n[ \"$1 $2\" = \"bridge serve\" ] || exec '{bin}' \"$@\"\n{ask}'{bin}' \"$@\"{tell}"));
         }
     }
 }

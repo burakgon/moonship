@@ -1675,6 +1675,7 @@ struct Stats {
 
 impl Handler for Viewer {
     fn event(&mut self, view: View, event: Event) {
+        crate::update::back::turned();
         let _here = super::windows::enter(&self.own);
         if self.closed || self.still && matches!(event, Event::Frame) {
             return;
@@ -5024,6 +5025,7 @@ impl Viewer {
         let copy = self.capture.is_some().then(|| drawable.copy(frame));
         drawable.present(frame);
         frame.commit();
+        crate::update::back::drew(self.connection.no_room());
         if self.control {
             let stats = &mut self.stats;
             stats.first.get_or_insert_with(SystemTime::now);
@@ -5113,6 +5115,7 @@ impl Viewer {
 
     /// Quits, and all windows with this one. The next start has them again.
     fn quit(&mut self, view: View) {
+        crate::update::back::leaves();
         windows::keep_now();
         for other in windows::others(view) {
             windows::have(other, |other, view| other.wind_up(view));
@@ -5144,6 +5147,9 @@ impl Viewer {
     fn follow_update(&mut self, view: View) {
         if std::mem::take(&mut self.came_back) {
             self.toast(view, Some(icons::Icon::Problem), "An error closed Moonship, and it opened again. What ran in your terminals went on.", None);
+        }
+        if let Some(fell) = crate::update::back::gave_back() {
+            self.toast(view, Some(icons::Icon::Problem), crate::update::back::says_it_fell(fell), None);
         }
         let (Some(updater), Some(bar)) = (&self.updater, &mut self.bar) else { return };
         let stage = updater.stage();

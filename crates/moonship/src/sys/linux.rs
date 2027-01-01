@@ -798,8 +798,10 @@ impl Kqueue {
     }
 }
 
-/// Both trees stay reachable throughout an update, including if the
-/// installing process is interrupted. RENAME_EXCHANGE requires one mount.
+/// Has two paths change places in one step, whatever they are: each is there
+/// all the time, as the one or as the other, also where this process ends in
+/// the middle. Both on one disk, which has to know how: most do, and those of
+/// other computers do not.
 pub fn exchange_paths(a: &std::path::Path, b: &std::path::Path) -> io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let a = CString::new(a.as_os_str().as_bytes())?;

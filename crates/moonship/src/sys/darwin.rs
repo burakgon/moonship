@@ -793,6 +793,20 @@ pub fn clone_tree(from: &std::path::Path, to: &std::path::Path) -> io::Result<()
     check(unsafe { clonefile(src.as_ptr(), dst.as_ptr(), CLONE_NOFOLLOW) }).map(drop)
 }
 
+/// Has two paths change places in one step, whatever they are: each is there
+/// all the time, as the one or as the other, also where this process ends in
+/// the middle (sys/stdio.h). Both on one disk, which has to know how: APFS does.
+pub fn exchange_paths(a: &std::path::Path, b: &std::path::Path) -> io::Result<()> {
+    unsafe extern "C" {
+        fn renamex_np(from: *const c_char, to: *const c_char, flags: u32) -> c_int;
+    }
+    const RENAME_SWAP: u32 = 2;
+    let a = CString::new(a.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    let b = CString::new(b.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    // SAFETY: both names end in NUL and outlive the call.
+    check(unsafe { renamex_np(a.as_ptr(), b.as_ptr(), RENAME_SWAP) }).map(drop)
+}
+
 /// Whether `path` is on APFS, where a folder is cloned (sys/mount.h).
 pub fn copies_cheaply(path: &std::path::Path) -> bool {
     #[repr(C)]

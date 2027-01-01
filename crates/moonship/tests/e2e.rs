@@ -15764,10 +15764,14 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
     ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
     let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap().trim().to_owned();
+    let left = || {
+        let mut names: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
     let untouched = |why: &str| {
         assert_eq!(bundle_version(&installed), current, "{why}");
-        let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
-        assert_eq!(left, ["Moonship.app"], "{why}");
+        assert_eq!(left(), ["Moonship.app"], "{why}");
         ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
     };
 
@@ -15828,8 +15832,11 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     assert!(ok, "{said}");
     assert_eq!(bundle_version(&installed), "99.0.0");
     assert_eq!(std::fs::read_to_string(&skill).unwrap(), include_str!("../skills/moonship-v14.md"));
-    let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
-    assert_eq!(left, ["Moonship.app"]);
+    // The one before stays beside it, whole, until a window of the new one has
+    // drawn, and is no second Moonship to the system.
+    let before_it = format!("Moonship {current} (before the update).bundle");
+    assert_eq!(left(), [before_it.as_str(), "Moonship.app"]);
+    assert_eq!(bundle_version(&applications.join(&before_it)), current);
     let after = std::fs::metadata(&binary).unwrap().ino().to_string();
     let deadline = patience();
     while !running_files(&keeper).contains(&after) {
@@ -15905,67 +15912,24 @@ fn run_alone(ms: &Moonship, (program, list): &(PathBuf, PathBuf), args: &[&str])
         .command_from(program, args)
         .env("MOONSHIP_UPDATE_FEED", format!("file://{}", list.display()))
         .env("MOONSHIP_UPDATE_TRUST", include_str!("data/alone/key.pem"))
-        .env("NEXT_PROGRAM", env!("CARGO_BIN_EXE_moonship"))
         .output()
         .unwrap();
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
 }
 
-/// The same with nobody there: it does not ask, and what is not signed does
-/// not come.
+/// It becomes the next one by the signed list that every release has, and by
+/// no other (`updates`).
 #[test]
-fn a_moonship_nobody_looks_after_becomes_the_next_version_by_itself() {
+fn a_list_that_somebody_changed_brings_a_program_alone_nothing() {
     let ms = Moonship::new();
     let lone = alone(&ms);
-    std::fs::write(&lone.1, include_str!("data/alone/servers.txt")).unwrap();
-    std::fs::write(ms.dir.join("looks-after"), "100").unwrap();
-    let (_, id) = run_alone(&ms, &lone, &["open", "--", "sh", "-c", "echo before; exec sleep 600"]);
-    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
-    let deadline = patience();
-    while String::from_utf8(ms.command_from(&lone.0, &["--version"]).output().unwrap().stdout).unwrap() != "moonship 99.0.0\n" {
-        assert!(Instant::now() < deadline, "it stayed as it was: {:?}", std::fs::read_to_string(ms.dir.join("state/updates")));
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    // Told as done by itself, and nothing of it among the Terminals.
-    while !std::fs::read_to_string(ms.dir.join("state/updates")).is_ok_and(|kept| kept.contains(r#""state":"done""#) && kept.contains(r#""by_itself":true"#)) {
-        assert!(Instant::now() < deadline, "{:?}", std::fs::read_to_string(ms.dir.join("state/updates")));
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert_eq!(ms.ok(&["layout"]), format!("tab {}\n", id.trim()));
-    assert_eq!(std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap(), keeper);
-    ms.wait_for_screen(id.trim(), |rows| rows.contains(&"before"));
-}
-
-/// It becomes the next one by the signed list that every release has.
-#[test]
-fn a_program_alone_becomes_the_next_version_by_a_signed_list_and_every_terminal_lives_on() {
-    let ms = Moonship::new();
-    let lone = alone(&ms);
-    let (program, list) = &lone;
     let run = |args: &[&str]| run_alone(&ms, &lone, args);
-    let version = || String::from_utf8(ms.command_from(program, &["--version"]).output().unwrap().stdout).unwrap();
-    let (_, id) = run(&["open", "--", "sh", "-c", "echo before; exec sleep 600"]);
-    let id = id.trim();
-    ms.wait_for_screen(id, |rows| rows.contains(&"before"));
-    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
-
-    // A list that somebody changed brings nothing.
     let (ok, said) = run(&["update"]);
     assert!(!ok && said.contains("not signed as Moonship"), "{said}");
-    assert!(version().contains(version!()));
-
-    std::fs::write(list, include_str!("data/alone/servers.txt")).unwrap();
+    assert!(run(&["--version"]).1.contains(version!()));
+    std::fs::write(&lone.1, include_str!("data/alone/servers.txt")).unwrap();
     let (ok, said) = run(&["update", "--check"]);
     assert!(ok && said.contains("99.0.0"), "{said}");
-    let told = brought::brought(&ms.dir.join("run"), "");
-    assert!(told.contains(r#""to":"99.0.0""#) && told.contains(r#""state":"done""#), "{told}");
-    assert_eq!(version(), "moonship 99.0.0\n");
-    assert_eq!(std::fs::read_to_string(program.with_file_name("VERSION")).ok(), None);
-    assert_eq!(std::fs::read_to_string(ms.dir.join("home/.local/lib/moonship/VERSION")).unwrap(), "99.0.0\n");
-    let left: Vec<_> = std::fs::read_dir(program.parent().unwrap()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
-    assert_eq!(left, ["moonship"]);
-    assert_eq!(std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap(), keeper);
-    ms.wait_for_screen(id, |rows| rows.contains(&"before"));
 }
 
 /// Exercise the actual publisher, including a change beyond the first
@@ -16234,11 +16198,11 @@ fn the_cli_handoff_retires_a_pending_offer_without_a_focus_change_and_restart_re
     let mut app = AppWindow::open_app_from(&ms, &binary, &env);
     app.ask("focus in");
     notice_until(&mut app, "Update 99.0.0");
-    publish_release(&release, "100.0.0", "100.0.0", BUNDLE_ID);
+    publish_release(&release, "99.9.0", "99.9.0", BUNDLE_ID);
     let out = ms.command_from(&binary, &["update"]).envs(env).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(bundle_version(&installed), "100.0.0");
-    let status = notice_until(&mut app, "Restart · 100.0.0");
+    assert_eq!(bundle_version(&installed), "99.9.0");
+    let status = notice_until(&mut app, "Restart · 99.9.0");
     assert!(status.find("notes", "replaced").is_none());
     app.click_at(status.center("button", "notice"));
     let changed = app.describe_until(|d| d.find("notes", "restart").is_some());
@@ -16246,7 +16210,7 @@ fn the_cli_handoff_retires_a_pending_offer_without_a_focus_change_and_restart_re
     assert_eq!(app.ask("relaunched").trim(), "ok");
     // A different signature between review and restart must never launch.
     std::fs::rename(&installed, ms.dir.join("valid.app")).unwrap();
-    make_bundle(&installed, "100.0.0", "com.example.another");
+    make_bundle(&installed, "99.9.0", "com.example.another");
     app.click_at(changed.center("notes", "restart"));
     let rejected = app.describe_until(|d| d.find("notes", "failed").is_some());
     assert!(rejected.find("notes", "restart").is_none());
@@ -16271,10 +16235,52 @@ fn quitting_an_old_window_cannot_install_over_a_newer_app() {
     notice_until(&mut app, "Update 99.0.0");
     // A Finder replacement can happen after the download, before quit.
     std::fs::rename(&installed, ms.dir.join("previous.app")).unwrap();
-    make_bundle(&installed, "100.0.0", BUNDLE_ID);
+    make_bundle(&installed, "99.9.0", BUNDLE_ID);
     assert_eq!(app.ask("quit"), "");
     assert!(app.child.wait().unwrap().success());
-    assert_eq!(bundle_version(&installed), "100.0.0");
+    assert_eq!(bundle_version(&installed), "99.9.0");
+}
+
+/// The system does not let the two change places, as where somebody guards the
+/// folder: nothing is taken away, and why is told.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_app_that_cannot_be_put_in_its_place_leaves_the_one_there_as_it_is() {
+    let sandbox = |rules: &str, program: &std::path::Path, args: &[&str]| {
+        let mut command = Command::new("/usr/bin/sandbox-exec");
+        command.args(["-p", &format!("(version 1)(allow default){rules}")]).arg(program).args(args);
+        command
+    };
+    if !sandbox("", "/usr/bin/true".as_ref(), &[]).output().unwrap().status.success() {
+        eprintln!("skipped under a seal: no sandbox can be applied inside this run");
+        return;
+    }
+    let ms = Moonship::new();
+    let applications = ms.dir.canonicalize().unwrap().join("Applications");
+    let installed = applications.join("Moonship.app");
+    make_bundle(&installed, version!(), BUNDLE_ID);
+    let release = ms.dir.join("release");
+    publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
+    let rules = format!("(deny file-write-create file-write-unlink (literal \"{}\"))", installed.display());
+    let like = ms.command_from(&installed.join("Contents/MacOS/moonship"), &["update"]);
+    let mut update = sandbox(&rules, &installed.join("Contents/MacOS/moonship"), &["update"]);
+    for (name, value) in like.get_envs() {
+        match value {
+            Some(value) => update.env(name, value),
+            None => update.env_remove(name),
+        };
+    }
+    let out = update
+        .env("MOONSHIP_UPDATE_FEED", format!("file://{}", release.join("update.txt").display()))
+        .env("MOONSHIP_UPDATE_TRUST", format!("identifier \"{BUNDLE_ID}\""))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("cannot put the new version in place of"), "{said}");
+    assert_eq!(bundle_version(&installed), version!());
+    let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["Moonship.app"], "{said}");
+    assert!(!ms.dir.join("state/replaced").exists(), "{said}");
 }
 
 #[cfg(target_os = "macos")]
@@ -17766,6 +17772,7 @@ mod sealed;
 mod started;
 #[path = "harness/trips.rs"]
 mod trips;
+mod updates;
 mod usage;
 mod versions;
 mod who;

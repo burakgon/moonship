@@ -1,0 +1,199 @@
+//! An update that does not come up on this computer gives its place back: with
+//! the real App, in a folder that stands for where a person has it.
+use super::*;
+use std::path::{Path, PathBuf};
+
+const NEXT: &str = "99.0.0";
+/// How long this lab's Moonship waits for a version to come up, in
+/// milliseconds, in place of a minute.
+const MINUTE: &str = "4000";
+
+/// The App of a person, whose version before is set aside beside it as an
+/// update leaves it. What opens it is the test's own program.
+struct Home {
+    ms: Moonship,
+    place: PathBuf,
+    aside: PathBuf,
+}
+
+const PROGRAM: &str = if cfg!(target_os = "macos") { "Contents/MacOS/moonship" } else { "bin/moonship" };
+
+/// Makes an App at `at`, of this version.
+fn app(at: &Path, n: usize) {
+    std::fs::create_dir_all(at.join(PROGRAM).parent().unwrap()).unwrap();
+    program::place(&at.join(PROGRAM), n);
+    std::fs::write(at.join("VERSION"), version!()).unwrap();
+}
+
+/// The same that is another version: it says so, and does what `opens` says as
+/// it is opened.
+fn another(at: &Path, version: &str, opens: &str) {
+    std::fs::create_dir_all(at.join(PROGRAM).parent().unwrap()).unwrap();
+    write_program(&at.join(PROGRAM), format!("#!/bin/sh\ncase \"$1\" in\n  --version) echo 'Moonship {version}' ;;\n  app) {opens} ;;\nesac\n").as_bytes());
+    std::fs::write(at.join("VERSION"), version).unwrap();
+}
+
+impl Home {
+    /// With `version` in the place, and `before` set aside for it.
+    fn new(version: &str, before: &str) -> Home {
+        let ms = Moonship::new();
+        let folder = ms.dir.canonicalize().unwrap().join("programs");
+        let (name, aside) = if cfg!(target_os = "macos") { ("Moonship.app", format!("Moonship {before} (before the update).bundle")) } else { ("moonship", format!("moonship-{before}")) };
+        let home = Home { ms, place: folder.join(name), aside: folder.join(aside) };
+        home.notes(version, before);
+        home
+    }
+
+    fn notes(&self, version: &str, before: &str) {
+        let text = format!(r#"{{"places":[{{"place":"{}","version":"{version}","before":"{before}","aside":"{}"}}]}}"#, self.place.display(), self.aside.display());
+        std::fs::create_dir_all(self.ms.dir.join("state")).unwrap();
+        std::fs::write(self.ms.dir.join("state/replaced"), text).unwrap();
+    }
+
+    fn noted(&self) -> String {
+        std::fs::read_to_string(self.ms.dir.join("state/replaced")).unwrap_or_default()
+    }
+
+    fn fell(&self) -> String {
+        std::fs::read_to_string(self.ms.dir.join("state/fell")).unwrap_or_default()
+    }
+
+    fn command(&self, tree: &Path, args: &[&str]) -> Command {
+        let mut command = self.ms.command_from(&tree.join(PROGRAM), args);
+        command.env("MOONSHIP_TEST_MINUTE", MINUTE).env("MOONSHIP_TEST_OPEN", self.ms.dir.join("opens"));
+        command
+    }
+
+    /// What the system opens the App with: `does`, with the App as `$1`. Each
+    /// time is noted with the version that is there.
+    fn opens(&self, does: &str) {
+        let noted = self.ms.dir.join("opened");
+        write_program(&self.ms.dir.join("opens"), format!("#!/bin/sh\n\"$1/{PROGRAM}\" --version >> '{}'\n{does}\n", noted.display()).as_bytes());
+    }
+
+    fn opened(&self) -> Vec<String> {
+        std::fs::read_to_string(self.ms.dir.join("opened")).unwrap_or_default().lines().map(str::to_owned).collect()
+    }
+
+    /// The App that was replaced has the new one opened, once it is gone
+    /// itself: whether that went well, and what it said.
+    fn replaced_opens_the_new_one(&self) -> (bool, String) {
+        let mut gone = Command::new("true").spawn().unwrap();
+        gone.wait().unwrap();
+        let out = self.command(&self.aside, &["relaunch", &gone.id().to_string(), self.place.to_str().unwrap()]).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    }
+
+    fn stands(&self) -> String {
+        let out = self.command(&self.place, &["--version"]).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+}
+
+fn this() -> String {
+    format!("Moonship {}", version!())
+}
+
+#[test]
+fn a_new_version_that_ends_or_hangs_as_it_opens_gives_its_place_back_to_the_one_before() {
+    for (opens, why) in [("exit 42", "it ended"), ("exec sleep 60", "it hung")] {
+        let home = Home::new(NEXT, version!());
+        app(&home.aside, 0);
+        another(&home.place, NEXT, opens);
+        home.opens(&format!("exec \"$1/{PROGRAM}\" app --control"));
+        let (went, said) = home.replaced_opens_the_new_one();
+        assert!(went && said.contains(&format!("99.0.0 did not come up: {why}")), "{said}");
+        // The one before is in its place, and was opened from there.
+        assert_eq!((home.stands(), home.opened()), (this(), vec!["Moonship 99.0.0".into(), this()]), "{said}");
+        assert!(!home.aside.exists());
+        // It does not come by itself again, and the person reads why.
+        assert_eq!(home.fell(), "99.0.0\n");
+        let deadline = patience();
+        while !home.noted().is_empty() {
+            assert!(Instant::now() < deadline, "the one before never took it in: {}", home.noted());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+#[test]
+fn the_app_says_that_a_version_gave_its_place_back_to_it() {
+    let home = Home::new(NEXT, version!());
+    app(&home.place, 0);
+    let noted = home.noted().replace(r#""aside""#, r#""stage":"fell","aside""#);
+    std::fs::write(home.ms.dir.join("state/replaced"), noted).unwrap();
+    let mut window = AppWindow::attend(&mut home.command(&home.place, &["app", "--control"]));
+    let says = format!("Moonship 99.0.0 could not start on this computer, so this is {} again.", this());
+    let deadline = patience();
+    while !window.ask("describe").contains(&says) {
+        assert!(Instant::now() < deadline, "it never says so: {}", window.ask("describe"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(home.noted(), "");
+    // Said once.
+    drop(window);
+    let mut window = AppWindow::attend(&mut home.command(&home.place, &["app", "--control"]));
+    assert!(!window.ask("describe").contains("could not start on this computer"));
+}
+
+#[test]
+fn a_version_that_comes_up_keeps_its_place_and_the_one_before_goes_once_its_core_has_served() {
+    let home = Home::new(version!(), "0.1.0");
+    app(&home.place, 0);
+    // The one before, which could open it: the program under test by another
+    // name, as it is its own helper here.
+    app(&home.aside, 1);
+    // Its window is driven by nobody, and quits once the test is through or its
+    // folder is gone.
+    let here = home.ms.dir.display();
+    home.opens(&format!("mkfifo '{here}/driven'; (while [ -d '{here}/home' ] && [ ! -e '{here}/through' ]; do sleep 0.1; done) > '{here}/driven' 2> /dev/null &\necho $$ > '{here}/window'; exec \"$1/{PROGRAM}\" app --control < '{here}/driven' > /dev/null 2>&1"));
+    let (went, said) = home.replaced_opens_the_new_one();
+    assert!(went && !said.contains("did not come up"), "{said}");
+    assert_eq!((home.stands(), home.opened(), home.fell()), (this(), vec![this()], String::new()), "{said}");
+    assert!(home.noted().contains(r#""stage":"up""#), "{}", home.noted());
+    let deadline = patience();
+    while home.aside.exists() || !home.noted().is_empty() {
+        assert!(Instant::now() < deadline, "what was set aside stays: {}", home.noted());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::write(home.ms.dir.join("through"), "").unwrap();
+    let window = std::fs::read_to_string(home.ms.dir.join("window")).unwrap();
+    while still_running(window.trim()) {
+        assert!(Instant::now() < deadline, "its window does not quit");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_third_start_by_hand_that_ends_at_once_puts_the_version_before_back() {
+    let home = Home::new(version!(), "0.1.0");
+    app(&home.place, 0);
+    another(&home.aside, "0.1.0", "true");
+    home.opens("true");
+    let start = || {
+        let out = home.command(&home.place, &["app", "--control"]).stdin(Stdio::null()).env("MOONSHIP_CRASH", "app").output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    for n in [1, 2] {
+        let (went, said) = start();
+        assert!(!went && home.noted().contains(&format!(r#""starts":{n}"#)), "{}: {said}", home.noted());
+        assert_eq!(home.stands(), this());
+    }
+    let (_, said) = start();
+    assert_eq!(home.stands(), "Moonship 0.1.0", "{said}");
+    assert!(!home.aside.exists() && home.noted().contains(r#""stage":"fell""#), "{}", home.noted());
+    assert_eq!(home.fell(), format!("{}\n", version!()));
+}
+
+/// The Keeper begins the Core of the version before from where it was set
+/// aside, as no Core of the new one comes up.
+#[test]
+fn a_core_that_is_begun_from_where_it_was_set_aside_takes_its_place_again() {
+    let home = Home::new(NEXT, version!());
+    app(&home.aside, 0);
+    another(&home.place, NEXT, "true");
+    // Without a Keeper it ends by itself, after it went to its place.
+    let out = home.command(&home.aside, &["core"]).stdin(Stdio::null()).output().unwrap();
+    assert_eq!((home.stands(), home.fell().as_str()), (this(), "99.0.0\n"), "{out:?}");
+    assert!(!home.aside.exists() && home.noted().contains(r#""stage":"fell""#), "{}", home.noted());
+}

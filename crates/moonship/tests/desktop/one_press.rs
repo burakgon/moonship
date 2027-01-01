@@ -50,7 +50,7 @@ exec "HERE/ssh-${host#*@}" "$@""#;
         let lab = Self::behind(names);
         let ([ask, tell], bin) = (Pair::as_of(version), env!("CARGO_BIN_EXE_moonship"));
         for name in names {
-            let there = lab.there(name).0.join(".local/bin/moonship");
+            let there = lab.there(name).0.join(".local/lib/moonship/bin/moonship");
             program(&there, &format!("[ \"$1\" = --version ] && echo Moonship {version}.0 && exit\n[ \"$1 $2\" = \"bridge serve\" ] || exec '{bin}' \"$@\"\n{ask}'{bin}' \"$@\"{tell}"));
             assert_eq!(lab.run(&["bridge", "reconnect", name]).0, Some(0));
         }
@@ -222,7 +222,7 @@ fn one_press_over_the_list_updates_every_connected_computer_that_has_an_older_mo
     for (name, ..) in &lab.there {
         says(&mut app, &format!("computers-row {name}"), &format!("online | {name} | Online · ada@{name}"));
         assert_eq!(button(&mut app, name), "Disconnect");
-        assert_eq!((lab.version(name), left(lab.there(name))), (VERSION.to_owned(), vec!["moonship".to_owned()]));
+        assert_eq!((lab.version(name), left(lab.there(name))), (VERSION.to_owned(), ["moonship", "moonship-0.5.0"].map(str::to_owned).to_vec()));
         lab.goes_on(name);
     }
     until(|| !app.scene().contains("\ncomputers-update-all "));
@@ -289,7 +289,7 @@ fn a_way_that_breaks_midway_leaves_the_moonship_that_was_there() {
     tells(&mut app, &format!("Update 2 Computers · {VERSION}"));
     app.click("button others");
     tells(&mut app, "attic was not updated");
-    assert_eq!((lab.version("attic"), left(lab.there("attic"))), ("0.5.0".to_owned(), vec![]));
+    assert_eq!((lab.version("attic"), left(lab.there("attic"))), ("0.5.0".to_owned(), vec!["moonship".to_owned()]));
     assert_eq!(lab.version("studio"), VERSION);
     app.click("button others");
     let broke = "The connection to attic broke on the way. The Moonship that was there goes on.";
@@ -312,10 +312,10 @@ fn a_way_that_breaks_midway_leaves_the_moonship_that_was_there() {
     app.click("button others");
     app.click("computers-button attic");
     says(&mut app, "computers-row attic", "Installing… ");
-    until(|| !left(lab.there("attic")).is_empty());
+    until(|| left(lab.there("attic")) != ["moonship"]);
     drop(app);
     lab.has("attic", "holds", false);
-    until(|| left(lab.there("attic")).is_empty());
+    until(|| left(lab.there("attic")) == ["moonship"]);
     assert_eq!(lab.version("attic"), "0.5.0");
     lab.goes_on("attic");
     let mut app = window(&lab.here);
@@ -384,7 +384,7 @@ fn cancel_leaves_a_computer_connected_with_the_moonship_that_it_has() {
     std::thread::sleep(Duration::from_millis(1200));
     assert!(saved(&lab.here).contains("studio\tada@studio\tonline"), "{}", saved(&lab.here));
     assert_eq!(link(), before, "it is the very link");
-    until(|| left(lab.there("studio")).is_empty());
+    until(|| left(lab.there("studio")) == ["moonship"]);
     assert_eq!(lab.version("studio"), "0.5.0");
     // Disconnect disconnects it all the same while it is updated.
     app.click("computers-button studio");
@@ -522,4 +522,17 @@ fn what_is_typed_there_while_its_moonship_is_updated_arrives() {
     eprintln!("typed {} words in {} ms, lost {}: {spans:?}", typed.len(), typed[0].elapsed().as_millis(), lost.len());
     assert!(lost.is_empty(), "of {} words these were lost: {lost:?}", typed.len());
     assert_eq!(lab.version("studio"), VERSION);
+}
+
+/// The same by a command, and the next try comes to its end.
+#[test]
+fn a_way_that_breaks_under_a_command_leaves_what_was_there_and_the_next_try_ends_well() {
+    let lab = Several::behind(&["studio"]);
+    lab.has("studio", "cut", true);
+    let (code, _, why) = lab.run(&["bridge", "install", "--all"]);
+    assert_eq!((code, lab.version("studio"), left(lab.there("studio"))), (Some(1), "0.5.0".to_owned(), vec!["moonship".to_owned()]), "{why}");
+    lab.has("studio", "cut", false);
+    let (code, _, why) = lab.run(&["bridge", "install", "--all"]);
+    assert_eq!((code, lab.version("studio")), (Some(0), VERSION.to_owned()), "{why}");
+    lab.goes_on("studio");
 }

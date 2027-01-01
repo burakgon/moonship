@@ -158,6 +158,10 @@ impl Machine {
             return (entry.says(), Some(Marked::of(&entry.state)));
         }
         if let Some(told) = thing.behind() {
+            // It is here, and the Core could not go on as it yet.
+            if thing.kind == Kind::Moonship && !told.said.is_empty() {
+                return (told.said.clone(), Some(Marked::Waits));
+            }
             let says = match () {
                 () if !told.runs => "A newer version is out. It is updated by the command that installed it.",
                 () if self.brings(thing.kind) => "A newer version is out and installs by itself",
@@ -978,6 +982,13 @@ mod tests {
         let own = behind().map(|told| Told { runs: false, ..told });
         assert_eq!(says(own, None).1, ["Copy Command"]);
         assert_eq!(says(None, None), (" | Its version is not known".into(), vec![]));
+        // A Moonship that is installed, and that the one that runs could not go
+        // on as, says so and why, also where new ones come by themselves.
+        let waits = told("behind", "1", "2").map(|told| Told { said: "Moonship 2 is installed and waits to be taken on.".into(), ..told });
+        for itself in [both(), by_hand()] {
+            let page = page(vec![machine("local", itself, vec![thing("moonship", waits.clone(), None)])], SIZE);
+            assert_eq!(row(&page, "local.moonship"), ("1 → 2 | Moonship 2 is installed and waits to be taken on.".into(), vec!["Update".into()]));
+        }
     }
 
     #[test]

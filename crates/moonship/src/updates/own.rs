@@ -6,7 +6,6 @@
 use super::run::{Came, Runner};
 use super::{Entry, GONE, Kind};
 use super::why;
-use crate::before;
 use crate::bridge::{self, Step};
 use crate::chat::js::J;
 use crate::update::{self, Own, Version};
@@ -21,9 +20,11 @@ use std::sync::{Mutex, PoisonError};
 pub const NAME: &str = "moonship";
 
 /// How the version of this computer's own Moonship stands, as
-/// `versions::Reading::json` tells an agent's: the one that lies here, which
-/// may be newer than what runs, the newest there is of its kind, and whether
-/// Moonship brings it. Blocks for seconds.
+/// `versions::Reading::json` tells an agent's: the one that is here, the newest
+/// there is of its kind, and whether Moonship brings it. What lies here may be
+/// newer than what runs, where the Core could not go on as it: then the one
+/// that runs is what a person has, and why the other one waits is told beside
+/// it. Blocks for seconds.
 pub fn reading(fresh: bool) -> String {
     let program = crate::beside::own().map_err(|e| e.to_string());
     let runtime = crate::runtime::Runtime::locate();
@@ -54,12 +55,22 @@ pub fn reading(fresh: bool) -> String {
         versions::newest_in(kept, &address, fresh, || own.take().map_or_else(|| Own::find(stands_in.as_ref()), Ok)?.newest().map(|version| version.to_string()))
     });
     let version = newest.as_ref().and_then(|newest| newest.version.clone());
+    let lies = installed.as_deref().ok().and_then(Version::parse);
+    let runs = lies.and(program.as_ref().ok()).and_then(|program| update::taken::runs(program).ok().flatten());
+    let waits = lies.zip(runs).filter(|(lies, runs)| runs < lies);
     let said = match (&installed, &able, &newest) {
+        _ if let Some((lies, _)) = waits => Some(update::taken::says_it_waits(lies, &program.as_ref().ok().and_then(|program| update::back::why_it_waits(program)).unwrap_or_default())),
         (Err(why), ..) | (_, Err(why), _) => Some(sentence(why)),
         (_, _, Some(newest)) if version.is_none() => newest.missed.as_deref().map(sentence),
         _ => None,
     };
+    let (installed, version) = match waits {
+        Some((lies, runs)) => (Ok(runs.to_string()), Some(version.as_deref().and_then(Version::parse).map_or(lies, |newest| newest.max(lies)).to_string())),
+        None => (installed, version),
+    };
     let state = versions::compare(installed.as_deref().ok(), version.as_deref());
+    // Whoever put it there, that the Core goes on as it is asked for here.
+    let brings = able.is_ok() || waits.is_some();
     let mut told = J::obj().with("profile", NAME);
     for (key, value) in [("program", program.map(|program| program.display().to_string()).unwrap_or_default()), ("installed", installed.unwrap_or_default()), ("newest", version.unwrap_or_default())] {
         if !value.is_empty() {
@@ -68,10 +79,10 @@ pub fn reading(fresh: bool) -> String {
     }
     told.set("state", state.word());
     told.set("method", NAME);
-    if able.is_ok() {
+    if brings {
         told.set("command", "moonship update");
     }
-    told.set("runs", able.is_ok());
+    told.set("runs", brings);
     if let Some(said) = said {
         told.set("said", said);
     }
@@ -84,13 +95,12 @@ pub(super) fn entry(from: &str, to: &str, on: &str) -> Entry {
     Entry { kind: Kind::Moonship, profile: NAME.into(), profiles: vec![NAME.into()], title: "Moonship".into(), from: from.into(), to: to.into(), on: on.into(), ..Entry::default() }
 }
 
-/// What there is to bring here by itself, by what [`reading`] told: nothing
-/// where it is the newest, where Moonship does not bring it, or where that one
-/// could not start here (ADR-0092).
+/// What there is to bring here, by what [`reading`] told: nothing where it is
+/// the newest, or where Moonship does not bring it. One that could not start
+/// here is brought by a press, and by nothing else ([`super::itself::due`]).
 pub(super) fn due(reading: &J) -> Option<Entry> {
     let said = |key: &str| reading.str(key).unwrap_or_default();
-    let comes = || Version::parse(said("newest")).is_none_or(before::may_come);
-    (reading.flag("runs") && said("state") == versions::State::Behind.word() && comes()).then(|| entry(said("installed"), said("newest"), ""))
+    (reading.flag("runs") && said("state") == versions::State::Behind.word()).then(|| entry(said("installed"), said("newest"), ""))
 }
 
 /// The version that `program` says it is.
@@ -99,8 +109,13 @@ fn says(program: &Path) -> Result<String, String> {
     versions::scan(&String::from_utf8_lossy(&said.stdout)).map(str::to_owned).ok_or_else(|| "Moonship did not say its version".into())
 }
 
-/// `why` as a sentence for a person.
+/// `why` as a sentence for a person. What Moonship says of a version of its
+/// own is one already, and has the words of the system in it, which would be
+/// taken for those of a program that installs.
 fn sentence(why: &str) -> String {
+    if why.starts_with("Moonship ") && why.ends_with('.') {
+        return why.to_owned();
+    }
     let why = why::of(why).unwrap_or_else(|| why.to_owned());
     let mut letters = why.trim_end_matches('.').chars();
     let whole: String = letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect();
@@ -130,7 +145,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     let entry = runner.mine().filter(|entry| entry.kind == Kind::Moonship).ok_or(GONE)?;
     update::aloud(true);
     let (came, which) = if entry.on.is_empty() {
-        (here(&runner, stands_in.as_ref()), "Moonship".to_owned())
+        (here(&runner, &entry, stands_in.as_ref()), "Moonship".to_owned())
     } else {
         (there(&runner, &entry.on), format!("Moonship on {}", entry.on))
     };
@@ -143,11 +158,22 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-fn here(runner: &Runner, stands_in: Option<&(String, String)>) -> Result<Came, String> {
+fn here(runner: &Runner, entry: &Entry, stands_in: Option<&(String, String)>) -> Result<Came, String> {
     let now = Version::current().to_string();
     println!("Updating Moonship from {now}.");
-    let told = |to: Version| runner.brings(&now, &to.to_string());
-    let brought = Own::find(stands_in).and_then(|own| own.bring(true, told)).map_err(|why| sentence(&why))?;
+    let told = |to: Version| {
+        // A later one may have come out since this was found.
+        if entry.by_itself && to.to_string() != entry.to {
+            update::comes_by_itself(to)?;
+        }
+        runner.brings(&now, &to.to_string());
+        Ok(())
+    };
+    let brought = match Own::find(stands_in) {
+        Ok(own) => own.bring(true, told),
+        Err(why) => update::only_waits().unwrap_or(Err(why)),
+    };
+    let brought = brought.map_err(|why| sentence(&why))?;
     Ok(Came { now: brought.version.to_string(), same: brought.same })
 }
 
@@ -190,6 +216,8 @@ mod tests {
     fn why_it_is_not_brought_is_told_in_a_sentence_a_person_can_act_on() {
         assert_eq!(sentence("this Moonship was not signed by BGN Research: it is updated by hand"), "This Moonship was not signed by BGN Research: it is updated by hand.");
         assert_eq!(sentence("could not fetch https://github.com/x: curl: (6) Could not resolve host: github.com"), "The network could not be reached. Check the connection, then try again.");
+        let waits = update::taken::says_it_waits(Version::new(9, 8, 7), "cannot keep the state for the Handoff: Permission denied (os error 13)");
+        assert_eq!(sentence(&waits), "Moonship 9.8.7 is installed and waits to be taken on, as the one that runs could not go on as it: cannot keep the state for the Handoff: Permission denied (os error 13). Update asks it again.");
         assert_eq!(sentence("The download stopped: nothing came for 60 seconds. Try again to go on from where it stopped."), "The download stopped: nothing came for 60 seconds. Try again to go on from where it stopped.");
     }
 

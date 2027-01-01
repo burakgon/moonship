@@ -75,6 +75,7 @@ impl Core {
     /// As it begins to serve. One that goes on from another, as after an
     /// update, keeps the pace of that one.
     pub(in crate::core) fn begin_looking(&mut self) {
+        crate::update::back::look_after();
         let Some(after) = self.updates.looks.after else { return };
         self.updates.looks.next = (self.updates.book.looked + EVERY).max(now() + after.as_secs());
         self.itself_as_set();

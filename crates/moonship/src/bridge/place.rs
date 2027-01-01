@@ -2,7 +2,10 @@
 //! there is none, the one program it needs, for that account alone, in
 //! ~/.local. A Moonship that was installed there as a package
 //! updates itself from its own signed releases. Nothing is ever put
-//! anywhere without a person asking for it, and never over a newer one.
+//! anywhere without a person asking for it, never over a newer one, and never
+//! over a launcher that a person wrote. What is sent there puts itself in its
+//! place ([`update::place_here`]): it has that alone meanwhile, and looks again
+//! what stands there by then.
 use super::{profile::Host, worker};
 use crate::{
     download::{Ended, QUIET, Wanted},
@@ -95,24 +98,25 @@ enum Kind {
 /// Only these words are in a command, and no quote: it is read by the
 /// account's own shell first, which may be fish or csh. SSH itself, a
 /// banner or a shell's start-up file can say something before it.
-const LOOK: &str = r#"echo "system $(uname -sm)"; for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then echo "at $p"; if test -L "$p"; then echo "to $(readlink "$p")"; fi; "$p" --version; break; fi; done; b="$HOME/.local/lib/moonship"; if test -e "$b/client.txt" || test -e "$b/share" || test -e "$b/lib"; then echo package; fi"#;
+const LOOK: &str = r#"echo "system $(uname -sm)"; for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then echo "at $p"; if test -L "$p"; then echo "to $(readlink "$p")"; else case $(head -c 4 "$p" | od -An -tx1 | tr -d " ") in 7f454c46*|cffaedfe*|cafebabe*) ;; *) echo script ;; esac; fi; "$p" --version; break; fi; done; b="$HOME/.local/lib/moonship"; if test -s "$b/bin/moonship"; then echo ours; fi; if test -e "$b/client.txt" || test -e "$b/share" || test -e "$b/lib"; then echo package; fi"#;
 
 /// A package knows its own releases.
 const UPDATE: &str = r#"for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship"; do if test -x "$p"; then exec "$p" update; fi; done; exit 1"#;
 
-/// It is whole and runs before it takes the place of what was there, and it
-/// is on the disk by then: Linux writes a new file there half a minute
-/// later, and one cut off from its power before that kept its name and
-/// nothing in it. Where no `sync` is, or an old one that knows no files, it
-/// goes on as well as it can.
+/// Where the program there is as new, and the Core that runs is not: it is
+/// asked once more to go on as it.
+const TAKE: &str = r#"for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p" && test -s "$p"; then exec "$p" update --place; fi; done; exit 1"#;
+
+/// It is whole and runs before it puts itself in the place of what is there.
 /// Never over a package, whatever was found before.
-const PUT: &str = r#"umask 022; b="$HOME/.local/lib/moonship"; l="$HOME/.local/bin"; if test -e "$b/client.txt" || test -e "$b/share" || test -e "$b/lib"; then echo package; exit 1; fi; echo writing; mkdir -p "$b/bin" "$l" || exit 1; t="$b/bin/new.$$"; clean() { rm -f "$t"; }; trap clean EXIT; trap "exit 1" HUP INT TERM; gzip -dc > "$t" || exit 1; chmod 755 "$t" || exit 1; sync "$t" > /dev/null 2>&1; echo running; "$t" --version || exit 1; echo placing; mv -f "$t" "$b/bin/moonship" || exit 1; "$b/bin/moonship" --version | cut -d " " -f 2 > "$b/VERSION"; ln -sf "$b/bin/moonship" "$l/moonship" || exit 1; sync "$b/VERSION" "$b/bin" "$b" "$l" > /dev/null 2>&1; "$l/moonship" handoff > /dev/null 2>&1; echo placed"#;
+const PUT: &str = r#"umask 022; b="$HOME/.local/lib/moonship"; if test -e "$b/client.txt" || test -e "$b/share" || test -e "$b/lib"; then echo package; exit 1; fi; echo writing; mkdir -p "$b/bin" "$HOME/.local/bin" || exit 1; t="$b/bin/new.$$"; clean() { rm -f "$t"; }; trap clean EXIT; trap "exit 1" HUP INT TERM; gzip -dc > "$t" || exit 1; chmod 755 "$t" || exit 1; echo running; "$t" --version || exit 1; echo placing; "$t" update --place "$t""#;
 
 impl Found {
     fn read(said: &str) -> Result<Found, String> {
         let mut lines = said.lines().map(str::trim);
         let system = lines.find_map(|line| line.strip_prefix("system ")).ok_or("It did not say what system it runs.")?.to_owned();
         let mut found = Found { system, version: None, at: String::new(), kind: Kind::Alone };
+        let (mut own, mut ours) = (false, false);
         for line in lines {
             if let Some(at) = line.strip_prefix("at ") {
                 found.at = at.to_owned();
@@ -126,15 +130,23 @@ impl Found {
                 if found.kind == Kind::Alone && !to.ends_with("/.local/lib/moonship/bin/moonship") {
                     (found.at, found.kind) = (to.to_owned(), Kind::System);
                 }
+            } else if line == "script" {
+                own = true;
+            } else if line == "ours" {
+                ours = true;
             } else if let Some(version) = line.strip_prefix("Moonship ") {
                 found.version = Version::parse(version);
             } else if line == "package" && found.kind == Kind::Alone {
                 found.kind = Kind::Package;
             }
         }
+        // What a person wrote to begin theirs: it stays, and so does what it
+        // leads to, unless that is ours.
+        if own && !ours && found.kind == Kind::Alone {
+            found.kind = Kind::System;
+        }
         Ok(found)
     }
-
 }
 
 /// The name of the program for a system, as `uname -sm` tells it.
@@ -375,7 +387,7 @@ fn lost(said: &str) -> bool {
 fn trouble(said: &str, host: &str, had: bool) -> String {
     let reached = |word: &str| said.lines().any(|line| line.trim() == word);
     let has = |words: &[&str]| words.iter().any(|word| said.contains(word));
-    if reached("package") {
+    if reached(update::PACKAGE) {
         format!("{host} has the whole Moonship. Open it there to update it, then try again.")
     } else if has(&["No space left", "Disk quota", "ENOSPC"]) {
         format!("There is no room for Moonship on {host}. It needs {ROOM}.")
@@ -400,6 +412,21 @@ fn trouble(said: &str, host: &str, had: bool) -> String {
     }
 }
 
+/// What came of it there, by the word it said of that: none where it said none.
+fn came(said: &str, host: &str) -> Option<Result<(), String>> {
+    said.lines().map(str::trim).find_map(|line| {
+        if line == update::PLACED {
+            Some(Ok(()))
+        } else if line == update::FELL {
+            Some(Err(format!("Moonship {} could not start on {host}. The one before goes on there.", version!())))
+        } else if let Some(at) = line.strip_prefix(update::ANOTHER) {
+            Some(Err(format!("Moonship {} is on {host} now, and the terminals there go on in another one, at {at}. Update that one there.", version!())))
+        } else {
+            line.strip_prefix(update::WAITS).map(|why| Err(update::taken::says_it_waits(Version::current(), why)))
+        }
+    })
+}
+
 /// Puts this version there, or lets the package there update itself.
 pub fn place(host: &Host, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<(), String> {
     let name = host.address.rsplit_once('@').map_or(host.address.as_str(), |(_, name)| name);
@@ -412,7 +439,11 @@ pub fn place(host: &Host, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<(),
             return Err(trouble(&said, name, true));
         }
         let version = said.lines().find_map(|line| Version::parse(line.trim().strip_prefix("Moonship ")?));
-        return if version.is_some_and(|version| version >= Version::current()) { Ok(()) } else { Err(format!("You gave {bin} as the Moonship on {name}. Update it there.")) };
+        if version.is_none_or(|version| version < Version::current()) {
+            return Err(format!("You gave {bin} as the Moonship on {name}. Update it there."));
+        }
+        let (_, said) = there(host, &format!("exec {bin} update --place"), None, SILENT, stop, tell)?;
+        return came(&said, name).unwrap_or(Ok(()));
     }
     let (well, said) = there(host, LOOK, None, SILENT, stop, tell)?;
     if !well && (lost(&said) || !said.contains("at /") && Found::read(&said).is_err()) {
@@ -420,7 +451,10 @@ pub fn place(host: &Host, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<(),
     }
     let found = Found::read(&said)?;
     if found.version.is_some_and(|version| version >= Version::current()) {
-        return Ok(());
+        // What runs there may be older all the same. One that says nothing of
+        // it is somebody's own, and then the connection tells.
+        let (_, said) = there(host, TAKE, None, SILENT, stop, tell)?;
+        return came(&said, name).unwrap_or(Ok(()));
     }
     match found.kind {
         Kind::System if !found.at.is_empty() => Err(format!("The Moonship on {name} is at {}. Update it there.", found.at)),
@@ -432,8 +466,8 @@ pub fn place(host: &Host, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<(),
         _ => {
             let file = Servers::find()?.get(program(&found.system, name)?, stop, tell)?;
             tell(Step::Sending(0));
-            let (well, said) = there(host, PUT, Some(&file), SILENT, stop, tell)?;
-            if well && said.lines().any(|line| line.trim() == "placed") { Ok(()) } else { Err(trouble(&said, name, !found.at.is_empty())) }
+            let (_, said) = there(host, PUT, Some(&file), SILENT, stop, tell)?;
+            came(&said, name).unwrap_or_else(|| Err(trouble(&said, name, !found.at.is_empty())))
         }
     }
 }
@@ -442,7 +476,7 @@ pub fn place(host: &Host, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<(),
 mod tests {
     use super::*;
     use crate::download::tests::{Server, give};
-    use std::{net::TcpStream, process::Command};
+    use std::{net::TcpStream, process::{Command, Stdio}};
 
     #[test]
     fn what_is_there_is_read_from_a_few_lines() {
@@ -456,6 +490,11 @@ mod tests {
         assert_eq!((linked.version, linked.kind), (Version::parse("0.17.2"), Kind::Alone));
         let own = found("system Linux x86_64\nat /home/ada/.local/bin/moonship\nto /home/ada/moonship/target/release/moonship\nMoonship 0.5.0\n");
         assert_eq!((own.at.as_str(), own.kind), ("/home/ada/moonship/target/release/moonship", Kind::System));
+        // What a person wrote to begin theirs, which may lead to ours.
+        let wrote = "system Linux x86_64\nat /home/ada/.local/bin/moonship\nscript\nMoonship 0.48.0\n";
+        assert_eq!(found(wrote).kind, Kind::System);
+        assert_eq!(found(&format!("{wrote}ours\n")).kind, Kind::Alone);
+        assert_eq!(found(&format!("{wrote}ours\npackage\n")).kind, Kind::Package);
         assert_eq!(found("system Linux x86_64\nat /usr/bin/moonship\nMoonship 0.16.0\npackage\n").kind, Kind::System);
         assert_eq!(found("system Darwin arm64\nat /Applications/Moonship.app/Contents/MacOS/moonship\nMoonship 0.16.0\n").kind, Kind::Package);
         assert!(Found::read("").is_err() && Found::read("ada@box: Permission denied (publickey).\n").is_err());
@@ -501,10 +540,21 @@ mod tests {
 
     #[test]
     fn the_scripts_hold_no_quote_that_would_end_them() {
-        for script in [LOOK, PUT, UPDATE] {
+        for script in [LOOK, PUT, UPDATE, TAKE] {
             assert!(!script.contains('\''));
             assert!(Command::new("/bin/sh").args(["-n", "-c", script]).status().unwrap().success());
         }
+    }
+
+    #[test]
+    fn what_came_of_it_there_is_read_from_its_word() {
+        assert_eq!(came("writing\nrunning\nMoonship 0.62.0\nplacing\n\n\nplaced\n", "box"), Some(Ok(())));
+        let why = |said: &str| came(&format!("placing\n{said}\n"), "box").unwrap().unwrap_err();
+        assert_eq!(why("waits no space is left."), format!("Moonship {} is installed and waits to be taken on, as the one that runs could not go on as it: no space is left. Update asks it again.", version!()));
+        assert_eq!(why("another /opt/moonship/bin/moonship"), format!("Moonship {} is on box now, and the terminals there go on in another one, at /opt/moonship/bin/moonship. Update that one there.", version!()));
+        assert_eq!(why("fell"), format!("Moonship {} could not start on box. The one before goes on there.", version!()));
+        // One of before, or that came to no end, says none of them.
+        assert_eq!(came("placing\nmoonship: ~/.local cannot be written: Permission denied\n", "box"), None);
     }
 
     /// The file of a server: five bytes, "whole".
@@ -620,5 +670,26 @@ mod tests {
         places.push(Place::take(&go, &|_| {}).unwrap());
         go.store(true, Ordering::Relaxed);
         assert!(Place::take(&go, &|_| {}).is_none());
+    }
+
+    /// The very script that ssh runs there, with the connection gone half-way.
+    #[test]
+    fn a_transfer_that_was_cut_off_changes_nothing_there() {
+        let home = Folder::new("cut");
+        let (own, release) = (home.0.join(".local/lib/moonship/bin/moonship"), home.0.join("release"));
+        fs::create_dir_all(own.parent().unwrap()).unwrap();
+        fs::write(&own, "the one there is").unwrap();
+        fs::write(&release, "echo Moonship 99.0.0\n".repeat(1000)).unwrap();
+        let packed = Command::new("gzip").arg("-c").arg(release).output().unwrap().stdout;
+        let mut sh = Command::new("/bin/sh");
+        sh.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &home.0).args(["-c", PUT]);
+        let mut put = sh.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        put.stdin.take().unwrap().write_all(&packed[..packed.len() / 2]).unwrap();
+        let out = put.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && said.starts_with("writing\n") && !said.contains("running"), "{said}");
+        assert_eq!(trouble(&said, "box", true), "The connection to box broke on the way. The Moonship that was there goes on.");
+        assert_eq!(fs::read_to_string(&own).unwrap(), "the one there is");
+        assert_eq!(fs::read_dir(own.parent().unwrap()).unwrap().count(), 1);
     }
 }

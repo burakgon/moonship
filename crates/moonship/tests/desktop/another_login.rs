@@ -198,7 +198,9 @@ fn started_again_every_tab_comes_back_in_its_folder_and_the_other_login_holds_no
     assert!(runs(before) && home.openings().is_empty());
     drop(app);
     assert!(helper.wait().unwrap().success());
-    // The Keeper and the Core were gone as the App was opened.
+    // The Keeper and the Core were gone as the App was opened, which goes on
+    // by itself.
+    until(|| !home.openings().is_empty());
     assert_eq!(home.openings(), [home.bundle().display().to_string()]);
     assert!(!runs(before));
     // The App it opens begins its own, and the tabs are there, once.
@@ -609,6 +611,7 @@ fn a_core_that_does_not_end_is_left_and_the_app_opens_all_the_same() {
     signal(keeper, "-STOP");
     let began = Instant::now();
     let helper = home.helper(window, &words).wait();
+    until(|| home.openings().last() == Some(&home.bundle().display().to_string()));
     let opened = home.openings();
     signal(keeper, "-CONT");
     assert!(helper.unwrap().success(), "after {:?}", began.elapsed());

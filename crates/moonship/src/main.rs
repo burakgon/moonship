@@ -136,12 +136,14 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     #[cfg(target_os = "linux")]
-    {
-        sys::boot_is_kept_in(runtime::Runtime::locate().boot_file());
-        if matches!(args.as_slice(), [] | ["app" | "render", ..] | ["--on", _, "app" | "render", ..]) {
-            sys::prepare_desktop(desktop::window::gtk());
-            desktop::window::set_version(version!());
-        }
+    sys::boot_is_kept_in(runtime::Runtime::locate().boot_file());
+    // Before anything that can fail: a version that does not come up here
+    // gives its place back.
+    update::back::begins(&args);
+    #[cfg(target_os = "linux")]
+    if matches!(args.as_slice(), [] | ["app" | "render", ..] | ["--on", _, "app" | "render", ..]) {
+        sys::prepare_desktop(desktop::window::gtk());
+        desktop::window::set_version(version!());
     }
     // An agent's command may well begin the window, and with it the Core. A
     // person's Claude Code that found itself inside that agent's would ask
@@ -374,6 +376,8 @@ fn main() -> ExitCode {
         ["update"] => update::run_command(false),
         ["update", "--check"] => update::run_command(true),
         ["update", "--here", args @ ..] => updates::own::run(args),
+        ["update", "--place"] => update::place_here(None),
+        ["update", "--place", program] => update::place_here(Some(program.as_ref())),
         ["relaunch", pid, bundle] => update::relaunch(pid, bundle, false),
         ["relaunch", "--behind", pid, bundle] => update::relaunch(pid, bundle, true),
         ["relaunch", pid, bundle, keeper, started] => again::relaunch(pid, bundle, keeper, started),

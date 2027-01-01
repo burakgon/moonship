@@ -25,8 +25,20 @@ pub struct Before {
     pub program: PathBuf,
 }
 
+impl Before {
+    /// As its file has it.
+    pub fn bytes(&self) -> Vec<u8> {
+        [self.version.as_bytes(), b"\n", self.program.as_os_str().as_bytes(), b"\n"].concat()
+    }
+}
+
 fn store(name: &str) -> Option<Store> {
-    Some(Store::new(restore::path()?.with_file_name(name)).at_most(MOST))
+    Some(beside(&restore::path()?, name))
+}
+
+/// The file `name` of the two, beside the layout `restore`.
+pub fn beside(restore: &Path, name: &str) -> Store {
+    Store::new(restore.with_file_name(name)).at_most(MOST)
 }
 
 /// What the file `name` holds. None where there is none.
@@ -60,7 +72,7 @@ pub fn note(own: Option<(u64, u64)>, next: &Path) {
         return;
     }
     let stands = sys::program_path(std::process::id() as sys::Pid).filter(|path| own.is_some() && file(path) == own);
-    put("before", stands.map(|path| [version!().as_bytes(), b"\n", path.as_os_str().as_bytes(), b"\n"].concat()).as_deref());
+    put("before", stands.map(|program| Before { version: version!().into(), program }.bytes()).as_deref());
 }
 
 pub fn read() -> Option<Before> {
@@ -76,7 +88,12 @@ pub fn read() -> Option<Before> {
 
 /// The version whose Cores fell, as it is kept: none where none did.
 pub fn fell() -> Result<Option<Version>, Trouble> {
-    Ok(held("fell")?.and_then(|bytes| Version::parse(std::str::from_utf8(&bytes).ok()?.trim())))
+    store("fell").map_or(Ok(None), |store| fell_in(&store))
+}
+
+/// The same, as `store` keeps it.
+pub fn fell_in(store: &Store) -> Result<Option<Version>, Trouble> {
+    Ok(store.read()?.and_then(|bytes| Version::parse(std::str::from_utf8(&bytes).ok()?.trim())))
 }
 
 /// Whether `version` may come by itself: not one that fell here, nor any while

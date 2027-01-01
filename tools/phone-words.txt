@@ -233,6 +233,11 @@ Nothing came from it for half an hour
 %s is not an app to replace
 Moonship update signature is invalid
 Moonship %s is installed, but the Core answered the Handoff oddly
+# The log alone has why the version before could not be put back.
+%s is Moonship %s, and not %s
+Moonship %s cannot be begun from %s: %s
+# A package for Linux says it as it is put there by hand.
+The terminals go on in the Moonship at %s, which is another one.
 
 # What Moonship writes into files, and asks a server with.
 Remove it with "moonship skill remove".

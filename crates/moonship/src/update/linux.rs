@@ -2,21 +2,25 @@
 //! Only the built-in public key can authorize an archive. Recheck the
 //! signed version and every byte before extraction, including on quit.
 mod alone;
+pub mod back;
 mod own;
 mod shared;
-pub use own::{Own, run_command};
-pub use shared::{Lock, Version, aloud};
+pub mod taken;
+pub use alone::{ANOTHER, FELL, PACKAGE, PLACED, WAITS, place_here};
+pub use own::{Own, only_waits, run_command};
+pub use shared::{Lock, Version, aloud, comes_by_itself};
 
 use crate::{
     download::{QUIET, Wanted},
     sys,
-    wire::Reply,
 };
+use taken::Taken;
+pub use back::may_come;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::{
     cmp::Ordering,
     fs,
-    io::{ErrorKind, Read},
+    io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -324,45 +328,18 @@ fn ready(release: &Release, cache: &Path, archive: &Wanted) -> Result<PathBuf, S
     Ok(dest)
 }
 
-pub fn install(_: &Source, dir: &Path, bundle: &Path, expected: Version) -> Result<Version, String> {
+pub fn install(_: &Source, dir: &Path, bundle: &Path, expected: Version) -> Result<Taken, String> {
     let release = verified(
         fs::read(dir.join("manifest")).map_err(fail)?,
         fs::read(dir.join("signature")).map_err(fail)?,
         KEY,
         dir,
     )?;
+    let notes = back::Notes::here().ok_or("set HOME first")?;
+    let held = Lock::at(bundle)?;
     Source::of(bundle, None).ok_or("the installed client has changed")?;
-    replace(dir, bundle, expected, &release)?;
-    let _ = Command::new(bundle.join("bin/moonship"))
-        .args(["skill", "refresh"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .status();
-    match crate::program::take_on(&bundle.join("bin/moonship")) {
-        Ok(None | Some(Reply::Done)) => Ok(expected),
-        other => Err(format!(
-            "Moonship {expected} installed. Terminal handoff failed: {other:?}"
-        )),
-    }
-}
-
-/// Puts everything under `at` on the disk. Linux writes a new file there
-/// half a minute later, and one that was cut off from its power before that
-/// kept its name with nothing in it.
-fn flushed(at: &Path) -> std::io::Result<()> {
-    let kind = fs::symlink_metadata(at)?.file_type();
-    if kind.is_dir() {
-        fs::read_dir(at)?.try_for_each(|entry| flushed(&entry?.path()))?;
-    }
-    if !kind.is_dir() && !kind.is_file() {
-        return Ok(());
-    }
-    // A file system that has no such thing, for a folder above all, says so:
-    // nothing is wrong there.
-    match fs::File::open(at)?.sync_all() {
-        Err(e) if matches!(e.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) => Ok(()),
-        done => done,
-    }
+    let _stood = replace(&notes, &held, dir, bundle, expected, &release)?;
+    Ok(taken::follow(held, bundle, expected))
 }
 
 /// Puts the installed Moonship on the disk where one before 0.39 brought it,
@@ -370,11 +347,14 @@ fn flushed(at: &Path) -> std::io::Result<()> {
 /// soon as that is in its place, and waits for it.
 pub fn settle() {
     let Some(bundle) = running_bundle() else { return };
-    let _ = flushed(&bundle);
+    let _ = back::flushed(&bundle);
     let _ = bundle.parent().map(|parent| fs::File::open(parent).and_then(|folder| folder.sync_all()));
 }
 
-fn replace(dir: &Path, bundle: &Path, expected: Version, release: &Release) -> Result<(), String> {
+/// Puts the package that came to `dir` in place of `bundle`. What is told is
+/// the folder it was unpacked in, where the one before may be now: the Core that
+/// runs is of that.
+fn replace(notes: &back::Notes, held: &Lock, dir: &Path, bundle: &Path, expected: Version, release: &Release) -> Result<Temp, String> {
     let installed = fs::read_to_string(bundle.join("VERSION")).map_err(fail)?;
     if Version::parse(installed.trim()) != Some(Version::current()) {
         return Err("another Moonship version is already installed".into());
@@ -405,21 +385,18 @@ fn replace(dir: &Path, bundle: &Path, expected: Version, release: &Release) -> R
     {
         return Err("invalid Moonship package".into());
     }
-    flushed(&new).map_err(fail)?;
-    sys::exchange_paths(bundle, &new).map_err(fail)?;
-    // It is the installed one by now, whatever becomes of this.
-    let _ = fs::File::open(parent).and_then(|folder| folder.sync_all());
-    Ok(())
+    notes.put(held, &new, bundle, expected)?;
+    Ok(temp)
 }
 
 /// `moonship relaunch [--behind] <pid> <bundle>`: where its window comes is
 /// the desktop's to say.
-pub fn relaunch(pid: &str, bundle: &str, _behind: bool) -> Result<(), String> {
-    if running_bundle().as_deref() != Some(Path::new(bundle)) {
+pub fn relaunch(pid: &str, bundle: &str, behind: bool) -> Result<(), String> {
+    if running_bundle().as_deref() != Some(Path::new(bundle)) && !back::is_aside_of(Path::new(bundle)) {
         return Err("unknown Moonship installation".into());
     }
     quit(pid, std::time::Duration::from_secs(30))?;
-    open(bundle)
+    open(bundle, behind)
 }
 
 /// Waits until the App, process `pid`, has quit, and no longer than `patience`.
@@ -435,9 +412,13 @@ pub fn quit(pid: &str, patience: std::time::Duration) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens the App in `bundle`.
-pub fn open(bundle: &str) -> Result<(), String> {
-    Command::new(Path::new(bundle).join("bin/moonship")).arg("app").spawn().map(drop).map_err(fail)
+/// Opens the App in `bundle`, and stays until it has come up where that is new
+/// there (`back`).
+pub fn open(bundle: &str, _behind: bool) -> Result<(), String> {
+    back::opens(Path::new(bundle), || {
+        let app = || Command::new(Path::new(bundle).join("bin/moonship")).arg("app").spawn().map_err(fail);
+        shared::stands_in_for_open(bundle).unwrap_or_else(app).map(Some)
+    })
 }
 
 /// Install only a complete extracted distribution. The executable's
@@ -470,7 +451,9 @@ pub fn install_package() -> Result<(), String> {
     if command.symlink_metadata().is_ok() && fs::read_link(&command).ok().as_ref() != Some(&exe) {
         return Err(format!("{} is already used by another command", command.display()));
     }
+    let notes = back::Notes::here().ok_or("set HOME first")?;
     let _lock = Lock::take(&cache())?;
+    let held = Lock::at(&installed)?;
     let stage = Temp::new(&library)?;
     if installed != source {
         if installed.symlink_metadata().is_ok() {
@@ -494,13 +477,7 @@ pub fn install_package() -> Result<(), String> {
         if !copied.success() {
             return Err("cannot copy Moonship".into());
         }
-        flushed(&new).map_err(fail)?;
-        if installed.exists() {
-            sys::exchange_paths(&new, &installed).map_err(fail)?;
-        } else {
-            fs::rename(&new, &installed).map_err(fail)?;
-        }
-        let _ = fs::File::open(&library).and_then(|folder| folder.sync_all());
+        notes.put(&held, &new, &installed, version)?;
     }
     if command.symlink_metadata().is_err() {
         symlink(&exe, &command).map_err(fail)?;
@@ -524,10 +501,14 @@ pub fn install_package() -> Result<(), String> {
     );
     fs::write(stage.0.join("app"), desktop).map_err(fail)?;
     fs::rename(stage.0.join("app"), launcher).map_err(fail)?;
-    if !matches!(crate::program::take_on(&exe), Ok(None | Some(Reply::Done))) {
-        return Err("Moonship installed but the running Core could not hand off".into());
-    }
+    let taken = taken::take_on(Some(held), &exe, version);
     println!("Installed Moonship {version} at {}", command.display());
+    match taken {
+        Taken::Waits(why) => return Err(taken::says_it_waits(version, &why)),
+        Taken::Fell => return Err(back::says_it_fell(version)),
+        Taken::Another(file, _) => println!("The terminals go on in the Moonship at {}, which is another one.", file.display()),
+        _ => {}
+    }
     Ok(())
 }
 
@@ -542,11 +523,11 @@ mod tests {
         fs::write(temp.0.join("bin/moonship"), "whole").unwrap();
         std::os::unix::fs::symlink("bin/moonship", temp.0.join("link")).unwrap();
         std::os::unix::fs::symlink("nowhere", temp.0.join("broken")).unwrap();
-        flushed(&temp.0).unwrap();
-        assert!(flushed(&temp.0.join("gone")).is_err());
+        back::flushed(&temp.0).unwrap();
+        assert!(back::flushed(&temp.0.join("gone")).is_err());
         // Where the file system has no such thing, as this one, that is no
         // fault of the update.
-        flushed(Path::new("/proc/sys/fs/epoll")).unwrap();
+        back::flushed(Path::new("/proc/sys/fs/epoll")).unwrap();
     }
 
     #[test]
@@ -694,7 +675,10 @@ mod tests {
         fs::write(bundle.join("VERSION"), Version::current().to_string()).unwrap();
         fs::create_dir_all(new.join("bin")).unwrap();
         fs::create_dir_all(new.join("lib/moonship")).unwrap();
-        fs::write(new.join("bin/moonship"), b"updated").unwrap();
+        // A program that says its version, as it is asked before it gets there.
+        let program = b"#!/bin/sh\necho Moonship 99.3.8\n";
+        fs::write(new.join("bin/moonship"), program).unwrap();
+        run("chmod", &["755", "moonship/bin/moonship"]);
         fs::write(new.join("lib/moonship/browser.so"), b"browser").unwrap();
         fs::write(new.join("VERSION"), "99.3.8").unwrap();
         run("tar", &["-cJf", "moonship.tar.xz", "moonship"]);
@@ -715,21 +699,68 @@ mod tests {
         assert!(Source::of(&new, None).is_none());
         let release = verified(manifest, signature, &key, dir).unwrap();
         let version = Version::parse("99.3.8").unwrap();
-        assert!(replace(dir, &bundle, Version::current(), &release).is_err());
+        let (notes, held) = (back::Notes::at(&dir.join("state/restore")), Lock::at(&bundle).unwrap());
+        let replace = |expected| replace(&notes, &held, dir, &bundle, expected, &release).map(drop);
+        assert!(replace(Version::current()).is_err());
         let mut corrupted = data.clone();
         corrupted[0] ^= 1;
         fs::write(&file, &corrupted).unwrap();
-        assert!(replace(dir, &bundle, version, &release).is_err());
+        assert!(replace(version).is_err());
         assert_eq!(
             fs::read_to_string(bundle.join("VERSION")).unwrap(),
             Version::current().to_string()
         );
         fs::write(&file, data).unwrap();
         fs::write(bundle.join("VERSION"), "99.3.9").unwrap();
-        assert!(replace(dir, &bundle, version, &release).is_err());
+        assert!(replace(version).is_err());
         fs::write(bundle.join("VERSION"), Version::current().to_string()).unwrap();
-        replace(dir, &bundle, version, &release).unwrap();
-        assert_eq!(fs::read(bundle.join("bin/moonship")).unwrap(), b"updated");
-        assert!(replace(dir, &bundle, version, &release).is_err());
+        replace(version).unwrap();
+        assert_eq!(fs::read(bundle.join("bin/moonship")).unwrap(), program);
+        assert!(replace(version).is_err());
+    }
+}
+
+#[cfg(test)]
+mod way_back {
+    use super::*;
+
+    // By the release as it comes: signed, packed and right, and with a program
+    // that does not open here.
+    #[test]
+    fn a_signed_update_that_fails_at_its_first_start_has_a_way_back() {
+        let lab = Temp::new(&std::env::temp_dir()).unwrap();
+        let dir = &lab.0;
+        let live = dir.join("live");
+        let next = dir.join("moonship");
+        for (root, version, code) in [(&live, Version::current(), 0), (&next, Version::new(99, 0, 1), 42)] {
+            fs::create_dir_all(root.join("bin")).unwrap();
+            fs::create_dir_all(root.join("lib/moonship")).unwrap();
+            fs::write(root.join("lib/moonship/browser.so"), "browser").unwrap();
+            fs::write(root.join("VERSION"), version.to_string()).unwrap();
+            let exe = root.join("bin/moonship");
+            fs::write(&exe, format!("#!/bin/sh\ncase $1 in app) exit {code} ;; --version) echo 'Moonship {version}' ;; esac\n")).unwrap();
+            fs::set_permissions(exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        let run = |bin: &str, args: &[&str]| {
+            let out = Command::new(bin).args(args).current_dir(dir).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            out.stdout
+        };
+        run("openssl", &["genpkey", "-algorithm", "ed25519", "-out", "test.key"]);
+        let key = String::from_utf8(run("openssl", &["pkey", "-in", "test.key", "-pubout"])).unwrap();
+        run("tar", &["-cJf", "moonship.tar.xz", "moonship"]);
+        let digest = run("sha256sum", &["moonship.tar.xz"]);
+        let size = fs::metadata(dir.join("moonship.tar.xz")).unwrap().len();
+        let manifest = format!("{TARGET} 99.0.1 {size} {}\n", std::str::from_utf8(&digest[..64]).unwrap()).into_bytes();
+        fs::write(dir.join("manifest"), &manifest).unwrap();
+        let signature = run("openssl", &["pkeyutl", "-sign", "-rawin", "-inkey", "test.key", "-in", "manifest"]);
+        let release = verified(manifest, signature, &key, dir).unwrap();
+        let notes = back::Notes::at(&dir.join("state/restore"));
+        drop(replace(&notes, &Lock::at(&live).unwrap(), dir, &live, release.version, &release).unwrap());
+        let opens = |root: &Path| Command::new(root.join("bin/moonship")).arg("app").status().unwrap().success();
+        assert_eq!((back::says(&live.join("bin/moonship")), opens(&live)), (Ok(release.version), false));
+        let aside = dir.join(format!("live-{}", Version::current()));
+        assert_eq!((back::says(&aside.join("bin/moonship")), opens(&aside)), (Ok(Version::current()), true));
+        assert_eq!(fs::read_to_string(aside.join("lib/moonship/browser.so")).unwrap(), "browser");
     }
 }

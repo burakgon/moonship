@@ -169,6 +169,8 @@ pub struct Told {
     /// Whether its newest is laid beside the one there is, so that no agent
     /// at work can come to harm.
     pub beside: bool,
+    /// What else there is to say of it, as why something could not be told.
+    pub said: String,
 }
 
 impl Told {
@@ -186,6 +188,7 @@ impl Told {
             busy: told.num("busy").filter(|busy| *busy >= 0.).map_or(0, |busy| busy as usize),
             method: said("method"),
             beside: told.flag("beside"),
+            said: said("said"),
         })
     }
 

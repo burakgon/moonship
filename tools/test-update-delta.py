@@ -37,10 +37,15 @@ with tempfile.TemporaryDirectory(prefix="msdelta-", dir="/tmp") as temp:
     patch = root / "change.delta"
     run("/usr/bin/ditto", "--noclone", "--nopreserveHFSCompression", Path(sys.argv[1]).resolve(), installed)
     current = plistlib.loads((installed / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+    # As long as the one before, as it takes its place in the program too.
+    upcoming_version = f"99.{'1' * (len(current) - 5)}.0"
     sign(installed)
     run("/usr/bin/ditto", installed, upcoming)
-    run("/usr/bin/plutil", "-replace", "CFBundleShortVersionString", "-string", "99.1.0",
+    run("/usr/bin/plutil", "-replace", "CFBundleShortVersionString", "-string", upcoming_version,
         upcoming / "Contents/Info.plist")
+    # The program says it as well: an update asks it before it takes the place.
+    program = upcoming / "Contents/MacOS/moonship"
+    program.write_bytes(program.read_bytes().replace(current.encode(), upcoming_version.encode()))
     # Grow a resource that spans many blocks in the temporary copy.
     credits = upcoming / "Contents/Resources/Chromium-CREDITS.html"
     with credits.open("ab") as f:
@@ -48,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix="msdelta-", dir="/tmp") as temp:
     sign(upcoming)
     print(run("/usr/bin/python3", "-I", Path(__file__).with_name("update-delta.py"), installed, upcoming, patch))
     cli = installed / "Contents/MacOS/moonship"
-    feed.write_text(f"version 99.1.0\nurl {root.as_uri()}/absent.zip\n"
+    feed.write_text(f"version {upcoming_version}\nurl {root.as_uri()}/absent.zip\n"
                     f"delta {current} {digest(cli)} {patch.stat().st_size} {digest(patch)} {patch.as_uri()}\n")
     env = dict(HOME=str(root), MOONSHIP_RUNTIME_DIR=str(root / "run"), MOONSHIP_RESTORE=str(root / "restore"),
                MOONSHIP_SETTINGS=str(root / "settings"), SHELL="/bin/sh", PATH="/usr/bin:/bin:/usr/sbin:/sbin",
@@ -76,6 +81,7 @@ with tempfile.TemporaryDirectory(prefix="msdelta-", dir="/tmp") as temp:
         assert pid.isdigit()
         usage()
         print(ms("update", "--check"))
+        before = contents(installed)
         start = time.monotonic()
         print(ms("update"))
         print("elapsed", round(time.monotonic() - start, 2))
@@ -84,7 +90,9 @@ with tempfile.TemporaryDirectory(prefix="msdelta-", dir="/tmp") as temp:
         usage()
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", installed)
         assert contents(installed) == contents(upcoming)
-        assert not (root / "Library/Caches/com.bgnresearch.moonship/updates/99.1.0").exists()
+        # The one before stays beside it, whole, until a window of the new one has drawn.
+        assert contents(root / f"Moonship {current} (before the update).bundle") == before
+        assert not (root / "Library/Caches/com.bgnresearch.moonship/updates" / upcoming_version).exists()
         print("Verified all signed files, terminal PID", pid)
     finally:
         if (root / "run/core.sock").is_socket():

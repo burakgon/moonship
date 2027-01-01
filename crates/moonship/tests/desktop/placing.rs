@@ -123,15 +123,26 @@ pub(super) fn window(here: &Client) -> App {
 }
 
 pub(super) fn earlier(there: &Client) -> String {
-    let bin = there.0.join(".local/bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    program(&bin.join("moonship"), &format!("[ \"$1\" = --version ] && echo Moonship 0.5.0 && exit\nexec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship")));
+    program(&put_by_moonship(there), &format!("[ \"$1\" = --version ] && echo Moonship 0.5.0 && exit\nexec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship")));
     there.ok(&["open", "--", "sh", "-c", "read x; echo \"still here: $x\"; cat"]).trim().to_owned()
 }
 
+/// Where Moonship puts itself there, with the launcher that it makes: a link.
+pub(super) fn put_by_moonship(there: &Client) -> PathBuf {
+    let (own, launchers) = (there.0.join(".local/lib/moonship/bin"), there.0.join(".local/bin"));
+    for folder in [&own, &launchers] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::os::unix::fs::symlink(own.join("moonship"), launchers.join("moonship")).unwrap();
+    own.join("moonship")
+}
+
+/// What is in the folder of the program there, in the order of their names.
 pub(super) fn left(there: &Client) -> Vec<String> {
     let folder = std::fs::read_dir(there.0.join(".local/lib/moonship/bin"));
-    folder.into_iter().flatten().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect()
+    let mut left: Vec<String> = folder.into_iter().flatten().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    left
 }
 
 pub(super) fn program(path: &std::path::Path, script: &str) {
@@ -171,9 +182,6 @@ fn a_mac_without_moonship_gets_it_the_same_way() {
 
 fn gets_it(system: &str, program: &str) {
     let bare = Bare::new(system);
-    // Says what it was asked to put on the disk, and what stood there by then.
-    let sync = r#"for at; do echo "${at##*/} $(ls "$HOME/.local/lib/moonship/bin" | tr -d "0-9" | tr "\n" " ")"; done >> "$HOME/flushed""#;
-    self::program(&bare.there.0.join("bin/sync"), sync);
     let mut app = bare.window();
     add(&mut app);
     // It is no failure: it says what is missing and does it when asked to.
@@ -188,12 +196,6 @@ fn gets_it(system: &str, program: &str) {
     assert_eq!(std::fs::read_link(bare.there.0.join(".local/bin/moonship")).unwrap(), bare.placed());
     assert_eq!(std::fs::read_to_string(bare.there.0.join(".local/lib/moonship/VERSION")).unwrap().trim(), VERSION);
     assert_eq!(bare.left(), ["moonship"]);
-    // Cut off from its power it still has the program: it was on the disk
-    // before it got its name, and its name is.
-    let flushed = std::fs::read_to_string(bare.there.0.join("flushed")).unwrap();
-    let flushed: Vec<&str> = flushed.lines().map(str::trim).collect();
-    assert!(flushed[0].starts_with("new.") && flushed[0].ends_with(" new."), "{flushed:?}");
-    assert_eq!(flushed[1..], ["VERSION moonship", "bin moonship", "moonship moonship", "bin moonship"]);
     assert!(saved(&bare.here).contains("bare\tada@bare\tonline"), "{}", saved(&bare.here));
     // It is this version: there is nothing to offer.
     app.ask("computers");
@@ -304,7 +306,7 @@ fn the_core_updates_another_computer_for_who_asks_from_elsewhere() {
     run(&["open", "--", "cat"]);
     let told = crate::brought::brought(&bare.here.0.join("r"), r#","on":"bare""#);
     assert!(told.contains(r#""on":"bare""#) && told.contains(&format!(r#""to":"{VERSION}""#)) && told.contains(r#""state":"done""#), "{told}");
-    assert_eq!(bare.left(), ["moonship"]);
+    assert_eq!(bare.left(), ["moonship", "moonship-0.5.0"]);
     // The program at work there went on under it.
     bare.there.ok(&["write", &kept, "well\r"]);
     until(|| bare.there.ok(&["read", &kept]).contains("still here: well"));
@@ -349,7 +351,8 @@ fn an_earlier_moonship_there_is_updated_from_its_row_and_its_programs_live_on() 
     app.choose("Update Moonship");
     says(&mut app, "computers-row bare", "Online · ada@bare");
     assert!(line(&mut app, "computers-button bare").ends_with(" Disconnect"));
-    assert_eq!(bare.left(), ["moonship"]);
+    // The one before stays beside it until the new one has served for a while.
+    assert_eq!(bare.left(), ["moonship", "moonship-0.5.0"]);
     bare.there.ok(&["write", &id, "yes\r"]);
     until(|| bare.there.ok(&["read", &id]).contains("still here: yes"));
 }
@@ -430,4 +433,156 @@ fn cancel_stops_it_on_the_way_and_leaves_nothing() {
     says(&mut app, "computers-main", "Install and Connect");
     send_key(&mut app, 0x24, 0);
     until(|| app.scene().contains("active-computer bare "));
+}
+
+/// The program of `version` for this lab's other computers, as a Moonship of
+/// that version would send it, with the real one in it.
+#[cfg(target_os = "linux")]
+fn serves_as(here: &Client, version: &str) {
+    let servers = here.0.join("servers");
+    for name in ["linux-x86_64", "macos-arm64"] {
+        crate::program::packed_as(&servers.join(format!("moonship-server-{name}.gz")), version);
+    }
+    let list = "for n in linux-x86_64 macos-arm64; do f=moonship-server-$n.gz; printf '%s %s %s\\n' $n $(wc -c < $f) $(sha256sum $f | cut -d ' ' -f 1); done > servers.txt";
+    assert!(Command::new("/bin/sh").args(["-ec", list]).current_dir(&servers).status().unwrap().success());
+}
+
+#[cfg(target_os = "linux")]
+impl Bare {
+    /// With the real program of `version` there, as Moonship put it there, and
+    /// this version as the one that is sent.
+    fn with(version: &str) -> Self {
+        let bare = Self::still("Linux x86_64");
+        serves_as(&bare.here, VERSION);
+        crate::program::place_as(&put_by_moonship(&bare.there), version);
+        bare.here.ok(&["bridge", "add", "bare", "ada@bare"]);
+        bare
+    }
+
+    /// `moonship bridge install bare`: whether it went well, and what it said.
+    fn installs(&self) -> (bool, String) {
+        let out = reaches(&self.here, &["bridge", "install", "bare"]).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    }
+
+    /// A command of the Moonship that is there.
+    fn there(&self, args: &[&str]) -> String {
+        let out = self.there.command_of(&self.there.0.join(".local/bin/moonship"), args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    /// The program that the Core there runs, by its name.
+    fn runs(&self) -> String {
+        let pid = std::fs::read_to_string(self.there.0.join("r/core.pid")).unwrap();
+        let file = std::fs::read_link(format!("/proc/{}/exe", pid.trim())).unwrap();
+        file.file_name().unwrap().to_string_lossy().trim_end_matches(" (deleted)").to_owned()
+    }
+}
+
+/// A handover that was refused is no update that went well: whoever asked for
+/// it reads why, and the next press brings it, where only that is left.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_moonship_there_that_could_not_go_on_as_the_new_one_says_so_and_does_with_the_next_press() {
+    use std::os::unix::fs::PermissionsExt;
+    let bare = Bare::with("0.60.9");
+    let id = bare.there(&["open", "--", "sh", "-c", "read x; echo \"still here: $x\"; cat"]);
+    // Its folder is full, as far as a Moonship can tell.
+    let runtime = bare.there.0.join("r");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let (well, said) = bare.installs();
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!well && said.contains(&format!("Moonship {VERSION} is installed and waits to be taken on, as the one that runs could not go on as it: ")), "{said}");
+    // What is there is the new one, and the one that runs is the one before,
+    // which stays for as long.
+    assert_eq!((bare.there(&["--version"]), bare.runs()), (format!("Moonship {VERSION}"), "moonship-0.60.9".into()));
+    assert_eq!(bare.left(), ["moonship", "moonship-0.60.9"]);
+
+    let (well, said) = bare.installs();
+    assert!(well, "{said}");
+    assert_eq!(bare.runs(), "moonship");
+    bare.there(&["write", &id, "yes\r"]);
+    until(|| bare.there(&["read", &id]).contains("still here: yes"));
+}
+
+/// Two computers bring one up to date at the same time, and the one that is
+/// older comes to its end later: the newer one stays.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_slow_sender_puts_no_older_moonship_over_a_newer_one() {
+    let bare = Bare::with("0.60.9");
+    let holds = bare.there.0.join("holds");
+    std::fs::write(&holds, "").unwrap();
+    std::thread::scope(|all| {
+        // It has looked, and is on its way.
+        let slow = all.spawn(|| bare.installs());
+        until(|| bare.left().iter().any(|file| file.starts_with("new.")));
+        let sent = bare.there.0.join("sent");
+        crate::program::place_as(&sent, "99.0.0");
+        let out = bare.there.command_of(&sent, &["update", "--place", sent.to_str().unwrap()]).output().unwrap();
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).lines().any(|line| line == "placed"), "{out:?}");
+        std::fs::remove_file(&holds).unwrap();
+        let (well, said) = slow.join().unwrap();
+        assert!(well, "{said}");
+    });
+    assert_eq!(bare.there(&["--version"]), "Moonship 99.0.0");
+    assert_eq!(bare.left(), ["moonship", "moonship-0.60.9"]);
+}
+
+/// A person put the program among those of their account by hand: it goes to
+/// where Moonship puts its own, and with it what runs.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_moonship_that_was_put_there_by_hand_becomes_the_new_one() {
+    let bare = Bare::with("0.60.9");
+    let launcher = bare.there.0.join(".local/bin/moonship");
+    std::fs::rename(bare.placed(), &launcher).unwrap();
+    std::fs::remove_dir_all(bare.there.0.join(".local/lib/moonship")).unwrap();
+    let id = bare.there(&["open", "--", "sh", "-c", "read x; echo \"still here: $x\"; cat"]);
+    let (well, said) = bare.installs();
+    assert!(well, "{said}");
+    assert_eq!(std::fs::read_link(&launcher).unwrap(), bare.placed());
+    assert_eq!((bare.there(&["--version"]), bare.runs()), (format!("Moonship {VERSION}"), "moonship".into()));
+    assert_eq!(bare.left(), ["moonship", "moonship-0.60.9"]);
+    bare.there(&["write", &id, "yes\r"]);
+    until(|| bare.there(&["read", &id]).contains("still here: yes"));
+}
+
+/// A person begins theirs by a script of their own, which says where its
+/// settings are: it stays what begins it, whoever brings the program.
+#[test]
+fn a_launcher_that_a_person_wrote_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let bare = Bare::still("Linux x86_64");
+    let own = put_by_moonship(&bare.there);
+    let launcher = bare.there.0.join(".local/bin/moonship");
+    std::fs::remove_file(&launcher).unwrap();
+    let wrote = format!("#!/bin/sh\nexport KEPT=\"$HOME/mine\"\nexec '{}' \"$@\"\n", own.display());
+    std::fs::write(&launcher, &wrote).unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program(&own, &format!("[ \"$1\" = --version ] && echo Moonship 0.5.0 && exit\nexec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship")));
+    bare.here.ok(&["bridge", "add", "bare", "ada@bare"]);
+    let installs = || {
+        let out = reaches(&bare.here, &["bridge", "install", "bare"]).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (well, said) = installs();
+    assert!(well, "{said}");
+    assert!(!std::fs::read_to_string(&own).unwrap().contains("0.5.0"), "the program it begins is the new one");
+    assert_eq!(std::fs::read_to_string(&launcher).unwrap(), wrote);
+    // Where it begins one that is none of ours, whoever has it there updates
+    // it, also where ours lies beside it.
+    let theirs = wrote.replace(&format!("exec '{}'", own.display()), "[ \"$1\" = --version ] && echo Moonship 0.5.0 && exit\nexec false");
+    std::fs::write(&launcher, &theirs).unwrap();
+    let keeper = std::fs::read_to_string(bare.there.0.join("r/keeper.pid")).unwrap();
+    assert!(Command::new("kill").arg(keeper.trim()).status().unwrap().success());
+    until(|| !Command::new("kill").args(["-0", keeper.trim()]).stderr(std::process::Stdio::null()).status().unwrap().success());
+    let (well, said) = installs();
+    assert!(!well && said.contains(&format!("Moonship {VERSION} is on bare now, and the terminals there go on in another one, at {}. Update that one there.", launcher.display())), "{said}");
+    std::fs::remove_dir_all(bare.there.0.join(".local/lib/moonship")).unwrap();
+    let (well, said) = installs();
+    assert!(!well && said.contains(&format!("The Moonship on bare is at {}. Update it there.", launcher.display())), "{said}");
+    assert_eq!(std::fs::read_to_string(&launcher).unwrap(), theirs);
+    assert!(!own.exists());
 }

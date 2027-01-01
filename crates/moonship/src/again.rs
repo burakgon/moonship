@@ -22,10 +22,6 @@ const QUITS: Duration = Duration::from_secs(120);
 /// is hung up is killed a second later, on a busy Mac later still.
 const ENDS: Duration = Duration::from_secs(15);
 
-/// For tests only: a program that is run with the bundle in place of what
-/// opens the App.
-const OPEN_STAND_IN: &str = "MOONSHIP_TEST_OPEN";
-
 /// The Keeper of this computer, where it is of another login than this
 /// process, which is at the screen.
 pub fn elsewhere() -> Option<Keeper> {
@@ -182,10 +178,11 @@ fn read(keeper: Keeper) -> io::Result<Held> {
 
 /// What opens the App in `bundle` once a process is gone, whose number and
 /// more follow: a program of its own, which outlives this one. `behind` leaves
-/// in front what a person works in.
+/// in front what a person works in. After an update it is the program of the
+/// version before, which stays until the new one has come up.
 pub fn helper(bundle: &Path, behind: bool) -> std::process::Command {
     use std::os::unix::process::CommandExt;
-    let mut helper = std::process::Command::new(bundle.join(if cfg!(target_os = "linux") { "bin/moonship" } else { "Contents/MacOS/moonship" }));
+    let mut helper = std::process::Command::new(crate::update::back::opener(bundle));
     helper.arg("relaunch").args(behind.then_some("--behind")).process_group(0);
     helper.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     helper
@@ -208,10 +205,7 @@ pub fn relaunch(pid: &str, bundle: &str, keeper: &str, started: &str) -> Result<
     {
         let _ = std::fs::write(Runtime::locate().again_file(), why);
     }
-    match std::env::var_os(OPEN_STAND_IN) {
-        Some(program) => std::process::Command::new(program).arg(Path::new(bundle)).status().map(drop).map_err(|e| e.to_string()),
-        None => crate::update::open(bundle),
-    }
+    crate::update::open(bundle, false)
 }
 
 /// Ends `keeper` and its Core, with all that runs in the Terminals, and waits

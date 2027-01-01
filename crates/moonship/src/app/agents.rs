@@ -2178,7 +2178,7 @@ mod tests {
 
     /// A version as a computer tells it.
     pub(super) fn version(installed: &str, newest: &str, state: &str, program: &str, command: &str, runs: bool) -> Version {
-        Version { installed: installed.into(), newest: newest.into(), state: state.into(), program: program.into(), command: command.into(), runs, busy: 0, method: "brew".into(), beside: false }
+        Version { installed: installed.into(), newest: newest.into(), state: state.into(), program: program.into(), command: command.into(), runs, busy: 0, method: "brew".into(), beside: false, said: String::new() }
     }
 
     fn listed_model(id: &str, efforts: &[&str], default: &str) -> crate::models::Model {

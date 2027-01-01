@@ -207,10 +207,16 @@ switch for each, and `moonship updates by-itself off` is the same in a shell.
 On a slow line Moonship is downloaded for as long as something comes. If that
 breaks off, or you cancel it, the next press goes on from there.
 
-Nothing is updated without a press, and no program in a terminal can put
-Moonship on another computer or update it there. A
-newer Moonship is left alone, and one that somebody else installed for
-everybody is named, not replaced. A computer that isn’t connected is not
+Where the Moonship that runs there cannot go on as the new one, its row says so,
+and why: the terminals run on in the one before, and the next press asks it
+again. The one before stays beside the new one there until that has served for
+a minute.
+
+No program in a terminal can put Moonship on another computer or update it
+there. A newer Moonship is left alone, also where two computers bring one at the
+same time. One that somebody else installed for everybody is named, not
+replaced, and so is one that a launcher of your own begins: what you wrote at
+`~/.local/bin/moonship` stays. A computer that isn’t connected is not
 counted until it is.
 
 ## Find something there

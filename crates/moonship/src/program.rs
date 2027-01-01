@@ -5,12 +5,9 @@
 //! Keeper follows its file, which the system knows by its new name, and writes
 //! down for all others which program it goes on from. Where that is gone as
 //! well, whoever asks this Moonship something names its own.
-use crate::cli;
 use crate::runtime::Runtime;
 use crate::sys::{self, Pid};
-use crate::wire::{Reply, Request};
 use std::ffi::OsString;
-use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
@@ -71,19 +68,6 @@ pub fn another(runtime: &Runtime, program: &Path) -> Option<PathBuf> {
     let begun = || sys::arguments(keeper).into_iter().next().map(PathBuf::from);
     let theirs = named(&runtime.program_file()).or_else(begun).filter(|path| stays(path))?;
     (theirs.canonicalize().ok()? != program.canonicalize().ok()?).then_some(theirs)
-}
-
-/// Has the Moonship that runs here go on as `program`, which was just put in
-/// place. None where none runs, or where that is another copy of it: that has
-/// updates of its own, and its next version may not be meant to run yet.
-pub fn take_on(program: &Path) -> io::Result<Option<Reply>> {
-    let runtime = Runtime::locate();
-    if let Some(theirs) = another(&runtime, program) {
-        eprintln!("moonship: the Terminals here belong to another copy of Moonship, {}, and stay with that", theirs.display());
-        return Ok(None);
-    }
-    offer(&runtime, program);
-    cli::ask_running(&Request::Handoff)
 }
 
 #[cfg(test)]

@@ -448,9 +448,11 @@ enum UpdateWords {
     }
 
     /// Why nothing can be done about it from here, or why its newest version is
-    /// not known, where a sentence says that; nothing where a press does.
+    /// not known, where a sentence says that; nothing where a press does, but of
+    /// one that is installed there already and waits to be taken on.
     static func why(_ reading: VersionReading, words: ChatWords = .shared, bundle: Bundle = .main) -> String? {
-        guard reading.state != .current, !reading.runs else { return nil }
+        let waits = reading.updatable && !reading.said.isEmpty
+        guard reading.state != .current, !reading.runs || waits else { return nil }
         if !reading.said.isEmpty { return words.sentences(reading.said) }
         guard reading.state == .behind, reading.command.isEmpty else { return nil }
         return switch reading.method {
