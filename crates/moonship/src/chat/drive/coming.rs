@@ -294,7 +294,8 @@ impl Coming {
 
     /// Looks how far its repository is, and goes on once that is there.
     fn cloning(&mut self) {
-        let how = place::how(&self.waits.key);
+        // What cannot be read now is looked at again, and no end.
+        let Some(how) = place::how(&self.waits.key) else { return };
         match &how {
             How::Goes { .. } => {}
             How::There(amiss) => {
@@ -732,6 +733,34 @@ mod tests {
         coming.act(&J::obj().with("id", NOT_COPIED), COPY_WITHOUT).unwrap();
         assert!(coming.may_begin());
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A clone may take many minutes, and four times a second it is looked how
+    /// far it is. One look that could not read that was taken for the end: the
+    /// tab closed, with what was written there.
+    #[test]
+    fn a_look_that_cannot_be_read_ends_no_start_that_waits_for_its_clone() {
+        use crate::projects::begin::reads_back::waits_for_a_clone;
+        use crate::projects::reads_back::{apart, unread_for_a_moment};
+        apart(module_path!(), "a_look_that_cannot_be_read_ends_no_start_that_waits_for_its_clone", |lab| {
+            let (key, files) = waits_for_a_clone(lab);
+            let (waits, folder) = waits("unread");
+            let mut coming = Coming::new(Waiting { key, clone: true, from: None, ..waits }, "Claude Code", Vec::new(), None);
+            let mut now = Instant::now();
+            let mut waits_on = || {
+                now += CLONE;
+                coming.tick(now);
+                matches!(coming.stage, Stage::Cloning)
+            };
+            assert!(waits_on(), "before anything went wrong");
+            for file in &files {
+                assert!(unread_for_a_moment(file, &mut waits_on) && waits_on(), "{file:?}");
+            }
+            // Where the clone is gone, so is what waited for it.
+            std::fs::remove_file(&files[1]).unwrap();
+            assert!(!waits_on());
+            let _ = std::fs::remove_dir_all(&folder);
+        });
     }
 
     #[test]

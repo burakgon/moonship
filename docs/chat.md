@@ -467,7 +467,8 @@ Where the agent is to open in its Terminal and not as a chat, the same program s
 `"then":"terminal"` in the state, and the agent's own takes its place there with all that was written as its first
 words: the chat is over by that. A clone that failed or was stopped ends the chat too, and its Terminal closes: what
 was written is in `projects coming ID`. The first agent that starts in a project that was cloned with nothing to do
-waits in the same way for the yes, also one of a Terminal.
+waits in the same way for the yes, also one of a Terminal. Where it cannot be read then whether it is to wait, it does
+not start, and the answer says why.
 
 In a project with several repositories an agent starts with all of them, so each needs a yes: one for a repository is
 for no other. What lies in the folder it starts in it has by that, as its own program does, and the yes for that folder

@@ -109,19 +109,22 @@ pub(crate) enum How {
     Over,
 }
 
-pub(crate) fn how(key: &str) -> How {
-    let Some(mut job) = Record::read(key).and_then(|record| Job::load(record.str("id"))) else { return How::Over };
+/// None where that cannot be read now: it is asked again, and nothing is over
+/// for it.
+pub(crate) fn how(key: &str) -> Option<How> {
+    let Some(record) = Record::known(key).ok()? else { return Some(How::Over) };
+    let Some(mut job) = Job::known(record.str("id")).ok()? else { return Some(How::Over) };
     if job.state == "running"
         && !cloning::goes_on(&job)
         && let Ok(Some(mut core)) = crate::cli::connect_running()
     {
         cloning::settle(&mut job, &mut core);
     }
-    match job.state.as_str() {
+    Some(match job.state.as_str() {
         "running" => How::Goes { percent: job.whole.clamp(0, 100) as u64, waits: job.waits.clone(), stopping: cloning::stops(&job.id) },
         "done" => How::There(job.amiss),
         _ => How::Over,
-    }
+    })
 }
 
 /// Has the clone stop that the start waits for.
@@ -351,7 +354,9 @@ fn from_branch(core: UnixStream, id: &str, said: &str) -> Result<(&'static str, 
 
 /// Whether the project of row `id` was cloned alone, and nothing began in it
 /// yet: its first start asks whether its folder is trusted, and offers what
-/// stayed behind.
-pub(super) fn asks(id: &str) -> Option<Record> {
-    cloning::key_of(id).and_then(|key| Record::read(&key)).filter(|record| record.flag("asks") && record.str("id") == id)
+/// stayed behind. An error where that cannot be read now: then nothing begins
+/// there, as it would begin unasked.
+pub(super) fn asks(id: &str) -> Result<Option<Record>, String> {
+    let Some(key) = cloning::known_key(id)? else { return Ok(None) };
+    Ok(Record::known(&key)?.filter(|record| record.flag("asks") && record.str("id") == id))
 }

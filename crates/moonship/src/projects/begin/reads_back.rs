@@ -3,6 +3,48 @@
 use super::super::reads_back::{apart, unread_for_a_moment};
 use super::super::cloning::{self, Job};
 use super::*;
+use std::path::PathBuf;
+
+/// A start that waits for a clone which goes on: its key, and the files that
+/// tell how far that is, of which the last is the clone's own.
+pub(crate) fn waits_for_a_clone(lab: &Path) -> (String, [PathBuf; 2]) {
+    let (id, key) = ("c".repeat(32), "d".repeat(32));
+    let mut record = Record::new(&key, r#"{"kind":"clone","folder":"/work/gum","address":"charmbracelet/gum","start":{"agent":"chat:claude","words":"Fix the login"}}"#);
+    record.set("step", step::COMING);
+    record.set("id", id.as_str());
+    record.set("chat", "e".repeat(32));
+    record.write().unwrap();
+    let pid = std::process::id() as i32;
+    let pid_started = crate::sys::process(pid).unwrap().started;
+    let job = Job { id: id.clone(), folder: "/work/gum".into(), state: "running".into(), started: now_ns() / 1_000_000_000, pid, pid_started, whole: 40, ..Job::default() };
+    assert!(job.save() && cloning::belongs(&id, &key));
+    let files = [lab.join("state/restore.projects.begun").join(&key), lab.join("state/restore.projects.clones").join(&id)];
+    (key, files)
+}
+
+/// A repository was cloned alone: whoever starts an agent in it first is asked
+/// whether its folder is trusted. As that start comes, it cannot be read that
+/// it is to ask.
+#[test]
+fn nothing_begins_unasked_in_a_clone_where_it_cannot_be_read_whether_it_asks() {
+    apart(module_path!(), "nothing_begins_unasked_in_a_clone_where_it_cannot_be_read_whether_it_asks", |lab| {
+        let (id, key) = ("c".repeat(32), "d".repeat(32));
+        let mut record = Record::new(&key, r#"{"kind":"clone","folder":"/work/gum","address":"charmbracelet/gum"}"#);
+        record.set("id", id.as_str());
+        record.write().unwrap();
+        assert!(cloning::belongs(&id, &key));
+        let files = [lab.join("state/restore.projects.begun").join(&key), lab.join("state/restore.projects.clones").join(format!("{id}.key"))];
+        assert!(unread_for_a_moment(&files[0], || asks_first(&key)).is_err(), "it would be in the list, and not ask");
+        asks_first(&key).unwrap();
+        let (mut core, _moonship) = UnixStream::pair().unwrap();
+        let mut begins = |id: &str| first_start(&mut core, "share", id, "", &[]);
+        for file in &files {
+            assert!(matches!(unread_for_a_moment(file, || begins(&id)), Some(Err(_))), "{file:?}");
+            assert!(place::asks(&id).unwrap().is_some());
+        }
+        assert!(begins(&"f".repeat(32)).is_none(), "any other begins as ever");
+    });
+}
 
 /// A clone did not come to its end two days ago, and a person wrote something
 /// for what was to start in it: for thirty days they can have it back. As a

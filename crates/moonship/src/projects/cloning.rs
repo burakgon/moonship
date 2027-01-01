@@ -53,7 +53,7 @@ pub(super) fn key_of(id: &str) -> Option<String> {
 }
 
 /// The same, or an error where it cannot be told now.
-fn known_key(id: &str) -> Result<Option<String>, Trouble> {
+pub(super) fn known_key(id: &str) -> Result<Option<String>, Trouble> {
     let Some(path) = beside(id, ".key") else { return Ok(None) };
     let bytes = Store::new(path).at_most(64).read()?;
     Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()).filter(|key| super::valid_id(key)))
@@ -207,9 +207,17 @@ impl Job {
         job_path(&self.id).is_some_and(|path| super::tools::write_whole(&path, self.text().as_bytes()).is_ok())
     }
 
+    /// For showing it: none also where it does not read.
     pub(super) fn load(id: &str) -> Option<Job> {
-        let bytes = super::catalog::read_private(&job_path(id)?, 64 << 10).ok()??;
-        Job::parse(std::str::from_utf8(&bytes).ok()?).filter(|job| job.id == id)
+        Self::known(id).ok().flatten()
+    }
+
+    /// The same, or an error where it cannot be told now.
+    pub(super) fn known(id: &str) -> std::io::Result<Option<Job>> {
+        let Some(path) = job_path(id) else { return Ok(None) };
+        let Some(bytes) = super::catalog::read_private(&path, 64 << 10)? else { return Ok(None) };
+        let job = std::str::from_utf8(&bytes).ok().and_then(Job::parse).filter(|job| job.id == id);
+        job.map(Some).ok_or_else(|| std::io::ErrorKind::InvalidData.into())
     }
 }
 
@@ -729,10 +737,7 @@ fn hand_over(job: &mut Job, folder: &Path) {
 fn add(job: &mut Job, key: Option<&str>) {
     let added = match key {
         None => crate::cli::connect().map_err(|_| ()).and_then(|stream| super::run(stream, false, &["add", &job.folder]).map_err(|_| ())).ok().and_then(|listing| super::making::workspace_of(&listing, &job.folder)),
-        Some(key) => {
-            begin::asks_first(key);
-            begin::add_as(&job.id, &job.folder).ok()
-        }
+        Some(key) => begin::asks_first(key).and_then(|()| begin::add_as(&job.id, &job.folder)).ok(),
     };
     super::making::note(&job.folder);
     job.workspace = added.unwrap_or_default();

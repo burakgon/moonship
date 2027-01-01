@@ -16,7 +16,7 @@ mod order;
 pub(crate) mod place;
 pub(crate) mod private;
 #[cfg(test)]
-mod reads_back;
+pub(crate) mod reads_back;
 mod record;
 
 use super::making::{self, Made};
@@ -174,7 +174,7 @@ fn start_in(core: &mut UnixStream, record: &mut Record, order: &Order) -> Result
     if let Some(start) = &order.start {
         // The first to begin in one that was cloned alone asks what such a
         // clone asks.
-        let first = place::asks(&id).filter(|_| !start.agent.is_empty());
+        let first = place::asks(&id)?.filter(|_| !start.agent.is_empty());
         if first.is_some() || waits(start) {
             if let Some(first) = first {
                 record.set("asks", true);
@@ -216,7 +216,10 @@ fn start_in(core: &mut UnixStream, record: &mut Record, order: &Order) -> Result
 /// one that was ordered with its clone does, and begins as it was asked for
 /// then. None where it begins as any other.
 pub(super) fn first_start(core: &mut UnixStream, how: &str, id: &str, title: &str, args: &[&str]) -> Option<Result<String, String>> {
-    let first = place::asks(id)?;
+    let first = match place::asks(id) {
+        Ok(first) => first?,
+        Err(why) => return Some(Err(why)),
+    };
     let start = match creation::agent_of(args, how == "create") {
         Ok(("", ..)) => return None,
         Ok((agent, words, choice)) => Start { agent: agent.to_owned(), words: words.unwrap_or_default().to_owned(), choice, ..Start::default() },
@@ -295,9 +298,10 @@ fn patiently(reach: impl Fn() -> io::Result<UnixStream>, args: &[&str]) -> Resul
 
 /// Nothing was to start in the clone of the order `key`: whoever starts
 /// something in it first is asked whether its folder is trusted. Noted before
-/// it is in the list, since a start may come as soon as it is.
-pub(super) fn asks_first(key: &str) {
-    let _ = Record::change(key, |record| record.set("asks", true));
+/// it is in the list, since a start may come as soon as it is: one of which
+/// that could not be noted does not come there by itself.
+pub(super) fn asks_first(key: &str) -> Result<(), String> {
+    Record::change(key, |record| record.set("asks", true))
 }
 
 /// That clone is there: the project `id`.
