@@ -1727,6 +1727,12 @@ impl Bar {
         self.list.action(*self.numbered().get(number)?)
     }
 
+    /// The number of the row called `name`, a computer's and its own, as the
+    /// control channel tells them: none where no key goes to it.
+    pub fn row_numbered(&self, name: &str) -> Option<usize> {
+        self.numbered().into_iter().take(9).filter_map(|kind| self.list.entry(kind)).position(|(group, entry)| format!("{}.{}", group.name, word(&entry.name)) == name)
+    }
+
     /// The rows those keys go to, in the list's order. A drawer that is shut
     /// and a line of older rows give no other row its number; what left the
     /// list has none: an archived workspace, an archived project while those

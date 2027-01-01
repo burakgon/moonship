@@ -5786,6 +5786,15 @@ impl Viewer {
                 }
                 Err(_) => reply(Err(format!("not a command's number: {number}"))),
             },
+            // The key that goes to the row of this name by now, ⌘1 to ⌘9: one
+            // moves up as somebody writes in its project.
+            ["go-to-row", name] => match self.bar.as_ref().and_then(|bar| bar.row_numbered(name)) {
+                Some(at) => {
+                    self.handle(view, Event::Command(Command::Terminal1 as isize + at as isize));
+                    reply(Ok(()));
+                }
+                None => reply(Err(format!("no row {name}"))),
+            },
             // What Finder, the Dock and Finder's service ask of the App.
             ["open-with", path @ ..] => reply(native::open_with_app(&[&path.join(" ")])),
             ["serve-folder", path @ ..] => reply(native::serve_through(

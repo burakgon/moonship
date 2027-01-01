@@ -2303,23 +2303,17 @@ impl App {
     }
     /// Goes back to the tab a workspace was left at, by the number its row
     /// has for the keys, as soon as it has one, whether its drawer is open.
-    /// Until something is done in the window its order is made anew by itself,
-    /// which may be between the look at it and the press: the pointer that
-    /// moves holds it first.
+    /// The window looks that number up as it takes the key: a row moves up as
+    /// somebody writes in its project, which may be between a look at the list
+    /// and the press.
     #[track_caller]
     fn back_to(&mut self, name: &str) {
         self.hold_list();
         let deadline = patience();
-        let place = loop {
-            let scene = self.scene();
-            if let Some(place) = scene.lines().find_map(|line| line.strip_prefix("numbered ")).and_then(|rows| rows.split(' ').position(|row| row == name)) {
-                break place;
-            }
-            assert!(std::time::Instant::now() < deadline, "{name} has no number: {scene}");
+        while !self.answer(&format!("go-to-row {name}")).starts_with("ok") {
+            assert!(std::time::Instant::now() < deadline, "{name} has no number: {}", self.scene());
             std::thread::sleep(std::time::Duration::from_millis(20));
-        };
-        // ⌘1 is 27.
-        self.ask(&format!("command {}", 27 + place));
+        }
     }
     /// How the window knows another computer: online, connecting, retrying
     /// while its way is renewed, failed, or offline once the person let go of

@@ -30,6 +30,14 @@ fn answers(app: &mut App) -> bool {
     !scene.contains("\nlink ") && scene.lines().all(|line| !line.starts_with("bridge ") || line.ends_with(" online"))
 }
 
+/// Goes to a row of the list, and waits until that is in front: a window of
+/// its own is asked for on the computer that is.
+#[track_caller]
+fn stands_at(app: &mut App, row: &str) {
+    app.back_to(row);
+    until(|| app.scene().lines().any(|line| line.starts_with(&format!("workspace {row} ")) && line.contains(" front ")));
+}
+
 /// Waits until a window has the Terminal of this name in front, and what is
 /// typed there reaches it.
 #[track_caller]
@@ -509,9 +517,9 @@ fn a_workspace_of_another_computer_in_its_own_window_says_when_it_is_away_and_co
 fn why_a_computer_does_not_answer_is_said_in_the_window_that_asked_for_it() {
     let pair = Pair::new();
     let mut app = both(&pair);
-    app.back_to("studio.Orbit");
+    stands_at(&mut app, "studio.Orbit");
     let there = open(&mut app, &workspace(&pair.there, "Orbit"));
-    app.back_to("local.Atlas");
+    stands_at(&mut app, "local.Atlas");
     let here = open(&mut app, &workspace(&pair.here, "Orbit"));
     keys_to(&mut app, Some(1));
     app.ask("command 347");
@@ -555,7 +563,7 @@ fn a_chat_in_a_window_of_its_own_leads_back_to_its_computer() {
     let pair = Pair::new();
     let mut app = both(&pair);
     let chat = play(&pair.there, ANSWERED);
-    app.back_to("studio.Orbit");
+    stands_at(&mut app, "studio.Orbit");
     let own = open(&mut app, &workspace(&pair.there, "Orbit"));
     app.back_to("local.Atlas");
     within(&mut app, own, |app| {
