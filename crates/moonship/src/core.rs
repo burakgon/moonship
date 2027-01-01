@@ -3303,7 +3303,12 @@ impl Core {
         // The next Core has this one's number, which the hold follows: it
         // holds anew as it finds agents at work.
         self.keeping.end();
-        let reason = handoff::hand_over(&self.runtime, &self.installed(), "core", HANDOFF_VAR, None, &state, &inherited);
+        // Which one that is the Keeper knows as it goes: where this program was
+        // moved a moment ago, it told this Core of that, and not of what was put
+        // in its place since.
+        let next = self.installed();
+        crate::before::note(self.file, &next);
+        let reason = handoff::hand_over(&self.runtime, &next, "core", HANDOFF_VAR, None, &state, &inherited);
         drop(none_begins);
         // Still here: the hold is this Core's again.
         self.keeping.again();

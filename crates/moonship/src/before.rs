@@ -72,7 +72,11 @@ pub fn note(own: Option<(u64, u64)>, next: &Path) {
         return;
     }
     let stands = sys::program_path(std::process::id() as sys::Pid).filter(|path| own.is_some() && file(path) == own);
-    put("before", stands.map(|program| Before { version: version!().into(), program }.bytes()).as_deref());
+    let says = stands.map(|program| Before { version: version!().into(), program }.bytes());
+    if held("before").is_ok_and(|noted| noted == says) {
+        return;
+    }
+    put("before", says.as_deref());
 }
 
 pub fn read() -> Option<Before> {

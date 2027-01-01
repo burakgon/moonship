@@ -203,7 +203,13 @@ fn a_next_version_whose_core_falls_at_every_start_is_followed_by_the_version_bef
     let keeper_was = keeper(&ms);
     let aside = ms.dir.join("before/moonship");
     std::fs::create_dir_all(aside.parent().unwrap()).unwrap();
+    // A Mac looks through a program that it does not know before it begins it,
+    // for longer than the Keeper takes to look again.
+    assert!(ms.command_from(&real(&ms), &["--version"]).output().unwrap().status.success());
     std::fs::rename(ms.dir.join("moonship"), &aside).unwrap();
+    // It took a while to put the next one there, and the Keeper told of where
+    // its program went by then.
+    assert!(comes(|| goes_on_from(&ms, Some(&aside))));
     next_falls(&ms);
     let answer = ms.run(&["handoff"]);
     assert!(!answer.status.success(), "{answer:?}");
