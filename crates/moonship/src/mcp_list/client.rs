@@ -109,7 +109,7 @@ fn given_to(server: &Server, home: &std::path::Path) -> Command {
 }
 
 fn variable(name: &str) -> Option<String> {
-    environment::login_variable(name).or_else(|| std::env::var_os(name)).and_then(|value| value.into_string().ok())
+    environment::shell().ok().and_then(|shell| shell.exports(name)).or_else(|| std::env::var_os(name)).and_then(|value| value.into_string().ok())
 }
 
 /// `text`, which `server` or an agent said, in one line without a key in it.

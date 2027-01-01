@@ -909,7 +909,9 @@ fn clone_once(job: &mut Job, url: &str, server: &str, silence: Duration, parent:
         Ok(command) => command,
         Err(reason) => return not(reason),
     };
-    super::look::to_a_server(&mut command);
+    if let Err(silent) = super::look::to_a_server(&mut command) {
+        return not(&String::from(silent));
+    }
     command
         .args(["clone", "--progress", "--", url])
         .arg(folder)

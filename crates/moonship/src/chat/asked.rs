@@ -305,7 +305,7 @@ fn listed(key: &str, request: &J, driver: &mut dyn Driver) -> J {
 /// Where a variable of the environment `agent`'s program starts in leads.
 fn leads(agent: &str) -> impl Fn(&str) -> Option<PathBuf> {
     let known = crate::agents::OFFERED.into_iter().find(|known| known.chat_name() == agent);
-    move |name| super::trust::variable(known?, name, &[])
+    move |name| super::trust::variable(known?, name, &[]).ok()?
 }
 
 /// Claude Code's own commands, for a conversation of it in a Terminal: the

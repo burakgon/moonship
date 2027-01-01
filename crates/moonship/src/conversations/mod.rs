@@ -93,15 +93,17 @@ const SAY_WHERE: [&str; 4] = ["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_COD
 
 /// The folder `agent` keeps its own in where no profile gives it another. What
 /// a command finds in the Terminal of one is that account's alone: its own are
-/// in a folder of `others`, and go on through it.
+/// in a folder of `others`, and go on through it. None as well where the login
+/// shell would have to say it and does not: that one is not the usual one.
 fn usual(agent: &Agent) -> Option<PathBuf> {
     let given = std::env::var(crate::profiles::KEEP).unwrap_or_default();
     let given = |name: &str| given.split(',').any(|given| given == name);
     let own = crate::agents::Agent::offered(agent.name).filter(|_| SAY_WHERE.iter().any(|name| given(name)));
+    let shell = own.map(|_| crate::agents::environment::shell()).transpose().ok()?;
     let variable = |name: &&str| {
         let has = std::env::var_os(name);
         // A shell that says nothing of it hands on what this one has.
-        let value = if given(name) { crate::agents::environment::terminals_variable(name).filter(|said| has.as_ref() != Some(said)) } else { has };
+        let value = if given(name) { shell?.variable(name).filter(|said| has.as_ref() != Some(said)) } else { has };
         Some(((*name).to_owned(), value?.into_string().ok()?))
     };
     own.and_then(|own| crate::profiles::kept_by(own, &SAY_WHERE.iter().filter_map(variable).collect::<Vec<_>>())).or_else(agent.home)

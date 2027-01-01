@@ -120,8 +120,10 @@ pub fn home(profile: &Profile) -> Option<PathBuf> {
 /// no other's.
 fn usual(agent: Agent) -> Option<PathBuf> {
     let given = std::env::var(crate::profiles::KEEP).unwrap_or_default();
+    // None where the login shell does not answer: it may be any then.
+    let shell = crate::agents::environment::answers().ok()?;
     usual_by(agent, &|name| {
-        let said = crate::agents::environment::terminals_variable(name);
+        let said = shell.variable(name);
         said.filter(|said| !given.split(',').any(|one| one == name) || std::env::var_os(name).as_ref() != Some(said))
     })
 }

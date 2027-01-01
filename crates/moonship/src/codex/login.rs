@@ -137,19 +137,17 @@ impl Servers {
         let mut seen = HashSet::new();
         for profile in profiles::read().offered(&[Agent::Codex]) {
             let Some(program) = profile.runs().or_else(|| Agent::Codex.program()) else { continue };
-            let codex = || {
-                let mut command = usage::command(&program, &profile.variables());
-                // The App may have been opened from a project's shell.
-                super::start::shared(&mut command, Path::new("/"));
-                command
-            };
-            if let Some(home) = home_of(&codex()).filter(|home| seen.insert(home.clone())) {
+            // Whose it is, and where it keeps its own, nobody knows then.
+            let Ok(mut codex) = usage::command(&program, &profile.variables()) else { return };
+            // The App may have been opened from a project's shell.
+            super::start::shared(&mut codex, Path::new("/"));
+            if let Some(home) = home_of(&codex).filter(|home| seen.insert(home.clone())) {
                 self.tend(home, codex);
             }
         }
     }
 
-    fn tend(&mut self, home: PathBuf, codex: impl Fn() -> Command) {
+    fn tend(&mut self, home: PathBuf, codex: Command) {
         let made = socket(&home.join(SOCKET)).and_then(|path| path.metadata().ok()).map(|meta| (meta.ino(), meta.ctime(), meta.ctime_nsec()));
         if made.is_some() && self.known.get(&home) == made.as_ref() {
             return;
@@ -159,7 +157,7 @@ impl Servers {
                 // A start that took too long may have begun one or not: the
                 // next look tells, and starts it once more if there is none.
                 if let Some(Ending { marks, cut, .. }) = self.ending.remove(&home)
-                    && run(daemon(marked(codex(), &marks), "start")).is_none()
+                    && run(daemon(marked(codex, &marks), "start")).is_none()
                     && cut < Ending::TRIES
                 {
                     self.ending.insert(home, Ending::new(marks, cut + 1));
@@ -172,7 +170,7 @@ impl Servers {
             (Some((path, _)), _) if self.ending.get(&home).is_some_and(|ending| ending.told(&path)) => {}
             (Some((_, pid)), made) => {
                 let (marks, cut) = (marks(pid), self.ending.get(&home).map_or(0, |ending| ending.cut));
-                match renew(&home, || daemon(marked(codex(), &marks), "restart")) {
+                match renew(&home, || daemon(marked(codex, &marks), "restart")) {
                     Renewed::Here | Renewed::Left => {}
                     Renewed::Ends => drop(self.ending.insert(home, Ending::new(marks, cut + 1))),
                     Renewed::Refused => drop(made.and_then(|made| self.known.insert(home, made))),

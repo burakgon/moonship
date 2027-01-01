@@ -174,7 +174,7 @@ fn words(problem: &Problem) -> String {
 fn claude(runs: &Runs, was: &str, asked: &Asked, tell: &dyn Fn(Told), given: &Receiver<String>) -> Result<(), String> {
     static SIGN_INS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let mark = format!("sign-in.{}.{}", std::process::id(), SIGN_INS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    let mut command = usage::command(Path::new(&runs.program), &runs.env);
+    let mut command = usage::command(Path::new(&runs.program), &runs.env)?;
     command.args(crate::core::sign_in_words(Agent::Claude, was).unwrap_or_default()).env(MARK, format!("{}/{mark}", asked.chat));
     if !asked.here {
         command.env("BROWSER", "true");
@@ -257,7 +257,7 @@ fn claude_says(run: &mut Run, tell: &dyn Fn(Told), given: &Receiver<String>) -> 
 fn codex(runs: &Runs, asked: &Asked, tell: &dyn Fn(Told), given: &Receiver<String>) -> Result<(), String> {
     let began = Instant::now();
     let until = began + BEGINS;
-    let mut server = Server::open(usage::command(Path::new(&runs.program), &runs.env), &runtime()?.dir, MOST, until, BEGINS).map_err(|e| words(&e))?;
+    let mut server = Server::open(usage::command(Path::new(&runs.program), &runs.env)?, &runtime()?.dir, MOST, until, BEGINS).map_err(|e| words(&e))?;
     let way = if asked.here { "chatgpt" } else { "chatgptDeviceCode" };
     let page = server.ask(10, "account/login/start", Some(J::obj().with("type", way)), until, BEGINS).map_err(|e| words(&e))?;
     let page = page.map_err(|error| match error.str("message").unwrap_or_default() {

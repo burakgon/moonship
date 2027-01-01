@@ -638,6 +638,13 @@ fn program(start: Start) -> Result<(), String> {
         Some(waits) if journal::exists(&waits.chat) => Start::Open(&waits.chat, As::Before),
         _ => start,
     };
+    // Where its agent keeps what was said there, and in which account it goes
+    // on, is for the login shell to say: one that is slow, as while the computer
+    // starts, is waited for before any of that is looked for. Where it does not
+    // answer, the chat is there and its agent is not begun.
+    if matches!(start, Start::Open(..) | Start::New(_)) && crate::agents::environment::answers().is_err() {
+        eprintln!("moonship: {}", crate::agents::environment::SILENT);
+    }
     let in_terminal = matches!(start, Start::Open(_, As::InTerminal));
     let mut folder = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
     let mut first = None;

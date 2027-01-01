@@ -113,7 +113,7 @@ impl Of {
     /// The servers the agent has itself: its person's, and those of the
     /// project it works in.
     fn own(&self) -> Vec<(String, &'static str)> {
-        let command = crate::profiles::program(self.agent).map(|program| crate::agents::command(&program));
+        let command = crate::profiles::program(self.agent).and_then(|program| crate::agents::given(&program).ok());
         let environment = command.as_ref().map(given::environment);
         let variables = |name: &str| match self.given.pid {
             // As its process in the Terminal has it, or had it.

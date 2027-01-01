@@ -217,7 +217,7 @@ pub(super) fn about(core: &mut std::os::unix::net::UnixStream, root: &str) -> Re
     let user = github_user(&store);
     Ok(format!(
         r#"{{"version":1,"root":{},"shown":{},"missing":false,"remote":{},"default":{},"branches":[{}],"candidates":[{}],"copying":"{}","user":{},"workspacesShown":{},"gh":{}}}"#,
-        quoted(root), quoted(&tilde(folder)), quoted(&remote), quoted(&default), branches.join(","), candidates.join(","), copying.word(), quoted(&user), quoted(&super::settings::shown(&workspaces)), crate::agents::github_program().is_some()
+        quoted(root), quoted(&tilde(folder)), quoted(&remote), quoted(&default), branches.join(","), candidates.join(","), copying.word(), quoted(&user), quoted(&super::settings::shown(&workspaces)), crate::agents::github_program().is_ok_and(|gh| gh.is_some())
     ))
 }
 

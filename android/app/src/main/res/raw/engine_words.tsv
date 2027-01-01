@@ -2253,6 +2253,9 @@ Waking %s…	%s uyandırılıyor…
 %s did not wake: It said nothing for a minute.	%s uyanmadı: Bir dakika boyunca hiçbir şey söylemedi.
 %s did not wake: It ended without a word.	%s uyanmadı: Hiçbir şey söylemeden kapandı.
 %s did not wake: Its conversation is open outside Moonship.	%s uyanmadı: Konuşması Moonship dışında açık.
+Your login shell did not answer in time. It says which accounts and keys are yours, so nothing was started without it. Try again in a moment.	Oturum açma kabuğunuz zamanında yanıt vermedi. Hesaplarınızın ve anahtarlarınızın hangileri olduğunu o söylediği için onsuz hiçbir şey başlatılmadı. Birazdan tekrar deneyin.
+Your login shell did not answer in time.	Oturum açma kabuğunuz zamanında yanıt vermedi.
+%s did not wake: Your login shell did not answer in time.	%s uyanmadı: Oturum açma kabuğunuz zamanında yanıt vermedi.
 %1$s did not wake: Its conversation is open in Terminal %2$s.	%1$s uyanmadı: Konuşması Terminal %2$s içinde açık.
 %s did not wake: Moonship's own program is not there any more.	%s uyanmadı: Moonship’in kendi programı artık yerinde değil.
 %s did not wake: Cannot start the shell. Check the settings on this computer.	%s uyanmadı: Kabuk başlatılamıyor. Bu bilgisayardaki ayarları denetleyin.

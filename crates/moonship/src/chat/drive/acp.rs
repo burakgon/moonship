@@ -290,7 +290,7 @@ impl Acp {
         }
         let crate::agents::acp::Start { args, env, .. } = crate::agents::acp::start(self.who).ok_or_else(|| format!("{} speaks no ACP that Moonship knows.", self.title()))?;
         let path = crate::profiles::needed(self.who)?;
-        let mut command = crate::agents::command(&path);
+        let mut command = crate::agents::command(&path)?;
         // What the profile adds comes first, then what starts its ACP.
         command.args(crate::profiles::chat_words(self.who, &crate::profiles::told(self.who).words));
         self.folders = self.gate.folders();

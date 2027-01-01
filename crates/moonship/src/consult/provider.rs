@@ -113,7 +113,7 @@ fn command(turn: &Turn) -> Result<Command, String> {
     // whose tools and rights Moonship sets.
     let own = Agent::offered(&q.agent).and_then(|agent| crate::profiles::told(agent).program);
     let path = own.or_else(|| directory::program(&q.agent)).ok_or_else(|| format!("{} is unavailable in this Helper", q.agent))?;
-    let mut command = crate::agents::command(&path);
+    let mut command = crate::agents::command(&path)?;
     // Some programs prefer PWD to getcwd. A background shell can pass
     // another directory, and a folder can disappear between turns.
     command

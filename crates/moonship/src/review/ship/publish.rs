@@ -292,7 +292,7 @@ fn send(preview: Push, replace: bool) -> Result<String> {
     let root = &preview.state.root;
     let mut git = command(root)?;
     if preview.local.is_none() {
-        crate::agents::publishing_env(&mut git, false);
+        crate::agents::publishing_env(&mut git, false).map_err(|_| crate::agents::environment::SILENT)?;
     }
     if push_preview(root).map_err(|_| STALE)? != preview {
         return Err(STALE);

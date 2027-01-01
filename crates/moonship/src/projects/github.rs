@@ -82,8 +82,10 @@ impl Github {
     }
 
     pub(super) fn connect(repo: String) -> Result<Self, String> {
-        let program = crate::agents::github_program().ok_or(INSTALL)?;
+        let program = crate::agents::github_program()?.ok_or(INSTALL)?;
         let gh = Self { program, repo };
+        // As whom it asks is for the login shell to say.
+        gh.command(&[])?;
         let why = gh.tries(&["auth", "status", "--hostname", "github.com", "--active"]).err().and_then(|said| gh.unsigned(said));
         why.map_or(Ok(gh), |why| Err(why.into()))
     }
@@ -91,7 +93,7 @@ impl Github {
     /// The same without a look first at who is signed in: for what is asked
     /// in passing, and says nothing where it is not answered.
     pub(super) fn at_once(repo: String) -> Result<Self, String> {
-        Ok(Self { program: crate::agents::github_program().ok_or(INSTALL)?, repo })
+        Ok(Self { program: crate::agents::github_program()?.ok_or(INSTALL)?, repo })
     }
 
     /// Why `gh`, whose own check failed and `said` this, has no sign-in to go
@@ -115,7 +117,7 @@ impl Github {
     /// one that did not answer in time. What it prints is not read, which can
     /// be the token, and what it says is looked through and never shown.
     fn tries(&self, args: &[&str]) -> Result<(), Option<String>> {
-        super::tail::complaint(&mut self.command(args), Duration::from_secs(8), 16 << 10).map_err(|said| said.map(|said| String::from_utf8_lossy(&said).into_owned()))
+        super::tail::complaint(&mut self.command(args).map_err(|silent| Some(silent.into()))?, Duration::from_secs(8), 16 << 10).map_err(|said| said.map(|said| String::from_utf8_lossy(&said).into_owned()))
     }
 
     pub(super) fn graphql(&self, request: &str, failure: &'static str) -> Result<String, String> {
@@ -128,7 +130,7 @@ impl Github {
     /// The same with room for a pull request's page: its threads and
     /// comments can be long.
     pub(super) fn graphql_long(&self, request: &str, failure: &'static str) -> Result<String, String> {
-        let mut command = self.command(&["api", "graphql", "--hostname", "github.com", "--method", "POST", "--input", "-"]);
+        let mut command = self.command(&["api", "graphql", "--hostname", "github.com", "--method", "POST", "--input", "-"])?;
         let bytes = crate::review::capture(&mut command, Some(request.as_bytes()), Duration::from_secs(20), 8 << 20, false, failure)
             .map_err(|_| failure)?;
         String::from_utf8(bytes).map_err(|_| failure.into())
@@ -137,7 +139,7 @@ impl Github {
     /// What a REST path of the API answers, of which only the end is kept:
     /// a log can be far longer than anybody reads.
     pub(super) fn tail(&self, path: &str, most: usize, failure: &'static str) -> Result<String, String> {
-        let mut command = self.command(&["api", "--hostname", "github.com", path]);
+        let mut command = self.command(&["api", "--hostname", "github.com", path])?;
         let bytes = super::tail::capture(&mut command, Duration::from_secs(25), most).map_err(|_| failure)?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
@@ -156,7 +158,7 @@ impl Github {
     /// to 8 MB, else refused in words (0.31).
     pub(super) fn diff(&self, path: &str) -> Result<String, String> {
         const LARGE: &str = "GitHub did not give its changes: they may be too large to show here. Open it on GitHub.";
-        let mut command = self.command(&["api", "--hostname", "github.com", "-H", "Accept: application/vnd.github.diff", path]);
+        let mut command = self.command(&["api", "--hostname", "github.com", "-H", "Accept: application/vnd.github.diff", path])?;
         let bytes = crate::review::capture(&mut command, None, Duration::from_secs(25), 8 << 20, false, LARGE).map_err(|_| LARGE)?;
         String::from_utf8(bytes).map_err(|_| "Its changes are not text GitHub could print.".into())
     }
@@ -169,13 +171,13 @@ impl Github {
     /// No terminal, interactive prompts or repository-selected command.
     /// Account details in stderr and raw JSON stay on this computer.
     fn run_with_input(&self, args: &[&str], input: Option<&[u8]>, failure: &'static str) -> Result<String, String> {
-        let mut command = self.command(args);
+        let mut command = self.command(args)?;
         let bytes = crate::review::capture(&mut command, input, Duration::from_secs(8), 1 << 20, false, failure)
             .map_err(|_| failure)?;
         String::from_utf8(bytes).map_err(|_| failure.into())
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    fn command(&self, args: &[&str]) -> Result<Command, crate::agents::environment::Silent> {
         let mut command = Command::new(&self.program);
         command
             .args(args)
@@ -208,8 +210,8 @@ impl Github {
                 command.env_remove(key);
             }
         }
-        crate::agents::publishing_env(&mut command, true);
-        command
+        crate::agents::publishing_env(&mut command, true)?;
+        Ok(command)
     }
 }
 

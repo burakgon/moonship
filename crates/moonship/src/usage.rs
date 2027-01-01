@@ -694,7 +694,10 @@ fn read_whole(agent: Agent, program: &Path, env: &[(String, String)]) -> (Result
     if let Err(e) = runtime.ensure_private() {
         return (Err(Problem::Failed(format!("Moonship has no folder of its own to run it in ({e})."))), String::new(), false);
     }
-    ask_all(agent, command(program, env), &runtime.dir, LIMIT)
+    match command(program, env) {
+        Ok(command) => ask_all(agent, command, &runtime.dir, LIMIT),
+        Err(silent) => (Err(Problem::Failed(silent.into())), String::new(), false),
+    }
 }
 
 /// What it has left, with the agent's program as `command` runs it, in a
@@ -731,14 +734,15 @@ fn ask_all(agent: Agent, command: Command, parent: &Path, limit: Duration) -> (R
 
 /// The agent's program in its login environment, with `env` added, run for
 /// no Terminal and no conversation: what a Terminal or an agent's session
-/// gave Moonship's own environment is not passed on.
-pub(crate) fn command(program: &Path, env: &[(String, String)]) -> Command {
-    let mut command = crate::agents::command(program);
+/// gave Moonship's own environment is not passed on. An error where the login
+/// shell does not say which account it is in.
+pub(crate) fn command(program: &Path, env: &[(String, String)]) -> Result<Command, crate::agents::environment::Silent> {
+    let mut command = crate::agents::command(program)?;
     for name in crate::claude::SESSION.into_iter().chain(["MOONSHIP_TERMINAL", "OSC7577_TOKEN", "PROGRAM_RESUME_TOKEN", crate::codex::THREAD]) {
         command.env_remove(name);
     }
     command.envs(env.iter().map(|(name, value)| (name, value)));
-    command
+    Ok(command)
 }
 
 /// A percent as an agent gave it, within 0 and 100, to a tenth.

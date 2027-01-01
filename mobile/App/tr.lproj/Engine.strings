@@ -2254,6 +2254,9 @@
 "%@ did not wake: It said nothing for a minute." = "%@ uyanmadı: Bir dakika boyunca hiçbir şey söylemedi.";
 "%@ did not wake: It ended without a word." = "%@ uyanmadı: Hiçbir şey söylemeden kapandı.";
 "%@ did not wake: Its conversation is open outside Moonship." = "%@ uyanmadı: Konuşması Moonship dışında açık.";
+"Your login shell did not answer in time. It says which accounts and keys are yours, so nothing was started without it. Try again in a moment." = "Oturum açma kabuğunuz zamanında yanıt vermedi. Hesaplarınızın ve anahtarlarınızın hangileri olduğunu o söylediği için onsuz hiçbir şey başlatılmadı. Birazdan tekrar deneyin.";
+"Your login shell did not answer in time." = "Oturum açma kabuğunuz zamanında yanıt vermedi.";
+"%@ did not wake: Your login shell did not answer in time." = "%@ uyanmadı: Oturum açma kabuğunuz zamanında yanıt vermedi.";
 "%1$@ did not wake: Its conversation is open in Terminal %2$@." = "%1$@ uyanmadı: Konuşması Terminal %2$@ içinde açık.";
 "%@ did not wake: Moonship's own program is not there any more." = "%@ uyanmadı: Moonship’in kendi programı artık yerinde değil.";
 "%@ did not wake: Cannot start the shell. Check the settings on this computer." = "%@ uyanmadı: Kabuk başlatılamıyor. Bu bilgisayardaki ayarları denetleyin.";

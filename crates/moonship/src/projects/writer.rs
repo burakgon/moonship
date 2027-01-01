@@ -253,7 +253,7 @@ fn command(profile: &crate::profiles::Profile, folder: &str, last: &Path) -> Res
     profile.whole()?;
     let agent = profile.agent;
     let program = profile.runs().or_else(|| agent.program()).ok_or_else(|| format!("{} is not on this computer.", agent.title()))?;
-    let mut command = crate::agents::command(&program);
+    let mut command = crate::agents::command(&program)?;
     command.current_dir(folder).env("PWD", folder).env_remove("OLDPWD");
     // It is no Terminal's: no hook of Moonship's speaks for it, and the
     // profile's own variables are the last word.

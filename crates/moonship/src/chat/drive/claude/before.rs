@@ -77,7 +77,7 @@ impl Claude {
             return;
         }
         let Some(program) = crate::profiles::program(Agent::Claude) else { return self.before.asks.need_not() };
-        let home = claude_env("CLAUDE_CONFIG_DIR");
+        let Ok(home) = claude_env("CLAUDE_CONFIG_DIR") else { return self.before.asks.need_not() };
         self.before.asks.ask(move || crate::models::of_claude(Some(&program), home.as_deref()));
     }
 

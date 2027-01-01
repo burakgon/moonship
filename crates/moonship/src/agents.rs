@@ -17,8 +17,8 @@ pub(crate) mod environment;
 pub(crate) mod folders;
 mod paths;
 pub(crate) mod setup;
-pub use environment::{command, resolve};
-pub(crate) use environment::{github_program, publishing_env};
+pub use environment::resolve;
+pub(crate) use environment::{command, given, github_program, publishing_env};
 pub use paths::Paths;
 pub use setup::{SKILL_VERSION, Skill, extension_state, leave, put_extension};
 

@@ -166,7 +166,7 @@ fn closing_or_interrupting_a_terminal_during_login_ends_its_detached_shell() {
 }
 
 #[test]
-fn a_slow_login_cannot_read_the_terminal_or_stop_the_core_and_fallback_finds_node() {
+fn a_slow_login_cannot_read_the_terminal_or_stop_the_core_and_no_agent_starts_without_it() {
     let host = Host::new();
     host.install("bash", r#"#!/bin/sh
 echo banner
@@ -175,27 +175,41 @@ echo private >&2
 echo $$ > "$HOME/probing"
 sleep 600
 "#);
-    let bin = ".nvm/versions/node/v20.11.0/bin";
-    // Not called node: the system may have one of that name.
-    host.install(&format!("{bin}/node-of-nvm"), "#!/bin/sh\necho node\n");
-    host.install(&format!("{bin}/codex"), r#"#!/usr/bin/env node-of-nvm
-"#);
+    host.install(".local/bin/codex", "#!/bin/sh\ntouch \"$HOME/ran\"\n");
     let command = |args: &[&str]| {
         host.command(args).env("SHELL", host.0.join("bash")).env("PATH", SYSTEM).output().unwrap()
     };
     let before = command(&["agents"]);
     assert!(before.status.success() && !host.0.join("probing").exists());
-    let out = command(&["open", "--", "codex"]);
+    // As `codex` is started, and it waits three seconds in place of thirty.
+    let out = command(&["open", "--", "/usr/bin/env", "MOONSHIP_TEST_SHELL_MS=3000", env!("CARGO_BIN_EXE_moonship"), "exec-agent", "codex"]);
     assert!(out.status.success());
     until(|| host.0.join("probing").exists());
     assert_eq!(host.ok(&["layout"]), "tab 1");
-    assert!(host.ok(&["read", "1"]).is_empty());
-    until(|| !host.ok(&["read", "1"]).is_empty());
-    assert_eq!(host.ok(&["read", "1"]), "node");
+    until(|| host.ok(&["read", "1"]).contains("Press Return to try again"));
+    let (said, log) = (host.ok(&["read", "1"]), std::fs::read_to_string(host.0.join("r/core.log")).unwrap());
+    assert!(said.starts_with("Your login shell did not answer within 3 seconds.") && !host.0.join("ran").exists(), "{said}");
+    for told in ["banner", "private"] {
+        assert!(!said.contains(told) && !log.contains(told), "{said}\n{log}");
+    }
     let pid = std::fs::read_to_string(host.0.join("probing")).unwrap();
     assert!(!Command::new("kill").args(["-0", pid.trim()]).output().unwrap().status.success());
-    let log = std::fs::read_to_string(host.0.join("r/core.log")).unwrap();
-    assert!(!log.contains("private") && !log.contains("banner"));
+}
+
+/// As where a startup file leaves it: then it is the same each time, and what
+/// Moonship finds by itself is all there is.
+#[test]
+fn an_agent_starts_where_the_login_ends_without_a_word_and_finds_its_node() {
+    let host = Host::new();
+    host.install("bash", "#!/bin/sh\nexit 1\n");
+    let bin = ".nvm/versions/node/v20.11.0/bin";
+    // Not called node: the system may have one of that name.
+    host.install(&format!("{bin}/node-of-nvm"), "#!/bin/sh\necho node\n");
+    host.install(&format!("{bin}/codex"), "#!/usr/bin/env node-of-nvm\n");
+    let out = host.command(&["open", "--", "codex"]).env("SHELL", host.0.join("bash")).env("PATH", SYSTEM).output().unwrap();
+    assert!(out.status.success());
+    until(|| !host.ok(&["read", "1"]).is_empty());
+    assert_eq!(host.ok(&["read", "1"]), "node");
 }
 
 #[test]

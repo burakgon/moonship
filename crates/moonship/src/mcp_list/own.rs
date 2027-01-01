@@ -149,9 +149,12 @@ impl Listed {
 pub fn everywhere(installed: &[Agent], profiles: &Profiles) -> Vec<Listed> {
     let mut all: Vec<Listed> = Vec::new();
     let agents: Vec<Agent> = OFFERED.into_iter().filter(|agent| matches!(agent, Agent::Acp(_)) || installed.contains(agent)).collect();
-    for profile in profiles.offered(&agents) {
+    // While the login shell does not say where they keep their own, none of
+    // them is told.
+    let shell = environment::shell().ok();
+    for (profile, shell) in profiles.offered(&agents).into_iter().filter_map(|profile| Some((profile, shell?))) {
         let own = profile.variables();
-        let variables = |name: &str| own.iter().rev().find(|(known, _)| known == name).map(|(_, value)| OsString::from(value)).or_else(|| environment::terminals_variable(name));
+        let variables = |name: &str| own.iter().rev().find(|(known, _)| known == name).map(|(_, value)| OsString::from(value)).or_else(|| shell.variable(name));
         let files = lists(profile.agent, None, &variables);
         if !files.is_empty() && !all.iter().any(|known| known.is_of(profile.agent.name()) && known.files == files) {
             all.push(Listed { id: profile.id(), title: profile.title(), files });

@@ -38,12 +38,13 @@ pub(super) fn pulls(number: u64) -> Vec<String> {
 /// Has `command`, a Git that is to speak with a server, do it as every clone
 /// does: over the transports a clone has always had, never with a question to
 /// the person, with the SSH agent of their shell, and at GitHub with the
-/// account `gh` is signed in with where Git knows no other.
-pub(super) fn to_a_server(command: &mut Command) {
-    if let Some(gh) = crate::agents::github_program() {
+/// account `gh` is signed in with where Git knows no other. An error where the
+/// login shell does not say as whom that is.
+pub(super) fn to_a_server(command: &mut Command) -> Result<(), crate::agents::environment::Silent> {
+    if let Some(gh) = crate::agents::github_program()? {
         // Asked after the helpers the person set up, and for GitHub alone.
         command.args(["-c", &format!("credential.https://github.com.helper=!{} auth git-credential", crate::mcp_list::given::quoted(&gh.to_string_lossy()))]);
-        crate::agents::publishing_env(command, true);
+        crate::agents::publishing_env(command, true)?;
     }
     command
         .env("GIT_ALLOW_PROTOCOL", "ssh:https:http:git:file")
@@ -52,7 +53,7 @@ pub(super) fn to_a_server(command: &mut Command) {
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
         .env("SSH_ASKPASS", "")
         .env("SSH_ASKPASS_REQUIRE", "never");
-    crate::agents::publishing_env(command, false);
+    crate::agents::publishing_env(command, false)
 }
 
 /// What a server told of a repository.
@@ -101,7 +102,9 @@ fn ask(url: &str, protocol: Option<Protocol>, refs: &[String], limit: Duration) 
             Ok(command) => command,
             Err(why) => return Said { ok: false, out: String::new(), err: why.into() },
         };
-        to_a_server(&mut command);
+        if let Err(silent) = to_a_server(&mut command) {
+            return Said { ok: false, out: String::new(), err: silent.into() };
+        }
         command.args(["ls-remote", "--symref"]).args(what);
         tools::run(&mut command, limit)
     };

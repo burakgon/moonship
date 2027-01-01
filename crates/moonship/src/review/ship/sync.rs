@@ -228,7 +228,7 @@ pub(crate) fn fetch(root: &str, seconds: u64) -> Result<String> {
     let local = publish::destination(url).map_err(|_| UNREACHABLE)?.is_some();
     let mut git = command(root)?;
     if !local {
-        crate::agents::publishing_env(&mut git, false);
+        crate::agents::publishing_env(&mut git, false).map_err(|_| crate::agents::environment::SILENT)?;
     }
     git.env("GIT_ALLOW_PROTOCOL", if local { "file" } else { "ssh:https" })
         .env("GIT_SSH_COMMAND", "/usr/bin/ssh -oBatchMode=yes -oConnectTimeout=8")

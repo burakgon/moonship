@@ -401,7 +401,7 @@ impl Pi {
         }
         let path = crate::profiles::needed(Agent::Pi)?;
         let goes_back = self.back.as_ref().map(|_| crate::launch::adapter("pi-back", "mjs", include_str!("back.mjs"))).transpose()?;
-        let mut command = crate::agents::command(&path);
+        let mut command = crate::agents::command(&path)?;
         self.servers.none_yet();
         let servers = if self.servers_changed() { self.servers.give().clone() } else { J::Null };
         // What the profile adds comes first.
@@ -1347,6 +1347,8 @@ impl Driver for Pi {
         if self.fork.is_some() || self.back.is_some() {
             return Err("Pi goes on from there with the next message: send it, then show the Terminal.".into());
         }
+        let path = crate::profiles::needed(Agent::Pi)?;
+        let mut command = crate::agents::command(&path)?;
         // Only once this Pi is proven gone does the other start.
         if let Some(mut process) = self.process.take() {
             process.rest();
@@ -1355,12 +1357,10 @@ impl Driver for Pi {
         self.ready = false;
         self.booted = None;
         self.pending.clear();
-        let path = crate::profiles::needed(Agent::Pi)?;
         // Where its file stood: what is said there from now on comes back.
         let file = self.file.clone().filter(|f| f.is_file()).or_else(|| file::file_of(&self.session, &self.folder));
         let length = file.as_ref().and_then(|f| std::fs::metadata(f).ok()).map_or(0, |m| m.len());
         self.handed = Some((file, length));
-        let mut command = crate::agents::command(&path);
         let words = crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words);
         // The person's MCP servers.
         let given = crate::mcp_list::given::to_a_terminal(&mut command, Agent::Pi, Path::new(&self.folder), &words, None).unwrap_or_default();

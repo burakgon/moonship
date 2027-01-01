@@ -336,6 +336,9 @@ pub(crate) fn publish(root: &str, name: &str, private: bool) -> Result<String> {
         return Err(HAS_REMOTE);
     }
     let made = crate::projects::tools::gh(&["repo", "create", name, if private { "--private" } else { "--public" }], Duration::from_secs(60)).ok_or(NO_GH)?;
+    if made.err == crate::agents::environment::SILENT {
+        return Err(crate::agents::environment::SILENT);
+    }
     if !made.ok {
         return Err("GitHub did not make it: the name may be taken, or gh is not signed in. Try another name, or sign in with gh auth login.");
     }

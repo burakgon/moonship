@@ -409,6 +409,8 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
         let Some(known) = crate::profiles::read().known(&profile) else {
             return Err(format!("There is no profile called {profile} on this computer."));
         };
+        // Where that is, its login shell says: nothing is known of it before.
+        crate::agents::environment::answers()?;
         if let Some(why) = untrusted(agent, &folder, &known.variables()) {
             return Err(why);
         }

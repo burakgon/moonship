@@ -178,7 +178,7 @@ fn install_here(runner: &Runner, entry: &Entry, stand_in: Option<&str>) -> Resul
         Some(folder) => std::process::Command::new(Path::new(folder).join(format!("install-{}", entry.agent.name()))),
         None => {
             // With what the person's own shell has: npm is often there alone.
-            let mut shell = crate::agents::command(Path::new("/bin/sh"));
+            let mut shell = crate::agents::command(Path::new("/bin/sh"))?;
             shell.arg("-c").arg(&line);
             shell
         }

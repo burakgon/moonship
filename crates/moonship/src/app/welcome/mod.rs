@@ -772,9 +772,12 @@ fn home() -> Option<std::path::PathBuf> {
 fn read_command() -> Option<command::Command> {
     let home = home()?;
     let exe = crate::beside::own().ok()?;
-    let shell = std::env::var("SHELL").unwrap_or_default();
-    let path = crate::agents::environment::login_path();
-    let variable = |name: &str| crate::agents::environment::login_variable(name).or_else(|| std::env::var_os(name));
+    // While the login shell does not say where it reads its setup, no file is
+    // offered for the line: it may be another one's.
+    let said = crate::agents::environment::shell().ok();
+    let shell = said.map(|_| std::env::var("SHELL").unwrap_or_default()).unwrap_or_default();
+    let path = said.and_then(|said| said.path());
+    let variable = |name: &str| said.and_then(|said| said.exports(name)).or_else(|| std::env::var_os(name));
     Some(command::look(exe, &home, &shell, path.as_deref(), &variable))
 }
 

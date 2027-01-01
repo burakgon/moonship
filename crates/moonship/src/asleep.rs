@@ -104,6 +104,9 @@ pub const NO_TIME: &str = "There was no time left for it. It stays awake.";
 pub const CONVERSATION_GONE: &str = "Its conversation is gone.";
 pub const PROFILE_GONE: &str = "Its profile was removed.";
 pub const SILENT: &str = "It said nothing for a minute.";
+/// The same, where the person's login shell did not answer, which says in
+/// which account it wakes.
+pub const SHELL_SILENT: &str = "Your login shell did not answer in time.";
 /// The same, of one that ended without a word.
 pub const ENDED: &str = "It ended without a word.";
 /// The same, of a conversation another program has now: two would tangle it.

@@ -142,7 +142,7 @@ pub fn places(installed: &[Agent], profiles: &Profiles, list: &List) -> Vec<Plac
     for agent in OWN.into_iter().filter(|agent| installed.contains(agent)) {
         let program = agent.program().unwrap_or_else(|| PathBuf::from(agent.name()));
         let own = profiles.list.iter().filter(|profile| profile.agent == agent).filter_map(|profile| Some((profile.keeps().filter(|home| home.is_dir())?, profile.runs().unwrap_or_else(|| program.clone()), false)));
-        let usual = home_of(agent, &environment::terminals_variable).map(|home| (home, program.clone(), false));
+        let usual = usual_home(agent).map(|home| (home, program.clone(), false));
         // While no login shell answers, the usual one may be another than
         // this process takes for it: none is left then.
         let left = list.written.iter().filter(|entry| entry.agent == agent.name() && environment::login_path().is_some()).map(|entry| (PathBuf::from(&entry.home), program.clone(), true));
@@ -153,6 +153,13 @@ pub fn places(installed: &[Agent], profiles: &Profiles, list: &List) -> Vec<Plac
         }
     }
     places
+}
+
+/// Where `agent` keeps its own in a Terminal opened now; none while the login
+/// shell does not say so, as it may be any then.
+fn usual_home(agent: Agent) -> Option<PathBuf> {
+    let shell = environment::shell().ok()?;
+    home_of(agent, &|name| shell.variable(name))
 }
 
 fn home_of(agent: Agent, variables: own::Variables) -> Option<PathBuf> {
@@ -234,7 +241,8 @@ pub fn settle(path: &Path, places: &[Place], folder: Option<&Path>, again: bool)
         // Almost always nothing is, and then no lock is waited for.
         list.reaches(place.agent.name()) && {
             let mut after = list.clone();
-            let plan = place.plan(&mut after, &place.read(), &place.around(&list, path, folder));
+            let Some(around) = place.around(&list, path, folder) else { return false };
+            let plan = place.plan(&mut after, &place.read(), &around);
             after != list || !plan.is_empty() && (again || !after.refused.iter().any(|row| row.due == plan.due))
         }
     };
@@ -314,7 +322,7 @@ impl Place {
             // history.
             _ => return String::new(),
         }
-        let usual = home_of(self.agent, &environment::terminals_variable).is_some_and(|usual| crate::agents::same(&usual, &self.home));
+        let usual = usual_home(self.agent).is_some_and(|usual| crate::agents::same(&usual, &self.home));
         let home = if usual { String::new() } else { format!("CODEX_HOME={} ", given::quoted(&self.home.to_string_lossy())) };
         home + &words.into_iter().map(given::quoted).collect::<Vec<_>>().join(" ")
     }
@@ -345,28 +353,29 @@ impl Place {
     }
 
     /// Looked at before the list is held: a program may be asked for its
-    /// version, and a login shell for its variables.
-    fn around(&self, list: &List, path: &Path, folder: Option<&Path>) -> Around {
+    /// version, and a login shell for its variables. None where that does not
+    /// answer: how it is to stand there is not known then.
+    fn around(&self, list: &List, path: &Path, folder: Option<&Path>) -> Option<Around> {
         let agent = self.agent.name();
         let with_headers = list.servers.iter().any(|server| list.gives(server, agent, true) && server.is_address() && !server.values.is_empty());
         let mut around = Around { ours: Ours::of(path), old: false, projects: Vec::new() };
         if self.agent == Agent::Antigravity {
             if with_headers {
-                environment::login_path();
+                environment::shell().ok()?;
             }
-            return around;
+            return Some(around);
         }
-        around.old = with_headers && !crate::codex::start::since(&self.asked(), TELLS_HEADERS);
+        around.old = with_headers && !crate::codex::start::since(&self.asked().ok()?, TELLS_HEADERS);
         if list.servers.iter().any(|server| list.gives(server, agent, true)) {
             let project = |folder: &Path| (folder.file_name().unwrap_or_default().to_string_lossy().into_owned(), own::codexs_project(folder));
             around.projects = own::codex_trusts(&self.home).iter().map(PathBuf::as_path).chain(folder).map(project).filter(|(_, entries)| !entries.is_empty()).collect();
         }
-        around
+        Some(around)
     }
 
     /// Codex's program, for what Moonship asks of it in this home. One that
     /// is not there is not named: Codex makes only the usual one.
-    fn asked(&self) -> Command {
+    fn asked(&self) -> Result<Command, environment::Silent> {
         let home = self.home.is_dir().then(|| ("CODEX_HOME".to_owned(), self.home.to_string_lossy().into_owned()));
         crate::usage::command(&self.program, home.as_slice())
     }
@@ -376,7 +385,8 @@ impl Place {
         // there now is written down, and what changed meanwhile is done.
         for left in (0..4).rev() {
             let Ok(list) = super::read_at(path) else { return };
-            let (standing, around) = (self.read(), self.around(&list, path, folder));
+            let Some(around) = self.around(&list, path, folder) else { return };
+            let standing = self.read();
             let Ok(plan) = super::update_at(path, |list| Ok(self.plan(list, &standing, &around))) else { return };
             if plan.is_empty() || left == 0 {
                 return;
@@ -551,11 +561,11 @@ impl Place {
         if before.is_some_and(read::toml_in_braces) {
             return Err("its servers stand in one pair of braces, which Codex itself would break".into());
         }
-        let until = Instant::now() + LIMIT;
         let runtime = crate::runtime::Runtime::locate();
         let silent = |_| Not::from("Codex did not answer");
         runtime.ensure_private().map_err(|_| "Moonship has no folder to ask Codex from")?;
-        let mut command = self.asked();
+        let mut command = self.asked().map_err(|_| "your login shell did not answer")?;
+        let until = Instant::now() + LIMIT;
         crate::codex::start::shared(&mut command, &std::env::current_dir().unwrap_or_default());
         let mut codex = Codex::open(command, &runtime.dir, MOST, until, LIMIT).map_err(silent)?;
         // The version of what this file says, as Codex reads it: a profile
@@ -891,7 +901,7 @@ mod tests {
         std::fs::create_dir_all(&place.home).unwrap();
         std::fs::write(place.file(), "{}\n").unwrap();
         let list = read_at(&path).unwrap();
-        let (standing, around) = (place.read(), place.around(&list, &path, None));
+        let (standing, around) = (place.read(), place.around(&list, &path, None).unwrap());
         let plan = place.plan(&mut list.clone(), &standing, &around);
         assert_eq!(plan.names(), ["memory"]);
         for saved in [Some("{\"theme\": \"dark\"}\n"), None] {

@@ -360,7 +360,7 @@ fn asker_by(agent: &str, program: &std::path::Path) -> Option<(std::process::Com
         "pi" => (&["--no-extensions", "--no-skills", "--no-mcp", "--no-session", "--mode", "rpc"], "{\"type\":\"get_available_models\"}\n"),
         _ => return None,
     };
-    let mut cmd = agents::command(program);
+    let mut cmd = agents::command(program).ok()?;
     cmd.args(args)
         .current_dir("/")
         .env("PWD", "/")

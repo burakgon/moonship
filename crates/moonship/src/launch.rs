@@ -3,7 +3,7 @@
 //! Noninteractive Ask/Task adapters keep their own separate tool policy.
 mod tab;
 use crate::{
-    agents::{self, Agent, folders::Folders},
+    agents::{self, Agent, environment::{self, Silent}, folders::Folders},
     capabilities::Snapshot,
     chat::js::J,
     claude::background,
@@ -14,10 +14,12 @@ use crate::{
     runtime::Runtime,
 };
 use std::{
-    io::Write,
+    io::{IsTerminal as _, Write},
     os::unix::{fs::OpenOptionsExt, process::CommandExt},
     path::Path,
     process::Command,
+    sync::mpsc,
+    time::Duration,
 };
 pub use tab::{Recent, Tab};
 
@@ -84,6 +86,54 @@ pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
     start(program, args, None)
 }
 
+/// How long a login shell may take before the Terminal says that it waits.
+const MOMENT: Duration = Duration::from_millis(1500);
+
+/// Waits until the person's login shell has said what it exports: in which
+/// account `title` starts, and with which keys. This Terminal says so where it
+/// takes longer than a moment, as while the computer starts. Where it does not
+/// answer, `title` is not started as if it had: the person reads that, and it is
+/// asked again as they press Return. Until then this is the command it was, so
+/// that the tab keeps the conversation it is to take up (`resumes`).
+fn waits(title: &str, resumes: bool) -> Result<(), String> {
+    waits_for(title, resumes, MOMENT, || environment::answers().map(drop))
+}
+
+fn waits_for(title: &str, resumes: bool, moment: Duration, asks: fn() -> Result<(), Silent>) -> Result<(), String> {
+    let tell = |words: &str| {
+        let mut screen = std::io::stderr();
+        if screen.is_terminal() {
+            let _ = screen.write_all(words.as_bytes()).and_then(|()| screen.flush());
+        }
+    };
+    loop {
+        let (says, hears) = mpsc::channel();
+        std::thread::spawn(move || says.send(asks()));
+        let said = hears.recv_timeout(moment).ok().or_else(|| {
+            // One line, however narrow the Terminal is, and gone afterwards.
+            tell(&format!("\x1b[?7lWaiting for your login shell before {title} starts…\x1b[?7h"));
+            let said = hears.recv().ok();
+            tell("\r\x1b[2K");
+            said
+        });
+        if said == Some(Ok(())) {
+            return Ok(());
+        }
+        if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+            return Err(environment::SILENT.into());
+        }
+        // A line for each, as a Terminal breaks a longer one within a word.
+        let stays = if resumes { "Its conversation is as it was.\r\n" } else { "" };
+        tell(&format!(
+            "Your login shell did not answer within {} seconds.\r\nIt says which account and keys {title} has, so that was not started.\r\n{stays}\r\nPress Return to try again, or Control-C to leave it.\r\n",
+            environment::starts().as_secs().max(1)
+        ));
+        if !matches!(std::io::stdin().read_line(&mut String::new()), Ok(1..)) {
+            return Err(environment::SILENT.into());
+        }
+    }
+}
+
 /// The same with these words alone, and with the variables of its `home` set,
 /// or taken away, where that is told.
 fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) -> Result<(), String> {
@@ -91,6 +141,7 @@ fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) ->
     let path = Path::new(program);
     let name = path.file_name().and_then(|n| n.to_str()).ok_or("Unknown agent")?;
     let agent = agents::OFFERED.into_iter().find(|agent| agent.name() == name).ok_or("Unknown agent")?;
+    waits(agent.title(), crate::resume::trusted(&std::iter::once(name).chain(args.iter().copied()).map(str::to_owned).collect::<Vec<_>>()).is_some())?;
     // What this Terminal was told of the profile its agent goes through:
     // its program and its words, on a first start and when it is resumed.
     let told = crate::profiles::told(agent);
@@ -103,7 +154,7 @@ fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) ->
     } else {
         return Err("Unknown agent".into());
     };
-    let mut command = agents::command(&path);
+    let mut command = agents::command(&path)?;
     for (name, value) in home.unwrap_or_default() {
         match value {
             Some(value) => command.env(name, value),
@@ -149,9 +200,9 @@ fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) ->
 
 /// What the launcher leaves with where an agent that slept is not started: it
 /// is not installed any more, its conversation is gone, another program has
-/// that, or its folder is gone. Nothing is written then, and the Core says
-/// which.
-const NOT_BACK: [u8; 4] = [211, 212, 213, 214];
+/// that, its folder is gone, or the login shell did not answer. Nothing is
+/// written then, and the Core says which.
+const NOT_BACK: [u8; 5] = [211, 212, 213, 214, 215];
 
 /// The words that start the agent of a conversation that slept, `command`,
 /// with the `words` it had, by the Moonship at `exe`: in its `folder` and in the
@@ -178,7 +229,8 @@ pub fn not_back(code: i32, agent: Agent) -> Option<String> {
         0 => crate::asleep::not_installed(agent.title()),
         1 => crate::asleep::CONVERSATION_GONE.into(),
         2 => crate::asleep::ELSEWHERE.into(),
-        _ => crate::asleep::FOLDER_GONE.into(),
+        3 => crate::asleep::FOLDER_GONE.into(),
+        _ => crate::asleep::SHELL_SILENT.into(),
     })
 }
 
@@ -213,6 +265,10 @@ pub fn exec_back(args: &[&str]) -> Result<(), String> {
         None if there => leaves(1),
         Some(true) => leaves(2),
         _ => {}
+    }
+    crate::sys::launcher_signals();
+    if environment::answers().is_err() {
+        leaves(4);
     }
     if crate::profiles::told(agent).program.is_none() && agents::resolve(name).is_none() {
         leaves(0);
@@ -308,7 +364,8 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = me.to_str().ok_or("Use a UTF-8 executable path")?;
     crate::sys::launcher_signals();
-    let mut command = agents::command(&program);
+    waits(agent.title(), false)?;
+    let mut command = agents::command(&program)?;
     if agent == Agent::Codex {
         crate::projects::ports::withhold(&mut command);
     }

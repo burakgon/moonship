@@ -418,7 +418,7 @@ fn open(server: &Server, profile: &str, pressed: bool) -> Result<Option<Box<dyn 
     }
     let runtime = crate::runtime::Runtime::locate();
     runtime.ensure_private().map_err(|e| format!("Moonship has no folder of its own to run it in ({e})."))?;
-    let command = crate::usage::command(Path::new(&runs.program), &runs.env);
+    let command = crate::usage::command(Path::new(&runs.program), &runs.env)?;
     open_as(server, runs.agent, command, crate::profiles::kept_by(runs.agent, &runs.env), &runtime.dir, pressed)
 }
 

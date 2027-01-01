@@ -411,7 +411,7 @@ pub fn read(profile: &str, runs: &crate::usage::Runs, places: &Places, fresh: bo
         env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".to_owned(), "true".to_owned()));
     }
     let name = program.file_name().map_or_else(|| program.to_string_lossy(), |name| name.to_string_lossy()).into_owned();
-    let (installed_read, installed) = installed_in(places.kept, &program, &real, fresh, || version_of(crate::usage::command(&program, &env), &name, places.runs_in, LIMIT));
+    let (installed_read, installed) = installed_in(places.kept, &program, &real, fresh, || version_of(crate::usage::command(&program, &env)?, &name, places.runs_in, LIMIT));
     let version = installed.as_ref().ok().and_then(|version| Version::parse(version));
     // Claude Code's channel is in its own folder: the profile's, or else
     // its usual one.
@@ -839,7 +839,7 @@ fn update_here(runner: &Runner, id: &str, title: &str, releases: Option<&str>) -
     // of the install its updater installs into.
     let mut env = runs.env.clone();
     env.extend(way.env.iter().cloned());
-    let mut command = crate::usage::command(Path::new(&way.words[0]), &env);
+    let mut command = crate::usage::command(Path::new(&way.words[0]), &env)?;
     if runs.agent == Agent::Codex {
         crate::codex::start::shared(&mut command, &std::env::current_dir().unwrap_or_default());
     }

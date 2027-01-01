@@ -9317,6 +9317,35 @@ fn a_login_shell_of_the_tests_leaves_the_system_wide_folders_off_the_path_a_bare
     assert_eq!(foreign_folders(&path, &[&ms.dir]), Vec::<String>::new(), "the Terminal's PATH {path}");
 }
 
+/// As an agent that comes back in its tab while the computer starts, when a
+/// login shell takes long: it was started as if that had said nothing, in
+/// another account.
+#[test]
+fn an_agent_waits_in_its_terminal_for_the_login_shell_and_is_not_started_without_it() {
+    let ms = Moonship::new();
+    let (home, shell, claude) = (ms.dir.join("home"), ms.dir.join("slow/zsh"), ms.dir.join("launched/claude"));
+    for program in [&shell, &claude] {
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    }
+    write_program(&shell, b"#!/bin/sh\nuntil [ -e \"$HOME/answers\" ]; do sleep 0.05; done\nexport CLAUDE_CONFIG_DIR=\"$HOME/work\"\nfor last; do :; done\neval \"$last\"\n");
+    write_program(&claude, b"#!/bin/sh\necho \"started in ${CLAUDE_CONFIG_DIR##*/}\" \"$@\"\nexec cat\n");
+    let moonship = ms.dir.join("moonship");
+    let (shell, moonship, claude) = (format!("SHELL={}", shell.display()), moonship.to_str().unwrap(), claude.to_str().unwrap());
+    let id = ms.open(&["/usr/bin/env", &shell, "MOONSHIP_TEST_SHELL_MS=6000", moonship, "exec-agent", claude, "--resume", "0b9a6c1e-3f4d-4a5b-8c7d-000000000001"]);
+    let says = |line: &str| ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.trim_end() == line));
+    says("Waiting for your login shell before Claude Code starts…");
+    says("Press Return to try again, or Control-C to leave it.");
+    for line in ["Your login shell did not answer within 6 seconds.", "It says which account and keys Claude Code has, so that was not started.", "Its conversation is as it was."] {
+        says(line);
+    }
+    // What it waited for is no longer said, and it is the same command: the
+    // tab has its conversation as before.
+    ms.wait_for_screen(&id, |rows| !rows.iter().any(|row| row.contains("Waiting for") || row.contains("started in")));
+    std::fs::write(home.join("answers"), "").unwrap();
+    ms.ok(&["write", &id, "\r"]);
+    says("started in work --resume 0b9a6c1e-3f4d-4a5b-8c7d-000000000001");
+}
+
 #[test]
 fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_their_windows_run_none() {
     // The harness's own; the Finder's PATH; and the widest, the Finder's

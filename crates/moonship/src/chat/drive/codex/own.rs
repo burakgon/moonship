@@ -107,7 +107,7 @@ impl Own {
     /// there goes without the `names` of another project's variables.
     pub fn terminal(&self, folder: &str, thread: &str, names: &[String]) -> Result<Command, String> {
         let program = crate::profiles::needed(crate::agents::Agent::Codex)?;
-        let mut command = crate::agents::command(&program);
+        let mut command = crate::agents::command(&program)?;
         crate::codex::start::joins(&mut command, names);
         match (thread, &self.chosen.model) {
             ("", Some(model)) => {
@@ -134,8 +134,8 @@ impl Own {
 /// of its workspace, or what the person's shell says in their place, and
 /// nothing that the `server` has of another project.
 pub fn apart(folder: &str, server: Option<crate::sys::Pid>) -> Apart {
-    let Some(program) = crate::profiles::program(crate::agents::Agent::Codex) else { return Apart::default() };
-    let mine = crate::codex::apart::environment(&crate::agents::command(&program));
+    let Some(command) = crate::profiles::program(crate::agents::Agent::Codex).and_then(|program| crate::agents::given(&program).ok()) else { return Apart::default() };
+    let mine = crate::codex::apart::environment(&command);
     let mut given = variables::given(folder);
     given.push(variables::GIVEN.to_owned());
     given.extend(crate::projects::ports::said().into_iter().map(str::to_owned));
@@ -149,20 +149,21 @@ pub fn apart(folder: &str, server: Option<crate::sys::Pid>) -> Apart {
 fn server() -> Result<PathBuf, String> {
     use crate::codex::login::{daemon, renew};
     let program = crate::profiles::needed(crate::agents::Agent::Codex)?;
-    let codex = || {
-        let mut command = crate::agents::command(&program);
+    let codex = || -> Result<Command, String> {
+        let mut command = crate::agents::command(&program)?;
         // Not the chat's: it outlives it, as it does Codex's own program, and
         // runs the commands of every other project's.
         crate::codex::start::shared(&mut command, &std::env::current_dir().unwrap_or_default());
         command.env_remove("OSC7577_TOKEN").env_remove("CODEX_THREAD_ID").env_remove(MARK);
-        command
+        Ok(command)
     };
-    let mut command = codex();
+    let mut command = codex()?;
     // The person's list of MCP servers is in Codex's own before it is read.
     let folder = std::env::current_dir().unwrap_or_default();
     crate::mcp_list::written::before(crate::agents::Agent::Codex, &crate::mcp_list::given::environment(&command), &program, &folder);
     if let Some(home) = crate::codex::home_of(&command) {
-        renew(&home, || daemon(codex(), "restart"));
+        let again = codex()?;
+        renew(&home, || daemon(again, "restart"));
     }
     command = daemon(command, "start");
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| DOWN)?;

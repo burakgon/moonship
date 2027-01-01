@@ -336,8 +336,7 @@ pub fn sweep() {
 
 /// The servers a chat with `agent` in `folder` is given.
 fn to_a_chat(agent: Agent, folder: &Path) -> Vec<Server> {
-    let Some(program) = crate::profiles::program(agent) else { return Vec::new() };
-    let command = crate::agents::command(&program);
+    let Some(command) = crate::profiles::program(agent).and_then(|program| crate::agents::given(&program).ok()) else { return Vec::new() };
     let words = crate::profiles::chat_words(agent, &crate::profiles::told(agent).words);
     servers(agent, folder, &words, &environment(&command), true)
 }

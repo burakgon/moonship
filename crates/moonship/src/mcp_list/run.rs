@@ -34,12 +34,18 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     // A login shell asked for its variables ends with this one.
     sys::launcher_signals();
     let asked = Asked::read(args).ok_or(USAGE)?;
-    let path = asked.list.or_else(super::usual).ok_or("There is no home folder to look for your MCP servers in.")?;
+    let path = asked.list.clone().or_else(super::usual).ok_or("There is no home folder to look for your MCP servers in.")?;
     let list = super::read_at(&path)?;
     let server = list.of(asked.name).ok_or_else(|| format!("{} is no longer in Moonship's list.", asked.name))?;
-    let around = Around { login: Cell::new(asked.login) };
+    let around = Around { login: Cell::new(asked.login), silent: Cell::new(false) };
+    let told = tells(&asked, server, &around);
+    // What is not set here may be there: nothing is said of it then.
+    told.map_err(|why| if around.silent.get() { environment::SILENT.into() } else { why })
+}
+
+fn tells(asked: &Asked, server: &Server, around: &Around) -> Result<(), String> {
     match asked.headers {
-        None => Err(becomes(server, &around)?),
+        None => Err(becomes(server, around)?),
         Some(one) => {
             // Codex puts a project's entry of the same name together with
             // this one, and asks for its headers here too: they are for the
@@ -54,7 +60,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
                     eprintln!("moonship: {why}");
                     "{}".into()
                 }
-                None => headers(server, one, &around)?,
+                None => headers(server, one, around)?,
             };
             let _ = writeln!(std::io::stdout(), "{told}");
             Ok(())
@@ -101,18 +107,28 @@ impl<'a> Asked<'a> {
 /// Where a variable and a program are looked for: in this environment, which
 /// is the agent's, and in a login shell's, as a Terminal opened now has it.
 /// That one comes first where it is asked for, and else only for what the
-/// agent has not; from then on the server has it whole.
+/// agent has not; from then on the server has it whole. It is noted where that
+/// one does not answer (`silent`).
 struct Around {
     login: Cell<bool>,
+    silent: Cell<bool>,
 }
 
 impl Around {
+    /// The login shell: none where it does not answer. One that did not once
+    /// is not waited for again.
+    fn shell(&self) -> Option<environment::Shell> {
+        let shell = if self.silent.get() { None } else { environment::answers().ok() };
+        self.silent.set(shell.is_none());
+        shell
+    }
+
     fn variable(&self, name: &str) -> Option<OsString> {
         let own = || std::env::var_os(name);
         if self.login.get() {
-            return environment::login_variable(name).or_else(own);
+            return self.shell()?.exports(name).or_else(own);
         }
-        own().or_else(|| environment::login_variable(name).inspect(|_| self.login.set(true)))
+        own().or_else(|| self.shell()?.exports(name).inspect(|_| self.login.set(true)))
     }
 
     fn named(&self, name: &str) -> Named {
@@ -127,7 +143,7 @@ impl Around {
             return within(path);
         }
         let own = || within(&std::env::var_os("PATH")?);
-        let shell = || within(&environment::login_path()?).inspect(|_| self.login.set(true));
+        let shell = || within(&self.shell()?.path()?).inspect(|_| self.login.set(true));
         let usual = || crate::agents::program_path(name.to_str()?).inspect(|_| self.login.set(true));
         if self.login.get() { shell().or_else(own) } else { own().or_else(shell) }.or_else(usual)
     }
@@ -161,7 +177,7 @@ fn becomes(server: &Server, around: &Around) -> Result<String, String> {
     let mut command = Command::new(program.ok_or_else(missing)?);
     command.arg0(first).args(&words[1..]);
     if around.login.get() {
-        environment::as_a_shell(&mut command);
+        environment::as_a_shell(&mut command)?;
     }
     Ok(format!("{called} could not be started: {}", command.envs(values).exec()))
 }
@@ -197,7 +213,7 @@ fn script(words: &[String]) -> Option<usize> {
 /// The headers of `server` with what they name in its place, for an agent
 /// that takes them only as they are.
 pub fn filled_values(server: &Server) -> Result<Vec<(String, String)>, String> {
-    let around = Around { login: Cell::new(false) };
+    let around = Around { login: Cell::new(false), silent: Cell::new(false) };
     server.values.iter().map(|(name, text)| Ok((name.clone(), header(name, text, &|name| around.variable(name))?))).collect()
 }
 
@@ -205,7 +221,8 @@ pub fn filled_values(server: &Server) -> Result<Vec<(String, String)>, String> {
 /// alone, so that it says the same whichever Moonship wrote it, in whatever
 /// project.
 pub fn values_to_keep(server: &Server) -> Result<Vec<(String, String)>, String> {
-    server.values.iter().map(|(name, text)| Ok((name.clone(), header(name, text, &environment::login_variable)?))).collect()
+    let shell = environment::shell()?;
+    server.values.iter().map(|(name, text)| Ok((name.clone(), header(name, text, &|name| shell.exports(name))?))).collect()
 }
 
 fn header(name: &str, text: &str, variable: &dyn Fn(&str) -> Option<OsString>) -> Result<String, String> {
@@ -350,7 +367,7 @@ mod tests {
     fn a_value_names_another_of_its_server_and_never_itself() {
         let mut server = Server::new("a", Runs::Command(vec!["a".into()]));
         server.values = [("HEADER", "Bearer ${TOKEN}"), ("TOKEN", "t0k"), ("HOME", "$HOME/a"), ("ONE", "$TWO"), ("TWO", "$ONE")].map(|(name, value)| (name.to_owned(), value.to_owned())).to_vec();
-        let around = Around { login: Cell::new(false) };
+        let around = Around { login: Cell::new(false), silent: Cell::new(false) };
         let value = |at: usize| value(&server, at, &around, &[]).map(|value| value.into_string().unwrap());
         assert_eq!([value(0), value(1), value(2)], ["Bearer t0k".to_owned(), "t0k".into(), format!("{}/a", std::env::var("HOME").unwrap())].map(Ok));
         // Two that name each other come to an end.

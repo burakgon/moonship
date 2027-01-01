@@ -656,10 +656,11 @@ pub fn change(tool: &str, args: &J, folder: &str, now: Option<&str>) -> Option<S
 }
 
 /// Where Pi keeps its own files for what runs here: its profile's home,
-/// as its program is given it, else `~/.pi/agent`.
+/// as its program is given it, else `~/.pi/agent`. None while the login shell
+/// does not say.
 fn agent_dir() -> Option<PathBuf> {
+    let command = crate::profiles::program(crate::agents::Agent::Pi).map(|path| crate::agents::given(&path)).transpose().ok()?;
     let given = |key: &str| -> Option<String> {
-        let command = crate::profiles::program(crate::agents::Agent::Pi).map(|path| crate::agents::command(&path));
         let from_command = command.as_ref().and_then(|c| c.get_envs().find(|(k, _)| *k == key).and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned())));
         from_command.or_else(|| std::env::var(key).ok()).filter(|v| !v.is_empty())
     };

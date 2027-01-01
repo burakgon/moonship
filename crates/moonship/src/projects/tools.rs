@@ -121,8 +121,10 @@ pub(crate) fn git_said(folder: &Path, args: &[&str], limit: Duration) -> Said {
 
 /// `gh`, as the shipping of a workspace runs it: no prompt, no update
 /// notice, no repository chosen by the folder it runs in.
-pub(crate) fn gh_command() -> Option<Command> {
-    let program = crate::agents::github_program()?;
+/// None where it is not there, and an error where the login shell does not say
+/// as whom it is run.
+fn gh_command() -> Result<Option<Command>, crate::agents::environment::Silent> {
+    let Some(program) = crate::agents::github_program()? else { return Ok(None) };
     let mut command = Command::new(program);
     command
         .current_dir("/")
@@ -143,13 +145,16 @@ pub(crate) fn gh_command() -> Option<Command> {
             command.env_remove(key);
         }
     }
-    crate::agents::publishing_env(&mut command, true);
-    Some(command)
+    crate::agents::publishing_env(&mut command, true)?;
+    Ok(Some(command))
 }
 
 /// What `gh` says for `args`, none where it is not there.
 pub(crate) fn gh(args: &[&str], limit: Duration) -> Option<Said> {
-    let mut command = gh_command()?;
+    let mut command = match gh_command() {
+        Ok(command) => command?,
+        Err(silent) => return Some(Said { ok: false, out: String::new(), err: silent.into() }),
+    };
     command.args(args);
     Some(run(&mut command, limit))
 }

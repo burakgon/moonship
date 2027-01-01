@@ -167,8 +167,8 @@ fn within(command: &mut Command, most: Duration) {
 /// that up: where it rests and nobody has it open, or where it is `ours`, which
 /// the chat takes back from its Terminal, whose program is ended the same way.
 pub fn comes_back(session: &str, ours: bool) {
-    if let Some(program) = crate::profiles::program(crate::agents::Agent::Claude) {
-        ends(&crate::agents::command(&program), session, ours);
+    if let Some(claude) = crate::profiles::program(crate::agents::Agent::Claude).and_then(|program| crate::agents::command(&program).ok()) {
+        ends(&claude, session, ours);
     }
 }
 

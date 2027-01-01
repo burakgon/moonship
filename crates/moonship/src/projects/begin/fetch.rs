@@ -27,7 +27,9 @@ fn asked(folder: &Path, args: &[&str], limit: Duration) -> Said {
         Ok(command) => command,
         Err(why) => return Said { ok: false, out: String::new(), err: why.into() },
     };
-    look::to_a_server(&mut command);
+    if let Err(silent) = look::to_a_server(&mut command) {
+        return Said { ok: false, out: String::new(), err: silent.into() };
+    }
     command.args(args);
     tools::run(&mut command, look::limit(limit))
 }

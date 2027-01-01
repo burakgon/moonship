@@ -15,7 +15,7 @@ pub struct Sdk {
 
 /// A variable that Google's tools go by, as a Terminal has it.
 fn told(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).or_else(|| crate::agents::environment::login_variable(name)).map(PathBuf::from).filter(|path| path.is_absolute())
+    std::env::var_os(name).or_else(|| crate::agents::environment::shell().ok()?.exports(name)).map(PathBuf::from).filter(|path| path.is_absolute())
 }
 
 fn home() -> PathBuf {

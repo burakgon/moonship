@@ -209,17 +209,18 @@ pub fn of(agent: crate::agents::Agent) -> Option<Agent> {
 /// else the one its command is given (the login shell's exports, and the
 /// variables of the profile of the Terminal this runs in), else this
 /// process's own. One that is no full path is none. The chat's gate and a
-/// scheduled task's check both read an agent's record by it.
-pub fn variable(agent: crate::agents::Agent, key: &str, profile: &[(String, String)]) -> Option<PathBuf> {
+/// scheduled task's check both read an agent's record by it. An error where
+/// the login shell does not answer: it may be another one's then.
+pub fn variable(agent: crate::agents::Agent, key: &str, profile: &[(String, String)]) -> Result<Option<PathBuf>, String> {
     let added = profile.iter().rev().find(|(name, _)| name == key).map(|(_, value)| PathBuf::from(value));
-    added
-        .or_else(|| {
-            let program = crate::profiles::program(agent)?;
-            let command = crate::agents::command(&program);
+    let given = match crate::profiles::program(agent).filter(|_| added.is_none()) {
+        Some(program) => {
+            let command = crate::agents::given(&program)?;
             command.get_envs().find(|(name, _)| *name == std::ffi::OsStr::new(key)).and_then(|(_, value)| value.map(PathBuf::from))
-        })
-        .or_else(|| std::env::var_os(key).map(PathBuf::from))
-        .filter(|path| path.is_absolute())
+        }
+        None => None,
+    };
+    Ok(added.or(given).or_else(|| std::env::var_os(key).map(PathBuf::from)).filter(|path| path.is_absolute()))
 }
 
 /// Where `agent` keeps its record of the folders it trusts, as its program
@@ -230,17 +231,17 @@ pub fn variable(agent: crate::agents::Agent, key: &str, profile: &[(String, Stri
 /// told, and for an agent whose record Moonship does not read.
 pub fn record(agent: Agent, profile: &[(String, String)]) -> Option<PathBuf> {
     use crate::agents::Agent as A;
-    let var = |of: A, key: &str| variable(of, key, profile);
+    let var = |of: A, key: &str| variable(of, key, profile).ok();
     match agent {
-        Agent::Claude => match var(A::Claude, "CLAUDE_CONFIG_DIR") {
+        Agent::Claude => match var(A::Claude, "CLAUDE_CONFIG_DIR")? {
             Some(dir) => Some(dir.join(".claude.json")),
-            None => Some(var(A::Claude, "HOME")?.join(".claude.json")),
+            None => Some(var(A::Claude, "HOME")??.join(".claude.json")),
         },
-        Agent::Codex => match var(A::Codex, "CODEX_HOME") {
+        Agent::Codex => match var(A::Codex, "CODEX_HOME")? {
             Some(dir) => Some(dir.join("config.toml")),
-            None => Some(var(A::Codex, "HOME")?.join(".codex/config.toml")),
+            None => Some(var(A::Codex, "HOME")??.join(".codex/config.toml")),
         },
-        Agent::Antigravity => Some(var(A::Antigravity, "HOME")?.join(".gemini/antigravity-cli/settings.json")),
+        Agent::Antigravity => Some(var(A::Antigravity, "HOME")??.join(".gemini/antigravity-cli/settings.json")),
         Agent::Other => None,
     }
 }

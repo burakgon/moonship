@@ -519,12 +519,13 @@ impl Claude {
             self.after = None;
         }
         let path = crate::profiles::needed(crate::agents::Agent::Claude)?;
+        // First, as it says where Claude keeps its own.
+        let mut command = crate::agents::command(&path)?;
         // Claude keeps its transcript once a message went: from then on it
         // is resumed, and `--session-id` would collide (orca.md, trap 2).
         // Resumed once Claude has taken a message of it, which the journal
         // knows wherever Claude keeps its files; its files tell the rest.
         self.resume = !self.fresh && (self.begun || transcript(&self.session).is_some());
-        let mut command = crate::agents::command(&path);
         // What the profile adds comes first: where both say a thing, the
         // chat's own word is the later one.
         let profile = profile_words();
@@ -2337,11 +2338,11 @@ impl Driver for Claude {
         if copies.as_ref().is_some_and(|fork| !fork.whole) {
             return Err("Claude Code goes on from there with the next message: send it, then show the Terminal.".into());
         }
+        let path = crate::profiles::needed(crate::agents::Agent::Claude)?;
+        let mut command = crate::agents::command(&path)?;
         // Only once this agent is proven gone does the other start.
         self.rest();
         self.guesses_no_more();
-        let path = crate::profiles::needed(crate::agents::Agent::Claude)?;
-        let mut command = crate::agents::command(&path);
         let words = profile_words();
         // The person's MCP servers, before every other word.
         let given = crate::mcp_list::given::to_a_terminal(&mut command, crate::agents::Agent::Claude, std::path::Path::new(&self.folder), &words, None).unwrap_or_default();
@@ -3318,14 +3319,22 @@ fn profile_words() -> Vec<String> {
 
 /// Where Claude keeps the transcript of `session`, if it has one.
 /// A variable of the environment Claude Code's program is given: the
-/// login profile's, which may move its files.
-fn claude_env(key: &str) -> Option<PathBuf> {
+/// login profile's, which may move its files. An error while that does not
+/// answer, which is asked for again.
+fn claude_env(key: &str) -> Result<Option<PathBuf>, String> {
     static ENV: std::sync::OnceLock<[Option<PathBuf>; 2]> = std::sync::OnceLock::new();
-    let [dir, home] = ENV.get_or_init(|| ["CLAUDE_CONFIG_DIR", "HOME"].map(|key| crate::chat::trust::variable(crate::agents::Agent::Claude, key, &[])));
+    let said = |key: &str| crate::chat::trust::variable(crate::agents::Agent::Claude, key, &[]);
+    let [dir, home] = match ENV.get() {
+        Some(env) => env,
+        None => {
+            let env = [said("CLAUDE_CONFIG_DIR")?, said("HOME")?];
+            ENV.get_or_init(|| env)
+        }
+    };
     match key {
-        "CLAUDE_CONFIG_DIR" => dir.clone(),
-        "HOME" => home.clone(),
-        _ => crate::chat::trust::variable(crate::agents::Agent::Claude, key, &[]),
+        "CLAUDE_CONFIG_DIR" => Ok(dir.clone()),
+        "HOME" => Ok(home.clone()),
+        _ => said(key),
     }
 }
 
@@ -3344,9 +3353,11 @@ pub fn whole<'a>(from: &'a str, session: &'a str) -> [&'a str; 5] {
 }
 
 /// Claude Code's own folder, where its program keeps the person's memory,
-/// settings, sub-agents and commands (0.29).
+/// settings, sub-agents and commands (0.29). None as well while nobody knows
+/// which that is: the usual one may be another account's.
 pub fn own_folder() -> Option<PathBuf> {
-    claude_env("CLAUDE_CONFIG_DIR").or_else(|| claude_env("HOME").map(|h| h.join(".claude")))
+    let own = claude_env("CLAUDE_CONFIG_DIR").ok()?;
+    own.or_else(|| claude_env("HOME").ok()?.map(|h| h.join(".claude")))
 }
 
 pub fn transcript(session: &str) -> Option<PathBuf> {

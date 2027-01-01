@@ -56,7 +56,7 @@ pub(super) fn ask(runs: &Runs, parent: &Path, file: &Path, fresh: bool) {
     if !fresh && read(file).is_some_and(|(read, end)| !old(read, end, now)) {
         return;
     }
-    let mut command = super::command(Path::new(&runs.program), &runs.env);
+    let Ok(mut command) = super::command(Path::new(&runs.program), &runs.env) else { return };
     command.args(["auth", "status"]);
     let Ok(mut run) = Run::start(command, parent, false) else { return };
     let Ok((said, _)) = run.end(Instant::now() + super::LIMIT) else { return };

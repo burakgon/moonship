@@ -36,7 +36,9 @@ Choose the agent behind the **+** beside the tabs, or give it a task with **New 
 
 Moonship checks the computer’s PATH and common package manager folders, including versioned Node installs. If you use a custom location, put the executable or a link to it in `~/.local/bin`. A shell alias alone won’t appear in the list.
 
-When an agent starts, Moonship reads the exports of an interactive login shell in your home folder on that computer. This lets tools such as `npx` and `uvx` use your shell’s PATH. If a startup file asks questions or starts a multiplexer, skip that part when `MOONSHIP_SHELL_PROBE=1`. The shell gets no keyboard input. If it fails or takes longer than three seconds, the agent starts with the inherited environment and the installation folders Moonship found. Start a new Helper to pick up changes to your exports.
+When an agent starts, Moonship reads the exports of an interactive login shell in your home folder on that computer. This lets tools such as `npx` and `uvx` use your shell’s PATH. If a startup file asks questions or starts a multiplexer, skip that part when `MOONSHIP_SHELL_PROBE=1`. The shell gets no keyboard input.
+
+Your shell also says which account an agent is signed in with, as `CLAUDE_CONFIG_DIR` or an API key does. So an agent waits for it, for up to thirty seconds while your computer is busy, and its terminal says so: “Waiting for your login shell before Claude Code starts…”. Where the shell does not answer, the agent isn’t started in some other account. You read why, and **Return** tries again. Its conversation stays in that tab. If you see this each time, a startup file waits for something: open a terminal and see what it asks. A shell that ends without an answer leaves the agent with the environment Moonship itself has and the installation folders it found. Start a new Helper to pick up changes to your exports.
 
 ```sh
 moonship agent claude
