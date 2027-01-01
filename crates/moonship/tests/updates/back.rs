@@ -294,3 +294,21 @@ fn a_core_that_is_begun_from_where_it_was_set_aside_takes_its_place_again() {
     assert_eq!((home.stands(), home.fell().as_str()), (this(), "99.0.0\n"), "{out:?}");
     assert!(!home.aside.exists() && home.noted().contains(r#""stage":"fell""#), "{}", home.noted());
 }
+
+/// As over SSH, or on a computer without a screen: no version opens a window
+/// there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_start_where_no_window_can_be_opened_says_nothing_against_the_version() {
+    let home = Home::new(version!(), "0.1.0");
+    app(&home.place, 0);
+    another(&home.aside, "0.1.0", "true");
+    home.opens("true");
+    for n in 1..=4 {
+        let mut start = home.command(&home.place, &["app"]);
+        let out = start.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").env("XDG_RUNTIME_DIR", home.ms.dir.join("home")).stdin(Stdio::null()).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && said.contains("cannot open Wayland or X11 display"), "{said}");
+        assert_eq!((home.stands(), home.fell()), (this(), String::new()), "after {n} of them: {said}");
+    }
+}

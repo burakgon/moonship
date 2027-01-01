@@ -597,13 +597,35 @@ static GAVE_BACK: Mutex<Option<Version>> = Mutex::new(None);
 pub fn begins(args: &[&str]) {
     match args {
         ["core"] => core_begins(),
+        // One that a test drives shows no window.
+        ["app", "--control", ..] => app_begins(),
         // The main window alone: one for a Terminal asks nothing of the Core
         // by which it could be told that it came up.
-        [] if crate::bundled() => app_begins(),
-        ["app"] | ["app", "--control", ..] => app_begins(),
-        ["app", link] if link.contains("://") => app_begins(),
+        [] if crate::bundled() => app_begins_at_a_screen(),
+        ["app"] => app_begins_at_a_screen(),
+        ["app", link] if link.contains("://") => app_begins_at_a_screen(),
         _ => {}
     }
+}
+
+/// A start where there is none says nothing of the version: no other would open
+/// a window there.
+fn app_begins_at_a_screen() {
+    if !no_screen() {
+        app_begins();
+    }
+}
+
+/// Whether this process has no screen to open a window on, as where its person
+/// is there over SSH: on a Mac by its login, and on Linux as it was told of no
+/// display, and there is none where GTK looks then.
+fn no_screen() -> bool {
+    if cfg!(target_os = "macos") {
+        return crate::login::in_the_background();
+    }
+    let told = |name: &str| std::env::var_os(name).filter(|told| !told.is_empty());
+    let found = || told("XDG_RUNTIME_DIR").is_some_and(|run| Path::new(&run).join("wayland-0").exists());
+    told("WAYLAND_DISPLAY").is_none() && told("DISPLAY").is_none() && !found()
 }
 
 fn app_begins() {
