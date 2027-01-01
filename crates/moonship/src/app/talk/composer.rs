@@ -2043,7 +2043,7 @@ mod tests {
     /// loss of power or for a moment: that is there by another name, once.
     #[test]
     fn a_draft_that_could_not_be_read_is_kept_by_another_name_once_something_is_typed() {
-        let folder = std::env::temp_dir().join(format!("ms-write-unread-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("ms-write-unread-draft-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let (path, half) = (folder.join("c0ffee.json"), r#"{"text":"a long thought that took an ho"#);

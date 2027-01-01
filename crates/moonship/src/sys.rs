@@ -1381,8 +1381,11 @@ mod tests {
         let [pid, idle] = [&child, &other].map(|child| child.id() as Pid);
         assert_eq!(connects(from.port(), port, |_| true), Some(pid));
         assert_eq!(connects(from.port(), port, |pid| pid == idle), None);
-        assert_eq!(connects(port, from.port(), |_| true), None);
-        assert_eq!(connects(own.local_addr().unwrap().port(), port, |_| true), None);
+        // What another test makes just then is a copy of this one, with its
+        // sockets, until a program of its own runs in it.
+        let runs = |pid| !only_made(pid);
+        assert_eq!(connects(port, from.port(), runs), None);
+        assert_eq!(connects(own.local_addr().unwrap().port(), port, runs), None);
         for child in [&mut child, &mut other] {
             child.kill().unwrap();
             child.wait().unwrap();

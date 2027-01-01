@@ -8,8 +8,8 @@ const NEXT: &str = "99.0.0";
 /// milliseconds, in place of a minute.
 const MINUTE: &str = "4000";
 /// The same where its window says first what is the matter, which it does not
-/// in the first seconds.
-const LONGER: &str = "20000";
+/// in the first seconds: a minute as it is, as nobody waits for its end.
+const LONGER: &str = "60000";
 
 /// The App of a person, whose version before is set aside beside it as an
 /// update leaves it. What opens it is the test's own program.

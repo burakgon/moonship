@@ -209,10 +209,9 @@ fn the_workspaces_ticked_are_deleted_to_the_last_as_the_page_goes_and_one_that_s
     }
     // A file Git ignores is new in Draw: it would be lost with it, so its
     // computer deletes Draw no more unasked. Settings is closed while the
-    // first one goes.
+    // first one goes: once all are through its page says itself what stayed.
     std::fs::write(folders[1].join("keys.txt"), "one of its own\n").unwrap();
-    app.click("button projects-delete");
-    app.ask("command 1");
+    app.at_once(&["click-on button projects-delete".into(), "command 1".into()]);
     until(|| !app.scene().contains("\nsetting card "));
     until(|| !folders[0].exists() && !folders[2].exists());
     said(&mut app, "Draw was not deleted. ");

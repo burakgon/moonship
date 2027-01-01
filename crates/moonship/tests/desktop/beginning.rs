@@ -99,7 +99,9 @@ fn a_new_project_is_made_where_the_page_shows_it() {
     // The first leads from the name to the words.
     app.at_once(&[RETURN.to_owned(), RETURN.to_owned(), RETURN.to_owned()]);
     until(|| note_of(&mut app) == Some(("plain".into(), "Made just now, empty, with Git.".into())));
-    assert_eq!((kind(&mut app).as_str(), page_of(&mut app).as_deref()), ("existing", Some("Hava Durumu")));
+    assert_eq!(kind(&mut app), "existing");
+    // It is said to be there before the list has it, which tells its name.
+    until(|| page_of(&mut app).as_deref() == Some("Hava Durumu"));
     until(|| app.row("local.Hava_Durumu").is_some_and(|row| row.front));
     assert_eq!(git_at(&host, &folder, &["log", "--format=%s"]), "Begin Hava Durumu\n");
     assert_eq!((listed(&host), host.ok(&["layout"]).matches("tab ").count()), (before + 1, 1));
