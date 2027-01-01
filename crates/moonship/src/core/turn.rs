@@ -324,7 +324,7 @@ impl Turns {
 }
 
 /// The most the file has.
-const MOST: usize = 1 << 20;
+pub(super) const MOST: usize = 1 << 20;
 /// How long a program is at its prompt again before it is taken to stay where
 /// it is: it says that it went only after its question is gone.
 const STAYS: Duration = Duration::from_secs(1);

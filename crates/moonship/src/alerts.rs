@@ -827,7 +827,7 @@ impl Alerts {
 const VERSION: f64 = 1.;
 
 /// Far more than `PHONES` with all that waits take.
-const LARGEST: u64 = 4 << 20;
+pub(crate) const LARGEST: u64 = 4 << 20;
 
 impl Phone {
     /// What goes to this phone now, if anything does.

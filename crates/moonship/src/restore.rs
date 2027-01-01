@@ -479,7 +479,7 @@ const VERSION: u8 = 1;
 
 /// Far more than the layout of any number of Terminals a person keeps. Up to
 /// 0.61 it was 1 MiB for the reader alone, and what was larger was none.
-const LARGEST: u64 = 64 << 20;
+pub(crate) const LARGEST: u64 = 64 << 20;
 
 /// What was flushed and renamed in a test's own thread, in that order: no test
 /// can cut the power.

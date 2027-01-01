@@ -795,7 +795,7 @@ impl Stands {
 const VERSION: u8 = 1;
 
 /// Far more than `MOST` marks and times take.
-const LARGEST: u64 = 4 << 20;
+pub(crate) const LARGEST: u64 = 4 << 20;
 
 /// What a list of the window learns of the rows put away, at the end of
 /// the Sidebar the Core tells: each mark, and the rows muted, each by its

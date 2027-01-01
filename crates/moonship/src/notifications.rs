@@ -532,7 +532,7 @@ impl Notices {
 const VERSION: u8 = 1;
 
 /// Far more than `MOST` take.
-const LARGEST: u64 = 4 << 20;
+pub(crate) const LARGEST: u64 = 4 << 20;
 
 /// Reads a file of at most `most` bytes, or nothing.
 pub fn read_limited(path: &Path, most: u64) -> Option<Vec<u8>> {

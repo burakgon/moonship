@@ -716,3 +716,76 @@ fn a_core_that_does_not_listen_anew_is_ended_and_another_is_found() {
     assert_eq!(keeper(&ms), before);
     assert!(still_running(&pid));
 }
+
+/// The next version reads by itself what stands in files, once it is there and
+/// this one is no more. So it is asked before whether it can: here where a later
+/// one wrote each of them, and where the system does not hand it out.
+#[test]
+fn a_next_version_that_cannot_read_what_is_kept_leaves_all_as_it_was() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::new();
+    let (id, pid) = job(&ms);
+    let (state, config, folder) = (ms.dir.join("state"), ms.dir.join("config"), ms.dir.join("home/work"));
+    for folder in [&config, &folder] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    ms.ok(&["projects", "add", folder.to_str().unwrap()]);
+    ms.ok(&["list", "notify", "checks", "Checks failed"]);
+    ms.ok(&["rename", &id, "kept"]);
+    std::fs::write(config.join("settings"), "updates = off\n").unwrap();
+    std::fs::write(config.join("profiles"), "").unwrap();
+    let kept = ["restore", "restore.projects", "notifications"].map(|name| state.join(name));
+    assert!(comes(|| kept.iter().all(|path| path.exists()) && String::from_utf8_lossy(&std::fs::read(&kept[0]).unwrap()).contains("kept")));
+    ms.install_update();
+    let refused = |path: &Path, how: &str| {
+        let answer = ms.run(&["handoff"]);
+        let said = String::from_utf8_lossy(&answer.stderr);
+        assert!(!answer.status.success() && said.contains("refused the handoff") && said.contains(path.to_str().unwrap()), "{how}: {said}");
+    };
+    for path in &kept {
+        let ours = std::fs::read(path).unwrap();
+        // Its version follows its length.
+        let theirs = [&ours[..4], &[250], &ours[5..]].concat();
+        std::fs::write(path, &theirs).unwrap();
+        refused(path, "of a later version");
+        assert_eq!(std::fs::read(path).unwrap(), theirs);
+        std::fs::write(path, ours).unwrap();
+    }
+    for path in kept.iter().chain(&[config.join("settings"), config.join("profiles")]) {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        refused(path, "not handed out");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    ms.ok(&["handoff"]);
+    for (asks, kept) in [(&["projects", "list"][..], folder.to_str().unwrap()), (&["list", "notifications", "--json"], "Checks failed")] {
+        let told = ms.ok(asks);
+        assert!(told.contains(kept), "{told}");
+    }
+    assert!(still_running(&pid));
+}
+
+/// What a computer that ended had open waits in a file until somebody has it
+/// come back. A next version that could not read that took it for none, and
+/// wrote over it.
+#[test]
+fn what_waits_to_come_back_outlasts_a_next_version_that_cannot_read_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["rename", &id, "waits to come back"]);
+    let path = ms.dir.join("state/restore");
+    let waits = || std::fs::read(&path).is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains("waits to come back"));
+    assert!(comes(waits));
+    ms.reboot();
+    // Moonship runs, and nothing was opened in it yet.
+    ms.ok(&["layout"]);
+    ms.install_update();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let answer = ms.run(&["handoff"]);
+    assert!(!answer.status.success() && String::from_utf8_lossy(&answer.stderr).contains(path.to_str().unwrap()), "{answer:?}");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(waits());
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 1);
+}

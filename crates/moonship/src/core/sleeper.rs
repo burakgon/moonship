@@ -89,12 +89,12 @@ impl State {
 
 /// The endings of a sleeper's files: its record, the last screen of its
 /// Terminal, and its conversation.
-const RECORD: &str = "sleeper";
+pub(super) const RECORD: &str = "sleeper";
 const SCREEN: &str = "screen";
 const CONVERSATION: &str = "json";
 
 /// The largest record read.
-const LARGEST: u64 = 1 << 20;
+pub(super) const LARGEST: u64 = 1 << 20;
 
 /// How old a file without a record is before it goes: a conversation is kept
 /// a moment before its agent's record is written.
@@ -233,7 +233,7 @@ impl Sleeper {
 
     /// What a record tells: none that names no agent, no conversation or no
     /// command Moonship trusts, as anything may have written it.
-    fn read(text: &str) -> Option<Sleeper> {
+    pub(super) fn read(text: &str) -> Option<Sleeper> {
         let told = J::parse(text)?;
         let number = |name: &str| told.num(name).map(|n| n as u64);
         let text = |name: &str| told.str(name).unwrap_or_default().to_owned();

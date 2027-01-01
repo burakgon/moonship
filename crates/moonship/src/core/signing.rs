@@ -33,7 +33,7 @@ struct Sign {
 impl Signing {
     /// Where the Terminals of theirs are named, beside Restore's file: a
     /// Core that takes over from this one keeps them aside too.
-    fn path() -> Option<PathBuf> {
+    pub(super) fn path() -> Option<PathBuf> {
         restore::path().map(|path| path.with_file_name("sign-ins"))
     }
 

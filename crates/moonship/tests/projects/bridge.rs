@@ -150,8 +150,10 @@ fn a_pane_opened_beside_another_can_leave_the_front_where_it_is() {
     assert!(String::from_utf8_lossy(&refused).ends_with("no terminal 1, or no such side"), "{refused:?}");
 }
 
+/// No update is taken on while the list cannot be read (ADR-0092), so it is a
+/// crash after which the next Core goes on without it.
 #[test]
-fn a_shell_can_still_split_if_projects_became_unreadable_during_handoff() {
+fn a_shell_can_still_split_where_a_core_began_without_its_projects() {
     let (there, here) = (Host::new(), Host::new());
     let saved = there.ok(&["projects", "add", "~"]);
     there.ok(&["projects", "open", field(&saved, "id")]);
@@ -160,7 +162,11 @@ fn a_shell_can_still_split_if_projects_became_unreadable_during_handoff() {
     let backup = there.0.join("original");
     std::fs::rename(&path, &backup).unwrap();
     std::fs::create_dir(&path).unwrap();
-    there.ok(&["handoff"]);
+    assert!(there.fails(&["handoff"]).contains("state/restore.projects"));
+    let core = || std::fs::read_to_string(there.0.join("r/core.pid")).unwrap();
+    let before = core();
+    assert!(Command::new("kill").args(["-9", before.trim()]).status().unwrap().success());
+    until(|| core() != before);
     assert!(there.fails(&["projects", "list"]).contains("Cannot read Projects"));
     assert_eq!(here.client(27, &[1, 1, 0, 0, 0]).read(), [1, 2, 0, 0, 0]);
     std::fs::remove_dir(&path).unwrap();

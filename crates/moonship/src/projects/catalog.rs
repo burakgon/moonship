@@ -1097,6 +1097,15 @@ pub(crate) struct Catalog {
     unpublished: bool,
 }
 
+/// The files in which a person's projects are, for whoever asks whether this
+/// version reads them.
+pub(crate) fn kept_files() -> Vec<crate::core::KeptFile> {
+    use super::settings::{FILE_MOST, path};
+    let mut files = restore::path().map(|file| mend::kept_files(&beside(&file, ".projects"))).unwrap_or_default();
+    files.extend(path().map(|path| crate::core::KeptFile { path, most: FILE_MOST as u64, reads: Box::new(|_| true) }));
+    files
+}
+
 pub(crate) fn read_private(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
     use std::fs::File;
     let invalid = || io::Error::other("invalid projects file");

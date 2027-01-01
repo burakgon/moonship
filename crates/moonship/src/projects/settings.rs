@@ -27,7 +27,7 @@ pub const MOST_SHARED: usize = 32;
 /// Untouched this many days, a workspace is proposed for cleanup unless
 /// told otherwise.
 pub const DAYS: u32 = 30;
-const FILE_MOST: usize = 4 << 20;
+pub(super) const FILE_MOST: usize = 4 << 20;
 /// The longest line of a project's own words.
 const WORDS_MOST: usize = 2000;
 
@@ -136,7 +136,7 @@ pub struct Store {
 }
 
 /// Where the settings are: beside the projects' own file.
-fn path() -> Option<PathBuf> {
+pub(super) fn path() -> Option<PathBuf> {
     let mut name = crate::restore::path()?.into_os_string();
     name.push(".projects.settings");
     Some(name.into())

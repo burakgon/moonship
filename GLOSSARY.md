@@ -601,7 +601,7 @@ The moment a running Core or Keeper passes every Terminal, intact, to a process 
 _Avoid_: restart, reload, migration
 
 **Update**:
-A newer version of Moonship that BGN Research signed, fetched from the feed of its newest release, put in the bundle's place and taken on by the Keeper and the Core in a Handoff; the App opens anew in it. Offered at the Sidebar's foot; the settings say whether it is fetched by itself, only told, or looked for only when asked (ADR-0007).
+A newer version of Moonship that BGN Research signed, fetched from the feed of its newest release, put in the bundle's place and taken on by the Keeper and the Core in a Handoff; the App opens anew in it. It is taken on only where it begins on this computer and reads what is kept there, and where its Core then does not come up all the same, the version before goes on in its place (ADR-0092). Offered at the Sidebar's foot; the settings say whether it is fetched by itself, only told, or looked for only when asked (ADR-0007).
 _Avoid_: upgrade, patch, OTA
 
 **Agent update**:

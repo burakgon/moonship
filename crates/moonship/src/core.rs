@@ -20,6 +20,7 @@ mod list;
 mod held;
 mod instead;
 mod pages;
+mod reads;
 mod rise;
 mod setup;
 mod sleep;
@@ -109,6 +110,8 @@ const FIND_SLICE: Duration = Duration::from_millis(1);
 /// The variable through which a Core finds the state its previous version
 /// handed down.
 pub const HANDOFF_VAR: &str = "MOONSHIP_HANDOFF";
+pub use reads::can_take_over;
+pub(crate) use reads::KeptFile;
 
 pub fn run() -> io::Result<()> {
     let runtime = Runtime::locate();

@@ -12,6 +12,7 @@
 use super::super::theirs;
 use super::super::tools::tilde;
 use super::*;
+use crate::core::KeptFile;
 use crate::notifications::{Kind, New};
 
 /// The list, and what stands beside it. The first two are the rows, and
@@ -68,6 +69,18 @@ fn reads(n: usize, bytes: &[u8]) -> bool {
         REPOSITORIES => Kept::decode(bytes).is_some(),
         _ => super::super::ports::reads(bytes),
     }
+}
+
+/// The list at `list` and what stands beside it, each with what tells whether it
+/// says something to this version. One that is damaged is put right, and the
+/// person's own repositories are moved from where they once were kept.
+pub(super) fn kept_files(list: &Path) -> Vec<KeptFile> {
+    let kept = |n: usize| KeptFile {
+        path: beside(list, FILES[n]),
+        most: if n == REPOSITORIES { theirs::MOST } else { MAX_BYTES } as u64,
+        reads: Box::new(move |bytes| bytes.is_empty() || !whole(n, bytes) || reads(n, bytes) || n == REPOSITORIES && theirs::is(bytes)),
+    };
+    (0..FILES.len()).map(kept).collect()
 }
 
 /// Adds the rows that file `n` has, or their names, to those there are.
@@ -494,6 +507,8 @@ mod tests {
         let lab = of_a_person("mend-twice");
         let twice = Data { workspaces: vec![work('c', "Review"), work('d', "review"), work('e', "Review 2"), work('f', "Review")], given: [id('d')].into() };
         names_are(&lab, &twice.encode_names());
+        // Nor does it keep an update away, which brings the version that reads it.
+        assert!(kept_files(&at(&lab, "")).iter().all(|kept| std::fs::read(&kept.path).is_ok_and(|bytes| (kept.reads)(&bytes))));
         for _ in 0..2 {
             let catalog = opened(&lab);
             assert!(catalog.mended.is_none() && !catalog.is_unread() && asides(&lab) == 0, "{:?}", catalog.mended);

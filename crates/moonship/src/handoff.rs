@@ -220,7 +220,8 @@ pub fn whole_frame(bytes: &[u8]) -> Option<&[u8]> {
 pub struct State {
     pub next_id: u32,
     pub listener: RawFd,
-    /// The socket pair to the Keeper, with what was half read or unsent.
+    /// The socket pair to the Keeper, with what was half read or unsent: 0
+    /// where a Keeper asks that has no Core.
     pub keeper: RawFd,
     pub keeper_inbox: Vec<u8>,
     pub keeper_outbox: Vec<u8>,

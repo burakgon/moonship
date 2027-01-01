@@ -390,7 +390,7 @@ fn main() -> ExitCode {
         ["keeper"] => keeper::run().map_err(|e| format!("keeper: {e}")),
         ["apart", args @ ..] => apart::run(args).map_err(|e| format!("apart: {e}")),
         ["core"] => core::run().map_err(|e| format!("core: {e}")),
-        ["core", "--check-handoff"] => handoff::check_stdin(|bytes| handoff::State::decode(bytes).map(drop)),
+        ["core", "--check-handoff"] => handoff::check_stdin(core::can_take_over),
         ["keeper", "--check-handoff"] => keeper::check(),
         _ => Err(USAGE.trim().to_owned()),
     };

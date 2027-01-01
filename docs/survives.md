@@ -46,6 +46,8 @@ What a window keeps for you is held to the same: the words of new work, what you
 
 Moonship runs as you alone. Started with `sudo` in your home it refuses: what it wrote there would be root’s, and your own Moonship could not open it any more. Where an earlier version left such files, it says so, with the command that gives them back to you. Where something else stands in the place of a file of its own, as a folder or a link that leads nowhere, that is kept beside it under another name, and every other file is kept as ever.
 
+Before an update takes over what runs, it is asked whether it begins on this computer and whether it can read all that Moonship keeps for you: your projects, tabs, settings and notifications. Where it cannot, nothing changes. Moonship goes on as the version it is, and says why, with the name of the file.
+
 Where its engine does not come up, as after an update that does not run on this computer, Moonship goes another way by itself. After three times it leaves what it can begin without, and after three more it goes on as the version before, where that still stands beside the new one. A notification says so, and the version that could not start does not come again by itself. Where nothing helps, it is tried every half a minute. Your programs run on all the while.
 
 Moonship may be moved while it runs, as from Downloads into Applications. What it starts next comes from its new place, and so does what an update puts there; once you open it there, all of it goes on from there. Where it was deleted, your programs run on, and the next Moonship that you open takes them over. Of two copies on one computer each has its own updates: installing one leaves the terminals of the other alone.
