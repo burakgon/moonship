@@ -598,10 +598,13 @@ impl Core {
             self.back.plan.extend(came.iter().map(|(was, new)| (*was, *new)));
             self.does_without();
             self.keep_layout_now();
-            told_keeper("write who sleeps");
-            self.keep_sleepers();
+            told_keeper("have them opened");
             opens.iter().for_each(|open| self.send_keeper(open));
             self.reach_keeper();
+            // Only now: with its record there and none of the others, the one
+            // that sleeps would be back alone, and they come in behind it.
+            told_keeper("write who sleeps");
+            self.keep_sleepers();
             told_keeper("take in what was theirs");
             self.took_in(&waits, &came, &over);
             self.keep_restorable();
