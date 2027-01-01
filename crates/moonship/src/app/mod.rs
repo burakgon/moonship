@@ -36,7 +36,7 @@ mod agents;
 pub(crate) mod new_work;
 mod new_workspace;
 mod starts;
-mod projects;
+pub(crate) mod projects;
 mod pull_marks;
 mod pull_page;
 mod projects_page;

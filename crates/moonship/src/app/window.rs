@@ -2747,6 +2747,7 @@ impl Viewer {
                 self.tend_given(view);
                 self.tend_copying(view);
                 self.tend_kept(view);
+                self.tend_recovering(view);
                 self.tend_saving(view);
                 self.tend_project_flags(view);
                 self.tend_repositories(view);

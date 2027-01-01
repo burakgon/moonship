@@ -229,6 +229,8 @@ mod turning;
 #[cfg(target_os = "linux")]
 #[path = "unread.rs"]
 mod unread;
+#[path = "unread_projects.rs"]
+mod unread_projects;
 #[path = "updated.rs"]
 mod updated;
 #[path = "updates_page.rs"]

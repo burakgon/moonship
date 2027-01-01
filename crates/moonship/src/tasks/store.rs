@@ -10,6 +10,7 @@
 use super::schedule::{Local, When};
 use crate::chat::js::J;
 use crate::store::{New, Store};
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
@@ -724,6 +725,23 @@ fn runs_in(bytes: &[u8]) -> Vec<Run> {
     let skip = runs.len().saturating_sub(RUNS);
     runs.drain(..skip);
     runs
+}
+
+/// The workspaces that the runs of every task here were in, also of one that
+/// this version cannot read. None where that cannot be told now.
+pub fn all_were_in() -> Option<BTreeSet<String>> {
+    let mut all = BTreeSet::new();
+    let folders = match fs::read_dir(folder()?) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(all),
+        folders => folders.ok()?,
+    };
+    for one in folders {
+        let name = one.ok()?.file_name();
+        if let Some(task) = name.to_str().filter(|name| crate::projects::valid_id(name)) {
+            all.extend(were_in(&runs(task)?).into_iter().map(str::to_owned));
+        }
+    }
+    Some(all)
 }
 
 /// A file goes with the task's words: copied into its folder under its own

@@ -9,13 +9,11 @@
 //! The Core is its only writer and keeps it in a file of its own beside the
 //! catalog, which an earlier Moonship reads too. Where nothing was ever moved
 //! there is none, and projects stand as they were added.
-use super::catalog::path_ok;
+use super::catalog::{path_ok, text};
 use crate::wire::{Reader, Writer};
 use std::collections::{BTreeMap, BTreeSet};
 
 const VERSION: u8 = 1;
-/// More than a catalog has workspaces.
-const MOST: usize = 1024;
 /// What stands in the file: a project, or a group that was made of some.
 const PROJECT: u32 = 0;
 const GROUP: u32 = 1;
@@ -40,13 +38,6 @@ impl Project {
             w.str(id);
         }
     }
-
-    fn read(r: &mut Reader<'_>) -> Option<Self> {
-        let root = r.str().filter(|root| path_ok(root))?;
-        let n = r.u32()? as usize;
-        let rows = (0..n.min(MOST + 1)).map(|_| r.str().filter(|id| super::valid_id(id))).collect::<Option<Vec<_>>>()?;
-        (1..=MOST).contains(&n).then_some(Self { root, rows })
-    }
 }
 
 impl Order {
@@ -57,29 +48,36 @@ impl Order {
         w.finish()
     }
 
-    /// None where it does not read, or names something twice: it is then
-    /// neither followed nor written over.
+    /// None where it ends before it has said all, or is of another version: it
+    /// is then neither followed nor written over. What can be no project or no
+    /// workspace, or stood there before, is left out and costs nothing else:
+    /// the catalog's rows come back into it as new ones.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader(bytes);
         if r.u32()? as usize != r.0.len() || r.u8()? != VERSION {
             return None;
         }
-        let mut projects = Vec::new();
-        for _ in 0..r.u32().filter(|&n| n as usize <= MOST)? {
-            match r.u32()? {
-                PROJECT => projects.push(Project::read(&mut r)?),
+        let (mut projects, mut roots, mut ids) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
+        for _ in 0..r.u32()? {
+            let many = match r.u32()? {
+                PROJECT => 1,
                 GROUP => {
-                    let (_id, _name, _color) = (r.str()?, r.str()?, r.str()?);
-                    for _ in 0..r.u32().filter(|&n| n as usize <= MOST)? {
-                        projects.push(Project::read(&mut r)?);
-                    }
+                    let (_id, _name, _color) = (r.bytes()?, r.bytes()?, r.bytes()?);
+                    r.u32()?
                 }
                 _ => return None,
+            };
+            for _ in 0..many {
+                let root = text(r.bytes()?).filter(|root| path_ok(root) && roots.insert(root.clone()));
+                let mut rows = Vec::new();
+                for _ in 0..r.u32()? {
+                    let id = text(r.bytes()?).filter(|id| super::valid_id(id));
+                    rows.extend(id.filter(|id| root.is_some() && ids.insert(id.clone())));
+                }
+                projects.extend(root.filter(|_| !rows.is_empty()).map(|root| Project { root, rows }));
             }
         }
-        let mut seen = BTreeSet::new();
-        let once = projects.iter().all(|project| seen.insert(&project.root) && project.rows.iter().all(|id| seen.insert(id)));
-        (r.0.is_empty() && once).then_some(Self(projects))
+        r.0.is_empty().then_some(Self(projects))
     }
 
     /// Each project by its folder, with the ids of its workspaces.
@@ -173,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn it_reads_back_as_it_was_written_and_nothing_else_reads_as_one() {
+    fn it_reads_back_as_it_was_written_and_what_can_be_none_costs_no_other() {
         let order = of(&[("/work/yan işler", &[2, 4]), ("/work/orbit", &[1])]);
         let bytes = order.encode();
         assert_eq!(Order::decode(&bytes), Some(order.clone()));
@@ -184,12 +182,17 @@ mod tests {
         let mut later = bytes.clone();
         later[4] = VERSION + 1;
         assert_eq!(Order::decode(&later), None);
-        // The same project or workspace twice, or what is no project.
-        for more in [("/work/orbit", &[7][..]), ("/z", &[1]), ("relative", &[8]), ("/z", &[])] {
-            let mut order = order.clone();
-            order.0.extend(of(&[more]).0);
-            assert_eq!(Order::decode(&order.encode()), None, "{more:?}");
+        // The same project or workspace twice, or what is no project, is left
+        // out, wherever it stands, and no other for it.
+        for more in [("/work/orbit", &[7][..]), ("/z", &[1]), ("relative", &[8]), ("/work\nx", &[8]), ("/z", &[])] {
+            let mut last = order.clone();
+            last.0.extend(of(&[more]).0);
+            assert_eq!(Order::decode(&last.encode()), Some(order.clone()), "{more:?}");
         }
+        let mut odd = of(&[("relative", &[9]), ("/new", &[5, 6])]);
+        odd.0[1].rows.insert(1, "no id".into());
+        odd.0.extend(order.0);
+        assert_eq!(says(&Order::decode(&odd.encode()).unwrap()), "/new 5 6, /work/yan işler 2 4, /work/orbit 1");
     }
 
     /// The file as it was while projects could be put in groups: they stand

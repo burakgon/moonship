@@ -1,6 +1,6 @@
 //! Bind project actions to this Core and its live layout.
 use super::*;
-use crate::projects::Call;
+use crate::projects::{Call, Catalog};
 use crate::review::workspaces::Issue;
 
 /// What a workspace starts with: its command and environment.
@@ -36,6 +36,25 @@ pub(super) fn keep_names(projects: &mut crate::projects::Catalog, layout: &mut L
         }
     }
 }
+
+/// The rows that somebody comes back to though nothing is open in them: those
+/// of the tabs that wait beside the file at `path`, of sessions before that of
+/// the Keeper `mine`, and those that the runs of scheduled tasks were in, which
+/// each task lists. None where one of these cannot be read now.
+fn awaited(path: Option<&Path>, mine: restore::Owner) -> Option<BTreeSet<String>> {
+    let mut rows = crate::tasks::store::all_were_in()?;
+    if let Some(path) = path {
+        let waits = restore::waits::waits(path, mine, &BTreeMap::new());
+        if !waits.unread.is_empty() {
+            return None;
+        }
+        rows.extend(waits.sessions.into_iter().flat_map(|session| session.saved.layout.workspaces.into_values()));
+    }
+    Some(rows)
+}
+
+/// The timer that asks again for a list that is not there, or does not read.
+pub(super) const TIMER: usize = (1 << 39) + 6;
 
 /// How a conversation is opened again.
 #[derive(Default)]
@@ -75,6 +94,7 @@ impl Core {
         if let Err(reason) = crate::projects::check_removed(args) {
             return Reply::Failed { reason };
         }
+        self.look_for_projects();
         let result = match args {
             ["ship-name", id] => self.projects.workspace_title(id).map(|text| Reply::Text { text }),
             ["ship-access"] => Ok(Reply::Text { text: String::new() }),
@@ -163,9 +183,9 @@ impl Core {
                 [] | [_] => Ok(()),
                 [_, agent, executable] => startup(agent, executable, None, &Default::default()).map(drop),
                 _ => Err("Invalid launch.".into()),
-            }.and_then(|()| self.projects.creation_slot(
-                source, folder, args.first().copied().unwrap_or(""), (args.len() == 3).then_some(client), &self.layout.workspaces,
-            ))
+            }.and_then(|()| self.with_room(&[source], |projects, opened| projects.creation_slot(
+                source, folder, args.first().copied().unwrap_or(""), (args.len() == 3).then_some(client), opened,
+            )))
                 .map(|free| Reply::Text { text: if free { "ready" } else { "used" }.into() }),
             ["deletion", id] => self.may_leave(client, id).map(|facts| Reply::Text { text: facts.text() }),
             ["deleting", id, fate, terminals] => self.leave(client, id, *fate == "deleted", terminals),
@@ -179,6 +199,17 @@ impl Core {
                 self.list.rows.moved(from, to);
                 Ok(Reply::Text { text: String::new() })
             }
+            // The same with all of its rows at once: its own one is told.
+            ["relocated", from, to] => self.projects.relocate(from, to).map(|text| {
+                self.list.rows.moved(from, to);
+                Reply::Text { text }
+            }),
+            // What a person can do where the list does not read, and does.
+            ["recover"] => self.projects.recovers().map(|text| Reply::Text { text }),
+            ["recover", way @ ("copy" | "new")] => self.projects.recover(*way == "new").map(|text| {
+                self.look_for_projects();
+                Reply::Text { text }
+            }),
             ["list-changed"] => {
                 self.projects.changed();
                 // It may be that an agent asks a person for something.
@@ -223,7 +254,7 @@ impl Core {
             }
             ["open-created", source, folder, _, agent, executable, title, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
-                self.projects.remember_created(source, folder, title).map(|id| {
+                self.with_room(&[source], |projects, _| projects.remember_created(source, folder, title)).map(|id| {
                     self.projects.began_as(&id, title, task);
                     // The card survives a missing or changed startup program.
                     let terminal = startup(agent, executable, task, &choice).and_then(|program| self.open_new_workspace(client, &id, program, title)).unwrap_or(0);
@@ -234,7 +265,7 @@ impl Core {
                 })
             }
             // An earlier worker may send no title.
-            ["open-created", source, folder, _, agent, executable] => self.projects.remember_created(source, folder, "").map(|id| {
+            ["open-created", source, folder, _, agent, executable] => self.with_room(&[source], |projects, _| projects.remember_created(source, folder, "")).map(|id| {
                 let terminal = startup(agent, executable, None, &Default::default()).and_then(|program| self.open_new_workspace(client, &id, program, "")).unwrap_or(0);
                 if terminal != 0 && !self.is_run(client) {
                     self.note_start(folder, started(agent), Some(crate::projects::started::BRANCH));
@@ -249,7 +280,7 @@ impl Core {
                 match parts {
                     Some((parts, [agent, executable, title, after @ ..])) if crate::projects::first_after(after).is_some() => {
                         let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
-                        self.projects.remember_work(source, [start, place], parts.as_chunks::<2>().0, title).map(|(id, parts)| {
+                        self.with_room(&[source], |projects, _| projects.remember_work(source, [start, place], parts.as_chunks::<2>().0, title)).map(|(id, parts)| {
                             self.projects.began_as(&id, title, task);
                             // The row survives a missing or changed startup
                             // program.
@@ -270,7 +301,7 @@ impl Core {
             ["repository-join", row, id, folder] => self.join_repository(row, id, folder),
             _ => match self.begin_request(client, args) {
                 Some(answer) => answer,
-                None => self.projects.apply(args, &self.layout.workspaces).map(Reply::ProjectSnapshot),
+                None => self.with_room(args, |projects, opened| projects.apply(args, opened)).map(Reply::ProjectSnapshot),
             },
         };
         // One without a project kept as one: its Terminals come back after a
@@ -291,6 +322,42 @@ impl Core {
             Ok(reply) => reply,
             Err(reason) => Reply::Failed { reason },
         }
+    }
+
+    /// Looks whether another list of projects is there than this Core has, and
+    /// later again where there is none or it does not read. Once one is there
+    /// each Terminal is in the row that it has in that one, as where a Core
+    /// begins.
+    pub(super) fn look_for_projects(&mut self) {
+        if self.projects.look_again() {
+            keep_names(&mut self.projects, &mut self.layout);
+            let ids: Vec<u32> = self.terminals.keys().copied().filter(|&id| !self.aside(id)).collect();
+            for id in ids {
+                match self.layout.workspaces.get(&id).and_then(|row| self.row_now(row)) {
+                    Some(row) => drop(self.layout.workspaces.insert(id, row)),
+                    None => {
+                        let folder = self.layout.folder(id).map(String::from);
+                        folder.iter().for_each(|folder| self.remember_workspace(id, self.layout.opener(id), folder));
+                    }
+                }
+            }
+            self.keep_layout();
+        }
+        self.tell_mended();
+        if let Some(wait) = self.projects.looks_in() {
+            let _ = self.kq.after(TIMER, wait);
+        }
+    }
+
+    /// Has the list do what may need a place in it. Where it is full, work in a
+    /// project's own folder gives way of which nothing is open and that nobody
+    /// comes back to: none that is `named` in what is asked.
+    pub(super) fn with_room<T>(&mut self, named: &[&str], add: impl FnMut(&mut Catalog, &BTreeMap<u32, String>) -> Result<T, String>) -> Result<T, String> {
+        let (restore, mine) = (self.restore_path.as_deref(), self.owner);
+        // Where this Core began without the layout, what is open in which row
+        // is in what it left out, until it has come up.
+        let knows = self.back.left_out.is_none();
+        self.projects.with_room(&self.layout.workspaces, named, || awaited(restore, mine).filter(|_| knows), add)
     }
 
     /// Work without a project in `folder` as it is, begun with `program`: one
@@ -363,7 +430,7 @@ impl Core {
     /// or the folder's own, saved now where it was not, unless the folder is
     /// one for files of all kinds.
     pub(super) fn workspace_for(&mut self, parent: Option<u32>, folder: &str) -> Option<String> {
-        parent.and_then(|p| self.layout.workspaces.get(&p)).cloned().or_else(|| self.projects.remember(folder).ok())
+        parent.and_then(|p| self.layout.workspaces.get(&p)).cloned().or_else(|| self.with_room(&[], |projects, _| projects.remember(folder)).ok())
     }
 
     /// The workspace of a tab that the agent in Terminal `opener` opens in
@@ -371,13 +438,13 @@ impl Core {
     /// in the list. An agent's shell stands in scratch folders and clones too,
     /// and nobody asked for a project there.
     pub(super) fn workspace_beside(&mut self, opener: u32, folder: &str) -> Option<String> {
-        let Some(own) = self.layout.workspaces.get(&opener).cloned() else { return self.projects.at(folder).ok() };
+        let Some(own) = self.layout.workspaces.get(&opener).cloned() else { return self.with_room(&[], |projects, _| projects.at(folder)).ok() };
         // Another repository of its project is its own, and so is another row
         // of the folder it is in.
         if self.projects.project_for(&own, folder).is_some() {
             return Some(own);
         }
-        let there = self.projects.known_at(folder).ok().flatten();
+        let there = self.with_room(&[], |projects, _| projects.known_at(folder)).ok().flatten();
         there.filter(|there| self.projects.folder(there) != self.projects.folder(&own)).or(Some(own))
     }
 
@@ -393,7 +460,7 @@ impl Core {
     /// `program` of `profile`. With nothing open in it no list shows it, so
     /// what cannot start leaves none.
     fn share_folder(&mut self, client: RawFd, source: &str, title: &str, task: Option<&str>, program: Startup, profile: Option<String>) -> Result<Reply, String> {
-        let (id, title) = self.projects.share(source, title, task, &self.layout.workspaces)?;
+        let (id, title) = self.with_room(&[source], |projects, opened| projects.share(source, title, task, opened))?;
         self.projects.began_as(&id, &title, task);
         let terminal = self.open_workspace(client, &id, program).inspect_err(|_| drop(self.projects.apply(&["forget", &id], &self.layout.workspaces)))?;
         if !self.is_run(client)
@@ -607,7 +674,7 @@ impl Core {
         let through = profile.filter(|_| !chat).map(|profile| profile.id());
         let workspace = match within.map(str::to_owned).or_else(|| beside.and_then(|beside| self.layout.workspaces.get(&beside)).cloned()) {
             Some(its) => its,
-            None => self.projects.at(folder)?,
+            None => self.with_room(&[], |projects, _| projects.at(folder))?,
         };
         let opened = self.open_in(&argv, folder, &env, None, Some(&workspace), through.as_deref().map(crate::profiles::Through::plain));
         let terminal = opened.inspect_err(|_| self.leave_empty()).map_err(|e| match e.kind() {
@@ -640,7 +707,7 @@ impl Core {
         let exe = self.exe.to_str().ok_or("Use a UTF-8 executable path")?.to_owned();
         let own = crate::agents::Agent::offered(agent).map_or(agent, crate::agents::Agent::name);
         let through = crate::profiles::Through::plain(through.unwrap_or(own));
-        let workspace = self.projects.at(folder)?;
+        let workspace = self.with_room(&[], |projects, _| projects.at(folder))?;
         let opened = self.open_in(&[exe, "chat".into(), "--open".into(), chat.into()], folder, &env, None, Some(&workspace), Some(through));
         let terminal = opened
             .inspect_err(|_| self.leave_empty())

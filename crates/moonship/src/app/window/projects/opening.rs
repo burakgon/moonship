@@ -52,6 +52,37 @@ struct Asked {
 pub(in super::super) const SHOW_AFTER: Duration = Duration::from_millis(300);
 /// How high the notice of it is with one line, in points.
 const HIGH: f64 = 34.;
+/// What its buttons add to it where they stand under its words.
+const UNDER: f64 = 32.;
+
+/// What can be pressed beside what went wrong.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Beside {
+    /// To a computer that did not answer, once more.
+    Again,
+    /// On without a list of projects that does not read: with its last copy,
+    /// or with a new one.
+    Copy,
+    New,
+}
+
+impl Beside {
+    fn words(self) -> &'static str {
+        match self {
+            Beside::Again => crate::app::computers::TRY_AGAIN,
+            Beside::Copy => "Use the Last Copy",
+            Beside::New => "Start a New List",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Beside::Again => "again",
+            Beside::Copy => "copy",
+            Beside::New => "new",
+        }
+    }
+}
 // A cold login script can leave the kernel echoing input for most of
 // a second. A shell with an intentionally empty prompt must still work.
 const SILENT_SHELL_WAIT: Duration = Duration::from_millis(1200);
@@ -795,7 +826,7 @@ impl Viewer {
         view.cancel_paste();
         self.put_aside(view);
         self.fall_refused();
-        self.project_actions.again = None;
+        (self.project_actions.again, self.project_actions.recover) = (None, Default::default());
         self.project_actions.failure = Some(message.chars().filter(|c| !c.is_control()).take(512).collect());
         view.request_frame();
     }
@@ -819,7 +850,7 @@ impl Viewer {
         if self.blocking_dialog() || self.starting.writing() {
             return self.toast_failed(view, message);
         }
-        self.project_actions.again = None;
+        (self.project_actions.again, self.project_actions.recover) = (None, Default::default());
         self.project_actions.failure = Some(message.chars().filter(|c| !c.is_control()).take(512).collect());
         view.request_frame();
     }
@@ -831,25 +862,46 @@ impl Viewer {
         self.middle_open() || self.pull_page.is_some() || self.desk.page.is_some()
     }
 
-    /// The button that waits for a computer once more, where it is said that
-    /// this one did not answer.
-    fn again_button(&self) -> Option<Rect> {
-        self.project_actions.failure.as_ref().and(self.project_actions.again.as_ref())?;
-        let px = |n: f64| (self.glyphs.scale * n).round() as i32;
-        let area = self.opening_area(&self.opening_says().0).0;
-        let width = crate::app::look::button_wide(crate::app::computers::TRY_AGAIN, false, self.glyphs.scale);
-        Some(Rect { x: area.x + area.width - px(12. + 30. + 6.) - width, y: area.y + (area.height - px(26.)) / 2, width, height: px(26.) })
+    /// The buttons that stand beside what went wrong, the last first: the one
+    /// that waits for a computer once more, where it is said that this one did
+    /// not answer, or the ways to go on without a list that does not read.
+    fn beside_failure(&self) -> impl Iterator<Item = (Beside, i32)> + use<> {
+        let (failed, actions) = (self.project_actions.failure.is_some(), &self.project_actions);
+        let all = [(Beside::New, actions.recover.new), (Beside::Copy, actions.recover.copy), (Beside::Again, actions.again.is_some())];
+        let scale = self.glyphs.scale;
+        all.into_iter().filter(move |(_, there)| failed && *there).map(move |(what, _)| (what, crate::app::look::button_wide(what.words(), false, scale)))
     }
 
-    /// A press on it, which goes there again as the press before did.
-    fn again_input(&mut self, view: View, event: &Event) -> bool {
+    /// The same, where each is.
+    fn beside_buttons(&self) -> Vec<(Beside, Rect)> {
+        let px = |n: f64| (self.glyphs.scale * n).round() as i32;
+        let (area, _, under) = self.opening_area(&self.opening_says().0);
+        let mut end = area.x + area.width - px(if under { 8. } else { 12. + 30. + 6. });
+        let y = area.y + if under { area.height - px(26. + 8.) } else { (area.height - px(26.)) / 2 };
+        let placed = self.beside_failure().map(|(what, width)| {
+            let at = Rect { x: end - width, y, width, height: px(26.) };
+            end = at.x - px(6.);
+            (what, at)
+        });
+        placed.collect()
+    }
+
+    /// A press on one: it goes there again as the press before did, or on
+    /// without the list.
+    fn beside_input(&mut self, view: View, event: &Event) -> bool {
         let Event::Mouse(m) = event else { return false };
-        if m.kind != MouseKind::Down || m.button != 0 || !self.again_button().is_some_and(|r| r.contains(m.x, m.y)) {
+        if m.kind != MouseKind::Down || m.button != 0 {
             return false;
         }
-        self.project_actions.failure = None;
-        if let Some((computer, then)) = self.project_actions.again.take() {
-            self.go_again(view, computer, then);
+        let Some((what, _)) = self.beside_buttons().into_iter().find(|(_, r)| r.contains(m.x, m.y)) else { return false };
+        match what {
+            Beside::Again => {
+                self.project_actions.failure = None;
+                if let Some((computer, then)) = self.project_actions.again.take() {
+                    self.go_again(view, computer, then);
+                }
+            }
+            Beside::Copy | Beside::New => self.recover_projects(view, what == Beside::New),
         }
         view.request_frame();
         true
@@ -861,7 +913,7 @@ impl Viewer {
         if self.project_actions.failure.is_none() || !self.page_in_front() || !self.opening() {
             return false;
         }
-        if self.again_input(view, event) {
+        if self.beside_input(view, event) {
             return true;
         }
         let on_it = matches!(event, Event::Mouse(m) if self.opening_area(&self.opening_says().0).0.contains(m.x, m.y));
@@ -892,7 +944,7 @@ impl Viewer {
             // any focus changes that are already in flight.
             return false;
         }
-        if self.again_input(view, event) {
+        if self.beside_input(view, event) {
             return true;
         }
         if self.steps_input(view, event) {
@@ -1446,7 +1498,9 @@ impl Viewer {
     fn opening_says(&self) -> (String, bool) {
         if let Some(reason) = &self.project_actions.failure {
             let room = f64::from(self.main_workspace().width) / self.glyphs.scale - 24. - 84.;
-            return (sentences(reason, |words| Style::Tab.wide(words) <= room).into(), true);
+            // Who is to choose how to go on has to know all of it.
+            let choose = self.project_actions.recover.any();
+            return (sentences(reason, |words| choose || Style::Tab.wide(words) <= room).into(), true);
         }
         if let Some((says, _)) = self.given.says() {
             return (says, false);
@@ -1474,22 +1528,28 @@ impl Viewer {
     }
 
     /// A label near the foot of what is in front, and its lines; at its head
-    /// where an agent asks at the foot, whose answers it would hide.
-    fn opening_area(&self, says: &str) -> (Rect, Vec<String>) {
-        let again = self.project_actions.failure.as_ref().and(self.project_actions.again.as_ref());
-        let button = again.map_or(0, |_| crate::app::look::button_wide(crate::app::computers::TRY_AGAIN, false, self.glyphs.scale));
+    /// where an agent asks at the foot, whose answers it would hide. And whether
+    /// what can be pressed stands under the words: in a narrow window there is
+    /// no room beside them in which they could say why.
+    fn opening_area(&self, says: &str) -> (Rect, Vec<String>, bool) {
+        let gap = (self.glyphs.scale * 6.).round() as i32;
+        let button = (self.beside_failure().map(|(_, width)| width + gap).sum::<i32>() - gap).max(0);
         // The words begin at 34 and end 38 before "Esc", or 12 before the
-        // button, which stands 48 from the end.
+        // first button, the last of which stands 48 from the end.
         let beside = if button > 0 { 34. + 12. + 48. } else { 84. };
         // One whose steps are told has them under its line, which is one then.
         if let Some(area) = self.steps_area() {
             let room = area.width - (self.glyphs.scale * beside).round() as i32;
-            return (area, crate::app::tasks_page::lines_of(says, Style::Tab, room, 1, self.glyphs.scale));
+            return (area, crate::app::tasks_page::lines_of(says, Style::Tab, room, 1, self.glyphs.scale), false);
         }
-        let (area, lines) = self.said_at_foot(says, (self.glyphs.scale * beside).round() as i32 + button, HIGH);
+        let (mut area, mut lines) = self.said_at_foot(says, (self.glyphs.scale * beside).round() as i32 + button, HIGH);
+        let under = button > 0 && lines.len() > 2;
+        if under {
+            (area, lines) = self.said_at_foot(says, (self.glyphs.scale * 84.).round() as i32, HIGH + UNDER);
+        }
         let low = self.told_of().is_some_and(|job| job.asks() && job.question.as_ref().is_some_and(|asked| asked.low));
         let y = if low { self.main_workspace().y + (self.glyphs.scale * 16.).round() as i32 } else { area.y };
-        (Rect { y, ..area }, lines)
+        (Rect { y, ..area }, lines, under)
     }
 
     pub(in super::super) fn describe_opening(&self, rows: &mut String) {
@@ -1511,8 +1571,8 @@ impl Viewer {
         let (says, _) = self.opening_says();
         rows.push_str(&format!("opening {state} {} {says}\n", self.opening_area(&says).0));
         self.describe_steps(rows);
-        if let Some(button) = self.again_button() {
-            rows.push_str(&format!("button opening-again {button} {}\n", crate::app::computers::TRY_AGAIN));
+        for (what, button) in self.beside_buttons() {
+            rows.push_str(&format!("button opening-{} {button} {}\n", what.name(), what.words()));
         }
     }
 
@@ -1546,7 +1606,7 @@ impl Viewer {
         }
         let chrome = self.theme.chrome;
         let (says, wrong) = self.opening_says();
-        let (area, lines) = self.opening_area(&says);
+        let (area, lines, under) = self.opening_area(&says);
         card::small(area, 10., self.glyphs.scale, &self.theme, marks);
         let mut p = Paint { marks, scale: self.glyphs.scale };
         let area = Rect { height: p.px(HIGH), ..area };
@@ -1561,13 +1621,13 @@ impl Viewer {
         let x = area.x + p.px(34.);
         let end = area.x + area.width - p.px(12.);
         p.text(Rect { x: end - p.px(30.), width: p.px(30.), ..area }, "Esc", Style::Note, Align::End, chrome.tertiary);
-        let again = self.again_button();
-        let to = again.map_or(end - p.px(34.), |button| button.x - p.px(12.));
+        let buttons = self.beside_buttons();
+        let to = buttons.last().filter(|_| !under).map_or(end - p.px(34.), |(_, button)| button.x - p.px(12.));
         for (n, line) in lines.iter().enumerate() {
             p.text(Rect { x, y: area.y + p.px(super::super::link::LINE) * n as i32, width: to - x, ..area }, line, Style::Tab, Align::Start, chrome.label);
         }
-        if let Some(button) = again {
-            crate::app::look::button(&mut p, button, crate::app::computers::TRY_AGAIN, None, crate::app::look::Kind::Plain, crate::app::look::State::REST, &self.theme);
+        for (what, button) in buttons {
+            crate::app::look::button(&mut p, button, what.words(), None, crate::app::look::Kind::Plain, crate::app::look::State::REST, &self.theme);
         }
         self.draw_steps(&mut p);
     }

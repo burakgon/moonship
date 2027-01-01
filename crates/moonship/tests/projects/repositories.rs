@@ -390,6 +390,10 @@ fn a_list_with_section_four_is_read_by_a_window_from_before() {
             number(part, turns.len());
             part.extend(turns);
         }
+        // But for the one of which project each piece of work is that has a
+        // folder of its own (0.61.1).
+        let of_16 = |at: &usize| frame[*at..].starts_with(&[16, 0, 0, 0]) && frame[at + 4..].first_chunk().is_some_and(|len| at + 8 + u32::from_le_bytes(*len) as usize == frame.len());
+        let frame = &frame[..(0..frame.len()).find(of_16).unwrap_or(frame.len())];
         assert!(frame.ends_with(&last) || frame.ends_with(&whole), "{case}");
         // And one that asks for no more than the saved is told nothing of it.
         for word in ["with-tasks", "with-titles"] {

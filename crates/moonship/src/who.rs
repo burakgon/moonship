@@ -335,6 +335,8 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["value"], 3, Need::Person("read a project's variables")),
     line(Request::PROJECTS_TAG, &["relocate"], 3, Need::Person("move a project")),
     line(Request::PROJECTS_TAG, &["remove"], 2, Need::Person("remove a project")),
+    // A list that does not read is the person's to put aside.
+    line(Request::PROJECTS_TAG, &["recover"], 2, Need::Person("put the list of projects aside")),
     // Which repositories a project has: every agent started in it works in
     // all of them.
     line(Request::PROJECTS_TAG, &["repositories"], 3, Need::Person(REPOSITORIES)),

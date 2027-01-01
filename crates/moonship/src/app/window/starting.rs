@@ -97,6 +97,8 @@ pub(super) struct Starting {
     /// back before something was.
     pub(super) auto: bool,
     declined: bool,
+    /// It was said why an empty window has no projects, which is said once.
+    said_unread: bool,
     /// The page came by itself as the last session of its project closed,
     /// over this Terminal: as long as nothing was done on it, what is brought
     /// in front from elsewhere is shown instead.
@@ -362,8 +364,8 @@ impl Viewer {
             let mut aim = self.starting.aim_on(&computer);
             aim.take_at_hand(&self.world(), asked);
             self.compose(view, aim, None, To::Usual);
-        } else if let Some(reason) = bar.projects.error.clone() {
-            self.opening_failed(view, &reason);
+        } else if bar.projects.error.is_some() {
+            self.say_unread(view);
         } else {
             self.too_early(view, Early::Front);
         }
@@ -1415,6 +1417,12 @@ impl Viewer {
         if matches!(bar.window_holds(), sidebar::Holds::Workspace(_)) {
             return;
         }
+        // Nothing else in it says why it shows nothing.
+        if bar.projects.recover.any() && !self.starting.said_unread && !self.opening() && !self.has_dialog() {
+            self.starting.said_unread = true;
+            return self.say_unread(view);
+        }
+        self.starting.said_unread &= !bar.projects.ready;
         let calm = bar.projects.ready
             && !self.starting.declined
             && self.starting.card.is_none()

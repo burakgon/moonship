@@ -47,7 +47,7 @@ impl Core {
         let top = told.str("top").filter(|_| told.str("source").is_some());
         let known = top.and_then(|top| self.projects.ids().find(|id| self.projects.folder(id).as_deref() == Ok(top)).map(str::to_owned));
         let made = match top {
-            Some(top) if known.is_none() => Some(self.projects.remember_created(word("source"), top, word("title"))?),
+            Some(top) if known.is_none() => Some(self.with_room(&[word("source")], |projects, _| projects.remember_created(word("source"), top, word("title")))?),
             _ => None,
         };
         let within = made.clone().or(known);

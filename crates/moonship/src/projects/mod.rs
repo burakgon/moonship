@@ -51,7 +51,7 @@ pub(crate) mod turn;
 pub(crate) mod turning;
 pub(crate) mod variables;
 use crate::wire::{self, Reply, Request};
-pub(crate) use catalog::{Catalog, DAMAGED, Place, Snapshot, Without, kept_files, read_private, temps_now};
+pub(crate) use catalog::{Catalog, DAMAGED, FULL, Place, READABLE, Snapshot, Without, kept_files, read_private, temps_now};
 pub(crate) use creation::{First, creation_slot, first_after, in_each, open_created};
 pub(crate) use deletion::{Facts, untouched};
 pub(crate) use shipping::{CHANGED, ONLY_HERE, TEXT, UNPUSHED, UNSURE};
@@ -74,6 +74,8 @@ fn shipping_verb(verb: &str) -> bool {
         | "stage" | "unstage" | "stage-all" | "unstage-all" | "halves" | "stage-hunk" | "unstage-hunk" | "stage-lines" | "unstage-lines" | "discard-hunk" | "restore-hunk"
         | "log" | "revert" | "cherry-pick" | "checkout" | "stash" | "stashes" | "stash-apply" | "stash-drop" | "init" | "publish")
 }
+/// How the refusal begins of a computer whose list of projects does not read.
+pub(crate) const UNREAD: &str = "Cannot read Projects";
 /// How a Moonship that does not know a command answers, an earlier one too.
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
 /// Since 0.29: what a repository's own Git programs may run is allowed, and
@@ -341,6 +343,10 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         where a project's folder moved to, or use
                                         NEW; one that may be another repository
                                         asks first
+  recover [copy | new]                  where the list of projects does not read: why,
+                                        and what there is to go on with: the last copy
+                                        that reads, or a new list. The one that does
+                                        not read is kept beside it
   remove FOLDER [--look | KEY]          take a project out of Moonship: its rows and
                                         settings, once its tabs are closed; --look
                                         shows all that goes, and the key shown closes
@@ -977,7 +983,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     }
     let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["conversation" | "conversation-read", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["turn-look", _] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
-        || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left" | "coming" | "carry-look" | "carry-fits" | "abreast", _] | ["clones" | "repositories" | "places"] | ["look", ..] | ["value" | "left-file" | "repositories", _, _]);
+        || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left" | "coming" | "carry-look" | "carry-fits" | "abreast", _] | ["clones" | "repositories" | "places" | "recover"] | ["look", ..] | ["value" | "left-file" | "repositories", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
     ready(stream, Some(patience(remote, args))).map_err(|_| UPDATE)?;
     wire::send(stream, &frame).map_err(|_| fail)?;

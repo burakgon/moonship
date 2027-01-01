@@ -1544,8 +1544,10 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.row_of(id) else {
             // Deleted or taken off meanwhile, here or in another window.
-            let why = bar.projects.error.clone().filter(|_| !bar.projects.ready);
-            return self.opening_failed(view, why.as_deref().unwrap_or("This workspace is gone."));
+            if !bar.projects.ready && bar.projects.error.is_some() {
+                return self.say_unread(view);
+            }
+            return self.opening_failed(view, "This workspace is gone.");
         };
         if ws.main() && !ws.temp {
             let root = ws.root.clone();

@@ -12,7 +12,7 @@
 //! Which project a folder is of, where its agents start and which other
 //! repositories they have is asked here ([`of`], [`root_of`]), by what is
 //! kept, never by a mark inside a folder.
-use super::catalog::{FULL, STORAGE, UNREADABLE, gone, path_ok, read_private};
+use super::catalog::{FULL, STORAGE, UNREAD_AGAIN, UNREADABLE, gone, path_ok, read_private, text};
 use super::checkout::{self, describe};
 use super::valid_id;
 use crate::json::quoted;
@@ -127,18 +127,6 @@ struct Part {
     source: String,
 }
 
-fn count(r: &mut Reader<'_>, most: usize) -> Option<usize> {
-    r.u32().map(|n| n as usize).filter(|n| *n <= most)
-}
-
-fn path(r: &mut Reader<'_>) -> Option<String> {
-    r.str().filter(|folder| path_ok(folder))
-}
-
-fn id(r: &mut Reader<'_>) -> Option<String> {
-    r.str().filter(|id| valid_id(id))
-}
-
 impl Kept {
     #[cfg(test)]
     fn is_empty(&self) -> bool {
@@ -172,8 +160,8 @@ impl Kept {
         w.finish()
     }
 
-    /// None where it does not read, or names something twice: it is then
-    /// neither followed nor written over.
+    /// None where it ends before it has said all, or is of another version: it
+    /// is then neither followed nor written over.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader(bytes);
         if r.u32()? as usize != r.0.len() || r.u8()? != VERSION {
@@ -187,30 +175,34 @@ impl Kept {
         self.encode().split_off(5)
     }
 
+    /// The same again. What can be no project, work or repository, or stood
+    /// there before, is left out, and costs nothing else.
     pub fn read(section: &[u8]) -> Option<Self> {
-        let r = &mut Reader(section);
-        let projects = (0..count(r, MANY)?)
-            .map(|_| {
-                let root = path(r)?;
-                let listed = (0..count(r, MOST)?).map(|_| Some(Listed { id: id(r)?, folder: path(r)?, flags: r.u32()? })).collect::<Option<_>>()?;
-                Some(Project { root, listed })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let works = (0..count(r, MANY)?)
-            .map(|_| {
-                let (row, root, place) = (id(r)?, path(r)?, path(r)?);
-                let parts = (0..count(r, MOST)?).map(|_| Some(Part { id: id(r)?, folder: path(r)?, source: path(r)? })).collect::<Option<_>>()?;
-                Some(Work { row, start: String::new(), root, place, parts })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let mut later = Vec::new();
-        while !r.0.is_empty() {
-            later.push((r.u32()?, r.bytes()?.to_vec()));
+        let (r, mut kept, mut seen) = (&mut Reader(section), Self::default(), BTreeSet::new());
+        let mut first = |name: &String| seen.insert(name.clone());
+        let id = |bytes: &[u8]| text(bytes).filter(|id| valid_id(id));
+        let path = |bytes: &[u8]| text(bytes).filter(|path| path_ok(path));
+        for _ in 0..r.u32()? {
+            let (root, mut listed) = (path(r.bytes()?).filter(&mut first), Vec::new());
+            for _ in 0..r.u32()? {
+                let (own, folder, flags) = (id(r.bytes()?), path(r.bytes()?), r.u32()?);
+                listed.extend(own.zip(folder).filter(|(id, _)| root.is_some() && listed.len() < MOST && first(id)).map(|(id, folder)| Listed { id, folder, flags }));
+            }
+            kept.projects.extend(root.map(|root| Project { root, listed }));
         }
-        let mut seen = BTreeSet::new();
-        let once = projects.iter().all(|project| seen.insert(&project.root) && project.listed.iter().all(|listed| seen.insert(&listed.id)))
-            && works.iter().all(|work| seen.insert(&work.row) && work.parts.iter().all(|part| seen.insert(&part.id)));
-        once.then_some(Self { projects, works, later })
+        for _ in 0..r.u32()? {
+            let (row, root, place) = (id(r.bytes()?), path(r.bytes()?), path(r.bytes()?));
+            let (work, mut parts) = (row.zip(root.zip(place)).filter(|(row, _)| first(row)), Vec::new());
+            for _ in 0..r.u32()? {
+                let (own, folder, source) = (id(r.bytes()?), path(r.bytes()?), path(r.bytes()?));
+                parts.extend(own.zip(folder.zip(source)).filter(|(id, _)| work.is_some() && parts.len() < MOST && first(id)).map(|(id, (folder, source))| Part { id, folder, source }));
+            }
+            kept.works.extend(work.map(|(row, (root, place))| Work { row, start: String::new(), root, place, parts }));
+        }
+        while !r.0.is_empty() {
+            kept.later.push((r.u32()?, r.bytes()?.to_vec()));
+        }
+        Some(kept)
     }
 
     /// Tells each work the folder of its row, by the catalog's rows with
@@ -460,11 +452,13 @@ impl Kept {
         self.projects.retain(|project| !project.listed.is_empty());
     }
 
-    /// A folder moved: every path at it or below it follows.
-    fn moved(&mut self, from: &str, to: &str) {
+    /// A folder moved: every path at it or below it follows, but for a project
+    /// that `stays`.
+    fn moved(&mut self, from: &str, to: &str, stays: impl Fn(&str) -> bool) {
         let follow = |path: &mut String| follow(path, from, to);
+        let goes = |root: &mut String| if !stays(root) { follow(root) };
         for project in &mut self.projects {
-            follow(&mut project.root);
+            goes(&mut project.root);
             project.listed.iter_mut().for_each(|listed| follow(&mut listed.folder));
             // One that was added anew from there before is the same one.
             project.listed.sort_by_key(|listed| listed.has(TAKEN_OUT));
@@ -472,7 +466,7 @@ impl Kept {
             project.listed.retain(|listed| seen.insert(listed.folder.clone()));
         }
         for work in &mut self.works {
-            follow(&mut work.root);
+            goes(&mut work.root);
             follow(&mut work.start);
             follow(&mut work.place);
             for part in &mut work.parts {
@@ -600,7 +594,7 @@ pub(crate) fn follow(path: &mut String, from: &str, to: &str) {
 }
 
 /// Whether `folder` is `at` or below it, both whole paths.
-fn holds(at: &str, folder: &str) -> bool {
+pub(super) fn holds(at: &str, folder: &str) -> bool {
     Path::new(folder).starts_with(at)
 }
 
@@ -749,7 +743,6 @@ impl Store {
         store
     }
 
-    #[cfg(test)]
     pub fn is_unread(&self) -> bool {
         self.unread
     }
@@ -779,11 +772,13 @@ impl Store {
         self.save(next).unwrap_or(false)
     }
 
-    /// Tells whether anything at `from` or below it was kept.
-    pub fn moved(&mut self, from: &str, to: &str) -> bool {
+    /// What is kept of the folder `from`, or of one in it, is so of `to`, but
+    /// for a project that `stays`. Tells whether the disk has that; a file that
+    /// does not read stays as it is.
+    pub fn moved(&mut self, from: &str, to: &str, stays: impl Fn(&str) -> bool) -> bool {
         let mut next = self.kept.clone();
-        next.moved(from, to);
-        self.save(next).unwrap_or(false)
+        next.moved(from, to, stays);
+        self.unread || self.save(next).is_ok()
     }
 
     /// Puts the repository in `folder` into the project at `root`, where it
@@ -823,6 +818,10 @@ impl Store {
         let bytes = next.encode();
         if bytes.len() > MAX_BYTES || next.projects.len() > MANY || next.works.len() > MANY {
             return Err(FULL.into());
+        }
+        // Nobody knows it any more where the next Core finds less in it.
+        if Kept::decode(&bytes).is_none_or(|back| back.encode() != bytes) {
+            return Err(UNREAD_AGAIN.into());
         }
         restore::keep(path, &bytes).map_err(|_| STORAGE)?;
         self.kept = next;
@@ -1014,30 +1013,36 @@ pub(super) mod tests {
         assert_eq!(read, later);
         assert_eq!(read.encode(), bytes);
         // Also after a change of the rest.
-        read.moved("/dev/server", "/dev/engine");
+        read.moved("/dev/server", "/dev/engine", |_| false);
         let next = Kept::decode(&read.encode()).unwrap();
         assert_eq!((next.projects[0].listed[0].flags, next.projects[0].listed[0].folder.as_str()), (0x8000_0008, "/dev/engine"));
         assert_eq!(next.later, later.later);
     }
 
     #[test]
-    fn what_is_not_as_it_should_be_does_not_read() {
+    fn what_can_be_none_costs_nothing_else_and_what_is_cut_short_does_not_read() {
         let good = full();
         let whole = good.encode();
-        let refused = |change: &dyn Fn(&mut Kept)| {
-            let mut kept = good.clone();
-            change(&mut kept);
-            assert_eq!(Kept::decode(&kept.encode()), None);
+        // What is wrong with a file, and all that is left out of it for that.
+        let costs = |wrong: &dyn Fn(&mut Kept), only: &dyn Fn(&mut Kept)| {
+            let (mut kept, mut left) = (good.clone(), good.clone());
+            wrong(&mut kept);
+            only(&mut left);
+            assert_eq!(Kept::decode(&kept.encode()), Some(left));
         };
-        refused(&|kept| kept.projects[0].listed[1].id = id(0xa1));
-        refused(&|kept| kept.works[0].parts[0].id = id(0xb1));
-        refused(&|kept| kept.works[1].row = id(0x01));
-        refused(&|kept| kept.projects[1].root = "/dev/web".into());
-        refused(&|kept| kept.projects[0].listed[0].id = "a1".into());
-        refused(&|kept| kept.projects[0].listed[0].folder = "server".into());
-        refused(&|kept| kept.works[0].place = "/w/fix\n".into());
-        refused(&|kept| kept.works[0].parts[0].source = "/w/\u{202e}x".into());
-        refused(&|kept| kept.projects[0].listed = (0..=MOST as u8).map(|n| listed(n, "/dev/server", 0)).collect());
+        let second = |kept: &mut Kept| drop(kept.projects[0].listed.remove(1));
+        let first = |kept: &mut Kept| drop(kept.projects[0].listed.remove(0));
+        let part = |kept: &mut Kept| kept.works[0].parts.clear();
+        costs(&|kept| kept.projects[0].listed[1].id = id(0xa1), &second);
+        costs(&|kept| kept.works[0].parts[0].id = id(0xb1), &part);
+        costs(&|kept| kept.works[1].row = id(0x01), &|kept| kept.works.truncate(1));
+        costs(&|kept| kept.projects[1].root = "/dev/web".into(), &|kept| kept.projects.truncate(1));
+        costs(&|kept| kept.projects[0].listed[0].id = "a1".into(), &first);
+        costs(&|kept| kept.projects[0].listed[0].folder = "server".into(), &first);
+        costs(&|kept| kept.works[0].place = "/w/fix\n".into(), &|kept| drop(kept.works.remove(0)));
+        costs(&|kept| kept.works[0].parts[0].source = "/w/\u{202e}x".into(), &part);
+        let many = |most: usize| move |kept: &mut Kept| kept.projects[0].listed = (0..most as u8).map(|n| listed(0x40 + n, "/dev/server", 0)).collect();
+        costs(&many(MOST + 1), &many(MOST));
         // Cut short anywhere, longer than it says, or of another version.
         for end in 0..whole.len() {
             assert_eq!(Kept::decode(&whole[..end]), None, "{end}");
@@ -1054,6 +1059,13 @@ pub(super) mod tests {
         kept.works.clear();
         kept.projects.truncate(1);
         kept.projects[0].root = root.into();
+        kept.encode()
+    }
+
+    /// The same, where another has been written that can be none.
+    pub fn of_one_and_a_wrong_one(root: &str) -> Vec<u8> {
+        let mut kept = Kept::decode(&of_one(root)).unwrap();
+        kept.projects[0].listed.insert(1, listed(0xd1, "/dev/two\nlines", 0));
         kept.encode()
     }
 
@@ -1187,7 +1199,7 @@ pub(super) mod tests {
             let mut store = Store::load(Some(file.clone()), &rows);
             assert!(store.unread && store.kept().is_empty());
             assert!(store.save(full()).is_err_and(|why| why.starts_with(UNREAD) && why.ends_with("/restore.projects.repositories")));
-            assert!(!store.moved("/dev", "/work"));
+            store.moved("/dev", "/work", |_| false);
             assert_eq!(std::fs::read(&file).unwrap(), bytes);
         }
         // One that others may read is none of Moonship's.
@@ -1211,7 +1223,7 @@ pub(super) mod tests {
         let file = dir.join("restore.projects.repositories");
         let mut store = Store::load(Some(file.clone()), &[]);
         store.follow(&[]);
-        assert!(!store.moved("/dev", "/work") && !file.exists());
+        assert!(store.moved("/dev", "/work", |_| false) && !file.exists(), "there is nothing to write");
         assert_eq!(store.save(full()), Ok(true));
         assert_eq!(std::fs::read(&file).unwrap(), full().encode());
         std::fs::remove_dir_all(dir).unwrap();
@@ -1220,15 +1232,19 @@ pub(super) mod tests {
     #[test]
     fn a_folder_that_moved_takes_every_path_below_it_along() {
         let mut kept = full();
-        kept.moved("/dev", "/work");
+        kept.moved("/dev", "/work", |_| false);
         assert_eq!(kept.projects[1].root, "/work/acme");
         assert_eq!(kept.projects[1].listed[0].folder, "/work/acme/web");
         assert_eq!((kept.works[0].root.as_str(), kept.works[0].parts[0].source.as_str()), ("/work/web", "/work/server"));
         assert_eq!((kept.works[0].place.as_str(), kept.works[0].parts[0].folder.as_str()), ("/w/web/fix", "/w/web/fix/server"));
         // A name that only begins alike is another folder.
         let before = kept.clone();
-        kept.moved("/work/acm", "/x");
+        kept.moved("/work/acm", "/x", |_| false);
         assert_eq!(kept, before);
+        // A project in it that is told by itself stays one until then.
+        kept.moved("/work", "/x", |root| root == "/work/web");
+        assert_eq!([&kept.projects[0].root, &kept.works[0].root, &kept.projects[1].root], ["/work/web", "/work/web", "/x/acme"]);
+        assert_eq!(kept.projects[1].listed[0].folder, "/x/acme/web");
     }
 
     #[test]

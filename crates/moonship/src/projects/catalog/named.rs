@@ -55,7 +55,7 @@ impl Data {
         let mut told = || {
             let n = r.u32().filter(|&bots| bots == 0).and_then(|_| r.u32())? as usize;
             let id = |r: &mut Reader<'_>| r.str().filter(|id| super::super::valid_id(id));
-            (n <= MAX_WORKSPACES).then(|| (0..n).map(|_| id(&mut r)).collect::<Option<BTreeSet<_>>>())?
+            (n <= READABLE).then(|| (0..n).map(|_| id(&mut r)).collect::<Option<BTreeSet<_>>>())?
         };
         let told = told();
         let right = if told.is_some() { !zeros(r.0) } else { Reader(after).u32() != Some(0) || after.len() == 4 };

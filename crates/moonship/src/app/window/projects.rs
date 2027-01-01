@@ -16,9 +16,60 @@ pub(super) struct ProjectActions {
     /// Where that is about a computer that was waited for: what it was waited
     /// for with, for the button that tries it again.
     pub(super) again: Option<(String, computers::Then)>,
+    /// Where it is about a list of projects that does not read: the ways to go
+    /// on without that, and the answer to the one that was pressed.
+    recover: crate::app::projects::Recover,
+    recovering: Option<mpsc::Receiver<Result<String, String>>>,
 }
 
 impl Viewer {
+    /// Says why the projects of the computer in front are not known, with what
+    /// can be done about a list that does not read.
+    pub(super) fn say_unread(&mut self, view: View) {
+        let Some((why, recover)) = self.bar.as_ref().and_then(|bar| Some((bar.projects.error.clone()?, bar.projects.recover))) else { return };
+        self.opening_failed(view, &why);
+        self.project_actions.recover = recover;
+    }
+
+    /// Goes on without that list, as the person chose. What came of it its
+    /// computer tells everybody, as it stands there from then on.
+    fn recover_projects(&mut self, view: View, new: bool) {
+        if self.project_actions.recovering.is_some() {
+            return;
+        }
+        let (tx, answer) = mpsc::channel();
+        let (route, waker) = (self.connection.clone(), view.waker());
+        let asking = std::thread::Builder::new().name("recover-projects".into()).spawn(move || {
+            if tx.send(crate::app::projects::request(&route, &["recover", if new { "new" } else { "copy" }])).is_ok() {
+                waker.wake();
+            }
+        });
+        match asking {
+            Ok(_) => self.project_actions.recovering = Some(answer),
+            Err(_) => self.opening_failed(view, crate::projects::CHECK),
+        }
+    }
+
+    /// Takes what came of it.
+    pub(super) fn tend_recovering(&mut self, view: View) {
+        let told = match self.project_actions.recovering.as_ref().map(mpsc::Receiver::try_recv) {
+            None | Some(Err(mpsc::TryRecvError::Empty)) => return,
+            Some(told) => told.unwrap_or_else(|_| Err(crate::projects::CHECK.into())),
+        };
+        self.project_actions.recovering = None;
+        match told {
+            Ok(_) => {
+                (self.project_actions.failure, self.project_actions.recover) = (None, Default::default());
+                if let Some(bar) = &mut self.bar {
+                    bar.projects.refresh();
+                }
+                view.waker().wake();
+            }
+            Err(why) => self.opening_failed(view, &why),
+        }
+        view.request_frame();
+    }
+
     /// A new library opens no shell: the page new work starts on stands
     /// there, asking for a folder, and ⌘T opens one. Until the list is
     /// known, nothing is shown in its place.

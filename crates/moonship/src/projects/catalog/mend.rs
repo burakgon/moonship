@@ -13,6 +13,7 @@ use super::super::theirs;
 use super::super::tools::tilde;
 use super::*;
 use crate::core::KeptFile;
+use crate::fall;
 use crate::notifications::{Kind, New};
 
 /// The list, and what stands beside it. The first two are the rows, and
@@ -71,6 +72,14 @@ fn reads(n: usize, bytes: &[u8]) -> bool {
     }
 }
 
+/// What file `n` still says, where something in it can be none. Of the rows and
+/// their names that is seen as they are taken, and the other two are right again
+/// by themselves: what a row has of ports, and its place, can be given anew.
+fn rest(n: usize, bytes: &[u8]) -> Option<Vec<u8>> {
+    let kept = (n == REPOSITORIES).then_some(bytes).and_then(Kept::decode)?;
+    Some(kept.encode()).filter(|rest| rest != bytes)
+}
+
 /// The list at `list` and what stands beside it, each with what tells whether it
 /// says something to this version. One that is damaged is put right, and the
 /// person's own repositories are moved from where they once were kept.
@@ -92,15 +101,6 @@ fn take(data: &mut Data, n: usize, bytes: &[u8]) -> Option<Told> {
     let told = data.decode_names(bytes);
     data.given.extend(given);
     told
-}
-
-/// A file that others may read is the person's all the same, as one that came
-/// from another computer or out of a backup: it is theirs alone from now on.
-fn close(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if path.symlink_metadata().is_ok_and(|meta| meta.is_file() && meta.uid() == crate::sys::uid() && meta.mode() & 0o077 != 0) {
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
 }
 
 /// From 0.50 to 0.54 the list of the person's repositories on GitHub was kept
@@ -140,6 +140,7 @@ pub(super) fn mend(list: &Path) -> Result<Mended, PathBuf> {
         found.push(match read_private(path, MAX_BYTES) {
             Ok(None) => Found::Missing,
             Ok(Some(bytes)) if !whole(n, &bytes) || bytes.is_empty() && flushed(n).is_some_and(|copy| !copy.is_empty()) => Found::Damaged(bytes),
+            Ok(Some(bytes)) if rest(n, &bytes).is_some() => Found::Damaged(bytes),
             Ok(Some(bytes)) if n > NAMES || reads(n, &bytes) => Found::Whole(bytes),
             Err(_) if n > NAMES => Found::Closed,
             _ => return Err(path.clone()),
@@ -176,9 +177,17 @@ pub(super) fn mend(list: &Path) -> Result<Mended, PathBuf> {
         };
         fates.insert(n, fate);
     }
+    // Of a list that did not read whole nobody knows who left it.
+    let left = matches!(found[LIST], Found::Whole(_)) && !fates.contains_key(&LIST) && moving::left(list, &mut data);
     data.name_nameless();
-    let copies: BTreeMap<usize, Option<Vec<u8>>> = (NAMES + 1..FILES.len()).filter(|n| matches!(found[*n], Found::Damaged(_))).map(|n| (n, flushed(n))).collect();
-    fates.extend(copies.iter().map(|(n, copy)| (*n, if copy.is_some() { Fate::Copied } else { Fate::Anew })));
+    let mut copies: BTreeMap<usize, Option<Vec<u8>>> = BTreeMap::new();
+    for (n, found) in found.iter().enumerate().skip(NAMES + 1) {
+        let Found::Damaged(bytes) = found else { continue };
+        let copy = flushed(n).filter(|copy| rest(n, copy).is_none());
+        let fate = if copy.is_some() { Fate::Copied } else if rest(n, bytes).is_some() { Fate::Partly } else { Fate::Anew };
+        fates.insert(n, fate);
+        copies.insert(n, copy.or_else(|| rest(n, bytes)));
+    }
     // A list that somebody took away is none, and what is beside it is kept
     // for whoever wants it back.
     let holds = |n: usize| matches!(&found[n], Found::Whole(bytes) if holds(n, bytes));
@@ -196,14 +205,14 @@ pub(super) fn mend(list: &Path) -> Result<Mended, PathBuf> {
     }
     aside.retain(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_file()));
     let put = if aside.is_empty() { Ok(String::new()) } else { put_aside(list, &aside) };
-    let cut = found.iter().any(|found| matches!(found, Found::Damaged(_)));
+    let cut = found.iter().enumerate().any(|(n, found)| matches!(found, Found::Damaged(bytes) if rest(n, bytes).is_none()));
     let told = (!fates.is_empty()).then(|| says(&paths, &fates, cut, put.as_deref().ok()));
     let stays = put.is_err();
     let stands = put.and_then(|_| {
         copies.iter().rev().try_for_each(|(&n, copy)| begin(&paths[n], copy.as_deref()))?;
         // The rows last: until they are there, the next start does it all
         // again. Two works that had one name have one each without a word.
-        if fewer || righted {
+        if fewer || righted || left {
             begin(&paths[NAMES], Some(&data.encode_names()))?;
         }
         // From here on it is there, and holds none where it was away.
@@ -216,6 +225,8 @@ pub(super) fn mend(list: &Path) -> Result<Mended, PathBuf> {
         // What is known of them goes on all the same: a disk that is full, or
         // that nobody can write, keeps nobody from their projects.
         eprintln!("moonship: the files of Projects are not put right: {e}");
+    } else {
+        moving::all_left(list);
     }
     for (n, path) in paths.iter().enumerate() {
         if matches!(found[n], Found::Whole(_)) && !fates.contains_key(&n) {
@@ -243,7 +254,7 @@ pub(super) fn begin(path: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
         return restore::keep(path, bytes);
     }
     for path in [beside(path, restore::FLUSHED), path.to_owned()] {
-        match std::fs::remove_file(path) {
+        match fall::step("remove", &path).and_then(|()| std::fs::remove_file(path)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
@@ -251,6 +262,31 @@ pub(super) fn begin(path: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
     // It is gone for everybody, and can no more be said to be there.
     let _ = restore::flush_folder(path);
     Ok(())
+}
+
+/// The last copy of `file`, one of the two that hold the rows of `list`, that
+/// this version reads.
+pub(super) fn copy_of(file: &Path, list: Option<&Path>) -> Option<Vec<u8>> {
+    let n = if Some(file) == list { LIST } else { NAMES };
+    read_private(&beside(file, restore::FLUSHED), MAX_BYTES).ok().flatten().filter(|bytes| !bytes.is_empty() && whole(n, bytes) && reads(n, bytes))
+}
+
+/// Goes on without `unread`, one of the two files that hold the rows: with
+/// `copy` in its place, or with none. What it is called from then on. With a
+/// list that begins anew everything that follows the rows goes aside too.
+pub(super) fn begin_without(list: &Path, unread: &Path, copy: Option<&[u8]>) -> io::Result<PathBuf> {
+    let anew = unread == list && copy.is_none();
+    let all = FILES.iter().map(|ending| beside(list, ending)).flat_map(|file| [beside(&file, restore::FLUSHED), file]);
+    let ending = put_aside(list, &all.filter(|file| file != unread && anew && file.symlink_metadata().is_ok()).collect::<Vec<_>>())?;
+    let kept = beside(unread, &ending);
+    // One that nobody can read, or that is somebody else's, has no second name
+    // everywhere: it takes the other one.
+    std::fs::hard_link(unread, &kept).or_else(|_| std::fs::rename(unread, &kept))?;
+    if anew {
+        FILES[NAMES..].iter().try_for_each(|ending| begin(&beside(list, ending), None))?;
+    }
+    begin(unread, copy.or(anew.then(|| Data::default().encode()).as_deref()))?;
+    Ok(kept)
 }
 
 /// Gives each of these files another name beside its own, with one ending
@@ -528,6 +564,25 @@ mod tests {
         std::fs::remove_dir_all(lab).unwrap();
     }
 
+    /// The same of the repositories that projects have beside their own: what is
+    /// wrong is put aside with the file as it was, which is said once.
+    #[test]
+    fn a_repository_that_can_be_none_costs_no_other() {
+        let lab = of_a_person("mend-repository");
+        let right = held(&lab, ".repositories").unwrap();
+        let wrong = super::super::super::repositories::tests::of_one_and_a_wrong_one("/work/orbit");
+        for (n, copy) in [(1, &wrong), (2, &right)] {
+            private(&at(&lab, ".repositories"), &wrong);
+            private(&at(&lab, ".repositories.flushed"), copy);
+            let catalog = opened(&lab);
+            let told = catalog.mended.as_ref().unwrap();
+            assert!(told.body.contains(if n == 1 { "what could still be read of it" } else { "the last good copy of restore.projects.repositories" }) && !told.body.contains("power cut"), "{told:?}");
+            assert_eq!((held(&lab, ".repositories"), held(&lab, ".repositories.flushed"), held(&lab, &format!(".repositories.aside-{n}"))), (Some(right.clone()), Some(right.clone()), Some(wrong.clone())));
+            assert!(opened(&lab).mended.is_none());
+        }
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
     /// Whatever can be wrong with a row, in either file: it is left out, or has
     /// another name, and every other is there.
     #[test]
@@ -544,7 +599,7 @@ mod tests {
             vec![other("")],
             vec![other("not an id at all")],
             vec![own('e', &"/work".repeat(1000))],
-            (0..MAX_WORKSPACES).map(|n| Workspace { id: format!("{n:032x}"), ..own('e', &format!("/work/{n}")) }).collect(),
+            (0..READABLE).map(|n| Workspace { id: format!("{n:032x}"), ..own('e', &format!("/work/{n}")) }).collect(),
         ];
         for (case, wrong) in rows.into_iter().enumerate() {
             let lab = of_a_person("mend-row");
@@ -558,7 +613,7 @@ mod tests {
             assert!(told.body.contains("goes on with what could still be read of it") && !told.body.contains("power cut"), "{told:?}");
             assert!(ids(&catalog).starts_with(&['a']) && held(&lab, ".aside-1") == Some(list), "case {case}: {:?}", ids(&catalog));
             // Of more than there can be the last are left out.
-            assert!(case == 8 && catalog.data.workspaces.len() == MAX_WORKSPACES || ids(&catalog) == ['a', 'b', 'c'], "case {case}: {:?}", ids(&catalog));
+            assert!(case == 8 && catalog.data.workspaces.len() == READABLE || ids(&catalog) == ['a', 'b', 'c'], "case {case}: {:?}", ids(&catalog));
             // It is said once.
             let next = opened(&lab);
             assert!(next.mended.is_none() && next.data == catalog.data, "case {case}");
@@ -763,7 +818,7 @@ mod tests {
             let before = FILES.map(|file| (held(&lab, file), held(&lab, &format!("{file}.flushed"))));
             let mut catalog = opened(&lab);
             let refused = catalog.apply(&["list"], &BTreeMap::new()).map(drop).unwrap_err();
-            assert!(refused.starts_with("Cannot read Projects.") && refused.ends_with(&format!("/restore.projects{file}")), "{refused}");
+            assert!(refused.starts_with("Cannot read Projects: ") && refused.contains(&format!("/restore.projects{file} was written by a later version of Moonship.")), "{refused}");
             assert!(catalog.mended.is_none() && asides(&lab) == 0);
             assert!(before == FILES.map(|file| (held(&lab, file), held(&lab, &format!("{file}.flushed")))), "{file:?}");
             std::fs::remove_dir_all(lab).unwrap();

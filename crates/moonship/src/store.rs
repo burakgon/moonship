@@ -318,7 +318,7 @@ impl Store {
     /// The file itself: where a link leads, also one over another. A person
     /// keeps such files in a folder of their own, and a link that is written
     /// over is one they have no more.
-    fn itself(&self) -> Result<PathBuf, Trouble> {
+    pub(crate) fn itself(&self) -> Result<PathBuf, Trouble> {
         match self.path.canonicalize() {
             Ok(path) => return Ok(path),
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(Trouble::new(&self.path, Why::Unread(words(&e)))),

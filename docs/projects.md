@@ -1057,6 +1057,7 @@ moonship projects publish FOLDER private|public [NAME]
 moonship projects cleanup FOLDER|all
 moonship projects locate FOLDER
 moonship projects relocate FOLDER NEW [--anyway]
+moonship projects recover [copy | new]
 moonship projects remove FOLDER [--look | KEY]
 ```
 
@@ -1582,6 +1583,11 @@ moonship projects remove FOLDER [--look | KEY]
   exactly those Terminals and does the rest, all of it at once; where
   something changed since the look, nothing is done and it says so. Without
   either it refuses while a Terminal of the project is open.
+- `recover` says why the list of projects cannot be read, as `why` and `file`,
+  and which ways there are to go on without that file: `copy`, with the last copy
+  of it that can be read, and `new`, with a new list. `recover copy` and `recover
+  new` do it, and answer in `kept` what the file is called from then on. Only a
+  person may ask for either.
 - After a lost connection look at `list` before you repeat a command.
 
 A computer with an earlier Moonship starts from the branch that is checked
@@ -1595,7 +1601,10 @@ Workspace IDs, receipts and Terminal numbers belong to that host.
 
 The Core writes private files beside Restore in
 `$XDG_STATE_HOME/moonship` or `~/.local/state/moonship`.
-`restore.projects` holds up to 1,024 workspaces within 1 MiB.
+`restore.projects` holds up to 1,024 workspaces within 1 MiB. Where new work
+needs a place in a full one, work in a project's own folder that is closed gives
+way, the oldest first, and what you gave a name last of all: never work with a
+tab, also one that waits to come back after a restart, and none that a task made.
 `restore.projects.names` holds the names of workspaces, which of them you
 gave yourself, and the workspaces that share a folder, and is not there where
 there is nothing of these. `restore.projects.order` holds the order
@@ -1610,6 +1619,13 @@ has several, and is not there until a repository is added or found. An
 earlier Moonship leaves it alone, takes such a workspace for a folder of
 yours and deletes nothing of it; one of another version is left as it
 is, and each project goes on with one repository.
+`restore.projects.roots` holds which project a workspace with a folder of its
+own is of, by which it stays with that project while its folder or the
+project's is away, moved or deleted. An earlier Moonship leaves it alone, and
+lists such a workspace as a project of its own. `restore.projects.moving` is
+there only while a project goes to another folder, and says from where to where,
+and `restore.projects.leaving` while one leaves with work in its folder, and
+says who leaves: the next start finishes what was not done.
 `restore.projects.github` holds your list of repositories on GitHub as it
 was asked for last, for ten minutes; before 0.55 it was kept under the name
 above, and the next start took that file for damaged.
@@ -1690,10 +1706,17 @@ back to one, copy all of them somewhere, put the file in place under its own
 name and end the Core: the next one reads it, and the Terminals go on. One that
 others may read, as a backup can leave it, is for you alone from then on.
 
-A whole file of a later version stays as it is, and `projects` says which
-file it is. Until it can be read nothing is written over it, and nothing is
+A whole file of a later version stays as it is, as does one that the disk does
+not hand out, and `projects` says which file it is and why. Until it can be read
+nothing is written over it, and nothing is
 forgotten because the list does not name it: each tab keeps the workspace it
-belongs to, and what you marked or muted stays so. Before 0.61.1 one entry
+belongs to, and what you marked or muted stays so. The Core asks for it again by
+itself, and so for a list that was not there as it started, as where the disk
+with your files comes a moment later: once it can be read your projects are
+there, with what you began meanwhile. If it never can, New Work has **Use the
+Last Copy** and **Start a New List** below that sentence, and on the command
+line `recover` does the same: the file that cannot be read is kept beside the
+new one, under a name that is told. Nothing of the kind is done by itself. Before 0.61.1 one entry
 that could not be read had the same end, and so had two workspaces of one
 folder by the same name, which every version from 0.50.2 on could write.
 

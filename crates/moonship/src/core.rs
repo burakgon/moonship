@@ -1371,6 +1371,7 @@ impl Core {
         self.begin_set_up();
         self.begin_looking();
         self.tell_mended();
+        self.look_for_projects();
         self.tell_what_fell();
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
@@ -1463,6 +1464,7 @@ impl Core {
             (sys::EVFILT_TIMER, _) if ev.ident == pages::TIMER => self.window_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == KEEP => self.restore_changed = true,
             (sys::EVFILT_TIMER, _) if ev.ident == alerts::TIMER => self.phones.wakes(),
+            (sys::EVFILT_TIMER, _) if ev.ident == projects::TIMER => self.look_for_projects(),
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
         }

@@ -681,6 +681,8 @@ mod waiting;
 mod carried;
 #[path = "projects/abreast.rs"]
 mod abreast;
+#[path = "projects/away.rs"]
+mod away;
 
 // For the programs the tests write, which they run at once.
 #[path = "versions/stand_ins.rs"]

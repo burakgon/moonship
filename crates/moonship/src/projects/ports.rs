@@ -2,7 +2,7 @@
 //! servers of two of them run at once (ADR 0056). The Core gives them, and
 //! is the only writer of the private file that keeps them; the worker tells
 //! which of them something has.
-use super::catalog::{path_ok, read_private};
+use super::catalog::{path_ok, read_private, text};
 use crate::restore;
 use crate::wire::{Reader, Writer};
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,8 +38,6 @@ const KNOWN: [u16; 14] = [
 ];
 const VERSION: u8 = 1;
 const MAX_BYTES: usize = 1 << 20;
-/// No version gives more folders ports than there are tens.
-const MOST: usize = ((END - FIRST) / TEN) as usize;
 const NONE_LEFT: &str = "No other ports are free on this computer.";
 pub(super) const NONE: &str = "This workspace has no ports of its own.";
 const NOT_KEPT: &str = "Cannot save this workspace’s ports. Check your Moonship state folder.";
@@ -158,10 +156,12 @@ impl Data {
             return None;
         }
         let given = read_tens(&mut r)?;
-        let n = r.u32()? as usize;
-        let freed: Vec<u16> = (0..Some(n).filter(|n| *n <= MOST)?).map(|_| ten(&mut r)).collect::<Option<_>>()?;
-        let mut seen = BTreeSet::new();
-        (r.0.is_empty() && given.values().chain(&freed).all(|first| seen.insert(*first))).then_some(Self { given, freed })
+        let mut seen: BTreeSet<u16> = given.values().copied().collect();
+        let mut freed = Vec::new();
+        for _ in 0..r.u32()? {
+            freed.extend(ten(r.u32()?).filter(|first| seen.insert(*first)));
+        }
+        r.0.is_empty().then_some(Self { given, freed })
     }
 }
 
@@ -181,14 +181,27 @@ pub(super) struct Ports {
     /// None where the catalog did not read: then nothing is given.
     path: Option<PathBuf>,
     data: Data,
+    /// The file is there and could not be read.
+    unread: bool,
 }
 
 impl Ports {
     /// What an earlier Core gave. Numbers can be given anew, so a file that
-    /// does not read is no reason to give none.
+    /// does not say them is no reason to give none.
     pub fn load(path: Option<PathBuf>) -> Self {
-        let read = path.as_ref().and_then(|path| read_private(path, MAX_BYTES).ok().flatten()).and_then(|bytes| Data::decode(&bytes));
-        Self { path, data: read.unwrap_or_default() }
+        let read = path.as_deref().map_or(Ok(None), |path| read_private(path, MAX_BYTES));
+        let unread = read.is_err();
+        let data = read.ok().flatten().and_then(|bytes| Data::decode(&bytes)).unwrap_or_default();
+        Self { path, data, unread }
+    }
+
+    /// One that could not be read is asked for again before anything is given
+    /// or freed: a folder would have another ten than the one it has in it.
+    fn reads(&mut self) -> bool {
+        if self.unread {
+            *self = Self::load(self.path.take());
+        }
+        !self.unread
     }
 
     pub fn tens(&self) -> &Tens {
@@ -199,6 +212,9 @@ impl Ports {
     /// the next of which `taken` holds of none. None where none is left, or
     /// it cannot be kept: after a restart it would be another.
     pub fn give(&mut self, folder: &str, taken: impl Fn(u16) -> bool) -> Option<u16> {
+        if !self.reads() {
+            return None;
+        }
         if let Some(first) = self.data.given.get(folder) {
             return Some(*first);
         }
@@ -218,9 +234,25 @@ impl Ports {
         if self.save(data) { Ok(first) } else { Err(NOT_KEPT.into()) }
     }
 
+    /// The folder `from` is at `to` now: those in it have the tens they had.
+    /// Tells whether the disk has that.
+    pub fn moved(&mut self, from: &str, to: &str) -> bool {
+        if !self.reads() {
+            return false;
+        }
+        let goes = |(folder, first): (&String, &u16)| {
+            let mut folder = folder.clone();
+            super::repositories::follow(&mut folder, from, to);
+            (folder, *first)
+        };
+        let given: Tens = self.data.given.iter().map(goes).collect();
+        given == self.data.given || self.save(Data { given, freed: self.data.freed.clone() })
+    }
+
     /// Frees the ten of each folder that `stays` does not hold of. Where
     /// that cannot be written, the next Core does it as it loads.
     pub fn sweep(&mut self, stays: impl Fn(&str) -> bool) {
+        self.reads();
         let (given, gone): (Tens, Tens) = self.data.given.clone().into_iter().partition(|(folder, _)| stays(folder));
         if !gone.is_empty() {
             let freed = self.data.freed.iter().copied().chain(gone.into_values()).collect();
@@ -237,8 +269,8 @@ impl Ports {
     }
 }
 
-fn ten(r: &mut Reader<'_>) -> Option<u16> {
-    u16::try_from(r.u32()?).ok().filter(|first| (FIRST..END).contains(first) && first.is_multiple_of(TEN))
+fn ten(first: u32) -> Option<u16> {
+    u16::try_from(first).ok().filter(|first| (FIRST..END).contains(first) && first.is_multiple_of(TEN))
 }
 
 fn write_tens(w: &mut Writer, tens: &Tens) {
@@ -248,9 +280,15 @@ fn write_tens(w: &mut Writer, tens: &Tens) {
     }
 }
 
+/// A folder that can be none, and a ten that none has or two have, costs the
+/// others nothing.
 fn read_tens(r: &mut Reader<'_>) -> Option<Tens> {
-    let n = r.u32()? as usize;
-    (0..Some(n).filter(|n| *n <= MOST)?).map(|_| Some((r.str().filter(|folder| path_ok(folder))?, ten(r)?))).collect()
+    let (mut tens, mut seen) = (Tens::new(), BTreeSet::new());
+    for _ in 0..r.u32()? {
+        let (folder, first) = (text(r.bytes()?).filter(|folder| path_ok(folder)), ten(r.u32()?));
+        tens.extend(folder.zip(first).filter(|(_, first)| seen.insert(*first)));
+    }
+    Some(tens)
 }
 
 /// The tens as the Core tells them to its worker, which finds each
@@ -421,6 +459,7 @@ mod tests {
 
     #[test]
     fn a_ten_with_a_taken_port_goes_to_nobody_and_a_freed_one_comes_last() {
+        crate::restore::steps::leave_unflushed();
         let folder = Folder::new("taken");
         let mut ports = folder.ports();
         let all: Vec<u16> = order(crate::sys::uid()).collect();
@@ -466,13 +505,31 @@ mod tests {
         let whole = std::fs::read(&file).unwrap();
         assert_eq!(Data::decode(&whole).unwrap().given["/w/a"], first);
         assert!(Data::decode(&whole[..whole.len() - 1]).is_none());
-        // One ten for two folders is no file of the Core's, nor is a port
-        // that no workspace has.
-        let of = |given: &[(&str, u16)]| Data { given: given.iter().map(|(folder, first)| ((*folder).to_owned(), *first)).collect(), freed: vec![] };
-        assert!(Data::decode(&of(&[("/w/a", first), ("/w/b", first)]).encode()).is_none());
-        assert!(Data::decode(&of(&[("/w/a", 3000)]).encode()).is_none());
+        // One ten for two folders, a port that no workspace has and what is no
+        // folder cost that folder its ten, and no other.
+        let of = |given: &[(&str, u16)]| Data { given: given.iter().map(|(folder, first)| ((*folder).to_owned(), *first)).collect(), freed: vec![first, first + TEN] };
+        for odd in [("/w/b", first), ("/w/b", 3000), ("w/b", first + 2 * TEN)] {
+            let read = Data::decode(&of(&[("/w/a", first), odd]).encode()).unwrap();
+            assert_eq!((read.given, read.freed), (Tens::from([("/w/a".to_owned(), first)]), vec![first + TEN]), "{odd:?}");
+        }
         std::fs::write(&file, b"damaged").unwrap();
         assert_eq!(folder.ports().give("/w/b", free), Some(first));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_for_a_moment_gives_nobody_another_ten() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = Folder::new("moment");
+        let first = folder.ports().give("/w/a", free).unwrap();
+        let mode = |mode| std::fs::set_permissions(folder.0.join("restore.projects.ports"), std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o200);
+        let mut ports = folder.ports();
+        assert_eq!((ports.give("/w/b", free), ports.other("/w/a", free)), (None, Err(NONE.into())));
+        assert!(!ports.moved("/w/a", "/else/a"), "a project that moves waits for it");
+        ports.sweep(|_| false);
+        mode(0o600);
+        assert_eq!(ports.give("/w/b", free), Some(first + TEN));
+        assert_eq!(folder.ports().tens().get("/w/a"), Some(&first));
     }
 
     #[test]
@@ -502,6 +559,6 @@ mod tests {
         assert_ne!(begin(501), begin(502));
         // Each goes round to all of them.
         assert_eq!(order(501).collect::<BTreeSet<_>>(), order(1000).collect::<BTreeSet<_>>());
-        assert_eq!(order(501).count(), MOST - KNOWN.len());
+        assert_eq!(order(501).count(), usize::from((END - FIRST) / TEN) - KNOWN.len());
     }
 }

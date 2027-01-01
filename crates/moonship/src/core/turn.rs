@@ -722,12 +722,12 @@ impl Core {
                 self.projects.folder(row)?;
                 (row.to_owned(), false)
             }
-            (None, Some(source), None) => (self.projects.remember_created(source, folder, title)?, true),
+            (None, Some(source), None) => (self.with_room(&[source], |projects, _| projects.remember_created(source, folder, title))?, true),
             (None, Some(source), Some(place)) => {
                 let parts: Vec<[&str; 2]> = told.arr("parts").iter().filter_map(|part| Some([part.str("id")?, part.str("folder")?])).collect();
-                (self.projects.remember_work(source, [folder, place], &parts, title)?.0, true)
+                (self.with_room(&[source], |projects, _| projects.remember_work(source, [folder, place], &parts, title))?.0, true)
             }
-            (None, None, _) => self.projects.becomes(folder, &its)?,
+            (None, None, _) => self.with_room(&[], |projects, _| projects.becomes(folder, &its))?,
         };
         if !new_row && row == its {
             return Err(THERE.into());
@@ -907,12 +907,8 @@ impl Core {
         }
         // A new branch is a piece of work with files of its own: it goes with
         // them, where whoever asks finds nothing changed in it.
-        if went.new_row && went.new != New::Branch {
-            self.projects.becomes_none(&went.row)?;
-        }
-        for without in &went.without {
-            self.projects.without_again(without)?;
-        }
+        let new = (went.new_row && went.new != New::Branch).then_some(went.row.as_str());
+        self.projects.goes_back(new, &went.without)?;
         for (one, old) in &went.was {
             match old.as_str() {
                 "" => drop(self.layout.workspaces.remove(one)),

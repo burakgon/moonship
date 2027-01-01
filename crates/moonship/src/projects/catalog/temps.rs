@@ -16,19 +16,23 @@ pub(super) fn encode(temps: &[Workspace]) -> Vec<u8> {
     w.finish()
 }
 
-/// One that can be none is left out, and costs no other.
+/// One that can be none is left out, and costs no other. One more than can be
+/// open is a folder of somebody's all the same: it stays until they close it.
 pub(super) fn decode(bytes: &[u8]) -> Option<Vec<Workspace>> {
     let (mut r, _) = framed(bytes, TEMPS)?;
     let mut temps: Vec<Workspace> = Vec::new();
     for _ in 0..r.u32()? {
         let (Some(id), Some(folder), Some(title)) = (r.bytes(), r.bytes(), r.bytes()) else { break };
-        let (Some(id), Some(folder)) = (text(id).filter(|id| valid_id(id)), text(folder).filter(|folder| path_ok(folder))) else { continue };
-        let title = text(title).filter(|title| valid_title(title)).unwrap_or_else(|| UNNAMED.to_owned());
-        if temps.len() < MAX_TEMPS && temps.iter().all(|temp| temp.id != id) {
-            temps.push(Workspace { id, folder, title, additional: false, temp: true });
-        }
+        temps.extend(row(id, folder, title).filter(|row| temps.iter().all(|temp| temp.id != row.id)));
     }
     Some(temps)
+}
+
+/// A row by what is kept of it, where it can be one.
+pub(super) fn row(id: &[u8], folder: &[u8], title: &[u8]) -> Option<Workspace> {
+    let (id, folder) = (text(id).filter(|id| valid_id(id))?, text(folder).filter(|folder| path_ok(folder))?);
+    let title = text(title).filter(|title| valid_title(title)).unwrap_or_else(|| UNNAMED.to_owned());
+    Some(Workspace { id, folder, title, additional: false, temp: true })
 }
 
 /// Each folder has one row. An earlier version made one for every Terminal:
@@ -208,9 +212,6 @@ impl Catalog {
         if self.temps.len() >= MAX_TEMPS {
             return Err(TEMPS_FULL.into());
         }
-        if self.data.workspaces.len() + self.temps.len() >= MAX_WORKSPACES {
-            return Err(FULL.into());
-        }
         let title = self.temp_name(&folder).ok_or(DIRECTORY)?;
         let id = crate::consult::receipt().map_err(|_| TEMP_STORAGE)?;
         self.temps.push(Workspace { id: id.clone(), folder, title, additional: false, temp: true });
@@ -251,9 +252,7 @@ impl Catalog {
             }
             match self.temps.iter().find(|there| there.folder == temp.folder).map(|there| there.id.clone()) {
                 Some(there) => self.is_now(temp, &there),
-                None if self.temps.len() < MAX_TEMPS => self.temps.push(temp),
-                // One more, and the next Core would read none of them.
-                None => {}
+                None => self.temps.push(temp),
             }
         }
         let waits: Vec<String> = opened.values().filter_map(|row| self.row_now(row)).filter(|row| self.is_temp(row)).collect();
@@ -453,10 +452,11 @@ pub(super) mod tests {
         assert_eq!(ids(&catalog.temps), "bc");
         catalog.sweep(&BTreeMap::new());
         assert_eq!(ids(&catalog.temps), "");
-        // No more than the next Core reads.
+        // More than can be begun come back all the same: somebody talks in
+        // each of them, and the next Core reads them all.
         catalog.temps = (0..MAX_TEMPS).map(|n| Workspace { id: format!("{n:032x}"), ..row('a', &format!("/work/{n}"), "notes") }).collect();
         catalog.come_back(&kept, &of(&['b']));
-        assert_eq!((catalog.temps.len(), opened(&lab).temps.len()), (MAX_TEMPS, MAX_TEMPS));
+        assert_eq!((catalog.temps.len(), opened(&lab).temps.len()), (MAX_TEMPS + 2, MAX_TEMPS + 2));
         std::fs::remove_dir_all(lab).unwrap();
     }
 }

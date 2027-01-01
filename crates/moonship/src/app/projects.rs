@@ -284,7 +284,7 @@ fn distinguish_projects(workspaces: &mut [Workspace]) {
 /// list says beyond these is not read.
 const MAX_TEMPS: usize = 256;
 /// The same of the saved ones, of which a computer has many more.
-const MAX_SAVED: usize = 4096;
+const MAX_SAVED: usize = crate::projects::READABLE;
 
 /// A list that did not come is asked for again after the first of these, then
 /// each time after twice as long, up to the second.
@@ -565,6 +565,33 @@ struct Coming {
     waiting: Weak<()>,
 }
 
+/// The ways to go on without a list of projects that does not read, as its
+/// computer has them: with the last copy of it that does, or with a new one.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Recover {
+    pub copy: bool,
+    pub new: bool,
+}
+
+impl Recover {
+    /// Those of the computer that refused the list as `why` says: none from one
+    /// that refused it for another reason, or is of before 0.62.
+    fn of(computer: &Connection, why: &str) -> Self {
+        let told = why.starts_with(crate::projects::UNREAD).then(|| request(computer, &["recover"]).ok()).flatten();
+        told.as_deref().and_then(Self::read).unwrap_or_default()
+    }
+
+    fn read(body: &str) -> Option<Self> {
+        let told = crate::json::parse(body)?;
+        let way = |name: &str| told.get(name).is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true");
+        Some(Self { copy: way("copy"), new: way("new") })
+    }
+
+    pub fn any(self) -> bool {
+        self.copy || self.new
+    }
+}
+
 #[derive(Default)]
 pub struct Projects {
     pub workspaces: Vec<Workspace>,
@@ -637,6 +664,8 @@ pub struct Projects {
     /// Why the list did not come as it was asked for last. What was shown
     /// before stays, and it is asked for again by itself.
     pub error: Option<String>,
+    /// What can be done where that is a list that does not read.
+    pub recover: Recover,
     /// How often in a row it did not, and when it is asked for again.
     refusals: u32,
     again: Option<Instant>,
@@ -673,7 +702,7 @@ pub struct Projects {
     /// A listing brought a workspace, or one is gone: until this is taken.
     pub others: bool,
     requested: bool,
-    pending: Option<mpsc::Receiver<Result<Directory, String>>>,
+    pending: Option<mpsc::Receiver<Result<Directory, (String, Recover)>>>,
     /// The Moonship of the computer, as it was heard last.
     of: Option<Version>,
     /// The folder of each row that only stood for its Terminals, by the
@@ -1098,7 +1127,7 @@ impl Projects {
         (self.several, self.repositories_unread) = (rows.several, rows.repositories_unread);
         self.offers = rows.offers;
         self.ready = true;
-        (self.error, self.refusals, self.again, self.pressed) = (None, 0, None, false);
+        (self.error, self.recover, self.refusals, self.again, self.pressed) = (None, Recover::default(), 0, None, false);
         self.note_taken_out(&rows.workspaces);
         self.workspaces = rows.workspaces;
         self.index();
@@ -1112,7 +1141,7 @@ impl Projects {
             self.refresh();
             // What is in the way now is said of the whole computer, and it is
             // asked as soon as it is there.
-            (self.refusals, self.again, self.pressed) = (0, None, false);
+            (self.recover, self.refusals, self.again, self.pressed) = (Recover::default(), 0, None, false);
             return self.error.take().is_some();
         }
         let mut changed = false;
@@ -1120,13 +1149,16 @@ impl Projects {
             let result = match job.try_recv() {
                 Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => return false,
-                Err(mpsc::TryRecvError::Disconnected) => Err("Could not load projects.".into()),
+                Err(mpsc::TryRecvError::Disconnected) => Err(("Could not load projects.".into(), Recover::default())),
             };
             self.pending = None;
             if self.requested {
                 changed = true;
                 match result {
-                    Err(message) => self.refused(message, &view.waker()),
+                    Err((why, recover)) => {
+                        self.recover = recover;
+                        self.refused(why, &view.waker());
+                    }
                     Ok(rows) => self.take_in(rows),
                 }
             }
@@ -1147,6 +1179,10 @@ impl Projects {
                 .spawn(move || {
                     std::thread::sleep(seen);
                     let listing = request(&route, &["list"]).and_then(|body| listing(&body));
+                    let listing = listing.map_err(|why| {
+                        let recover = Recover::of(&route, &why);
+                        (why, recover)
+                    });
                     if tx.send(listing).is_ok() {
                         waker.wake();
                     }
@@ -1213,6 +1249,13 @@ mod tests {
     fn list(projects: &mut Projects, workspaces: &[(&str, &[u32])]) {
         projects.workspaces = listed(workspaces);
         projects.index();
+    }
+
+    #[test]
+    fn the_ways_on_without_a_list_are_those_its_computer_has() {
+        let read = |body: &str| Recover::read(body).unwrap_or_default();
+        assert_eq!(read(r#"{"version":1,"why":"Cannot read Projects: x","file":"x","copy":true,"new":true}"#), Recover { copy: true, new: true });
+        assert!(!read(r#"{"version":1,"why":"Cannot read Projects: x","file":"x","copy":false,"new":false}"#).any() && !read("").any());
     }
 
     #[test]

@@ -33,7 +33,7 @@ impl Core {
             ["begin-open", key] => self.open_waiting(key).map(|terminal| text(terminal.to_string())),
             ["begin-here", key] => self.places(client, key).map(|()| text(String::new())),
             ["begin-go"] => self.goes_on_there(client).map(text),
-            ["begin-add", id, folder] => self.projects.save_folder_as(Some(id), folder).map(text),
+            ["begin-add", id, folder] => self.with_room(&[id], |projects, _| projects.save_folder_as(Some(id), folder)).map(text),
             ["begin-tab", id, agent, executable, after @ ..] => self.one_more_of(client, id, agent, executable, after).map(text),
             ["begin-over", id] => self.clone_over(id).map(|()| text(String::new())),
             // Of two notes at most: the folder, and the branch in it.

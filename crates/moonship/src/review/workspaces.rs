@@ -84,7 +84,7 @@ impl Issue {
                 "Couldn’t read the project. Check the repository and folder permissions."
             }
             Self::Save => "The worktree was created but could not be saved. Check the folder before trying again.",
-            Self::Capacity => "Projects is full. Forget a closed workspace first.",
+            Self::Capacity => crate::projects::FULL,
             Self::Settings => "Moonship runs no Git in this repository: its Git settings cannot be read, or put its files in another folder. Its Changes panel says why.",
         }
     }

@@ -92,6 +92,7 @@ file phones.rs
 file picture.rs
 file profiles.rs
 file profiles/
+file projects/catalog/reads_back.rs
 file questions/setup.rs
 file questions/waits.rs
 file restore.rs
@@ -532,6 +533,7 @@ The order by hand and the groups left Moonship in 0.50.
 180) is how long it may take
 THREAD, comment TEXT, merge|auto METHOD HEAD,
 NEW; one that may be another repository
+The one that does
 Its files stay
 Commands return JSON.
 Use workspace IDs from list on the same computer.
@@ -980,8 +982,9 @@ Another conversation began.
 %s has no tool %s for its pages.
 %s asks for a sign-in that only the agent has: ask the agent.
 
-# How a sentence begins that says what is left of a cancelled workspace, and what Git prints: Moonship only looks for them.
+# How a sentence begins that says what is left of a cancelled workspace, or that the list of projects does not read, and what Git prints: Moonship only looks for them.
 What was made of it is still in
+Cannot read Projects
 The branch
 Updating files:
 Filtering content:

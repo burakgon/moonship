@@ -193,8 +193,16 @@ pub(in crate::projects) fn once() {
     let Ok(Some(mut core)) = crate::cli::connect_running() else { return };
     // The project of each row, which the Core asks no folder for. One that
     // cannot be told is left as it was seen last.
-    let rows = each(&catalog::rows_now(), |(_, folder)| (checkout::project(folder), describe(folder).is_some()));
-    let seen: Vec<Vec<String>> = rows.iter().filter_map(|((id, folder), (root, _))| Some(vec![id.clone(), folder.clone(), root.clone()?])).collect();
+    let all = catalog::rows_now();
+    let rows = each(&all, |(_, folder)| (checkout::project(folder), describe(folder).is_some()));
+    // So is a piece of work in whose folder there is no Git any more: that is
+    // no project by itself for it. And one whose project went somewhere else
+    // stays with it until the list says so.
+    let (before, listed) = (catalog::roots_now(), all.iter().map(|(_, folder)| folder.as_str()).collect::<BTreeSet<_>>());
+    let stays = |id: &String, root: &String| before.get(id).is_some_and(|was| catalog::stays(&listed, was, root));
+    let tells = |id: &String, folder: &String, root: &String, git: bool| (git || root != folder || !before.contains_key(id)) && !stays(id, root);
+    let seen = rows.iter().filter_map(|((id, folder), (root, git))| Some((id, folder, root.as_ref()?, *git))).filter(|(id, folder, root, git)| tells(id, folder, root, *git));
+    let seen: Vec<Vec<String>> = seen.map(|(id, folder, root, _)| vec![id.clone(), folder.clone(), root.clone()]).collect();
     tell(&mut core, &["rows-seen"], &seen);
     // The repositories they have beside their own. What is not where it was
     // found goes, but not while the project's own folder is away, as on a
@@ -219,8 +227,9 @@ pub(in crate::projects) fn once() {
 
 /// Whether the project at `root` is in the list, by any of its rows.
 fn saved(root: &str) -> Result<(), String> {
-    let (kept, rows) = (now(), catalog::rows_now());
-    let any = rows.iter().any(|(_, folder)| folder == root) || rows.iter().any(|(id, folder)| kept.project_of(id, folder) == root);
+    let (kept, rows, seen) = (now(), catalog::rows_now(), catalog::roots_now());
+    let of = |id: &str, folder: &str| seen.get(id).is_some_and(|seen| seen == root) || kept.project_of(id, folder) == root;
+    let any = rows.iter().any(|(_, folder)| folder == root) || rows.iter().any(|(id, folder)| of(id, folder));
     any.then_some(()).ok_or_else(|| ADD_FIRST.into())
 }
 
