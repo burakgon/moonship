@@ -106,9 +106,14 @@ impl Catalog {
         Ok(row)
     }
 
+    /// Whether it is by `data` that the list says of a project that it moved.
+    pub(super) fn moves(&self, data: &Data) -> bool {
+        self.moving.as_ref().is_some_and(|(_, to)| own(data, to) && !own(&self.data, to))
+    }
+
     /// What is kept beside the list goes along with a project that moved,
     /// before anything of it is taken for left behind. What the disk does not
-    /// take now goes with the next change.
+    /// take now goes with the next change, or a moment later by itself.
     pub(super) fn goes_along(&mut self) -> bool {
         let Some((from, to)) = self.moving.clone() else { return false };
         // A worker of an earlier version tells of each row by itself: until then
@@ -325,6 +330,36 @@ mod tests {
             assert!(!catalog.contains(&ids[0]) && catalog.contains(&ids[1]));
         }
         std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// The program ends at any step of it, or the disk refuses that one. All of
+    /// it is in one place, which is the one that was told, and though nobody
+    /// changes anything after that this Core says the same as the next one.
+    #[test]
+    fn a_project_moves_with_all_that_is_kept_of_it_or_stays_where_it_was() {
+        let says = |catalog: &Catalog| format!("{:?} {:?} {:?}", rows(catalog), catalog.repositories.kept(), catalog.ports.tens());
+        let held = |file: PathBuf| std::fs::read_to_string(file).unwrap_or_default();
+        let went = |was: &str| was.replace("/w/orbit", "/disk/orbit");
+        crate::alone::at_every_step(
+            |home| {
+                day(home).0.ports.give("/w/orbit/.trees/fix", |_| false).unwrap();
+                restore::keep(&home.join("restore.projects.repositories"), &crate::projects::repositories::tests::of_one("/w/orbit")).unwrap();
+                std::fs::write(home.join("was"), says(&opened(home))).unwrap();
+            },
+            |home| {
+                let (mut catalog, was) = (opened(home), held(home.join("was")));
+                let moved = catalog.relocate("/w/orbit", "/disk/orbit").is_ok();
+                // As it is asked for the list, or looks by itself a moment later.
+                assert!(catalog.moving.is_none() || catalog.looks_in().is_some());
+                catalog.look_again();
+                assert_eq!(says(&catalog), if moved { went(&was) } else { was });
+                std::fs::write(home.join("is"), says(&catalog)).unwrap();
+            },
+            |home, how| {
+                let (was, is, next) = (held(home.join("was")), held(home.join("is")), says(&opened(home)));
+                assert!(next == is || is.is_empty() && (next == was || next == went(&was)), "{how}: {next}\n{is}");
+            },
+        );
     }
 
     /// The Core ended before the list said it, or the disk did not take that.

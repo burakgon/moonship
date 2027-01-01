@@ -1574,7 +1574,8 @@ moonship projects remove FOLDER [--look | KEY]
   tasks that run in it and its workspaces to the new folder and joins the
   workspaces to it where Git can. The list changes at once and as a whole: the
   project is where it was or where you said, whatever ends in between, and what
-  did not go along by then does as Moonship opens the next time. What you
+  did not go along by then does so a moment later, by itself, or as Moonship
+  opens the next time. What you
   allowed its repository to run goes along only where the folder surely holds
   the same one: after `--anyway` it is asked for once more. It refuses a folder that is a project or
   has settings of its own, and one whose Git keeps a workspace of the same

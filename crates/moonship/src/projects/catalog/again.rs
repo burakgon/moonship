@@ -26,17 +26,25 @@ pub(super) fn stamps(list: &Path) -> [Option<Stamp>; 2] {
 
 impl Catalog {
     /// Whether the rows are others than they were when this was asked last, as
-    /// another list is there by now or one that did not read before does.
+    /// another list is there by now or one that did not read before does. What
+    /// the disk did not take as a project moved goes along now.
     pub fn look_again(&mut self) -> bool {
         self.looks();
+        if self.moving.is_some() && !self.is_unread() {
+            self.follow();
+            if self.moving.is_none() {
+                self.changed();
+            }
+        }
         std::mem::take(&mut self.others)
     }
 
     /// How long until the list is asked for again by itself, where there is
-    /// none or it does not read: as long as it has been so, and a minute at
-    /// most.
+    /// none, it does not read, or a project that moved is not there with all
+    /// that it has: as long as it has been so, and a minute at most.
     pub fn looks_in(&self) -> Option<Duration> {
-        (self.is_unread() || self.there[0].is_none() && self.list.is_some()).then(|| self.since.elapsed().clamp(AGAIN, LATER))
+        let waits = self.is_unread() || self.moving.is_some() || self.there[0].is_none() && self.list.is_some();
+        waits.then(|| self.since.elapsed().clamp(AGAIN, LATER))
     }
 
     /// Reads the list again where another is on the disk than this Core read or

@@ -1568,9 +1568,10 @@ impl Catalog {
             return Err(why);
         }
         // Who left is out of the other file with the next change, or start.
+        // And of a project that moved the list says it by now, which counts.
         match self.write(&path, &[second]) {
             Ok(()) => moving::all_left(&path),
-            Err(_) if leaves => {}
+            Err(_) if leaves || self.moves(&data) => {}
             Err(why) => return Err(why),
         }
         self.data = data;
