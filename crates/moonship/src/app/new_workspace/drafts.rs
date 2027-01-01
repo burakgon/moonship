@@ -9,6 +9,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
 };
 
 const KIND: &str = "drafts";
@@ -79,9 +80,9 @@ struct Shelf {
     drafts: Vec<(u64, Draft)>,
     /// Their words as the file has them, or is to.
     file: String,
-    /// Why the file could not be read, where it could not: it is never
-    /// written over, and the page says so.
-    unread: Option<String>,
+    /// Why the file could not be read, where it could not, and when that was
+    /// tried last: it is never written over, and the page says so.
+    unread: Option<(String, Instant)>,
 }
 
 /// The draft that is on the page.
@@ -157,10 +158,10 @@ fn left_before((computer, root): &Of) -> Option<Of> {
 }
 
 /// The words of a file, none where there is none. One that is there and
-/// cannot be read is not taken for none.
+/// cannot be read is not taken for none; a byte that is no text costs itself.
 fn words_of(path: Option<&Path>) -> Result<String, String> {
-    let bytes = path.map_or(Ok(None), kept::read)?;
-    bytes.map_or(Ok(String::new()), |bytes| String::from_utf8(bytes).map_err(|_| "they are not text".to_owned()))
+    let bytes = path.map_or(Ok(None), kept::read)?.unwrap_or_default();
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 impl Drafts {
@@ -246,7 +247,7 @@ impl Drafts {
                 shelf.drafts.splice(0..0, others);
                 match words_of(file_of(&of).as_deref()) {
                     Ok(words) => (shelf.file, shelf.unread) = (words, None),
-                    Err(why) => shelf.unread = Some(why),
+                    Err(why) => shelf.unread = Some((why, Instant::now())),
                 }
                 twice.push(of.clone());
             }
@@ -416,11 +417,29 @@ impl Drafts {
     /// What the page says of what was written before, and whether something
     /// is wrong with it.
     pub fn says(&self) -> Option<(String, bool)> {
-        let shelf = self.shelves.get(&self.page.as_ref()?.of)?;
-        if let Some(why) = &shelf.unread {
+        let page = self.page.as_ref()?;
+        let shelf = self.shelves.get(&page.of)?;
+        if let Some((why, _)) = &shelf.unread {
             return Some((format!("The words written here last time could not be read ({why}): what you write now is not kept until they can be."), true));
         }
+        if let Some(why) = file_of(&page.of).filter(|_| !page.words.trim().is_empty()).and_then(|file| kept::why_failed(&file)) {
+            return Some((format!("These words can’t be kept in case Moonship quits ({why}). It is tried again by itself."), true));
+        }
         shelf.drafts.iter().any(|(_, draft)| !draft.nothing()).then(|| (EARLIER.to_owned(), false))
+    }
+
+    /// Reads the file under the page again now and then where it could not be
+    /// read: what is in it waits under what was written since. In how long it
+    /// is to be tried the next time.
+    pub fn read_again(&mut self) -> Option<Duration> {
+        let of = self.page.as_ref()?.of.clone();
+        let tried = |shelves: &HashMap<Of, Shelf>| shelves.get(&of)?.unread.as_ref().map(|(_, tried)| tried.elapsed());
+        if let Some(left) = kept::ASKED_AGAIN.checked_sub(tried(&self.shelves)?) {
+            return Some(left);
+        }
+        self.load(&of);
+        self.write(&of);
+        tried(&self.shelves).map(|_| kept::ASKED_AGAIN)
     }
 
     /// Reads what a project's file has, once: one that could not be read is
@@ -432,7 +451,7 @@ impl Drafts {
         let mut shelf = Shelf::default();
         match words_of(file_of(of).as_deref()) {
             Ok(words) => shelf.file = words,
-            Err(why) => shelf.unread = Some(why),
+            Err(why) => shelf.unread = Some((why, Instant::now())),
         }
         let mut read: Vec<String> = shelf.file.rsplit(PART).filter(|words| !words.trim().is_empty()).map(str::to_owned).collect();
         // The one draft of a window of before is of the project whose page
@@ -444,7 +463,11 @@ impl Drafts {
                     read.push(words);
                     self.before = Some(of.clone());
                 }
-                Err(why) => shelf.unread = shelf.unread.or(Some(why)),
+                Err(why) => {
+                    // It is looked for again with the other one.
+                    self.looked = false;
+                    shelf.unread = shelf.unread.or(Some((why, Instant::now())));
+                }
             }
         }
         shelf.drafts.extend(read.into_iter().map(|words| (number(), Draft { words, ..Draft::default() })));
@@ -794,19 +817,26 @@ mod tests {
     fn a_file_that_cannot_be_read_is_said_and_never_written_over() {
         let _home = Home::new("unread");
         let file = file_of(&("local".into(), "/work/orbit".into())).unwrap();
+        // A byte that is no text costs itself.
         kept::put(&file, b"Half \xff a word").unwrap();
+        assert_eq!(next("/work/orbit"), "Half \u{fffd} a word");
+        // A folder stands in its place.
+        kept::put(&file, b"").unwrap();
+        std::fs::create_dir(&file).unwrap();
         let mut drafts = Drafts::default();
         assert_eq!(drafts.open("local", "/work/orbit"), Draft::default());
-        assert_eq!(drafts.says(), Some(("The words written here last time could not be read (they are not text): what you write now is not kept until they can be.".into(), true)));
+        let said = drafts.says().unwrap();
+        assert!(said.1 && said.0.starts_with("The words written here last time could not be read (") && said.0.ends_with("): what you write now is not kept until they can be."), "{said:?}");
         drafts.keep("New words");
         // Words that go there are kept where they were written.
         drafts.close(words("New words"));
         drafts.open("local", "/work/atlas");
         drafts.keep("Write the guide");
         assert_eq!(drafts.follow("local", "/work/orbit", || words("Write the guide")), None);
-        assert_eq!((kept::get(&file).unwrap(), next("/work/atlas")), (b"Half \xff a word".to_vec(), "Write the guide".into()));
+        assert!(file.is_dir() && next("/work/atlas") == "Write the guide");
         // Read again with the next page there, under what was written since.
         drafts.close(words("Write the guide"));
+        std::fs::remove_dir(&file).unwrap();
         kept::put(&file, b"Half a word").unwrap();
         assert_eq!(drafts.open("local", "/work/orbit").words, "Write the guide");
         assert!(earlier(&drafts));
@@ -817,6 +847,80 @@ mod tests {
             window.going(vec![]);
         }
         assert_eq!(next("/work/atlas"), "", "they went on to a file that has them");
+    }
+
+    /// A page that stays open does not wait for the next one to open: what it
+    /// says is so for as long as it is so.
+    #[test]
+    fn that_the_words_are_not_kept_is_said_as_long_as_they_are_not() {
+        let home = Home::new("failing");
+        let file = file_of(&("local".into(), "/work/orbit".into())).unwrap();
+        let (folder, away) = (file.parent().unwrap().to_owned(), home.0.join("away"));
+        let mut drafts = Drafts::default();
+        drafts.open("local", "/work/orbit");
+        std::fs::create_dir_all(&home.0).unwrap();
+        std::fs::write(&folder, "the disk takes no drafts").unwrap();
+        drafts.keep("unfinished");
+        kept::settle();
+        let said = drafts.says().unwrap();
+        assert!(said.1 && said.0.starts_with("These words can’t be kept in case Moonship quits (") && !said.0.contains("os error"), "{said:?}");
+        // With nothing typed there is nothing to keep.
+        drafts.keep("");
+        kept::settle();
+        assert_eq!(drafts.says(), None);
+        drafts.keep("unfinished");
+        std::fs::remove_file(&folder).unwrap();
+        kept::settle();
+        assert!(drafts.says().is_none() && next("/work/orbit") == "unfinished");
+        // The same of a file that cannot be read: under the page, without its
+        // being opened anew.
+        std::fs::rename(&file, &away).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let mut drafts = Drafts::default();
+        drafts.open("local", "/work/orbit");
+        drafts.keep("Written since");
+        assert!(drafts.says().is_some_and(|(_, wrong)| wrong) && drafts.read_again().is_some_and(|left| left <= kept::ASKED_AGAIN));
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&away, &file).unwrap();
+        drafts.shelves.values_mut().for_each(|shelf| shelf.unread.as_mut().unwrap().1 -= kept::ASKED_AGAIN);
+        assert!(drafts.read_again().is_none() && earlier(&drafts));
+        assert_eq!(next("/work/orbit"), "Written since");
+        drafts.sent();
+        drafts.going(vec![]);
+        assert_eq!(next("/work/orbit"), "unfinished");
+    }
+
+    /// What is typed goes to another project, where something was written
+    /// before: wherever the program ends, no word of the two is gone.
+    #[test]
+    fn words_are_in_a_file_wherever_the_writing_of_them_ends() {
+        let of = |root: &str| file_of(&("local".into(), root.into()));
+        let texts = || ["/work/orbit", "/work/atlas"].map(|root| words_of(of(root).as_deref()).unwrap());
+        crate::alone::at_every_step(
+            |dir| kept::as_in(&dir.join("state"), || kept::put(&of("/work/atlas").unwrap(), b"Write the guide").unwrap()),
+            |_| {
+                let settles = || (0..2).for_each(|_| kept::settle());
+                let mut drafts = Drafts::default();
+                drafts.open("local", "/work/orbit");
+                drafts.keep("Fix the scroll");
+                settles();
+                drafts.follow("local", "/work/atlas", || words("Fix the scroll"));
+                drafts.keep("Fix the scroll");
+                settles();
+            },
+            |_, how| {
+                let (all, typed) = (texts().concat(), "Fix the scroll");
+                assert!(all.contains("Write the guide"), "{how}: {:?}", texts());
+                // It is in none in the four steps of its own first writing.
+                let first = how.strip_suffix(" end").is_some_and(|step| step.parse::<u32>().unwrap() <= 4);
+                assert!(first || all.contains(typed), "{how}: {:?}", texts());
+                let mut next = Drafts::default();
+                next.open("local", "/work/atlas");
+                next.keep("And again");
+                kept::settle();
+                assert!(texts()[1].contains("And again"), "{how}");
+            },
+        );
     }
 
     #[test]

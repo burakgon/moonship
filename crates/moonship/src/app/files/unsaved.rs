@@ -73,7 +73,8 @@ fn this_run(folder: &Path) -> Option<Run> {
 fn going(folder: &Path, run: &Run) -> bool {
     let at = folder.join(RUNS).join(hex(run));
     let file = match File::open(&at) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return false,
+        // Nor can one go where there is no folder of them.
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return false,
         Err(_) => return true,
         Ok(file) => file,
     };
@@ -103,8 +104,8 @@ fn held_elsewhere(file: &Path, holder: &Arc<()>) -> bool {
     HELD.lock().is_ok_and(|held| held.iter().any(|(f, h)| f == file && h.strong_count() > 0 && !h.ptr_eq(&Arc::downgrade(holder))))
 }
 
-/// Said once where what is typed cannot be written down.
-const UNKEPT: &str = "These edits can’t be kept in case Moonship quits. Save them to keep them.";
+/// Said as long as what is typed cannot be written down.
+pub(super) const UNKEPT: &str = "These edits can’t be kept in case Moonship quits. Save them to keep them.";
 
 /// The most often what is typed is written down.
 const EVERY: Duration = Duration::from_secs(1);
@@ -126,6 +127,15 @@ pub(super) struct Kept {
     /// Where they were kept by a view that is gone: taken away once this
     /// view keeps them.
     from: Option<PathBuf>,
+}
+
+impl Kept {
+    /// Where a gone view kept them they stay until they are in `file`.
+    fn leaves(&self, file: &Path) {
+        if let Some(from) = self.from.as_ref().filter(|from| *from != file) {
+            kept::later(from, Vec::new(), Some(file));
+        }
+    }
 }
 
 /// A look at the file on its computer, under way or done.
@@ -323,10 +333,13 @@ impl Files {
     /// let go.
     pub(super) fn keep_edits(&mut self, view: Option<View>, now: bool) {
         let Some(e) = self.editor.as_ref().filter(|e| e.doc.editable) else { return };
-        // Said once; it is tried again by itself.
-        if !self.unkept && self.unsaved.is_some() && self.kept_file(&e.doc.path).is_some_and(|file| kept::failed(&file)) {
-            self.unkept = true;
-            self.notice = Some((UNKEPT, Instant::now()));
+        // Where edits are kept the disk does not take these, or this run could
+        // not be told apart from others. It is tried again by itself.
+        let unkept = e.dirty() && kept::place(KIND).is_some() && self.kept_file(&e.doc.path).is_none_or(|file| kept::failed(&file));
+        if std::mem::replace(&mut self.unkept, unkept) != unkept
+            && let Some(view) = view
+        {
+            view.request_frame();
         }
         // While the file is changed on disk and nothing is chosen, the
         // edits stay over what they were typed on: after a restart the
@@ -348,13 +361,7 @@ impl Files {
             }
             return;
         }
-        let (Some(file), Some(owner)) = (self.kept_file(&e.doc.path), self.owner()) else {
-            // Where edits are kept, this run could not be told apart.
-            if hash != 0 && kept::place(KIND).is_some() && !std::mem::replace(&mut self.unkept, true) {
-                self.notice = Some((UNKEPT, Instant::now()));
-            }
-            return;
-        };
+        let (Some(file), Some(owner)) = (self.kept_file(&e.doc.path), self.owner()) else { return };
         if hash == 0 {
             let path = e.doc.path.clone();
             self.let_go(&path);
@@ -362,6 +369,7 @@ impl Files {
         } else {
             kept::later(&file, self.encode_edits(owner, created, &revision, &e.doc.path, &e.field.value), None);
             hold(&file, &self.holder, true);
+            self.unsaved.iter().for_each(|kept| kept.leaves(&file));
             self.unsaved = Some(Kept { hash, at: Instant::now(), revision, created, from: None });
         }
     }
@@ -385,23 +393,27 @@ impl Files {
             return None;
         }
         let folder = kept::place(KIND)?;
-        let run = this_run(&folder)?;
+        // One that has no name of its own keeps nothing, and reads what
+        // others left all the same.
+        let run = this_run(&folder);
         let mut found = Vec::new();
-        let (mut elsewhere, mut newer) = (false, false);
         let places = self.kept_places(&e.doc.path);
+        let (mut elsewhere, mut newer) = (false, false);
+        let mut unread = places.iter().any(|place| fs::read_dir(place).is_err_and(|e| e.kind() != io::ErrorKind::NotFound));
         for (file, when) in places.iter().flat_map(|place| kept::inside(place)) {
-            let edits = match kept::read(&file) {
-                Ok(Some(bytes)) => match decode(&bytes) {
-                    Read::Edits(edits) => edits,
-                    Read::Newer => {
-                        newer = true;
-                        continue;
-                    }
-                    Read::Rubbish => continue,
-                },
-                _ => continue,
+            let edits = match kept::read(&file).map(|bytes| bytes.map(|bytes| decode(&bytes))) {
+                Ok(Some(Read::Edits(edits))) => edits,
+                Ok(Some(Read::Newer)) => {
+                    newer = true;
+                    continue;
+                }
+                Ok(Some(Read::Rubbish)) | Err(_) => {
+                    unread = true;
+                    continue;
+                }
+                Ok(None) => continue,
             };
-            let held = if edits.owner.0 == run { held_elsewhere(&file, &self.holder) } else { going(&folder, &edits.owner.0) };
+            let held = if Some(edits.owner.0) == run { held_elsewhere(&file, &self.holder) } else { going(&folder, &edits.owner.0) };
             if held {
                 elsewhere = true;
             } else if edits.text == e.field.value {
@@ -420,7 +432,7 @@ impl Files {
             } else if newer {
                 Some("Edits of this file kept by a newer Moonship are left for it.")
             } else {
-                None
+                unread.then_some("Edits kept of this file could not be read. They stay as they are.")
             };
             return None;
         };
@@ -432,7 +444,11 @@ impl Files {
             return None;
         }
         e.goto(line + 1);
-        self.kept_words = (!found.is_empty()).then_some("Your edits are back. Edits of another tab were kept too: they come back the next time this file opens.");
+        self.kept_words = match (found.is_empty(), unread) {
+            (false, _) => Some("Your edits are back. Edits of another tab were kept too: they come back the next time this file opens."),
+            (true, true) => Some("Your edits are back. Others kept of this file could not be read, and stay as they are."),
+            (true, false) => None,
+        };
         // Another file is under them than the one they were typed on.
         let replaced = edits.revision != e.doc.revision || edits.created != 0 && e.doc.created != 0 && edits.created != e.doc.created;
         let kept = Kept { hash: hash(&edits.revision, &edits.text), at: Instant::now(), revision: edits.revision, created: edits.created, from: Some(file) };
@@ -442,13 +458,14 @@ impl Files {
     /// The edits brought back are this view's now, and only this view's.
     pub(super) fn take_edits(&mut self, kept: Kept) {
         let Some(e) = &self.editor else { return };
-        let (Some(file), Some(owner)) = (self.kept_file(&e.doc.path), self.owner()) else { return };
+        let (Some(file), Some(owner)) = (self.kept_file(&e.doc.path), self.owner()) else {
+            // As soon as this run can keep any.
+            self.unsaved = Some(Kept { hash: 0, ..kept });
+            return;
+        };
         kept::later(&file, self.encode_edits(owner, kept.created, &kept.revision, &e.doc.path, &e.field.value), None);
         hold(&file, &self.holder, true);
-        // Where a gone view kept them they stay until they are here.
-        if let Some(from) = kept.from.as_ref().filter(|from| **from != file) {
-            kept::later(from, Vec::new(), Some(&file));
-        }
+        kept.leaves(&file);
         self.unsaved = Some(Kept { from: None, ..kept });
     }
 
@@ -613,19 +630,95 @@ mod tests {
         next.forget_edits("notes.md");
         kept::settle();
         assert_eq!(kept::inside(&place).len(), 0);
-        // Where the disk does not take them it is said, and tried again.
+        // Where the disk does not take them it is said for as long as that is
+        // so, and tried again.
         fs::remove_dir(&place).unwrap();
         fs::write(&place, "").unwrap();
-        for said in [false, true] {
+        for said in [false, true, true] {
             next.keep_edits(None, true);
-            assert_eq!(next.notice.is_some_and(|(words, _)| words == UNKEPT), said);
+            assert_eq!(next.unkept, said);
             kept::settle();
         }
         fs::remove_file(&place).unwrap();
         kept::settle();
+        next.keep_edits(None, false);
+        assert!(!next.unkept);
         let there = kept::inside(&place).len();
         let _ = fs::remove_dir_all(&folder);
         assert_eq!(there, 1);
+    }
+
+    /// Nothing stands in the way of reading what was kept but what the run
+    /// needs for itself to keep more: the edits come back all the same, and
+    /// what cannot be kept or read is said.
+    #[test]
+    fn edits_come_back_where_this_run_can_keep_none_and_those_that_do_not_read_are_said() {
+        use crate::{app::{connection::Connection, files::editor::Editor}, review::files::Document};
+        let folder = std::env::temp_dir().join(format!("ms-edits-no-run-{}", std::process::id()));
+        kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
+        let mut file = Files::empty(1, "/repo".into(), Connection::new(None, false));
+        let place = file.kept_place("notes").unwrap();
+        kept::put(&place.join("old"), &encode(([1; 16], 1), 0, &[3; 32], ["local", "/repo", "notes"], "unfinished")).unwrap();
+        let runs = folder.join(KIND).join(RUNS);
+        fs::write(&runs, "no room for a run").unwrap();
+        let editor = || Editor::new(Document { path: "notes".into(), text: "saved".into(), revision: [3; 32], crlf: false, editable: true, created: 0 }, 1);
+        let mut back = editor();
+        let (kept, _) = file.bring_back_edits(&mut back).expect("they can be read");
+        assert!(back.field.value == "unfinished" && file.kept_words.is_none());
+        file.editor = Some(back);
+        file.take_edits(kept);
+        file.keep_edits(None, true);
+        assert!(file.unkept && place.join("old").exists(), "they stay where they were");
+        fs::remove_file(&runs).unwrap();
+        file.keep_edits(None, true);
+        file.keep_edits(None, true);
+        std::thread::sleep(EVERY);
+        file.keep_edits(None, false);
+        kept::settle();
+        assert!(!file.unkept && file.kept_edits("notes").unwrap().1 == "unfinished" && !place.join("old").exists());
+        // One that does not read costs no other, and is said.
+        let mut next = Files::empty(1, "/repo".into(), Connection::new(None, false));
+        fs::write(place.join("odd"), [VERSION, 0]).unwrap();
+        drop(file);
+        assert!(next.bring_back_edits(&mut editor()).is_some() && next.kept_words.unwrap().contains("Others kept of this file could not be read"));
+        fs::remove_dir_all(&place).unwrap();
+        fs::create_dir(&place).unwrap();
+        fs::write(place.join("odd"), [VERSION, 0]).unwrap();
+        assert!(next.bring_back_edits(&mut editor()).is_none() && next.kept_words == Some("Edits kept of this file could not be read. They stay as they are."));
+        kept::TESTS.with(|t| *t.borrow_mut() = None);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Edits of a run that is gone come back, are kept by this one, typed on
+    /// and saved: they are on the disk until they are in the file.
+    #[test]
+    fn edits_are_on_the_disk_wherever_the_keeping_of_them_ends() {
+        use crate::{app::{connection::Connection, files::editor::Editor}, review::files::Document};
+        let editor = || Editor::new(Document { path: "notes".into(), text: "saved".into(), revision: [3; 32], crlf: false, editable: true, created: 0 }, 1);
+        let files = || Files::empty(1, "/repo".into(), Connection::new(None, false));
+        crate::alone::at_every_step(
+            |dir| {
+                let bytes = encode(([1; 16], 1), 0, &[3; 32], ["local", "/repo", "notes"], "unfinished");
+                kept::as_in(&dir.join("state"), || kept::put(&files().kept_place("notes").unwrap().join("old"), &bytes).unwrap());
+            },
+            |_| {
+                let settles = || (0..2).for_each(|_| kept::settle());
+                let (mut file, mut back) = (files(), editor());
+                let (kept, _) = file.bring_back_edits(&mut back).unwrap();
+                file.editor = Some(back);
+                file.take_edits(kept);
+                settles();
+                file.editor.as_mut().unwrap().field.value = "unfinished, and more".into();
+                file.keep_edits(None, true);
+                settles();
+            },
+            |_, how| {
+                let mut back = editor();
+                assert!(files().bring_back_edits(&mut back).is_some(), "{how}: they are gone");
+                let now = back.field.value.as_str();
+                assert!(now == "unfinished, and more" || how.ends_with("end") && now == "unfinished", "{how}: {now}");
+            },
+        );
     }
 
     #[test]

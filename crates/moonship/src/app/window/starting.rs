@@ -243,6 +243,16 @@ impl Starting {
         card.tell_kept(self.drafts.says());
     }
 
+    /// Whether what the page says of its words is another by now: the disk
+    /// takes them again, or no more.
+    fn kept_anew(&mut self, view: View) -> bool {
+        let Some(card) = self.card.as_mut().filter(|card| card.turns().is_none()) else { return false };
+        if let Some(wait) = self.drafts.read_again() {
+            view.waker().wake_after(wait + Duration::from_millis(20));
+        }
+        card.tell_kept(self.drafts.says())
+    }
+
     /// Takes the page off, what is on it kept for its project. Whether it
     /// was there.
     pub(super) fn set_down(&mut self) -> bool {
@@ -1446,6 +1456,7 @@ impl Viewer {
         if let Some(card) = &mut self.starting.card {
             changed |= card.wake(view, &world);
         }
+        changed |= self.starting.kept_anew(view);
         if changed {
             self.starting.keep();
             self.go_with_page(view);

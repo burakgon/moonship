@@ -348,6 +348,7 @@ impl Files {
             (false, _) => Some(("Terminal changed. Copy your draft.".to_owned(), true)),
             (_, Some(trouble)) => Some((trouble.to_owned(), true)),
             _ if self.notice().is_some() => self.notice().map(|n| (n.to_owned(), false)),
+            _ if self.unkept => Some((super::unsaved::UNKEPT.to_owned(), true)),
             _ if self.watch.missed > 0 => Some(("Can’t look at the file on disk now. Trying again.".to_owned(), false)),
             _ if !e.doc.editable && !self.glance => Some(("Read only".to_owned(), false)),
             _ if let Some(sorted) = self.table.as_ref().and_then(|t| t.sort_words()) => Some((sorted, false)),
@@ -758,7 +759,7 @@ impl Files {
         if let Some(issue) = self.issue.or_else(|| self.big().and_then(|big| big.issue)) {
             let _ = writeln!(out, "files-error {issue:?}");
         }
-        if let Some(notice) = self.notice() {
+        if let Some(notice) = self.notice().or(self.unkept.then_some(super::unsaved::UNKEPT)) {
             let _ = writeln!(out, "files-notice {notice}");
         }
         if let Some(o) = &self.opening {

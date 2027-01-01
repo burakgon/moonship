@@ -297,7 +297,7 @@ pub struct Files {
     /// What is said of kept edits of the file just read that did not come
     /// back, or of others that wait.
     kept_words: Option<&'static str>,
-    /// Edits typed here could not be kept, and it was said.
+    /// Edits typed here cannot be kept now: the page says so.
     unkept: bool,
     /// An SVG's drawing while its source is shown: the same one comes
     /// back with its picture, so that a switch never starts another.

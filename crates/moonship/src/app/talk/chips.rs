@@ -238,9 +238,12 @@ fn folder(kind: &str) -> Option<PathBuf> {
 pub fn keep_pasted(text: &str) -> Option<PathBuf> {
     use std::io::Write;
     let path = kept_path("pasted", "txt")?;
-    let mut file = std::fs::OpenOptions::new().append(true).open(&path).ok()?;
-    file.write_all(text.as_bytes()).ok()?;
-    Some(path)
+    // The draft says from now on that it is there: all of it, or none of it.
+    let written = std::fs::OpenOptions::new().append(true).open(&path).and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_data()));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&path);
+    }
+    written.ok().map(|()| path)
 }
 
 /// A new file, empty, for what a draft keeps of its own among the drafts

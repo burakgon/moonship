@@ -1289,9 +1289,11 @@ impl NewWorkspace {
     }
 
     /// What is to be said of what was written before, and whether something
-    /// is wrong with it.
-    pub fn tell_kept(&mut self, note: Option<(String, bool)>) {
+    /// is wrong with it. Whether that is another than it was.
+    pub fn tell_kept(&mut self, note: Option<(String, bool)>) -> bool {
+        let other = self.kept_note != note;
         self.kept_note = note;
+        other
     }
 
     /// Has what a link fills in: its words in place of those there, its agent
