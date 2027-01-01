@@ -83,38 +83,21 @@ pub fn enabled(agent: Agent) -> bool {
 
 pub fn configure(agent: Agent, install: bool) -> Result<(), String> {
     let path = path(agent)?;
-    let file = hooks::kept(&path)?;
-    let original = match std::fs::read_to_string(&file) {
-        Ok(s) => Some(s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.to_string()),
-    };
-    let text = original.as_deref().unwrap_or("{}");
-    let mut after = changed(agent, text, install)?;
-    if text == after {
-        return Ok(());
-    }
-    if install && state(agent, &after)? != spec(agent)?.1.len() {
-        return Err("could not configure question hooks".into());
-    }
-    if original.is_none() {
-        after.push('\n');
-    }
-    if !file.parent().is_some_and(|p| p.is_dir()) {
-        return Err(format!(
-            "open {} on this computer before enabling question alerts",
-            agent.title()
-        ));
-    }
-    let keep = install
-        || hooks::is_link(&path)
-        || !matches!(json::parse(&after).map(|v|v.kind),Some(json::Kind::Object(m)) if m.is_empty());
-    if original.as_deref() != std::fs::read_to_string(&file).ok().as_deref()
-        || hooks::kept(&path)? != file
-    {
-        return Err("agent settings changed, try again".into());
-    }
-    hooks::write(&file, keep.then_some(after), true)
+    let events = spec(agent)?.1.len();
+    let done = hooks::edit(&path, |text| {
+        let after = changed(agent, text, install)?;
+        if text == after {
+            return Ok(None);
+        }
+        if install && state(agent, &after)? != events {
+            return Err("its question hooks cannot be set up".into());
+        }
+        if !path.parent().is_some_and(|p| p.is_dir()) {
+            return Err(format!("open {} on this computer before enabling question alerts", agent.title()));
+        }
+        Ok(Some(after))
+    });
+    done.map_err(|why| format!("cannot change {}: {why}", path.display()))
 }
 
 pub fn run(args: &[&str]) -> Result<(), String> {

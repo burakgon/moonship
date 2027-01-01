@@ -330,3 +330,19 @@ fn one_line_tells_of_all_computers_together() {
     assert_eq!(said(&[machine("local", Reach::There, None), away("studio")]), None);
     assert_eq!(said(&[machine("local", Reach::There, Some(Told::default()))]), None);
 }
+
+/// Where its Core found a note that does not read, or cannot read it now.
+#[test]
+fn why_it_asks_once_more_and_why_nothing_is_known_stand_on_the_card() {
+    let why = "Moonship cannot read any more what you said of this, so it asks again.";
+    let asks = |rows: &[(&str, &str)]| Told { why: why.into(), ..told("", rows) };
+    let first = why.split(" of this").next().unwrap();
+    for machines in [
+        vec![machine("local", Reach::There, Some(asks(&[("claude", "never")])))],
+        vec![machine("local", Reach::There, Some(asks(&[]))), machine("studio", Reach::Away, None)],
+    ] {
+        let card = SettingUp::new(machines);
+        assert!(card.describe(SIZE, 1.).contains(first), "{}", card.describe(SIZE, 1.));
+    }
+    assert_eq!(Told::read(r#"{"profiles":[],"why":"It is away."}"#).unwrap().why, "It is away.");
+}

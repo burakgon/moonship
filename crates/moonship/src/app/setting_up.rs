@@ -75,6 +75,8 @@ pub struct Told {
     /// What the person said of this computer, if they did.
     pub said: Option<bool>,
     pub rows: Vec<Row>,
+    /// Why nothing is known of it there, or why it asks once more.
+    pub why: String,
 }
 
 impl Told {
@@ -95,7 +97,7 @@ impl Told {
                 shares: row.flag("shares"),
             })
         };
-        Some(Told { said: told.str("said").map(|said| said == "yes"), rows: told.arr("profiles").iter().filter_map(row).collect() })
+        Some(Told { said: told.str("said").map(|said| said == "yes"), rows: told.arr("profiles").iter().filter_map(row).collect(), why: told.str("why").unwrap_or_default().to_owned() })
     }
 
     pub fn row(&self, id: &str) -> Option<&Row> {
@@ -304,6 +306,7 @@ impl Line {
             (Reach::Older, _) => quiet("Moonship is updated there first."),
             (Reach::Away, _) => quiet("Not connected. It is set up when it comes back."),
             (Reach::There, None) => quiet("Its agents are being looked for…"),
+            (Reach::There, Some(told)) if !told.why.is_empty() => (told.why.clone(), Ink::Failed),
             (Reach::There, Some(told)) if told.rows.is_empty() => quiet("No agent is installed there."),
             (Reach::There, Some(told)) => (told.agents(), Ink::Quiet),
         }
@@ -564,6 +567,15 @@ impl SettingUp {
         let mut rows = Vec::new();
         let mut y = 0;
         if self.asks() {
+            // One computer alone has no line of its own that says it.
+            let why = self.alone().and(self.lines.first()).and_then(|line| line.of.told.as_ref()).map_or("", |told| told.why.as_str());
+            if !why.is_empty() {
+                for line in lines_in(why, Style::Quiet, inner) {
+                    rows.push((words(line, Ink::Plain, Style::Quiet), Rect { x, y, width: inner, height: px(19.) }));
+                    y += px(19.);
+                }
+                y += px(9.);
+            }
             for says in self.good_for() {
                 let after = px(GOOD);
                 rows.push((Piece::Good, Rect { x, y, width: px(12.), height: px(19.) }));

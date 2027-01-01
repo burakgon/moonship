@@ -11,7 +11,6 @@
 //! it. One that runs loads it anew as its files change. Claude Code writes
 //! files for the writers of mods beside it, which go with the folder.
 use crate::agents::Skill;
-use crate::hooks;
 use std::path::{Path, PathBuf};
 
 /// The variable that names the folders Claude Code loads mods from, with
@@ -76,10 +75,10 @@ fn write(folder: &Path, draws: bool) -> Result<(), String> {
         } else if !file.exists() {
             continue;
         }
-        hooks::write(&file, text.map(str::to_owned), true)?;
-        if text.is_none() {
-            let _ = std::fs::remove_dir(within);
-        }
+        match text {
+            Some(text) => crate::restore::write(&file, text.as_bytes()),
+            None => std::fs::remove_file(&file).inspect(|()| drop(std::fs::remove_dir(within))),
+        }.map_err(|e| e.to_string())?;
     }
     Ok(())
 }

@@ -5,11 +5,27 @@
 
 use super::Part;
 use crate::chat::js::J;
+use crate::store::{Store, Trouble};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Its name in Moonship's folder.
 const FILE: &str = "agent-setup";
+
+/// The most it holds, for the reader and for the writer.
+const MOST: u64 = 1 << 20;
+
+/// What its file is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) enum Held {
+    /// There is none: nobody was asked yet, or by a Moonship that kept none.
+    #[default]
+    None,
+    /// It is there and says nothing that can be read. Then nobody knows what
+    /// the person said, or took away.
+    Damaged,
+    Is(Note),
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Note {
@@ -25,6 +41,9 @@ pub(super) struct Note {
     /// whether it may run the hook: they say it once.
     pub heard: Vec<String>,
     pub others: Others,
+    /// The folders of agents that were not there at the last look, as one on a
+    /// disk that is away: what is noted of them holds until they are.
+    pub away: Vec<PathBuf>,
 }
 
 /// A piece of Moonship's that is in its place, or was until somebody took it
@@ -55,15 +74,26 @@ pub(super) struct Others {
 /// To set its agents up, to leave them, and to take Moonship out of them.
 const OWED: [&str; 3] = ["yes", "no", "away"];
 
+fn file(state: &Path) -> Store {
+    Store::new(state.join(FILE)).at_most(MOST)
+}
+
+/// A note that does not read gets another name beside its own, before one is
+/// begun anew.
+pub(super) fn aside(state: &Path) -> Result<PathBuf, Trouble> {
+    file(state).aside()
+}
+
 impl Note {
-    /// What the file in Moonship's folder `state` says: none where there is
-    /// none, or none that reads.
-    pub fn read(state: &Path) -> Option<Note> {
-        Note::parse(&crate::sys::small_text(&state.join(FILE), 1 << 20)?)
+    /// What the file in Moonship's folder `state` says. An error is one that
+    /// cannot be read now.
+    pub fn read(state: &Path) -> Result<Held, Trouble> {
+        let held = file(state).read()?;
+        Ok(held.map_or(Held::None, |held| std::str::from_utf8(&held).ok().and_then(Note::parse).map_or(Held::Damaged, Held::Is)))
     }
 
     fn parse(text: &str) -> Option<Note> {
-        let note = J::parse(text)?;
+        let note = J::parse(text).filter(|note| matches!(note, J::Obj(_)))?;
         let words = |note: &J, key: &str| note.arr(key).iter().filter_map(J::as_str).map(str::to_owned).collect::<Vec<_>>();
         let put = |put: &J| {
             let path = PathBuf::from(put.str("path")?);
@@ -78,6 +108,7 @@ impl Note {
             put: note.arr("put").iter().filter_map(put).collect(),
             heard: words(&note, "heard"),
             others: Others { all: others.flag("all"), owed: owed.collect() },
+            away: words(&note, "away").into_iter().map(PathBuf::from).collect(),
         })
     }
 
@@ -100,12 +131,17 @@ impl Note {
         if self.others != Others::default() {
             note.set("others", self.others.json());
         }
+        if !self.away.is_empty() {
+            note.set("away", self.away.iter().map(|home| J::from(home.to_string_lossy().into_owned())).collect::<Vec<_>>());
+        }
         note.pretty() + "\n"
     }
 
+    /// Its own lock is held ([`lock`]).
     pub fn keep(&self, state: &Path) -> Result<(), String> {
-        let path = state.join(FILE);
-        crate::restore::write(&path, self.text().as_bytes()).map_err(|why| format!("cannot write {}: {why}", path.display()))
+        let (path, text) = (state.join(FILE), self.text());
+        let kept = if text.len() as u64 > MOST { Err(std::io::ErrorKind::FileTooLarge.into()) } else { crate::road::put(&path, text.as_bytes()) };
+        kept.map_err(|why| format!("Cannot write {}: {}.", crate::projects::tools::tilde(&path), crate::store::words(&why)))
     }
 
     pub fn of(&self, path: &Path) -> Option<&Put> {
@@ -184,6 +220,7 @@ mod tests {
             ],
             heard: vec!["codex".into()],
             others: Others { all: true, owed: vec![("studio".into(), "yes".into()), ("loft".into(), "away".into())] },
+            away: vec!["/Volumes/Work/claude".into()],
         };
         assert_eq!(Note::parse(&note.text()), Some(note.clone()));
         assert_eq!(Note::parse(&Note::default().text()), Some(Note::default()));
@@ -191,7 +228,7 @@ mod tests {
         let later = note.text().replace("\"later\": true", "\"later\": true, \"soon\": [1]").replace("\"part\": \"hook\"", "\"part\": \"bell\"");
         let read = Note::parse(&later).unwrap();
         assert_eq!((read.said, read.later, read.put.len()), (Some(true), true, 2));
-        for odd in ["", "yes", "{"] {
+        for odd in ["", "yes", "{", "[]"] {
             assert_eq!(Note::parse(odd), None, "{odd}");
         }
     }

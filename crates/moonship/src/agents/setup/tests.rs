@@ -24,11 +24,7 @@ impl Lab {
     }
 
     fn here(&self) -> Here {
-        Here {
-            homes: vec![(Agent::Claude, self.at(".claude")), (Agent::Codex, self.at(".codex")), (Agent::Pi, self.at(".pi/agent")), (Agent::Antigravity, self.at(".gemini/antigravity-cli"))],
-            skills: self.at(".agents/skills"),
-            state: self.at("state"),
-        }
+        here_in(&self.0)
     }
 
     /// How it stands for `agents`, with `accounts` of their own folders:
@@ -45,7 +41,7 @@ impl Lab {
         }).collect();
         let profiles = Profiles::parse(&text);
         assert!(profiles.problems.is_empty(), "{:?}", profiles.problems);
-        Setup::look(self.here(), agents.to_vec(), &profiles)
+        Setup::look(self.here(), agents.to_vec(), &profiles).unwrap()
     }
 
     fn text(&self, path: &str) -> String {
@@ -59,6 +55,14 @@ impl Lab {
 
     fn there(&self, path: &str) -> bool {
         self.at(path).exists()
+    }
+}
+
+fn here_in(home: &Path) -> Here {
+    Here {
+        homes: vec![(Agent::Claude, home.join(".claude")), (Agent::Codex, home.join(".codex")), (Agent::Pi, home.join(".pi/agent")), (Agent::Antigravity, home.join(".gemini/antigravity-cli"))],
+        skills: home.join(".agents/skills"),
+        state: home.join("state"),
     }
 }
 
@@ -641,4 +645,155 @@ fn options_name_agents_once_and_take_nothing_else() {
     assert!(options(&["--force"], "remove").is_err());
     assert!(options(&["--dry-run"], "remove").unwrap().dry);
     assert_eq!(options(&["--json", "--everywhere"], "status"), Ok(Options { json: true, everywhere: true, ..Options::default() }));
+}
+
+/// Somebody writes it between the look and what follows from that.
+#[test]
+fn a_skill_that_is_saved_while_the_agents_are_set_up_stays_and_is_told_of() {
+    let lab = Lab::new("save-during-setup");
+    let (agents, mine) = (&[Agent::Claude], "# Local notes\nThese are mine.\n");
+    let mut setup = lab.look(agents, &[]);
+    lab.write(CLAUDES, mine);
+    let steps = yes(&mut setup, false);
+    assert_eq!((lab.text(CLAUDES).as_str(), done(&lab, &setup, &steps, CLAUDES)), (mine, Some(Action::LeftAlone)));
+    assert_eq!(state_in(&setup, "claude"), "changed");
+    say(&mut setup, &["use", lab.at(CLAUDES).to_str().unwrap()]);
+    assert_eq!(lab.text(CLAUDES), SKILL);
+    // The same of one that is to be taken away, also where a link leads to it.
+    let edited = SKILL.to_owned() + "\nMine.\n";
+    for link in [false, true] {
+        if link {
+            std::fs::remove_file(lab.at(CLAUDES)).unwrap();
+            lab.write("dotfiles/SKILL.md", SKILL);
+            std::os::unix::fs::symlink(lab.at("dotfiles/SKILL.md"), lab.at(CLAUDES)).unwrap();
+        }
+        lab.write(CLAUDES, SKILL);
+        let mut setup = lab.look(agents, &[]);
+        lab.write(CLAUDES, &edited);
+        setup.carry_out(true, false, false, false);
+        assert_eq!((lab.text(CLAUDES).as_str(), hooks::is_link(&lab.at(CLAUDES))), (edited.as_str(), link));
+    }
+}
+
+#[test]
+fn what_the_person_wrote_into_the_skill_stays_there_as_moonship_is_taken_out() {
+    let lab = Lab::new("changed-before-away");
+    let edited = format!("{SKILL}\n# Additional instructions\n");
+    for keep in [false, true] {
+        yes(&mut lab.look(&[Agent::Claude], &[]), false);
+        lab.write(CLAUDES, &edited);
+        if keep {
+            say(&mut lab.look(&[Agent::Claude], &[]), &["keep", lab.at(CLAUDES).to_str().unwrap()]);
+        }
+        let mut setup = lab.look(&[Agent::Claude], &[]);
+        let report = setup.carry_out(true, false, false, false);
+        setup.keep().unwrap();
+        assert_eq!(lab.text(CLAUDES), edited);
+        assert_eq!((report.rows[0].done, report.notes[0].ends_with("SKILL.md, and it stays there as you made it.")), ("left alone", true), "{:?}", report.notes);
+        assert_eq!(hooks::state(&lab.at(".claude/settings.json"), claude::COMMAND), hooks::State::NotInstalled);
+    }
+}
+
+/// As a power cut leaves it, or a disk.
+#[test]
+fn a_note_that_does_not_read_is_no_yes_and_the_person_is_asked_once_more() {
+    let lab = Lab::new("lost-note");
+    let agents = &[Agent::Claude];
+    yes(&mut lab.look(agents, &[]), true);
+    let file = lab.at(".claude/settings.json");
+    let is = || hooks::state(&file, claude::COMMAND);
+    hooks::change(&file, claude::COMMAND, false).unwrap();
+    tends(&mut lab.look(agents, &[]));
+    assert_eq!(is(), hooks::State::NotInstalled);
+    let damaged = lab.text("state/agent-setup") + "!";
+    lab.write("state/agent-setup", &damaged);
+    // What the Core does by itself, and what another computer passes on.
+    for words in [&["status"][..], &["joins"], &["heard", "codex"]] {
+        tends(&mut lab.look(agents, &[]));
+        say(&mut lab.look(agents, &[]), words);
+        assert_eq!((is(), lab.text("state/agent-setup")), (hooks::State::NotInstalled, damaged.clone()), "{words:?}");
+    }
+    let setup = lab.look(agents, &[]);
+    assert_eq!((setup.list().str("said"), setup.list().str("why"), state_in(&setup, "claude").as_str()), (None, Some(LOST), "never"));
+    // What was there stays beside what the person says now.
+    yes(&mut lab.look(agents, &[]), true);
+    let setup = lab.look(agents, &[]);
+    assert_eq!((is(), setup.list().str("said"), setup.list().str("why")), (hooks::State::Installed, Some("yes"), None));
+    assert_eq!(lab.text("state/agent-setup.aside-1"), damaged);
+}
+
+#[test]
+fn nothing_is_done_while_the_note_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new("unread-note");
+    yes(&mut lab.look(&[Agent::Claude], &[]), true);
+    let note = lab.at("state/agent-setup");
+    let may = |mode| std::fs::set_permissions(&note, std::fs::Permissions::from_mode(mode)).unwrap();
+    let look = || Setup::look(lab.here(), vec![Agent::Claude], &Profiles::parse(""));
+    may(0);
+    let why = look().err().unwrap();
+    assert!(why.starts_with("Cannot read ") && why.ends_with("agent-setup: Permission denied. Nothing was changed."), "{why}");
+    may(0o600);
+    assert_eq!(look().unwrap().note.said, Some(true));
+}
+
+/// As where that lies on a disk which comes a minute after Moonship: a hook
+/// that was taken out stays out, and a skill that is theirs stays theirs.
+#[test]
+fn what_is_noted_of_a_folder_holds_though_the_folder_was_gone_for_a_look() {
+    let lab = Lab::new("gone-for-a-look");
+    let (agents, accounts) = (&[Agent::Claude], &[("claude@work", "work")]);
+    std::fs::create_dir(lab.at("work")).unwrap();
+    yes(&mut lab.look(agents, accounts), true);
+    let (file, skill) = (lab.at("work/settings.json"), "work/skills/moonship/SKILL.md");
+    let edited = SKILL.to_owned() + "\nMine.\n";
+    assert_eq!(hooks::state(&file, claude::COMMAND), hooks::State::Installed);
+    lab.write(skill, &edited);
+    say(&mut lab.look(agents, accounts), &["keep", lab.at(skill).to_str().unwrap()]);
+    // Nobody looks between this and the folder's going.
+    hooks::change(&file, claude::COMMAND, false).unwrap();
+    std::fs::rename(lab.at("work"), lab.at("away")).unwrap();
+    for _ in 0..2 {
+        tends(&mut lab.look(agents, accounts));
+        assert!(!lab.there("work"));
+    }
+    std::fs::rename(lab.at("away"), lab.at("work")).unwrap();
+    for _ in 0..2 {
+        let mut setup = lab.look(agents, accounts);
+        tends(&mut setup);
+        assert_eq!(hooks::state(&file, claude::COMMAND), hooks::State::NotInstalled);
+        assert_eq!((lab.text(skill), state_in(&setup, "claude@work")), (edited.clone(), "gone".to_owned()));
+        assert!(setup.note.of(&lab.at(skill)).unwrap().kept && setup.note.away.is_empty());
+    }
+}
+
+#[test]
+fn setting_up_that_ends_at_any_step_leaves_every_file_whole_and_goes_on_after_it() {
+    const MINE: &str = "{\n  \"model\": \"fable\"\n}\n";
+    let look = |home: &Path| Setup::look(here_in(home), vec![Agent::Claude], &Profiles::parse("")).unwrap();
+    crate::alone::at_every_step(
+        |home| {
+            for folder in [".claude/skills/moonship", "state"] {
+                std::fs::create_dir_all(home.join(folder)).unwrap();
+            }
+            std::fs::write(home.join(".claude/settings.json"), MINE).unwrap();
+            std::fs::write(home.join(CLAUDES), REVISIONS[4]).unwrap();
+        },
+        |home| {
+            let mut setup = look(home);
+            let _ = setup.say(&["yes", "later"]);
+            let _ = setup.keep();
+        },
+        |home, how| {
+            let (settings, skill) = (home.join(".claude/settings.json"), std::fs::read_to_string(home.join(CLAUDES)).unwrap());
+            assert!(skill == SKILL || skill == REVISIONS[4], "{how}: {skill}");
+            assert!(std::fs::read_to_string(&settings).unwrap().contains("\"model\": \"fable\""), "{how}");
+            let mut setup = look(home);
+            assert!(setup.kept != Held::Damaged, "{how}");
+            setup.say(&["yes", "later"]).unwrap();
+            setup.keep().unwrap();
+            let after = look(home);
+            assert!(after.note.said == Some(true) && after.pieces.iter().filter(|piece| !piece.agents.is_empty()).all(|piece| piece.found == Found::Current), "{how}: {:?}", after.pieces);
+        },
+    );
 }

@@ -15,8 +15,8 @@ use crate::chat::js::J;
 use crate::claude::{self, mods};
 use crate::hooks;
 use crate::profiles::Profiles;
-use note::{Note, Put};
-use std::io;
+use crate::store::{New, Reason, Store, Why};
+use note::{Held, Note, Put};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -296,11 +296,15 @@ impl Piece {
     }
 
     fn look(&mut self, note: &Note) {
-        self.found = match self.part {
+        self.found = self.found_now(note);
+    }
+
+    fn found_now(&self, note: &Note) -> Found {
+        match self.part {
             Part::Hook => match hooks::state(&self.path, self.hook()) {
                 hooks::State::Installed => Found::Current,
                 hooks::State::NotFound | hooks::State::NotInstalled => Found::Nothing,
-                hooks::State::Unreadable => Found::Unread("it is not valid JSON".into()),
+                hooks::State::Unreadable(why) => Found::Unread(why),
             },
             Part::Mod => match mods::state(&self.path) {
                 Skill::Missing => Found::Nothing,
@@ -308,7 +312,7 @@ impl Piece {
                 _ => Found::Earlier,
             },
             part => found_at(part, &self.path, note.of(&self.path)),
-        };
+        }
     }
 
     fn stand(&self, note: &Note) -> Stand {
@@ -332,54 +336,66 @@ impl Piece {
         self.own.is_none() || self.part == Part::Mod || self.home.is_dir()
     }
 
-    /// Puts it there.
-    fn put(&self) -> Result<(), String> {
+    /// Puts it there: whether it did. What somebody saved in its place since
+    /// it was looked at stays.
+    fn put(&self, note: &Note) -> Result<bool, String> {
         let folder = self.path.parent().ok_or("it has no folder")?;
+        if self.part != Part::Mod {
+            std::fs::create_dir_all(folder).map_err(|e| crate::store::words(&e))?;
+        }
         match self.part {
-            Part::Mod => mods::put(&self.path),
-            Part::Hook => {
-                std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-                hooks::change(&self.path, self.hook(), true)
-            }
+            Part::Mod => mods::put(&self.path).map(|()| true),
+            Part::Hook => hooks::change(&self.path, self.hook(), true).map(|()| true),
+            // Where a link leads, if it is kept elsewhere: the link stays.
+            Part::Skill | Part::Extension => self.becomes(note, &New::Bytes(self.part.editions().last().copied().unwrap_or_default().into())),
+        }
+    }
+
+    /// Takes it away: whether it did. Of a file kept elsewhere the link alone
+    /// goes, where the agent reads it.
+    fn take(&self, note: &Note) -> Result<bool, String> {
+        match self.part {
+            Part::Mod => mods::remove(&self.path).map(|()| true),
+            Part::Hook => hooks::change(&self.path, self.hook(), false).map(|()| true),
             Part::Skill | Part::Extension => {
-                std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-                // Where a link leads, if it is kept elsewhere: the link stays.
-                let newest = self.part.editions().last().copied().unwrap_or_default();
-                hooks::write(&hooks::kept(&self.path)?, Some(newest.to_owned()), false)
+                let gone = if !hooks::is_link(&self.path) {
+                    self.becomes(note, &New::Gone)?
+                } else if found_at(self.part, &self.path, note.of(&self.path)) == self.found {
+                    std::fs::remove_file(&self.path).map_err(|e| crate::store::words(&e))?;
+                    true
+                } else {
+                    false
+                };
+                // Its folder goes with it, if nothing else of the user's is there.
+                if let Some(folder) = self.path.parent().filter(|_| gone) {
+                    let _ = std::fs::remove_dir(folder);
+                }
+                Ok(gone)
             }
         }
     }
 
-    /// Takes it away. Of a file kept elsewhere the link alone goes, where
-    /// the agent reads it.
-    fn take(&self) -> Result<(), String> {
-        match self.part {
-            Part::Mod => mods::remove(&self.path),
-            Part::Hook => hooks::change(&self.path, self.hook(), false),
-            Part::Skill | Part::Extension => {
-                hooks::write(&self.path, None, false)?;
-                // Its folder goes with it, if nothing else of the user's is there.
-                if let Some(folder) = self.path.parent() {
-                    let _ = std::fs::remove_dir(folder);
-                }
-                Ok(())
-            }
-        }
+    /// Has the file, which is Moonship's whole, be `new` where it is still what
+    /// it was found to be.
+    fn becomes(&self, note: &Note, new: &New) -> Result<bool, String> {
+        let done = Store::new(&self.path).at_most(LARGEST).theirs().change_as(|_| true, |held| {
+            let now = held.map_or(Found::Nothing, |held| told_apart(self.part, held, note.of(&self.path)));
+            Ok(if now == self.found { (new.clone(), true) } else { (New::Same, false) })
+        });
+        done.map_err(|Reason(why)| why)
     }
 }
 
 /// What is at `path`, where the file that `part` is goes, by what Moonship
 /// noted as it put it there.
 fn found_at(part: Part, path: &Path, noted: Option<&Put>) -> Found {
-    let unread = || Found::Unread("it cannot be read".into());
-    match std::fs::metadata(path) {
-        // A link that leads nowhere is one of the person's.
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return if hooks::is_link(path) { unread() } else { Found::Nothing },
-        Ok(meta) if meta.is_file() && meta.len() <= LARGEST => {}
-        Ok(meta) if meta.is_file() => return Found::Anothers,
-        _ => return unread(),
+    match Store::new(path).at_most(LARGEST).read() {
+        Ok(None) => Found::Nothing,
+        Ok(Some(bytes)) => told_apart(part, &bytes, noted),
+        Err(trouble) if trouble.why == Why::Large => Found::Anothers,
+        // Also a link that leads nowhere, which is one of the person's.
+        Err(trouble) => Found::Unread(trouble.reason()),
     }
-    std::fs::read(path).map_or_else(|_| unread(), |bytes| told_apart(part, &bytes, noted))
 }
 
 fn told_apart(part: Part, bytes: &[u8], noted: Option<&Put>) -> Found {
@@ -504,8 +520,8 @@ struct Step {
 struct Setup {
     here: Here,
     note: Note,
-    /// As its file has it: none where there is none.
-    kept: Option<Note>,
+    /// As its file has it.
+    kept: Held,
     agents: Vec<Agent>,
     places: Vec<Place>,
     pieces: Vec<Piece>,
@@ -519,19 +535,22 @@ struct Setup {
 impl Setup {
     /// Reads how it stands for `agents`. Where Moonship kept nothing of it,
     /// as one of before did not, what is on the disk says what the person
-    /// said.
-    fn look(here: Here, agents: Vec<Agent>, profiles: &Profiles) -> Setup {
-        let kept = Note::read(&here.state);
+    /// said. Where it did and that does not read, nothing says it: a hook that
+    /// is not there may be one they took away. An error is a note that cannot
+    /// be read now, and nothing is known then.
+    fn look(here: Here, agents: Vec<Agent>, profiles: &Profiles) -> Result<Setup, String> {
+        let kept = Note::read(&here.state)?;
         let every = pieces(&here, &places(&here, &SETS_UP, profiles));
         let places = places(&here, &agents, profiles);
-        let mut setup = Setup { note: kept.clone().unwrap_or_default(), kept, agents, pieces: pieces(&here, &places), every, places, here, failed: Vec::new() };
+        let note = if let Held::Is(note) = &kept { note.clone() } else { Note::default() };
+        let mut setup = Setup { note, kept, agents, pieces: pieces(&here, &places), every, places, here, failed: Vec::new() };
         setup.others_there();
         setup.look_again();
-        if setup.kept.is_none() {
+        if setup.kept == Held::None {
             setup.as_it_was();
         }
         setup.remember();
-        setup
+        Ok(setup)
     }
 
     /// Files of Moonship's that no agent found here reads: one an agent
@@ -586,6 +605,7 @@ impl Setup {
     /// Notes what is there of Moonship's, whoever put it, and forgets what
     /// went with the folder it was in.
     fn remember(&mut self) {
+        self.forget_new_folders();
         for piece in &self.pieces {
             let edition = match piece.found {
                 Found::Current | Found::Earlier | Found::Later | Found::Edited => std::fs::read(&piece.path).ok().filter(|_| !piece.part.editions().is_empty()),
@@ -606,10 +626,30 @@ impl Setup {
             }
         }
         let every = &self.every;
-        self.note.put.retain(|put| {
-            let piece = every.iter().find(|piece| piece.path == put.path);
-            put.path.exists() && (put.part != Part::Hook || piece.is_some()) || piece.is_some_and(|piece| piece.part == Part::Mod || piece.shared() || piece.home.is_dir())
-        });
+        self.note.put.retain(|put| every.iter().any(|piece| piece.path == put.path) || put.part != Part::Hook && put.path.exists());
+    }
+
+    /// A folder of an agent that is not there may be on a disk that is away
+    /// for a moment, so what is noted of it stays: what the person took out of
+    /// it, and what they keep as they made it. One that is there again with
+    /// nothing in it of what is noted is a new one, and has that before it.
+    fn forget_new_folders(&mut self) {
+        let Setup { every, note, .. } = self;
+        let mut homes: Vec<(&Path, Vec<&Piece>)> = Vec::new();
+        for piece in every.iter().filter(|piece| piece.part != Part::Mod && !piece.shared() && note.of(&piece.path).is_some()) {
+            match homes.iter_mut().find(|(home, _)| *home == piece.home) {
+                Some((_, pieces)) => pieces.push(piece),
+                None => homes.push((&piece.home, vec![piece])),
+            }
+        }
+        let was = std::mem::take(&mut note.away);
+        for (home, pieces) in homes {
+            if !home.is_dir() {
+                note.away.push(home.to_owned());
+            } else if was.iter().any(|away| away == home) && pieces.iter().all(|piece| piece.found_now(note) == Found::Nothing) {
+                note.put.retain(|put| pieces.iter().all(|piece| piece.path != put.path));
+            }
+        }
     }
 
     fn covered(&self, piece: &Piece) -> bool {
@@ -636,8 +676,9 @@ impl Setup {
                 (_, Wish::Away { all: false }) if piece.agents.is_empty() => Action::LeftAlone,
                 (Stand::Cannot(_), _) => Action::Unchanged,
                 (Stand::Never | Stand::Gone, Wish::Away { .. }) => Action::Absent,
-                (Stand::Anothers, Wish::Away { .. }) => Action::LeftAlone,
-                (Stand::Kept, Wish::Away { .. }) if piece.found == Found::Anothers => Action::LeftAlone,
+                // What the person wrote is theirs, also into a file of
+                // Moonship's.
+                (Stand::Anothers | Stand::Changed | Stand::Kept, Wish::Away { .. }) => Action::LeftAlone,
                 (_, Wish::Away { .. }) => Action::Remove,
                 (Stand::There, _) => Action::Unchanged,
                 (Stand::Earlier, _) => Action::Update,
@@ -658,11 +699,18 @@ impl Setup {
         self.failed.clear();
         for step in steps.iter_mut().filter(|step| step.action.changes()) {
             let piece = &self.pieces[step.at];
-            step.problem = if step.action == Action::Remove { piece.take() } else { piece.put() }.err();
-            if let Some(why) = &step.problem {
-                self.failed.push((piece.path.clone(), why.clone()));
-            } else if let Some(put) = self.note.put.iter_mut().find(|put| put.path == piece.path) {
-                put.kept = false;
+            match if step.action == Action::Remove { piece.take(&self.note) } else { piece.put(&self.note) } {
+                Ok(true) => {
+                    if let Some(put) = self.note.put.iter_mut().find(|put| put.path == piece.path) {
+                        put.kept = false;
+                    }
+                }
+                // Somebody saved it at this moment: it is told as it is now.
+                Ok(false) => step.action = Action::LeftAlone,
+                Err(why) => {
+                    self.failed.push((piece.path.clone(), why.clone()));
+                    step.problem = Some(why);
+                }
             }
         }
         self.look_again();
@@ -685,7 +733,19 @@ impl Setup {
     /// that was changed; `heard PROFILE`, where a chat said that Codex is
     /// still to be told of the hook; `others …` of what is to be said to
     /// other computers (`Others::change`).
+    ///
+    /// Where the note does not read, what the person says now begins it anew.
+    /// What no person says of this computer now does not: a yes of theirs that
+    /// another computer passes on may be from before they took something away.
     fn say(&mut self, words: &[&str]) -> Result<Vec<Step>, String> {
+        if self.kept == Held::Damaged {
+            if matches!(words, ["joins"] | ["heard", _]) {
+                return Ok(Vec::new());
+            }
+            if *words != ["status"] {
+                self.begin_anew()?;
+            }
+        }
         Ok(match words {
             ["status"] => Vec::new(),
             ["yes"] | ["yes", "later"] => {
@@ -731,13 +791,27 @@ impl Setup {
         })
     }
 
+    /// The note did not read, and the person decides anew: what was there stays
+    /// beside it.
+    fn begin_anew(&mut self) -> Result<(), String> {
+        if self.kept == Held::Damaged {
+            note::aside(&self.here.state)?;
+            self.kept = Held::None;
+        }
+        Ok(())
+    }
+
     fn keep(&mut self) -> Result<(), String> {
-        if self.note == self.kept.clone().unwrap_or_default() { Ok(()) } else { self.write() }
+        match &self.kept {
+            Held::None if self.note != Note::default() => self.write(),
+            Held::Is(kept) if *kept != self.note => self.write(),
+            _ => Ok(()),
+        }
     }
 
     fn write(&mut self) -> Result<(), String> {
         self.note.keep(&self.here.state)?;
-        self.kept = Some(self.note.clone());
+        self.kept = Held::Is(self.note.clone());
         // They are in this note from now on.
         EARLIER_ANSWERS.iter().for_each(|name| drop(std::fs::remove_file(self.here.state.join(name))));
         Ok(())
@@ -800,6 +874,7 @@ impl Setup {
             }
         }
         let list = J::obj().with("later", self.note.later).with("profiles", rows);
+        let list = if self.kept == Held::Damaged { list.with("why", LOST) } else { list };
         if let Some(said) = self.note.said { list.with("said", if said { "yes" } else { "no" }) } else { list }
     }
 
@@ -827,6 +902,14 @@ impl Setup {
     }
 }
 
+/// Why it is asked about once more.
+const LOST: &str = "Moonship cannot read any more what you said of this, so it asks again.";
+
+/// What goes with the list of projects where nothing is known of it, and why.
+pub fn unknown(why: &str) -> String {
+    J::obj().with("later", false).with("profiles", Vec::<J>::new()).with("why", why).text()
+}
+
 /// How the agents of this computer are set up.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Told {
@@ -844,7 +927,8 @@ fn open() -> Result<(std::fs::File, Setup), String> {
     let here = Here::now()?;
     let lock = note::lock(&here.state, PATIENCE)?;
     let agents = here.agents();
-    Ok((lock, Setup::look(here, agents, &crate::profiles::certain()?)))
+    let setup = Setup::look(here, agents, &crate::profiles::certain()?)?;
+    Ok((lock, setup))
 }
 
 /// Looks at all of it, and does what the person's yes holds for.
@@ -881,7 +965,10 @@ pub fn asked(words: &[String]) -> Result<Told, String> {
 /// does not wait for it.
 pub fn before_start(agent: Agent, id: &str, keeps: Option<&Path>) -> bool {
     let Some(here) = Here::now().ok().filter(|_| SETS_UP.contains(&agent)) else { return false };
-    let Some(note) = Note::read(&here.state).filter(|note| note.covers(id)) else { return false };
+    let Ok(Held::Is(note)) = Note::read(&here.state) else { return false };
+    if !note.covers(id) {
+        return false;
+    }
     let Some(home) = keeps.or_else(|| here.home(agent)).map(Path::to_owned) else { return false };
     let place = Place { agent, home, own: keeps.map(|_| id.to_owned()), profiles: vec![id.to_owned()] };
     let mut pieces = pieces(&here, &[place]);
@@ -894,7 +981,7 @@ pub fn before_start(agent: Agent, id: &str, keeps: Option<&Path>) -> bool {
     }
     let Ok(_lock) = note::lock(&here.state, PATIENCE_OF_A_START) else { return false };
     // What was put is noted as the Core looks next.
-    pieces.iter().for_each(|piece| drop(piece.put()));
+    pieces.iter().for_each(|piece| drop(piece.put(&note)));
     true
 }
 
@@ -905,10 +992,11 @@ pub fn put_extension(path: &Path) -> Result<(), String> {
     let _lock = note::lock(&state, PATIENCE)?;
     let home = path.parent().and_then(Path::parent).unwrap_or(path).to_owned();
     let mut piece = Piece { part: Part::Extension, path: path.to_owned(), agents: vec![Agent::Pi], home, own: None, profiles: Vec::new(), found: Found::Nothing };
-    piece.look(&Note::read(&state).unwrap_or_default());
+    let note = if let Held::Is(note) = Note::read(&state)? { note } else { Note::default() };
+    piece.look(&note);
     let done = match &piece.found {
         Found::Current | Found::Later => Ok(()),
-        Found::Nothing | Found::Earlier => piece.put(),
+        Found::Nothing | Found::Earlier => piece.put(&note).and_then(|did| if did { Ok(()) } else { Err("another program is changing it".into()) }),
         Found::Edited => Err(format!("it was changed since Moonship put it there: {}", FORCE)),
         Found::Anothers => Err(format!("it is an extension of another's named moonship: {FORCE}")),
         Found::Unread(why) => Err(why.clone()),
@@ -932,12 +1020,14 @@ fn leave_in(here: &Here, agent: Agent, home: &Path) {
         return;
     }
     let place = Place { agent, home: home.to_owned(), own: Some(agent.name().to_owned()), profiles: Vec::new() };
-    let note = Note::read(&here.state).unwrap_or_default();
+    // Without it one that a later Moonship put is not known for Moonship's, and
+    // stays.
+    let note = if let Ok(Held::Is(note)) = Note::read(&here.state) { note } else { Note::default() };
     for mut piece in pieces(here, &[place]).into_iter().filter(|piece| piece.path.starts_with(home)) {
         piece.look(&note);
         // One the person changed is theirs.
         if matches!(piece.found, Found::Current | Found::Earlier | Found::Later) {
-            let _ = piece.take();
+            let _ = piece.take(&note);
         }
     }
 }
@@ -947,7 +1037,7 @@ fn leave_in(here: &Here, agent: Agent, home: &Path) {
 /// looks next, and nothing else follows from it.
 pub fn as_it_is() -> Result<(), String> {
     let (_lock, mut setup) = open()?;
-    if setup.kept.is_none() { setup.write() } else { setup.keep() }
+    if setup.kept == Held::None { setup.write() } else { setup.keep() }
 }
 
 /// Whether Codex is still to ask the person if it may run Moonship's hook

@@ -4,6 +4,7 @@
 //! person would, every other byte of the file as it was.
 
 use crate::json;
+use crate::store::{New, Reason, Store};
 use crate::sys::document::{self, Sibling};
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
@@ -11,24 +12,28 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Whether an agent runs a hook.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     /// No agent: no folder for the file.
     NotFound,
     NotInstalled,
     Installed,
-    /// The file is not JSON as Moonship reads it.
-    Unreadable,
+    /// The file cannot be read, or is not JSON as Moonship reads it: why.
+    Unreadable(String),
 }
+
+const NO_JSON: &str = "it is not valid JSON";
 
 /// Whether the file at `path` runs `command` as a conversation starts.
 pub fn state(path: &Path, command: &str) -> State {
-    match std::fs::read(path) {
-        _ if !path.parent().is_some_and(Path::is_dir) => State::NotFound,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => State::NotInstalled,
-        Err(_) => State::Unreadable,
-        Ok(bytes) => match std::str::from_utf8(&bytes).ok().and_then(json::parse) {
-            None => State::Unreadable,
+    if !path.parent().is_some_and(Path::is_dir) {
+        return State::NotFound;
+    }
+    match Store::new(path).read() {
+        Ok(None) => State::NotInstalled,
+        Err(trouble) => State::Unreadable(trouble.reason()),
+        Ok(Some(bytes)) => match std::str::from_utf8(&bytes).ok().and_then(json::parse) {
+            None => State::Unreadable(NO_JSON.into()),
             Some(root) if ours(&root, "SessionStart", command).is_some() => State::Installed,
             Some(_) => State::NotInstalled,
         },
@@ -40,24 +45,28 @@ pub fn state(path: &Path, command: &str) -> State {
 /// as it was. The folder the file goes in must be there already. Why it
 /// could not, if it could not.
 pub fn change(path: &Path, command: &str, install: bool) -> Result<(), String> {
+    edit(path, |text| if install { with_hook(text, command) } else { without_hook(text, command) }.map_err(str::to_owned))
+}
+
+/// Changes the text of the file at `path`, which is another program's, as
+/// `change` says: none where nothing of it is to change, and `{}` where there
+/// is no such file yet. What is saved there meanwhile is what `change` gets
+/// then, and a file that can only be read stays as it is.
+pub fn edit(path: &Path, change: impl Fn(&str) -> Result<Option<String>, String>) -> Result<(), String> {
     let link = is_link(path);
-    let file = kept(path)?;
-    let text = match std::fs::read(&file) {
-        Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| "it is not UTF-8")?),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.to_string()),
-    };
-    if install {
-        if let Some(changed) = with_hook(text.as_deref().unwrap_or("{}"), command)? {
-            // A new file ends its last line, as an editor would.
-            write(&file, Some(if text.is_none() { changed + "\n" } else { changed }), true)?;
+    let root = |bytes: &[u8]| std::str::from_utf8(bytes).ok().and_then(json::parse).map(|root| children(&root).is_empty());
+    let changed = Store::new(path).change_as(|bytes| root(bytes).is_some(), |held| {
+        let text = held.map_or(Ok("{}"), |held| std::str::from_utf8(held).map_err(|_| Reason::from("it is not UTF-8")))?;
+        let Some(mut changed) = change(text).map_err(Reason)? else { return Ok((New::Same, ())) };
+        // A new file ends its last line, as an editor would.
+        if held.is_none() {
+            changed.push('\n');
         }
-    } else if let Some(changed) = text.as_deref().map(|text| without_hook(text, command)).transpose()?.flatten() {
         // What holds nothing goes, unless it is kept elsewhere.
-        let empty = !link && json::parse(&changed).is_some_and(|root| children(&root).is_empty());
-        write(&file, (!empty).then_some(changed), true)?;
-    }
-    Ok(())
+        let empty = !link && root(changed.as_bytes()) == Some(true);
+        Ok((if empty { New::Gone } else { New::Bytes(changed.into_bytes()) }, ()))
+    });
+    changed.map_err(|Reason(why)| why)
 }
 
 /// Whether `path` is a link to a file kept elsewhere, as a dotfiles folder
@@ -96,31 +105,6 @@ pub fn moved_by_removing(path: &Path, command: &str) -> usize {
     }
 }
 
-/// Writes `text` to `file` in one step, keeping its mode, or removes it if
-/// there is none. A new file is the user's alone if `private`, as the
-/// agents keep the files their hooks are in; else as the user's files are
-/// made.
-pub fn write(file: &Path, text: Option<String>, private: bool) -> Result<(), String> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let failed = |e: io::Error| e.to_string();
-    let Some(text) = text else {
-        return std::fs::remove_file(file).map_err(failed);
-    };
-    let kept = std::fs::metadata(file).ok().map(|meta| meta.permissions().mode() & 0o7777);
-    let mode = kept.or(private.then_some(0o600));
-    let name = file.file_name().ok_or_else(|| failed(io::ErrorKind::InvalidInput.into()))?;
-    let temporary = file.with_file_name(format!(".{}.moonship", name.to_string_lossy()));
-    let _ = std::fs::remove_file(&temporary);
-    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode.unwrap_or(0o666)).open(&temporary).map_err(failed)?;
-    let written = out.write_all(text.as_bytes()).and_then(|()| out.sync_all());
-    let written = written.and_then(|()| mode.map_or(Ok(()), |mode| std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(mode))));
-    written.and_then(|()| std::fs::rename(&temporary, file)).map_err(|error| {
-        // What it holds may be a person's key: none of it stays beside the
-        // file on a disk that is full.
-        let _ = std::fs::remove_file(&temporary);
-        failed(error)
-    })
-}
 
 /// How long another program may take from the moment it opens a file until it
 /// has written into it.
@@ -369,7 +353,7 @@ mod tests {
         const NAME: &str = "hooks::tests::a_write_that_fails_leaves_nothing_beside_the_file";
         let text = "value-one ".repeat(10_000);
         if let Some(file) = std::env::var_os("MOONSHIP_TEST_FULL").map(PathBuf::from) {
-            assert!(write(&file, Some(text.clone()), true).is_err() && replace(&file, Some("before"), &text, 0o600).is_err());
+            assert!(replace(&file, Some("before"), &text, 0o600).is_err());
             assert!(replace(&file.with_file_name("new.json"), None, &text, 0o600).is_err());
             return;
         }
@@ -385,9 +369,93 @@ mod tests {
         // Nor where the last step fails: nothing takes the place of a folder.
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
-        assert!(write(&file, Some(text), true).is_err());
+        assert!(!replace(&file, None, &text, 0o600).unwrap());
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Where it cannot be read, or not be written: the reason alone, and the
+    /// file is as it was.
+    #[test]
+    fn a_hook_goes_into_a_file_that_may_be_changed_and_reads_and_into_no_other() {
+        crate::alone::alone(|dir| {
+            let file = dir.join("settings.json");
+            let may = |mode| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            let changes = |install| change(&file, "moonship hook", install);
+            let is = || state(&file, "moonship hook");
+            assert_eq!((is(), changes(false)), (State::NotInstalled, Ok(())));
+            changes(true).unwrap();
+            assert_eq!((is(), file.metadata().unwrap().permissions().mode() & 0o777), (State::Installed, 0o600));
+            let with = std::fs::read(&file).unwrap();
+            may(0o444);
+            assert_eq!(changes(false), Err("it can only be read".into()));
+            may(0);
+            assert_eq!((changes(false), is()), (Err("Permission denied".into()), State::Unreadable("Permission denied".into())));
+            may(0o644);
+            assert_eq!(std::fs::read(&file).unwrap(), with);
+            // It came with the hook, and goes with it.
+            changes(false).unwrap();
+            assert!(!file.exists());
+            for (odd, why) in [(&b"{"[..], NO_JSON), (b"\xff", "it is not UTF-8")] {
+                std::fs::write(&file, odd).unwrap();
+                assert_eq!(changes(true), Err(why.into()));
+                assert_eq!((std::fs::read(&file).unwrap().as_slice(), is()), (odd, State::Unreadable(NO_JSON.into())));
+            }
+            std::fs::remove_file(&file).unwrap();
+            // A link to a folder of the person's own stays one; and one to a
+            // disk that is away is no file that is not there yet.
+            std::fs::create_dir(dir.join("dotfiles")).unwrap();
+            std::os::unix::fs::symlink(dir.join("dotfiles/claude.json"), &file).unwrap();
+            let why = "it leads to a file that is not there now";
+            assert_eq!((changes(true), is()), (Err(why.into()), State::Unreadable(why.into())));
+            std::fs::write(dir.join("dotfiles/claude.json"), "{}").unwrap();
+            changes(true).unwrap();
+            changes(false).unwrap();
+            assert!(is_link(&file) && std::fs::read(&file).unwrap() == b"{}");
+        });
+    }
+
+    /// An editor saves the file while Moonship changes it.
+    #[test]
+    fn what_is_saved_while_a_hook_is_put_in_or_taken_out_is_kept() {
+        crate::alone::alone(|dir| {
+            let file = dir.join("settings.json");
+            for install in [true, false] {
+                std::fs::write(&file, r#"{"model": "one"}"#).unwrap();
+                if !install {
+                    change(&file, "moonship hook", true).unwrap();
+                }
+                let saves = std::cell::Cell::new(true);
+                edit(&file, |text| {
+                    if saves.take() {
+                        std::fs::write(&file, text.replace("one", "two")).unwrap();
+                    }
+                    Ok(if install { with_hook(text, "moonship hook") } else { without_hook(text, "moonship hook") }?)
+                })
+                .unwrap();
+                assert_eq!(state(&file, "moonship hook") == State::Installed, install);
+                assert!(std::fs::read_to_string(&file).unwrap().contains(r#""model": "two""#));
+            }
+        });
+    }
+
+    #[test]
+    fn a_hook_that_goes_in_or_out_leaves_the_file_whole_wherever_that_ends() {
+        const MINE: &str = "{\n  \"model\": \"fable\"\n}\n";
+        crate::alone::at_every_step(
+            |dir| std::fs::write(dir.join("settings.json"), MINE).unwrap(),
+            |dir| {
+                let _ = change(&dir.join("settings.json"), "moonship hook", true);
+                let _ = change(&dir.join("settings.json"), "moonship hook", false);
+            },
+            |dir, how| {
+                let file = dir.join("settings.json");
+                let text = std::fs::read_to_string(&file).unwrap();
+                assert!(text == MINE || state(&file, "moonship hook") == State::Installed && text.contains("\"model\": \"fable\""), "{how}: {text}");
+                change(&file, "moonship hook", false).unwrap();
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), MINE, "{how}");
+            },
+        );
     }
 
     /// How another program saves a file: by one of its own in its place, or by

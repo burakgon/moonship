@@ -29,6 +29,8 @@ A Moonship knows an agent by its folder or its program. One that is installed by
 ## Consequences
 
 - `moonship skill setup` and `remove` do the same for this computer as before, now in every account's folder. `--everywhere` says it to every other computer too, and `moonship skill status` has `--json` and `--everywhere`. A skill or an extension that was changed is left alone, where `setup` wrote over it before: `--force` still does.
+- From 0.62 `remove` leaves such a one alone as well, and says where it is: what a person wrote into it went with it before. Nothing is written into a file that cannot be read, that may only be read, or that another program saved meanwhile (ADR-0091). The Core looks again and says why until then.
+- From 0.62 a note of what the person said that is damaged is taken for no answer at all, neither a yes nor a no. It is put aside, and the card asks once more and says why. Until then it was taken for a lost one, and what had been taken out could come back. What is noted of a folder that is away, as that of an account on another disk, holds until the folder is there again.
 - Where no agent is found, nothing is put. Before, the skill that agents share was put all the same.
 - The cards about Claude Code's hook and its mod are gone, and what they noted is read once and taken over.
 - A computer with a Moonship of before says nothing of its agents. The card names it and updates it first, and the line does not count it.

@@ -12435,9 +12435,8 @@ fn a_skill_of_anothers_is_left_alone_unless_forced_and_moonships_own_is_brought_
     assert_eq!(skill(&ms, &[], &["setup"]), steps(&[("claude", "skill", "updated", &claudes), ("claude", "hook", "added", &settings), ("claude", "mod", "created", &mods)], &[NOTE_STARTED, NOTE_CLAUDE_RESUMES, NOTE_MOD]));
     assert_eq!((read(&claudes), state()), (current.clone(), "current".to_owned()));
     assert_eq!(std::fs::metadata(&claudes).unwrap().permissions().mode() & 0o777, 0o604);
-    // As the person changed it since, it is theirs: left as it is, and told.
-    // Asked for by force it is Moonship's again; and it is taken away, as
-    // changed as it is.
+    // As the person changed it since, it is theirs: left as it is, and told,
+    // also as Moonship is taken away. Asked for by force it is Moonship's again.
     let changed = format!("{older}\nAlways answer in rhyme.\n");
     std::fs::write(&claudes, &changed).unwrap();
     assert_eq!(state(), "changed");
@@ -12447,8 +12446,12 @@ fn a_skill_of_anothers_is_left_alone_unless_forced_and_moonships_own_is_brought_
     assert_eq!(skill(&ms, &[], &["setup", "--force"]).0.lines().next(), Some(&*format!("claude\tskill\treplaced\t{}", claudes.display())));
     assert_eq!(state(), "current");
     std::fs::write(&claudes, &changed).unwrap();
-    assert_eq!(skill(&ms, &[], &["remove", "--agent", "claude"]).0.lines().next(), Some(&*format!("claude\tskill\tremoved\t{}", claudes.display())));
-    assert!(!claudes.parent().unwrap().exists());
+    let stays = "You changed ~/.claude/skills/moonship/SKILL.md, and it stays there as you made it.";
+    assert_eq!(
+        skill(&ms, &[], &["remove", "--agent", "claude"]),
+        steps(&[("claude", "skill", "left alone", &claudes), ("claude", "hook", "removed", &settings), ("claude", "mod", "removed", &mods)], &[stays, NOTE_CLAUDE_FORGETS])
+    );
+    assert_eq!(read(&claudes), changed);
 
     // A skill of the same name that Moonship did not write, whatever it
     // says of Moonship: not Moonship's to change, nor to take away.
@@ -12478,7 +12481,7 @@ fn a_skill_of_anothers_is_left_alone_unless_forced_and_moonships_own_is_brought_
     for args in [["setup", "--force"].as_slice(), ["remove", "--agent", "claude"].as_slice()] {
         let (said, complaint, worked) = skill(&ms, &[], args);
         assert_eq!(said.lines().next(), Some(&*format!("claude\tskill\tfailed\t{}", claudes.display())), "{args:?}");
-        assert_eq!((complaint, worked), (format!("moonship: cannot change {}: it cannot be read\n", claudes.display()), false), "{args:?}");
+        assert_eq!((complaint, worked), (format!("moonship: cannot change {}: not a regular file\n", claudes.display()), false), "{args:?}");
         assert!(claudes.is_dir());
     }
     std::fs::remove_dir(&claudes).unwrap();

@@ -502,10 +502,12 @@ The × on that line means no, for the computers it names. **Set Up Your Agents�
 moonship skill setup                    # the agents of this computer
 moonship skill setup --everywhere       # and those of every other one
 moonship skill status --everywhere      # what is where
-moonship skill remove                   # takes it all away
+moonship skill remove                   # takes it away again
 ```
 
-**What you changed stays yours.** Settings › Agents says of each account whether it is set up. Where you changed a file of Moonship’s, the row says so, and you choose **Keep Mine** or **Use Moonship’s**. What you took away stays away until you press **Put It Back**. **Take Moonship Out of These Agents…** in the page’s “…” menu takes all of it out, on one computer or on all.
+**What you changed stays yours.** Settings › Agents says of each account whether it is set up. Where you changed a file of Moonship’s, the row says so, and you choose **Keep Mine** or **Use Moonship’s**. What you took away stays away until you press **Put It Back**. **Take Moonship Out of These Agents…** in the page’s “…” menu takes it out again, on one computer or on all. A skill or an extension that you changed stays there as you made it, and Moonship tells you where.
+
+Only what reads is changed. Where an agent’s file cannot be read, may only be read or is being saved by another program, Moonship leaves it as it is, and the row says why until it can go on. What you save there at the same moment is kept.
 
 **Codex asks you once whether it may run Moonship’s hook.** Moonship never answers that for you. Until you did, the account’s row says so, and **Approve in Codex…** opens Codex, which asks. A chat has no place for that question, so the first one you open with Codex says it over its field, once.
 

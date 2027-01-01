@@ -7,7 +7,11 @@
 
 use super::*;
 use crate::agents::setup::{self, Told};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+
+/// How long after a look that found something it could not read the next one
+/// is.
+const AGAIN: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub(super) struct SetUp {
@@ -24,6 +28,8 @@ pub(super) struct SetUp {
     /// Those that wait for an answer, each with the number of what it asked.
     waiting: Vec<(RawFd, u64)>,
     asked: u64,
+    /// Why the last look by itself found nothing out, said once.
+    unread: String,
 }
 
 /// The thread's ends.
@@ -51,12 +57,19 @@ impl SetUp {
         let ((jobs, todo), (tell, done)) = (channel::<Job>(), channel());
         let exe = exe.to_owned();
         std::thread::Builder::new().name("agent-setup".into()).spawn(move || {
-            for job in todo {
+            let mut fell = false;
+            loop {
+                let job = match if fell { todo.recv_timeout(AGAIN) } else { todo.recv().map_err(|_| RecvTimeoutError::Disconnected) } {
+                    Ok(job) => job,
+                    Err(RecvTimeoutError::Timeout) => Job::Tend,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
                 let done = match job {
                     Job::Tend => Done(None, setup::tend()),
                     Job::Asked(number, words) if words == ["away"] => Done(Some(number), taken_away(&exe)),
                     Job::Asked(number, words) => Done(Some(number), setup::asked(&words)),
                 };
+                fell = if done.0.is_none() { done.1.is_err() } else { fell };
                 if tell.send(done).is_err() {
                     return;
                 }
@@ -203,13 +216,20 @@ impl Core {
                 && self.set_up.looks
             {
                 self.set_up.found = Some(told.agents.clone());
+                self.set_up.unread.clear();
                 self.projects.set_up_is(&told.list);
             }
             let answer = match told {
                 Ok(told) => Reply::Text { text: told.answer },
                 Err(reason) => {
-                    if number.is_none() {
+                    if number.is_none() && self.set_up.unread != reason {
                         eprintln!("moonship: the agents of this computer: {reason}");
+                        // What was found before still holds, as far as anybody
+                        // knows.
+                        if self.set_up.looks && self.set_up.found.is_none() {
+                            self.projects.set_up_is(&setup::unknown(&reason));
+                        }
+                        self.set_up.unread.clone_from(&reason);
                     }
                     Reply::Failed { reason }
                 }

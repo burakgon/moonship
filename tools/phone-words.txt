@@ -118,6 +118,8 @@ file usage/
 file who.rs
 file within.rs
 
+# Why setting up the agents is asked about once more: the window's card says it, and a phone asks without it.
+Moonship cannot read any more what you said of this, so it asks again.
 # What a profile of the browser is called that the window makes. A phone asks for its name first.
 Another Profile
 New Profile

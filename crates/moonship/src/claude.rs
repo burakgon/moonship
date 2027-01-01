@@ -469,7 +469,7 @@ pub fn hooks(install: Option<bool>) -> Result<(), String> {
         State::NotFound => "not found",
         State::NotInstalled => "not installed",
         State::Installed => "installed",
-        State::Unreadable => "unreadable",
+        State::Unreadable(_) => "unreadable",
     };
     println!("claude\t{state}\t{}", path.display());
     Ok(())

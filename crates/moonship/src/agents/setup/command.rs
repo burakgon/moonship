@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::wire::{Reply, Request};
+use std::io;
 
 /// What it is typed with.
 const USAGE: &str = "moonship skill setup [--agent <name>]... [--dry-run] [--force]\nmoonship skill setup --everywhere\nmoonship skill remove [--agent <name>]... [--dry-run]\nmoonship skill remove --everywhere\nmoonship skill status [--json] [--everywhere]";
@@ -151,7 +152,10 @@ pub fn carry_out(named: &[Agent], setup: bool, dry: bool, force: bool) -> Result
     } else {
         SETS_UP.to_vec()
     };
-    let mut all = Setup::look(here, agents, &crate::profiles::certain()?);
+    let mut all = Setup::look(here, agents, &crate::profiles::certain()?)?;
+    if !dry {
+        all.begin_anew()?;
+    }
     let report = all.carry_out(named.is_empty(), setup, dry, force);
     if !dry {
         all.keep()?;
@@ -228,6 +232,9 @@ impl Setup {
                 notes.push("A Pi that runs already takes its extension once you type /reload in it.".to_owned());
             }
         } else {
+            for step in steps.iter().filter(|step| step.action == Action::LeftAlone && self.pieces[step.at].found == Found::Edited) {
+                notes.push(format!("You changed {}, and it stays there as you made it.", shown(&self.pieces[step.at].path)));
+            }
             if worked(Agent::Claude, Part::Hook, Action::Remove) {
                 notes.push("Claude Code no longer comes back in its conversation after a restart: `moonship hooks install` brings that back.".to_owned());
             }
@@ -259,9 +266,9 @@ pub fn status(args: &[&str]) -> Result<(), String> {
     let here = Here::now()?;
     let found = here.agents();
     if options.json {
-        println!("{}", Setup::look(here, found, &crate::profiles::certain()?).answer(&[]).text());
+        println!("{}", Setup::look(here, found, &crate::profiles::certain()?)?.answer(&[]).text());
     } else {
-        print!("{}", Setup::look(here, SETS_UP.to_vec(), &crate::profiles::certain()?).status(&found));
+        print!("{}", Setup::look(here, SETS_UP.to_vec(), &crate::profiles::certain()?)?.status(&found));
     }
     Ok(())
 }
