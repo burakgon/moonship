@@ -1062,6 +1062,35 @@ fn checkpoints_two_programs_keep_of_one_conversation_at_once_are_all_kept() {
     assert_eq!(lab.git(&["rev-list", "--count", "refs/moonship/checkpoints/claude-two"]), "12");
 }
 
+/// Git itself gives up after a tenth of a second, which a slow disk takes to
+/// flush what the other one writes.
+#[test]
+fn a_ref_that_another_holds_is_waited_for_and_a_lock_that_the_power_left_is_taken_away() {
+    let lab = Lab::new("locked");
+    let repo = lab.repo();
+    let (first, lock) = (repo.take("claude-held", "first").unwrap(), lab.dir.join(".git/refs/moonship/checkpoints/claude-held.lock"));
+    let keeps = |words: &str| {
+        lab.write("README", words);
+        repo.take("claude-held", words)
+    };
+    std::fs::write(&lock, "").unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_secs(1));
+            std::fs::remove_file(&lock).unwrap();
+        });
+        keeps("while it is held").unwrap();
+    });
+    // One that is there since the power went. Any other may be held still.
+    std::fs::File::create(&lock).unwrap().set_modified(std::time::SystemTime::now() - 3 * LONG).unwrap();
+    keeps("after a power cut").unwrap();
+    assert!(!lock.exists() && repo.record("claude-held", &first.tree).is_some());
+    std::fs::write(&lock, "").unwrap();
+    assert!(keeps("held for too long").is_err() && lock.exists());
+    std::fs::remove_file(lock).unwrap();
+    assert_eq!(lab.git(&["rev-list", "--count", "refs/moonship/checkpoints/claude-held"]), "3");
+}
+
 #[test]
 fn a_conversation_that_goes_on_from_a_copy_keeps_the_checkpoints_of_the_one_before() {
     let lab = Lab::new("shared");

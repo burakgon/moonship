@@ -989,7 +989,7 @@ impl Repo {
             return Err("Git wrote no commit.".into());
         }
         // Moved only from where it was seen: a second writer is told.
-        self.git(&["-c", "core.logAllRefUpdates=false", "update-ref", name, &commit, last.unwrap_or_default()], &[], None)?;
+        self.set_ref(name, &[name, &commit, last.unwrap_or_default()])?;
         if last.is_some() {
             let count = self.text(&["rev-list", "--count", name], &[]).ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
             if count > CHAIN_PRUNE {
@@ -1038,7 +1038,7 @@ impl Repo {
             parent = Some(commit);
         }
         let commit = parent.unwrap_or_default();
-        self.git(&["-c", "core.logAllRefUpdates=false", "update-ref", &name, &commit, &tip], &[], None).map(drop)
+        self.set_ref(&name, &[&name, &commit, &tip])
     }
 
     /// Has conversation `to`, which goes on from a copy of `from`, keep the
@@ -1050,13 +1050,28 @@ impl Repo {
         if self.tip(&to).is_some() {
             return Ok(());
         }
-        self.git(&["-c", "core.logAllRefUpdates=false", "update-ref", &to, &tip, &zero_id(&tip)], &[], None).map(drop)
+        self.set_ref(&to, &[&to, &tip, &zero_id(&tip)])
     }
 
     /// Lets go of every checkpoint of `conversation`.
     pub fn forget(&self, conversation: &str) -> Result<(), String> {
         let name = ref_name(conversation).ok_or("That conversation cannot have checkpoints.")?;
-        self.git(&["update-ref", "-d", &name], &[], None).map(drop)
+        self.set_ref(&name, &["-d", &name])
+    }
+
+    /// Has Git change the ref `name`, one of Moonship's own, as the words after
+    /// `update-ref` say. Where the power went in the middle of one before, its
+    /// lock is still there, and Git would change that ref never again: no Git
+    /// holds one for as long as that, and it is taken away.
+    fn set_ref(&self, name: &str, change: &[&str]) -> Result<(), String> {
+        let args = [&["-c", "core.logAllRefUpdates=false", "update-ref"][..], change].concat();
+        let Err(why) = self.git(&args, &[], None) else { return Ok(()) };
+        let old = |path: &Path| path.symlink_metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > 2 * LONG));
+        let lock = self.text(&["rev-parse", "--path-format=absolute", "--git-path", &format!("{name}.lock")], &[]).map(PathBuf::from);
+        if lock.is_ok_and(|lock| old(&lock) && std::fs::remove_file(lock).is_ok()) {
+            return self.git(&args, &[], None).map(drop);
+        }
+        Err(why)
     }
 
     /// Whether tree `tree` is still in the object store.
@@ -2261,6 +2276,12 @@ fn command(folder: &Path) -> Result<Command, String> {
         "core.splitIndex=false",
         "-c",
         "index.sparse=false",
+        // One that another holds just now is waited for: a slow disk takes
+        // longer to flush one than the tenth of a second Git gives it.
+        "-c",
+        "core.filesRefLockTimeout=5000",
+        "-c",
+        "core.packedRefsTimeout=5000",
         // What is kept is on the disk once Git says so.
         "-c",
         "core.fsync=objects,reference",
