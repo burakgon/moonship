@@ -438,6 +438,39 @@ fn a_draft_that_cannot_be_read_is_not_written_over() {
     assert_eq!(said(&beside(session, &[])), "Before\n\nSince");
 }
 
+/// So is one that is nothing but files, which a person attached before they
+/// wrote a word: a picture they pasted is nowhere else.
+#[test]
+fn files_that_stand_in_the_field_alone_outlive_a_moment_in_which_they_cannot_be_read() {
+    use crate::projects::reads_back::unread_for_a_moment;
+    crate::alone::alone(|_| {
+        let (chat, mut d) = ("c".repeat(32), Taker::default());
+        let files = |t: &Talk| t.draft.as_ref().map_or(0, |draft| draft.arr("files").len());
+        let one = |key: &str, text: &str| J::obj().with("key", key).with("do", "draft").with("text", text);
+        let pasted = J::Arr(vec![J::obj().with("path", "/work/pasted.png").with("name", "pasted.png").with("type", "image/png")]);
+        let mut t = Talk::create(&chat, J::obj().with("agent", "claude")).unwrap();
+        assert!(ask(&mut t, &mut d, &one("a", "").with("files", pasted).text()).flag("ok"));
+        drop(t);
+        let path = draft_path(&chat).unwrap();
+        // It stands there again once it can be read.
+        let mut t = unread_for_a_moment(&path, || Talk::open_then(&chat, |_| ()).unwrap());
+        assert_eq!(files(&t), 0);
+        t.unread_again = Some(Instant::now());
+        t.take_unsent_again();
+        assert_eq!(files(&t), 1);
+        drop(t);
+        // What is written before that stands beside it, also where that is
+        // nothing.
+        for text in ["", "Look at this"] {
+            let mut t = unread_for_a_moment(&path, || Talk::open_then(&chat, |_| ()).unwrap());
+            assert!(ask(&mut t, &mut d, &one("b", text).text()).flag("ok"));
+            assert_eq!((files(&t), t.draft.as_ref().unwrap().str("text")), (1, Some(text)));
+            drop(t);
+            assert_eq!(files(&Talk::open_then(&chat, |_| ()).unwrap()), 1);
+        }
+    });
+}
+
 /// A chat that follows a Terminal says what it cannot read of what was not
 /// sent there, and has it once it can.
 #[cfg(target_os = "linux")]

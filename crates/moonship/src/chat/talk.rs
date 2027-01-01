@@ -559,12 +559,18 @@ fn says_something(draft: &J) -> bool {
     draft.str("text").is_some_and(|text| !text.trim().is_empty()) || !draft.arr("quotes").is_empty()
 }
 
+/// The same where its files are still there for it: they may be all of it.
+fn has_something(draft: &J) -> bool {
+    says_something(draft) || !draft.arr("files").is_empty()
+}
+
 /// Two drafts for one field as one: what stood there first, then the other, an
 /// empty line between their words.
 fn joined(first: &J, then: &J) -> J {
     let words = |draft: &J| draft.str("text").unwrap_or_default().trim().to_owned();
     if words(first) == words(then) && first.arr("quotes") == then.arr("quotes") {
-        return then.clone();
+        let files = first.get("files").filter(|_| then.arr("files").is_empty());
+        return files.into_iter().fold(then.clone(), |then, files| then.with("files", files.clone()));
     }
     let both = crate::app::talk::chips::together(first, then);
     both.members().iter().fold(then.clone(), |joined, (key, value)| joined.with(key, value.clone()))
@@ -925,7 +931,7 @@ impl Talk {
             Some(path) => Store::new(path).change(
                 |bytes| draft_of(bytes).is_some(),
                 |held| {
-                    let before = held.filter(|_| unseen).and_then(draft_of).filter(says_something);
+                    let before = held.filter(|_| unseen).and_then(draft_of).filter(has_something);
                     let draft = before.map_or_else(|| draft.clone(), |before| joined(&before, &draft));
                     Ok((New::Bytes(draft.text().into_bytes()), draft))
                 },
@@ -952,7 +958,7 @@ impl Talk {
         match draft_at(&path) {
             Ok(draft) => {
                 self.draft_unseen = None;
-                if let Some(draft) = draft.filter(says_something).filter(|_| !self.draft.as_ref().is_some_and(says_something)) {
+                if let Some(draft) = draft.filter(has_something).filter(|_| !self.draft.as_ref().is_some_and(has_something)) {
                     self.draft = Some(draft.clone());
                     self.line(J::obj().with("draft", draft));
                 }
