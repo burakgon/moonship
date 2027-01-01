@@ -267,7 +267,18 @@ impl NotYet {
     }
 }
 
+/// Whether the window has said for a while that no Core of this computer
+/// answers, or that each ends as it begins. Another version may have one that
+/// does.
+pub fn none_came() -> bool {
+    of(None).state().none_came()
+}
+
 impl State {
+    fn none_came(&self) -> bool {
+        matches!(&self.trouble, Some((Why::Silent | Why::Ends, since)) if since.elapsed() >= DETAILS_AFTER)
+    }
+
     fn said(&self) -> Option<Said> {
         let lasts = |since: Instant| self.pressed || since.elapsed() >= SAID_AFTER;
         match (&self.trouble, &self.back) {
@@ -763,6 +774,8 @@ mod tests {
         assert!(!details && near(next, DETAILS_AFTER - SAID_AFTER), "{next:?}");
         let route = waits(Why::Silent, DETAILS_AFTER);
         assert_eq!(route.not_yet_lasts(), (true, None));
+        assert!(route.0.not_yet.state().none_came() && !waits(Why::Silent, SAID_AFTER).0.not_yet.state().none_came());
+        assert!(!waits(Why::Start("its disk is full".into()), DETAILS_AFTER).0.not_yet.state().none_came());
         // It turns out to be something else, which is waited for since then.
         route.0.not_yet.trouble(Why::Ends, Instant::now());
         assert_eq!((route.not_yet(), route.not_yet_lasts()), (Some(Said::Why(Why::Ends)), (true, None)));

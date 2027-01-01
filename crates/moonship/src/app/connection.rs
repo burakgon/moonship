@@ -26,7 +26,7 @@ use std::{
 };
 
 mod not_yet;
-pub use not_yet::{Said, Why};
+pub use not_yet::{Said, Why, none_came};
 
 /// How often it is looked whether a full disk has room.
 const ROOM: Duration = Duration::from_secs(1);

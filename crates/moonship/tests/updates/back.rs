@@ -241,6 +241,23 @@ fn the_third_start_by_hand_that_ends_at_once_puts_the_version_before_back() {
     assert_eq!(home.fell(), format!("{}\n", version!()));
 }
 
+/// Its window stands whatever is wrong behind it (ADR-0094), here a Keeper that
+/// cannot begin. So that App does not end by itself: its person reads for a
+/// while that nothing answers, and quits it. One that quits it at once cannot
+/// tell.
+#[test]
+fn a_start_counts_where_its_person_quits_it_as_nothing_answers() {
+    let home = Home::new(version!(), "0.1.0");
+    app(&home.place, 0);
+    another(&home.aside, "0.1.0", "true");
+    for (waits, stage) in [(false, "left"), (true, "begun")] {
+        let mut window = AppWindow::attend(home.command(&home.place, &["app", "--control"]).env("MOONSHIP_CRASH", "keeper"));
+        window.describe_until(|d| !waits || d.find("button", "copy-details").is_some());
+        assert_eq!(window.ask("quit"), "");
+        assert!(home.noted().contains(&format!(r#""stage":"{stage}""#)), "{stage}: {}", home.noted());
+    }
+}
+
 /// The Keeper begins the Core of the version before from where it was set
 /// aside, as no Core of the new one comes up.
 #[test]

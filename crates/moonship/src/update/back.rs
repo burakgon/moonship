@@ -702,16 +702,20 @@ pub fn turned() {
 /// whatever the version: nothing can be told by this start then.
 pub fn drew(none_begins: bool) {
     if none_begins && RISES.get().is_some() && SEEN.fetch_or(LEFT, Ordering::AcqRel) & LEFT == 0 {
-        leaves();
+        leaves(false);
     }
     seen(DREW);
 }
 
-/// This App quits in good order, or nothing can be told by it.
-pub fn leaves() {
+/// This App quits in good order, or nothing can be told by it. Where its person
+/// waited before a window that said that `none_came`, no Core, its start counts
+/// as one that ended by itself: it stands there whatever is wrong (ADR-0094),
+/// and would be quit and opened again for ever.
+pub fn leaves(none_came: bool) {
     let Some((notes, place, by)) = RISES.get() else { return };
     let _ = match stage(SEEN.load(Ordering::Acquire)) {
         Stage::Up => notes.reaches(place, *by, Stage::Up),
+        _ if none_came => Ok(()),
         _ => notes.leaves(place, *by),
     };
 }
