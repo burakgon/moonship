@@ -1492,7 +1492,14 @@ mod tests {
         assert!(only_made(pid));
         goes_on.write_all(b".").unwrap();
         let mut child = made.join().unwrap();
-        assert!(child.id() as Pid == pid && !only_made(pid));
+        assert_eq!(child.id() as Pid, pid);
+        // Linux 7.4 closes what the next program does not get, which is what
+        // whoever began it waits for, some microseconds before that stands there.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while only_made(pid) {
+            assert!(std::time::Instant::now() < until, "its program never runs");
+            std::thread::yield_now();
+        }
         let _ = child.kill();
         let _ = child.wait();
         assert!(!only_made(pid) && !only_made(Pid::MAX));
