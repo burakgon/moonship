@@ -41,10 +41,10 @@ pub fn why(path: &Path, e: &io::Error) -> String {
     format!("it belongs to another user, as after a start with sudo (sudo chown -R {uid} {folder} gives it back)")
 }
 
-/// What the Core keeps beside `restore`, by their names after it or beside it,
-/// and the folders there.
-const AFTER: [&str; 8] = ["", ".projects", ".projects.names", ".projects.order", ".projects.repositories", ".projects.ports", ".turned", ".started"];
-const BESIDE: [&str; 5] = ["list", "list-kept", "notifications", "sign-ins", "updates"];
+/// What the Core and its Keeper keep beside `restore`, by their names after it
+/// or beside it, and the folders there.
+const AFTER: [&str; 9] = ["", ".projects", ".projects.names", ".projects.order", ".projects.repositories", ".projects.ports", ".projects.settings", ".turned", ".started"];
+const BESIDE: [&str; 9] = ["list", "list-kept", "notifications", "alerts", "sign-ins", "updates", "before", "fell", "keeper.lock"];
 const FOLDERS: [&str; 5] = ["chats", "asleep", "turns", "temporary", "windows"];
 
 /// Sees to it that each of the files that the Core keeps beside the one at
@@ -121,6 +121,7 @@ mod tests {
         std::fs::write(&path, "tabs").unwrap();
         std::fs::write(lab.join("list"), "rows").unwrap();
         std::fs::create_dir_all(lab.join("notifications/with")).unwrap();
+        std::fs::create_dir_all(lab.join("fell/with")).unwrap();
         std::fs::create_dir(lab.join("restore.projects.flushed")).unwrap();
         std::os::unix::fs::symlink(lab.join("nowhere"), lab.join("restore.projects")).unwrap();
         std::fs::write(lab.join("chats"), "no folder").unwrap();
@@ -134,7 +135,7 @@ mod tests {
         let is = |name: &str| lab.join(name).symlink_metadata().ok().map(|meta| (meta.is_dir(), meta.permissions().mode() & 0o777));
         assert_eq!((is("restore"), is("list"), is("asleep")), (Some((false, 0o600)), Some((false, 0o640)), Some((true, 0o700))));
         // Nothing was in the one, and the rest is kept.
-        assert_eq!(["notifications", "restore.projects", "restore.projects.flushed", "chats"].map(is), [None; 4]);
+        assert_eq!(["notifications", "fell", "restore.projects", "restore.projects.flushed", "chats"].map(is), [None; 5]);
         assert!(lab.join("notifications.aside-1/with").is_dir() && lab.join("restore.projects.aside-1").is_symlink() && !lab.join("restore.projects.flushed.aside-1").exists());
         assert_eq!(std::fs::read_to_string(lab.join("chats.aside-1")).unwrap(), "no folder");
         // All is as it is to be: nothing more is done.

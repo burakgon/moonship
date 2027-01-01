@@ -107,6 +107,21 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// A folder in the place of one keeps every update away, until a start has
+    /// put it aside.
+    #[test]
+    fn each_file_beside_the_layout_is_made_ready_as_a_core_starts() {
+        let (lab, restore) = (std::env::temp_dir().join(format!("moonship-reads-ready-{}", std::process::id())), restore::path().unwrap());
+        let names: Vec<_> = files().unwrap().into_iter().filter(|kept| kept.path.parent() == restore.parent()).filter_map(|kept| Some(kept.path.file_name()?.to_owned())).collect();
+        assert!(["restore", "restore.projects", "alerts"].iter().all(|name| names.iter().any(|one| one == name)), "{names:?}");
+        for name in &names {
+            std::fs::create_dir_all(lab.join(name).join("with")).unwrap();
+        }
+        crate::store::whose::ready(&lab.join(restore.file_name().unwrap()));
+        assert_eq!(names.iter().filter(|name| lab.join(name).exists()).collect::<Vec<_>>(), [""; 0]);
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
     /// As it is where nobody ever made anything, and for a Keeper without a Core.
     #[test]
     fn a_state_that_reads_is_taken_over() {
