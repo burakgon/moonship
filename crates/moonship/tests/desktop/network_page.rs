@@ -438,18 +438,21 @@ fn a_card_that_cannot_connect_a_phone_says_why_and_leads_on() {
     app.click("computers-phone");
     says(&mut app, "computers card", " phone-help");
     says(&mut app, "computers-main", " Turn On");
-    direct.stage(SHOWS);
     app.click("computers-main");
+    until(|| direct.asked().contains(r#""on":true"#));
+    // Told before the press, the card would go on without one.
+    direct.stage(SHOWS);
     see(&mut app, "\ncomputers-code ");
-    assert!(direct.asked().contains(r#""on":true"#), "{}", direct.asked());
     // Nobody read the code for a long time: it is made anew a few times,
     // and then a person says when to go on.
     direct.stage(r#"{"stage":"expired"}"#);
     says(&mut app, "computers card", " phone-help");
-    let codes = direct.asked().matches(r#""do":"begin""#).count();
-    assert!((3..12).contains(&codes), "{codes}");
-    direct.stage(SHOWS);
+    let codes = || direct.asked().matches(r#""do":"begin""#).count();
+    let made = codes();
+    assert!((3..12).contains(&made), "{made}");
     app.click("computers-main");
+    until(|| codes() > made);
+    direct.stage(SHOWS);
     see(&mut app, "\ncomputers-code ");
     // Esc leaves the card, and the code holds no longer.
     send_key(&mut app, ESCAPE, 0);
