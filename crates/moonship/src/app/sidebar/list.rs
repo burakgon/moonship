@@ -6,7 +6,7 @@
 use super::*;
 use super::foot_row::Button;
 use crate::app::foot::Piece;
-use crate::app::projects::{self, Arriving, Stage, Workspace};
+use crate::app::projects::{self, Arriving, Recover, Stage, Workspace};
 use crate::rows::{Mark as Placed, Place as Of, Put, Row};
 use std::fmt::Write as _;
 
@@ -416,9 +416,9 @@ pub struct Group {
     pub keeper: String,
     /// When what is kept of it was told, where it does not tell now.
     pub heard: u64,
-    /// Why its list did not come, where that lasts, and whether a person asks
-    /// for it again now.
-    pub unread: Option<(String, bool)>,
+    /// Why its list did not come, where that lasts, whether a person asks for
+    /// it again now, and how they can go on without it.
+    pub unread: Option<(String, bool, Recover)>,
 }
 
 impl Group {
@@ -598,6 +598,9 @@ pub enum Action {
     Archived,
     /// Asks a computer once more for its projects, which did not come.
     AskAgain(String),
+    /// Goes on without the list of a computer that does not read: with a new
+    /// one, or with its last copy.
+    Recover { computer: String, new: bool },
     /// What the list shows, from the control at its head.
     Filter,
     /// The notifications, from the bell.
@@ -693,9 +696,11 @@ pub(super) enum Kind {
     Nothing,
     ShowAll,
     /// Why the list of a computer did not come, where its projects would
-    /// stand, and what asks for it again.
+    /// stand, what asks for it again, and what goes on without it: with a new
+    /// one, or with its last copy.
     Unread(usize),
     AskAgain(usize),
+    Recover(usize, bool),
     /// Where there is no project at all.
     Folder,
 }
@@ -898,6 +903,7 @@ impl List {
             }
             Kind::Nothing | Kind::Unread(_) => return None,
             Kind::AskAgain(at) => Action::AskAgain(self.groups.get(at)?.name.clone()),
+            Kind::Recover(at, new) => Action::Recover { computer: self.groups.get(at)?.name.clone(), new },
             // What the filter's "All" does: its two switches stay.
             Kind::ShowAll => Action::See(tidy::Seeing { filter: tidy::Filter::All, ..self.seeing }),
         })
@@ -1924,21 +1930,21 @@ impl Bar {
             Kind::Team(..) | Kind::Member(..) => self.team_tip(kind)?,
             Kind::Archived(_) => if self.list.archived { "Leave the archived projects out" } else { "Show the archived projects" }.into(),
             // They say what they are.
-            Kind::Nothing | Kind::ShowAll | Kind::Unread(_) | Kind::AskAgain(_) => return None,
+            Kind::Nothing | Kind::ShowAll | Kind::Unread(_) | Kind::AskAgain(_) | Kind::Recover(..) => return None,
         })
     }
 
     /// Why the list of a computer did not come, with which that is where
     /// there are several, in lines as wide as the list.
     fn unread_lines(&self, at: usize) -> Vec<String> {
-        let Some((group, (why, _))) = self.list.groups.get(at).and_then(|group| Some((group, group.unread.as_ref()?))) else { return vec![] };
+        let Some((group, (why, ..))) = self.list.groups.get(at).and_then(|group| Some((group, group.unread.as_ref()?))) else { return vec![] };
         let words = if self.list.groups.len() > 1 { format!("{}: {why}", group.title()) } else { why.clone() };
         crate::app::tasks_page::lines_of(&words, Style::Message, self.side() - self.px(40.), UNREAD_LINES, self.scale)
     }
 
     /// What the button under that says: also that somebody pressed it.
     fn ask_again_words(&self, at: usize) -> &'static str {
-        let asks = self.list.groups.get(at).and_then(|group| group.unread.as_ref()).is_some_and(|(_, asks)| *asks);
+        let asks = self.list.groups.get(at).and_then(|group| group.unread.as_ref()).is_some_and(|(_, asks, _)| *asks);
         if asks { "Trying again…" } else { crate::app::computers::TRY_AGAIN }
     }
 
@@ -2138,6 +2144,7 @@ impl Bar {
             Kind::ShowAll => Some(format!("button list-show-all {rect} {}", tidy::SHOW_ALL)),
             Kind::Unread(at) => self.list.groups.get(at).map(|group| format!("list-unread {} {rect} {}", group.name, self.unread_lines(at).join(" "))),
             Kind::AskAgain(at) => self.list.groups.get(at).map(|group| format!("button list-ask-again {rect} {} {}", group.name, self.ask_again_words(at))),
+            Kind::Recover(at, new) => self.list.groups.get(at).map(|group| format!("button list-recover-{} {rect} {} {}", if new { "new" } else { "copy" }, group.name, Recover::words(new))),
             Kind::Archived(count) => Some(format!("list-archived {} {rect} {}", self.list.active, self.archived_words(count))),
             Kind::Older(..) => of("older").map(|line| format!("{line} {}", self.older_words(place.kind))),
             Kind::Add(..) => of("project-new"),
@@ -3926,7 +3933,7 @@ mod tests {
         shown(&mut bar);
         let there = listing(&[("ingest", "", "ingest", "main", &[1])]).group("workbench", "online", "12 ms");
         let tell = |bar: &mut Bar, asks: bool| {
-            let unread = Some(("The list of projects could not be read.".to_owned(), asks));
+            let unread = Some(("The list of projects could not be read.".to_owned(), asks, Recover::default()));
             bar.groups_changed("local", vec![Group::local(), Group { unread, ..there.clone() }]);
             bar.describe()
         };
@@ -3947,5 +3954,27 @@ mod tests {
         bar.groups_changed("local", vec![Group::local(), there.clone()]);
         let scene = bar.describe();
         assert!(!scene.contains("list-unread") && !scene.contains("list-ask-again"), "{scene}");
+    }
+
+    #[test]
+    fn a_list_that_does_not_read_can_be_gone_on_without_where_it_says_why() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        shown(&mut bar);
+        let there = listing(&[("ingest", "", "ingest", "main", &[1])]).group("workbench", "online", "12 ms");
+        let mut ways = |recover: Recover| {
+            let unread = Some(("Cannot read Projects: it is damaged.".to_owned(), false, recover));
+            bar.groups_changed("local", vec![Group::local(), Group { unread, ..there.clone() }]);
+            let scene = bar.describe();
+            let at = ["list-unread workbench ", "button list-ask-again ", "button list-recover-copy ", "button list-recover-new ", "heading workbench.ingest "].map(|what| told_at(&scene, what).map(|(_, r)| (r.y, r.height)));
+            // One under the other, and the projects under all of them.
+            let there: Vec<(i32, i32)> = at.into_iter().flatten().collect();
+            assert!(there.windows(2).all(|two| two[0].0 + two[0].1 <= two[1].0), "{scene}");
+            let pressed = ["copy", "new"].map(|way| press(&bar, &format!("button list-recover-{way}")));
+            (there.len(), pressed)
+        };
+        let goes = |new| Some(Action::Recover { computer: "workbench".into(), new });
+        assert_eq!(ways(Recover { copy: true, new: true }), (5, [goes(false), goes(true)]));
+        assert_eq!(ways(Recover { copy: false, new: true }), (4, [None, goes(true)]));
+        assert_eq!(ways(Recover::default()), (3, [None, None]));
     }
 }

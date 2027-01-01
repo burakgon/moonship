@@ -70,8 +70,8 @@ impl Beside {
     fn words(self) -> &'static str {
         match self {
             Beside::Again => crate::app::computers::TRY_AGAIN,
-            Beside::Copy => "Use the Last Copy",
-            Beside::New => "Start a New List",
+            Beside::Copy => crate::app::projects::Recover::words(false),
+            Beside::New => crate::app::projects::Recover::words(true),
         }
     }
 
@@ -901,7 +901,7 @@ impl Viewer {
                     self.go_again(view, computer, then);
                 }
             }
-            Beside::Copy | Beside::New => self.recover_projects(view, what == Beside::New),
+            Beside::Copy | Beside::New => self.recover_projects(view, self.connection.name().to_owned(), what == Beside::New),
         }
         view.request_frame();
         true

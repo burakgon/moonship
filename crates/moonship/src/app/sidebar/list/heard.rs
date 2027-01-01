@@ -82,6 +82,7 @@ impl Bar {
             Kind::ShowAll => return Some(tidy::SHOW_ALL.to_owned()),
             Kind::Unread(at) => return Some(self.unread_lines(at).join(" ")),
             Kind::AskAgain(at) => return Some(self.ask_again_words(at).to_owned()),
+            Kind::Recover(_, new) => return Some(Recover::words(new).to_owned()),
             _ => return None,
         };
         Some(match kind {

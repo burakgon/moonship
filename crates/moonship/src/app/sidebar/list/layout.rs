@@ -196,8 +196,8 @@ impl Bar {
             *y += px(height) + px(1.);
         };
         // Why the projects of a computer did not come, before all that is
-        // shown, with what asks for them again. What else a person can do
-        // about it stands beside that.
+        // shown, with what asks for them again, and how a person goes on
+        // without a list that does not read.
         for at in 0..self.list.groups.len() {
             let lines = self.unread_lines(at).len();
             if lines == 0 {
@@ -206,9 +206,14 @@ impl Bar {
             let says = place(y, 10., UNREAD_LINE * lines as f64, Kind::Unread(at));
             y += says.rect.height + px(2.);
             places.push(says);
-            let again = place(y, 14., 24., Kind::AskAgain(at));
-            places.push(Place { rect: Rect { width: self.wide(Style::Tab, self.ask_again_words(at)) + px(12.), ..again.rect }, ..again });
-            y += px(32.);
+            let ways = self.list.groups[at].unread.as_ref().map_or_else(Recover::default, |(.., ways)| *ways);
+            let without = [(ways.copy, false), (ways.new, true)].into_iter().filter(|(there, _)| *there).map(|(_, new)| (Kind::Recover(at, new), Recover::words(new)));
+            for (kind, words) in std::iter::once((Kind::AskAgain(at), self.ask_again_words(at))).chain(without) {
+                let way = place(y, 14., 24., kind);
+                places.push(Place { rect: Rect { width: self.wide(Style::Tab, words) + px(12.), ..way.rect }, ..way });
+                y += px(26.);
+            }
+            y += px(6.);
         }
         let all = self.list.seeing.filter == tidy::Filter::All;
         // Whether the one above is open, and how many projects what the list

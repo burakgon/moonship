@@ -87,7 +87,7 @@ What you type meanwhile is kept and arrives once, in its order. What cannot wait
 
 After ten seconds **Copy Details** copies what somebody who helps you will ask for: the versions, what was tried and what came of it, and the end of Moonship’s log. It goes to your clipboard and nowhere else.
 
-Where the list of projects does not come, or cannot be read, the reason stands at its head with **Try Again**, and what it showed before stays.
+Where the list of projects does not come, or cannot be read, the reason stands at its head with **Try Again**, and what it showed before stays. A list that cannot be read has **Use the Last Copy** and **Start a New List** there too, where either can be done: the file as it was stays beside the new one.
 
 ## What is imitated
 

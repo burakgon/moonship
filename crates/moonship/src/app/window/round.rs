@@ -159,7 +159,7 @@ impl Viewer {
             Did::Press(action) => {
                 // A look into a project and what is done to a row stay in the
                 // list; what leads somewhere takes the keyboard along.
-                let looks = matches!(action, Action::Fold { .. } | Action::Older { .. } | Action::Shelf { .. } | Action::Archived | Action::AskAgain(_) | Action::Filter | Action::See(_));
+                let looks = matches!(action, Action::Fold { .. } | Action::Older { .. } | Action::Shelf { .. } | Action::Archived | Action::AskAgain(_) | Action::Recover { .. } | Action::Filter | Action::See(_));
                 let does = matches!(action, Action::Done { .. } | Action::Snooze { .. } | Action::Put { .. } | Action::ChosenMenu | Action::LetGo | Action::OthersAway);
                 let stays = looks || does;
                 if !stays {

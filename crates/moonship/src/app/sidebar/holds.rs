@@ -225,6 +225,7 @@ impl Bar {
             | Action::Team { .. }
             | Action::Archived
             | Action::AskAgain(_)
+            | Action::Recover { .. }
             | Action::Filter
             | Action::See(_)
             | Action::Done { .. }

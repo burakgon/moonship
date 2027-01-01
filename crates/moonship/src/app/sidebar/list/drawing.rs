@@ -244,11 +244,15 @@ impl Bar {
                     p.text(Rect { x, y: r.y + high * n as i32, width: r.x + r.width - p.px(10.) - x, height: high }, line, Style::Message, Align::Start, c.secondary);
                 }
             }
-            Kind::ShowAll | Kind::AskAgain(_) => {
+            Kind::ShowAll | Kind::AskAgain(_) | Kind::Recover(..) => {
                 if over {
                     p.fill(r, 6., c.hover);
                 }
-                let words = if let Kind::AskAgain(at) = place.kind { self.ask_again_words(at) } else { tidy::SHOW_ALL };
+                let words = match place.kind {
+                    Kind::AskAgain(at) => self.ask_again_words(at),
+                    Kind::Recover(_, new) => Recover::words(new),
+                    _ => tidy::SHOW_ALL,
+                };
                 p.text(Rect { x: r.x + p.px(6.), width: r.width - p.px(6.), ..r }, words, Style::Tab, Align::Start, if over { c.label } else { crate::app::look::link_ink(theme) });
             }
             Kind::Quick(_, _, _, quick) => {

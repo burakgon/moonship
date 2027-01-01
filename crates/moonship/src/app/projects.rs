@@ -567,7 +567,7 @@ struct Coming {
 
 /// The ways to go on without a list of projects that does not read, as its
 /// computer has them: with the last copy of it that does, or with a new one.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Recover {
     pub copy: bool,
     pub new: bool,
@@ -589,6 +589,11 @@ impl Recover {
 
     pub fn any(self) -> bool {
         self.copy || self.new
+    }
+
+    /// What a person presses to go on with a `new` list, or with the copy.
+    pub fn words(new: bool) -> &'static str {
+        if new { "Start a New List" } else { "Use the Last Copy" }
     }
 }
 
@@ -1035,9 +1040,10 @@ impl Projects {
 
     /// Why there is no list, or none of now, for the place where it stands: as
     /// soon as it did not come twice, since most of what is in the way is gone
-    /// a second later. And whether a person's asking is on its way.
-    pub fn unread(&self) -> Option<(String, bool)> {
-        self.error.clone().filter(|_| self.refusals > 1 || self.pressed).map(|why| (why, self.pressed))
+    /// a second later. And whether a person's asking is on its way, and how
+    /// they can go on without it.
+    pub fn unread(&self) -> Option<(String, bool, Recover)> {
+        self.error.clone().filter(|_| self.refusals > 1 || self.pressed).map(|why| (why, self.pressed, self.recover))
     }
 
     /// Which Moonship the computer has now. Another one's list says what that

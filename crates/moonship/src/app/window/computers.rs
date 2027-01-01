@@ -1739,7 +1739,7 @@ impl Viewer {
             }
             Action::Member { computer, terminal, step } => self.go_to_member(view, &computer, terminal, step),
             Action::Starting(id) => self.open_start(view, id),
-            Action::Fold { .. } | Action::Older { .. } | Action::Team { .. } | Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived | Action::AskAgain(_) | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::ReadAll | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu | Action::Others | Action::OthersAway => {}
+            Action::Fold { .. } | Action::Older { .. } | Action::Team { .. } | Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived | Action::AskAgain(_) | Action::Recover { .. } | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::ReadAll | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu | Action::Others | Action::OthersAway => {}
         }
         view.request_frame();
     }

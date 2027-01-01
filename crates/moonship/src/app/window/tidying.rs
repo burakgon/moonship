@@ -258,6 +258,13 @@ impl Viewer {
         self.fleet.routes().into_iter().find(|route| route.name() == computer)
     }
 
+    /// The same as [`Self::projects_of`], to change them, and also of one whose
+    /// list did not come.
+    pub(super) fn projects_of_mut(&mut self, computer: &str) -> Option<&mut crate::app::projects::Projects> {
+        let bar = if computer == self.connection.name() { self.bar.as_mut() } else { self.fleet.bar_named(computer) };
+        bar.map(|bar| &mut bar.projects)
+    }
+
     /// The rows a menu or a key acts on: those chosen with ⌘ or Shift where
     /// `row` is one of them, or `row` alone.
     pub(super) fn rows_for(&self, row: Option<(String, Row)>) -> Vec<(String, Row)> {
@@ -301,12 +308,12 @@ impl Viewer {
             }
             // The list of a computer that did not come.
             Action::AskAgain(computer) => {
-                let bar = if computer == self.connection.name() { self.bar.as_mut() } else { self.fleet.bar_named(&computer) };
-                if let Some(bar) = bar {
-                    bar.projects.ask_again();
+                if let Some(projects) = self.projects_of_mut(&computer) {
+                    projects.ask_again();
                     view.waker().wake();
                 }
             }
+            Action::Recover { computer, new } => self.recover_projects(view, computer, new),
             Action::Filter => self.filter_menu(view),
             Action::See(seeing) => {
                 if let Some(bar) = &mut self.bar {
