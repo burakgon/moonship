@@ -384,7 +384,10 @@ impl Store {
             File::options().read(true).write(true).create(true).truncate(false).mode(0o600).open(&turn).map_err(failed)?
         };
         let until = Instant::now() + TURN;
-        while !crate::sys::try_lock(&file).map_err(failed)? {
+        // A drive of a network may know no locks at all: everybody has the turn
+        // there, and whether another one changed the file meanwhile is looked at
+        // before the new one gets its name.
+        while !crate::sys::try_lock(&file).unwrap_or(true) {
             if Instant::now() >= until {
                 return Err(trouble(Why::Busy));
             }
@@ -677,6 +680,23 @@ mod tests {
         let mut left: Vec<String> = std::fs::read_dir(lab).unwrap().flatten().map(|file| file.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         left
+    }
+
+    /// As NFS is without its lock service: a home there kept what was changed
+    /// before anything was locked.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_is_changed_on_a_drive_without_locks_is_kept() {
+        let lab = lab("no-locks");
+        let changed = std::thread::spawn(move || {
+            crate::sys::has_no_locks();
+            let refused = crate::sys::try_lock(&File::open(&lab).unwrap()).unwrap_err();
+            let store = Store::new(lab.join("notes"));
+            let told = (refused.raw_os_error(), add(&store, "one"), add(&store, "two"), store.add_line("three"), std::fs::read_to_string(store.path()).unwrap_or_default());
+            std::fs::remove_dir_all(lab).unwrap();
+            told
+        });
+        assert_eq!(changed.join().unwrap(), (Some(37), Ok(()), Ok(()), Ok(()), "one\ntwo\nthree\n".to_owned()));
     }
 
     #[test]

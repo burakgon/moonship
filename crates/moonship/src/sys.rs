@@ -741,6 +741,27 @@ pub fn locked(file: &File) -> bool {
     check(unsafe { flock(file.as_raw_fd(), LOCK_SH | LOCK_NB) }).is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock)
 }
 
+/// For a test: has the system answer this thread as on a drive without locks,
+/// ENOLCK to each that is asked for.
+#[cfg(all(test, target_os = "linux"))]
+pub fn has_no_locks() {
+    #[repr(C)]
+    struct Step(u16, u8, u8, u32);
+    #[repr(C)]
+    struct Steps(u16, *const Step);
+    unsafe extern "C" {
+        fn prctl(option: c_int, ...) -> c_int;
+    }
+    const FLOCK: u32 = if cfg!(target_arch = "x86_64") { 73 } else { 32 };
+    // By the number of the call: this one is refused, and any other is made.
+    let steps = [Step(0x20, 0, 0, 0), Step(0x15, 0, 1, FLOCK), Step(0x06, 0, 0, 0x0005_0025), Step(0x06, 0, 0, 0x7fff_0000)];
+    let all = Steps(4, steps.as_ptr());
+    // SAFETY: the steps are there until both calls are back. They hold for this
+    // thread alone, PR_SET_NO_NEW_PRIVS and PR_SET_SECCOMP.
+    let done = unsafe { [prctl(38, 1usize, 0usize, 0usize, 0usize), prctl(22, 2usize, &raw const all)] };
+    assert_eq!(done, [0, 0], "{}", io::Error::last_os_error());
+}
+
 pub fn signal_process(pid: Pid, sig: c_int) -> io::Result<()> {
     // SAFETY: kill takes no pointer.
     check(unsafe { kill(pid, sig) }).map(drop)
