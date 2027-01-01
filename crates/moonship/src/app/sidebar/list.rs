@@ -1335,7 +1335,7 @@ impl Bar {
                 (agent.state, agent.line, agent.told) = (state, line.clone(), true);
             }
         }
-        let began = if one.since > 0 { one.since.saturating_add_signed(-self.ahead) } else { 0 };
+        let began = if one.since > 0 { one.since.saturating_add_signed(self.ahead.saturating_neg()) } else { 0 };
         let times = agents.iter().map(|agent| agent.times).fold(Times { wrote: began, looked: began }, Times::or_later);
         let terminal = agents.first().map(|agent| agent.terminal);
         let (letters, hue) = self.tile(&one.folder, &one.title);
@@ -1762,7 +1762,7 @@ impl Bar {
         self.list.reveal = false;
         let before = self.list.scroll;
         let points = if precise { dy } else { dy * 51. };
-        self.list.scroll = (before - points * self.scale).clamp(0., self.list.most);
+        self.list.scroll = crate::between(before - points * self.scale, 0., self.list.most);
         if before.round() == self.list.scroll.round() {
             return false;
         }

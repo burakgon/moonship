@@ -103,7 +103,7 @@ pub(super) fn height(words: &str, width: i32, scale: f64) -> i32 {
     let (least, most) = LINES;
     // As high as its lines are, one more for each it is given.
     let of = |lines: usize| resting(&"\n".repeat(lines - 1)).height(width, scale);
-    editor.height(width, scale).clamp(of(least), of(most))
+    crate::between(editor.height(width, scale), of(least), of(most))
 }
 
 /// Draws the field at `r` with `words`, or as it is `typed` in. Gives back

@@ -1995,7 +1995,7 @@ impl PullsPage {
             }
             Event::Scroll(s) => {
                 let step = (if s.precise { s.dy * scale } else { s.dy * 40. * scale }) as i32;
-                self.scroll = (self.scroll - step).clamp(0, l.most);
+                self.scroll = crate::between(self.scroll - step, 0, l.most);
                 Outcome::Stay
             }
             Event::Key(key) if key.kind == Some(KeyKind::Down) && !key.composing => {

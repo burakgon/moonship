@@ -420,7 +420,7 @@ impl Shows {
 /// A rectangle with its corners so round, in points.
 fn rounded(paths: &Paths, place: Place, corners: [f64; 4], scale: f64) -> Option<Cf> {
     let (x, y, w, h) = (place.x / scale, place.y / scale, place.width / scale, place.height / scale);
-    let [top_left, top_right, right, left] = corners.map(|round| (round / scale).clamp(0., w.min(h).max(0.) / 2.));
+    let [top_left, top_right, right, left] = corners.map(|round| (round / scale).min(w.min(h) / 2.).max(0.));
     let none = std::ptr::null();
     // SAFETY: a path of this side's own, given up with it.
     unsafe {

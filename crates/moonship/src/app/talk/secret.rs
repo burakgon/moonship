@@ -657,7 +657,7 @@ impl Talk {
                 let ((top, high), room) = (laid.field(n), f64::from(sight.height) / scale);
                 self.card_scroll = self.card_scroll.max(top + high + 8. - room).min(top - 8.);
             }
-            self.card_scroll = self.card_scroll.clamp(0., most);
+            self.card_scroll = crate::between(self.card_scroll, 0., most);
             p.marks.push(Mark::Clip(Some(sight)));
         }
         let top = card.y - if cut.is_some() { px(self.card_scroll) } else { 0 };

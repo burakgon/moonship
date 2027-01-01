@@ -582,7 +582,7 @@ impl Welcome {
             Part::Font => Outcome::FontMenu(under),
             Part::Smaller | Part::Larger => {
                 let by = if part == Part::Larger { 1. } else { -1. };
-                let size = (now.settings.font_size.round() + by).clamp(*crate::settings::FONT_SIZES.start(), *crate::settings::FONT_SIZES.end());
+                let size = crate::between(now.settings.font_size.round() + by, *crate::settings::FONT_SIZES.start(), *crate::settings::FONT_SIZES.end());
                 self.state.choose(Step::Look);
                 Outcome::Write("font-size", format!("{size:.0}"))
             }
@@ -651,7 +651,7 @@ impl Welcome {
                 if layout.detail.contains(scroll.x, scroll.y) {
                     let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * 40. };
                     let room = f64::from((layout.full - layout.detail.height).max(0)) / scale;
-                    self.top = (self.top - by).clamp(0., room);
+                    self.top = crate::between(self.top - by, 0., room);
                 }
                 Outcome::Stay
             }
@@ -725,7 +725,7 @@ impl Welcome {
             return;
         };
         let room = f64::from((layout.full - layout.detail.height).max(0)) / scale;
-        self.top = (self.top + by).clamp(0., room);
+        self.top = crate::between(self.top + by, 0., room);
     }
 
     /// The pointer over the page.

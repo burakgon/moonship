@@ -384,7 +384,7 @@ impl Editor {
             self.top = if self.center {
                 row - (page - 1.) * 0.43
             } else {
-                self.top.clamp((row + 1. - page.floor()).max(0.), row)
+                crate::between(self.top, (row + 1. - page.floor()).max(0.), row)
             };
             self.reveal = false;
             self.center = false;
@@ -392,7 +392,7 @@ impl Editor {
         self.scroll(0., page);
     }
     pub fn scroll(&mut self, delta: f64, page: f64) {
-        self.top = (self.top + delta).clamp(0., (self.shown_rows() as f64 - page.max(1.)).max(0.));
+        self.top = crate::between(self.top + delta, 0., (self.shown_rows() as f64 - page.max(1.)).max(0.));
     }
     /// The file was saved as `doc`. An Undo after it does not go past it
     /// with what is typed next.

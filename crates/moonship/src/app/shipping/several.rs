@@ -294,12 +294,12 @@ impl Stand {
         match self {
             Self::Top => 0.,
             // All of its heading, and room for what is under it.
-            Self::Shows(id) => place(&Key::Head(id.clone())).map_or(0., |(y, high)| f64::from(y).min((f64::from(y + 3 * high) - height).max(0.))).clamp(0., most),
+            Self::Shows(id) => crate::between(place(&Key::Head(id.clone())).map_or(0., |(y, high)| f64::from(y).min((f64::from(y + 3 * high) - height).max(0.))), 0., most),
             Self::Keeps { key, at, scroll, pressed } => match place(key) {
                 // Never under what stands above the list.
                 Some((y, _)) if *pressed => f64::from(y) - (at - top).max(0.),
-                Some((y, _)) => (f64::from(y) - (at - top)).clamp(0., most),
-                None => scroll.clamp(0., most),
+                Some((y, _)) => crate::between(f64::from(y) - (at - top), 0., most),
+                None => crate::between(*scroll, 0., most),
             },
         }
     }
@@ -1476,7 +1476,7 @@ impl Shipping {
     /// first in sight there. Whether that moved it.
     pub(super) fn let_place_go(&mut self, scene: &Scene, area: Rect) -> bool {
         let Some(rows) = scene.rows.as_ref().filter(|_| self.several_mut().is_some_and(|several| std::mem::take(&mut several.pointed))) else { return false };
-        let scroll = scene.scroll.clamp(0., scene.most);
+        let scroll = crate::between(scene.scroll, 0., scene.most);
         if scroll > 0. {
             self.stand_at(rows, scroll, f64::from(scene.list.y - area.y), 0., false);
         }
@@ -1493,7 +1493,7 @@ impl Shipping {
     /// of its place than it was.
     pub(super) fn scroll_all(&mut self, scene: &Scene, area: Rect, y: f64, by: f64) {
         let Some(rows) = &scene.rows else { return };
-        let scroll = (scene.scroll - by).clamp(scene.scroll.min(0.), scene.scroll.max(scene.most));
+        let scroll = crate::between(scene.scroll - by, scene.scroll.min(0.), scene.scroll.max(scene.most));
         let from = f64::from(scene.list.y);
         self.stand_at(rows, scroll, from - f64::from(area.y), y - from, !(0. ..=scene.most).contains(&scroll));
         if let Some(several) = self.several_mut()

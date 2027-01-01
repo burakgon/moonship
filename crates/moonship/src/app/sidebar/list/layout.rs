@@ -297,7 +297,7 @@ impl Bar {
             let (start, end) = (from - top - fade, row.y + row.height + fade - bottom);
             self.list.scroll = self.list.scroll.max(f64::from(end)).min(f64::from(start));
         }
-        self.list.scroll = self.list.scroll.clamp(0., self.list.most);
+        self.list.scroll = crate::between(self.list.scroll, 0., self.list.most);
         let offset = self.list.scroll.round() as i32;
         for place in &mut places {
             place.rect.y -= offset;

@@ -601,7 +601,7 @@ impl ShortcutsPage {
             y += height;
         }
         let most = (y.max(px(ROW) * 2) + px(8.) - view.height).max(0);
-        let scrolled = px(self.top).clamp(0, most);
+        let scrolled = crate::between(px(self.top), 0, most);
         let lines: Vec<Line> = laid.iter().map(|laid| laid.line).collect();
         let chosen = self.chosen(&lines);
         for laid in &mut laid {
@@ -790,7 +790,7 @@ impl ShortcutsPage {
         let (top, bottom) = (form.lines[from].rect.y, form.lines[laid].rect.y + form.lines[laid].rect.height);
         let (view_top, view_bottom) = (form.view.y, form.view.y + form.view.height);
         let by = if top < view_top { top - view_top } else if bottom > view_bottom { bottom - view_bottom } else { 0 };
-        self.top = f64::from((form.scrolled + by).clamp(0, form.most)) / scale;
+        self.top = f64::from(crate::between(form.scrolled + by, 0, form.most)) / scale;
     }
 
     /// Shows the keys of one place, by its word: its fold open and chosen,
@@ -803,7 +803,7 @@ impl ShortcutsPage {
         (self.at, self.fold_at) = (None, Some(place));
         let form = self.form(map, card, scale);
         if let Some(laid) = form.lines.iter().find(|laid| laid.line == Line::Fold(place)) {
-            self.top = f64::from((form.scrolled + laid.rect.y - form.view.y).clamp(0, form.most)) / scale;
+            self.top = f64::from(crate::between(form.scrolled + laid.rect.y - form.view.y, 0, form.most)) / scale;
         }
     }
 
@@ -850,7 +850,7 @@ impl ShortcutsPage {
             }
             Event::Scroll(scroll) if form.card.contains(scroll.x, scroll.y) => {
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
-                self.top = (self.top - by).clamp(0., f64::from(form.most) / scale);
+                self.top = crate::between(self.top - by, 0., f64::from(form.most) / scale);
                 self.hover = None;
                 Asked::Stay
             }

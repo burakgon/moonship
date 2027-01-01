@@ -239,7 +239,7 @@ impl Talk {
         let (Some(card), Some(lit)) = (self.messages_card(frame), self.lit_message()) else { return };
         let messages = &mut self.messages;
         let to = messages.place(lit).saturating_add_signed(by).min(messages.listed() - 1);
-        let first = card.first.clamp((to + 1).saturating_sub(card.rows.len()), to);
+        let first = crate::between(card.first, (to + 1).saturating_sub(card.rows.len()), to);
         let n = messages.nth(to);
         let id = messages.id(n).to_owned();
         messages.around = Some(n);

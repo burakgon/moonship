@@ -640,7 +640,7 @@ impl ElementsCard {
             }
             Event::Scroll(scroll) if layout.list.contains(scroll.x, scroll.y) => {
                 let by = if scroll.precise { scroll.dy } else { scroll.dy * 40. * scale };
-                self.top = (self.top - by.round() as i32).clamp(0, layout.most);
+                self.top = crate::between(self.top - by.round() as i32, 0, layout.most);
                 Outcome::Stay
             }
             Event::Left => {
@@ -700,7 +700,7 @@ impl ElementsCard {
             if top < self.top {
                 self.top = top;
             } else if top + row > self.top + layout.list.height {
-                self.top = (top + row - layout.list.height).clamp(0, layout.most);
+                self.top = crate::between(top + row - layout.list.height, 0, layout.most);
             }
         }
     }

@@ -236,8 +236,8 @@ impl Mask {
     /// The pixels within `x0..x1`, `y0..y1` of the picture that lie in it.
     fn span(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
         let clip = |lo: f64, hi: f64, at: i64, len: usize| {
-            let lo = (lo.floor() as i64 - at).clamp(0, len as i64) as usize;
-            let hi = (hi.ceil() as i64 - at).clamp(0, len as i64) as usize;
+            let lo = crate::between(lo.floor() as i64 - at, 0, len as i64) as usize;
+            let hi = crate::between(hi.ceil() as i64 - at, 0, len as i64) as usize;
             lo..hi.max(lo)
         };
         (clip(x0, x1, self.x, self.width), clip(y0, y1, self.y, self.height))
@@ -643,8 +643,8 @@ impl Marking {
     fn on_picture(&self, places: &Places, x: f64, y: f64) -> (f64, f64) {
         let (w, h) = self.size();
         let r = places.picture;
-        let px = ((x - f64::from(r.x)) * w as f64 / f64::from(r.width.max(1))).clamp(0., w as f64);
-        let py = ((y - f64::from(r.y)) * h as f64 / f64::from(r.height.max(1))).clamp(0., h as f64);
+        let px = crate::between((x - f64::from(r.x)) * w as f64 / f64::from(r.width.max(1)), 0., w as f64);
+        let py = crate::between((y - f64::from(r.y)) * h as f64 / f64::from(r.height.max(1)), 0., h as f64);
         (px, py)
     }
 

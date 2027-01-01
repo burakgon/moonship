@@ -206,7 +206,7 @@ impl Bar {
         let (top, bottom, fade) = (self.list_top(), self.list_bottom(), self.fade());
         let by = if rect.y < top + fade { rect.y - top - fade } else { (rect.y + rect.height + fade - bottom).max(0) };
         if by != 0 {
-            self.list.scroll = (self.list.scroll + f64::from(by)).clamp(0., self.list.most);
+            self.list.scroll = crate::between(self.list.scroll + f64::from(by), 0., self.list.most);
             self.lay_out_list();
         }
     }

@@ -783,7 +783,7 @@ impl BrowserPage {
         // narrow.
         let edge = col.px(3.);
         let side = col.px(22.).min((col.room - edge - 7 * edge) / 8).max(col.px(12.));
-        let gap = ((col.room - 8 * side) / 7).clamp(edge, col.px(8.));
+        let gap = crate::between((col.room - 8 * side) / 7, edge, col.px(8.));
         for at in 0..COLOURS.len() {
             let r = Rect { x: col.control_x + edge + at as i32 * (side + gap), y: col.y + (col.px(CONTROL) - side) / 2, width: side, height: side };
             col.layout.spots.push((Spot::Colour(at), r));
@@ -1058,14 +1058,14 @@ impl BrowserPage {
             Event::Scroll(scroll) => {
                 let by = if scroll.precise { scroll.dy } else { scroll.dy * ROW * scale };
                 if self.import.is_none() && layout.detail.contains(scroll.x, scroll.y) {
-                    self.detail_top = (self.detail_top - by.round() as i32).clamp(0, layout.detail_most);
+                    self.detail_top = crate::between(self.detail_top - by.round() as i32, 0, layout.detail_most);
                 } else if layout.sites.contains(scroll.x, scroll.y)
                     && let Some(import) = &mut self.import
                 {
-                    import.top = (import.top - by.round() as i32).clamp(0, layout.most);
+                    import.top = crate::between(import.top - by.round() as i32, 0, layout.most);
                 } else if layout.rows.contains(scroll.x, scroll.y) {
                     let most = layout.rows_most;
-                    self.list_top = (self.list_top - by.round() as i32).clamp(0, most);
+                    self.list_top = crate::between(self.list_top - by.round() as i32, 0, most);
                 }
                 Outcome::Stay
             }

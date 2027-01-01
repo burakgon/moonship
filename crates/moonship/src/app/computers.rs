@@ -1186,7 +1186,7 @@ impl Computers {
                 if !turned {
                     let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
                     let end = layout.end();
-                    self.top = (self.top.min(end) - by).clamp(0., end);
+                    self.top = crate::between(self.top.min(end) - by, 0., end);
                 }
                 self.hover = None;
                 self.map.leave();

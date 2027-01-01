@@ -94,7 +94,7 @@ impl NewWorkspace {
         let details_high = if unfolded { f64::from(self.lay_options(Rect { width: details_wide, ..Rect::default() }, 0, scale).1) / scale } else { 0. };
         let reach = if unfolded { whole + CARD_GAP + details_high } else { 0. };
         let most = px((top + total.max(reach) + MARGIN - high).max(0.));
-        let shift = px(self.scrolled).clamp(0, most);
+        let shift = crate::between(px(self.scrolled), 0, most);
         let y = area.y + px(top) - shift;
         let (lead, down) = self.lay_lead(world, room, column, y);
         let card = self.lay_card(world, column, y + down, scale);

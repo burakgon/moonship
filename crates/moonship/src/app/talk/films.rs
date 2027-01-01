@@ -350,7 +350,7 @@ impl Open {
     /// Sends it to a moment.
     fn seek(&mut self, to: f64) {
         if let Is::Plays(player) = &self.is {
-            let to = if self.now.long > 0. { to.clamp(0., self.now.long) } else { to.max(0.) };
+            let to = if self.now.long > 0. { crate::between(to, 0., self.now.long) } else { to.max(0.) };
             player.seek(to);
             (self.now.at, self.now.ended, self.until) = (to, false, Instant::now() + SETTLES);
         }

@@ -154,6 +154,42 @@ pub(super) mod drawn {
         assert!(begins.0 < 40 && second.0 < 40, "{begins:?} {second:?}");
     }
 
+    /// What a server answered is one word as long as thousands of lines. It
+    /// costs by its length: where each of its lines had all that was left of
+    /// it measured, 64 KB held the window up for most of a minute, at each
+    /// start and at each other width. Names that lose their middle the same.
+    #[test]
+    fn a_line_without_a_blank_costs_what_it_is_long() {
+        use crate::app::{glyphs::{LONG, Style}, sidebar::list::cut_middle, talk::text::folder};
+        let one = |long: usize| (0..).map(|k| format!(r#"{{"id":{},"name":"orbit","tags":["a","b"]}},"#, long + k)).scan(0, |at, one| (*at < long).then(|| (*at += one.len(), one).1)).collect::<String>();
+        let message = |kind: &str, long: usize| {
+            let item = J::obj().with("id", "x").with("kind", kind).with("at", 3.).with("ms", 9000.).with("text", one(long));
+            let item = if kind == "user" { item.with("state", "sent") } else { item.with("turn", "t") };
+            let asked = [r#"{"id":"u","kind":"user","text":"Ask it","at":1}"#, r#"{"id":"t","kind":"turn","at":2}"#].map(|line| J::parse(line).unwrap());
+            let mut talk = chat(&[r#"{"hello":1,"epoch":"e1","chat":"c","agent":"claude"}"#.into(), J::obj().with("n", 1.).with("set", J::Arr(asked.into_iter().chain([item]).collect())).text(), r#"{"ready":true}"#.into()]);
+            // A thought shows its words once it is open.
+            talk.opened.toggle(&Act::Thought("x".into()));
+            draw(&mut talk);
+        };
+        let name = |long: usize| format!("/work/{long}/{}", "ab-".repeat(long / 3));
+        let ways: [(&str, &dyn Fn(usize)); 5] = [
+            ("a message", &|long| message("user", long)),
+            ("an answer", &|long| message("text", long)),
+            ("a thought", &|long| message("thought", long)),
+            ("a folder", &|long| drop(folder(&name(long), Style::Message, 300.))),
+            ("a branch", &|long| drop(cut_middle(Style::Note, &name(long), 300, 2.))),
+        ];
+        for (what, shows) in ways {
+            let costs = |long: usize| {
+                let before = LONG.get();
+                shows(long);
+                LONG.get() - before
+            };
+            let (short, long) = (costs(4 << 10), costs(32 << 10));
+            assert!(short > 0 && long < short * 16, "{what}: of 4 KB {short} letters were measured, and of 32 KB {long}");
+        }
+    }
+
     /// What is in view, and how far from its top.
     pub fn in_view(talk: &Talk) -> Vec<(String, u8, i64)> {
         let (top, room) = (talk.top, frame(talk).height());

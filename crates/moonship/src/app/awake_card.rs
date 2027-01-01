@@ -99,7 +99,7 @@ impl AwakeCard {
         let height = px(HEAD) + seg_high + px(ROW);
         let bottom = self.bar_top - px(10.);
         // Its right edge over the cup's, inside the window.
-        let x = (self.anchor.x + self.anchor.width - width).clamp(px(12.), (w - px(12.) - width).max(px(12.)));
+        let x = crate::between(self.anchor.x + self.anchor.width - width, px(12.), (w - px(12.) - width).max(px(12.)));
         let card = Rect { x, y: bottom - height, width, height };
         let head = Rect { height: px(HEAD), ..card };
         // The control starts where the cup does and ends where the switch

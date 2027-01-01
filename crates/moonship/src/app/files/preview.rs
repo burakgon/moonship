@@ -43,7 +43,7 @@ pub(super) struct Preview {
 
 fn content(b: Bounds) -> Rect {
     let pad = (if b.narrow || b.body.width < (640. * b.scale) as i32 { 14. } else { 30. } * b.scale) as i32;
-    let width = (b.body.width - 2 * pad).clamp(1, (780. * b.scale) as i32);
+    let width = crate::between(b.body.width - 2 * pad, 1, (780. * b.scale) as i32);
     rect(b.body.x + (b.body.width - width) / 2, b.body.y, width, b.body.height)
 }
 
@@ -175,7 +175,7 @@ impl Preview {
     }
 
     pub fn scroll(&mut self, by: f64, b: Bounds) {
-        self.top = (self.top + by).clamp(0., (self.height(b) - f64::from(b.body.height)).max(0.));
+        self.top = crate::between(self.top + by, 0., (self.height(b) - f64::from(b.body.height)).max(0.));
     }
 
     /// Where its first line is drawn.

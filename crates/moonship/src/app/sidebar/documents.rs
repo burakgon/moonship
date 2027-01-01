@@ -75,7 +75,7 @@ impl Bar {
         }
         let min = (285. * self.scale).round() as i32;
         let width = ((i64::from(area.width) * i64::from(share) + 5000) / 10000) as i32;
-        let width = width.clamp(min, area.width - min);
+        let width = crate::between(width, min, area.width - min);
         Some(Rect {
             x: area.x + area.width - width,
             width,

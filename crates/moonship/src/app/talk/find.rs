@@ -511,7 +511,7 @@ pub fn on_lines(laid: &Laid, query: &str) -> Vec<Vec<(usize, Range<usize>)>> {
     let parts = |(from, to): (usize, usize)| {
         let first = lines.partition_point(|line| line.end <= from);
         let on = lines.iter().enumerate().skip(first).take_while(|(_, line)| line.start < to);
-        let chars = |line: &Range<usize>, at: usize| text[line.start..at.clamp(line.start, line.end)].chars().count();
+        let chars = |line: &Range<usize>, at: usize| text[line.start..crate::between(at, line.start, line.end)].chars().count();
         on.map(|(n, line)| (n, chars(line, from)..chars(line, to))).filter(|(_, part)| !part.is_empty()).collect()
     };
     places(&text, query).into_iter().map(parts).collect()

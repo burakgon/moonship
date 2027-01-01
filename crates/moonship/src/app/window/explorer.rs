@@ -1447,7 +1447,7 @@ impl Viewer {
             } else {
                 scroll.dy
             };
-            tree.offset = (tree.offset - delta).clamp(0., tree.rows.len().saturating_sub(layout.count()) as f64);
+            tree.offset = crate::between(tree.offset - delta, 0., tree.rows.len().saturating_sub(layout.count()) as f64);
             tree.hover = None;
             if !tree.manage.dragging() {
                 tree.pressed = None;

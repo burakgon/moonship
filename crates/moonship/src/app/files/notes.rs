@@ -133,7 +133,7 @@ impl Files {
             return None;
         }
         let p = |x| px(b.scale, x);
-        let text = w.body.height(Self::card_width(b) - p(24.), b.scale).clamp(p(39.), p(186.));
+        let text = crate::between(w.body.height(Self::card_width(b) - p(24.), b.scale), p(39.), p(186.));
         let rows = ((text + p(50.)) as usize).div_ceil(b.step.max(1) as usize);
         Some((w.end.min(e.lines.len().saturating_sub(1)), rows))
     }
@@ -254,7 +254,7 @@ impl Files {
                 let w = self.writing.as_ref()?;
                 let width = (b.body.width - p(28.)).min(p(520.)).max(p(120.));
                 let x = (b.code.x - p(8.)).min(right(b.body) - p(14.) - width).max(b.body.x + p(6.));
-                let text = w.body.height(width, b.scale).clamp(p(39.), p(186.));
+                let text = crate::between(w.body.height(width, b.scale), p(39.), p(186.));
                 let height = (text + p(42.)).min(b.body.height);
                 (rect(x, (bottom(b.body) - height - p(14.)).max(b.body.y), width, height), p(42.))
             }

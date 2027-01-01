@@ -769,7 +769,7 @@ impl Talk {
             && let Some(a) = &mut self.asking
         {
             let most = a.code_rows.saturating_sub(a.code_shown) as f64;
-            let to = (a.code_top - dy / code_row()).clamp(0., most);
+            let to = crate::between(a.code_top - dy / code_row(), 0., most);
             if to != a.code_top {
                 a.code_top = to;
                 return;
@@ -777,7 +777,7 @@ impl Talk {
         }
         let Some(cap) = self.card_cap.get() else { return };
         let most = (self.card_full - cap).max(0.);
-        self.card_scroll = (self.card_scroll - dy).clamp(0., most);
+        self.card_scroll = crate::between(self.card_scroll - dy, 0., most);
     }
 
     /// Whether an approval's command has rows nobody has seen yet: then a
@@ -1132,7 +1132,7 @@ impl Talk {
                 if self.asking.as_mut().is_some_and(|state| std::mem::take(&mut state.reveal)) {
                     self.card_scroll = a.code_at() - 12.;
                 }
-                self.card_scroll = self.card_scroll.clamp(0., natural - cap);
+                self.card_scroll = crate::between(self.card_scroll, 0., natural - cap);
                 (natural - cap, Rect { x: card.x + px(8.), y: card.y + px(8.), width: card.width - px(16.), height: card.height - px(16.) })
             });
             let card = if cut.is_some() { Rect { y: card.y - px(self.card_scroll), height: px(natural), ..card } } else { card };
@@ -1158,7 +1158,7 @@ impl Talk {
                 let shown = a.shown(self.code_room.get());
                 let rows = a.code.len();
                 let most = rows.saturating_sub(shown) as f64;
-                let top = code_top.clamp(0., most);
+                let top = crate::between(code_top, 0., most);
                 let seen = |r: Rect| cut_to.map_or(r, |sight| meet(r, sight));
                 let code = Rect { x: inner.x, y: card.y + px(a.code_at() + 10.), width: inner.width, height: px(code_row() * shown as f64) };
                 if let Some(state) = &mut self.asking {

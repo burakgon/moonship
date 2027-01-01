@@ -25,6 +25,7 @@ mod apart;
 mod attach;
 mod awake;
 mod beside;
+mod between;
 mod bridge;
 mod browser;
 mod capabilities;
@@ -105,6 +106,7 @@ mod started;
 #[path = "../tests/harness/opencode.rs"]
 mod opencode_made;
 
+use between::between;
 use std::process::ExitCode;
 use wire::{Reply, Request};
 

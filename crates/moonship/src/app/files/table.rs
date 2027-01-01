@@ -209,10 +209,10 @@ impl Table {
 
     pub fn scroll(&mut self, rows: f64, points: f64, b: Bounds) {
         let room = self.room(b);
-        self.top = (self.top + rows).clamp(0., (self.order.len() as f64 - room.floor()).max(0.));
+        self.top = crate::between(self.top + rows, 0., (self.order.len() as f64 - room.floor()).max(0.));
         let place = self.place(b);
         let wide: f64 = self.widths.iter().sum();
-        self.left = (self.left + points).clamp(0., (wide - f64::from(place.cells.width) / b.scale).max(0.));
+        self.left = crate::between(self.left + points, 0., (wide - f64::from(place.cells.width) / b.scale).max(0.));
     }
 
     /// The left of each column, in pixels, as it is moved sideways.

@@ -500,7 +500,7 @@ impl Talk {
             let (most, least) = (from - pan.x - PAN_AIR, to - pan.x + PAN_AIR - pan.room);
             let offsets = self.pans.entry(key).or_default();
             offsets.resize(laid.pans.len(), 0.);
-            offsets[table] = offsets[table].max(least).min(most).clamp(0., pan.most());
+            offsets[table] = crate::between(offsets[table].max(least).min(most), 0., pan.most());
         }
         let (followed, moves) = (std::mem::replace(&mut self.follow, false), self.place.moves());
         self.moving = None;

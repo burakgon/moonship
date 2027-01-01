@@ -232,7 +232,7 @@ impl Picker {
             None => size.1 as i32 - 2 * px(8.),
         };
         let room = ((high - full) / px(ROW)).clamp(1, ROWS as i32) as usize;
-        let tallest = all.clamp(room.min(4), room);
+        let tallest = crate::between(all, room.min(4), room);
         let tall = match self.under {
             Some(under) => place_under(size, scale, full + px(ROW) * tallest as i32, under),
             None => place(size, scale, full + px(ROW) * tallest as i32),
@@ -240,12 +240,12 @@ impl Picker {
         // As tall as the rows found, up to all of them that fit, and with
         // none the line that says so: its top stays where the tallest has
         // it, as something is typed, and only its foot moves. No half rows.
-        let most = count.clamp(1, tallest);
+        let most = crate::between(count, 1, tallest);
         let card = Rect { height: (full + px(ROW) * most as i32).min(tall.height), ..tall };
         let field = Rect { height: px(FIELD), ..card };
         let band = Rect { y: field.y + field.height, height: 0, ..card };
         let list = Rect { x: card.x + px(PAD), y: field.y + field.height + px(PAD), width: card.width - 2 * px(PAD), height: px(ROW) * most as i32 };
-        let top = (self.top.clamp(0., count.saturating_sub(most) as f64)).round() as usize;
+        let top = (crate::between(self.top, 0., count.saturating_sub(most) as f64)).round() as usize;
         let rows = (top..count.min(top + most))
             .map(|at| (at, Rect { y: list.y + (at - top) as i32 * px(ROW), height: px(ROW), ..list }))
             .collect();
@@ -299,7 +299,7 @@ impl Picker {
         let list = Rect { x: card.x + px(PAD), y: band.y + band.height + px(PAD), width: card.width - 2 * px(PAD), height: high };
         let longest = tall.y + full + row * tallest as i32;
         let mut layout = Layout { card, field, band, list, rows: vec![], heads, fit: TABBED, tops: Some(tops), button: None, button_off: false, empty: None, tallest, count, room: 1, deepest: longest, scale };
-        let top = self.top.clamp(0., layout.last_top() as f64).round() as usize;
+        let top = crate::between(self.top, 0., layout.last_top() as f64).round() as usize;
         if let Some(tops) = &layout.tops {
             layout.rows = (top..count)
                 .take_while(|&at| tops[at + 1] - tops[top] <= high)
@@ -317,7 +317,7 @@ impl Picker {
         // where there is room for both.
         let first = if self.at > 0 && layout.heads.contains(&(self.at - 1)) { self.at - 1 } else { self.at };
         let least = layout.least_top(self.at);
-        self.top = self.top.clamp(least as f64, first.max(least) as f64);
+        self.top = crate::between(self.top, least as f64, first.max(least) as f64);
         self.hover = None;
     }
 
@@ -409,7 +409,7 @@ impl Picker {
             }
             Event::Scroll(scroll) if layout.card.contains(scroll.x, scroll.y) => {
                 let rows = if scroll.precise { scroll.dy / ROW } else { scroll.dy };
-                self.top = (self.top - rows).clamp(0., layout.last_top() as f64);
+                self.top = crate::between(self.top - rows, 0., layout.last_top() as f64);
                 self.hover = None;
             }
             Event::Left => (self.hover, self.over_button) = (None, false),

@@ -129,7 +129,7 @@ impl Changes {
                     _ if g.list.is_some_and(|list| list.contains(scroll.x, scroll.y)) => {
                         let rows = if scroll.precise { scroll.dy / 26. } else { scroll.dy };
                         let most = self.listed_files().len() as f64;
-                        self.list_top = (self.list_top - rows).clamp(0., most);
+                        self.list_top = crate::between(self.list_top - rows, 0., most);
                     }
                     _ if g.code.contains(scroll.x, scroll.y) => {
                         let (dy, dx) = if scroll.precise { (scroll.dy, scroll.dx) } else { (scroll.dy * LINE * 3., scroll.dx * LINE * 3.) };

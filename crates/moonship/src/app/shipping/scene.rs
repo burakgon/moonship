@@ -446,7 +446,7 @@ impl Shipping {
             + commits.map_or(0, |list| head + row * list.len() as i32 + if more { row } else { 0 })
             + d.px(8.);
         let most = f64::from(full - list.height).max(0.);
-        let top = list.y - work.scroll.clamp(0., most).round() as i32;
+        let top = list.y - crate::between(work.scroll, 0., most).round() as i32;
         d.p.marks.push(Mark::Clip(Some(list)));
         d.clip = Some(list);
         let mut y = top;
@@ -973,7 +973,7 @@ pub fn field(area: Rect, form: &super::Form, scale: f64) -> Rect {
     let px = |points: f64| (points * scale).round() as i32;
     let width = area.width - px(16.);
     let most = (area.height * 2 / 5).max(px(FIELD));
-    Rect { x: area.x + px(8.), y: area.y, width, height: form.text.height(width, scale).clamp(px(FIELD), most) }
+    Rect { x: area.x + px(8.), y: area.y, width, height: crate::between(form.text.height(width, scale), px(FIELD), most) }
 }
 
 /// Whether what a file's row opens is in front: its diff, or the file.

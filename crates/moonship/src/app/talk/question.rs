@@ -1104,7 +1104,7 @@ impl Talk {
         if let Some(most) = cut.filter(|_| asking.reveal && asking.pointed && asking.at < count) {
             let top = 9. + if moves { 9. + high } else { 0. } + (0..asking.at).map(|n| laid.row(n)).sum::<f64>();
             let least = top + laid.row(asking.at) + 4. - f64::from(inside.height) / scale;
-            scroll = scroll.max(least).min(top - 4.).clamp(0., most);
+            scroll = crate::between(scroll.max(least).min(top - 4.), 0., most);
         }
         if moves {
             p.marks.push(Mark::Clip(Some(inside)));

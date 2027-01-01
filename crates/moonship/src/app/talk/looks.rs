@@ -143,7 +143,7 @@ impl Looks {
     /// height of a line, of the contrast, of the size of code. As large as is
     /// usual beside the words, code grows with them again.
     pub fn stepped(&self, what: Reads, up: bool, words: u8) -> String {
-        let step = |now: u8, by: u8, within: RangeInclusive<u8>| (if up { now.saturating_add(by) } else { now.saturating_sub(by) }).clamp(*within.start(), *within.end());
+        let step = |now: u8, by: u8, within: RangeInclusive<u8>| crate::between(if up { now.saturating_add(by) } else { now.saturating_sub(by) }, *within.start(), *within.end());
         match what {
             Reads::Line => tenths(step(self.line, 1, LINES)),
             Reads::Contrast => step(self.contrast, 10, CONTRASTS).to_string(),

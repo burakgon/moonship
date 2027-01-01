@@ -987,7 +987,7 @@ fn cut(slot: Slot, stand: Stand, area: &mut Rect, scale: f64, gap: i32) -> Optio
     let (min_web, least) = (px(min_web), px(least));
     let (start, size) = if across { (parent.x, parent.width) } else { (parent.y, parent.height) };
     let room = size - gap;
-    let web = ((f64::from(room) * stand.share).round() as i32).clamp(min_web, (room - least).max(min_web));
+    let web = crate::between((f64::from(room) * stand.share).round() as i32, min_web, (room - least).max(min_web));
     let rest = room - web;
     let (a, b, d) = if matches!(side, Side::Left | Side::Up) { (start, start + web + gap, start + web) } else { (start + rest + gap, start, start + rest) };
     let slice = |pos, length| if across { Rect { x: pos, width: length, ..parent } } else { Rect { y: pos, height: length, ..parent } };

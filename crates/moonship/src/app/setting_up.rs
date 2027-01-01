@@ -691,7 +691,7 @@ impl SettingUp {
         let card = look::dialog_at(size, high, scale_);
         let card = Rect { x: (size.0 as i32 - width) / 2, width, ..card };
         let view = Rect { x: card.x, y: card.y + top, width, height: (card.height - top - answers).max(0) };
-        let scrolled = (self.top.clamp(0., f64::from((full - view.height).max(0)) / scale_) * scale_).round() as i32;
+        let scrolled = (crate::between(self.top, 0., f64::from((full - view.height).max(0)) / scale_) * scale_).round() as i32;
         let moved = |r: Rect, dy: i32| Rect { x: r.x + card.x, y: r.y + dy, ..r };
         let down = view.y - scrolled;
 
@@ -837,7 +837,7 @@ impl SettingUp {
                 let laid = self.lay_out(size, scale);
                 if laid.view.contains(scroll.x, scroll.y) {
                     let by = if scroll.precise { scroll.dy } else { scroll.dy * 30. };
-                    self.top = (self.top - by).clamp(0., f64::from((laid.full - laid.view.height).max(0)) / scale);
+                    self.top = crate::between(self.top - by, 0., f64::from((laid.full - laid.view.height).max(0)) / scale);
                 }
             }
             Event::Left => (self.hover, self.held) = (None, None),
@@ -852,7 +852,7 @@ impl SettingUp {
         let laid = self.lay_out(size, scale);
         let Some((_, r, _)) = self.controls(&laid).into_iter().find(|(at, ..)| Some(at) == self.focus.as_ref() && !matches!(at, At::Close | At::Go)) else { return };
         let by = (laid.view.y - r.y).max(0) - (r.y + r.height - laid.view.y - laid.view.height).max(0);
-        self.top = (self.top - f64::from(by) / scale).clamp(0., f64::from((laid.full - laid.view.height).max(0)) / scale);
+        self.top = crate::between(self.top - f64::from(by) / scale, 0., f64::from((laid.full - laid.view.height).max(0)) / scale);
     }
 
     pub fn draw(&self, size: (usize, usize), scale_: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {

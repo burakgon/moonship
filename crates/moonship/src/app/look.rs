@@ -966,7 +966,7 @@ pub fn tooltip(p: &mut Paint<'_, '_>, size: (usize, usize), anchor: Rect, name: 
     let high = p.px(26.) + p.px(16.) * (lines.len().max(1) as i32 - 1);
     let below = anchor.y + anchor.height + p.px(6.);
     let y = if below + high <= h - p.px(4.) { below } else { (anchor.y - p.px(6.) - high).max(p.px(4.)) };
-    let x = (anchor.x + anchor.width / 2 - width / 2).clamp(p.px(4.), (w - width - p.px(4.)).max(p.px(4.)));
+    let x = crate::between(anchor.x + anchor.width / 2 - width / 2, p.px(4.), (w - width - p.px(4.)).max(p.px(4.)));
     let r = Rect { x, y, width, height: high };
     float(p, r, Float::Tooltip, theme);
     for (i, line) in lines.iter().enumerate() {
@@ -1084,7 +1084,7 @@ fn broken(sentence: &str, style: Style, room: i32, most: usize, scale_: f64) -> 
 /// button is pressed.
 pub fn empty_at(r: Rect, words: &str, button: Option<&str>, scale_: f64) -> Empty {
     let px = |n: f64| (n * scale_).round() as i32;
-    let room = (r.width - px(48.)).clamp(0, px(380.));
+    let room = crate::between(r.width - px(48.), 0, px(380.));
     let lines = broken(words, Style::Quiet, room, 3, scale_);
     let (icon_high, line) = (px(28.), px(19.));
     let under = if button.is_some() { px(16.) + px(scale::CONTROL_HIGH) } else { 0 };

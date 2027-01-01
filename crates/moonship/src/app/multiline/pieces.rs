@@ -210,7 +210,7 @@ pub fn lines(text: &str, room: f64, next: impl Fn(usize) -> usize, wide: impl Fn
             // Only as much is looked at as has room, of the longest paste too.
             let (mut bounds, mut stop) = (vec![start], start);
             while stop < end && bounds.len() <= (room.ceil() as usize + 4).max(16) {
-                stop = next(stop).clamp(stop + 1, end);
+                stop = crate::between(next(stop), stop + 1, end);
                 bounds.push(stop);
             }
             let mut ends = stop;

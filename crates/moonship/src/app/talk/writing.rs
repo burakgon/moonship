@@ -2490,7 +2490,7 @@ impl Talk {
             MouseKind::Down if m.button == 0 => {
                 // Beside its words and between its buttons it is the field, too.
                 let beside = at.is_none() && self.dock.card.contains(m.x, m.y) && !self.fieldless();
-                let near = Mouse { x: m.x.clamp(f64::from(place.x), f64::from(place.x + place.width - 1)), y: m.y.clamp(f64::from(place.y), f64::from(place.y + place.height - 1)), ..*m };
+                let near = Mouse { x: crate::between(m.x, f64::from(place.x), f64::from(place.x + place.width - 1)), y: crate::between(m.y, f64::from(place.y), f64::from(place.y + place.height - 1)), ..*m };
                 let (at, m) = if beside { (Some(Press::Field), &near) } else { (at, m) };
                 if at == Some(Press::Field) {
                     // Words chosen in the conversation are let go of: Copy

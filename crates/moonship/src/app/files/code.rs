@@ -92,7 +92,7 @@ impl Editor {
             }
         }
         let most = (self.widest as f64 * advance(b)).ceil() as i32 + px(b.scale, 24.) - room;
-        self.left = self.left.clamp(0, most.max(0));
+        self.left = crate::between(self.left, 0, most.max(0));
     }
     pub fn locate(&mut self, b: Bounds, x: f64, y: f64, drag: bool, shift: bool, clicks: usize) {
         if self.rows.is_empty() {
@@ -121,9 +121,7 @@ impl Editor {
                 }
             }
         }
-        let shown = ((y - first) / height + self.top)
-            .floor()
-            .clamp(0., (self.shown_rows() - 1) as f64) as usize;
+        let shown = crate::between(((y - first) / height + self.top).floor(), 0., (self.shown_rows() - 1) as f64) as usize;
         let index = self.at_shown(shown).0;
         let item = self.rows[index];
         if !drag {

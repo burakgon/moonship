@@ -165,8 +165,8 @@ impl CopyMode {
         let (cols, height) = live.screen.size();
         let screen = live.top();
         self.first = if live.screen.modes().alt_screen { screen } else { self.first.min(screen) };
-        self.top = self.top.clamp(self.first, screen);
-        let clamp = |(row, col): Point| (row.clamp(self.first, screen + u64::from(height) - 1), col.min(u32::from(cols) - 1));
+        self.top = crate::between(self.top, self.first, screen);
+        let clamp = |(row, col): Point| (crate::between(row, self.first, screen + u64::from(height) - 1), col.min(u32::from(cols) - 1));
         self.cursor = clamp(self.cursor);
         if let Some((anchor, _)) = &mut self.anchor {
             *anchor = clamp(*anchor);
@@ -180,11 +180,11 @@ impl CopyMode {
         // and before the App drew the change. Bound both ends afresh.
         self.clamp(live);
         let last = u64::from(live.screen.size().1) - 1;
-        self.top = self.top.saturating_add_signed(delta).clamp(self.first, live.top());
+        self.top = crate::between(self.top.saturating_add_signed(delta), self.first, live.top());
         if page {
             self.cursor.0 = self.cursor.0.saturating_add_signed(delta);
         }
-        self.cursor.0 = self.cursor.0.clamp(self.top, self.top + last);
+        self.cursor.0 = crate::between(self.cursor.0, self.top, self.top + last);
     }
 
     fn motion(&mut self, motion: Motion, text: String) -> Action {

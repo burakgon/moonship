@@ -143,10 +143,7 @@ impl Filter {
             .selected
             .saturating_add_signed(by)
             .min(self.hits.len().saturating_sub(1));
-        self.offset = self.offset.clamp(
-            (self.selected + 1).saturating_sub(Self::page(l).max(1)) as f64,
-            self.selected as f64,
-        );
+        self.offset = crate::between(self.offset, (self.selected + 1).saturating_sub(Self::page(l).max(1)) as f64, self.selected as f64);
         self.hover = None;
         self.submit = false;
     }
@@ -381,7 +378,7 @@ impl Viewer {
                 } else {
                     s.dy
                 };
-                f.offset = (f.offset - dy).clamp(0., f.hits.len().saturating_sub(Filter::page(&l)) as f64);
+                f.offset = crate::between(f.offset - dy, 0., f.hits.len().saturating_sub(Filter::page(&l)) as f64);
                 f.pressed = None;
                 f.hover = None;
                 f.submit = false;
@@ -483,7 +480,7 @@ impl Explorer {
             self.rebuild();
         }
         if let Some(i) = self.rows.iter().position(|r| r.path == path) {
-            let offset = self.offset.clamp((i + 1).saturating_sub(l.count().max(1)) as f64, i as f64);
+            let offset = crate::between(self.offset, (i + 1).saturating_sub(l.count().max(1)) as f64, i as f64);
             if offset != self.offset {
                 self.hover = None;
                 self.offset = offset;

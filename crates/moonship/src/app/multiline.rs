@@ -167,7 +167,7 @@ impl Area {
     /// lines: less than nothing over them.
     fn past(self, y: f64) -> f64 {
         let (top, bottom) = (f64::from(self.r.y), f64::from(self.r.y + self.r.height - 1));
-        (y - y.clamp(top, bottom)) / f64::from(self.line)
+        (y - crate::between(y, top, bottom)) / f64::from(self.line)
     }
 }
 
@@ -233,7 +233,7 @@ impl Layout {
     }
     fn x(&self, i: usize, pos: usize) -> f64 {
         let r = &self.rows[i];
-        self.among().wide(r.start..pos.clamp(r.start, r.end)) * self.scale
+        self.among().wide(r.start..crate::between(pos, r.start, r.end)) * self.scale
     }
     fn pos(&self, i: usize, x: f64) -> usize {
         let r = &self.rows[i];
@@ -243,7 +243,7 @@ impl Layout {
         let mut positions = vec![r.start];
         let mut n = r.start;
         while n < r.end {
-            n = self.among().next(n).clamp(n + 1, r.end);
+            n = crate::between(self.among().next(n), n + 1, r.end);
             positions.push(n);
         }
         if positions.len() > 1 && self.rows.get(i + 1).is_some_and(|next| next.start == r.end) {
@@ -370,7 +370,7 @@ impl Editor {
         let x = x - a.r.x as f64;
         let mut at = row.start;
         while at < row.end {
-            let next = l.among().next(at).clamp(at + 1, row.end);
+            let next = crate::between(l.among().next(at), at + 1, row.end);
             if x < l.x(i, next) {
                 return Some(at);
             }
@@ -480,12 +480,9 @@ impl Editor {
         let laid = self.layout.borrow();
         let row = laid.row(cursor);
         let max = (laid.rows.len() as f64 - a.page()).max(0.);
-        let mut top = self.offset.get().clamp(0., max);
+        let mut top = crate::between(self.offset.get(), 0., max);
         if self.reveal.replace(false) {
-            top = top.clamp(
-                (row as f64 + 1. - a.page().floor()).max(0.).min(max),
-                row as f64,
-            );
+            top = crate::between(top, (row as f64 + 1. - a.page().floor()).max(0.).min(max), row as f64);
         }
         self.offset.set(top);
         (laid, cursor)
@@ -750,7 +747,7 @@ impl Editor {
         let (l, _) = self.layout(a);
         let by = if precise { dy / self.look.line } else { dy };
         self.offset
-            .set((self.offset.get() - by).clamp(0., (l.rows.len() as f64 - a.page()).max(0.)));
+            .set(crate::between(self.offset.get() - by, 0., (l.rows.len() as f64 - a.page()).max(0.)));
     }
     /// Shows the lines a page further up or down, with the cursor where it is.
     /// Whether there were more that way.
@@ -758,7 +755,7 @@ impl Editor {
         let a = self.area(rect, scale);
         let rows = self.layout(a).0.rows.len();
         let was = self.offset.get();
-        let to = (was + (a.page() - 1.).max(1.) * if up { -1. } else { 1. }).clamp(0., (rows as f64 - a.page()).max(0.));
+        let to = crate::between(was + (a.page() - 1.).max(1.) * if up { -1. } else { 1. }, 0., (rows as f64 - a.page()).max(0.));
         // Less than a pixel is its end.
         let more = (to - was).abs() * f64::from(a.line) > 1.;
         if more {
@@ -798,7 +795,7 @@ impl Editor {
         let a = self.area(rect, scale);
         let rows = self.layout(a).0.rows.len();
         if let Some((_, room, max)) = self.bar(rect, a, rows).filter(|(_, room, _)| *room > 0.) {
-            self.offset.set(((y - at - f64::from(a.r.y)) / room * max).clamp(0., max));
+            self.offset.set(crate::between((y - at - f64::from(a.r.y)) / room * max, 0., max));
         }
     }
     /// The pointer in one whose lines are moved by `goes_on` with every frame:
@@ -824,7 +821,7 @@ impl Editor {
         let a = self.area(rect, scale);
         let rows = self.layout(a).0.rows.len() as f64;
         let (past, passed) = (a.past(y), since.elapsed().min(LATE).as_secs_f64());
-        self.offset.set((self.offset.get() + pull_pace(past) * passed).clamp(0., (rows - a.page()).max(0.)));
+        self.offset.set(crate::between(self.offset.get() + pull_pace(past) * passed, 0., (rows - a.page()).max(0.)));
         self.pulled = Some((x, y, Instant::now()));
         self.mouse(&Mouse { kind: MouseKind::Dragged, button: 0, x, y: y - past * f64::from(a.line), modifiers: 0, clicks: 1 }, rect, scale);
     }
@@ -1178,7 +1175,7 @@ impl Editor {
                 let end = start + heard.text.len();
                 let mut at = row.start;
                 for (to, ink) in [(start, theme.chrome.label), (soft, theme.chrome.label), (end, theme.chrome.tertiary), (row.end, theme.chrome.label)] {
-                    let to = to.clamp(at, row.end);
+                    let to = crate::between(to, at, row.end);
                     if to > at && l.text.is_char_boundary(at) && l.text.is_char_boundary(to) {
                         self.paint_part(p, r, (&l, i), at..to, ink, theme);
                     }

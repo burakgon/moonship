@@ -633,7 +633,7 @@ impl Talk {
             let (most, count, key) = (pan.most(), laid.pans.len(), (row.id.clone(), row.part));
             let offsets = self.pans.entry(key).or_default();
             offsets.resize(count, 0.);
-            offsets[n] = (offsets[n] + by).clamp(0., most);
+            offsets[n] = crate::between(offsets[n] + by, 0., most);
         }
     }
 

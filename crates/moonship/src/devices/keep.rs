@@ -814,7 +814,7 @@ impl Keep {
             Some("map") => How::Map,
             _ => How::H264,
         };
-        let number = |key: &str, usual: f64, least: f64, most: f64| told.num(key).unwrap_or(usual).clamp(least, most) as u32;
+        let number = |key: &str, usual: f64, least: f64, most: f64| crate::between(told.num(key).unwrap_or(usual), least, most) as u32;
         let (edge, rate, bits) = (number("edge", 1600., 160., 4096.), number("rate", 60., 5., 120.), number("bits", 6e6, 2e5, 6e7));
         let device = told.str("device").unwrap_or_default().to_owned();
         let watch = Watch { client, own, device: device.clone(), how, fit: Fit::new(edge), rate, bits, flow: Flow::new(rate, bits, Instant::now()), begun: false, again: None, screen: None, waits: None, recorder: None, held: VecDeque::new(), last: 0 };

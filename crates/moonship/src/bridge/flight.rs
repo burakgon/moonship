@@ -304,7 +304,7 @@ impl Flight {
         };
         self.steps += 1;
         let least = if self.growing { 4096 } else { BATCH };
-        self.change((self.limit + growth.clamp(least, 3 * CHUNK)).clamp(MIN_FLIGHT, WINDOW));
+        self.change((self.limit + crate::between(growth, least, 3 * CHUNK)).clamp(MIN_FLIGHT, WINDOW));
     }
     fn change(&mut self, limit: usize) {
         self.limit = whole(limit);

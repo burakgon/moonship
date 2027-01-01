@@ -2268,7 +2268,7 @@ fn divide_at(parts: &mut [(Node, u64)], before: usize, at: u32) {
     }
     let start: u64 = parts[..before].iter().map(|(_, w)| w).sum();
     let both = parts[before].1 + parts[before + 1].1;
-    let first = u64::from(at).saturating_sub(start).clamp(1, both - 1);
+    let first = crate::between(u64::from(at).saturating_sub(start), 1, both - 1);
     parts[before].1 = first;
     parts[before + 1].1 = both - first;
 }

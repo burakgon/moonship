@@ -22,7 +22,7 @@ pub(super) fn words_of(lines: &[BoxLine], tops: &Tops, cut: usize) -> Laid {
         let set_in = line.set_in.min(line.text.len());
         let (own, x) = (line.own(), wide(Style::Printed, &line.text[..set_in]));
         let text = line.text[set_in..].to_owned();
-        let src = if line.sign == RAN { own.start } else { CAME + cut + own.start };
+        let src = if line.sign == RAN { own.start } else { CAME.saturating_add(cut).saturating_add(own.start) };
         // One that is empty has no letters, and is a line all the same.
         let run = Run { x: 0., width: wide(Style::Printed, &text), text, style: Style::Printed, ink: Ink::Secondary, code: false, strike: false, looks: 0, link: None, src, drawn: None };
         let goes_on = goes_on(line, before).then_some(0);

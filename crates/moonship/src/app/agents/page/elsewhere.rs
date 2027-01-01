@@ -1178,7 +1178,7 @@ impl Agents {
         let room = laid.room(scale);
         if let Some(card) = &mut self.elsewhere {
             let top = if card.top > 1e9 { laid.top } else { card.top };
-            card.top = (top.min(room) - by).clamp(0., room);
+            card.top = crate::between(top.min(room) - by, 0., room);
         }
     }
 
@@ -1649,7 +1649,7 @@ impl Agents {
                 let others = (card.steps.len() as i32 - 1).max(0) * px(2. * PAD + FIRST + WORDS);
                 let left = laid.view.height - others - head - px(3. * PAD) - 2 * edge - if beside { 0 } else { px(BUTTON + 8.) };
                 let width = column.width - 2 * px(IN);
-                let rows = (left / ch).clamp(ROWS, rows_of(step.agent, (width - 2 * edge) / cw.max(1)));
+                let rows = crate::between(left / ch, ROWS, rows_of(step.agent, (width - 2 * edge) / cw.max(1)));
                 let ground = Rect { x: column.x + px(IN), y: ly + px(PAD), width, height: rows * ch + 2 * edge };
                 laid.rows.push((Piece::Ground, ground));
                 let room = ground.width - 2 * edge;

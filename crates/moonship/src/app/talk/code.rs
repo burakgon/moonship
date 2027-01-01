@@ -272,6 +272,11 @@ impl Coded {
         self.cell.map_or_else(|| wide(Style::Diff, piece), |cell| cell * piece.len() as f64)
     }
 
+    /// The same, or more than the room where it does not fit.
+    fn wide_in(&self, piece: &str, room: f64) -> f64 {
+        self.wide(if self.cell.is_some() { piece } else { text::beginning(piece, Style::Diff, room) })
+    }
+
     /// Where in the text what is shown from byte `at` on was written.
     fn written(&self, at: usize) -> usize {
         let past = self.tabs.partition_point(|&tab| tab < at);
@@ -311,7 +316,7 @@ impl Coded {
             let Range { mut start, end } = range.clone();
             while start < end {
                 let word = &self.shown[start..end];
-                let (room, width) = (inner - at, self.wide(word));
+                let (room, width) = (inner - at, self.wide_in(word, inner));
                 if width <= room {
                     line.runs.push(self.run(at, start..end, *tone));
                     at += width;

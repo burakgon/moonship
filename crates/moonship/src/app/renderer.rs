@@ -224,8 +224,8 @@ impl Grid {
         let ratio = (room.0 as f64 / width as f64)
             .min(room.1 as f64 / height as f64)
             .min(2.0);
-        let w = ((width as f64 * ratio).round() as usize).clamp(1, room.0.max(1));
-        let h = ((height as f64 * ratio).round() as usize).clamp(1, room.1.max(1));
+        let w = crate::between((width as f64 * ratio).round() as usize, 1, room.0.max(1));
+        let h = crate::between((height as f64 * ratio).round() as usize, 1, room.1.max(1));
         grid.origin[0] += (room.0.saturating_sub(w) / 2) as f32;
         grid.origin[1] += (room.1.saturating_sub(h) / 2) as f32;
         grid.cell = [w as f32 / cols as f32, h as f32 / rows as f32];

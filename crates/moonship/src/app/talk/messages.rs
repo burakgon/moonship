@@ -238,7 +238,7 @@ fn rail(frame: &Frame, count: usize) -> Option<Rail> {
     }
     let room = f64::from(frame.feed.height) / frame.scale - 120.;
     let height = ((count.min(MARKS) - 1) as f64 * MARK_GAP).min(room).max(8.);
-    let shown = ((height / MARK_LEAST).floor() as usize + 1).clamp(2, count).min(MARKS);
+    let shown = crate::between((height / MARK_LEAST).floor() as usize + 1, 2, count).min(MARKS);
     let top = frame.feed.y + (frame.feed.height - frame.px(height)) / 2;
     let x = frame.column.x + frame.column.width + (gutter - frame.px(MARK_WIDE)) / 2;
     let rect = Rect { x, y: top, width: frame.px(MARK_WIDE), height: frame.px(height) };
@@ -414,7 +414,7 @@ impl Talk {
             self.reading.hover = self.messages_at(frame, x, y).filter(|spot| !matches!(spot, Spot::Mark(_))).or(self.reading.hover.take());
             return Some(moved);
         }
-        let now = (was as f64 - rows).clamp(0., most as f64) as usize;
+        let now = crate::between(was as f64 - rows, 0., most as f64) as usize;
         self.messages.around = Some(now);
         // Another row is under the pointer now.
         if let Some(over) = self.messages_at(frame, x, y).filter(|spot| !matches!(spot, Spot::Mark(_))) {

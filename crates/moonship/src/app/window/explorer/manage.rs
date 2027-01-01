@@ -289,7 +289,7 @@ impl Viewer {
         {
             let l = Layout::new(panel, self.glyphs.scale, &self.explorer);
             let tree = &mut self.explorer;
-            tree.offset = tree.offset.clamp((i + 1).saturating_sub(l.count().max(1)) as f64, i as f64);
+            tree.offset = crate::between(tree.offset, (i + 1).saturating_sub(l.count().max(1)) as f64, i as f64);
         }
         view.request_frame();
     }
@@ -683,7 +683,7 @@ impl Viewer {
                 tree.select_only(&path);
             }
             let i = tree.rows.iter().position(|r| r.path == path).unwrap_or(0);
-            tree.offset = tree.offset.clamp((i + 1).saturating_sub(page) as f64, i as f64);
+            tree.offset = crate::between(tree.offset, (i + 1).saturating_sub(page) as f64, i as f64);
             view.request_frame();
         };
         match k.code {

@@ -93,7 +93,7 @@ fn along(start: i32, end: i32, middle: f64, size: f64, by: f64) -> (f64, f64) {
     let (start, end) = (f64::from(start), f64::from(end));
     let (first, last) = (start - middle + size / 2., end - middle - size / 2.);
     let by = if size > end - start { by } else { 0. };
-    let by = by.clamp(first.min(last), first.max(last));
+    let by = crate::between(by, first.min(last), first.max(last));
     (middle + by - size / 2., by)
 }
 
@@ -159,7 +159,7 @@ impl Lens {
         if next <= s.whole && now >= s.whole {
             return self.show(s, None, at);
         }
-        self.show(s, Some(next.clamp(s.least.min(now), s.most())), at);
+        self.show(s, Some(crate::between(next, s.least.min(now), s.most())), at);
     }
 
     /// Closer, or all of it again: a double click, or a double tap of two
@@ -188,7 +188,7 @@ impl Lens {
         let now = self.scale(s);
         let to = match how {
             Zoom::Whole => None,
-            Zoom::Actual => Some(1f64.clamp(s.least, s.most())),
+            Zoom::Actual => Some(crate::between(1f64, s.least, s.most())),
             Zoom::In => Some(STEPS.into_iter().find(|&step| step > now + 1e-6).unwrap_or(s.most()).min(s.most())),
             Zoom::Out => {
                 let next = STEPS.into_iter().rev().find(|&step| step < now - 1e-6).unwrap_or(s.least);

@@ -1925,7 +1925,7 @@ impl AgentPicker {
         // Higher than its place: the middle scrolls, head and foot stay.
         if !self.finding() && height < natural {
             layout.most = natural - height;
-            layout.scrolled = self.scroll.get().clamp(0, layout.most);
+            layout.scrolled = crate::between(self.scroll.get(), 0, layout.most);
             layout.scroll_middle(-layout.scrolled);
             layout.band = Some(area);
         }
@@ -1971,7 +1971,7 @@ impl AgentPicker {
         let top = head.y + head.height;
         let band = Rect { x, y: top, width, height: height - px(FIND) - note - foot };
         let most = natural - height;
-        let scrolled = self.scroll.get().clamp(0, most.max(0));
+        let scrolled = crate::between(self.scroll.get(), 0, most.max(0));
         let model = Rect { y: top - scrolled, height: middle, ..model };
         let effort = effort_column.then_some(Rect { y: top - scrolled, height: middle, ..effort });
         // Under the last effort, or the last model where it has none.
@@ -2190,7 +2190,7 @@ impl AgentPicker {
     fn sideways(&mut self, by: isize) {
         let columns = self.columns_in_use();
         let at = columns.iter().position(|column| *column == self.column).unwrap_or(0) as isize;
-        if let Some(&to) = columns.get((at + by).clamp(0, columns.len().max(1) as isize - 1) as usize) {
+        if let Some(&to) = columns.get(crate::between(at + by, 0, columns.len().max(1) as isize - 1) as usize) {
             self.column = to;
         }
     }
@@ -2249,7 +2249,7 @@ impl AgentPicker {
                     self.door = Some(if self.adds == Adds::Yes { Door::Another } else { Door::New });
                     return Outcome::Stay;
                 }
-                let Some(&to) = rows.get((at + by).clamp(0, rows.len().max(1) as isize - 1) as usize) else { return Outcome::Stay };
+                let Some(&to) = rows.get(crate::between(at + by, 0, rows.len().max(1) as isize - 1) as usize) else { return Outcome::Stay };
                 self.go_to(to);
             }
             Column::Model | Column::Effort => {
@@ -2260,7 +2260,7 @@ impl AgentPicker {
                     self.door = Some(if self.default_ticked().is_some() { Door::Default } else { Door::Edit });
                     return Outcome::Stay;
                 }
-                let Some(choice) = choices.get((at + by).clamp(0, choices.len().max(1) as isize - 1) as usize) else { return Outcome::Stay };
+                let Some(choice) = choices.get(crate::between(at + by, 0, choices.len().max(1) as isize - 1) as usize) else { return Outcome::Stay };
                 if self.column == Column::Model {
                     self.set_model(choice.value.clone());
                 } else {
@@ -2288,7 +2288,7 @@ impl AgentPicker {
                 if layout.card.contains(scroll.x, scroll.y) {
                     let by = if scroll.precise { scroll.dy / ((ROW + GAP) * scale) } else { scroll.dy };
                     let most = self.found.len().saturating_sub(layout.found_room) as f64;
-                    let to = (self.found_top as f64 + self.found_rest - by).clamp(0., most);
+                    let to = crate::between(self.found_top as f64 + self.found_rest - by, 0., most);
                     (self.found_top, self.found_rest) = (to.floor() as usize, to.fract());
                     self.hover = None;
                 }
@@ -2296,7 +2296,7 @@ impl AgentPicker {
             }
             Event::Scroll(scroll) if layout.band.is_some() && layout.card.contains(scroll.x, scroll.y) => {
                 let by = if scroll.precise { scroll.dy } else { scroll.dy * ROW * scale };
-                self.scroll.set((f64::from(layout.scrolled) - by).round().clamp(0., f64::from(layout.most)) as i32);
+                self.scroll.set(crate::between((f64::from(layout.scrolled) - by).round(), 0., f64::from(layout.most)) as i32);
                 self.hover = None;
                 Outcome::Stay
             }
@@ -2358,7 +2358,7 @@ impl AgentPicker {
         } else {
             0
         };
-        self.scroll.set((layout.scrolled + by).clamp(0, layout.most));
+        self.scroll.set(crate::between(layout.scrolled + by, 0, layout.most));
     }
 
     fn key(&mut self, view: View, key: &desktop::window::Key) -> Outcome {
@@ -3017,7 +3017,7 @@ impl AgentPicker {
             // in its place; shorter where the row cannot hold it beside the
             // account's name, and never in more than two thirds of it.
             Left::UsedUp { until, then } => {
-                let half = (r.width - keep).clamp(r.width / 3, r.width * 2 / 3);
+                let half = crate::between(r.width - keep, r.width / 3, r.width * 2 / 3);
                 // In words, as a person reads it: `Used up until 09:00 ·
                 // starts Personal instead`, then shorter.
                 let until_words = |long: bool| until.as_ref().map_or_else(|| "Used up".to_owned(), |at| if long { format!("Used up until {at}") } else { format!("Until {at}") });

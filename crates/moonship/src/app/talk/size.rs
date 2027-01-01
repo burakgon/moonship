@@ -48,7 +48,7 @@ pub fn set_reading(settings: &Settings) {
 /// then: at the largest and the smallest it stays as it is.
 pub fn zoom(by: i8) -> bool {
     let (kept, before) = sizes();
-    let now = if by == 0 { kept } else { before.saturating_add_signed(by).clamp(*CHAT_TEXT_SIZES.start(), *CHAT_TEXT_SIZES.end()) };
+    let now = if by == 0 { kept } else { crate::between(before.saturating_add_signed(by), *CHAT_TEXT_SIZES.start(), *CHAT_TEXT_SIZES.end()) };
     SIZES.set((kept, now));
     now != before
 }

@@ -256,7 +256,7 @@ impl<'a> Reader<'a> {
     }
 
     fn clamp(&mut self, (row, col): Point) -> Point {
-        let row = row.clamp(self.first, self.end - 1);
+        let row = row.min(self.end - 1).max(self.first);
         let col = col.min(self.screen.grid.cols() - 1);
         (row, if col == 0 { 0 } else { head(self.row(row).0, col) })
     }

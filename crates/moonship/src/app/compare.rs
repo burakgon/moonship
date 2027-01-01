@@ -148,7 +148,7 @@ impl Compare {
         let (w, h) = (size.0 as i32, size.1 as i32);
         let count = self.ones.len().max(1) as i32;
         let room = (w - 2 * px(24.) - 2 * px(AIR)).max(px(120.));
-        let across = ((room + px(GAP)) / (px(NARROW) + px(GAP))).clamp(1, count);
+        let across = crate::between((room + px(GAP)) / (px(NARROW) + px(GAP)), 1, count);
         // Three over one read worse than two over two.
         let across = if count == 4 && across == 3 { 2 } else { across };
         let down = (count + across - 1) / across;

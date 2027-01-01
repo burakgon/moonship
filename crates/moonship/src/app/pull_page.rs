@@ -1181,7 +1181,7 @@ impl PullPage {
         if std::mem::take(&mut self.seek_outside) {
             let scene = self.scene(room, scale, theme, 0);
             if let Some(y) = scene.outside_at {
-                self.scroll = (f64::from(y - scene.body.y) - 14. * scale).clamp(0., scene.most);
+                self.scroll = crate::between(f64::from(y - scene.body.y) - 14. * scale, 0., scene.most);
             }
         }
         outcome
@@ -1251,7 +1251,7 @@ impl PullPage {
                                 0x79 => f64::from(scene.body.height) / scale * 0.9,
                                 _ => -f64::from(scene.body.height) / scale * 0.9,
                             };
-                            self.scroll = (scene.scroll + by * scale).clamp(0., scene.most);
+                            self.scroll = crate::between(scene.scroll + by * scale, 0., scene.most);
                             return Outcome::Stay;
                         }
                         _ => {}
@@ -1291,7 +1291,7 @@ impl PullPage {
             }
             Event::Scroll(scroll) => {
                 let by = if scroll.precise { scroll.dy * scale } else { scroll.dy * 30. * scale };
-                self.scroll = (scene.scroll - by).clamp(0., scene.most);
+                self.scroll = crate::between(scene.scroll - by, 0., scene.most);
                 self.hover = None;
                 view.request_frame();
             }
@@ -1362,9 +1362,9 @@ impl PullPage {
         let Some(rect) = scene.place(spot) else { return };
         let (top, bottom) = (scene.body.y, scene.body.y + scene.body.height);
         if rect.y < top {
-            self.scroll = (scene.scroll - f64::from(top - rect.y)).clamp(0., scene.most);
+            self.scroll = crate::between(scene.scroll - f64::from(top - rect.y), 0., scene.most);
         } else if rect.y + rect.height > bottom {
-            self.scroll = (scene.scroll + f64::from(rect.y + rect.height - bottom)).clamp(0., scene.most);
+            self.scroll = crate::between(scene.scroll + f64::from(rect.y + rect.height - bottom), 0., scene.most);
         }
     }
 
@@ -2231,7 +2231,7 @@ impl PullPage {
             fy += title_field.height + d.px(12.);
             let body_label = fy;
             fy += d.px(22.);
-            let body_h = words.height(inner.width, d.scale).clamp(d.px(120.), d.px(320.));
+            let body_h = crate::between(words.height(inner.width, d.scale), d.px(120.), d.px(320.));
             let body_field = Rect { x: inner.x, y: fy, width: inner.width, height: body_h };
             fy += body_h + d.px(12.);
             let buttons = Rect { x: inner.x, y: fy, width: inner.width, height: d.px(BUTTON) };
@@ -2355,7 +2355,7 @@ impl PullPage {
             // Its reply.
             let field_w = inner - d.px(90.);
             let editor = self.replies.get(&thread.id);
-            let field_h = editor.map_or(d.px(34.), |editor| editor.height(field_w, d.scale)).clamp(d.px(34.), d.px(160.));
+            let field_h = crate::between(editor.map_or(d.px(34.), |editor| editor.height(field_w, d.scale)), d.px(34.), d.px(160.));
             let field = Rect { x, y, width: field_w, height: field_h };
             y += field_h + d.px(14.);
             let card = Rect { x: at.x, y: card_top, width: at.width, height: y - card_top };
@@ -2480,7 +2480,7 @@ impl PullPage {
             }
             y += d.px(20.) + d.px(LINE) * lines.len() as i32 + d.px(8.);
             if let Some((_, editor)) = changing {
-                let field_h = editor.height(at.width, d.scale).clamp(d.px(60.), d.px(240.));
+                let field_h = crate::between(editor.height(at.width, d.scale), d.px(60.), d.px(240.));
                 let field = Rect { x: at.x, y: y + d.px(4.), width: at.width, height: field_h };
                 let well = d.field_frame(field);
                 let focused = self.writes_in(Spot::EditField);
@@ -2528,7 +2528,7 @@ impl PullPage {
         if matches!(page.state, "open" | "draft") || !self.comment.field.value.is_empty() {
             y += d.px(4.);
             let field_w = at.width - d.px(108.);
-            let field_h = self.comment.height(field_w, d.scale).clamp(d.px(38.), d.px(200.));
+            let field_h = crate::between(self.comment.height(field_w, d.scale), d.px(38.), d.px(200.));
             let field = Rect { x: at.x, y, width: field_w, height: field_h };
             let send = Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(100.), height: d.px(34.) };
             if field.y + field.height >= body.y && field.y <= body.y + body.height {

@@ -264,7 +264,7 @@ impl McpPage {
         // before it is laid out.
         let lines = Editor::code("\n".repeat(LINES.0 as usize - 1)).height(detail.width, scale);
         let most = Editor::code("\n".repeat(LINES.1 as usize - 1)).height(detail.width, scale);
-        let high = form.paste.height(detail.width, scale).clamp(lines, most);
+        let high = crate::between(form.paste.height(detail.width, scale), lines, most);
         col.put(Part::Paste, Rect { x: col.x, y: col.y, width: col.width, height: high });
         col.y += high + px(6.);
         match &form.said {

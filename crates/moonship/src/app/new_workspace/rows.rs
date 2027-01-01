@@ -87,7 +87,7 @@ impl Rows {
         let whole = (y - px(GAP)).max(0);
         let high = whole.min(px(MOST * (ROW + GAP) - GAP));
         let most = whole - high;
-        let by = px(scrolled).clamp(0, most);
+        let by = crate::between(px(scrolled), 0, most);
         let shift = at.y - by;
         let bar = (most > 0).then(|| {
             let [from, width, least] = BAR.map(px);

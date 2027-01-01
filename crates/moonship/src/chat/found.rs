@@ -115,7 +115,7 @@ fn marked(line: &str, pattern: Option<&Pattern>, work: &mut usize) -> (String, V
     let marks = pattern.map(|pattern| pattern.marks(&line, MARKS, work)).unwrap_or_default();
     let first = line.iter().position(|c| !c.is_whitespace()).unwrap_or(line.len());
     let last = line.iter().rposition(|c| !c.is_whitespace()).map_or(first, |at| at + 1);
-    let from = if last - first > LETTERS { marks.first().map_or(first, |(at, _)| at.saturating_sub(LETTERS / 5).clamp(first, last - LETTERS)) } else { first };
+    let from = if last - first > LETTERS { marks.first().map_or(first, |(at, _)| crate::between(at.saturating_sub(LETTERS / 5), first, last - LETTERS)) } else { first };
     let to = last.min(from + LETTERS);
     let mut text = String::new();
     let mut units = Vec::with_capacity(to - from + 1);
@@ -134,7 +134,7 @@ fn marked(line: &str, pattern: Option<&Pattern>, work: &mut usize) -> (String, V
         text.push('…');
     }
     let within = |(begins, ends): (usize, usize)| {
-        let (begins, ends) = (begins.clamp(from, to), ends.clamp(from, to));
+        let (begins, ends) = (crate::between(begins, from, to), crate::between(ends, from, to));
         (ends > begins).then(|| (units[begins - from], units[ends - from]))
     };
     (text, marks.into_iter().filter_map(within).collect())

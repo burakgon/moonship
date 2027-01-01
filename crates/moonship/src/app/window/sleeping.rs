@@ -280,7 +280,7 @@ impl Viewer {
     /// Terminals is, up to as large as a chat's can be, and never smaller.
     fn sleeping_size(&self) -> Size {
         let by = (self.settings.font_size + self.zoomed) / crate::app::FONT_SIZE;
-        Size::of((14. * by).round().clamp(14., f64::from(*settings::CHAT_TEXT_SIZES.end())) as u8)
+        Size::of(crate::between((14. * by).round(), 14., f64::from(*settings::CHAT_TEXT_SIZES.end())) as u8)
     }
 
     /// The bars in sight, one in every Pane whose agent sleeps, as they are

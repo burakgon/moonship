@@ -416,7 +416,7 @@ impl Panel for Sheet {
         let tall: f64 = lines.iter().map(|l| Self::line_height(l, width)).sum();
         self.tall = tall;
         self.room = f64::from(body.height) / scale;
-        self.top = self.top.clamp(0., (tall - self.room).max(0.));
+        self.top = crate::between(self.top, 0., (tall - self.room).max(0.));
         if !Self::has_field(&lines) {
             self.writing = false;
         }
@@ -721,7 +721,7 @@ impl Panel for Sheet {
 
     fn scroll(&mut self, dy: f64) -> bool {
         let before = self.top;
-        self.top = (self.top + dy).clamp(0., (self.tall - self.room).max(0.));
+        self.top = crate::between(self.top + dy, 0., (self.tall - self.room).max(0.));
         self.top != before
     }
 

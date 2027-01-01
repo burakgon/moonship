@@ -100,7 +100,7 @@ impl Frame {
         let line = shown.header.height > 0;
         let top = if line { shown.header.y } else { shown.header.y + shown.header.height };
         let area = Rect { x: part.x + at_window(1.), y: top, width: part.width - at_window(2.), height: part.y + part.height - top - at_window(1.) };
-        let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., widest().max(120.));
+        let width = crate::between(f64::from(area.width) / scale - 2. * SIDE, 120., widest().max(120.));
         let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
         // A pane too low for it has no line at its top.
         let high = f64::from(area.height) / scale;
@@ -1359,6 +1359,12 @@ impl Talk {
         if self.conv.items.len() > WHOLE_MOST {
             return;
         }
+        // Told what no Core tells, as of an item that becomes one of another
+        // kind, they may be others. Nothing ends by that but this look.
+        #[cfg(all(test, target_os = "linux"))]
+        if crate::app::dice::playing() {
+            return;
+        }
         #[cfg(test)]
         let counted = (feed::ROWS.get(), crate::chat::js::LOOKED.get());
         let mut whole = feed::build(&self.conv, &mut self.cache, &self.opened, width, now);
@@ -1484,7 +1490,7 @@ impl Talk {
             self.place.go_to_top(self.conv.more);
         }
         self.settle_note(room, end);
-        self.top = self.top.clamp(start, end);
+        self.top = crate::between(self.top, start, end);
         self.placed(self.origin(frame, height) - f64::from(frame.feed.y) / frame.scale, end);
         self.near(room);
         self.ask_paths(room);
@@ -1546,7 +1552,7 @@ impl Talk {
         self.reading.bring = None;
         self.sped(by);
         self.chosen_moved();
-        self.top = (self.top + by).clamp(-self.room_over(frame), end);
+        self.top = crate::between(self.top + by, -self.room_over(frame), end);
         self.follow = end - self.top <= 1.;
         if self.follow {
             self.reading.at_end(&self.conv);
@@ -1787,7 +1793,7 @@ impl Talk {
         let Some((n, pan)) = laid.pans.iter().enumerate().find(|(_, p)| tx >= p.x && tx <= p.x + p.room && ty >= p.y && ty <= p.y + p.height && p.most() > 0.) else { return false };
         let offsets = self.pans.entry((row.id.clone(), row.part)).or_default();
         offsets.resize(laid.pans.len(), 0.);
-        offsets[n] = (offsets[n] - dx).clamp(0., pan.most());
+        offsets[n] = crate::between(offsets[n] - dx, 0., pan.most());
         true
     }
 
@@ -2226,7 +2232,12 @@ impl Talk {
     /// The same, as the conversation goes on under a pointer that is held.
     pub(super) fn choose_on(&mut self, frame: &Frame, x: f64, y: f64) -> bool {
         let (height, _) = self.settle(frame);
-        let y = y.clamp(f64::from(frame.feed.y), f64::from(frame.feed.y + frame.feed.height - 1));
+        // In a low pane its head and its field may leave it nothing, and there
+        // is nothing to choose then.
+        if frame.feed.height <= 0 {
+            return false;
+        }
+        let y = crate::between(y, f64::from(frame.feed.y), f64::from(frame.feed.y + frame.feed.height - 1));
         if self.choose_to(self.origin(frame, height), frame.scale, y) {
             return true;
         }

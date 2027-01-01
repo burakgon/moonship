@@ -93,7 +93,7 @@ impl McpPage {
         if most > 0 && self.over.is_some() {
             let track = Rect { y: view.y + p.px(4.), height: view.height - p.px(8.), ..view };
             let height = (track.height * track.height / (track.height + most)).max(p.px(24.));
-            let y = track.y + (track.height - height) * top.clamp(0, most) / most;
+            let y = track.y + (track.height - height) * crate::between(top, 0, most) / most;
             p.fill(Rect { x: view.x + view.width - p.px(7.), y, width: p.px(4.), height }, 2., tint(c.secondary, 0x6e));
         }
         caret

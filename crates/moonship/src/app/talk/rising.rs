@@ -175,7 +175,7 @@ impl Talk {
         let stands = self.place.rising.stands.as_mut().filter(|stands| stands.sticks)?;
         if let Some((far, since)) = &mut stands.way {
             if far.is_infinite() {
-                *far = if native::less_motion() { 0. } else { (top - was).clamp(-room, room) };
+                *far = if native::less_motion() { 0. } else { crate::between(top - was, -room, room) };
             }
             let part = part(since.elapsed().as_secs_f64() * 1000., *far, room);
             if *far != 0. && part < 1. {

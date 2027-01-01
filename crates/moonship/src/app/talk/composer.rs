@@ -47,7 +47,7 @@ const CORNER: f64 = 20.;
 /// How many rows a field grows to in a chat, or on a page, `room` points
 /// high before it scrolls: its card takes half of that.
 pub fn rows_most(room: f64) -> f64 {
-    ((room / 2. - AROUND) / ROW).floor().clamp(*ROWS_MOST.start(), *ROWS_MOST.end())
+    crate::between(((room / 2. - AROUND) / ROW).floor(), *ROWS_MOST.start(), *ROWS_MOST.end())
 }
 /// A waiting message to change in the field: it stays where it waits, and
 /// the chat's program is told of it (0.50), or it is taken out of the queue.
@@ -905,7 +905,7 @@ impl Composer {
         if self.fills.get() && self.owns(editor) {
             return most;
         }
-        (editor.rows((wide * scale).max(1.) as i32, scale) as f64).clamp(ROWS_LEAST, most)
+        crate::between(editor.rows((wide * scale).max(1.) as i32, scale) as f64, ROWS_LEAST, most)
     }
 
     fn owns(&self, editor: &Editor) -> bool {
@@ -1473,7 +1473,7 @@ impl Composer {
         if let (Some((used, of)), Some(n)) = (full.filter(|_| !covered), percent.as_deref()) {
             let r = Rect { x: right - px(full_w), y: send.y + px(2.), width: px(full_w), height: px(28.) };
             let turn = crate::app::icons::TURN;
-            let step = (used / of * f64::from(turn)).round().clamp(1., f64::from(turn)) as u8;
+            let step = crate::between((used / of * f64::from(turn)).round(), 1., f64::from(turn)) as u8;
             let lit = hover == Some(&Press::Room);
             if lit {
                 p.fill(r, 8., tint(c.label, 0x10));

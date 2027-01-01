@@ -187,7 +187,7 @@ impl Finder {
         self.seen = 0;
         self.found = None;
         self.found_index = 0;
-        self.next = if self.count { Some(end - 1) } else { Some(self.from.0.clamp(start, end - 1)) };
+        self.next = if self.count { Some(end - 1) } else { Some(self.from.0.min(end - 1).max(start)) };
     }
 
     /// Searches further, for up to `budget` (at least one line, and the whole

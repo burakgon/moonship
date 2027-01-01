@@ -67,7 +67,7 @@ impl Moved {
 
     /// Moves it by so many points; whether it could.
     pub fn by(&mut self, dx: f64, dy: f64) -> bool {
-        let to = ((self.at.0 - dx).clamp(0., self.most.0), (self.at.1 - dy).clamp(0., self.most.1));
+        let to = (crate::between(self.at.0 - dx, 0., self.most.0), crate::between(self.at.1 - dy, 0., self.most.1));
         std::mem::replace(&mut self.at, to) != to
     }
 }

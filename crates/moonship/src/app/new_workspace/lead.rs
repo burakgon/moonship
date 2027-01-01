@@ -211,7 +211,7 @@ impl NewWorkspace {
         let name = match &named {
             Name::Written => {
                 let typed = px(Style::Display.wide(&self.aim.name.value) + 30.);
-                Rect { x: left, y: top, width: typed.clamp(px(FIELD.0), px(FIELD.1)).min(right - left), height: px(NAME) }
+                Rect { x: left, y: top, width: crate::between(typed, px(FIELD.0), px(FIELD.1)).min(right - left), height: px(NAME) }
             }
             Name::Opens(name) | Name::Computer(name) => {
                 let name = if name.is_empty() { UNCHOSEN } else { name };

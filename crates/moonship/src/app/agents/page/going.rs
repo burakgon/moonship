@@ -946,7 +946,7 @@ impl Agents {
             if let Some((from, to)) = seen {
                 by = by.max(to - going.view.height).min(from);
             }
-            by = by.clamp(0, going.full - going.view.height);
+            by = crate::between(by, 0, going.full - going.view.height);
             going.top = f64::from(by) / scale;
             going.lines.iter_mut().for_each(|(_, r)| r.y -= by);
             going.buttons.iter_mut().for_each(|(.., r)| r.y -= by);

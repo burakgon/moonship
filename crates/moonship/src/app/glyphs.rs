@@ -186,6 +186,9 @@ thread_local! {
     static WIDTHS: std::cell::RefCell<Known<(Style, Size), f64>> = std::cell::RefCell::default();
     static CUTS: std::cell::RefCell<Known<Cut, Box<str>>> = std::cell::RefCell::default();
     static MEASURED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// And how long they were together, for the tests.
+    #[cfg(test)]
+    pub(super) static LONG: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The families of fonts that code was asked for in.
     static FAMILIES: std::cell::RefCell<Vec<Box<str>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -350,6 +353,8 @@ impl Style {
             return width;
         }
         MEASURED.set(MEASURED.get() + 1);
+        #[cfg(test)]
+        LONG.set(LONG.get() + text.len());
         let width = self
             .face(|face| face.and_then(|face| face.line(text)).map(|line| line.bounds().0 / Size::now().by()))
             .unwrap_or_else(|| text.chars().count() as f64 * self.font().0 * 0.56);

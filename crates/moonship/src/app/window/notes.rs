@@ -120,7 +120,7 @@ impl Panel {
     }
 
     fn scroll(&mut self, points: f64) {
-        self.offset = (self.offset + points * self.layout.scale).clamp(0., self.layout.limit());
+        self.offset = crate::between(self.offset + points * self.layout.scale, 0., self.layout.limit());
     }
 
     fn key(&mut self, code: u16, held: usize, repeat: bool) -> Option<Action> {

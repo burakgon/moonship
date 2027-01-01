@@ -147,7 +147,7 @@ impl List {
     pub fn read(said: &J) -> Option<List> {
         let side = |name: &str| number(said, name).filter(|v| *v > 0. && *v <= WIDEST);
         let mut list = List { kind: said.str("kind")?.chars().take(20).collect(), width: side("w")?, height: side("h")?, base: None, items: vec![] };
-        list.base = number(said, "base").map(|base| base.clamp(0., list.height));
+        list.base = number(said, "base").map(|base| crate::between(base, 0., list.height));
         let items = said.arr("items");
         if items.len() > MOST_ITEMS {
             return None;

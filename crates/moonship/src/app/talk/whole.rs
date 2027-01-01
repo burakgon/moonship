@@ -34,8 +34,8 @@ pub fn changed(conv: &Conversation) -> Vec<Whole> {
         for ((part, counts), place) in several::parts(turn).iter().zip(several::counts(turn)).zip(places) {
             let Some(at) = all.iter().position(|one| one.part.place() == part.place()) else { continue };
             let count = |key: &str| counts.num(key).filter(|n| *n > 0.).unwrap_or(0.) as u64;
-            all[at].add += count("add");
-            all[at].del += count("del");
+            all[at].add = all[at].add.saturating_add(count("add"));
+            all[at].del = all[at].del.saturating_add(count("del"));
             if let Some(branch) = place.and_then(|place: &J| place.str("branch")).filter(|branch| !branch.is_empty()) {
                 branch.clone_into(&mut branches[at]);
             }
@@ -48,7 +48,7 @@ pub fn changed(conv: &Conversation) -> Vec<Whole> {
             one.called = crate::app::changes::ALL_OF_CHAT.to_owned();
         }
     }
-    all.retain(|one| one.add + one.del > 0);
+    all.retain(|one| one.add > 0 || one.del > 0);
     all
 }
 

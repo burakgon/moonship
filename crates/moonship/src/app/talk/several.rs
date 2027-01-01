@@ -93,7 +93,7 @@ pub fn sum(turn: &J) -> Option<Sum> {
     for (place, counts) in told(turn) {
         let (Some(files), Some(add), Some(del)) = (counts.num("files"), counts.num("add"), counts.num("del")) else { continue };
         let sum = sum.get_or_insert_default();
-        (sum.files, sum.add, sum.del) = (sum.files + files as u64, sum.add + add as u64, sum.del + del as u64);
+        (sum.files, sum.add, sum.del) = (sum.files.saturating_add(files as u64), sum.add.saturating_add(add as u64), sum.del.saturating_add(del as u64));
         if files > 0. {
             sum.file = place.and_then(|place| place.str("file")).filter(|_| sum.files == 1).map(|file| visible(file.rsplit('/').next().unwrap_or(file)));
             sum.within.extend(place.and_then(|place| place.str("name")).map(|name| called(turn, name)));

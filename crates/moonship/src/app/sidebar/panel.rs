@@ -200,7 +200,7 @@ impl Bar {
 
     pub fn resize_panel(&mut self, width: f64) -> bool {
         let most = (f64::from(self.panel_room()) / self.scale).clamp(LEAST, MOST);
-        let width = width.round().clamp(LEAST, most);
+        let width = crate::between(width.round(), LEAST, most);
         std::mem::replace(&mut self.panel_width, width) != width
     }
 
@@ -241,7 +241,7 @@ impl Bar {
         // last ends before the window's own buttons.
         let count = sides.len() as i32;
         let room = panel.width - self.frame_panel_room() - gap * (count - 1);
-        let pad = ((room - sides.iter().map(|(_, words)| words).sum::<i32>()) / count).clamp(self.px(8.), self.px(20.));
+        let pad = crate::between((room - sides.iter().map(|(_, words)| words).sum::<i32>()) / count, self.px(8.), self.px(20.));
         let mut x = panel.x;
         sides
             .into_iter()

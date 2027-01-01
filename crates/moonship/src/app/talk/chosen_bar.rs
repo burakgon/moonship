@@ -86,7 +86,7 @@ fn stands(feed: Rect, first: Rect, last: Rect, (width, height, air): (i32, i32, 
         (feed.y + air, first)
     };
     let most = (feed.x + feed.width - air - width).max(feed.x + air);
-    Some(Rect { x: (line.x + (line.width - width) / 2).clamp(feed.x + air, most), y, width, height })
+    Some(Rect { x: crate::between(line.x + (line.width - width) / 2, feed.x + air, most), y, width, height })
 }
 
 impl Talk {

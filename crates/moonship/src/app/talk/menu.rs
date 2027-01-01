@@ -156,7 +156,7 @@ impl Menu {
             return None;
         }
         let was = shows.scrolled;
-        shows.scrolled = (was - dy).clamp(0., shows.most);
+        shows.scrolled = crate::between(was - dy, 0., shows.most);
         Some(shows.scrolled != was)
     }
 
@@ -170,7 +170,7 @@ impl Menu {
             shows.scrolled = shows.scrolled.max(row + 1.5 * ROW - high).min(row - 0.5 * ROW);
         }
         shows.most = f64::from((whole - r.height).max(0)) / scale;
-        shows.scrolled = shows.scrolled.clamp(0., shows.most);
+        shows.scrolled = crate::between(shows.scrolled, 0., shows.most);
         shows.place = r;
     }
 

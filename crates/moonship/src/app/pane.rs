@@ -1940,7 +1940,7 @@ impl Pane {
             return None;
         }
         let rows = u64::from(live.screen.size().1);
-        let shown = self.wanted.or(self.back.as_ref().map(|back| back.top)).unwrap_or(top).clamp(oldest, top);
+        let shown = crate::between(self.wanted.or(self.back.as_ref().map(|back| back.top)).unwrap_or(top), oldest, top);
         let px = |points: f64| (points * self.scale).round();
         let track = self.room.1 as f64 - 2.0 * px(SCROLLER_INSET);
         let height = (track * rows as f64 / (top - oldest + rows) as f64).max(px(SCROLLER_LEAST)).min(track);

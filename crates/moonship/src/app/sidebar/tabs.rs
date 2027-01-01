@@ -279,7 +279,7 @@ impl Bar {
         // could not be read beside them, and the tile stays. The actions,
         // which fold before that, stay folded then.
         let own = if page { self.wide(Style::Tab, NEW) + px(32. + 12. + GAP) } else { 0 };
-        let read = own + (tabs.len() as i32).clamp(i32::from(!page), 2) * px(READS + GAP) + globe + side + kept;
+        let read = own + crate::between(tabs.len() as i32, i32::from(!page), 2) * px(READS + GAP) + globe + side + kept;
         let named = if end - x - name - folded - keep >= read { name } else { tile };
         if panes {
             end = self.place_actions(&mut strip, x + name + keep + kept, end, y);
@@ -304,7 +304,7 @@ impl Bar {
             _ => 0,
         };
         let sign = |tab: &Tab| matches!(tab, Tab::Panes(ids) if self.branch_of(ids[0]).is_some()).then(|| px(BRANCH)).unwrap_or_default();
-        let ideal: Vec<_> = tabs.iter().map(|tab| (self.wide(Style::Tab, &self.tab_title(tab)) + sign(tab) + who(tab) + px(AROUND)).clamp(px(LEAST), px(MOST)) + px(GAP)).collect();
+        let ideal: Vec<_> = tabs.iter().map(|tab| crate::between(self.wide(Style::Tab, &self.tab_title(tab)) + sign(tab) + who(tab) + px(AROUND), px(LEAST), px(MOST)) + px(GAP)).collect();
         // The browser's says its name where the others have what they need
         // beside it, or can be read there.
         let browser = browser.then(|| {

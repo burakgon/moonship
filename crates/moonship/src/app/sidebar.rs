@@ -26,6 +26,8 @@ pub use closing::Stood;
 mod holds;
 pub use holds::{Holds, Open};
 mod new_work;
+#[cfg(all(test, target_os = "linux"))]
+mod odd;
 mod order;
 mod others;
 pub mod parts;
@@ -354,7 +356,7 @@ impl Divider {
     /// nearer the next divider, or the edge, than a Pane's least.
     fn reachable(&self, end: i64) -> i64 {
         let (low, high) = (i64::from(self.low + self.least), i64::from(self.high - self.least));
-        if low <= high { end.clamp(low, high) } else { i64::from(self.now) }
+        if low <= high { crate::between(end, low, high) } else { i64::from(self.now) }
     }
 
     /// What to ask the Core for the part before the divider to end at
@@ -363,7 +365,7 @@ impl Divider {
         let room = u64::from(self.room.max(1).unsigned_abs());
         // The fewest millionths the Main area lays out to end there, as it
         // rounds down.
-        let at = (end.clamp(0, room as i64) as u64 * 1_000_000).div_ceil(room) as u32;
+        let at = (crate::between(end, 0, room as i64) as u64 * 1_000_000).div_ceil(room) as u32;
         Request::Divide { id: self.id, side: side_code(self.side), at }
     }
 }
@@ -467,8 +469,9 @@ impl Told {
     /// asked for just now, or of a clock that was set back, and else once it
     /// is told again a while later.
     fn put_right(&mut self, sidebar: Sidebar, now: u64) -> Sidebar {
-        let ahead = sidebar.clock as i64 - now as i64;
-        let near = |other: i64| (ahead - other).abs() <= ONE_CLOCK;
+        // A clock may say anything.
+        let ahead = (sidebar.clock as i64).saturating_sub(now as i64);
+        let near = |other: i64| ahead.saturating_sub(other).saturating_abs() <= ONE_CLOCK;
         let asked = self.clock.replace(sidebar.clock).is_none_or(|last| sidebar.clock < last);
         let again = self.less.is_some_and(|(since, less)| near(less) && now.saturating_sub(since) > ONE_CLOCK as u64);
         if near(self.ahead) {
@@ -478,7 +481,7 @@ impl Told {
         } else if self.less.is_none_or(|(_, less)| !near(less)) {
             self.less = Some((now, ahead));
         }
-        let here = sidebar.clock.saturating_add_signed(-self.ahead);
+        let here = sidebar.clock.saturating_add_signed(self.ahead.saturating_neg());
         sidebar.by_clock(here)
     }
 
@@ -1058,7 +1061,7 @@ impl Bar {
     /// most and the window let it be: whether its edge moved.
     pub fn set_width(&mut self, width: f64) -> bool {
         let side = self.side();
-        self.width = width.round().clamp(size::LEAST_WIDTH, self.most_width());
+        self.width = crate::between(width.round(), size::LEAST_WIDTH, self.most_width());
         self.side() != side
     }
 
@@ -3117,13 +3120,14 @@ fn divide(node: &Node, rect: Rect, gap: i32, least: i32, parts: &mut Vec<(u32, R
         Node::Row(list) => (list, true),
         Node::Column(list) => (list, false),
     };
-    let total: u64 = list.iter().map(|&(_, share)| share).sum::<u64>().max(1);
+    // A share is any number that the Core tells.
+    let total = list.iter().map(|&(_, share)| u128::from(share)).sum::<u128>().max(1);
     let length = if across { rect.width } else { rect.height };
-    let room = (length - gap * (list.len() as i32 - 1)).max(0) as u64;
+    let room = (length - gap * (list.len() as i32 - 1)).max(0) as u128;
     let mut before = 0;
     for (i, (part, share)) in list.iter().enumerate() {
         let start = (room * before / total) as i32;
-        before += share;
+        before += u128::from(*share);
         let end = (room * before / total) as i32;
         let offset = start + gap * i as i32;
         let (piece, after) = if across {
@@ -3136,7 +3140,7 @@ fn divide(node: &Node, rect: Rect, gap: i32, least: i32, parts: &mut Vec<(u32, R
         divide(part, piece, gap, least, parts, gaps);
         if let (Some((_, next)), Some(&id)) = (list.get(i + 1), ids.last()) {
             let (side, origin) = if across { (Side::Right, rect.x) } else { (Side::Down, rect.y) };
-            let high = (room * (before + next) / total) as i32;
+            let high = (room * (before + u128::from(*next)) / total) as i32;
             gaps.push(Divider { rect: after, id, side, origin, room: room as i32, index: i as i32, gap, low: start, now: end, high, least });
         }
     }

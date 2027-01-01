@@ -225,7 +225,7 @@ impl Talk {
         let height = px(seen) + px(foot);
         let card = Rect { x: frame.column.x, y: low - height, width: frame.column.width, height };
         let most = whole - seen;
-        let mut y = PAD - self.reading.scrolled.clamp(0., most);
+        let mut y = PAD - crate::between(self.reading.scrolled, 0., most);
         let mut rule = None;
         let mut rows = Vec::with_capacity(on + self.reading.over.len());
         for (k, work) in self.listed().enumerate() {
@@ -302,8 +302,8 @@ impl Talk {
     }
 
     fn list_by(&mut self, most: f64, dy: f64) -> bool {
-        let was = self.reading.scrolled.clamp(0., most);
-        self.reading.scrolled = (was - dy).clamp(0., most);
+        let was = crate::between(self.reading.scrolled, 0., most);
+        self.reading.scrolled = crate::between(was - dy, 0., most);
         self.reading.scrolled != was
     }
 
@@ -390,7 +390,7 @@ impl Talk {
     pub(super) fn describe_list(&self, frame: &Frame, out: &mut String) {
         let Some(list) = self.list_place(frame) else { return };
         let r = list.card;
-        let _ = writeln!(out, "talk-works {} {} {} {} {} {:.0} of {:.0}", self.terminal, r.x, r.y, r.width, r.height, self.reading.scrolled.clamp(0., list.most), list.most);
+        let _ = writeln!(out, "talk-works {} {} {} {} {} {:.0} of {:.0}", self.terminal, r.x, r.y, r.width, r.height, crate::between(self.reading.scrolled, 0., list.most), list.most);
         if let Some(a) = list.all {
             let _ = writeln!(out, "talk-work-stop-all {} {} {} {} {}", self.terminal, a.x, a.y, a.width, a.height);
         }

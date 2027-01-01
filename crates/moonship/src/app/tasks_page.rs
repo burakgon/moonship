@@ -2155,7 +2155,7 @@ impl TasksPage {
             let (over, under) = (l.list.y + px(8., scale) - r.y, r.y + r.height + px(8., scale) - (l.list.y + l.list.height));
             list += if over > 0 { -over } else { under.max(0) };
         }
-        let scrolled = (list.clamp(0, l.most(true)), detail.min(l.most(false)));
+        let scrolled = (crate::between(list, 0, l.most(true)), detail.min(l.most(false)));
         if l.scrolled == scrolled {
             return l;
         }
@@ -2200,7 +2200,7 @@ impl TasksPage {
             (true, _) => Rect { x: sheet.x, y: body_y, width: 0, height },
             // At most two fifths of the page.
             (false, true) => Rect { x: sheet.x, y: body_y, width: sheet.width, height: height * 2 / 5 },
-            (false, false) => Rect { x: sheet.x, y: body_y, width: ((sheet.width as f64 * 0.3) as i32).clamp(p(200.), p(LIST)), height },
+            (false, false) => Rect { x: sheet.x, y: body_y, width: crate::between((sheet.width as f64 * 0.3) as i32, p(200.), p(LIST)), height },
         };
         let mut rows = Vec::new();
         let mut parts = Vec::new();
@@ -2536,7 +2536,7 @@ impl TasksPage {
         y += p(12.);
         // 3. What to say, with its files.
         label("What to Say", &mut y, &mut l.parts);
-        let words_h = form.words.height(text_w - p(20.), scale).clamp(p(60.), p(160.));
+        let words_h = crate::between(form.words.height(text_w - p(20.), scale), p(60.), p(160.));
         l.parts.push((Part::Words_, Rect { x: fx, y, width: text_w, height: words_h + p(16.) }));
         y += words_h + p(22.);
         let files_n = form.kept.len() + form.added.len();
@@ -2837,11 +2837,11 @@ impl TasksPage {
                 let step = if s.precise { s.dy * scale } else { s.dy * 40. * scale };
                 // No further than the end of what is there shows.
                 if layout.list.contains(s.x, s.y) {
-                    self.list_scroll = (layout.scrolled.0 - step as i32).clamp(0, layout.most(true));
+                    self.list_scroll = crate::between(layout.scrolled.0 - step as i32, 0, layout.most(true));
                     self.seek = false;
                 } else {
                     let scroll = self.form.as_mut().map_or(&mut self.detail_scroll, |form| &mut form.scroll);
-                    *scroll = (layout.scrolled.1 - step as i32).clamp(0, layout.most(false));
+                    *scroll = crate::between(layout.scrolled.1 - step as i32, 0, layout.most(false));
                 }
                 Outcome::Stay
             }

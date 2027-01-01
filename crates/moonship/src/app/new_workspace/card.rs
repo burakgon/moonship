@@ -378,7 +378,7 @@ impl NewWorkspace {
             let (scale, _size) = talk::grown(scale);
             let px = |n: f64| (n * scale).round() as i32;
             most = composer::rows_most(f64::from(column.height) / scale);
-            let rows = (self.composer.editor.rows(inner.width, scale) as f64).clamp(1., most);
+            let rows = crate::between(self.composer.editor.rows(inner.width, scale) as f64, 1., most);
             let files = attached::tiles(&self.composer.files, inner.x, y + (OVER * scale).round() as i32, inner.width, scale);
             let high = if files.is_empty() { 0 } else { px(attached::height(&self.composer.files, f64::from(inner.width) / scale) + 9.) };
             (rows, ROW * scale, files, high)

@@ -1009,6 +1009,13 @@ impl Projects {
         !self.requested || self.pending.is_some()
     }
 
+    /// What a computer answers to `projects list`, taken in as a window does;
+    /// and whether it reads.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::app) fn takes(&mut self, answer: &str) -> bool {
+        decode(answer).map(|rows| self.take_in(rows)).is_some()
+    }
+
     /// A computer told its list.
     fn take_in(&mut self, rows: Directory) {
         let ids = |all: &[Workspace]| all.iter().map(|ws| ws.id.clone()).collect::<HashSet<_>>();

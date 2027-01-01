@@ -126,7 +126,7 @@ impl Files {
             (How::Moved, _) | (_, How::Moved) => How::Moved,
             _ => How::Changed,
         };
-        one.lines = one.lines.zip(file.lines).map(|(one, more)| (one.0 + more.0, one.1 + more.1));
+        one.lines = one.lines.zip(file.lines).map(|(one, more)| (one.0.saturating_add(more.0), one.1.saturating_add(more.1)));
         one.was = one.was.take().or(file.was);
         one.path = file.path;
         one.part.trees = one.part.trees.take().zip(file.part.trees).map(|((from, _), (_, to))| (from, to));
@@ -148,12 +148,12 @@ pub fn files(turns: &[&Item]) -> Option<Files> {
             if named.is_empty() {
                 return None;
             }
-            more += changed.saturating_sub(named.len() as u64);
+            more = u64::saturating_add(more, changed.saturating_sub(named.len() as u64));
             named.into_iter().for_each(|file| all.take(file));
         }
     }
-    all.count = more + all.named.len() as u64;
-    let lines = |file: &File| file.lines.map_or(0, |(add, del)| add + del);
+    all.count = more.saturating_add(all.named.len() as u64);
+    let lines = |file: &File| file.lines.map_or(0, |(add, del)| add.saturating_add(del));
     all.named.sort_by_key(|file| std::cmp::Reverse(lines(file)));
     all.named.truncate(MOST);
     (!all.named.is_empty()).then_some(all)

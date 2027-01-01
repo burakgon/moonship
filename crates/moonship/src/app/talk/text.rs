@@ -264,7 +264,7 @@ impl Laid {
     /// Where a point across the text is in the table counted `pan`, never
     /// beyond what of that is in sight; in none it is where it is.
     fn within(&self, pan: u8, x: f64, moved: &[f64]) -> f64 {
-        self.table(pan).map_or(x, |table| x.clamp(table.x, table.x + table.room) + moved_by(pan, moved))
+        self.table(pan).map_or(x, |table| crate::between(x, table.x, table.x + table.room) + moved_by(pan, moved))
     }
 
     /// The table wider than its room that a line or a row counts as its own.
@@ -585,6 +585,26 @@ fn wide_of(span: &Span, text: &str, style: Style) -> f64 {
     span.drawn.as_ref().map_or_else(|| wide(style, text), |drawn| drawn.width)
 }
 
+/// The same, or more than the room where it does not fit: see [`beginning`].
+fn wide_in(span: &Span, text: &str, style: Style, room: f64) -> f64 {
+    span.drawn.as_ref().map_or_else(|| wide(style, beginning(text, style, room)), |drawn| drawn.width)
+}
+
+/// As much of a text as it takes to say whether it fits: all of it, or a
+/// beginning that is wider than the room. What a server answered is one word
+/// of thousands of lines, and where all that was left of it was measured for
+/// each of them, 64 KB of it held the window up for some ten seconds.
+pub(super) fn beginning(text: &str, style: Style, room: f64) -> &str {
+    let mut letters = 128;
+    loop {
+        let Some((end, _)) = text.char_indices().nth(letters) else { return text };
+        if wide(style, &text[..end]) > room {
+            return &text[..end];
+        }
+        letters *= 4;
+    }
+}
+
 fn atoms<'a>(spans: &'a [Span], base: Style) -> Vec<Atom<'a>> {
     let mut out = vec![];
     for span in spans {
@@ -683,7 +703,7 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
         // A code span keeps its room each side from the words around it.
         let pad = if code != was_code && (code || at > 0.) { CODE_PAD } else { 0. };
         let bare = atom.text.trim_end();
-        let mut needs = pad + wide_of(atom.span, bare, atom.style) + if code { CODE_PAD } else { 0. };
+        let mut needs = pad + wide_in(atom.span, bare, atom.style, room) + if code { CODE_PAD } else { 0. };
         // What no blank parts from it stays on its line, as a comma after a
         // word in bold or a formula. A word wider than a line goes on in the
         // next one wherever that is full.
@@ -712,7 +732,7 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
             from += fits;
             text = &text[fits..];
             first_pad = if code { CODE_PAD } else { 0. };
-            needs = first_pad + wide(atom.style, text.trim_end()) + if code { CODE_PAD } else { 0. };
+            needs = first_pad + wide_in(atom.span, text.trim_end(), atom.style, room) + if code { CODE_PAD } else { 0. };
         }
         if !text.is_empty() {
             add(&mut line, &mut at, atom.span, text, from, atom.style, look, first_pad);
@@ -742,7 +762,7 @@ fn joined(atoms: &[Atom], first: f64, room: f64) -> (f64, usize) {
         && let Some(next) = atoms.get(n)
     {
         let [before, code] = [&atoms[n - 1], next].map(|atom| atom.span.style & CODE != 0);
-        width += wide_of(next.span, next.text.trim_end(), next.style) + if code && !before { 2. * CODE_PAD } else { 0. };
+        width += wide_in(next.span, next.text.trim_end(), next.style, room) + if code && !before { 2. * CODE_PAD } else { 0. };
         n += 1;
     }
     (width, n)
@@ -770,12 +790,13 @@ pub fn folder(path: &str, style: Style, room: f64) -> String {
         return said(start, from);
     }
     // Its name alone is wider than the line: the end of that.
-    let rest = path.char_indices().map(|(at, _)| at).find(|&at| fits(0, at));
-    said(0, rest.unwrap_or(path.len()))
+    let rest: Vec<usize> = path.char_indices().map(|(at, _)| at).chain([path.len()]).collect();
+    said(0, rest[rest.partition_point(|&at| !fits(0, at)).min(rest.len() - 1)])
 }
 
 /// How many bytes of `text` fit in `room` points, at least one character.
 pub(super) fn cut(text: &str, style: Style, room: f64) -> usize {
+    let text = beginning(text, style, room);
     let ends: Vec<usize> = text.char_indices().skip(1).map(|(i, _)| i).chain([text.len()]).collect();
     let fits = ends.partition_point(|&end| wide(style, &text[..end]) <= room);
     ends[fits.saturating_sub(1).min(ends.len() - 1)].max(text.chars().next().map_or(0, char::len_utf8))

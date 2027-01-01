@@ -319,13 +319,13 @@ impl Floating {
             // Under the button it opened from, in the list's head (0.30);
             // over one low in the window.
             Some(anchor) if anchor.y < above / 2 => {
-                let x = (anchor.x - px(8.)).clamp(px(12.), (w - px(12.) - width).max(px(12.)));
+                let x = crate::between(anchor.x - px(8.), px(12.), (w - px(12.) - width).max(px(12.)));
                 let y = anchor.y + anchor.height + px(6.);
                 let height = (px(HEAD) + px(1.) + full).min((above - px(12.) - y).max(px(HEAD + ROW)));
                 Rect { x, y, width, height }
             }
             Some(anchor) => {
-                let (x, bottom) = ((anchor.x - px(8.)).clamp(px(12.), (w - px(12.) - width).max(px(12.))), above - px(10.));
+                let (x, bottom) = (crate::between(anchor.x - px(8.), px(12.), (w - px(12.) - width).max(px(12.))), above - px(10.));
                 let height = (px(HEAD) + px(1.) + full).min((bottom - px(52.)).max(px(HEAD + ROW)));
                 Rect { x, y: bottom - height, width, height }
             }
@@ -404,7 +404,7 @@ impl Floating {
             Event::Scroll(scroll) if laid.card.contains(scroll.x, scroll.y) => {
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
                 let most = f64::from(laid.most) / scale;
-                self.top = (self.top.min(most) - by).clamp(0., most);
+                self.top = crate::between(self.top.min(most) - by, 0., most);
                 view.request_frame();
             }
             Event::Left => self.hover = None,

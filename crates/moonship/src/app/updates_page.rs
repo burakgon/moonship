@@ -677,7 +677,7 @@ impl UpdatesPage {
     }
 
     fn scroll(&mut self, by: f64, layout: &Layout, scale_: f64) {
-        self.top = (self.top + by).clamp(0., f64::from(layout.room()) / scale_);
+        self.top = crate::between(self.top + by, 0., f64::from(layout.room()) / scale_);
     }
 
     fn key(&mut self, key: &Key, layout: &Layout, size: (usize, usize), scale_: f64) -> Outcome {

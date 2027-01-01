@@ -91,7 +91,7 @@ pub fn paint(deco: &Deco, spot: Option<&Spot>, (over, stopped): (bool, bool), p:
     if seen.width == 0 || seen.height == 0 {
         return;
     }
-    let whole = |n: i32| n.clamp(0, i32::from(u16::MAX)) as u16;
+    let whole = |n: i32| crate::between(n, 0, i32::from(u16::MAX)) as u16;
     match spot.map_or(Looks::Waits, Spot::looks) {
         // One that was taken at another width is as wide as the place is.
         Looks::Is { key, width, height } => {
@@ -381,7 +381,7 @@ impl Talk {
         let stands = |row: &super::feed::Row| {
             let Body::Text { laid } = &row.body else { return None };
             laid.decos.iter().find_map(|deco| match deco {
-                Deco::Drawn { shown, page, high, .. } if shown.at == n => Some(row.y + text_top(row) + page + at.clamp(0., *high)),
+                Deco::Drawn { shown, page, high, .. } if shown.at == n => Some(row.y + text_top(row) + page + crate::between(at, 0., *high)),
                 _ => None,
             })
         };

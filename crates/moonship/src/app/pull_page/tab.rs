@@ -470,7 +470,7 @@ impl PullPage {
         let w = d.px(382.).min(sheet.width - d.px(32.));
         let x = (under.x + under.width - w).max(sheet.x + d.px(16.));
         let own = page.author == page.viewer && !page.viewer.is_empty();
-        let field_h = review.editor.height(w - d.px(32.), d.scale).clamp(d.px(70.), d.px(180.));
+        let field_h = crate::between(review.editor.height(w - d.px(32.), d.scale), d.px(70.), d.px(180.));
         let h = d.px(14. + 22. + 10.) + field_h + d.px(11.) + d.px(28.) * 3 + if own { d.px(22.) } else { 0 } + d.px(12. + 28. + 14.);
         let card = Rect { x, y: under.y + under.height + d.px(10.), width: w, height: h };
         super::super::look::surface(&mut Paint { marks: &mut d.marks, scale: d.scale }, card, scale::GROUP, d.theme.plane(2), true, d.theme);

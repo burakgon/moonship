@@ -403,7 +403,7 @@ impl Popover {
         let bottom = self.bar_top - px(14.);
         let room = (bottom - px(12.)).max(0);
         let height = (px(HEAD + FOOT) + px(2.) + blocks_full).min(room);
-        let x = (self.anchor.x - px(8.)).clamp(px(12.), (w - px(12.) - width).max(px(12.)));
+        let x = crate::between(self.anchor.x - px(8.), px(12.), (w - px(12.) - width).max(px(12.)));
         let card = Rect { x, y: bottom - height, width, height };
         let head = Rect { height: px(HEAD), ..card };
         let mid = head.y + head.height / 2;
@@ -536,7 +536,7 @@ impl Popover {
             Event::Scroll(scroll) if layout.card.contains(scroll.x, scroll.y) && !self.menu => {
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * LIMIT };
                 let room = f64::from((layout.full - layout.view.height).max(0)) / scale;
-                self.top = (self.top.min(room) - by).clamp(0., room);
+                self.top = crate::between(self.top.min(room) - by, 0., room);
                 self.scrolled = true;
                 view.request_frame();
             }

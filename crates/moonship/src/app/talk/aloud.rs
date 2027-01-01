@@ -322,7 +322,7 @@ impl Talk {
     /// The view glides to `top`, as far as there is something to show; it is
     /// there at once for who wants less motion, and in a test.
     fn glide_to(&mut self, top: f64, end: f64, now: Instant) {
-        let top = top.clamp(0f64.min(end), end);
+        let top = crate::between(top, 0f64.min(end), end);
         if (top - self.top).abs() < 1. {
             return;
         }

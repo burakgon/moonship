@@ -211,7 +211,7 @@ impl Diff {
             return anchor;
         }
         let last = self.hunks.get(i).copied().unwrap_or(self.lines.len()) - 1;
-        to.clamp(self.hunks[i - 1] + 1, last)
+        crate::between(to, self.hunks[i - 1] + 1, last)
     }
 
     /// The lines some chosen ones stand for: a heading for all that are

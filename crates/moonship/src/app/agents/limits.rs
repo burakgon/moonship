@@ -207,7 +207,7 @@ pub fn draw(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, (
         if let Some(pace) = pace(window, now) {
             let (w, h) = (p.px(2.).max(1), p.px(14.));
             let x = bar.x + (f64::from(bar.width) * f64::from(pace)).round() as i32 - w / 2;
-            p.fill(Rect { x: x.clamp(bar.x, bar.x + bar.width - w), y: bar.y + (bar.height - h) / 2, width: w, height: h }, 1., tint(c.label, 0xd9));
+            p.fill(Rect { x: crate::between(x, bar.x, bar.x + bar.width - w), y: bar.y + (bar.height - h) / 2, width: w, height: h }, 1., tint(c.label, 0xd9));
         }
     }
     if let (Some(at), Some(words)) = (resets_at, resets(window, now, offset)) {

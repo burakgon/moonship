@@ -333,7 +333,7 @@ impl Bar {
         }
         put(Button::PageLook(front), side);
         let room = end - start - side - gap;
-        let ideal: Vec<i32> = pages.iter().map(|&key| (self.wide(TITLE, &self.page_tab_title(key)) + self.page_marks_wide(key) + px(PAGE)).clamp(px(LEAST), px(MOST)) + gap).collect();
+        let ideal: Vec<i32> = pages.iter().map(|&key| crate::between(self.wide(TITLE, &self.page_tab_title(key)) + self.page_marks_wide(key) + px(PAGE), px(LEAST), px(MOST)) + gap).collect();
         let fits = |space: i32| (space / (px(LEAST) + gap)).max(1) as usize;
         let all = ideal.iter().sum::<i32>() <= room || pages.len() <= fits(room);
         let space = if all { room } else { room - more - gap };

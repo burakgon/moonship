@@ -105,7 +105,7 @@ impl Todos {
     fn scroll(&self, seen: f64) -> (f64, f64) {
         let most = (self.steps.len() as f64 * ROW + 2. * PAD - seen).max(0.);
         let to_it = self.at.map_or(most, |at| (at as f64 - 1.) * ROW);
-        (self.scrolled.unwrap_or(to_it).clamp(0., most), most)
+        (crate::between(self.scrolled.unwrap_or(to_it), 0., most), most)
     }
 }
 
@@ -223,7 +223,7 @@ impl Talk {
         if most == 0. {
             return None;
         }
-        self.reading.todos.scrolled = Some((was - dy).clamp(0., most));
+        self.reading.todos.scrolled = Some(crate::between(was - dy, 0., most));
         Some(self.reading.todos.scrolled != Some(was))
     }
 

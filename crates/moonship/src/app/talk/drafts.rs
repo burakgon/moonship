@@ -244,7 +244,7 @@ impl Panel for Drafts {
         let rows = ((room / ROW).floor().max(1.) as usize).min(self.drafts.len());
         self.rows_shown = rows;
         let most_top = (self.drafts.len() - rows) as f64 * ROW;
-        self.top = self.top.clamp(0., most_top);
+        self.top = crate::between(self.top, 0., most_top);
         let first = (self.top / ROW).floor() as usize;
         let shift = px(self.top - first as f64 * ROW);
         for n in first..(first + rows + 1).min(self.drafts.len()) {
@@ -383,7 +383,7 @@ impl Panel for Drafts {
     fn scroll(&mut self, dy: f64) -> bool {
         let before = self.top;
         let most = self.drafts.len().saturating_sub(self.rows_shown) as f64 * ROW;
-        self.top = (self.top + dy).clamp(0., most);
+        self.top = crate::between(self.top + dy, 0., most);
         self.top != before
     }
 

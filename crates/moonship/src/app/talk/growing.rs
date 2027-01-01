@@ -50,7 +50,10 @@ impl Growing {
         }
         let (mut blocks, places) = markdown::placed_from(text, from, true);
         let lines: Vec<&str> = text[from..].split('\n').collect();
-        let cut = (1..blocks.len()).rev().find(|&k| lines[places[k].from - 1].trim().is_empty() && begins(lines[places[k].from], places[k].from + 1 == lines.len()));
+        // The words behind the end of a part that folds are a block of their
+        // own, and begin in its last line.
+        let apart = |k: usize| places[k].from > places[k - 1].to && lines[places[k].from - 1].trim().is_empty();
+        let cut = (1..blocks.len()).rev().find(|&k| apart(k) && begins(lines[places[k].from], places[k].from + 1 == lines.len()));
         if let Some(cut) = cut {
             let rest = blocks.split_off(cut);
             drawing::more(&mut done.laid, done.blocks > 0, &blocks, room, ink);

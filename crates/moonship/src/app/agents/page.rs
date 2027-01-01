@@ -855,7 +855,7 @@ impl Agents {
         let going = if self.is_elsewhere() { Going::default() } else { self.lay_going(body, scale) };
         let body = Rect { y: body.y + going.rect.height, height: (body.height - going.rect.height).max(0), ..body };
         let tiles = width < px(LEAST);
-        let list_w = if tiles { px(LIST_TILES) } else { (width - px(480.)).clamp(px(LIST_LEAST), px(LIST)) };
+        let list_w = if tiles { px(LIST_TILES) } else { crate::between(width - px(480.), px(LIST_LEAST), px(LIST)) };
         let mut layout = Layout {
             sheet,
             head,
@@ -1479,7 +1479,7 @@ impl Agents {
         let after = r.x + px(TILE + 12.);
         let jobs_w: i32 = jobs.iter().map(|(_, words)| button_w(words) + px(10.)).sum();
         let name_w = wide(Style::Dialog, profile.agent.title(), scale) + if profile.name.is_empty() { 0 } else { px(7.) + wide(Style::Task, &profile.name, scale) };
-        let wrap = !jobs.is_empty() && after + name_w.clamp(px(90.), px(170.)) + jobs_w > r.x + r.width;
+        let wrap = !jobs.is_empty() && after + crate::between(name_w, px(90.), px(170.)) + jobs_w > r.x + r.width;
         let jobs_y = if wrap { y + px(TILE + 8.) } else { y - px(3.) };
         let mut right = r.x + r.width;
         for (spot, words) in jobs.into_iter().rev() {
@@ -2401,7 +2401,7 @@ impl Agents {
             let by = f64::from(y - layout.detail_view.y) / scale - stands.y;
             if by.abs() * scale >= 1. {
                 let most = if stands.held { f64::INFINITY } else { layout.detail_room() };
-                self.detail_top = (self.detail_top + by).clamp(0., most);
+                self.detail_top = crate::between(self.detail_top + by, 0., most);
                 return self.note_place(&self.lay_out(size, scale), scale);
             }
         }
@@ -2450,7 +2450,7 @@ impl Agents {
         } else {
             return;
         };
-        self.detail_top = (self.detail_top + by).clamp(0., layout.detail_room());
+        self.detail_top = crate::between(self.detail_top + by, 0., layout.detail_room());
     }
 
     /// Under the row of a variable, why its value did not take what was
@@ -2700,12 +2700,12 @@ impl Agents {
                 } else if let Some(laid) = &layout.elsewhere {
                     self.scroll_elsewhere(by, laid, scale);
                 } else if layout.going.view.contains(x, y) && layout.going.room(scale) > 0. {
-                    (self.going_top, self.going_to) = ((layout.going.top - by).clamp(0., layout.going.room(scale)), None);
+                    (self.going_top, self.going_to) = (crate::between(layout.going.top - by, 0., layout.going.room(scale)), None);
                 } else if layout.rows_view.contains(x, y) {
                     let room = f64::from((layout.rows_full - layout.rows_view.height).max(0)) / scale;
-                    self.list_top = (self.list_top - by).clamp(0., room);
+                    self.list_top = crate::between(self.list_top - by, 0., room);
                 } else if layout.detail_view.contains(x, y) {
-                    self.detail_top = (self.detail_top - by).clamp(0., layout.detail_room());
+                    self.detail_top = crate::between(self.detail_top - by, 0., layout.detail_room());
                 }
                 self.hover = None;
             }

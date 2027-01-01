@@ -98,8 +98,8 @@ impl Page {
 impl Layout {
     pub(super) fn new(page: &Page, size: (usize, usize), scale: f64) -> Self {
         let px = |n: f64| (n * scale).round() as i32;
-        let width = (size.0 as i32 - px(20.)).clamp(0, px(636.));
-        let height = (size.1 as i32 - px(24.)).clamp(0, px(648.));
+        let width = crate::between(size.0 as i32 - px(20.), 0, px(636.));
+        let height = crate::between(size.1 as i32 - px(24.), 0, px(648.));
         let card = Rect {
             x: (size.0 as i32 - width) / 2,
             y: (size.1 as i32 - height) / 2,
@@ -332,8 +332,7 @@ impl Layout {
     pub(super) fn thumb(&self, offset: f64) -> Rect {
         let track = self.track();
         let h = f64::from(track.height);
-        let height = ((h * h / f64::from(self.height.max(1))).round() as i32)
-            .clamp(self.px(25.).min(track.height), track.height);
+        let height = crate::between((h * h / f64::from(self.height.max(1))).round() as i32, self.px(25.).min(track.height), track.height);
         let y = track.y
             + ((track.height - height) as f64 * offset / self.limit().max(1.)).round() as i32;
         Rect { y, height, ..track }

@@ -2464,12 +2464,12 @@ impl NewWorkspace {
             // More repositories than the card shows scroll in it.
             Event::Scroll(scroll) if let Some(rows) = form.options.as_ref().and_then(|opts| opts.rows.as_ref()) && rows.most > 0 && rows.shown.contains(scroll.x, scroll.y) => {
                 let by = if scroll.precise { scroll.dy } else { scroll.dy * 16. };
-                self.rows_scrolled = (self.rows_scrolled - by).clamp(0., f64::from(rows.most) / scale);
+                self.rows_scrolled = crate::between(self.rows_scrolled - by, 0., f64::from(rows.most) / scale);
             }
             // Higher than the window, the page scrolls.
             Event::Scroll(scroll) => {
                 let by = if scroll.precise { scroll.dy } else { scroll.dy * 16. };
-                self.scrolled = (self.scrolled - by).clamp(0., f64::from(form.most) / scale);
+                self.scrolled = crate::between(self.scrolled - by, 0., f64::from(form.most) / scale);
             }
             Event::Left => {
                 (self.hover, self.held) = (None, None);
@@ -3116,7 +3116,7 @@ impl NewWorkspace {
         self.focus = order[(at + by) % order.len()];
         // A repository's row out of sight comes into it with the keys.
         if let (Part::Tick(n) | Part::FromOf(n), Some(rows)) = (self.focus, form.options.as_ref().and_then(|opts| opts.rows.as_ref())) {
-            self.rows_scrolled = (self.rows_scrolled + f64::from(rows.off(n)) / scale).clamp(0., f64::from(rows.most) / scale);
+            self.rows_scrolled = crate::between(self.rows_scrolled + f64::from(rows.off(n)) / scale, 0., f64::from(rows.most) / scale);
         }
     }
 

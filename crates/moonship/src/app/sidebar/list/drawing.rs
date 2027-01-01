@@ -119,8 +119,17 @@ pub(in crate::app) fn cut_middle(style: Style, name: &str, room: i32, scale: f64
         let first = (kept as f64 * 0.4).round() as usize;
         format!("{}…{}", letters[..first].concat(), letters[letters.len() - (kept - first)..].concat())
     };
-    let kept = (2..letters.len()).rev().find(|&kept| wide(style, &cut(kept), scale) <= room);
-    Cow::Owned(kept.map_or_else(|| "…".to_owned(), cut))
+    // Of more letters than can stand in the room, none is measured.
+    let fits = |kept: usize| wide(style, &cut(kept), scale) <= room;
+    let (mut kept, mut over) = (1, 16.min(letters.len()));
+    while over < letters.len() && fits(over) {
+        (kept, over) = (over, (over * 2).min(letters.len()));
+    }
+    while over - kept > 1 {
+        let half = kept.midpoint(over);
+        if fits(half) { kept = half } else { over = half }
+    }
+    Cow::Owned(if kept > 1 { cut(kept) } else { "…".to_owned() })
 }
 
 /// A project's tile, or the arrow in its place under the pointer.

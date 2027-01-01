@@ -326,7 +326,7 @@ impl Question {
             laid.into_iter().map(|(tone, text, at, more)| (tone, text, Rect { x, y: y + at, width: wide, height: px(18.) }, more)).filter(|(_, _, r, _)| fits(r)).collect()
         };
         let block = block.map(|at| Rect { x, y: y + at, width: wide, height: px(16. + 18. * shown as f64) });
-        let scrolled = self.scrolled.clamp(0., self.block_most());
+        let scrolled = crate::between(self.scrolled, 0., self.block_most());
         let code = block
             .iter()
             .flat_map(|r| {
@@ -448,7 +448,7 @@ impl Question {
                 let over = self.lay_out(size, scale).block.is_some_and(|block| block.contains(scroll.x, scroll.y));
                 if over {
                     let by = if scroll.precise { scroll.dy } else { scroll.dy * 30. };
-                    self.scrolled = (self.scrolled - by).clamp(0., self.block_most());
+                    self.scrolled = crate::between(self.scrolled - by, 0., self.block_most());
                 }
             }
             Event::Left => (self.hover, self.held) = (None, None),

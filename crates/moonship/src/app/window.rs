@@ -5200,7 +5200,7 @@ impl Viewer {
     /// within the sizes the settings allow; as the settings have it with 0.
     fn zoom(&mut self, view: View, by: f64) {
         let base = self.settings.font_size;
-        let zoomed = if by == 0.0 { 0.0 } else { (base + self.zoomed + by).clamp(*FONT_SIZES.start(), *FONT_SIZES.end()) - base };
+        let zoomed = if by == 0.0 { 0.0 } else { crate::between(base + self.zoomed + by, *FONT_SIZES.start(), *FONT_SIZES.end()) - base };
         if zoomed == self.zoomed {
             return;
         }

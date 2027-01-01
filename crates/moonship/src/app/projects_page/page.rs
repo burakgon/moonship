@@ -618,7 +618,7 @@ impl ProjectsPage {
             return layout;
         }
         // The list: All Projects, each project, and what can go.
-        let list_w = if layout.tiles { px(LIST_TILES) } else { (body.width - px(480.)).clamp(px(LIST_LEAST), px(LIST)) };
+        let list_w = if layout.tiles { px(LIST_TILES) } else { crate::between(body.width - px(480.), px(LIST_LEAST), px(LIST)) };
         let list = Rect { x: body.x, y: body.y, width: list_w, height: body.height };
         let rows_view = Rect { x: list.x + px(8.), y: list.y + px(8.), width: list.width - px(16.), height: (list.height - px(16.)).max(0) };
         let mut picks = vec![Pick::All];
@@ -1660,7 +1660,7 @@ impl ProjectsPage {
             return;
         };
         let (_, end) = layout.ends(scale);
-        self.detail_top = (self.detail_top.min(end) + by).clamp(0., end);
+        self.detail_top = crate::between(self.detail_top.min(end) + by, 0., end);
     }
 
     fn take_event(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
@@ -1821,9 +1821,9 @@ impl ProjectsPage {
                 {
                     text.scroll(scroll.dy, scroll.precise, r, scale);
                 } else if layout.rows_view.contains(x, y) {
-                    self.list_top = (self.list_top.min(list) - by).clamp(0., list);
+                    self.list_top = crate::between(self.list_top.min(list) - by, 0., list);
                 } else if layout.detail_view.contains(x, y) {
-                    self.detail_top = (self.detail_top.min(detail) - by).clamp(0., detail);
+                    self.detail_top = crate::between(self.detail_top.min(detail) - by, 0., detail);
                 }
                 self.hover = None;
             }

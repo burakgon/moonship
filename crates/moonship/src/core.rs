@@ -1608,7 +1608,7 @@ impl Core {
             Request::Scrollback { id, top } => match self.terminals.get(&id) {
                 Some(t) => {
                     let (start, end) = (t.screen.history_start(), t.screen.history_total());
-                    let top = top.clamp(start, end);
+                    let top = crate::between(top, start, end);
                     Reply::Scrollback { top, start, end, bytes: t.screen.viewport(top) }
                 }
                 None => Reply::Failed { reason: format!("no terminal {id}") },

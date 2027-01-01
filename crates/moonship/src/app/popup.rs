@@ -315,12 +315,12 @@ impl Popup {
                 (x, r.y - pad)
             }
         };
-        let x = x.clamp(margin, (w - margin - width).max(margin));
-        let y = y.clamp(margin, (h - margin - height).max(margin));
+        let x = crate::between(x, margin, (w - margin - width).max(margin));
+        let y = crate::between(y, margin, (h - margin - height).max(margin));
         let rect = Rect { x, y, width, height };
         let view = Rect { x, y: y + pad, width, height: (height - 2 * pad).max(0) };
         let most = (natural - height).max(0);
-        let top = self.top.clamp(0, most);
+        let top = crate::between(self.top, 0, most);
         let mut at = view.y - top;
         let lines = self
             .lines
@@ -403,7 +403,7 @@ impl Popup {
         } else if r.y + r.height > layout.view.y + layout.view.height {
             self.top += r.y + r.height - (layout.view.y + layout.view.height);
         }
-        self.top = self.top.clamp(0, layout.most);
+        self.top = crate::between(self.top, 0, layout.most);
     }
 
     fn open_sub(&mut self, at: usize, layout: &Layout, keys: bool) {
@@ -486,7 +486,7 @@ impl Popup {
                 }
                 if layout.rect.contains(scroll.x, scroll.y) {
                     let by = if scroll.precise { scroll.dy * scale_ } else { scroll.dy * f64::from(px(scale::MENU_ROW, scale_)) };
-                    self.top = (self.top - by.round() as i32).clamp(0, layout.most);
+                    self.top = crate::between(self.top - by.round() as i32, 0, layout.most);
                 }
                 Took::Stay
             }

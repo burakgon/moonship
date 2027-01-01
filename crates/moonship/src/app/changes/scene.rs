@@ -327,11 +327,11 @@ impl Changes {
             }
         }
         let most = self.layout.height - g.page() + 40.;
-        self.top = self.top.clamp(0., most.max(0.));
+        self.top = crate::between(self.top, 0., most.max(0.));
         let widest = self.sections.iter().filter_map(Section::diff).flat_map(|diff| diff.lines.iter().map(|line| line.text.len())).max().unwrap_or(0) as f64;
         let room = (f64::from(g.card().width) / g.scale) - 2. * (f64::from(g.number) / g.scale) - SIGN - 24.;
         let cell = g.cell / g.scale;
-        self.left = self.left.clamp(0., if g.room.wrap { 0. } else { (widest * cell - room).max(0.) });
+        self.left = crate::between(self.left, 0., if g.room.wrap { 0. } else { (widest * cell - room).max(0.) });
     }
 
     /// Where a line of a file is on the page, from its top, in points.
@@ -1030,7 +1030,7 @@ impl Changes {
         for hit in hits[first..].iter().take_while(|hit| hit.span.start < row.to) {
             // Where the list has just changed the matches are of the file that
             // stood here before, until its own are found.
-            let place = |at: usize| body.x + measure(&text[row.from..text.floor_char_boundary(at.clamp(row.from, row.to))], c.p.scale);
+            let place = |at: usize| body.x + measure(&text[row.from..text.floor_char_boundary(crate::between(at, row.from, row.to))], c.p.scale);
             let (x, to) = (place(hit.span.start), place(hit.span.end));
             let current = self.find.current() == Some(hit);
             let rect = Rect { x, y: body.y + c.px(2.), width: (to - x).max(1), height: body.height - c.px(4.) };

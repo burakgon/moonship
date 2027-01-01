@@ -62,7 +62,12 @@
     "## Title\n\nSee <a id\n  >x</a> here.\n\nDone.",
     "## Title\n\nSee <a href=\"https://example.com?id=title\">link</a> here.\n\nDone.",
     "## Title\n\nSee <https://example.com/id=title>\n\nDone.",
-    "## Title\n\n    <a id=\"title\">\n\nDone."
+    "## Title\n\n    <a id=\"title\">\n\nDone.",
+    "<details><summary>Log</summary>3 tests passed</details> All is well.",
+    "It works.\n\n<details><summary>Log</summary>3 tests passed</details> All is well.\n\nAnd more.",
+    "<details>3 tests passed</details>.",
+    "It works.\n\n<details>\n<summary>Log</summary>\n\n3 tests passed\n\n</details> All is well.\n\nAnd more.",
+    "- one\n\n<details><summary>Log</summary>3 tests passed</details> All is well.\n\n- two"
   ],
   "cut": [
     {
@@ -147,6 +152,21 @@
         "## Review notes\n\n",
         "Preserve this sentence.\n\n",
         "Steps.\n\n- Review settings.\n-\t"
+      ]
+    },
+    {
+      "md": "It works.\n\n<details>\n<summary>Log</summary>\n\n3 tests passed\n\n</details> All is well.",
+      "parts": [
+        "It works.\n\n",
+        "<details>\n<summary>Log</summary>\n\n3 tests passed\n\n</details> All is well."
+      ]
+    },
+    {
+      "md": "It works.\n\n<details><summary>Log</summary>3 tests passed</details> All is well.\n\nAnd more.",
+      "parts": [
+        "It works.\n\n",
+        "<details><summary>Log</summary>3 tests passed</details> All is well.\n\n",
+        "And more."
       ]
     }
   ],

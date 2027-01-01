@@ -2361,8 +2361,8 @@ impl SettingsScreen {
         }
         let rows = listed.len().max(1) as i32;
         let room = (nav.y + nav.height - y - px(8.)).max(0);
-        let step = if narrow { ((room - groups * px(8.)) / rows).min(room / rows).clamp(px(12.), px(28.)) } else { px(28.) };
-        let gap = if groups > 0 { ((room - step * rows) / groups).clamp(0, px(8.)) } else { 0 };
+        let step = if narrow { crate::between(((room - groups * px(8.)) / rows).min(room / rows), px(12.), px(28.)) } else { px(28.) };
+        let gap = if groups > 0 { crate::between((room - step * rows) / groups, 0, px(8.)) } else { 0 };
         let mut under = None;
         for (section, caption) in listed.into_iter().filter(|_| !bare) {
             if caption != under {
@@ -2673,7 +2673,7 @@ impl SettingsScreen {
         }
         let natural = y;
         let most = (natural - view.height).max(0);
-        let scrolled = px(self.top).clamp(0, most);
+        let scrolled = crate::between(px(self.top), 0, most);
         let place = |r: Rect| Rect { y: view.y + r.y - scrolled, ..r };
         for laid in &mut rows {
             laid.whole = place(laid.whole);
@@ -2817,7 +2817,7 @@ impl SettingsScreen {
         };
         let (top, bottom) = (form.view.y + (12. * scale) as i32, form.view.y + form.view.height - (12. * scale) as i32);
         let by = if r.y < top { r.y - top } else if r.y + r.height > bottom { r.y + r.height - bottom } else { 0 };
-        self.top = f64::from((form.scrolled + by).clamp(0, form.most)) / scale;
+        self.top = f64::from(crate::between(form.scrolled + by, 0, form.most)) / scale;
     }
 
     /// Opens a field to be typed in, all it says selected, and Advanced
@@ -3162,7 +3162,7 @@ impl SettingsScreen {
                     return Answer::default();
                 }
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
-                self.top = (self.top - by).clamp(0., f64::from(form.most) / scale);
+                self.top = crate::between(self.top - by, 0., f64::from(form.most) / scale);
                 self.hover = None;
                 Answer::default()
             }

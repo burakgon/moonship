@@ -216,7 +216,7 @@ impl NewWorkspace {
         let text = Rect { x: field.x + px(FIELD_TEXT), width: field.width - px(FIELD_TEXT + 12.), ..field };
         let shown = Rect { x: x + px(PAD), y: field.y + field.height + px(1.).max(1) + px(PAD), width: inner, height: room };
         let further = whole - room;
-        let mut at = shown.y - px(self.list_scrolled).clamp(0, further.max(0));
+        let mut at = shown.y - crate::between(px(self.list_scrolled), 0, further.max(0));
         let (mut groups, mut placed) = (Vec::new(), Vec::new());
         let mut last = String::new();
         let scrolls = rows.len();
@@ -272,7 +272,7 @@ impl NewWorkspace {
             }
             Event::Scroll(scroll) if over.shown.contains(scroll.x, scroll.y) => {
                 let by = if scroll.precise { scroll.dy } else { scroll.dy * 16. };
-                self.list_scrolled = (self.list_scrolled - by).clamp(0., f64::from(over.most) / scale);
+                self.list_scrolled = crate::between(self.list_scrolled - by, 0., f64::from(over.most) / scale);
             }
             Event::Mouse(mouse) => {
                 let text = over.text;
@@ -401,7 +401,7 @@ impl NewWorkspace {
             let named = over.groups.iter().any(|(group, _)| group.y + group.height == r.y);
             let top = r.y - if named { over.groups[0].0.height } else { 0 };
             let by = if top < over.shown.y { top - over.shown.y } else { (r.y + r.height - over.shown.y - over.shown.height).max(0) };
-            self.list_scrolled = (self.list_scrolled + f64::from(by) / scale).clamp(0., f64::from(over.most) / scale);
+            self.list_scrolled = crate::between(self.list_scrolled + f64::from(by) / scale, 0., f64::from(over.most) / scale);
         }
     }
 

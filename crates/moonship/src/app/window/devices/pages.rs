@@ -191,7 +191,7 @@ impl Devices {
         let area = self.list_area(panel, scale);
         let lines = self.lines(area.width, scale);
         let high: i32 = lines.iter().map(|(_, high)| high).sum();
-        let mut y = area.y - (self.offset.round() as i32).clamp(0, (high - area.height).max(0));
+        let mut y = area.y - crate::between(self.offset.round() as i32, 0, (high - area.height).max(0));
         let placed = lines
             .into_iter()
             .map(|(line, height)| {
@@ -207,7 +207,7 @@ impl Devices {
     pub(super) fn scrolls(&mut self, panel: Rect, scale: f64, by: f64) {
         let area = self.list_area(panel, scale);
         let high: i32 = self.lines(area.width, scale).iter().map(|(_, high)| high).sum();
-        self.offset = (self.offset - by).clamp(0., f64::from((high - area.height).max(0)));
+        self.offset = crate::between(self.offset - by, 0., f64::from((high - area.height).max(0)));
     }
 
     /// The way back, and what the page of the apps is called.

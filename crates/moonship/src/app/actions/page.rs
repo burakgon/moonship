@@ -841,7 +841,7 @@ impl Page {
             Event::Scroll(scroll) => {
                 if layout.view.contains(scroll.x, scroll.y) {
                     let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
-                    self.top = (f64::from(layout.top) / scale - by).clamp(0., f64::from(layout.end) / scale);
+                    self.top = crate::between(f64::from(layout.top) / scale - by, 0., f64::from(layout.end) / scale);
                     self.follows = false;
                 }
                 Outcome::Stay
@@ -1095,7 +1095,7 @@ impl Page {
             l.notice = Some(notice);
         }
         top += p(UNDER_HEAD);
-        let list_w = (sheet.width * 34 / 100).clamp(p(180.), p(280.));
+        let list_w = crate::between(sheet.width * 34 / 100, p(180.), p(280.));
         let list = Rect { x: sheet.x + p(12.), y: top, width: list_w - p(12.), height: sheet.y + sheet.height - top - p(12.) };
         l.list = list;
         if let Some(told) = &self.told {
@@ -1130,7 +1130,7 @@ impl Page {
             Some(Chosen::New) => Some((own, new_h)),
             None => None,
         };
-        let mut top = p(self.top).clamp(0, end);
+        let mut top = crate::between(p(self.top), 0, end);
         if let Some((y, high)) = chosen.filter(|_| self.follows) {
             top = top.min(y).max(y + high - view.height);
         }

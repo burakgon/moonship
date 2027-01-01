@@ -146,7 +146,7 @@ impl Flow {
 
     /// As much as goes well over a line that carries so much.
     fn lighter_than(&mut self, carries: f64) {
-        self.bits = (carries * 0.8).clamp(LEAST_BITS.min(self.most), self.most);
+        self.bits = crate::between(carries * 0.8, LEAST_BITS.min(self.most), self.most);
     }
 
     /// A heavier one takes longer than the quickest by what it weighs more. So
@@ -195,7 +195,7 @@ impl Flow {
         if let Some((took, bits)) = self.first.take_if(|first| lightest < first.1 * 0.5)
             && let Some(carries) = self.carried(took, bits)
         {
-            self.bits = (carries * 0.8).clamp(self.bits, self.most);
+            self.bits = crate::between(carries * 0.8, self.bits, self.most);
             if took - quickest > 60. && carries * 0.8 < self.most {
                 self.carries = Some(carries);
             }
@@ -207,7 +207,7 @@ impl Flow {
                 self.heavy.pop_front();
                 let carries = self.heavy.iter().copied().fold(f64::INFINITY, f64::min);
                 if self.carries.is_none_or(|known| carries > known * 1.3) {
-                    (self.carries, self.bits) = (None, (carries * 0.8).clamp(self.bits, self.most));
+                    (self.carries, self.bits) = (None, crate::between(carries * 0.8, self.bits, self.most));
                 }
             }
         }
@@ -347,7 +347,7 @@ impl Fit {
     fn best(&self, (width, height): (f64, f64), bits: u32, rate: u32) -> u32 {
         let dots = f64::from(bits) / (f64::from(rate.max(1)) * BITS_A_DOT);
         let long = (dots * width.max(height) / width.min(height).max(1.)).sqrt();
-        (long as u32).clamp(LEAST_EDGE.min(self.most), self.most)
+        crate::between(long as u32, LEAST_EDGE.min(self.most), self.most)
     }
 }
 

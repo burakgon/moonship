@@ -115,7 +115,7 @@ impl Shared {
 
     /// Whose short line is nearest to a point, and how far that is.
     pub fn near(&self, (x, y): Point) -> Option<(&Id, f64)> {
-        let far = |at: f64, end: f64| (x - at).hypot((y - y.clamp(end.min(self.y), end.max(self.y))).abs());
+        let far = |at: f64, end: f64| (x - at).hypot((y - crate::between(y, end.min(self.y), end.max(self.y))).abs());
         self.stems.iter().map(|(id, at, end)| (id, far(*at, *end))).min_by(|a, b| a.1.total_cmp(&b.1))
     }
 }
@@ -221,7 +221,7 @@ fn moved((first, last): (f64, f64), half: f64, scrolled: f64) -> (f64, Option<(f
     if last - first <= 2. * half {
         return (-(first + last) / 2., None);
     }
-    let to = scrolled.clamp(half - last, -half - first);
+    let to = crate::between(scrolled, half - last, -half - first);
     (to, Some((-half - first - to, to - (half - last))))
 }
 

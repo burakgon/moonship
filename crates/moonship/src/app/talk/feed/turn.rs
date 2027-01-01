@@ -41,9 +41,9 @@ impl Leg<'_> {
     fn add(&mut self, told: &J) {
         let count = |key: &str| told.num(key).filter(|n| *n >= 0.);
         self.ms += count("ms").unwrap_or_default();
-        self.steps += count("steps").unwrap_or_default() as usize;
+        self.steps = self.steps.saturating_add(count("steps").unwrap_or_default() as usize);
         if let Some(failed) = count("failed") {
-            self.failed = Some(self.failed.unwrap_or_default() + failed as usize);
+            self.failed = Some(self.failed.unwrap_or_default().saturating_add(failed as usize));
         }
     }
 }

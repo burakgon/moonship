@@ -625,7 +625,7 @@ impl TextField {
         let start = if focused { f.start_in(style, field, &v, cursor, scale) } else { 0 };
         f.scrolled.1.set(!focused);
         // A caret is as high as the text, not as a tall field.
-        let height = (field.height - px(14.)).clamp(0, px(style.font().0 + 5.5));
+        let height = crate::between(field.height - px(14.), 0, px(style.font().0 + 5.5));
         let caret = |i: usize| Rect {
             x: field.x + measure(&v[start..i.max(start)], scale).min(field.width),
             y: field.y + (field.height - height) / 2,
@@ -865,7 +865,7 @@ impl TextField {
         let shown = part(&text, start, end) + cut;
         let (pad, half) = ((SELECTION_PAD * glyphs.scale).round() as i32, (0.5 * glyphs.scale).round() as i32);
         let whole = glyphs.measured(&shown, place.style).min(place.room);
-        let mut x = |at: usize| glyphs.measured(&part(&text, start, at.clamp(start, end)), place.style).min(place.room);
+        let mut x = |at: usize| glyphs.measured(&part(&text, start, crate::between(at, start, end)), place.style).min(place.room);
         let selected = self.selection().filter(|_| composing.is_empty());
         Shown {
             // Between two letters, not on the one after it.
