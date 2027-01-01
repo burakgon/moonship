@@ -1201,6 +1201,17 @@ mod tests {
         assert_eq!(cut("ééé", 3), ("é", 4));
     }
 
+    /// As 0.29.0 wrote it.
+    #[test]
+    fn what_0_29_knew_of_a_pull_request_reads() {
+        let file = concat!(
+            r#"{"version":1,"repo":"lab/app","branch":"test","number":3,"title":"Change","url":"","state":"open","checks":"","failed":[],"conflict":false,"#,
+            r#""review":"","open":0,"head":"","said":[],"seen":1,"watch":false,"told":[],"event":0,"what":"","news":"","streak":0,"vouched":[],"handed":[],"untold":"","missed":[]}"#
+        );
+        let note = Note::parse(file).unwrap();
+        assert_eq!((note.number, note.title.as_str()), (3, "Change"));
+    }
+
     #[test]
     fn a_rerun_names_each_run_once_and_other_services_by_their_check() {
         let mut p = page(&[("test", "failing"), ("lint", "failing"), ("docs", "passing"), ("deploy", "failing")], &[]);

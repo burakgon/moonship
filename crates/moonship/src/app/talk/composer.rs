@@ -2245,6 +2245,19 @@ mod tests {
         assert_eq!((rows, words.as_str()), (5, ""), "{low:?}");
     }
 
+    /// 0.25.0 kept them as plain words, 0.29.0 with what goes with them.
+    #[test]
+    fn the_words_of_a_chat_that_0_25_or_0_29_kept_are_there_again() {
+        let folder = std::env::temp_dir().join(format!("moonship-words-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let words = "first line\nsecond line";
+        std::fs::write(folder.join("abc.txt"), words).unwrap();
+        assert_eq!(Composer::kept_in(&folder, "abc").text(), words);
+        std::fs::write(folder.join("abc.json"), r#"{"text":"first line\nsecond line","words":true}"#).unwrap();
+        assert_eq!(Composer::kept_in(&folder, "abc").text(), words);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     fn a_narrow_chat_folds_its_chips_into_plus() {
         let options = J::obj().with("options", J::Arr(vec![J::obj().with("id", "model").with("shown", "Claude Code")]));

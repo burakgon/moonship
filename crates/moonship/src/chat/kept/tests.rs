@@ -413,6 +413,19 @@ fn aged(path: &Path, days: u64) {
     std::fs::File::options().write(true).open(path).unwrap().set_modified(then).unwrap();
 }
 
+/// As 0.38.0 wrote it, with one tree at a time.
+#[test]
+fn what_0_38_kept_of_the_files_of_an_agent_in_a_terminal_reads() {
+    let file = concat!(
+        r#"{"stretches":[{"terminal":7,"folder":"/work/app","from":1,"to":2,"files":1,"add":2,"del":0}],"#,
+        r#""held":{"folder":"/work/app","tree":"abcdef0123456789abcdef0123456789abcdef01","from":3,"to":4}}"#
+    );
+    let record = Record::parse(file);
+    let counts = record.stretches[0].counts.as_ref().unwrap();
+    assert_eq!((counts.files, counts.add, counts.del), (1, 2, 0));
+    assert_eq!(record.held[0].folder, "/work/app");
+}
+
 #[test]
 fn a_copy_goes_on_with_what_the_turns_that_stay_changed() {
     let (old, new) = (format!("copied-{}", std::process::id()), format!("copy-{}", std::process::id()));

@@ -794,6 +794,16 @@ mod tests {
         assert!(book.text().contains("Again"));
     }
 
+    /// As 0.29.0 wrote it.
+    #[test]
+    fn a_task_of_0_29_reads_whole() {
+        let file = r#"{"version":1,"tasks":[{"id":"0123456789abcdef0123456789abcdef","name":"Nightly","words":"Check","files":[],"profile":"pi","model":"","effort":"","place":{"kind":"new","folder":"/work/app","branch":""},"when":"daily 03:00","check":"","limit":30,"overlap":"skip","catchUp":true,"may":"ask","on":true,"made":1,"changed":1,"by":"","claimed":0,"now":0}]}"#;
+        let book = Book::parse(file);
+        assert!(book.kept.is_empty() && !book.unreadable);
+        let task = book.find("0123").unwrap();
+        assert!(task.on && task.catch_up && task.name == "Nightly");
+    }
+
     #[test]
     fn a_workspace_a_task_went_on_in_is_none_its_runs_made() {
         let run = |workspace: &str, met: &str| Run { workspace: workspace.into(), met: met.into(), ..Run::new(0, "clock", 0) };

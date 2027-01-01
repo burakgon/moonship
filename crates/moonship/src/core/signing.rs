@@ -197,6 +197,15 @@ mod tests {
         assert_eq!(said(Agent::Pi, "alex@example.com"), None);
     }
 
+    /// As 0.42.3 wrote it.
+    #[test]
+    fn the_sign_ins_of_0_42_read_for_the_keeper_that_had_them_and_for_no_other() {
+        let file = "42 123\n7 claude@work\n8 codex\n";
+        let read = |owner| Signing::read(file, owner).into_iter().map(|sign| (sign.terminal, sign.profile)).collect::<Vec<_>>();
+        assert_eq!(read((42, 123)), [(7, "claude@work".to_owned()), (8, "codex".to_owned())]);
+        assert_eq!(read((42, 124)), []);
+    }
+
     #[test]
     fn a_core_that_takes_over_keeps_them_aside_and_another_keepers_are_none_of_its() {
         let mut signing = Signing { owner: (77, 12), ..Signing::default() };

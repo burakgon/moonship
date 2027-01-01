@@ -247,6 +247,13 @@ mod tests {
         assert!(note.covers("pi"));
     }
 
+    /// As 0.43.0 wrote it, before there were other computers in it.
+    #[test]
+    fn what_a_person_decided_in_0_43_reads_and_is_written_as_it_was() {
+        let file = "{\n  \"version\": 1,\n  \"said\": false,\n  \"later\": false,\n  \"covers\": [],\n  \"put\": []\n}\n";
+        assert_eq!(Note::parse(file).unwrap().text(), file);
+    }
+
     #[test]
     fn a_computer_that_is_away_is_owed_the_last_that_was_said_of_it_until_it_heard_it() {
         let mut others = Others::default();

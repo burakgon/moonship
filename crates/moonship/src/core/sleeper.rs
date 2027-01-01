@@ -414,6 +414,15 @@ mod tests {
         }
     }
 
+    /// As 0.40.0 wrote it.
+    #[test]
+    fn an_agent_that_sleeps_since_0_40_reads_and_is_written_as_it_was() {
+        let file = r#"{"version":1,"keeper":[42,123],"terminal":7,"key":"0123456789abcdef","since":99,"agent":"claude","said":"Done","called":"","session":"0a1b2c3d-1111-4222-8333-444455556666","command":["claude","--resume","0a1b2c3d-1111-4222-8333-444455556666"],"words":[],"folder":"/work/app","home":[["HOME",null]],"typed":true,"followed":false,"there":false,"failed":false,"quiet":88,"size":[80,24],"programs":[],"state":"asleep"}"#;
+        let sleeper = Sleeper::read(file).unwrap();
+        assert_eq!((sleeper.owner, &sleeper.command[2]), ((42, 123), &sleeper.session));
+        assert_eq!(sleeper.json().text(), file);
+    }
+
     #[test]
     fn a_record_makes_moonship_run_nothing_it_does_not_trust() {
         let with = |from: &str, to: &str| Sleeper::read(&one().json().text().replace(from, to));

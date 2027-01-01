@@ -828,6 +828,18 @@ mod tests {
         assert_eq!(called(&phones), ["Phone", "Phone 2", "iPhone 17 Pro"]);
     }
 
+    /// As 0.43.0 wrote it: a phone that goes by ssh, to one computer alone.
+    #[test]
+    fn a_phone_of_0_43_reads_with_what_it_may() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let file = format!(
+            r#"{{"version":1,"id":"{id}","name":"Phone","named":"","model":"","kind":"phone","system":"","app":"","added":100,"seen":120,"pins":[],"ssh":true,"key":"","direct":"","computers":["lab"]}}"#
+        );
+        let phone = Record::read(&file, id).unwrap();
+        assert!(phone.ssh && phone.link.is_empty());
+        assert_eq!(phone.computers, Some(Which::These(vec!["lab".into()])));
+    }
+
     #[test]
     fn a_phone_that_comes_with_another_certificate_is_still_that_phone() {
         let mut phone = named(A, "iPhone", 1);

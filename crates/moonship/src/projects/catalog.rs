@@ -2080,6 +2080,9 @@ fn made_with(root: &str, branch: &str, folder: &str) -> bool {
 
 
 #[cfg(test)]
+mod earlier_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::updater::Mode;

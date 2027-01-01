@@ -354,6 +354,13 @@ mod tests {
         assert_eq!(all, Abreast::default());
     }
 
+    /// As 0.52.0 wrote it.
+    #[test]
+    fn works_that_0_52_began_beside_each_other_are_so_still() {
+        let kept = Abreast::read("{\"version\":1,\"sets\":[{\"key\":\"abcd1234\",\"folders\":[\"/work/app\",\"/work/test\"],\"from\":[],\"at\":5}]}\n");
+        assert!(kept.row("/work/app").contains("abcd1234"));
+    }
+
     #[test]
     fn what_does_not_read_is_nobody_abreast() {
         for text in ["", "{", "[]", r#"{"version":1}"#, r#"{"version":1,"sets":[{"folders":["/w/a"]},{"key":"no key","folders":["/w/a"]}]}"#] {

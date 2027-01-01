@@ -1085,3 +1085,6 @@ fn failure(reply: std::io::Result<Reply>) -> String {
         Err(e) => e.to_string(),
     }
 }
+
+#[cfg(test)]
+mod earlier_tests;
