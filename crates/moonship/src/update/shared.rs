@@ -304,7 +304,9 @@ impl Lock {
             // Of another account that may install here too: it can be held all
             // the same.
             let file = file.or_else(|e| std::fs::File::open(&path).map_err(|_| e))?;
-            if !sys::try_lock(&file)? {
+            // A drive of a network may know no locks at all, and a home there is
+            // brought up to date as before there were any.
+            if !sys::try_lock(&file).unwrap_or(true) {
                 return Ok(None);
             }
             // Whoever had it may have taken it away since it was opened here.
@@ -344,11 +346,8 @@ impl Lock {
             .write(true)
             .open(cache.join("lock"))
             .map_err(|e| e.to_string())?;
-        match sys::try_lock(&file) {
-            Ok(true) => Ok(Lock { _held: file, beside: None }),
-            Ok(false) => Err(IN_THE_WAY.into()),
-            Err(e) => Err(e.to_string()),
-        }
+        // As in `of_place`.
+        if sys::try_lock(&file).unwrap_or(true) { Ok(Lock { _held: file, beside: None }) } else { Err(IN_THE_WAY.into()) }
     }
 }
 

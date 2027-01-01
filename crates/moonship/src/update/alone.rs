@@ -354,6 +354,31 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// As NFS is without its lock service, and the drives of many a cluster:
+    /// with a home there another computer could put one there before anything
+    /// was locked.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_home_on_a_drive_without_locks_is_given_one_and_brought_up_to_date() {
+        let home = std::env::temp_dir().join(format!("ms-no-locks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let (place, notes, cache) = (home.join(".local/lib/moonship/bin/moonship"), back::Notes::at(&home.join("state/restore")), home.join("cache"));
+        let put = std::thread::spawn(move || {
+            crate::sys::has_no_locks();
+            [[9, 8, 7], [9, 8, 8]].map(|version| {
+                let sent = home.join("sent");
+                fs::write(&sent, format!("#!/bin/sh\necho Moonship {}\n", Version(version))).unwrap();
+                fs::set_permissions(&sent, fs::Permissions::from_mode(0o755)).unwrap();
+                let put = put_in(&home, &notes, &sent, Version(version)).map(|put| put.map(|(_, _, version)| version));
+                (put, back::says(&place), Lock::of(&cache, false).map(drop))
+            })
+        });
+        let there = |version| (Ok(Some(Version(version))), Ok(Version(version)), Ok(()));
+        assert_eq!(put.join().unwrap(), [there([9, 8, 7]), there([9, 8, 8])]);
+        let _ = fs::remove_dir_all(std::env::temp_dir().join(format!("ms-no-locks-{}", std::process::id())));
+    }
+
     /// What `put_in` leaves in a home folder, with stand-ins for programs.
     #[test]
     fn what_another_computer_sends_takes_the_place_of_an_older_one_and_of_nothing_that_is_a_persons() {
