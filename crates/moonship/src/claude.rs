@@ -374,14 +374,13 @@ pub fn afresh(args: &mut [String], home: Option<&Path>) {
     }
 }
 
-/// Whether no transcript of `session` is in `home`, and nothing there is shut.
+/// Whether no transcript of `session` is in `home`, and nothing there is shut
+/// or on a disk that is not there yet, as a link that leads nowhere tells.
 fn keeps_none(home: &Path, session: &str) -> bool {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
-    let name = format!("{session}.jsonl");
-    match std::fs::read_dir(home.join("projects")) {
-        Ok(folders) => folders.into_iter().all(|folder| folder.is_ok_and(|folder| std::fs::metadata(folder.path().join(&name)).is_err_and(|e| matches!(e.kind(), NotFound | NotADirectory)))),
-        Err(e) => e.kind() == NotFound,
-    }
+    let (projects, name) = (home.join("projects"), format!("{session}.jsonl"));
+    let none = |path: &Path| path.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let Ok(folders) = std::fs::read_dir(&projects) else { return none(&projects) };
+    folders.into_iter().all(|folder| folder.is_ok_and(|folder| std::fs::metadata(folder.path()).is_ok_and(|at| !at.is_dir() || none(&folder.path().join(&name)))))
 }
 
 /// The transcripts with what was said before the one at `transcript` begins,
@@ -603,6 +602,20 @@ mod tests {
         assert!(sys::uid() == 0 || seen == up, "{seen}");
         std::fs::write(kept.join(format!("{ID}.jsonl")), "{}\n").unwrap();
         assert_eq!(it(), up);
+        std::fs::remove_dir_all(&shut).unwrap();
+        std::fs::remove_file(kept.join(format!("{ID}.jsonl"))).unwrap();
+        assert_eq!(it(), begun);
+        // Nor where what it keeps is on a disk that is not there yet.
+        let away = |link: &std::path::Path| {
+            std::os::unix::fs::symlink(home.join("not/there"), link).unwrap();
+            let seen = it();
+            std::fs::remove_file(link).unwrap();
+            seen
+        };
+        assert_eq!(away(&home.join("projects/-home-dev-away")), up);
+        assert_eq!(away(&kept.join(format!("{ID}.jsonl"))), up);
+        std::fs::remove_dir_all(home.join("projects")).unwrap();
+        assert_eq!((it(), away(&home.join("projects"))), (begun, up));
         std::fs::remove_dir_all(home).unwrap();
     }
 
