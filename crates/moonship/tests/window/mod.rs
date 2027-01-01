@@ -7,6 +7,7 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 
 pub mod front;
+mod lists;
 mod pictures;
 mod starts;
 mod stays;

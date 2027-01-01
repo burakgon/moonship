@@ -28,6 +28,10 @@ const OVER_SHUT: f64 = 11.;
 /// stands: the sign stays where it is under the pointer, so that a press that
 /// was on its way to it never meets the "+".
 const BUTTON: f64 = 26.;
+/// A line of why the projects of a computer did not come, and how many of them
+/// there are at most.
+pub(super) const UNREAD_LINE: f64 = 18.;
+pub(super) const UNREAD_LINES: usize = 5;
 pub(super) const SIGNED: f64 = 28.;
 
 /// What of a project stands under its heading while that is open.
@@ -191,6 +195,21 @@ impl Bar {
             places.push(place(*y, LEFT + STEP * (deep + 1) as f64, height, kind));
             *y += px(height) + px(1.);
         };
+        // Why the projects of a computer did not come, before all that is
+        // shown, with what asks for them again. What else a person can do
+        // about it stands beside that.
+        for at in 0..self.list.groups.len() {
+            let lines = self.unread_lines(at).len();
+            if lines == 0 {
+                continue;
+            }
+            let says = place(y, 10., UNREAD_LINE * lines as f64, Kind::Unread(at));
+            y += says.rect.height + px(2.);
+            places.push(says);
+            let again = place(y, 14., 24., Kind::AskAgain(at));
+            places.push(Place { rect: Rect { width: self.wide(Style::Tab, self.ask_again_words(at)) + px(12.), ..again.rect }, ..again });
+            y += px(32.);
+        }
         let all = self.list.seeing.filter == tidy::Filter::All;
         // Whether the one above is open, and how many projects what the list
         // shows left out.

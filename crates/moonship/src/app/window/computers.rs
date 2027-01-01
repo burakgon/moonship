@@ -353,6 +353,11 @@ impl Fleet {
         none
     }
 
+    /// The list of a computer that is not in front, by its name.
+    pub(super) fn bar_named(&mut self, name: &str) -> Option<&mut Bar> {
+        self.others.get_mut(name).map(|parked| &mut parked.bar)
+    }
+
     pub(super) fn bar_mut(&mut self, route: &Connection) -> Option<&mut Bar> {
         self.others.get_mut(route.name()).filter(|p| p.connection.same(route)).map(|p| &mut p.bar)
     }
@@ -883,14 +888,15 @@ impl Fleet {
             let wanted = name == "local" || self.renews(name) || !self.read || status == "failed";
             let heard = |parked: &&Parked| parked.told && !parked.bar.projects.untold() && (parked.ready() || parked.lost() && wanted);
             let parked = self.others.get(name).filter(heard);
-            let mut group = match parked {
-                Some(parked) => parked.bar.group(name, status, detail),
-                None => match self.kept.as_ref().filter(|_| wanted).and_then(|kept| kept.group(name, status, detail)) {
-                    // The one in front tells its own as soon as it does.
-                    Some(kept) if name == active.name() => kept,
-                    Some(kept) => kept.until_told(),
-                    None => Group { name: name.into(), status: status.into(), detail: detail.into(), ..Group::local() },
-                },
+            // What it told last stands also where its list does not come.
+            let listed = parked.is_some_and(|parked| parked.bar.projects.ready);
+            let kept = self.kept.as_ref().filter(|_| wanted && !listed).and_then(|kept| kept.group(name, status, detail));
+            let mut group = match (parked, kept) {
+                // The one in front tells its own as soon as it does.
+                (_, Some(kept)) if name == active.name() => kept,
+                (parked, Some(kept)) => Group { unread: parked.and_then(|parked| parked.bar.projects.unread()), ..kept.until_told() },
+                (Some(parked), None) => parked.bar.group(name, status, detail),
+                (None, None) => Group { name: name.into(), status: status.into(), detail: detail.into(), ..Group::local() },
             };
             let route = if name == active.name() { Some(active) } else { parked.map(|parked| &parked.connection) };
             if let Some(route) = route {
@@ -1731,7 +1737,7 @@ impl Viewer {
             }
             Action::Member { computer, terminal, step } => self.go_to_member(view, &computer, terminal, step),
             Action::Starting(id) => self.open_start(view, id),
-            Action::Fold { .. } | Action::Older { .. } | Action::Team { .. } | Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::ReadAll | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu | Action::Others | Action::OthersAway => {}
+            Action::Fold { .. } | Action::Older { .. } | Action::Team { .. } | Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived | Action::AskAgain(_) | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::ReadAll | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu | Action::Others | Action::OthersAway => {}
         }
         view.request_frame();
     }

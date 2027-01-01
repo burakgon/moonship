@@ -299,6 +299,14 @@ impl Viewer {
                     bar.show_archived();
                 }
             }
+            // The list of a computer that did not come.
+            Action::AskAgain(computer) => {
+                let bar = if computer == self.connection.name() { self.bar.as_mut() } else { self.fleet.bar_named(&computer) };
+                if let Some(bar) = bar {
+                    bar.projects.ask_again();
+                    view.waker().wake();
+                }
+            }
             Action::Filter => self.filter_menu(view),
             Action::See(seeing) => {
                 if let Some(bar) = &mut self.bar {

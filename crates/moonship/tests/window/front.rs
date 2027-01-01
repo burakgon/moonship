@@ -32,6 +32,10 @@ pub fn restore(frame: &[u8]) -> bool {
     frame.first() == Some(&23)
 }
 
+pub fn list(frame: &[u8]) -> bool {
+    frame.first() == Some(&56) && frame.ends_with(b"\x04\0\0\0list")
+}
+
 pub struct Front {
     pub run: PathBuf,
     rule: Arc<Mutex<(Rule, usize)>>,

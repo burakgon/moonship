@@ -1,7 +1,7 @@
 //! Pictures of a window that has not got what it is a window of: what it says
-//! of its Core, of the folder they meet in and of the tabs that were open. Made
-//! by hand, to be looked at.
-use super::front::{Front, REFUSED, Rule, restore};
+//! of its Core, of the folder they meet in, of the tabs that were open and of
+//! the list of projects. Made by hand, to be looked at.
+use super::front::{Front, REFUSED, Rule, list, restore};
 use super::*;
 
 /// Into the folder that `WINDOW_PICTURES` names.
@@ -106,4 +106,27 @@ fn of_a_start() {
     assert!(comes(|| said(&mut app).starts_with("Your tabs are not back yet")), "{}", described_text(&mut app));
     take(&mut app, "start-refused");
     front.is(Rule::Passes);
+}
+
+#[test]
+#[ignore = "takes pictures: WINDOW_PICTURES=FOLDER cargo test --test e2e -- --ignored window::pictures"]
+fn of_a_list_that_does_not_come() {
+    let (ms, [id, _]) = furnished();
+    let why = "Moonship cannot read its list of projects, restore.projects: Permission denied.";
+    let front = Front::new(&ms, Rule::Answers(list, REFUSED, why.into()));
+    let mut app = opens(&mut front.app(&ms));
+    app.ask("resize 1280 800");
+    let unread = |app: &mut AppWindow| assert!(comes(|| described_text(app).contains("\nlist-unread local ")), "{}", described_text(app));
+    unread(&mut app);
+    take(&mut app, "list");
+    front.is(Rule::Passes);
+    assert!(comes(|| described_text(&mut app).contains("\nheading local.Orbit ")), "{}", described_text(&mut app));
+    take(&mut app, "list-there");
+    front.is(Rule::Answers(list, REFUSED, why.into()));
+    ms.ok(&["rename", &id, "Notes"]);
+    let other = ms.dir.join("Studio");
+    fs::create_dir(&other).unwrap();
+    ms.ok(&["projects", "add", other.to_str().unwrap()]);
+    unread(&mut app);
+    take(&mut app, "list-stays");
 }

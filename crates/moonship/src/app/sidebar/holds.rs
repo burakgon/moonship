@@ -224,6 +224,7 @@ impl Bar {
             | Action::Shelf { .. }
             | Action::Team { .. }
             | Action::Archived
+            | Action::AskAgain(_)
             | Action::Filter
             | Action::See(_)
             | Action::Done { .. }

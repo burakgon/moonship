@@ -4,7 +4,7 @@ use super::connection::Connection;
 use crate::json::{self, Kind, Value};
 use crate::update::Version;
 use crate::updates::itself::Itself;
-use desktop::window::View;
+use desktop::window::{View, Waker};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Weak};
@@ -283,15 +283,32 @@ fn distinguish_projects(workspaces: &mut [Workspace]) {
 /// More folders without a project than a computer has rows for (64): what a
 /// list says beyond these is not read.
 const MAX_TEMPS: usize = 256;
+/// The same of the saved ones, of which a computer has many more.
+const MAX_SAVED: usize = 4096;
+
+/// A list that did not come is asked for again after the first of these, then
+/// each time after twice as long, up to the second.
+const ASKED_AGAIN: Duration = Duration::from_secs(1);
+const LONGEST: Duration = Duration::from_secs(30);
+/// How long it stands at least that a press asks for it: an answer may come
+/// before that could be seen.
+const SEEN: Duration = Duration::from_millis(500);
+
+/// The list in a computer's answer, or why there is none.
+fn listing(body: &str) -> Result<Directory, String> {
+    decode(body).ok_or_else(|| {
+        let version = json::parse(body).and_then(|told| number(body, told.get("version")?));
+        // Only what a later Moonship wrote needs another window.
+        let later = version.is_some_and(|version| version > 1);
+        if later { "Update Moonship on this computer to see projects." } else { "The list of projects could not be read." }.to_owned()
+    })
+}
 
 fn decode(body: &str) -> Option<Directory> {
     let root = read(body)?;
     let mut ids = HashSet::new();
     let mut assigned = HashSet::new();
     let list = array(&root, "workspaces")?;
-    if list.len() > 1024 {
-        return None;
-    }
     let mut marks = HashMap::new();
     let mut missing = HashSet::new();
     let mut formerly = HashMap::new();
@@ -375,10 +392,11 @@ fn decode(body: &str) -> Option<Directory> {
                 repositories: if temp { vec![] } else { Repository::all(body, v) },
             })
         };
-    let mut workspaces = list.iter().map(|v| row(v, false)).collect::<Option<Vec<_>>>()?;
+    // One that cannot be read is left out, and the others stand: it is the
+    // only list there is of them.
+    let mut workspaces: Vec<Workspace> = list.iter().take(MAX_SAVED).filter_map(|v| row(v, false)).collect();
     // The folders without a project, where the computer has them: beside
-    // the saved list and never in it. One that cannot be read is left out;
-    // the saved list stands.
+    // the saved list and never in it.
     let mut temps: Vec<Workspace> = array(&root, "temps").unwrap_or_default().iter().take(MAX_TEMPS).filter_map(|v| row(v, true)).collect();
     for temp in &mut temps {
         temp.keep_in.take_if(|id| !workspaces.iter().any(|ws| ws.id == *id));
@@ -402,9 +420,9 @@ fn decode(body: &str) -> Option<Directory> {
             let name = v.as_str()?;
             (!name.is_empty() && !name.chars().any(char::is_control)).then(|| name.to_string())
         };
-        array(&root, key)?.iter().map(name).collect::<Option<Vec<_>>>()
+        Some(array(&root, key)?.iter().filter_map(name).collect::<Vec<_>>())
     };
-    let agents = names("agents")?;
+    let agents = names("agents").unwrap_or_default();
     let says = |key: &str| root.get(key).is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true");
     Some(Directory {
         workspaces,
@@ -616,7 +634,14 @@ pub struct Projects {
     coming: Vec<Coming>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
+    /// Why the list did not come as it was asked for last. What was shown
+    /// before stays, and it is asked for again by itself.
     pub error: Option<String>,
+    /// How often in a row it did not, and when it is asked for again.
+    refusals: u32,
+    again: Option<Instant>,
+    /// A person asks for it, and did not hear yet.
+    pressed: bool,
     pub ready: bool,
     pub generation: u64,
     pub agents: Vec<String>,
@@ -964,6 +989,28 @@ impl Projects {
     pub fn refresh(&mut self) {
         self.requested = false;
     }
+
+    /// The same for a person who will not wait until that happens by itself.
+    pub fn ask_again(&mut self) {
+        (self.pressed, self.refusals) = (true, 1);
+        self.refresh();
+    }
+
+    /// It did not come: it is asked for again in a while.
+    fn refused(&mut self, why: String, waker: &Waker) {
+        let pause = ASKED_AGAIN.saturating_mul(1 << self.refusals.min(8)).min(LONGEST);
+        self.refusals += 1;
+        (self.error, self.again, self.pressed) = (Some(why), Some(Instant::now() + pause), false);
+        waker.wake_after(pause + Duration::from_millis(1));
+    }
+
+    /// Why there is no list, or none of now, for the place where it stands: as
+    /// soon as it did not come twice, since most of what is in the way is gone
+    /// a second later. And whether a person's asking is on its way.
+    pub fn unread(&self) -> Option<(String, bool)> {
+        self.error.clone().filter(|_| self.refusals > 1 || self.pressed).map(|why| (why, self.pressed))
+    }
+
     /// Which Moonship the computer has now. Another one's list says what that
     /// can do, so it is asked for: whether it is. The connection may have gone
     /// over to that one without a break.
@@ -1051,7 +1098,7 @@ impl Projects {
         (self.several, self.repositories_unread) = (rows.several, rows.repositories_unread);
         self.offers = rows.offers;
         self.ready = true;
-        self.error = None;
+        (self.error, self.refusals, self.again, self.pressed) = (None, 0, None, false);
         self.note_taken_out(&rows.workspaces);
         self.workspaces = rows.workspaces;
         self.index();
@@ -1063,7 +1110,10 @@ impl Projects {
         if computer.stale() || computer.retired() {
             self.pending = None;
             self.refresh();
-            return false;
+            // What is in the way now is said of the whole computer, and it is
+            // asked as soon as it is there.
+            (self.refusals, self.again, self.pressed) = (0, None, false);
+            return self.error.take().is_some();
         }
         let mut changed = false;
         if let Some(job) = &self.pending {
@@ -1076,10 +1126,13 @@ impl Projects {
             if self.requested {
                 changed = true;
                 match result {
-                    Err(message) => self.error = Some(message),
+                    Err(message) => self.refused(message, &view.waker()),
                     Ok(rows) => self.take_in(rows),
                 }
             }
+        }
+        if self.again.take_if(|at| *at <= Instant::now()).is_some() {
+            self.refresh();
         }
         if !self.requested {
             self.requested = true;
@@ -1087,13 +1140,13 @@ impl Projects {
             let route = computer.clone();
             let (tx, rx) = mpsc::channel();
             let waker = view.waker();
+            let seen = if self.pressed { SEEN } else { Duration::ZERO };
             self.pending = Some(rx);
             if std::thread::Builder::new()
                 .name("project-list".into())
                 .spawn(move || {
-                    let listing = request(&route, &["list"]).and_then(|body| {
-                        decode(&body).ok_or_else(|| "Update Moonship on this computer to see projects.".to_owned())
-                    });
+                    std::thread::sleep(seen);
+                    let listing = request(&route, &["list"]).and_then(|body| listing(&body));
                     if tx.send(listing).is_ok() {
                         waker.wake();
                     }
@@ -1101,7 +1154,7 @@ impl Projects {
                 .is_err()
             {
                 self.pending = None;
-                self.error = Some("Cannot load projects right now.".into());
+                self.refused("Cannot load projects right now.".into(), &view.waker());
                 return true;
             }
         }
@@ -1364,5 +1417,28 @@ mod tests {
         assert_eq!(Setup::of(r#"{"command":"make deps","on":false,"from":""}"#), Some(Setup { command: "make deps".into(), on: false, from: String::new() }));
         // Before 0.19 a computer runs none.
         assert!(!decode(r#"{"version":1,"workspaces":[],"agents":[]}"#).unwrap().setups);
+    }
+
+    #[test]
+    fn a_row_that_cannot_be_read_costs_itself_and_no_other_project() {
+        let row = |id: &str, more: &str| format!(r#"{{"id":"{id}","project":"{id}","root":"/{id}","name":"{id}","folder":"/{id}","terminals":[]{more}}}"#);
+        let whole = |id: &str| row(id, r#","branch":"main""#);
+        let read = |rows: &[String]| -> Vec<String> { listed_as(&format!(r#"{{"version":1,"agents":["claude",7],"workspaces":[{}]}}"#, rows.join(","))).workspaces.into_iter().map(|ws| ws.id).collect() };
+        assert_eq!(read(&[whole("a"), whole("b"), whole("c")]), ["a", "b", "c"]);
+        // Without its branch, of a name that is there already, and no row at
+        // all.
+        assert_eq!(read(&[whole("a"), row("b", ""), whole("a"), "7".into(), whole("c")]), ["a", "c"]);
+        // More than Moonship writes today.
+        let many: Vec<_> = (0..2000).map(|n| whole(&format!("w{n}"))).collect();
+        assert_eq!(read(&many).len(), 2000);
+    }
+
+    #[test]
+    fn only_a_list_of_a_later_version_asks_for_an_update() {
+        let why = |body: &str| listing(body).err().unwrap();
+        assert_eq!(why(r#"{"version":2,"workspaces":[]}"#), "Update Moonship on this computer to see projects.");
+        for body in ["", "{", r#"{"version":1}"#, r#"{"workspaces":[]}"#, r#"{"version":"2","workspaces":[]}"#] {
+            assert_eq!(why(body), "The list of projects could not be read.", "{body}");
+        }
     }
 }

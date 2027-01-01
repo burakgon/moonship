@@ -2,7 +2,7 @@
 //! under its name what is in it, each with what it is at its head, an agent's
 //! mark or a branch's; and at the right end how it goes or how long ago the
 //! person last wrote there.
-use super::layout::{MIDDLE, OPEN, SIGNED, WORDS};
+use super::layout::{MIDDLE, OPEN, SIGNED, UNREAD_LINE, WORDS};
 use super::*;
 
 /// The branches most projects are on: those are not told.
@@ -238,11 +238,18 @@ impl Bar {
                 let x = r.x + p.px(10.);
                 p.text(Rect { x, width: r.x + r.width - p.px(10.) - x, ..r }, self.list.seeing.filter.nothing(), Style::Message, Align::Start, c.secondary);
             }
-            Kind::ShowAll => {
+            Kind::Unread(at) => {
+                let (x, high) = (r.x + p.px(10.), p.px(UNREAD_LINE));
+                for (n, line) in self.unread_lines(at).iter().enumerate() {
+                    p.text(Rect { x, y: r.y + high * n as i32, width: r.x + r.width - p.px(10.) - x, height: high }, line, Style::Message, Align::Start, c.secondary);
+                }
+            }
+            Kind::ShowAll | Kind::AskAgain(_) => {
                 if over {
                     p.fill(r, 6., c.hover);
                 }
-                p.text(Rect { x: r.x + p.px(6.), width: r.width - p.px(6.), ..r }, tidy::SHOW_ALL, Style::Tab, Align::Start, if over { c.label } else { crate::app::look::link_ink(theme) });
+                let words = if let Kind::AskAgain(at) = place.kind { self.ask_again_words(at) } else { tidy::SHOW_ALL };
+                p.text(Rect { x: r.x + p.px(6.), width: r.width - p.px(6.), ..r }, words, Style::Tab, Align::Start, if over { c.label } else { crate::app::look::link_ink(theme) });
             }
             Kind::Quick(_, _, _, quick) => {
                 let row = Bar::quick_row(place.kind);

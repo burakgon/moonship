@@ -53,7 +53,7 @@ impl List {
     fn itself(&self, kind: Kind) -> Option<Action> {
         match kind {
             // The tile of a project opens and shuts it, which its row does.
-            Kind::Arrow(..) | Kind::Nothing => None,
+            Kind::Arrow(..) | Kind::Nothing | Kind::Unread(_) => None,
             Kind::Project(at, first) => self.action(Kind::Arrow(at, first)),
             kind => match self.action(kind)? {
                 Action::Open { computer, workspace, .. } => Some(Action::Open { computer, workspace, terminal: None }),

@@ -155,7 +155,7 @@ impl Group {
     fn bare_bones(&self, now: u64) -> Group {
         let mut group = self.clone();
         group.rows.retain(|entry| entry.start.is_none() && entry.coming.is_none());
-        (group.heard, group.told, group.status, group.detail) = (now, false, "retrying".into(), String::new());
+        (group.heard, group.told, group.status, group.detail, group.unread) = (now, false, "retrying".into(), String::new(), None);
         group.tell(0);
         group
     }
@@ -332,7 +332,7 @@ fn read(text: &str) -> Vec<Told> {
 
 fn computer_from(fields: &mut Fields<'_>) -> Option<Told> {
     let (name, heard, keeper, [bare, let_go]) = (fields.text()?, fields.number()?, fields.text()?, fields.flags()?);
-    let group = Group { name, keeper, heard, bare, status: "retrying".into(), detail: String::new(), rows: vec![], told: false };
+    let group = Group { name, keeper, heard, bare, status: "retrying".into(), detail: String::new(), ..Group::local() };
     Some(Told { group, let_go, projects: String::new(), list: OnceCell::new() })
 }
 

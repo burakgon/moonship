@@ -30,6 +30,7 @@ pub(super) use drawing::tile_marks;
 pub use recent::Recent;
 pub use stands::CutOff;
 use drawers::{Times, ago};
+use layout::UNREAD_LINES;
 
 /// What goes on in a workspace or a Terminal, by how much it asks of the
 /// user.
@@ -415,11 +416,14 @@ pub struct Group {
     pub keeper: String,
     /// When what is kept of it was told, where it does not tell now.
     pub heard: u64,
+    /// Why its list did not come, where that lasts, and whether a person asks
+    /// for it again now.
+    pub unread: Option<(String, bool)>,
 }
 
 impl Group {
     pub fn local() -> Self {
-        Self { name: "local".into(), status: "local".into(), detail: "This computer".into(), rows: vec![], bare: false, told: false, keeper: String::new(), heard: 0 }
+        Self { name: "local".into(), status: "local".into(), detail: "This computer".into(), rows: vec![], bare: false, told: false, keeper: String::new(), heard: 0, unread: None }
     }
 
     pub fn title(&self) -> &str {
@@ -592,6 +596,8 @@ pub enum Action {
     Member { computer: String, terminal: u32, step: String },
     /// Shows the archived projects, or leaves them out (0.31).
     Archived,
+    /// Asks a computer once more for its projects, which did not come.
+    AskAgain(String),
     /// What the list shows, from the control at its head.
     Filter,
     /// The notifications, from the bell.
@@ -686,6 +692,10 @@ pub(super) enum Kind {
     /// matches, and the way back to all of it.
     Nothing,
     ShowAll,
+    /// Why the list of a computer did not come, where its projects would
+    /// stand, and what asks for it again.
+    Unread(usize),
+    AskAgain(usize),
     /// Where there is no project at all.
     Folder,
 }
@@ -886,7 +896,8 @@ impl List {
                     Quick::Snooze => Action::Snooze { computer, row },
                 }
             }
-            Kind::Nothing => return None,
+            Kind::Nothing | Kind::Unread(_) => return None,
+            Kind::AskAgain(at) => Action::AskAgain(self.groups.get(at)?.name.clone()),
             // What the filter's "All" does: its two switches stay.
             Kind::ShowAll => Action::See(tidy::Seeing { filter: tidy::Filter::All, ..self.seeing }),
         })
@@ -1563,6 +1574,7 @@ impl Bar {
             told: self.projects.ready,
             keeper: String::new(),
             heard: 0,
+            unread: self.projects.unread(),
         }
     }
 
@@ -1571,8 +1583,8 @@ impl Bar {
     /// it, where anything was; and nothing any more once the person
     /// disconnected it.
     fn own_group(&self, had: &Group) -> Group {
-        if self.projects.untold() && had.heard > 0 && !had.told {
-            return had.clone().until_told();
+        if !self.projects.ready && had.heard > 0 && !had.told {
+            return Group { unread: self.projects.unread(), ..had.clone().until_told() };
         }
         let mut group = Group { keeper: had.keeper.clone(), ..self.group(&had.name, &had.status, &had.detail) };
         if group.left() {
@@ -1912,8 +1924,22 @@ impl Bar {
             Kind::Team(..) | Kind::Member(..) => self.team_tip(kind)?,
             Kind::Archived(_) => if self.list.archived { "Leave the archived projects out" } else { "Show the archived projects" }.into(),
             // They say what they are.
-            Kind::Nothing | Kind::ShowAll => return None,
+            Kind::Nothing | Kind::ShowAll | Kind::Unread(_) | Kind::AskAgain(_) => return None,
         })
+    }
+
+    /// Why the list of a computer did not come, with which that is where
+    /// there are several, in lines as wide as the list.
+    fn unread_lines(&self, at: usize) -> Vec<String> {
+        let Some((group, (why, _))) = self.list.groups.get(at).and_then(|group| Some((group, group.unread.as_ref()?))) else { return vec![] };
+        let words = if self.list.groups.len() > 1 { format!("{}: {why}", group.title()) } else { why.clone() };
+        crate::app::tasks_page::lines_of(&words, Style::Message, self.side() - self.px(40.), UNREAD_LINES, self.scale)
+    }
+
+    /// What the button under that says: also that somebody pressed it.
+    fn ask_again_words(&self, at: usize) -> &'static str {
+        let asks = self.list.groups.get(at).and_then(|group| group.unread.as_ref()).is_some_and(|(_, asks)| *asks);
+        if asks { "Trying again…" } else { crate::app::computers::TRY_AGAIN }
     }
 
     /// Who an agent is, by its profile where that is not its own: of the
@@ -2110,6 +2136,8 @@ impl Bar {
             Kind::Folder => Some(format!("open-folder {} {rect}", self.list.active)),
             Kind::Nothing => Some(format!("list-nothing {} {rect} {}", self.list.active, self.list.seeing.filter.nothing())),
             Kind::ShowAll => Some(format!("button list-show-all {rect} {}", tidy::SHOW_ALL)),
+            Kind::Unread(at) => self.list.groups.get(at).map(|group| format!("list-unread {} {rect} {}", group.name, self.unread_lines(at).join(" "))),
+            Kind::AskAgain(at) => self.list.groups.get(at).map(|group| format!("button list-ask-again {rect} {} {}", group.name, self.ask_again_words(at))),
             Kind::Archived(count) => Some(format!("list-archived {} {rect} {}", self.list.active, self.archived_words(count))),
             Kind::Older(..) => of("older").map(|line| format!("{line} {}", self.older_words(place.kind))),
             Kind::Add(..) => of("project-new"),
@@ -3889,5 +3917,35 @@ mod tests {
         assert_eq!(bar.list_action_at(f64::from(nothing_r.x + 20), f64::from(nothing_r.y + nothing_r.height / 2)), None);
         // Each filter in its own words.
         assert_eq!([Filter::NeedsYou, Filter::Working, Filter::MineToday].map(Filter::nothing), ["Nothing matches Needs You.", "Nothing matches Working.", "Nothing matches Mine Today."]);
+    }
+
+    #[test]
+    fn a_list_that_did_not_come_says_why_over_what_is_shown_and_its_computer_is_asked_again_by_a_press() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        agent(&mut bar, 1, "idle", "Looks right");
+        shown(&mut bar);
+        let there = listing(&[("ingest", "", "ingest", "main", &[1])]).group("workbench", "online", "12 ms");
+        let tell = |bar: &mut Bar, asks: bool| {
+            let unread = Some(("The list of projects could not be read.".to_owned(), asks));
+            bar.groups_changed("local", vec![Group::local(), Group { unread, ..there.clone() }]);
+            bar.describe()
+        };
+        let scene = tell(&mut bar, false);
+        // There are two computers: it says which one that is.
+        let (says, says_r) = told_at(&scene, "list-unread workbench ").unwrap();
+        assert!(says.ends_with(" workbench: The list of projects could not be read."), "{scene}");
+        let (again, again_r) = told_at(&scene, "button list-ask-again ").unwrap();
+        assert!(again.ends_with(" workbench Try Again") && says_r.y + says_r.height <= again_r.y, "{scene}");
+        // What it told before stands under that, and so does what the other
+        // one tells.
+        for name in ["heading local.orbit ", "heading workbench.ingest "] {
+            assert!(told_at(&scene, name).is_some_and(|(_, r)| r.y >= again_r.y + again_r.height), "{name}{scene}");
+        }
+        assert_eq!(press(&bar, "button list-ask-again"), Some(Action::AskAgain("workbench".into())));
+        assert_eq!(bar.list_action_at(f64::from(says_r.x + 20), f64::from(says_r.y + says_r.height / 2)), None);
+        assert!(tell(&mut bar, true).contains(" workbench Trying again…\n"));
+        bar.groups_changed("local", vec![Group::local(), there.clone()]);
+        let scene = bar.describe();
+        assert!(!scene.contains("list-unread") && !scene.contains("list-ask-again"), "{scene}");
     }
 }
