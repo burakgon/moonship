@@ -239,3 +239,47 @@ fn a_computer_that_goes_off_at_any_step_of_it_brings_each_tab_back_once() {
 fn a_disk_that_refuses_any_step_of_it_costs_no_tab() {
     at_every_step(Falls::Refused);
 }
+
+/// A person goes back to the version before, by what its updater does or as the
+/// Core ends, restarts their computer there, and comes again with a later one.
+#[test]
+#[ignore = "builds an older release from local history"]
+fn a_version_of_before_has_everything_as_it_was_and_so_has_the_next_one() {
+    let older = fs::read(version_at("v0.61.1")).unwrap();
+    let left = left();
+    let wrong = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for handoff in [true, false] {
+            let (older, left, wrong) = (&older, &left, &wrong);
+            scope.spawn(move || {
+                let ms = again(left);
+                ms.ok(&["restore"]);
+                let was = stands(&ms);
+                // Until what is back waits nowhere any more.
+                assert!(comes(|| !ms.dir.join("state/restore.waits").exists()));
+                let looks = |when: &str| {
+                    let now = stands(&ms);
+                    if now != was {
+                        wrong.lock().unwrap().push(format!("{when}, by a handoff {handoff}:\n{now}where it was\n{was}"));
+                    }
+                };
+                ms.install(older);
+                if handoff { ms.ok(&["handoff"]); } else { ms.crash_core(); }
+                looks("gone back");
+                std::thread::sleep(Duration::from_millis(1500));
+                ms.reboot();
+                ms.ok(&["restore"]);
+                looks("restarted there");
+                ms.install_update();
+                if handoff { ms.ok(&["handoff"]); } else { ms.crash_core(); }
+                looks("come again");
+                std::thread::sleep(Duration::from_millis(1500));
+                ms.reboot();
+                ms.ok(&["restore"]);
+                looks("restarted again");
+            });
+        }
+    });
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
