@@ -144,9 +144,14 @@ struct There {
 
 impl Name<'_> {
     fn there(&self, here: &Here) -> Result<There, String> {
-        let there = |id: &str| There { id: id.to_owned(), terminal: here.terminal(self.agent, id), kept: here.kept(self.agent, id) };
+        let there = |id: &str| {
+            let terminal = here.terminal(self.agent, id);
+            // One that is open tells all of it itself.
+            let kept = here.kept(self.agent, id).or_else(|why| if terminal.is_some() { Ok(None) } else { Err(why) })?;
+            Ok::<_, String>(There { id: id.to_owned(), terminal, kept })
+        };
         if super::session_id(self.agent, self.id) || journal::valid(self.id) {
-            let whole = there(conversations::moved::now(self.agent, self.id).as_deref().unwrap_or(self.id));
+            let whole = there(conversations::moved::now(self.agent, self.id).as_deref().unwrap_or(self.id))?;
             if whole.terminal.is_some() || whole.kept.is_some() {
                 return Ok(whole);
             }
@@ -162,7 +167,7 @@ impl Name<'_> {
         }
         match &all[..] {
             [] => Err(self.none()),
-            [(id, _)] => Ok(there(id)),
+            [(id, _)] => there(id),
             several => Err(self.several(several)),
         }
     }
@@ -240,7 +245,7 @@ impl There {
         }
         let kept = self.kept.as_ref().ok_or(NOTHING_SAID)?;
         let chat = chat_of(kept).and_then(|path| whole::Whole::at(&path).ok()).map(|whole| whole.items).filter(|items| !items.is_empty());
-        Ok((J::obj(), chat.unwrap_or_else(|| recorded(kept))))
+        Ok((J::obj(), chat.map_or_else(|| recorded(kept), Ok)?))
     }
 
     /// What it is, in a line over it.
@@ -278,17 +283,18 @@ fn chat_of(c: &Conversation) -> Option<PathBuf> {
 
 /// What its agent's own record has of one: all of it where a chat reads such a
 /// record as well, else its words alone, which is said over them.
-fn recorded(c: &Conversation) -> Vec<J> {
+fn recorded(c: &Conversation) -> Result<Vec<J>, String> {
     let read = match c.agent {
         "claude" => drive::claude::items_of(&c.file, &c.folder),
         "pi" => Some(drive::pi::file::said_from(&c.file, 0, &c.folder)),
         _ => None,
     };
-    let mut items = read.filter(|items| !items.is_empty()).unwrap_or_else(|| words(c.agent, conversations::said::all(c)));
+    let said = || conversations::said::all(c).map(|said| words(c.agent, said)).map_err(|e| conversations::unread(&crate::store::words(&e)));
+    let mut items = read.filter(|items| !items.is_empty()).map_or_else(said, Ok)?;
     for item in &mut items {
         item.remove(pictures::FROM);
     }
-    items
+    Ok(items)
 }
 
 /// Words alone as items, with what says so over them.

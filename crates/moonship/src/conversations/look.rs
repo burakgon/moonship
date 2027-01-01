@@ -10,7 +10,7 @@ use crate::chat::js::J;
 use crate::json::quoted;
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// How much of a file's beginning and of its end is read, in bytes: all of
@@ -114,20 +114,20 @@ pub(crate) fn shell(word: &str) -> String {
 }
 
 /// The look at `c`.
-pub fn look(c: &Conversation) -> Look {
+pub fn look(c: &Conversation) -> io::Result<Look> {
     let own = READERS.iter().find(|reader| reader.agent == c.agent && !reader.shared && !c.only_here());
     let mut pass = Pass::default();
     let whole = match own {
-        Some(reader) => pass.file(reader, &c.file),
+        Some(reader) => pass.file(reader, &c.file)?,
         None => {
-            said::all(c).into_iter().for_each(|said| pass.say(said));
+            said::all(c)?.into_iter().for_each(|said| pass.say(said));
             true
         }
     };
     if let Some(journal) = c.journal.as_deref() {
-        pass.journal(journal);
+        pass.journal(journal)?;
     }
-    pass.told(&c.folder, whole)
+    Ok(pass.told(&c.folder, whole))
 }
 
 #[derive(Default)]
@@ -143,36 +143,31 @@ struct Pass {
 
 impl Pass {
     /// Reads a file with a line for each message: whether all of it.
-    fn file(&mut self, reader: &Reader, path: &Path) -> bool {
-        let Ok(mut file) = File::open(path) else { return true };
-        let len = file.metadata().map_or(0, |meta| meta.len());
+    fn file(&mut self, reader: &Reader, path: &Path) -> io::Result<bool> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
         if len <= HEAD + TAIL {
-            self.lines(reader, &mut BufReader::new(file));
-            return true;
+            self.lines(reader, &mut BufReader::new(file))?;
+            return Ok(true);
         }
-        self.lines(reader, &mut BufReader::new((&mut file).take(HEAD)));
-        if file.seek(SeekFrom::Start(len - TAIL)).is_ok() {
-            let mut end = BufReader::new(file);
-            // It begins within a line.
-            let _ = end.skip_until(b'\n');
-            self.lines(reader, &mut end);
-        }
-        false
+        self.lines(reader, &mut BufReader::new((&mut file).take(HEAD)))?;
+        file.seek(SeekFrom::Start(len - TAIL))?;
+        let mut end = BufReader::new(file);
+        // It begins within a line.
+        end.skip_until(b'\n')?;
+        self.lines(reader, &mut end)?;
+        Ok(false)
     }
 
-    fn lines(&mut self, reader: &Reader, lines: &mut impl BufRead) {
+    fn lines(&mut self, reader: &Reader, lines: &mut impl BufRead) -> io::Result<()> {
         let mut line = Vec::new();
         loop {
             line.clear();
-            match lines.take(said::LINE).read_until(b'\n', &mut line) {
-                Ok(0) | Err(_) => return,
+            match lines.take(said::LINE).read_until(b'\n', &mut line)? {
+                0 => return Ok(()),
                 // A tool's output, or a picture: the rest of it is passed.
-                Ok(_) if line.last() != Some(&b'\n') && line.len() as u64 >= said::LINE => {
-                    if lines.skip_until(b'\n').is_err() {
-                        return;
-                    }
-                }
-                Ok(_) => self.line(reader, &line),
+                _ if line.last() != Some(&b'\n') && line.len() as u64 >= said::LINE => drop(lines.skip_until(b'\n')?),
+                _ => self.line(reader, &line),
             }
         }
     }
@@ -215,11 +210,11 @@ impl Pass {
 
     /// What the journal of its chat says of the files, and of when it was
     /// begun where nothing else does.
-    fn journal(&mut self, path: &Path) {
+    fn journal(&mut self, path: &Path) -> io::Result<()> {
         let home = std::env::var("HOME").unwrap_or_default();
         // One in the home folder is told from there.
         let whole = |path: &str| path.strip_prefix("~/").filter(|_| !home.is_empty()).map_or_else(|| path.to_owned(), |rest| format!("{home}/{rest}"));
-        let _ = journal::walk(path, |line, text| {
+        journal::walk(path, |line, text| {
             match line {
                 Line::Head(head) if self.began == 0 => self.began = head.num("created").map_or(0, |at| at as u64),
                 Line::Item { id, kind, .. } if kind == "step" || kind == "gone" => {
@@ -231,7 +226,7 @@ impl Pass {
                 _ => {}
             }
             true
-        });
+        })
     }
 
     fn told(self, folder: &str, whole: bool) -> Look {

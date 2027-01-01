@@ -413,7 +413,9 @@ its agent loads the conversation, and where it cannot, the chat is there to be r
 One whose first line is damaged, or whose agent this version does not know, is refused with nothing changed in it (0.62).
 Through a profile that was removed it is opened to be read, and nothing goes on in another account (0.62; `no-profile` below).
 Of the chats with an agent that lists its conversations itself, a journal adds only what that agent does not keep:
-Antigravity's answers, whose history has the person's words alone. No conversation is listed twice.
+Antigravity's answers, whose history has the person's words alone, and the whole chat where the agent has nothing of it
+any more, as Claude Code deletes its own after a month (0.62). A chat that went on with another agent is listed as that
+one's (0.62). No conversation is listed twice.
 
 Trust: before an agent's first process starts in a folder, the chat knows whether the folder is trusted: Claude Code's
 own record (`projects[FOLDER].hasTrustDialogAccepted` in its `.claude.json`, which a chat only ever reads; since 0.42.1

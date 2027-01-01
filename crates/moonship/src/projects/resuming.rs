@@ -15,7 +15,14 @@ pub(super) fn list(mut stream: UnixStream) -> Result<String, String> {
     let (all, unread) = conversations::list(&others);
     let chats: Vec<&str> = crate::chat::agents().into_iter().filter(|agent| crate::chat::resumes_as_chat(agent)).collect();
     let told: Vec<String> = all.iter().map(|c| c.json(chats.contains(&c.agent), terminal_of(&held, c, &others))).collect();
-    Ok(format!(r#"{{"version":1,"conversations":[{}],"agents":{}}}"#, told.join(","), conversations::looked_through(&others, unread).text()))
+    Ok(format!(r#"{{"version":1,"conversations":[{}]{}}}"#, told.join(","), whose(&others, &unread)))
+}
+
+/// Whose conversations an answer was looked through for, and of whom something
+/// was there that could not be read.
+fn whose(others: &[Elsewhere], unread: &conversations::Unread) -> String {
+    let agents = conversations::looked_through(others, unread);
+    format!(r#"{},"agents":{}"#, conversations::unread_told(unread, &agents), agents.text())
 }
 
 /// `projects conversations --with WORDS [--in FOLDER]… [--from N]`: those
@@ -43,8 +50,7 @@ pub(super) fn with_words(mut stream: UnixStream, args: &[&str]) -> Result<String
     let words = conversations::said::Words::of(words);
     let searched = conversations::said::search(&others, &words, &folders, from, std::time::Duration::from_millis(2500));
     let told: Vec<String> = searched.found.iter().map(|(c, hits)| conversations::said::json(c, chats.contains(&c.agent), terminal_of(&held, c, &others), hits)).collect();
-    let agents = conversations::looked_through(&others, searched.unread);
-    Ok(format!(r#"{{"version":1,"read":{},"of":{},"conversations":[{}],"agents":{}}}"#, searched.read, searched.of, told.join(","), agents.text()))
+    Ok(format!(r#"{{"version":1,"read":{},"of":{},"conversations":[{}]{}}}"#, searched.read, searched.of, told.join(","), whose(&others, &searched.unread)))
 }
 
 /// `projects conversation AGENT ID [through PROFILE]|TERMINAL`: a look at one
@@ -65,7 +71,8 @@ pub(super) fn look(mut stream: UnixStream, which: &[&str]) -> Result<String, Str
         }
         _ => return Err(NAME_ONE.into()),
     };
-    Ok(conversations::look::look(&found).json(&found, &others))
+    let look = conversations::look::look(&found).map_err(|e| conversations::unread(&crate::store::words(&e)))?;
+    Ok(look.json(&found, &others))
 }
 
 /// `projects conversation-read AGENT:SESSION`: what was said in one, for another
@@ -76,11 +83,25 @@ pub(super) fn read(mut stream: UnixStream, args: &[&str]) -> Result<String, Stri
 }
 
 /// The conversation Terminal `terminal` holds, as its agent keeps it, or as the
-/// journal of its chat has it where that agent's own records are not read.
+/// journal of its chat has it where that agent's own records are not read, or
+/// have nothing of it.
 fn of_terminal(held: &[Held], terminal: u32, others: &[Elsewhere]) -> Result<Conversation, String> {
-    let mine: Vec<&Held> = held.iter().filter(|held| held.terminal == terminal).collect();
+    let mut mine: Vec<&Held> = held.iter().filter(|held| held.terminal == terminal).collect();
     let agent = mine.iter().find(|held| !held.agent.is_empty()).ok_or_else(|| if mine.is_empty() { format!("Terminal {terminal} holds no conversation.") } else { NOTHING_SAID.into() })?.agent.as_str();
-    mine.iter().find_map(|held| held.kept(agent, others)).ok_or_else(|| NOTHING_SAID.into())
+    // A chat is found by its own name as well: where its agent has all that was
+    // said, and what it is resumed by, it is asked for by what that calls it.
+    if !conversations::told_by_chats(agent) {
+        mine.sort_by_key(|held| held.agent.is_empty());
+    }
+    let mut unread = None;
+    for held in mine {
+        match held.kept(agent, others) {
+            Ok(Some(kept)) => return Ok(kept),
+            Ok(None) => {}
+            Err(why) => unread = Some(why),
+        }
+    }
+    Err(unread.unwrap_or_else(|| NOTHING_SAID.into()))
 }
 
 /// Whose conversation is meant: more than one account may have one by its name,
@@ -117,9 +138,12 @@ fn found(agent: &str, id: &str, account: Option<&Account>, others: &[Elsewhere])
         None => conversations::find(agent, id, others),
     };
     let now = conversations::moved::now(agent, id);
+    let mut found = now.as_deref().map(find).transpose()?.flatten();
     // In another account it went nowhere.
-    let here = || find(id).filter(|_| now.is_none() || account.is_some());
-    now.as_deref().and_then(find).or_else(here).ok_or_else(|| conversations::GONE.into())
+    if found.is_none() && (now.is_none() || account.is_some()) {
+        found = find(id)?;
+    }
+    found.ok_or_else(|| conversations::GONE.into())
 }
 
 /// Why one that is open has nothing to be told of: its agent keeps it once
@@ -200,7 +224,7 @@ pub(super) fn resume(mut stream: UnixStream, agent: &str, id: &str, how: &How) -
     let found = found(agent, id, account.as_ref(), &others)?;
     let id = found.id.as_str();
     // Whose was not said: one that is open is the one that is meant.
-    let there = if account.is_some() { there(&held, &found, &others) } else { held.iter().find(|held| held.names(agent, id)) };
+    let there = if account.is_some() || found.only_here() { there(&held, &found, &others) } else { held.iter().find(|held| held.names(agent, id)) };
     if let Some(there) = there {
         let terminal = there.terminal;
         if there.asleep && wakes {
@@ -263,9 +287,9 @@ impl Held {
     }
 
     /// The one of `agent` that it has, as the account it is in keeps it.
-    fn kept(&self, agent: &str, others: &[Elsewhere]) -> Option<Conversation> {
-        let theirs = self.home.as_deref().and_then(|home| conversations::find_kept_in(agent, &self.id, others, Some(home)));
-        theirs.or_else(|| conversations::find(agent, &self.id, others))
+    fn kept(&self, agent: &str, others: &[Elsewhere]) -> Result<Option<Conversation>, String> {
+        let theirs = self.home.as_deref().map(|home| conversations::find_kept_in(agent, &self.id, others, Some(home))).transpose()?.flatten();
+        if theirs.is_some() { Ok(theirs) } else { conversations::find(agent, &self.id, others) }
     }
 }
 
@@ -326,8 +350,9 @@ impl Here {
     }
 
     /// That conversation as its agent keeps it: the one of that Terminal's
-    /// account, where several have one by its name.
-    pub(crate) fn kept(&self, agent: &str, id: &str) -> Option<Conversation> {
+    /// account, where several have one by its name. Why, where it cannot be
+    /// told now whether it is there.
+    pub(crate) fn kept(&self, agent: &str, id: &str) -> Result<Option<Conversation>, String> {
         let held = self.held.iter().find(|held| held.names(agent, id));
         held.map_or_else(|| conversations::find(agent, id, &self.others), |held| held.kept(agent, &self.others))
     }
@@ -351,7 +376,11 @@ impl Here {
 fn there<'a>(held: &'a [Held], c: &Conversation, others: &[Elsewhere]) -> Option<&'a Held> {
     let named: Vec<&Held> = held.iter().filter(|held| held.names(c.agent, &c.id)).collect();
     if named.is_empty() {
-        return None;
+        // A chat known from its journal alone goes on with what its agent calls
+        // by another name: that may be open in the agent's own program.
+        let (session, own) = conversations::goes_on_with(c, others)?;
+        let its = |held: &&Held| held.names(c.agent, &session) && held.home.as_deref().zip(own.as_deref()).is_none_or(|(theirs, own)| crate::agents::same(theirs, own));
+        return held.iter().find(its);
     }
     let own = conversations::home_of(c, others);
     let known = |held: &Held| held.home.clone().zip(own.clone());
@@ -391,7 +420,7 @@ mod tests {
             std::fs::write(folder.join(format!("projects/-w-orbit/{id}.jsonl")), format!("{line}\n")).unwrap();
             Elsewhere { profile: format!("claude@{name}"), agent: "claude".into(), folder }
         });
-        let [work, home] = ["work", "home"].map(|name| conversations::find_kept_in("claude", id, &others, Some(&place.join(name))).unwrap());
+        let [work, home] = ["work", "home"].map(|name| conversations::find_kept_in("claude", id, &others, Some(&place.join(name))).unwrap().unwrap());
         let held = |terminal: u32, home: Option<&str>| Held { terminal, agent: "claude".into(), id: id.into(), asleep: false, home: home.map(|name| place.join(name)) };
         let at = |held: &[Held]| [&work, &home].map(|c| terminal_of(held, c, &others));
         assert_eq!(at(&[held(1, Some("work"))]), [Some(1), None]);
@@ -403,6 +432,31 @@ mod tests {
         // One whose folder has none by that name is no more certain.
         assert_eq!(at(&[held(4, Some("new"))]), [Some(4), Some(4)]);
         assert_eq!(at(&[Held { id: "other".into(), ..held(5, None) }]), [None, None]);
+        std::fs::remove_dir_all(&place).unwrap();
+    }
+
+    /// What it goes on with may be open in its agent's own program, which writes
+    /// in it: no second one is to be started. What another account has by that
+    /// name is another.
+    #[test]
+    fn a_chat_known_from_its_journal_alone_is_open_where_its_conversation_is() {
+        let place = std::env::temp_dir().join(format!("ms-open-there-{}", std::process::id()));
+        std::fs::create_dir_all(&place).unwrap();
+        let id = "00112233445566778899aabbccddeeff";
+        let journal = place.join(format!("{id}.jsonl"));
+        std::fs::write(&journal, "{\"agent\":\"opencode\",\"folder\":\"/w/orbit\",\"session\":\"ses_1\"}\n").unwrap();
+        let others = [Elsewhere { profile: "opencode@work".into(), agent: "opencode".into(), folder: place.join("work") }];
+        let at = |held: &[Held], profile: &str| {
+            let (title, folder) = ("Mend the parser".into(), "/w/orbit".into());
+            let c = Conversation { agent: "opencode", id: id.into(), title, folder, branch: String::new(), used: 1, running: false, profile: profile.into(), file: Default::default(), journal: Some(journal.clone()) };
+            terminal_of(held, &c, &others)
+        };
+        let held = |terminal: u32, id: &str, home: Option<&str>| Held { terminal, agent: "opencode".into(), id: id.into(), asleep: false, home: home.map(|name| place.join(name)) };
+        assert_eq!([at(&[held(1, "ses_1", None)], ""), at(&[held(1, "ses_2", None)], "")], [Some(1), None]);
+        assert_eq!(at(&[held(1, "ses_1", Some("home"))], "opencode@work"), None);
+        assert_eq!(at(&[held(1, "ses_1", Some("home")), held(2, "ses_1", Some("work"))], "opencode@work"), Some(2));
+        // The chat itself goes before all of these.
+        assert_eq!(at(&[held(1, "ses_1", None), Held { agent: String::new(), ..held(3, id, None) }], ""), Some(3));
         std::fs::remove_dir_all(&place).unwrap();
     }
 }

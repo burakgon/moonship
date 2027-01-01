@@ -32,6 +32,8 @@ const TOGETHER: usize = 32;
 const CUTS: u8 = 3;
 /// The program its database is read with.
 const SQLITE: &str = "sqlite3";
+/// Why none of its conversations is told.
+pub(super) const UNREAD: &str = "its database does not read";
 
 /// Its folder of data: `$XDG_DATA_HOME/opencode`, else
 /// `~/.local/share/opencode`.
@@ -69,10 +71,10 @@ pub(super) fn reads(home: &Path) -> Reads {
 pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conversation> {
     let mut found = match database(home) {
         Some(file) => rows(file, only).unwrap_or_else(|| {
-            memo.unread = true;
+            memo.unread.insert("opencode", if sqlite().is_some() { UNREAD.into() } else { format!("it needs {SQLITE}") });
             Vec::new()
         }),
-        None => files(home, only),
+        None => files(home, memo, only),
     };
     found.sort_by_key(|c| std::cmp::Reverse(c.used));
     found.truncate(MOST);
@@ -364,17 +366,15 @@ fn conversation(id: &str, title: Option<String>, folder: &str, used: Option<f64>
 
 /// Its conversations as an OpenCode before its database kept them: a
 /// file each, in a folder for each project.
-fn files(home: &Path, only: Option<&str>) -> Vec<Conversation> {
-    let Ok(projects) = std::fs::read_dir(home.join("storage").join("session")) else { return Vec::new() };
+fn files(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conversation> {
     let mut found = Vec::new();
-    for project in projects.flatten().map(|d| d.path()).filter(|p| p.is_dir()) {
-        let Ok(files) = std::fs::read_dir(&project) else { continue };
-        for path in files.flatten().map(|d| d.path()) {
+    for project in memo.within("opencode", &home.join("storage").join("session")) {
+        for path in memo.within("opencode", &project.path()).iter().map(std::fs::DirEntry::path) {
             let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else { continue };
             if only.is_some_and(|only| only != id) || !crate::resume::opencode_session(id) {
                 continue;
             }
-            let Some(told) = crate::sys::small_text(&path, 1 << 20).and_then(|text| J::parse_agent(&text)) else { continue };
+            let Some(told) = memo.had("opencode", std::fs::read_to_string(&path)).and_then(|text| J::parse_agent(&text)) else { continue };
             // A sub-agent's goes on with its parent.
             if told.str("parentID").is_some() {
                 continue;

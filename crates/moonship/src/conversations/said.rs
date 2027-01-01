@@ -15,21 +15,21 @@
 //! there. As T3 Code's thread search (`packages/contracts/src/threadSearch.ts`):
 //! quoted words are found together, as written; others each anywhere in the
 //! conversation, and the messages that have most of them are its hits.
-use super::{Conversation, Elsewhere, Place, journals, opencode, places};
+use super::{Conversation, Elsewhere, Place, Unread, journals, opencode, places};
 use crate::chat::js::J;
 use crate::letters::{self, meant};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-/// The most bytes of messages kept in memory, of all conversations; and of
-/// one.
+/// The most bytes of messages kept in memory, of all conversations; and the
+/// most read of one, or of a file that has them all: far more than is said in
+/// one, so that its last words are found as its first ones are.
 pub const KEPT: usize = 32 << 20;
-const ONE: usize = 4 << 20;
 /// A line of an agent's file longer than this is a tool's output or a
 /// picture: passed over, never parsed.
 pub(super) const LINE: u64 = 512 << 10;
@@ -224,8 +224,8 @@ pub struct Searched {
     /// How far it read in the list of conversations, of how many there are.
     pub read: usize,
     pub of: usize,
-    /// Whether an agent's database could not be read.
-    pub unread: bool,
+    /// Of whom something could not be read.
+    pub unread: Unread,
 }
 
 /// A message as it is kept: its words, and the same in small letters and
@@ -293,10 +293,10 @@ pub fn search(others: &[Elsewhere], words: &Words, folders: &[String], from: usi
     let homes = places(others);
     let (all, unread) = {
         let mut memo = super::memo();
-        (super::all_in(&homes, &crate::chat::journal::folders(), &mut memo), memo.unread)
+        (super::all_in(&homes, &crate::chat::journal::folders(), &mut memo), memo.unread.clone())
     };
     let mut searched = search_in(&homes, all, words, folders, from, Instant::now() + time, newer);
-    searched.unread |= unread;
+    searched.unread.extend(unread);
     searched
 }
 
@@ -313,7 +313,7 @@ fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[
     let mut databases = opencode::Reading::default();
     // A file of many conversations is read once, also where the memory has
     // no room for it.
-    let mut shared: HashMap<&Path, Option<Messages>> = HashMap::new();
+    let mut shared: HashMap<&Path, Messages> = HashMap::new();
     let first = Instant::now() + FIRST;
     while searched.read < searched.of {
         if searched.read > from && Instant::now() >= until || searched.found.len() >= FOUND || newer() {
@@ -331,11 +331,15 @@ fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[
                 Ok(talk) => talk,
             },
             agent => READERS.iter().find(|reader| reader.agent == agent).and_then(|reader| {
-                if reader.shared { shared.entry(&c.file).or_insert_with(|| lines(reader, &c.file)).clone() } else { lines(reader, &c.file) }
+                let talk = shared.get(c.file.as_path()).cloned().or_else(|| there(lines(reader, &c.file), c.agent, &mut searched.unread))?;
+                if reader.shared {
+                    shared.insert(&c.file, talk.clone());
+                }
+                Some(talk)
             }),
         };
         searched.read += 1;
-        let ours = c.journal.as_deref().and_then(journal);
+        let ours = c.journal.as_deref().and_then(|path| there(journal(path), "", &mut searched.unread));
         let found = hits(&joined(&c.id, talk.as_deref(), ours.as_deref()), words);
         if !found.is_empty() {
             searched.found.push((c.clone(), found));
@@ -343,21 +347,37 @@ fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[
     }
     let mut told: Vec<&mut Conversation> = searched.found.iter_mut().map(|(c, _)| c).collect();
     super::mark_running(homes, &mut told);
-    searched.unread = !databases.whole();
+    if !databases.whole() {
+        searched.unread.insert("opencode", opencode::UNREAD.into());
+    }
     searched
+}
+
+/// What was read of `agent`'s, or of a chat's that was had here: nothing of a
+/// file that went meanwhile. One that is there and could not be read is noted.
+fn there(read: io::Result<Messages>, agent: &'static str, unread: &mut Unread) -> Option<Messages> {
+    match read {
+        Ok(messages) => Some(messages),
+        Err(e) => {
+            if e.kind() != ErrorKind::NotFound {
+                unread.insert(agent, crate::store::words(&e));
+            }
+            None
+        }
+    }
 }
 
 /// All that was said in a conversation of an agent that keeps every one in one
 /// file or in a database, or known from its journal: as far as that is read
 /// here.
-pub(crate) fn all(c: &Conversation) -> Vec<Said> {
+pub(crate) fn all(c: &Conversation) -> io::Result<Vec<Said>> {
     let talk = match c.agent {
         _ if c.only_here() => None,
         "opencode" => rows(c, &[], &mut opencode::Reading::default(), Instant::now() + FIRST).unwrap_or(None),
-        agent => READERS.iter().find(|reader| reader.agent == agent).and_then(|reader| lines(reader, &c.file)),
+        agent => READERS.iter().find(|reader| reader.agent == agent).map(|reader| lines(reader, &c.file)).transpose()?,
     };
-    let ours = c.journal.as_deref().and_then(journal);
-    joined(&c.id, talk.as_deref(), ours.as_deref()).into_iter().map(|message| message.said.clone()).collect()
+    let ours = c.journal.as_deref().map(journal).transpose()?;
+    Ok(joined(&c.id, talk.as_deref(), ours.as_deref()).into_iter().map(|message| message.said.clone()).collect())
 }
 
 /// The messages of conversation `id`: of those its agent's file has, which
@@ -374,17 +394,23 @@ fn joined<'a>(id: &str, theirs: Option<&'a Vec<Message>>, ours: Option<&'a Vec<M
 
 /// The messages in `file`: those in memory while it is as it was, else read
 /// again.
-fn lines(reader: &Reader, file: &Path) -> Option<Messages> {
-    let meta = std::fs::metadata(file).ok()?;
-    let (len, modified) = (meta.len(), meta.modified().ok());
-    Some(kept(file, len, modified).unwrap_or_else(|| keep(file, len, modified, read(reader, file))))
+fn lines(reader: &Reader, file: &Path) -> io::Result<Messages> {
+    as_it_is(file, || read(reader, file))
 }
 
 /// The same of the journal of a chat.
-fn journal(file: &Path) -> Option<Messages> {
-    let meta = std::fs::metadata(file).ok()?;
+fn journal(file: &Path) -> io::Result<Messages> {
+    as_it_is(file, || Ok(journals::said(file, KEPT)?.into_iter().map(Message::of).collect()))
+}
+
+/// What could not be read is not kept: it is read again the next time.
+fn as_it_is(file: &Path, read: impl FnOnce() -> io::Result<Vec<Message>>) -> io::Result<Messages> {
+    let meta = std::fs::metadata(file)?;
     let (len, modified) = (meta.len(), meta.modified().ok());
-    Some(kept(file, len, modified).unwrap_or_else(|| keep(file, len, modified, journals::said(file, ONE).into_iter().map(Message::of).collect())))
+    match kept(file, len, modified) {
+        Some(messages) => Ok(messages),
+        None => Ok(keep(file, len, modified, read()?)),
+    }
 }
 
 /// It did not come in its time.
@@ -403,7 +429,7 @@ fn rows(c: &Conversation, next: &[Conversation], databases: &mut opencode::Readi
     let next = next.iter().filter(|other| other.file == c.file && kept(&place(other), other.used, None).is_none()).map(|other| other.id.clone());
     let (mut messages, mut size) = (Vec::new(), 0);
     let told = databases.said(&c.file, &c.id, next, until, |said| {
-        if size <= ONE && !said.text.trim().is_empty() {
+        if size <= KEPT && !said.text.trim().is_empty() {
             size += said.text.len();
             messages.push(Message::of(said));
         }
@@ -415,31 +441,19 @@ fn rows(c: &Conversation, next: &[Conversation], databases: &mut opencode::Readi
     }
 }
 
-/// The messages in `file`, as far as `ONE` bytes of them; of a file that
-/// keeps every conversation, as far as a quarter of `KEPT`.
-fn read(reader: &Reader, file: &Path) -> Vec<Message> {
-    let Ok(open) = std::fs::File::open(file) else { return Vec::new() };
-    let most = if reader.shared { KEPT / 4 } else { ONE };
-    let mut lines = BufReader::new(open.take(FILE));
+/// The messages in `file`, as far as `KEPT` bytes of them.
+fn read(reader: &Reader, file: &Path) -> io::Result<Vec<Message>> {
+    let mut lines = BufReader::new(std::fs::File::open(file)?.take(FILE));
     let mut messages: Vec<Message> = Vec::new();
     let (mut line, mut size) = (Vec::new(), 0);
     loop {
         line.clear();
-        match (&mut lines).take(LINE).read_until(b'\n', &mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
+        if (&mut lines).take(LINE).read_until(b'\n', &mut line)? == 0 {
+            break;
         }
         if line.last() != Some(&b'\n') && line.len() as u64 >= LINE {
             // A tool's output, or a picture: the rest of its line passed.
-            let mut rest = Vec::new();
-            loop {
-                rest.clear();
-                match (&mut lines).take(LINE).read_until(b'\n', &mut rest) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) if rest.last() == Some(&b'\n') => break,
-                    Ok(_) => {}
-                }
-            }
+            lines.skip_until(b'\n')?;
             continue;
         }
         if !(reader.wanted)(&line) {
@@ -454,11 +468,11 @@ fn read(reader: &Reader, file: &Path) -> Vec<Message> {
         }
         size += said.text.len();
         messages.push(Message::of(said));
-        if size > most {
+        if size > KEPT {
             break;
         }
     }
-    messages
+    Ok(messages)
 }
 
 /// The messages that have the words, best first: none unless every word
@@ -806,7 +820,7 @@ mod tests {
     fn found(homes: &[Place], chats: &[PathBuf], typed: &str) -> Vec<(String, bool, String)> {
         let all = super::super::all_in(homes, chats, &mut super::super::Memo::default());
         let searched = search_in(homes, all, &Words::of(typed), &[], 0, crate::patience::patience(), || false);
-        assert_eq!((searched.read, searched.unread), (searched.of, false));
+        assert_eq!((searched.read, searched.unread), (searched.of, Unread::new()));
         searched.found.into_iter().flat_map(|(c, hits)| hits.into_iter().map(move |hit| (c.title.clone(), hit.you, hit.line))).collect()
     }
 
@@ -860,7 +874,7 @@ mod tests {
         std::fs::write(&talk, "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"the queue\"}}\n").unwrap();
         let all = vec![one("opencode", "ses_4f2a9c1e7b3dFfKq2LmN8pQrS1", &file), one("codex", "x", &talk)];
         let searched = search_in(&[], all, &Words::of("queue"), &[], 0, crate::patience::patience(), || false);
-        assert_eq!((searched.read, searched.of, searched.unread, searched.found.len()), (2, 2, true, 1));
+        assert_eq!((searched.read, searched.of, searched.unread.keys().copied().collect::<Vec<_>>(), searched.found.len()), (2, 2, vec!["opencode"], 1));
     }
 
     #[test]
@@ -919,10 +933,10 @@ mod tests {
         let sent = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"first words"}]}}"#;
         let _ = std::fs::write(&file, format!("{sent}\n{asked}\n"));
         let reader = &READERS[1];
-        assert_eq!(lines(reader, &file).map(|messages| messages.len()), Some(1));
+        assert_eq!(lines(reader, &file).map(|messages| messages.len()).ok(), Some(1));
         let answer = r#"{"type":"event_msg","payload":{"type":"agent_message","message":"and an answer"}}"#;
         let _ = std::fs::write(&file, format!("{sent}\n{asked}\n{answer}\n"));
-        assert_eq!(lines(reader, &file).map(|messages| messages.iter().map(|m| m.said.you).collect::<Vec<_>>()), Some(vec![true, false]));
+        assert_eq!(lines(reader, &file).map(|messages| messages.iter().map(|m| m.said.you).collect::<Vec<_>>()).ok(), Some(vec![true, false]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

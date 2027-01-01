@@ -4,17 +4,17 @@
 //! turned back: the folder is the first `cwd` its records name that turns
 //! into that name. Its title is what Claude Code last called it, near the
 //! file's end. Files can be hundreds of megabytes: only their beginning and
-//! their end are read.
-use super::{Conversation, Held, Memo, MOST, Told};
+//! their end are read, and more where these do not say enough.
+use super::{Conversation, FAR, Held, Memo, MOST, Told};
 use crate::chat::js::J;
 use std::collections::HashSet;
-use std::io::ErrorKind;
+use std::io::{self, BufRead, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 /// How much of a file's beginning is looked through for its folder and the
 /// first message of a person, and in steps of how much.
 const HEAD: u64 = 256 << 10;
-const STEP: u64 = 16 << 10;
+const STEP: usize = 16 << 10;
 
 /// How much of its end is looked through for its title.
 const TAIL: u64 = 64 << 10;
@@ -25,15 +25,14 @@ const NAME: usize = 200;
 
 pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conversation> {
     let mut files = Vec::new();
-    let folders = std::fs::read_dir(home.join("projects")).into_iter().flatten().flatten();
     // A folder that is a link counts, as it does for Claude Code.
-    for folder in folders.filter(|entry| entry.path().is_dir()) {
+    for folder in memo.within("claude", &home.join("projects")) {
         let name = folder.file_name().to_string_lossy().into_owned();
         // A sub-agent's conversation is in a folder of its own, deeper.
-        for entry in std::fs::read_dir(folder.path()).into_iter().flatten().flatten() {
+        for entry in memo.within("claude", &folder.path()) {
             let file = entry.file_name().to_string_lossy().into_owned();
             let Some(id) = file.strip_suffix(".jsonl").filter(|id| crate::resume::uuid(id) && only.is_none_or(|only| only == *id)) else { continue };
-            let Ok(meta) = entry.metadata() else { continue };
+            let Some(meta) = memo.had("claude", entry.metadata()) else { continue };
             if meta.is_file() {
                 files.push((meta.modified().ok(), entry.path(), name.clone(), id.to_owned()));
             }
@@ -44,7 +43,7 @@ pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conv
     files
         .into_iter()
         .filter_map(|(modified, path, name, id)| {
-            let Told { folder, title, branch } = memo.of(&path, |len| kept(&path, len, &name))?;
+            let Told { folder, title, branch } = memo.of("claude", &path, |len| kept(&path, len, &name))?;
             Some(Conversation { agent: "claude", id, title, folder, branch, used: modified.map_or(0, super::ms), running: false, profile: String::new(), file: path, journal: None })
         })
         .collect()
@@ -63,53 +62,66 @@ pub(super) fn records(home: &Path) -> Option<Vec<PathBuf>> {
 
 /// What it says of itself, if it is one to offer: a person said something in
 /// it, and no program ran it for itself (`claude -p`).
-fn kept(path: &Path, len: u64, name: &str) -> Option<Told> {
+fn kept(path: &Path, len: u64, name: &str) -> io::Result<Option<Told>> {
+    let (names, branch, works) = ends(path, len, name)?;
+    let called = names.iter().flatten().find_map(|text| super::titled(text));
     let mut head = Head::default();
-    let mut at = 0;
-    let mut rest = String::new();
     // In steps, as most say where they are in their first few kilobytes.
-    while at < len.min(HEAD) && !(head.folder.is_some() && head.said.is_some()) {
-        let bytes = super::bytes(path, at, STEP.min(HEAD - at))?;
-        if bytes.is_empty() {
+    let mut file = BufReader::with_capacity(STEP, std::fs::File::open(path)?);
+    let (mut line, mut at, mut whole) = (Vec::new(), 0, false);
+    while head.folder.is_none() || head.said.is_none() {
+        // Its first message may be longer than its beginning, as one with
+        // pictures in it: it is read where nothing else says what this one is.
+        let most = if at < HEAD { HEAD } else { FAR };
+        if at >= HEAD && head.folder.is_some() && called.is_some() || at >= FAR {
             break;
         }
-        at += bytes.len() as u64;
-        rest.push_str(&String::from_utf8_lossy(&bytes));
-        let whole = rest.rfind('\n').map_or(0, |end| end + 1);
-        for line in rest[..whole].lines() {
-            head.line(line, name)?;
+        at += (&mut file).take(most - at).read_until(b'\n', &mut line)? as u64;
+        if line.last() == Some(&b'\n') {
+            if head.line(&String::from_utf8_lossy(&line), name).is_none() {
+                return Ok(None);
+            }
+            line.clear();
+            continue;
         }
-        rest.drain(..whole);
+        // What is left of a line cut off may still say where it is.
+        if head.folder.is_none() {
+            head.folder = super::strings(&String::from_utf8_lossy(&line), "cwd").find(|cwd| turns_into(cwd, name));
+        }
+        if at < most {
+            whole = true;
+            break;
+        }
     }
-    // What is left of a line cut off may still say where it is.
-    if head.folder.is_none() {
-        head.folder = super::strings(&rest, "cwd").find(|cwd| turns_into(cwd, name));
-    }
-    let folder = head.folder?;
-    let ([custom, ai, agent, prompt], branch) = titles(path, len);
-    let said = head.said.or_else(|| prompt.clone().filter(|prompt| !prompt.trim().is_empty()))?;
-    let title = [custom, ai, agent, prompt, Some(said)].into_iter().flatten().find_map(|text| super::titled(&text))?;
-    Some(Told { folder, title, branch })
+    let Some(folder) = head.folder.or(works) else { return Ok(None) };
+    let prompt = names[3].clone().filter(|prompt| !prompt.trim().is_empty());
+    let Some(said) = head.said.or(prompt).or_else(|| (!whole).then(String::new)) else { return Ok(None) };
+    let title = called.or_else(|| super::titled(&said)).unwrap_or_else(|| super::nameless("claude"));
+    Ok(Some(Told { folder, title, branch }))
 }
 
 /// What the conversation kept at `path` was named, and whether by a person:
 /// else by Claude Code, which does so as its first message is answered.
 pub(crate) fn named(path: &Path) -> Option<(bool, String)> {
-    let ([custom, ai, agent, _], _) = titles(path, std::fs::metadata(path).ok()?.len());
+    let ([custom, ai, agent, _], ..) = ends(path, std::fs::metadata(path).ok()?.len(), "").ok()?;
     let one = |by_person: bool, text: Option<String>| Some((by_person, super::titled(&text?)?));
     one(true, custom).or_else(|| one(false, ai)).or_else(|| one(false, agent))
 }
 
-/// What its end tells of `TITLES`, the last of each; and the branch it was on
-/// last. Where no branch was, in no repository or between two, its records say
-/// nothing or `HEAD`.
-fn titles(path: &Path, len: u64) -> ([Option<String>; 4], String) {
+/// What its end tells of `TITLES`, the last of each; the branch it was on last;
+/// and the folder that turns into `name`, where it worked in that by then. Where
+/// no branch was, in no repository or between two, its records say nothing or
+/// `HEAD`.
+fn ends(path: &Path, len: u64, name: &str) -> io::Result<([Option<String>; 4], String, Option<String>)> {
     let mut told: [Option<String>; 4] = Default::default();
-    let mut branch = String::new();
-    for line in super::last_lines(path, len, TAIL) {
+    let (mut branch, mut works) = (String::new(), None);
+    for line in super::last_lines(path, len, TAIL)? {
         // Each record says it, near its end or its beginning.
         if let Some(on) = super::strings(&line, "gitBranch").last().filter(|on| !on.is_empty()) {
             branch = if on == "HEAD" { String::new() } else { on };
+        }
+        if works.is_none() && !name.is_empty() {
+            works = super::strings(&line, "cwd").find(|cwd| turns_into(cwd, name));
         }
         for (at, (prefix, key)) in TITLES.iter().enumerate() {
             if line.starts_with(prefix) && let Some(value) = J::parse_agent(&line).and_then(|record| record.str(key).map(str::to_owned)) {
@@ -117,7 +129,7 @@ fn titles(path: &Path, len: u64) -> ([Option<String>; 4], String) {
             }
         }
     }
-    (told, branch)
+    Ok((told, branch, works))
 }
 
 /// The lines near its end that name it, in the order they count: the name
@@ -185,7 +197,7 @@ pub(crate) fn works_in(path: &Path, there: &str) -> Option<String> {
     let len = std::fs::metadata(path).ok()?.len();
     // One record may be long.
     let told = [TAIL, 16 * TAIL, 256 * TAIL].into_iter().find_map(|most| {
-        let lines: Vec<String> = super::last_lines(path, len, most);
+        let lines: Vec<String> = super::last_lines(path, len, most).ok()?;
         let records = lines.iter().rev().filter_map(|line| J::parse_agent(line)).filter(|record| !record.flag("isSidechain"));
         records.filter_map(|record| record.str("cwd").filter(|cwd| cwd.starts_with('/')).map(str::to_owned)).next()
     })?;

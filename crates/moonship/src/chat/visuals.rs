@@ -388,7 +388,7 @@ pub fn sweep() {
     // All that is kept is read only where its agent has one no longer.
     let named = std::cell::LazyCell::new(|| named(&super::journal::folders(), &crate::conversations::records_of_claude(&others)?));
     for state in states() {
-        sweep_in(&state, |agent, session| match crate::conversations::find(agent, session, &others) {
+        sweep_in(&state, |agent, session| match crate::conversations::find(agent, session, &others).ok()? {
             Some(_) => Some(true),
             None => named.as_ref().map(|named| named.contains(&format!("{agent}-{session}"))),
         });

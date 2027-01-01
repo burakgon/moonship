@@ -122,11 +122,6 @@ pub fn forget_chat(chat: &str) {
     }
 }
 
-/// Whether the chat `chat` is one that went on in another folder.
-pub fn is_kept(chat: &str) -> bool {
-    place().zip(Moved { chat: chat.into(), ..Moved::default() }.name()).is_some_and(|(place, name)| place.join(name).is_file())
-}
-
 /// Lets go of the oldest, where they are too many.
 pub fn sweep() {
     let all = all_in(place().as_slice());
@@ -365,9 +360,8 @@ mod tests {
         assert_eq!((now("claude", "kept-b").as_deref(), now("claude", "kept-a"), found("kept-a")), (Some("kept-a"), None, is("kept-a", "/home/dev")));
         // A chat is that chat until its agent has a name for it.
         let chat = Moved { chat: "c".repeat(32), ..moved("opencode", "", &["ses_1"]) };
-        assert!(!is_kept(&chat.chat));
         note(&chat);
-        assert_eq!((now("opencode", "ses_1"), is_kept(&chat.chat)), (Some("c".repeat(32)), true));
+        assert_eq!(now("opencode", "ses_1"), Some("c".repeat(32)));
         note(&Moved { id: "ses_2".into(), ..chat });
         assert_eq!(now("opencode", "ses_1").as_deref(), Some("ses_2"));
         forget_chat(&"c".repeat(32));

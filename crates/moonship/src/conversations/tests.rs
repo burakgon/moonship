@@ -351,7 +351,7 @@ fn opencode_offers_what_its_first_layout_and_its_second_keep() {
     ];
     assert_eq!(opencode(&data), two);
     // Each is found by its id alone, but one that is gone.
-    let found = |id: &str| find_in(agent("opencode"), &data, "", id).map(|c| c.title);
+    let found = |id: &str| find_in(agent("opencode"), &data, "", id).unwrap().map(|c| c.title);
     assert_eq!((found(SES[0]).as_deref(), found(SES[1]), found(SES[6]).as_deref()), (Some("The queue, found"), None, Some("Begun with the first again")));
     // An OpenCode 2 that found nothing there has its own tables alone, and
     // before it had one for the parts of an answer, not that either.
@@ -385,7 +385,7 @@ fn a_chat_no_agent_lists_itself_is_offered_by_its_journal_and_none_is_twice() {
     journal(&home, &id(2), head("qwen"), &[hello], 8_000);
     journal(&home, &id(3), head("kimi").with("through", "kimi@work"), &[hello], 7_000);
     // Nothing was said in it, or all of it was taken back; it was played;
-    // its folder is gone; it is told by its agent's own records.
+    // its folder is gone; its agent has nothing of it.
     journal(&home, &id(4), head("cline"), &[r#"{"title":"Empty"}"#], 6_000);
     journal(&home, &id(5), head("cline"), &[hello, r#"{"id":"u1","kind":"gone","at":-1}"#], 6_000);
     journal(&home, &id(6), head("droid").with("play", true), &[hello], 6_000);
@@ -422,12 +422,13 @@ fn a_chat_no_agent_lists_itself_is_offered_by_its_journal_and_none_is_twice() {
         ("gemini", id(1), "Review the retry", 9_000),
         ("qwen", id(2), "Hello there", 8_000),
         ("kimi", id(3), "Hello there", 7_000),
+        ("claude", id(8), "Hello there", 6_000),
         ("droid", id(10), "Hello there", 5_500),
         ("antigravity", ONE.to_owned(), "Load test", 4_000),
         ("antigravity", id(12), "Hello there", 2_000),
     ]);
-    assert_eq!(found[4].journal.as_ref(), Some(&both));
-    assert_eq!(found.iter().map(|c| (c.only_here(), c.running)).collect::<Vec<_>>(), [(true, false), (true, false), (true, false), (true, false), (false, false), (true, false)]);
+    assert_eq!(found[5].journal.as_ref(), Some(&both));
+    assert_eq!(found.iter().map(|c| (c.only_here(), c.running)).collect::<Vec<_>>(), [(true, false), (true, false), (true, false), (true, false), (true, false), (false, false), (true, false)]);
     // It is told as a chat, by the name the chat has.
     assert_eq!(found[2].json(false, Some(4)), format!(r#"{{"agent":"kimi","id":"{}","title":"Hello there","folder":{},"used":7000,"chat":true,"journal":true,"terminal":4,"profile":"kimi@work"}}"#, id(3), quoted(&orbit)));
     // One whose program has it open is running; and it is looked up by its
@@ -436,10 +437,8 @@ fn a_chat_no_agent_lists_itself_is_offered_by_its_journal_and_none_is_twice() {
     assert!(list_in(&homes, &chats, &mut memo)[0].running);
     drop(open);
     let_go(&mut memo);
-    let found = |agent: &str, id: &str| journals::find(agent, id, &chats, false).map(|c| c.title);
-    assert_eq!((found("gemini", &id(1)).as_deref(), found("qwen", &id(1)), found("gemini", &id(99)), found("claude", &id(8))), (Some("Review the retry"), None, None, None));
-    // One that went on in another folder has no other name there yet.
-    assert_eq!(journals::find("claude", &id(8), &chats, true).map(|c| (c.id, c.title)), Some((id(8), "Hello there".to_owned())));
+    let found = |agent: &str, id: &str| journals::find(agent, id, &chats).unwrap().map(|c| c.title);
+    assert_eq!((found("gemini", &id(1)).as_deref(), found("qwen", &id(1)), found("gemini", &id(99)), found("claude", &id(8)).as_deref()), (Some("Review the retry"), None, None, Some("Hello there")));
 }
 
 /// A program that holds `path` open, called `name`, until it is dropped.
@@ -532,9 +531,9 @@ fn two_accounts_have_two_of_one_name_unless_a_link_makes_them_one() {
     assert_eq!(others_by_that_name("claude", ONE, &folder("work"), &others), ["claude@copy"]);
     assert_eq!(others_by_that_name("claude", ONE, &folder("copy"), &others), ["claude@work", "claude@all"]);
     // By its account it is that one's, and by none the first.
-    let whose = |folder: Option<&str>| find_kept_in("claude", ONE, &others, folder.map(|account| home.0.join(account)).as_deref()).map(|c| c.profile);
+    let whose = |folder: Option<&str>| find_kept_in("claude", ONE, &others, folder.map(|account| home.0.join(account)).as_deref()).unwrap().map(|c| c.profile);
     assert_eq!((whose(Some("work")).as_deref(), whose(Some("copy")).as_deref(), whose(Some("empty")), whose(None)), (Some("claude@work"), Some("claude@copy"), None, None));
-    assert_eq!(find("claude", ONE, &others).map(|c| (home_of(&c, &others), c.profile)), Some((Some(folder("work")), "claude@work".to_owned())));
+    assert_eq!(find("claude", ONE, &others).unwrap().map(|c| (home_of(&c, &others), c.profile)), Some((Some(folder("work")), "claude@work".to_owned())));
 }
 
 #[test]
@@ -586,7 +585,7 @@ fn another_accounts_conversations_are_listed_with_the_profile_that_keeps_them_an
     assert_eq!(listed().iter().map(|c| c.running).collect::<Vec<_>>(), [false, false]);
     // Looked up anew, it is found where it is kept, with the profile it
     // goes on through, and told so in a key a reader of before leaves.
-    let found = |id: &str| places.iter().find_map(|(agent, folder, profile)| find_in(agent, folder.as_deref()?, profile, id));
+    let found = |id: &str| places.iter().find_map(|(agent, folder, profile)| find_in(agent, folder.as_deref()?, profile, id).unwrap());
     assert_eq!(found(ONE).map(|c| c.profile), Some(String::new()));
     assert_eq!(found(THREE), None);
     let theirs = found(TWO).unwrap();
@@ -643,7 +642,7 @@ fn a_conversation_is_told_with_where_it_is_open() {
 
 /// What a look at the only conversation `agent` keeps in `home` tells.
 fn looked(name: &str, home: &Path) -> look::Look {
-    look::look(&read(name, home)[0])
+    look::look(&read(name, home)[0]).unwrap()
 }
 
 /// Who said each of the last messages, and what.
@@ -717,7 +716,7 @@ fn a_look_at_one_of_codexs_has_each_message_once_and_the_files_of_the_patches_th
     ];
     let file = home.write("rollout.jsonl", &(lines.join("\n") + "\n"));
     let one = Conversation { agent: "codex", id: ONE.into(), title: "T".into(), folder: orbit.clone(), branch: String::new(), used: 5, running: false, profile: String::new(), file, journal: None };
-    let look = look::look(&one);
+    let look = look::look(&one).unwrap();
     assert_eq!((look.first.as_str(), look.said), ("Mend the parser", Some((2, 2))));
     assert_eq!(last(&look), [(true, "Mend the parser"), (false, "Done."), (true, "yes"), (false, "Done.")]);
     assert_eq!((look.files, look.began), (vec!["src/rows.rs".to_owned(), "src/parse.rs".to_owned()], 1_797_737_864_000));
@@ -736,7 +735,7 @@ fn a_look_at_one_of_pis_and_at_a_chat_that_no_agent_lists() {
     ];
     let file = home.write("pi.jsonl", &(lines.join("\n") + "\n"));
     let one = Conversation { agent: "pi", id: ONE.into(), title: "T".into(), folder: orbit.clone(), branch: String::new(), used: 5, running: false, profile: String::new(), file, journal: None };
-    let look = look::look(&one);
+    let look = look::look(&one).unwrap();
     assert_eq!((last(&look), look.said), (vec![(true, "Which one?"), (false, "This one.")], Some((1, 1))));
     assert_eq!((look.files.as_slice(), look.changed), (["src/two.rs".to_owned()].as_slice(), 1));
     // Of a chat known from its journal alone: its edits that went in.
@@ -750,7 +749,7 @@ fn a_look_at_one_of_pis_and_at_a_chat_that_no_agent_lists() {
         r#"{"id":"t1","kind":"text","at":5,"text":"All is there."}"#,
     ], 9_000);
     let known = Conversation { agent: "gemini", id: chat, title: "T".into(), folder: orbit, branch: String::new(), used: 9_000, running: false, profile: String::new(), file: PathBuf::new(), journal: Some(path.clone()) };
-    let look = look::look(&known);
+    let look = look::look(&known).unwrap();
     assert_eq!((last(&look), look.said, look.began), (vec![(true, "Hello there"), (false, "All is there.")], Some((1, 1)), 5));
     assert_eq!(look.files, ["src/b.rs", "src/a.rs"]);
     // It is that file's alone, and no program resumes it in a terminal.
@@ -800,4 +799,257 @@ fn a_look_says_the_command_that_resumes_it_in_any_terminal_and_the_file_that_is_
     // Of nothing said, nothing is told but where it is.
     let nothing = format!(r#"{{"version":1,"agent":"antigravity","id":"{ONE}","title":"T","first":"","last":[],"files":[],"changed":0}}"#);
     assert_eq!(look::Look::default().json(&one("antigravity", ONE, "antigravity@x"), &others), nothing);
+}
+
+/// The chat went on with Antigravity, which writes down only what its person
+/// said: the answers are in the journal alone.
+#[test]
+fn a_chat_that_went_on_with_another_agent_is_listed_as_that_ones_with_its_answers() {
+    let home = Home::new("went-on");
+    let folder = home.folder("project");
+    let head = J::obj().with("agent", "claude").with("folder", folder.as_str());
+    let change = J::obj().with("agent", "antigravity").with("as", "antigravity").with("through", "antigravity").with("session", J::Null);
+    let start = r#"{"id":"i1","kind":"user","at":1,"text":"Start","state":"sent"}"#;
+    let path = journal(&home, &"2".repeat(32), head.clone(), &[
+        start,
+        &change.text(),
+        &J::obj().with("session", ONE).text(),
+        r#"{"id":"i3","kind":"user","at":3,"text":"Continue","state":"sent"}"#,
+        r#"{"id":"i4","kind":"text","at":4,"text":"Here is the result"}"#,
+    ], 9000);
+    home.write("agy/history.jsonl", &format!(r#"{{"display":"Continue","timestamp":3000,"workspace":{},"conversationId":"{ONE}"}}"#, quoted(&folder)));
+    let homes = [(agent("antigravity"), Some(home.0.join("agy")), String::new())];
+    let chats = [home.0.join("chats")];
+    let found = list_in(&homes, &chats, &mut Memo::default());
+    assert_eq!(found.iter().map(|c| (c.agent, c.id.as_str(), c.profile.as_str(), c.journal.as_ref())).collect::<Vec<_>>(), [("antigravity", ONE, "", Some(&path))]);
+    assert!(said::all(&found[0]).unwrap().iter().any(|said| said.text == "Here is the result"));
+    // Before anything was said to that one it has no name for it: what was
+    // said before is not one of Claude Code's that is here.
+    let path = journal(&home, &format!("{}3", "2".repeat(31)), head, &[&J::obj().with("session", TWO).text(), start, &change.text()], 9500);
+    let found = list_in(&homes, &chats, &mut Memo::default());
+    assert_eq!((found.len(), found[0].agent, found[0].only_here(), found[0].journal.as_ref()), (2, "antigravity", true, Some(&path)));
+}
+
+/// What was changed at the end of a long chat counts, and its last words are
+/// there as its first ones are.
+#[test]
+fn what_was_said_in_a_chat_is_told_as_it_is_by_now_however_long_it_is() {
+    let home = Home::new("long-chat");
+    let head = J::obj().with("agent", "gemini").with("folder", home.folder("project"));
+    let path = journal(&home, &"3".repeat(32), head, &[r#"{"id":"i1","kind":"user","at":1,"text":"old wording","state":"waiting"}"#], 1000);
+    let mut j = Journal::open(&path).unwrap().0;
+    for n in 2..=12 {
+        let item = J::obj().with("id", format!("i{n}")).with("kind", "text").with("at", f64::from(n)).with("text", "x".repeat(512 << 10));
+        j.append(&item.text(), false).unwrap();
+    }
+    j.append(r#"{"id":"i13","kind":"user","at":13,"text":"The last one","state":"sent"}"#, false).unwrap();
+    j.append(r#"{"id":"i1","kind":"user","at":1,"text":"corrected wording","state":"sent"}"#, true).unwrap();
+    drop(j);
+    let found = list_in(&[], &[home.0.join("chats")], &mut Memo::default());
+    let said = said::all(&found[0]).unwrap();
+    assert_eq!(said.iter().filter(|said| said.you).map(|said| said.text.as_str()).collect::<Vec<_>>(), ["corrected wording", "The last one"]);
+}
+
+/// Its agent's file is gone, which Claude Code deletes after a month, or it is
+/// of another account that is not read any more: what was said is here still.
+#[test]
+fn a_chat_whose_agent_has_nothing_of_it_any_more_is_found_by_its_journal() {
+    let home = Home::new("only-here");
+    let folder = home.folder("project");
+    let hello = r#"{"id":"i1","kind":"user","at":1,"text":"Review the retry change","state":"sent"}"#;
+    let chat = |n: u8, agent: &str, session: &str, used: u64| {
+        let head = J::obj().with("agent", agent).with("folder", folder.as_str());
+        journal(&home, &format!("{n:032x}"), head, &[&J::obj().with("session", session).text(), hello, r#"{"id":"i2","kind":"text","at":2,"text":"The backoff doubles."}"#], used)
+    };
+    let file = home.claude(&folder, ONE, &[person(&folder, "Review the retry change")]);
+    let mut journals = vec![chat(1, "claude", ONE, 9_000)];
+    journals.push(chat(2, "codex", TWO, 8_000));
+    journals.push(chat(3, "pi", THREE, 7_000));
+    // The same one, opened as a chat before.
+    chat(4, "pi", THREE, 6_000);
+    let places = [(agent("claude"), Some(home.0.join("claude")), String::new()), (agent("codex"), Some(home.0.join("codex")), String::new()), (agent("pi"), Some(home.0.join("pi")), String::new())];
+    let chats = [home.0.join("chats")];
+    let mut memo = Memo::default();
+    let listed = |memo: &mut Memo| list_in(&places, &chats, memo).into_iter().map(|c| (c.agent, c.only_here(), c.title, c.journal)).collect::<Vec<_>>();
+    let by_journal = |at: usize| (["claude", "codex", "pi"][at], true, "Review the retry change".to_owned(), Some(journals[at].clone()));
+    let all = listed(&mut memo);
+    // Claude Code lists its own, and nothing more of that journal is read.
+    assert_eq!(all, [("claude", false, "Review the retry change".to_owned(), None), by_journal(1), by_journal(2)]);
+    assert!(memo.chats.kept.contains_key(&journals[0]) && !memo.firsts.kept.contains_key(&journals[0]));
+    let found = |agent: &str, id: &str| find_among(agent, id, &places, &chats, |_| true).unwrap();
+    assert_eq!(found("claude", ONE).map(|c| (c.file, c.journal)), Some((file.clone(), None)));
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(listed(&mut memo), [by_journal(0), by_journal(1), by_journal(2)]);
+    for (at, (agent, session)) in [("claude", ONE), ("codex", TWO), ("pi", THREE)].into_iter().enumerate() {
+        let chat = format!("{:032x}", at + 1);
+        for id in [session, &chat] {
+            assert_eq!(found(agent, id).map(|c| (c.id, c.journal)), Some((chat.clone(), Some(journals[at].clone()))), "{agent} {id}");
+        }
+    }
+    // Of another account it is none, whatever that calls it.
+    assert_eq!(find_among("claude", ONE, &places, &chats, |profile| profile == "claude@work").unwrap(), None);
+    assert_eq!(found("codex", ONE), None);
+}
+
+/// Not being able to read it is not that it is not there: it is said, and asked
+/// again the next time.
+#[test]
+fn what_cannot_be_read_is_said_and_is_there_once_it_can() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new("unread");
+    let folder = home.folder("project");
+    let shut = |path: &Path, shut: bool| std::fs::set_permissions(path, std::fs::Permissions::from_mode(if shut { 0o000 } else if path.is_dir() { 0o700 } else { 0o600 })).unwrap();
+    let id = "5".repeat(32);
+    let of_chat = journal(&home, &id, J::obj().with("agent", "gemini").with("folder", folder.as_str()), &[r#"{"id":"i1","kind":"user","at":1,"text":"Start","state":"sent"}"#], 9000);
+    let file = home.claude(&folder, ONE, &[person(&folder, "Mend the parser")]);
+    let history = home.write("agy/history.jsonl", &format!(r#"{{"display":"Load test","timestamp":3000,"workspace":{},"conversationId":"{TWO}"}}"#, quoted(&folder)));
+    let places = [(agent("claude"), Some(home.0.join("claude")), String::new()), (agent("antigravity"), Some(home.0.join("agy")), String::new())];
+    let chats = [home.0.join("chats")];
+    let find = |agent: &str, id: &str| find_among(agent, id, &places, &chats, |_| true);
+    for (path, whose, asked) in [
+        (&of_chat, "", ("gemini", id.as_str())),
+        (&chats[0], "", ("gemini", id.as_str())),
+        (&file, "claude", ("claude", ONE)),
+        (&file.parent().unwrap().to_owned(), "claude", ("claude", ONE)),
+        (&home.0.join("claude/projects"), "claude", ("claude", ONE)),
+        (&history, "antigravity", ("antigravity", TWO)),
+    ] {
+        let mut memo = Memo::default();
+        shut(path, true);
+        let (listed, unread) = (list_in(&places, &chats, &mut memo).len(), memo.unread.keys().copied().collect::<Vec<_>>());
+        let why = find(asked.0, asked.1);
+        shut(path, false);
+        assert_eq!((listed, unread, why), (2, vec![whose], Err("That conversation could not be read (Permission denied).".into())), "{}", path.display());
+        // The same list asks for it again.
+        assert_eq!((list_in(&places, &chats, &mut memo).len(), memo.unread.len()), (3, 0), "{}", path.display());
+        assert!(find(asked.0, asked.1).unwrap().is_some());
+    }
+    // What is gone is gone.
+    std::fs::remove_file(&file).unwrap();
+    let mut memo = Memo::default();
+    assert_eq!((find("claude", ONE), list_in(&places, &chats, &mut memo).len(), memo.unread.len()), (Ok(None), 2, 0));
+}
+
+/// As `projects conversations` tells it: a reader of before leaves it, and does
+/// not take that agent's for read.
+#[test]
+fn of_whom_something_could_not_be_read_is_told_beside_whose_were() {
+    let told = |unread: &[&'static str]| {
+        let unread: Unread = unread.iter().map(|name| (*name, "Permission denied".to_owned())).collect();
+        let agents = looked_through(&[], &unread);
+        (unread_told(&unread, &agents), agents.as_arr().iter().filter_map(|agent| agent.str("name").map(str::to_owned)).collect::<Vec<_>>())
+    };
+    let (nothing, all) = told(&[]);
+    assert!(nothing.is_empty() && all.iter().any(|name| name == "claude"));
+    let (unread, others) = told(&["claude", ""]);
+    assert_eq!(unread, r#","unread":[{"chats":true},{"name":"claude","title":"Claude Code"}]"#);
+    assert_eq!(others, all.iter().filter(|name| *name != "claude").cloned().collect::<Vec<_>>());
+}
+
+#[test]
+#[ignore = "creates 1,000 synthetic chat journals"]
+fn large_conversation_list_time() {
+    let home = Home::new("large-list");
+    let folder = home.folder("project");
+    let line = J::obj().with("id", "t").with("kind", "text").with("at", 2.).with("text", "x".repeat(128 << 10)).text();
+    let start = r#"{"id":"i1","kind":"user","at":1,"text":"Start","state":"sent"}"#;
+    for n in 1..=500 {
+        journal(&home, &format!("{n:032x}"), J::obj().with("agent", "gemini").with("folder", folder.as_str()), &[start, &line], n);
+    }
+    // Those that Claude Code lists itself have 4,000 steps each: 2 GB in all.
+    let step = J::obj().with("id", "s").with("kind", "step").with("at", 3.).with("verb", "run").with("out", "x".repeat(1 << 10)).text();
+    let steps = format!("{start}\n{}", format!("{step}\n").repeat(4_000));
+    for n in 501..=1000 {
+        let session = format!("{n:08x}-8b4e-4f5a-9c7d-0e1f2a3b4c5d");
+        home.claude(&folder, &session, &[person(&folder, "Start")]);
+        let head = J::obj().with("agent", "claude").with("folder", folder.as_str()).with("session", session.as_str());
+        home.write(&format!("chats/{n:032x}.jsonl"), &format!("{}\n{steps}", head.text()));
+    }
+    let (claude, folders) = ([(agent("claude"), Some(home.0.join("claude")), String::new())], [home.0.join("chats")]);
+    for (places, what) in [(&[][..], "500 known by their journals, and 500 more"), (&claude[..], "500 known by their journals, and 500 that Claude Code lists")] {
+        let mut memo = Memo::default();
+        for pass in 1..=2 {
+            let now = Instant::now();
+            let found = list_in(places, &folders, &mut memo);
+            eprintln!("list {pass} of {what}: {:?}, {} told", now.elapsed(), found.len());
+            assert_eq!((found.len(), memo.chats.kept.len()), (MOST, 1000));
+        }
+    }
+    let mut memo = Memo::default();
+    for pass in 1..=2 {
+        let now = Instant::now();
+        assert!(journals::of_session("claude", "none", &folders, |_| true, &mut memo).unwrap().is_none());
+        eprintln!("look {pass} for one that no journal goes on with: {:?}", now.elapsed());
+    }
+}
+
+/// Its first message is longer than the beginning of a file that is read, and
+/// what else names it went out of the end that is.
+#[test]
+fn a_conversation_of_claude_code_is_found_however_long_its_first_message_is() {
+    let home = Home::new("long-claude");
+    let folder = home.folder("project");
+    let long = |words: &str| format!("{words}\n{}", "x".repeat(300 << 10));
+    let add = |path: &Path, lines: &[String]| {
+        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        lines.iter().for_each(|line| writeln!(file, "{line}").unwrap());
+    };
+    let find = |id: &str| find_in(agent("claude"), &home.0.join("claude"), "", id).unwrap().map(|c| (c.title, c.folder));
+    let path = home.claude(&folder, ONE, &[person(&folder, &long("Read this log")), titled_line("last-prompt", "lastPrompt", "Investigate this log")]);
+    assert_eq!(find(ONE), Some(("Investigate this log".to_owned(), folder.clone())));
+    add(&path, &[answered(&folder, &"y".repeat(70 << 10), &[])]);
+    assert_eq!(find(ONE), Some(("Read this log".to_owned(), folder.clone())), "the reply hid the whole conversation");
+    // By its name, once it has one.
+    add(&path, &[titled_line("custom-title", "customTitle", "The log")]);
+    assert_eq!(find(ONE).map(|(title, _)| title).as_deref(), Some("The log"));
+    // What a program ran for itself is none still, and nor is one in which
+    // nobody said anything.
+    let program = person(&folder, &long("Sum this up")).replace(r#""entrypoint":"cli""#, r#""entrypoint":"sdk-cli""#);
+    home.claude(&folder, TWO, &[program, answered(&folder, &"y".repeat(70 << 10), &[])]);
+    home.claude(&folder, THREE, &[answered(&folder, &"y".repeat(400 << 10), &[])]);
+    assert_eq!((find(TWO), find(THREE)), (None, None));
+}
+
+#[test]
+fn a_conversation_of_pi_is_found_however_long_its_first_message_is() {
+    let home = Home::new("long-pi");
+    let folder = home.folder("project");
+    let line = |role: &str| format!(r#"{{"type":"message","message":{{"role":"{role}","content":[{{"type":"text","text":"{role} {}"}}]}}}}"#, "x".repeat(300 << 10));
+    let header = format!(r#"{{"type":"session","id":"{ONE}","cwd":{}}}"#, quoted(&folder));
+    let path = home.write(&format!("pi/sessions/project/date_{ONE}.jsonl"), &format!("{header}\n"));
+    let find = || find_in(agent("pi"), &home.0.join("pi"), "", ONE).unwrap().map(|c| c.title);
+    let add = |line: String| writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), "{line}").unwrap();
+    // Nothing was said in it yet.
+    assert_eq!(find(), None);
+    add(line("user"));
+    assert!(find().is_some_and(|title| title.starts_with("user xxx")));
+    add(r#"{"type":"session_info","name":"Log"}"#.into());
+    assert_eq!(find().as_deref(), Some("Log"));
+    add(line("assistant"));
+    assert!(find().is_some_and(|title| title.starts_with("user xxx")), "the reply hid the whole conversation");
+}
+
+/// The newest lines are of one conversation alone, which was named over and
+/// over: the others are listed, and found.
+#[test]
+fn a_conversation_of_codex_is_found_however_long_its_index_is() {
+    let home = Home::new("long-codex");
+    let folder = home.folder("project");
+    let ids = ["01a285bf-0c60-7511-a102-89437ce62cbb", "01a2860e-16c0-7511-a102-89437ce62cbc"];
+    for id in ids {
+        let head = format!(r#"{{"type":"session_meta","payload":{{"id":"{id}","cwd":{}}}}}"#, quoted(&folder));
+        home.write(&format!("codex/sessions/2026/12/17/rollout-2026-12-17T23-43-40-{id}.jsonl"), &format!("{head}\n"));
+    }
+    let path = home.write("codex/session_index.jsonl", &format!("{{\"id\":\"{}\",\"thread_name\":\"Original\"}}\n", ids[0]));
+    let mut file = std::io::BufWriter::new(std::fs::OpenOptions::new().append(true).open(path).unwrap());
+    for n in 1..=20_000 {
+        writeln!(file, r#"{{"id":"{}","thread_name":"Revision {n}","updated_at":"2026-12-17T17:43:45.411739Z"}}"#, ids[1]).unwrap();
+    }
+    file.flush().unwrap();
+    assert!(file.get_ref().metadata().unwrap().len() > 2 << 20);
+    let find = |id: &str| find_in(agent("codex"), &home.0.join("codex"), "", id).unwrap().map(|c| c.title);
+    assert_eq!(ids.map(find), [Some("Original".to_owned()), Some("Revision 20000".to_owned())]);
+    let mut titles: Vec<String> = read("codex", &home.0.join("codex")).into_iter().map(|c| c.title).collect();
+    titles.sort();
+    assert_eq!(titles, ["Original", "Revision 20000"]);
 }

@@ -9,7 +9,7 @@
 
 use super::js::J;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Seek, Write};
+use std::io::{self, BufRead, Read, Seek, Write};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -38,10 +38,19 @@ pub fn folders() -> Vec<PathBuf> {
 
 /// Every conversation kept in `folders`, by its chat, with its journal and when
 /// that was written last: the newest first, and each once, as two of these
-/// folders may be one by a link.
-pub fn all(folders: &[PathBuf]) -> Vec<(String, PathBuf, std::time::SystemTime)> {
+/// folders may be one by a link. And whether these are all: why not, where one
+/// of the folders is there and cannot be looked into now.
+pub fn all(folders: &[PathBuf]) -> (Vec<(String, PathBuf, std::time::SystemTime)>, io::Result<()>) {
     let mut all: Vec<(String, PathBuf, std::time::SystemTime)> = Vec::new();
-    for entry in folders.iter().filter_map(|folder| std::fs::read_dir(folder).ok()).flatten().flatten() {
+    let mut whole = Ok(());
+    let within = |folder: &PathBuf| match std::fs::read_dir(folder) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            whole = Err(e);
+            None
+        }
+        entries => entries.ok(),
+    };
+    for entry in folders.iter().filter_map(within).flatten().flatten() {
         let name = entry.file_name();
         let Some(chat) = name.to_str().and_then(|name| name.strip_suffix(".jsonl")).filter(|chat| valid(chat)) else { continue };
         let Ok(written) = entry.metadata().and_then(|meta| meta.modified()) else { continue };
@@ -50,7 +59,7 @@ pub fn all(folders: &[PathBuf]) -> Vec<(String, PathBuf, std::time::SystemTime)>
     all.sort_by_key(|(.., written)| std::cmp::Reverse(*written));
     let mut chats = std::collections::HashSet::new();
     all.retain(|(chat, ..)| chats.insert(chat.clone()));
-    all
+    (all, whole)
 }
 
 /// The first line of the journal at `path`: its head as it was made.
@@ -283,18 +292,38 @@ pub fn give_back(chat: &str) {
     }
 }
 
-/// The head of chat `chat` with every later change to it, read beside its
-/// program and without changing anything: none where it cannot be read.
+/// The head of chat `chat` with every later change to it: none where it cannot
+/// be read.
 pub fn head_now(chat: &str) -> Option<J> {
-    let mut head = J::obj();
-    walk(&find(&folders(), chat)?, |line, _| {
-        if let Line::Head(change) = line {
+    heads(&find(&folders(), chat)?).ok()
+}
+
+/// The same of the journal at `path`, read beside its program and without
+/// changing anything. Its items are passed over: one of hundreds of megabytes
+/// tells this in a moment.
+pub fn heads(path: &Path) -> io::Result<J> {
+    /// How the line of an item begins, which a change of the head has not.
+    const ITEM: &[u8] = b"{\"id\":\"";
+    let mut lines = io::BufReader::with_capacity(256 << 10, File::open(path)?);
+    let (mut head, mut line) = (J::obj(), Vec::new());
+    loop {
+        line.clear();
+        (&mut lines).take(ITEM.len() as u64).read_until(b'\n', &mut line)?;
+        if line == ITEM {
+            lines.skip_until(b'\n')?;
+            continue;
+        }
+        if line.last() != Some(&b'\n') {
+            lines.read_until(b'\n', &mut line)?;
+        }
+        // The last one may still be being written.
+        if line.pop() != Some(b'\n') {
+            return Ok(head);
+        }
+        if let Some(Line::Head(change)) = full(&line) {
             change.members().iter().for_each(|(key, value)| head.set(key, value.clone()));
         }
-        true
-    })
-    .ok()?;
-    Some(head)
+    }
 }
 
 /// The folder the chat of this head works in and the profile its agent is had
@@ -310,20 +339,8 @@ pub fn session(chat: &str) -> Option<(String, String)> {
 }
 
 fn session_in(folders: &[PathBuf], chat: &str) -> Option<(String, String)> {
-    let (mut agent, mut session) = (None, None);
-    walk(&find(folders, chat)?, |line, _| {
-        if let Line::Head(change) = line {
-            // Another agent went on, whose conversation has no name yet.
-            if change.str("agent").is_some() {
-                session = None;
-            }
-            agent = change.str("agent").map(str::to_owned).or(agent.take());
-            session = change.str("session").map(str::to_owned).or(session.take());
-        }
-        true
-    })
-    .ok()?;
-    Some((agent?, session.filter(|session| !session.is_empty())?))
+    let head = heads(&find(folders, chat)?).ok()?;
+    Some((head.str("agent")?.to_owned(), head.str("session").filter(|session| !session.is_empty())?.to_owned()))
 }
 
 /// The chats kept here that go on with one of the `sessions` of `agent`, each
@@ -346,18 +363,7 @@ pub fn of_sessions(agent: &str, sessions: &[String]) -> Vec<(String, PathBuf)> {
 pub fn named(agent: &str, session: &str) -> Option<String> {
     let written = |path: &Path| path.metadata().and_then(|meta| meta.modified()).ok();
     let (_, path) = of_sessions(agent, &[session.to_owned()]).into_iter().max_by_key(|(_, path)| written(path))?;
-    let mut head = J::obj();
-    walk(&path, |line, _| {
-        if let Line::Head(change) = line {
-            for key in ["title", NAMED] {
-                if let Some(told) = change.get(key) {
-                    head.set(key, told.clone());
-                }
-            }
-        }
-        true
-    })
-    .ok()?;
+    let head = heads(&path).ok()?;
     head.str("title").filter(|_| head.flag(NAMED)).map(str::to_owned)
 }
 

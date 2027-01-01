@@ -4,7 +4,7 @@
 //! chat here, with the files of that. The folder it worked in stays as it is,
 //! and so does every other conversation.
 use super::look::record;
-use super::{Conversation, Elsewhere, find_in, home_of, moved, others_by_that_name, places, title};
+use super::{Conversation, Elsewhere, find_in, home_of, journals, moved, others_by_that_name, places, title};
 use crate::chat::{journal, left};
 use std::path::{Path, PathBuf};
 
@@ -37,13 +37,15 @@ pub fn delete(c: &Conversation, others: &[Elsewhere], theirs: &[&str], trash: im
     // is there still: its words are this conversation's too.
     let mut was = moved::was(c.agent, &c.id);
     let mut records = vec![(c.id.clone(), main.to_owned())];
-    records.extend(was.iter().filter_map(|id| Some((id.clone(), earlier(c, id, others)?.file))));
+    for id in &was {
+        records.extend(earlier(c, id, others)?.map(|before| (id.clone(), before.file)));
+    }
     // So are those that were gone back in until it was this one, but for one
     // that is a conversation of its own by now.
     let mut next = [&[c.id.clone()][..], &was[..]].concat();
     while let Some(now) = next.pop() {
         for id in left::went_on_as(c.agent, &now) {
-            let Some(before) = earlier(c, &id, others).filter(|before| !was.contains(&id) && !before.running && left::goes_on(c.agent, &id, before.used).is_some()) else { continue };
+            let Some(before) = earlier(c, &id, others)?.filter(|before| !was.contains(&id) && !before.running && left::goes_on(c.agent, &id, before.used).is_some()) else { continue };
             records.push((id.clone(), before.file));
             was.push(id.clone());
             next.push(id);
@@ -54,7 +56,7 @@ pub fn delete(c: &Conversation, others: &[Elsewhere], theirs: &[&str], trash: im
     let home = home_of(c, others);
     let shared = |id: &String| home.as_deref().is_some_and(|own| !others_by_that_name(c.agent, id, own, others).is_empty());
     let (both, own): (Vec<String>, Vec<String>) = [&[c.id.clone()][..], &was[..]].concat().into_iter().partition(shared);
-    let of = |ids: &[String]| if c.only_here() { Vec::new() } else { journal::of_sessions(c.agent, ids) };
+    let of = |ids: &[String]| if c.only_here() { journals::others(c) } else { journals::with(c.agent, ids, |_| true) };
     let chats = of(&own);
     if chats.iter().chain(&of(&both)).any(|(chat, _)| !theirs.contains(&chat.as_str()) && journal::held(chat)) {
         return Err(RUNNING.into());
@@ -103,10 +105,12 @@ fn beside(agent: &str, id: &str, path: &Path) -> Vec<PathBuf> {
     all
 }
 
-/// What `c` was as `id`, in the same folder of its agent.
-fn earlier(c: &Conversation, id: &str, others: &[Elsewhere]) -> Option<Conversation> {
-    let there = |(agent, home, profile): super::Place| if agent.name == c.agent && profile == c.profile { find_in(agent, &home?, &profile, id) } else { None };
-    places(others).into_iter().find_map(there).filter(|found| found.file != c.file)
+/// What `c` was as `id`, in the same folder of its agent: why, where that is
+/// not known now. It would come back once `c` is gone.
+fn earlier(c: &Conversation, id: &str, others: &[Elsewhere]) -> Result<Option<Conversation>, String> {
+    let place = places(others).into_iter().find(|(agent, _, profile)| agent.name == c.agent && *profile == c.profile);
+    let Some((agent, Some(home), profile)) = place else { return Ok(None) };
+    Ok(find_in(agent, &home, &profile, id)?.filter(|found| found.file != c.file))
 }
 
 #[cfg(test)]

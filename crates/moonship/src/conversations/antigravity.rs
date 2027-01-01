@@ -7,7 +7,9 @@ use crate::chat::js::J;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// How much of the file is read, from its end: it has hundreds of lines.
+/// How much of the file is read, from its end: it has hundreds of lines. More
+/// of it where that has too few conversations, as very long words fill it, and
+/// all of it for the one that is asked for.
 const HISTORY: u64 = 8 << 20;
 
 /// The conversation a line is of, and the message in it: none in one of no
@@ -31,7 +33,7 @@ pub(crate) fn named(id: &str, read: u64) -> (Option<String>, u64) {
         let told = J::parse_agent(line)?;
         message(&told).filter(|(of, _)| *of == id).and_then(|(_, words)| super::titled(words))
     };
-    (super::last_lines(&path, len, HISTORY).iter().filter(|line| line.contains(id)).find_map(title), len)
+    (super::last_lines(&path, len, HISTORY).unwrap_or_default().iter().filter(|line| line.contains(id)).find_map(title), len)
 }
 
 /// Its own folder.
@@ -40,12 +42,22 @@ pub(super) fn home() -> Option<PathBuf> {
     Some(home.join(crate::antigravity::FOLDER))
 }
 
-pub(super) fn read(home: &Path, _: &mut Memo, only: Option<&str>) -> Vec<Conversation> {
+pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conversation> {
     let path = home.join("history.jsonl");
-    let len = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+    let most = only.map_or(HISTORY, |_| u64::MAX);
+    let found = super::from_its_end(&path, most, |lines| typed(&path, &lines, only), |found| found.len() >= MOST);
+    let mut found: Vec<_> = memo.had("antigravity", found).unwrap_or_default().into_values().collect();
+    found.sort_by_key(|c| std::cmp::Reverse(c.used));
+    found.truncate(MOST);
+    found
+}
+
+/// The conversations in which these lines of the file at `path` were typed, or
+/// the one that is asked for.
+fn typed(path: &Path, lines: &[String], only: Option<&str>) -> HashMap<String, Conversation> {
     let mut found: HashMap<String, Conversation> = HashMap::new();
-    for line in super::last_lines(&path, len, HISTORY) {
-        let Some(told) = J::parse_agent(&line) else { continue };
+    for line in lines.iter().filter(|line| only.is_none_or(|only| line.contains(only))) {
+        let Some(told) = J::parse_agent(line) else { continue };
         let Some((id, words)) = message(&told).filter(|(id, _)| only.is_none_or(|only| only == *id)) else { continue };
         let (Some(at), Some(folder)) = (told.num("timestamp"), told.str("workspace")) else { continue };
         let at = at.max(0.0) as u64;
@@ -56,13 +68,10 @@ pub(super) fn read(home: &Path, _: &mut Memo, only: Option<&str>) -> Vec<Convers
             }
             None => {
                 let Some(title) = super::titled(words) else { continue };
-                found.insert(id.to_owned(), Conversation { agent: "antigravity", id: id.to_owned(), title, folder: folder.to_owned(), used: at, branch: String::new(), running: false, profile: String::new(), file: path.clone(), journal: None });
+                found.insert(id.to_owned(), Conversation { agent: "antigravity", id: id.to_owned(), title, folder: folder.to_owned(), used: at, branch: String::new(), running: false, profile: String::new(), file: path.to_owned(), journal: None });
             }
         }
     }
-    let mut found: Vec<_> = found.into_values().collect();
-    found.sort_by_key(|c| std::cmp::Reverse(c.used));
-    found.truncate(MOST);
     found
 }
 

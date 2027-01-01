@@ -12,6 +12,9 @@ pub struct Looked {
     pub chats: Vec<String>,
     /// Whose cannot be without a program that is not there: with which.
     pub needs: Vec<(String, String)>,
+    /// Of whom something is there and could not be read: of none, it is some
+    /// of the chats that were had there.
+    pub unread: Vec<Option<String>>,
 }
 
 impl Looked {
@@ -20,10 +23,11 @@ impl Looked {
     pub fn read(answer: &J) -> Option<Looked> {
         let J::Arr(agents) = answer.get("agents")? else { return None };
         let mut looked = Looked::default();
+        let text = |agent: &J, key: &str| agent.str(key).filter(|text| !text.is_empty() && text.len() <= 64 && !text.chars().any(char::is_control)).map(str::to_owned);
+        looked.unread.extend(answer.arr("unread").iter().map(|one| text(one, "title")));
         for agent in agents {
-            let text = |key| agent.str(key).filter(|text| !text.is_empty() && text.len() <= 64 && !text.chars().any(char::is_control)).map(str::to_owned);
-            let Some(title) = text("title") else { continue };
-            match text("needs") {
+            let Some(title) = text(agent, "title") else { continue };
+            match text(agent, "needs") {
                 Some(program) => looked.needs.push((title, program)),
                 None if agent.flag("chats") => looked.chats.push(title),
                 None => looked.whole.push(title),
@@ -32,11 +36,15 @@ impl Looked {
         Some(looked)
     }
 
-    /// What the computer `on` lacks to read them all, a sentence for each
-    /// agent.
+    /// What the computer `on` lacks to read them all, and what it could not
+    /// read, a sentence for each agent.
     pub fn lacks(&self, on: &str) -> Vec<String> {
         let on = called(on);
-        self.needs.iter().map(|(agent, program)| format!("{agent}’s conversations need {program} on {on}.")).collect()
+        let unread = self.unread.iter().map(|agent| match agent {
+            Some(agent) => format!("Some of {agent}’s conversations could not be read on {on}."),
+            None => format!("Some of the chats you had on {on} could not be read."),
+        });
+        self.needs.iter().map(|(agent, program)| format!("{agent}’s conversations need {program} on {on}.")).chain(unread).collect()
     }
 }
 
@@ -54,9 +62,10 @@ pub fn searched(answers: &[Answer]) -> Vec<String> {
     let whole: Vec<&Looked> = answers.iter().filter(|(.., short)| short.is_none()).filter_map(|(_, looked, _)| *looked).collect();
     let mut lines = Vec::new();
     if let Some((first, others)) = whole.split_first() {
-        // One that a computer could not read and does not say why of is not
+        // One that a computer could not read and does not say so of is not
         // said to be searched.
-        let everywhere = |agent: &&String| others.iter().all(|other| other.whole.contains(agent) || other.needs.iter().any(|(of, _)| of == *agent));
+        let says = |other: &Looked, agent: &String| other.needs.iter().any(|(of, _)| of == agent) || other.unread.iter().flatten().any(|of| of == agent);
+        let everywhere = |agent: &&String| others.iter().all(|other| other.whole.contains(agent) || says(other, agent));
         let names: Vec<&str> = first.whole.iter().filter(everywhere).map(String::as_str).collect();
         if !names.is_empty() {
             lines.push(format!("Searched: {}, and the chats you had here in the last 30 days.", names.join(", ")));
@@ -146,6 +155,12 @@ mod tests {
         let update = "Update Moonship on studio to search Pi and OpenCode there too.";
         assert_eq!(searched(&[("local", Some(&all), None), ("studio", None, None)]), [whole, update]);
         assert_eq!(searched(&[("studio", None, None)]), [update]);
+        // What was there and could not be read is said, of each and of the chats.
+        let some = J::parse(&format!(r#"{{"version":1,"unread":[{{"chats":true}},{{"name":"claude","title":"Claude Code"}}],"agents":[{}]}}"#, ALL.replace(r#"{"name":"claude","title":"Claude Code"},"#, ""))).unwrap();
+        let some = Looked::read(&some).unwrap();
+        let could_not = ["Some of the chats you had on studio could not be read.", "Some of Claude Code’s conversations could not be read on studio."];
+        assert_eq!(searched(&[("local", Some(&all), None), ("studio", Some(&some), None)]), [whole, could_not[0], could_not[1]]);
+        assert_eq!(left_out(&[("studio", Some(&some), None)]), could_not);
         // A database that could not be read there, and nobody knows why.
         let unread = looked(&ALL.replace(r#"{"name":"opencode","title":"OpenCode"},"#, ""));
         assert_eq!(searched(&[("local", Some(&all), None), ("studio", Some(&unread), None)]), ["Searched: Claude Code, Codex, Pi, Antigravity, and the chats you had here in the last 30 days."]);

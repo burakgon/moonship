@@ -2797,7 +2797,7 @@ mod tests {
         let mut whole: Vec<String> = ["Claude Code", "Codex", "Pi", "OpenCode", "Antigravity"].map(str::to_owned).to_vec();
         whole.retain(|agent| !needs || agent != "OpenCode");
         let needs = if needs { vec![("OpenCode".to_owned(), "sqlite3".to_owned())] } else { vec![] };
-        looked::Looked { whole, chats: chats.iter().map(|agent| (*agent).to_owned()).collect(), needs }
+        looked::Looked { whole, chats: chats.iter().map(|agent| (*agent).to_owned()).collect(), needs, unread: Vec::new() }
     }
 
     const SEARCHED: &str = "Searched: Claude Code, Codex, Pi, OpenCode, Antigravity, and the chats you had here in the last 30 days.";

@@ -867,6 +867,7 @@ Terminal %s
 Moonship %s.
 %s in “%s”
 A chat with %s
+A conversation with %s
 From Terminal
 %s -- --port
 %s --port

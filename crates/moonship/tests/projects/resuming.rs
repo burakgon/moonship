@@ -220,11 +220,16 @@ fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_throug
     assert_eq!(host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count(), terminals);
     host.ok(&["profiles", "remove", "codex@work"]);
     // Its profile gone, the folder is read no longer: what it keeps is
-    // not offered, and not found by one who still has its id.
+    // not offered, and not found by one who still has its id. What was a chat
+    // here is, by its own record.
     host.ok(&["close", &two.to_string()]);
     host.ok(&["close", &chat.to_string()]);
     host.ok(&["profiles", "remove", "claude@work"]);
-    until(|| host.ok(&["projects", "conversations"]) == format!(r#"{{"version":1,"conversations":[{}],{LOOKED}}}"#, listed("claude", ONE, "Mine", &orbit, 1_797_000_400_000, &format!("{CHAT}{}", runs(one)))));
+    let mine = listed("claude", ONE, "Mine", &orbit, 1_797_000_400_000, &format!("{CHAT}{}", runs(one)));
+    until(|| {
+        let list = host.ok(&["projects", "conversations"]);
+        list.matches(r#"{"agent":"#).count() == 2 && list.contains(&mine) && list.contains(&format!(r#"{CHAT},"journal":true{through}}}"#)) && ![TWO, HELD].iter().any(|id| list.contains(id))
+    });
     assert_eq!(host.fails(&["projects", "resume", "claude", TWO]), "moonship: That conversation is no longer there.\n");
     // Claude Code itself told to keep its own in another folder from now
     // on: what its usual folder keeps goes on there, not through that.
@@ -567,7 +572,11 @@ fn the_conversation_a_terminal_holds_is_looked_at_by_the_terminals_number() {
     assert!(look(one).starts_with(&told), "{}", look(one));
     let two = integer(&host.ok(&["projects", "resume", "claude", TWO, "chat"]), "terminal");
     until(|| host.run(&["projects", "conversation", &two.to_string()]).status.success());
-    assert!(look(two).contains(&format!(r#""id":"{TWO}","title":"Yeni seçici 🎨""#)), "{}", look(two));
+    // By what its agent calls it, also once the chat has all of it itself: that
+    // is what it is resumed by.
+    until(|| String::from_utf8_lossy(&host.run(&["chat", "read", &two.to_string(), "--json"]).stdout).contains("yeni seçiciyi"));
+    let told = look(two);
+    assert!(told.contains(&format!(r#""id":"{TWO}","title":"Yeni seçici 🎨""#)) && told.contains(&format!("claude --resume {TWO}")), "{told}");
     agent(&host.0, "gemini");
     chat_journal(&host.0, &orbit, GEMINI, "gemini", "g-1", &[(true, "Review the retry change"), (false, "The backoff doubles.")], 1_797_000_500_000, "");
     let three = integer(&host.ok(&["projects", "resume", "gemini", GEMINI, "chat"]), "terminal");
@@ -603,11 +612,17 @@ fn one_is_deleted_by_a_person_alone_and_what_is_its_own_lies_in_the_trash() {
     assert_eq!(host.fails(&["projects", "conversation-delete", "claude", ONE]), "moonship: This conversation is open in a tab. Close that first.\n");
     host.ok(&["close", &terminal]);
     until(|| !host.ok(&["projects", "conversations"]).contains(r#""terminal":"#));
+    // So did one that was gone back in, in which nothing was said since: it is
+    // that conversation. A copy of it in which something was is another.
+    let from = format!(r#","begun":"no","fork":{{"from":"{ONE}","at":"x"}}"#);
+    chat_journal(&host.0, &orbit, GEMINI, "claude", HELD, &[(true, "Fix the flaky bridge test")], 1_797_000_400_000, &from);
+    chat_journal(&host.0, &orbit, HERE, "claude", "aa3f5e4c-ad60-4b7c-9e9f-2a3b4c5d6e7f", &[(true, "Try it another way")], 1_797_000_100_000, &from.replace("no", "yes"));
+    assert!(!listed(GEMINI) && listed(HERE));
     let chats = || fs::read_dir(host.0.join(CHATS)).map_or(0, |all| all.flatten().filter(|file| file.path().extension().is_some_and(|ending| ending == "jsonl")).count());
     until(|| host.run(&["projects", "conversation-delete", "claude", ONE]).status.success());
     assert!(trash(&format!("{ONE}.jsonl")) && !listed(ONE) && gone("claude", ONE));
-    // Its chat here went as well, and the others are there.
-    assert_eq!(chats(), 0);
+    // Its chats here went as well, and the others are there.
+    assert!(chats() == 1 && listed(HERE) && !listed(GEMINI), "{}", host.ok(&["projects", "conversations"]));
     assert!(listed(TWO) && listed(&codex) && listed(AGY));
     assert_eq!(host.ok(&["projects", "conversation-delete", "codex", &codex]), r#"{"version":1,"deleted":"Rename the socket"}"#);
     assert!(gone("codex", &codex));
@@ -739,6 +754,86 @@ fn a_chat_had_through_a_profile_opens_again_through_it() {
     let new = || fs::read_dir(host.0.join(CHATS)).unwrap().flatten().filter(|entry| ![GEMINI, HERE].iter().any(|chat| entry.file_name().to_string_lossy().starts_with(chat))).find_map(|entry| fs::read_to_string(entry.path()).ok());
     until(|| new().is_some_and(|head| head.contains(r#""agent":"gemini""#) && head.contains(r#""through":"gemini@work""#)));
     host.ok(&["close", &begun]);
+}
+
+/// Claude Code deletes its own after a month, and a folder of theirs may be on a
+/// disk that is not there: what was said in the chats is here still.
+#[test]
+fn a_closed_chat_is_found_by_its_own_record_once_its_agent_has_nothing_of_it() {
+    let host = Host::new();
+    claude(&host.0);
+    let folder = host.0.join("project");
+    fs::create_dir_all(&folder).unwrap();
+    let folder = folder.to_str().unwrap();
+    fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{{folder:?}:{{"hasTrustDialogAccepted":true}}}}}}"#)).unwrap();
+    let used = 1_797_000_500_000;
+    let words = [(true, "Review the retry change"), (false, "The backoff doubles.")];
+    claude_conversation(&host.0, folder, ONE, words[0].1, "Review", used);
+    pi_conversation(&host.0, folder, PI, &words, used);
+    let codex = codex_conversation(&host.0, folder, "Review", used, 1);
+    let chats = [("claude", ONE, GEMINI), ("pi", PI, HERE), ("codex", codex.as_str(), "12341234123412341234123412341234")];
+    for (agent, session, chat) in chats {
+        chat_journal(&host.0, folder, chat, agent, session, &words, used, "");
+    }
+    let list = || host.ok(&["projects", "conversations"]);
+    let rows = |list: &str| list.matches(r#"{"agent":"#).count();
+    // By what its agent calls it, as long as that has it.
+    let before = list();
+    assert!(rows(&before) == 3 && chats.iter().all(|(_, session, chat)| before.contains(session) && !before.contains(chat)), "{before}");
+    let moved = |to: bool| {
+        for folder in [".claude/projects", ".pi/agent/sessions", ".codex/sessions"] {
+            let (there, away) = (host.0.join(folder), host.0.join(folder).with_extension("offline"));
+            if to { fs::rename(there, away) } else { fs::rename(away, there) }.unwrap();
+        }
+    };
+    moved(true);
+    let after = list();
+    assert_eq!(rows(&after), 3, "{after}");
+    for (agent, session, chat) in chats {
+        assert!(after.contains(&listed(agent, chat, words[0].1, folder, used, &format!(r#"{CHAT},"journal":true"#))), "{agent}: {after}");
+        // By either name, as who kept the one it had finds it.
+        for id in [session, chat] {
+            let look = host.ok(&["projects", "conversation", agent, id]);
+            assert!(look.contains(&format!(r#""id":"{chat}""#)) && look.contains(words[1].1), "{look}");
+            assert!(host.ok(&["chat", "read", &format!("{agent}:{id}")]).contains(words[1].1));
+        }
+    }
+    assert_eq!(found(&host.ok(&["projects", "conversations", "--with", "backoff"])).len(), 3);
+    // It opens as the chat it is.
+    let chat = integer(&host.ok(&["projects", "resume", "claude", ONE, "chat"]), "terminal");
+    until(|| String::from_utf8_lossy(&host.run(&["chat", "read", &chat.to_string(), "--json"]).stdout).contains(words[1].1));
+    assert_eq!(host.ok(&["projects", "resume", "claude", GEMINI]), format!(r#"{{"version":1,"terminal":{chat},"open":true}}"#));
+    host.ok(&["close", &chat.to_string()]);
+    until(|| !list().contains(r#""terminal""#));
+    // They are there again: each is that one again.
+    moved(false);
+    let again = list();
+    assert!(rows(&again) == 3 && chats.iter().all(|(_, session, chat)| again.contains(session) && !again.contains(chat)), "{again}");
+    // One that goes on in its agent's own program is open there, also as the
+    // chat it was: nothing else is started to write in it.
+    let own = integer(&host.ok(&["projects", "resume", "claude", ONE]), "terminal");
+    until(|| host.ok(&["read", &own.to_string()]).contains("Stand-in Claude Code in a terminal"));
+    moved(true);
+    let open = list();
+    assert_eq!(open.matches(&format!(r#"{CHAT},"journal":true,"terminal":{own}}}"#)).count(), 1, "{open}");
+    assert_eq!(host.ok(&["projects", "resume", "claude", GEMINI]), format!(r#"{{"version":1,"terminal":{own},"open":true}}"#));
+    assert_eq!(host.fails(&["projects", "conversation-delete", "claude", GEMINI]), "moonship: This conversation is open in a tab. Close that first.\n");
+}
+
+#[test]
+fn a_conversation_of_antigravity_is_found_however_much_was_typed_since() {
+    let host = Host::new();
+    let folder = host.0.join("project");
+    fs::create_dir_all(&folder).unwrap();
+    let folder = folder.to_str().unwrap();
+    agy_conversation(&host.0, folder, AGY, &[("Original", 1000)]);
+    let view = || host.ok(&["projects", "conversation", "antigravity", AGY]);
+    assert!(view().contains("Original"));
+    let paste = "x".repeat(32 << 10);
+    agy_conversation(&host.0, folder, TWO, &vec![(paste.as_str(), 2000); 257]);
+    assert!(view().contains("Original"));
+    let list = host.ok(&["projects", "conversations"]);
+    assert!(list.contains(AGY) && list.contains(TWO), "{list}");
 }
 
 /// What was left open in one that cannot go on is settled by the program that

@@ -926,6 +926,16 @@ closed. Such a chat opens again as it was. Where its agent cannot load an
 earlier conversation, you can still read it, and what you write next begins
 one anew.
 
+A chat you had here with another agent is there for as long, also where that
+agent has nothing of it any more: Claude Code deletes its own after a month, and
+a folder may lie on a disk that is not there (from 0.62). It is listed by
+Moonship’s record of it then, found by what was said in it, and opens again as
+the chat it was.
+
+Where some of an agent’s conversations are there and cannot be read, the list
+says of which agent and on which computer, and asks for them again the next time
+(from 0.62). One of them is not said to be gone for that.
+
 OpenCode keeps its conversations in a database, which Moonship reads through
 the program `sqlite3`. A Mac has it; on Linux it comes with the package
 `sqlite3`, called `sqlite` on Fedora and Arch. Without it, Search says that
@@ -1242,8 +1252,13 @@ moonship projects remove FOLDER [--look | KEY]
   copy, and is listed once (from 0.55.1): what was said after that point is found
   by `--with`, and goes to the Trash with the copy. `"journal":true` is on a chat
   known only from Moonship's own journal of it (`gemini`, `qwen`, `auggie`,
-  `kimi`, `cline`, `droid`): its `id` is the chat's, and it opens as a chat
-  alone.
+  `kimi`, `cline`, `droid`, and from 0.62 any other whose agent has it no longer):
+  its `id` is the chat's, and it opens as a chat alone. By what its agent called
+  it, it is found as well, and where that is open in a Terminal, also in the
+  agent's own program, `terminal` says so and `resume` leads there.
+  `"unread":[{"name":"claude","title":"Claude Code"},{"chats":true}]` (from 0.62)
+  stands before `agents` where some of theirs, or of the chats had here, are there
+  and could not be read this time: the next answer tries them again.
 - `conversations --with WORDS` answers those in whose messages every one of
   the words stands (`"two words"` together), each with up to three lines:
   `"hits":[{"you":true,"at":2,"line":"…","spots":[[9,15]]}]`, where `you` is
@@ -1287,7 +1302,8 @@ moonship projects remove FOLDER [--look | KEY]
   is kept beside it of the same conversation, the chats that went on with it
   and their checkpoints. It answers `{"version":1,"deleted":"TITLE"}`, with the
   paths in `left` that could not go there. Where the record itself cannot,
-  nothing is changed.
+  nothing is changed, nor where what it was before cannot be read just now
+  (from 0.62): that would stand in the list again in its place.
 - `resume` opens a conversation in its own folder with its agent's own
   command, or as a chat with `chat`, and answers the Terminal as `open` does,
   with `"open":true` where it was open already. It refuses one that runs

@@ -81,7 +81,7 @@ fn what_came_from_a_conversation_is_told_with_its_name_and_where_it_is() {
     // Of others.
     kept.chat(7, head("claude", "z", "Not this").with("from", from("0000000000000000000000000000000b", "another", "fork")), &[BEGAN, &asked("Hm")], 5);
     let here = Here::of(&[(12, "", &fork)]);
-    let gone = |_: &str, id: &str| (id != "other").then(|| record(id, "What its agent calls it", 0));
+    let gone = |_: &str, id: &str| Ok((id != "other").then(|| record(id, "What its agent calls it", 0)));
     let holds = Journal::open(&kept.folders[0].join(format!("{open}.jsonl"))).unwrap();
     let told = look(&of(PARENT, SESSION), &kept.folders, &here, &gone);
     assert_eq!(
@@ -102,7 +102,7 @@ fn what_came_from_a_conversation_is_told_with_its_name_and_where_it_is() {
     assert_eq!(counts(), r#"{"fork":1,"side":1,"continue":1,"own":1}"#);
     assert!(!said_in(&kept.folders[0].join(format!("{open}.jsonl"))));
     // One that went on elsewhere since goes by the name it has there.
-    let since = |_: &str, id: &str| (id == "side").then(|| record(id, "Why the lexer is slow", now()));
+    let since = |_: &str, id: &str| Ok((id == "side").then(|| record(id, "Why the lexer is slow", now())));
     assert_eq!(rows(&look(&of(PARENT, SESSION), &kept.folders, &here, &since))[1], "side “Why the lexer is slow” session=side ended");
 }
 
@@ -116,18 +116,21 @@ fn a_conversation_says_what_it_began_from_whatever_became_of_that() {
     let fork = kept.chat(1, head("claude", "fork", "Fork of Mend the parser").with("from", from(PARENT, SESSION, "fork")), &[BEGAN, &asked("And the lexer?")], 100);
     let mut asks = of(&fork, "fork");
     asks.from = Some(from(PARENT, SESSION, "fork"));
-    let nowhere = |_: &str, _: &str| None;
+    let nowhere = |_: &str, _: &str| Ok(None);
     let before = |told: &J| told.get("from").map(J::text);
     // Gone, with the name that it had.
     let none = Here::of(&[]);
     assert_eq!(before(&look(&asks, &kept.folders, &none, &nowhere)).unwrap(), format!(r#"{{"chat":"{PARENT}","as":"fork","at":"i4","agent":"claude","name":"Mend the parser","ended":true,"gone":true}}"#));
+    // Nobody can tell now whether it is: it may be opened.
+    let unread = |_: &str, _: &str| Err("Permission denied".to_owned());
+    assert_eq!(before(&look(&asks, &kept.folders, &none, &unread)).unwrap(), format!(r#"{{"chat":"{PARENT}","as":"fork","at":"i4","agent":"claude","name":"Mend the parser","ended":true,"session":"{SESSION}"}}"#));
     // In its agent's own program, in a Terminal.
     let there = Here::of(&[(7, "claude", SESSION)]);
     let told = look(&asks, &kept.folders, &there, &nowhere);
     assert_eq!((told.get("from").unwrap().num("terminal"), told.get("from").unwrap().flag("ended")), (Some(7.0), false));
     // A chat of its own, by the name it has by now.
     kept.chat(10, head("claude", SESSION, "Mend the parser"), &[ABOVE, r#"{"title":"The last line"}"#], 50);
-    let told = look(&asks, &kept.folders, &none, &|_, id| Some(record(id, "Not newer", 0)));
+    let told = look(&asks, &kept.folders, &none, &|_, id| Ok(Some(record(id, "Not newer", 0))));
     let parent = told.get("from").unwrap();
     assert_eq!((parent.str("name"), parent.flag("ended"), parent.flag("gone")), (Some("The last line"), true, false));
     // And once the copy itself was opened anew, as another chat.

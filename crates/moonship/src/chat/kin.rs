@@ -34,8 +34,9 @@ pub struct Of {
     pub from: Option<J>,
 }
 
-/// Looks a conversation up as its agent keeps it.
-type Find<'a> = &'a dyn Fn(&str, &str) -> Option<Conversation>;
+/// Looks a conversation up as its agent keeps it: why, where nobody can tell
+/// now whether it is there.
+type Find<'a> = &'a dyn Fn(&str, &str) -> Result<Option<Conversation>, String>;
 
 /// As `{"do":"kin"}` is answered.
 pub fn told(of: &Of) -> J {
@@ -177,7 +178,7 @@ fn copies(folders: &[PathBuf]) -> Vec<Copy> {
         let from = journal::head(&path)?.get("from").filter(|from| matches!(from, J::Obj(_)))?.clone();
         Some(Copy { chat, path, from })
     };
-    journal::all(folders).into_iter().filter_map(copy).collect()
+    journal::all(folders).0.into_iter().filter_map(copy).collect()
 }
 
 /// What the journal of a chat tells of it now.
@@ -244,7 +245,9 @@ impl Kept {
         let id = Some(session).filter(|id| !id.is_empty() && conversations::look::by_command(agent)).or_else(|| Some(chat).filter(|chat| conversations::can_be(agent, chat) && !conversations::look::by_command(agent)));
         let terminal = here.terminal(agent, chat).or_else(|| here.terminal(agent, id?));
         // Its agent knows what became of it since it was a chat here.
-        let found = id.and_then(|id| find(agent, id));
+        let found = id.map_or(Ok(None), |id| find(agent, id));
+        let gone = matches!(found, Ok(None));
+        let found = found.ok().flatten();
         let (since, running) = found.as_ref().map_or((false, false), |found| (self.used == 0 || found.used > self.used + 60_000, found.running));
         let theirs = found.as_ref().map(|found| found.title.clone());
         let name = if since { theirs.or_else(|| self.name()) } else { self.name().or(theirs) };
@@ -272,7 +275,7 @@ impl Kept {
         }
         match id {
             // Its agent has it no more: there is nothing to open.
-            _ if !open && found.is_none() => row.set("gone", true),
+            _ if !open && gone => row.set("gone", true),
             Some(id) => row.set("session", id),
             None => {}
         }

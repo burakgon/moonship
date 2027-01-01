@@ -227,13 +227,20 @@ pub(crate) fn begun(id: &str) -> Option<u64> {
 /// to it, as they are kept by the day where one was, each with its
 /// conversation: there is one once something was said.
 pub(crate) fn records(home: &Path, ms: u64) -> impl Iterator<Item = (String, PathBuf)> {
+    days(home, ms).into_iter().filter_map(|folder| std::fs::read_dir(folder).ok()).flatten().flatten().filter_map(|entry| record(&entry))
+}
+
+/// The folders these are in, that of the day `ms` is in first.
+pub(crate) fn days(home: &Path, ms: u64) -> [PathBuf; 3] {
     let day = ms / 86_400_000;
-    let folders = [day, day + 1, day.saturating_sub(1)].map(crate::crash::civil).map(|(year, month, day)| home.join(format!("sessions/{year:04}/{month:02}/{day:02}")));
-    folders.into_iter().filter_map(|folder| std::fs::read_dir(folder).ok()).flatten().flatten().filter_map(|entry| {
-        let name = entry.file_name().into_string().ok()?;
-        let id = name.strip_prefix("rollout-")?.get("2026-12-17T20-43-40-".len()..)?.get(..36)?;
-        resume::uuid(id).then(|| (id.to_owned(), entry.path()))
-    })
+    [day, day + 1, day.saturating_sub(1)].map(crate::crash::civil).map(|(year, month, day)| home.join(format!("sessions/{year:04}/{month:02}/{day:02}")))
+}
+
+/// The conversation a file in one of these is a record of, by its name.
+pub(crate) fn record(entry: &std::fs::DirEntry) -> Option<(String, PathBuf)> {
+    let name = entry.file_name().into_string().ok()?;
+    let id = name.strip_prefix("rollout-")?.get("2026-12-17T20-43-40-".len()..)?.get(..36)?;
+    resume::uuid(id).then(|| (id.to_owned(), entry.path()))
 }
 
 /// Whether the Codex at `home` keeps the record of conversation `id`, whatever
