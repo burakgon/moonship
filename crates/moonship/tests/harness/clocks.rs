@@ -13,6 +13,8 @@ use std::{
 const THEIRS: &[(&str, usize)] = &[
     // What is not to come from a voice that was stopped.
     ("src/app/aloud/linux/tests.rs", 1),
+    // For how long a race of two is run again and again, and not for what.
+    ("src/app/connection/not_yet.rs", 1),
     // How long a chat's line has been lost, as its clock tells it.
     ("src/app/talk/earlier.rs", 1),
     ("src/app/talk/turns.rs", 1),
