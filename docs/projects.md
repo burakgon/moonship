@@ -1692,7 +1692,8 @@ and by what each agent is opened again in its conversation. `list`,
 `notifications` and `restore.turned` hold what was done to their rows, the
 notifications and what went to a project. After a restart all four wait in
 `restore.waits`, in a folder for each restart, until every tab of it is back,
-and go a moment later. What cannot be read then waits there too, as
+and go a moment later. Until then `back` in there says which of them are. What
+cannot be read then waits there too, as
 `unread-1`, and is read again each time Moonship opens. What is damaged is kept
 for good as `restore.aside-1`, and the notifications say so once. `.flushed`
 behind a name is what the disk has for sure, which is read where the file

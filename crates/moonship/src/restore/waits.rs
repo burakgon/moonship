@@ -99,7 +99,7 @@ pub struct Waits {
 pub fn waits(path: &Path, mine: Owner, took: &Took) -> Waits {
     let mut waits = Waits { took: took.clone(), ..Waits::default() };
     let mut found = Vec::new();
-    let mut see = |at: Option<PathBuf>, file: &Path| match look(file) {
+    let mut see = |at: Option<PathBuf>, file: &Path, says: Found| match says {
         Found::Nothing => {}
         Found::Unread(why) => waits.unread.push(format!("{}: {why}", crate::projects::tools::tilde(file))),
         Found::Damaged => waits.damaged.push(file.to_owned()),
@@ -110,14 +110,20 @@ pub fn waits(path: &Path, mine: Owner, took: &Took) -> Waits {
     // the other.
     let there = path.exists();
     if there {
-        see(None, path);
+        see(None, path, look(path));
     }
     let folders = folders(path);
     for folder in folders.iter().flatten() {
-        see(Some(folder.clone()), &folder.join(RESTORE));
+        let file = folder.join(RESTORE);
+        // While that does not read, any of them may be back.
+        let says = noted(folder).map_or_else(Found::Unread, |back| {
+            back.into_iter().for_each(|(owner, ids)| waits.took.entry(owner).or_default().extend(ids));
+            look(&file)
+        });
+        see(Some(folder.clone()), &file, says);
     }
     if !there {
-        see(None, path);
+        see(None, path, look(path));
     }
     if let Err(e) = folders {
         waits.unread.push(format!("{}: {e}", crate::projects::tools::tilde(&beside(path, WAITS))));
@@ -147,6 +153,41 @@ pub fn waits(path: &Path, mine: Owner, took: &Took) -> Waits {
     }
     waits.sessions.sort_by_key(|session| session.saved.owner.1);
     waits
+}
+
+/// The file in the folder of a session that says which of it is back, where some
+/// of it waits on. The file of the Keeper that took them in says so too, but a
+/// version of before that writes that one knows nothing of these folders: with
+/// the next one after it all of the session would come back once more.
+const BACK: &str = "back";
+
+/// What that of `folder` says: nothing where there is none, or it is damaged. An
+/// error is why it does not read now.
+fn noted(folder: &Path) -> Result<Took, String> {
+    let at = folder.join(BACK);
+    match super::held(&at) {
+        Err(e) if e.kind() != io::ErrorKind::InvalidData => Err(crate::store::whose::why(&at, &e)),
+        bytes => Ok(bytes.ok().flatten().filter(|bytes| super::whole(bytes)).and_then(|bytes| {
+            let mut r = crate::wire::Reader(&bytes[4..]);
+            (r.u8()? == super::VERSION).then(|| super::read_took(&mut r))?
+        }).unwrap_or_default()),
+    }
+}
+
+/// Notes in `folder` that `ids` of `owner` are back.
+fn note(folder: &Path, owner: Owner, ids: &BTreeSet<u32>) {
+    let Ok(mut all) = noted(folder) else { return };
+    let back = all.entry(owner).or_default();
+    if ids.is_subset(back) {
+        return;
+    }
+    back.extend(ids);
+    let mut w = crate::wire::Writer::default();
+    super::write_took(w.tag(super::VERSION), &all);
+    let to = folder.join(BACK);
+    if let Err(e) = super::write(&to, &w.finish()).and_then(|()| flush_file(&to)) {
+        eprintln!("moonship: cannot note in {} what is back: {e}", folder.display());
+    }
 }
 
 /// All that the files of those that wait say, and that of the one at `path`, as
@@ -315,6 +356,7 @@ pub(super) fn clear(path: &Path) {
             Found::Saved(saved) => {
                 let took = own.took.get(&saved.owner);
                 if !saved.layout.terminals().iter().all(|id| took.is_some_and(|took| took.contains(id))) {
+                    took.into_iter().for_each(|took| note(&folder, saved.owner, took));
                     continue;
                 }
                 // What was flushed last goes first: alone it would be taken for
@@ -489,6 +531,38 @@ mod tests {
             assert_eq!((now.sessions.len(), now.unread.len(), &now.took), (0, 1, &took), "{}", shut.display());
         }
         assert_eq!(told(&path), [(50, vec![2])]);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// A person goes back to a version of before for a while, which writes the file
+    /// as if nothing waited. One tab of three waits on all the time.
+    #[test]
+    fn what_is_back_is_so_also_behind_a_version_that_does_not_know_what_waits() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = lab("noted");
+        write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
+        make_way(&path, MINE).unwrap();
+        write(&path, &tabs(MINE, &[1, 2], &[(BEFORE, &[1, 3])])).unwrap();
+        flush(&path).unwrap();
+        clear(&path);
+        assert_eq!(told(&path), [(50, vec![2])]);
+        for ids in [&[1, 2][..], &[1, 2, 4]] {
+            write(&path, &tabs(MINE, ids, &[])).unwrap();
+            flush(&path).unwrap();
+            clear(&path);
+            assert_eq!(told(&path), [(50, vec![2])]);
+        }
+        // While that does not read, nobody knows which of them are.
+        let back = folders(&path).unwrap().remove(0).join(BACK);
+        std::fs::set_permissions(&back, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let now = waits(&path, MINE, &Took::new());
+        assert_eq!((now.sessions.len(), now.unread.len()), (0, 1));
+        std::fs::set_permissions(&back, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // The last one is back as well.
+        write(&path, &tabs(MINE, &[1, 2, 4, 5], &[(BEFORE, &[1, 2, 3])])).unwrap();
+        flush(&path).unwrap();
+        clear(&path);
+        assert_eq!(beside_it(&path), ["restore", "restore.flushed"]);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

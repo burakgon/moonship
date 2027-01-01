@@ -390,7 +390,7 @@ fn with_names(ms: &Moonship) -> String {
 }
 
 /// A person whose Moonship ended as it opened a tab goes back to the version
-/// before.
+/// before, and comes again with a later one.
 #[test]
 #[ignore = "builds an older release from local history"]
 fn a_version_of_before_has_the_tabs_as_they_were_though_one_was_given_up() {
@@ -405,6 +405,16 @@ fn a_version_of_before_has_the_tabs_as_they_were_though_one_was_given_up() {
         let back = with_names(&ms);
         if back != before {
             wrong.push(format!("gone back, by a handoff {handoff}: {before} is {back}"));
+        }
+        // What that one writes says nothing of who is back.
+        let id = ms.open(&["cat"]);
+        ms.ok(&["rename", &id, "since"]);
+        ms.ok(&["layout"]);
+        ms.install_update();
+        ms.ok(&["handoff"]);
+        let restored = ms.ok(&["restore"]);
+        if restored.lines().count() != 1 {
+            wrong.push(format!("forward again: {restored:?} came back, {}", with_names(&ms)));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
