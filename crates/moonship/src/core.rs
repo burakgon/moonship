@@ -1138,16 +1138,22 @@ impl Core {
         }
         let top = t.pid;
         let kept = self.layout.resumes_by(id).filter(|&(pid, told)| told.time == 0 && sys::process(pid).is_some()).find_map(|(pid, told)| Some((pid, antigravity::resumes(&told.argv)?)));
-        let (known, pid) = match kept {
-            Some((pid, known)) => (Some(known), pid),
-            None => {
-                let Some(pid) = Self::front_of(top).and_then(antigravity::in_front) else { return };
+        // Of two it is the one in front, where Ctrl-Z stopped the other.
+        let stands = |pid: Pid| sys::process(pid).is_some_and(|process| process.group == process.foreground);
+        let other = match &kept {
+            Some((pid, _)) if stands(*pid) => None,
+            _ => Self::front_of(top).and_then(antigravity::in_front),
+        };
+        let (known, pid) = match (other, &kept) {
+            (Some(pid), _) => {
                 // One that tells by itself knows best.
                 if self.layout.resume(id, pid).is_some() {
                     return;
                 }
                 (None, pid)
             }
+            (None, Some((pid, known))) => (Some(known), *pid),
+            (None, None) => return,
         };
         let talks = self.layout.talks();
         let (shows, server) = antigravity::shows(pid).unzip();
@@ -1158,11 +1164,14 @@ impl Core {
             // It leaves: no chat any more, but what it showed is kept for its
             // grace, should the computer go down.
             None => self.layout.serves(pid, false),
-            Some(shows) if known.as_ref() != Some(&shows) => {
+            Some(shows) if known != Some(&shows) => {
                 self.memory_changed = true;
                 self.restore_changed = true;
                 self.changed.insert(id);
                 self.layout.forget_resumes(pid, |_| true);
+                if let Some((stopped, _)) = kept.as_ref().filter(|(kept, _)| *kept != pid) {
+                    self.layout.forget_resumes(*stopped, |_| true);
+                }
                 if let Some(process) = sys::process(pid)
                     && self.hear_end(pid)
                 {

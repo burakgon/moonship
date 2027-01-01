@@ -420,6 +420,47 @@ fn the_chat_of_an_antigravity_ends_with_it_and_what_it_showed_is_kept_for_a_mome
     assert!(first.join("\n").contains("You said: hello from 1") && !listed(&ms, &back[0]));
 }
 
+/// Somebody stops one with Ctrl-Z and begins another in the same tab: that is
+/// the one they work in, until they go back to the first.
+#[test]
+fn of_two_antigravities_in_one_tab_the_one_in_front_comes_back() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/agy"), include_str!("agy.pl").as_bytes());
+    let id = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    let begins = |n: usize| {
+        ms.ok(&["write", &id, "agy\r"]);
+        ms.wait_for_screen(&id, |rows| rows.iter().filter(|row| row.trim() == "Stand-in Antigravity in a terminal").count() == n);
+    };
+    // Whether the file of the tabs names the conversation in which that was said.
+    let kept = |words: &str| {
+        let all = std::fs::read_dir(ms.dir.join("home/.gemini/antigravity-cli/conversations")).unwrap().map(|entry| entry.unwrap().path());
+        let its = all.filter(|path| std::fs::read_to_string(path).is_ok_and(|said| said.contains(words))).find_map(|path| Some(path.file_stem()?.to_str()?.to_owned()));
+        let file = std::fs::read(ms.dir.join("state/restore")).unwrap_or_default();
+        its.is_some_and(|its| String::from_utf8_lossy(&file).contains(&its))
+    };
+    let first_is = |is: bool| assert!(comes(|| [kept("the first"), kept("the second")] == [is, !is]), "first: {}, second: {}", kept("the first"), kept("the second"));
+    begins(1);
+    say(&ms, &id, "the first", "• You said: the first", 1);
+    first_is(true);
+    ms.ok(&["write", &id, "\u{1a}"]);
+    ms.wait_for_screen(&id, at_prompt);
+    begins(2);
+    say(&ms, &id, "the second", "• You said: the second", 1);
+    first_is(false);
+    // What it shows is told of that one from then on.
+    ms.ok(&["write", &id, "\u{1a}"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["write", &id, "fg %1\r"]);
+    say(&ms, &id, "the first again", "• You said: the first again", 1);
+    first_is(true);
+    ms.reboot();
+    let back = ms.ok(&["restore"]).trim().to_owned();
+    talks(&ms, &back);
+    let (_, shown) = Client::reach(&ms, &back);
+    assert!(shown.join("\n").contains("You said: the first again"));
+}
+
 #[test]
 fn a_long_conversation_with_antigravity_is_told_from_its_end() {
     let ms = agents();
