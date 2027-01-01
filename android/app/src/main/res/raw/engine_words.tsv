@@ -76,14 +76,6 @@ Something you wrote here before was not sent, and cannot be read now: %s.	Burada
 Moonship looks for it again.	Moonship ona yeniden bakacak.
 Something you wrote here before was not sent, and its file is damaged.	Burada daha önce yazdığınız bir şey gönderilmedi ve dosyası hasarlı.
 It is kept as %s.	%s olarak saklanıyor.
-Cannot read %1$s: %2$s.	%1$s okunamıyor: %2$s.
-%s leads to a file that is not there now.	%s şu an orada olmayan bir dosyaya götürüyor.
-%s would be too large to be read again.	%s yeniden okunamayacak kadar büyük olurdu.
-%s can only be read.	%s yalnızca okunabiliyor.
-Another program is changing %s.	%s dosyasını başka bir program değiştiriyor.
-Moonship could not write %s so that it reads the same again.	Moonship %s dosyasını aynı şekilde yeniden okunacak biçimde yazamadı.
-Please report it.	Lütfen bunu bildirin.
-Cannot write %1$s: %2$s.	%1$s yazılamıyor: %2$s.
 It works now: stop it first.	Şu an çalışıyor: önce durdurun.
 It goes on in the Terminal now: bring the chat back first.	Şu an Terminal’de sürüyor: önce sohbeti geri getirin.
 It goes on here as its own program; a window or a phone can bring the chat back.	Burada kendi programı olarak sürüyor; bir pencere ya da telefon sohbeti geri getirebilir.
@@ -3088,14 +3080,6 @@ The file that has them was damaged. What could be read of it is back.	Onları tu
 %s tabs are not back yet	%s sekme henüz geri gelmedi
 Nothing of it is lost: Moonship tries again the next time it opens.	Hiçbiri kaybolmadı: Moonship bir sonraki açılışında yeniden dener.
 Moonship ended each time it opened it.	Moonship onu her açtığında kapandı.
-Cannot read %1$s: %2$s.	%1$s okunamıyor: %2$s.
-Cannot write %1$s: %2$s.	%1$s yazılamıyor: %2$s.
-%s leads to a file that is not there now.	%s şu an yerinde olmayan bir dosyaya gidiyor.
-%s would be too large to be read again.	%s yeniden okunamayacak kadar büyük olurdu.
-%s can only be read.	%s yalnızca okunabiliyor.
-Another program is changing %s.	Başka bir program şu an şunu değiştiriyor: %s.
-Moonship could not write %s so that it reads the same again.	Moonship şunu yeniden aynı okunacak şekilde yazamadı: %s.
-Please report it.	Lütfen bunu bildirin.
 What was kept of the agent that sleeps there cannot be read now.	Orada uyuyan ajanın saklanmış ekranı ve konuşması şu an okunamıyor.
 What runs goes on, but after a restart the tabs opened since would be missing.	Çalışanlar sürer, ama yeniden başlatınca bu andan sonra açılan sekmeler eksik olur.
 Moonship tries again by itself.	Moonship kendiliğinden yeniden dener.

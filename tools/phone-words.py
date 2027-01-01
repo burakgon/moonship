@@ -180,11 +180,18 @@ class Table:
         return False
 
 
+# What has more than one row in a table, as where two branches brought it: a
+# phone says the last, and whoever changes the first wonders.
+TWICE = set()
+
+
 def android():
     rows = {}
     for line in ANDROID.read_text(encoding="utf-8").split("\n"):
         english, tab, turkish = line.partition("\t")
         if tab and not line.startswith("#"):
+            if english in rows:
+                TWICE.add(english)
             rows[english] = turkish
     return rows
 
@@ -194,6 +201,8 @@ def iphone():
     plain = lambda text: re.sub(r"%(\d+\$)?@", lambda place: "%" + (place[1] or "") + "s", text.replace('\\"', '"').replace("\\\\", "\\"))
     for line in IPHONE.read_text(encoding="utf-8").split("\n"):
         if row := re.fullmatch(r'"((?:[^"\\]|\\.)*)" = "((?:[^"\\]|\\.)*)";', line):
+            if plain(row[1]) in rows:
+                TWICE.add(plain(row[1]))
             rows[plain(row[1])] = plain(row[2])
     return rows
 
@@ -318,6 +327,9 @@ def main():
     if apart:
         print(f"Not the same in {ANDROID.name} and {IPHONE.name}:")
         print("\n".join("  " + key for key in apart))
+    if TWICE:
+        print("More than one row in a table has these. Leave one:")
+        print("\n".join("  " + key for key in sorted(TWICE)))
     missing = list(unsaid())
     if missing:
         print("A phone in Turkish would say these in English. Give each a row in both tables, or a line in")
@@ -332,7 +344,7 @@ def main():
     if unfound:
         print("The iPhone does not find these: write %@ in the key, and the numbers (%1$@) in the Turkish alone:")
         print("\n".join("  " + key for key in unfound))
-    if apart or missing or own or unfound:
+    if apart or TWICE or missing or own or unfound:
         raise SystemExit(1)
     print(f"Turkish • {len(ours)} rows, the same on both phones, and none missing; their own sentences alike")
 
