@@ -254,6 +254,11 @@ pub fn check(source: &Source) -> Result<Option<Release>, String> {
     Ok((release.version > Version::current()).then_some(release))
 }
 
+/// The newest that is public, for one who waits for that to quit.
+pub fn newest_soon(source: &Source) -> Result<Version, String> {
+    Release::parse(&shared::soon(&source.feed, source.protocols)?).map(|release| release.version).ok_or("the feed tells no version and address".into())
+}
+
 /// Checks that `app` is a newer Moonship, signed as `source` trusts: its
 /// version.
 fn verify(source: &Source, app: &Path, expected: Version) -> Result<Version, String> {

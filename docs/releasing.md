@@ -31,6 +31,21 @@ The tests that open windows and begin agents are for whoever changes what they a
 
 The version's commit goes onto main first. Others may land on top of it while the release is still being made: it stays the commit that was tried. The files lie in a draft that nobody sees until the last step. That step compares every size and sum with GitHub's, sets the tag and opens the release.
 
+## When one that is out is no good
+
+    tools/release.py recall 0.42.0
+
+Everybody gets the one before it again. All three that bring a Moonship up to date, the Mac's App, the Linux package and a server's program, ask for the latest release and for nothing else. So the one before is made the latest, the broken one becomes a draft that nobody sees, and then each of the three lists is asked for as a computer asks for it, until it names the one before and the files that it names are there. GitHub can take some minutes for that, and the command waits. Where it was cut off, or stops and says why, it can be said again. Only the last release can be taken back, by its number, and not while another is made.
+
+Who gets what then:
+
+- A computer whose person pressed nothing has most likely not taken it: a release comes by itself only once it has been public for twelve hours. So look at a new one in that time.
+- One that has fetched it and installs it at quit asks once more before it does, and leaves it.
+- One that has it keeps it, and nothing puts it back to an older one. So the next release mends it, soon, and has a higher number. It is made from the one before the broken one: what is in `target/parity/releases/recalled` counts as never released.
+- One on which it did not start has the one before already, by itself.
+
+The tag of the broken one stays, as what it names was public.
+
 ## Packages while the commit is tried
 
     tools/release.py 0.42.0 --of TREE
@@ -41,7 +56,7 @@ takes the commit that TREE stands on, where that is the version's own, before ma
 
     tools/release.py 0.42.0 --trial look --notes notes.txt
 
-makes the packages of the commit you are on, with a key of their own that no installed Moonship trusts, and ends there. `python3 -I tools/test-release.py` goes the whole way to a public release against a GitHub of its own, `python3 -I tools/test-road.py` tries what runs the steps, and `tools/test-land.py` what brings a branch onto main.
+makes the packages of the commit you are on, with a key of their own that no installed Moonship trusts, and ends there. `python3 -I tools/test-release.py` goes the whole way to a public release, and back from it, against a GitHub of its own, `python3 -I tools/test-road.py` tries what runs the steps, and `tools/test-land.py` what brings a branch onto main.
 
 ## What it needs
 
@@ -58,3 +73,4 @@ An Apple silicon Mac with the Developer ID in its keychain, `notarytool`'s login
 | `update-mac`, `update-linux`, `computers` | the proofs: the last release takes this one, and other computers take their program from it |
 | `long` | the longer proofs, such as two versions side by side: each with the paths it is about, and a release runs it only where it changes one of them |
 | `own-mac` | what updates your own Mac at the end |
+| `address`, `patience` | where what was taken back is asked for, and for how many seconds: GitHub and ten minutes where they are not given |

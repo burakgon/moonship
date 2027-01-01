@@ -5,7 +5,9 @@
 Git, main, the tags and the commit are real, in clones of this repository; GitHub's releases are a stand-in
 that keeps them in a file. What takes minutes (compilers, Apple, the tests) leaves small files in its place.
 """
+import contextlib
 import fcntl
+import io
 import json
 import pathlib
 import re
@@ -23,7 +25,7 @@ from land import content, git  # noqa: E402
 from road import Stop  # noqa: E402
 
 GH = '''#!/usr/bin/python3 -I
-import fcntl, hashlib, json, pathlib, sys
+import fcntl, hashlib, json, pathlib, subprocess, sys
 one_at_a_time = open(__file__); fcntl.flock(one_at_a_time, fcntl.LOCK_EX)
 state = pathlib.Path(__file__).with_name("github.json"); all = json.loads(state.read_text()); words = sys.argv[1:]
 def after(name): return words[words.index(name) + 1] if name in words else None
@@ -37,12 +39,22 @@ if kind == "create":
 if kind in ("create", "edit"):
     if after("--title"): one.update(name=after("--title"), body=pathlib.Path(after("--notes-file")).read_text(), target=after("--target"))
     if "--draft=false" in words: one["isDraft"] = False
+    if "--draft=true" in words: one["isDraft"] = True
+    if "--latest" in words: all["latest"] = tag
 if kind == "upload":
     if all["hiccups"]: all["hiccups"] -= 1; state.write_text(json.dumps(all)); sys.exit("the connection was reset")
     for path in map(pathlib.Path, words[3:words.index("--clobber")]):
         whole = path.read_bytes()[: -1 if path.name == all["spoils"] else None]
+        lies = pathlib.Path(__file__).with_name("lies") / tag / path.name; lies.parent.mkdir(parents=True, exist_ok=True); lies.write_bytes(whole)
         one["assets"] = [a for a in one["assets"] if a["name"] != path.name] + [{"name": path.name, "size": len(whole), "digest": "sha256:" + hashlib.sha256(whole).hexdigest(), "state": "uploaded"}]
 state.write_text(json.dumps(all))
+# What whoever has no login gets: the files of each release that is out, and of the latest under a name that stays. That one may say for a while what it said before.
+public = pathlib.Path(__file__).with_name("public")
+for place in ("download", "latest"): (public / place).mkdir(parents=True, exist_ok=True)
+for name, it in all["releases"].items():
+    at = public / "download" / name; at.unlink(missing_ok=True)
+    if not it["isDraft"]: at.symlink_to(public.with_name("lies") / name)
+if "latest" in all: subprocess.Popen(["/bin/sh", "-c", 'sleep "$1"; ln -sfn "$2" "$3"', "sh", str(all["slow"]), public / "download" / all["latest"], public / "latest/download"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 '''
 
 
@@ -84,8 +96,9 @@ class Quick(release.Release):
     def updates(self, hand):
         delta = f"Moonship-0.41.1-to-{self.version}.delta"
         self.write(delta)
-        said = lambda name: f"{(self.files / name).stat().st_size} {release.sha(self.files / name)} https://github.com/x/{name}"
-        (self.files / "update.txt").write_text(f"version {self.version}\nurl https://github.com/x/Moonship-{self.version}.zip\nxz {said(f'Moonship-{self.version}.tar.xz')}\ndelta 0.41.1 abc {said(delta)}\n")
+        place = f"{self.conf['address']}/download/{self.tag}"
+        said = lambda name: f"{(self.files / name).stat().st_size} {release.sha(self.files / name)} {place}/{name}"
+        (self.files / "update.txt").write_text(f"version {self.version}\nurl {place}/Moonship-{self.version}.zip\nxz {said(f'Moonship-{self.version}.tar.xz')}\ndelta 0.41.1 abc {said(delta)}\n")
         return [delta]
 
     def image(self, hand):
@@ -106,6 +119,8 @@ class World:
         head = git(release.ROOT, "rev-parse", "HEAD")
         git(self.public, "update-ref", "refs/heads/main", head)
         # The tags of the real one that lead here, but none that would be this release's own.
+        if past := git(self.public, "tag", "--list", "v*", "--no-merged", head):
+            git(self.public, "tag", "-d", *past.split("\n"))
         git(release.ROOT, "clone", "-q", "--shared", "--branch", "main", self.public, self.home)
         for key, value in (("user.name", "Ada"), ("user.email", "ada@example.com")):
             git(self.home, "config", key, value)
@@ -118,19 +133,49 @@ class World:
         self.gh.write_text(GH)
         self.gh.chmod(0o755)
         self.github = folder / "github.json"
-        self.github.write_text(json.dumps({"releases": {}, "said": [], "hiccups": 0, "spoils": None, "may": True}))
+        self.github.write_text(json.dumps({"releases": {}, "said": [], "hiccups": 0, "spoils": None, "may": True, "slow": 0}))
         self.notes = folder / "notes.txt"
         self.notes.write_text("- It is here.\n")
         self.conf = {"home": str(self.home), "public": str(self.public), "build": str(folder / "build"), "place": str(folder / "place"), "gh": str(self.gh), "there": "/usr/bin/false", "here": str(folder / "here.json"),
                      "range": ["/usr/bin/true"], "update-mac": ["/bin/echo", "from {old} to {new}, {how}"], "update-linux": ["/bin/echo", "well"], "computers": ["/bin/echo", "hello"], "own-mac": ["/bin/echo", "{how}: well"],
-                     "tests": ["/bin/echo", "     Running a (b)\ntest result: ok. 5000 passed; 0 failed"]}
-        self.asked = {"version": self.next, "notes": str(self.notes), "trial": None, "until": "everywhere", "stands": {}, "base": None}
+                     "tests": ["/bin/echo", "     Running a (b)\ntest result: ok. 5000 passed; 0 failed"],
+                     "address": f"file://{folder}/public", "patience": 12}
         self.said, self.kind = [], Quick
+        self.asks()
+
+    def asks(self):
+        self.asked = {"version": self.next, "notes": str(self.notes), "trial": None, "until": "everywhere", "stands": {}, "base": None}
+
+    def another(self):
+        """The next release after this one."""
+        self.before, self.version = self.version, self.next
+        a, b, c = self.version.split(".")
+        self.next = f"{a}.{b}.{int(c) + 1}"
+        self.asks()
+
+    def recall(self, version):
+        """What it says, and why it stops where it does."""
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            try:
+                release.recall(self.conf, self.releases / version, version)
+            except Stop as why:
+                print(f"STOPPED: {why}")
+        return said.getvalue()
+
+    @property
+    def releases(self):
+        return self.home / "target/parity/releases"
+
+    def newest(self):
+        """The version that each of the three that bring a Moonship up to date finds as the newest."""
+        lists = [(self.folder / "public/latest/download" / name).read_text() for name in release.LISTS]
+        return {re.match(first, said)[1] for first, said in zip(release.LISTS.values(), lists)}
 
     def go(self, **more):
         (self.folder / "here.json").write_text(json.dumps(self.conf))
         self.asked.update(more)
-        folder = self.home / "target/parity/releases" / (self.asked["trial"] or self.next)
+        folder = self.releases / (self.asked["trial"] or self.next)
         folder.mkdir(parents=True, exist_ok=True)
         one = self.kind(self.conf, folder, self.asked)
         self.said.clear()
@@ -380,6 +425,34 @@ def the_range_is_not_fit(world):
     assert not world.go() and world.told("a private name") and world.main == before and world.there is None, world.said
 
 
+def it_is_taken_back(world):
+    """A release that is no good: everybody gets the one before it again, each of the three ways, and the next is made from that one."""
+    for _ in range(2):
+        assert world.go(), world.said
+        world.another()
+    good, bad = world.before, world.version
+    assert world.newest() == {bad}
+    # Only the last one, by its number, and not while another is made.
+    assert f"STOPPED: {bad} is out after it" in world.recall(good) and f"STOPPED: there is no release {world.next}" in world.recall(world.next) and world.newest() == {bad}
+    with open(world.releases / "lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert "STOPPED: a release is under way" in world.recall(bad)
+    # GitHub says for a while what it said before.
+    world.set(slow=1)
+    began, said = time.time(), world.recall(bad)
+    assert f"RECALLED: {bad}" in said and said.count(f"txt: {good}, and ") == 3 and time.time() - began > 1, said
+    there = json.loads(world.github.read_text())["releases"]
+    assert world.newest() == {good} and there[f"v{bad}"]["isDraft"] and not there[f"v{good}"]["isDraft"]
+    # Said again it finds all of it done, and that what people get is whole.
+    world.set(slow=0)
+    assert f"RECALLED: {bad}" in world.recall(bad) and (world.releases / "recalled").read_text() == f"{bad}\n"
+    lost = world.folder / f"lies/v{good}/moonship-server-macos-arm64.gz"
+    lost.rename(lost.with_suffix(".away"))
+    assert "STOPPED: " in (said := world.recall(bad)) and "moonship-server-macos-arm64.gz" in said, said
+    world.conf["update-mac"] = ["/bin/echo", "from {old} to {new}"]
+    assert world.go() and world.last.left("update-mac") == f"from {good} to {world.next}", world.said
+
+
 def something_is_missing(world):
     Quick.image, was = lambda self, hand: None, Quick.image
     try:
@@ -389,7 +462,7 @@ def something_is_missing(world):
 
 
 def main():
-    cases = [whole, a_proof_falls, a_test_falls, known_from_below, a_longer_proof, main_moves_before, main_moves_after, ahead_of_main, ahead_of_another_main, two_linux_computers, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, no_disk_is_made, another_key, the_range_is_not_fit, something_is_missing]
+    cases = [whole, a_proof_falls, a_test_falls, known_from_below, a_longer_proof, main_moves_before, main_moves_after, ahead_of_main, ahead_of_another_main, two_linux_computers, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, no_disk_is_made, another_key, the_range_is_not_fit, something_is_missing, it_is_taken_back]
     named = [case for case in cases if case.__name__ in sys.argv[1:]] or cases
     for case in named:
         began = time.time()

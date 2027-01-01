@@ -156,7 +156,8 @@ The version before stays beside the new one, as `moonship-0.61.0` in
 cannot start on this computer, the one before takes its place again and opens.
 The two change places in one step, which takes a disk that can do that: ext4,
 Btrfs, XFS and F2FS can, a folder of the network may not, and then Moonship says
-so and changes nothing.
+so and changes nothing. A new version comes by itself once it has been out for
+twelve hours, and with `moonship update` at once.
 
 ## A picture of a window
 

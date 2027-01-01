@@ -6,6 +6,7 @@
   tools/release.py 0.41.2 --of TREE       the same, of the commit TREE stands on, while it is still being tried: nothing of it goes out before main has it
   tools/release.py again                  goes on where the last one stopped: what is done is not done again
   tools/release.py look                   where it stands, what each step took and what the whole waited for
+  tools/release.py recall 0.41.2          takes back one that is out: everybody gets the one before it again
 
   --until packages|proofs                 ends there: nothing of it is public
   --stands "TEST: why"                    a test that fell and may stand, in a person's words
@@ -82,6 +83,8 @@ HELPERS = {"hear": ("tools/hear.sh", "hear"), "draw": ("tools/draw.sh", "tools/c
 # Those that a Moonship which stands alone on another computer has within its one file.
 WITHIN = {"linux-x86_64": ("link",), "linux-aarch64": ("link",), "macos-arm64": ("link", "simulator")}
 NO_KEY = "not in a trial: an installed Moonship for Linux takes nothing with another key than the releases'"
+# What each of the three that bring a Moonship up to date asks for the newest: the Mac's App, the Linux package, and a program that stands alone.
+LISTS = {"update.txt": r"version (\S+)", "linux-x86_64.txt": r"moonship-linux-x86_64-v1 (\S+) (\d+) ", "servers.txt": r"moonship-servers-v1 (\S+)"}
 
 
 def sha(path):
@@ -126,7 +129,7 @@ class Release:
         self.version, self.trial, self.tag = asked["version"], asked["trial"], "v" + asked["version"]
         self.home, self.tree = pathlib.Path(conf["home"]), pathlib.Path(conf["build"])
         self.made, self.files, self.kept = folder / "made", folder / "files", folder.parent / "kept"
-        self.app = self.made / "Moonship.app"
+        self.app, self.recalled = self.made / "Moonship.app", folder.parent / "recalled"
         for place in (self.made, self.files, self.kept):
             place.mkdir(parents=True, exist_ok=True)
         self.place, self.holding, self.within = threading.Lock(), 0, None
@@ -196,8 +199,7 @@ class Release:
         awake = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])
         threading.Thread(target=self.watch, daemon=True).start()
         try:
-            if not self.tree.exists():
-                git(self.home, "worktree", "add", "-q", "--detach", self.tree)
+            self.has_tree()
             self.ask()
             self.asked["base"] = self.base()
             keep(self.folder, self.asked)
@@ -272,6 +274,10 @@ class Release:
 
     def fetch(self):
         git(self.tree, "fetch", "-q", "--tags", self.conf["public"], "+refs/heads/main:refs/release/main")
+
+    def has_tree(self):
+        if not self.tree.exists():
+            git(self.home, "worktree", "add", "-q", "--detach", self.tree)
 
     def base(self):
         """The commit that the version's own is made on: what everybody's main has now, as long as that has not the version's already."""
@@ -673,10 +679,15 @@ class Release:
             return self.prove(hand, one["run"]) if touched else "nothing of what it proves has changed"
         return work
 
-    def before(self):
-        """The versions that are out and before this one, the last one first."""
+    def out(self):
+        """The versions that are out, the last one first: none that was taken back, whose tag stays."""
         tags = [tag[1:] for tag in git(self.tree, "tag", "--list", "v*").split("\n") if re.fullmatch(r"v\d+\.\d+\.\d+", tag)]
-        return sorted((tag for tag in tags if number(tag) < number(self.version)), key=number, reverse=True)
+        back = self.recalled.read_text().split() if self.recalled.exists() else ()
+        return sorted((tag for tag in tags if tag not in back), key=number, reverse=True)
+
+    def before(self):
+        """Those of them before this one."""
+        return [version for version in self.out() if number(version) < number(self.version)]
 
     # What everybody sees
 
@@ -687,10 +698,10 @@ class Release:
         # Only ever forward: git refuses the rest, and nothing here asks it twice.
         hand.run("git", "push", "-q", *how, self.conf["public"], what, env=self.login)
 
-    def there_now(self, hand):
+    def there_now(self, hand, tag=None):
         """The release as GitHub has it, for whoever may see a draft; None where there is none."""
         try:
-            return json.loads(self.gh(hand, "release", "view", self.tag, "--json", "isDraft,name,body,assets"))
+            return json.loads(self.gh(hand, "release", "view", tag or self.tag, "--json", "isDraft,name,body,assets"))
         except Stop as why:
             if "release not found" in str(why):
                 return None
@@ -782,6 +793,67 @@ class Release:
             for place in ("made", "files"):
                 shutil.rmtree(self.folder.parent / version / place, ignore_errors=True)
 
+    # Taking one back
+
+    def recall(self):
+        """Everybody gets the one before this again, and nobody this one. It can be said again where it was cut off: what is done is only looked at."""
+        self.has_tree()
+        with (self.folder / "logs/recall.txt").open("a") as log:
+            hand = Hand(self.road, Step("recall", None), log)
+            self.fetch()
+            there = self.there_now(hand)
+            if not there:
+                raise Stop(f"there is no release {self.version}")
+            older = next((version for version in self.out() if version != self.version and self.leads(hand, version)), None)
+            if not older:
+                raise Stop("no other release is out that a computer could go by")
+            if number(older) > number(self.version):
+                raise Stop(f"{older} is out after it, and is what everybody gets: take that one back first")
+            # Whoever asks meanwhile gets one of the two, and never none.
+            self.gh(hand, "release", "edit", f"v{older}", "--latest")
+            if not there["isDraft"]:
+                self.gh(hand, "release", "edit", self.tag, "--draft=true")
+            if self.version in self.out():
+                with self.recalled.open("a") as back:
+                    back.write(f"{self.version}\n")
+            self.road.tell(f"{self.version} is a draft again, and {older} the latest. Now each of the three that bring a Moonship up to date is asked for:")
+            for said in hand.beside(*[lambda name=name: self.gets(hand, older, name) for name in LISTS]):
+                self.road.tell(said)
+            self.road.tell(f"RECALLED: {self.version}. Whoever has it already keeps it until a later one is out: the next is to have a higher number.")
+
+    def leads(self, hand, version):
+        """Whether that version is there for everybody, with the lists that computers go by."""
+        there = self.there_now(hand, f"v{version}")
+        return bool(there) and not there["isDraft"] and {*LISTS} <= {one["name"] for one in there["assets"] if one["state"].lower() == "uploaded"}
+
+    def gets(self, hand, version, name):
+        """Asks as computers do, without a login, until the newest that this list names is `version`; and that what it names can be fetched. GitHub may tell the one before for a while."""
+        address, until = self.conf.get("address", f"https://github.com/{REPO}/releases"), time.time() + self.conf.get("patience", 600)
+        while True:
+            try:
+                said = hand.run("/usr/bin/curl", "-fsSL", "--max-time", "30", f"{address}/latest/download/{name}", timeout=60)
+                first = re.match(LISTS[name], said)
+                if first and first[1] == version:
+                    break
+                why = f"it names {first[1] if first else 'no version'}"
+            except Stop as fell:
+                why = str(fell)
+            if time.time() > until:
+                raise Stop(f"{name} does not lead to {version} yet, so computers may still get another: {why}. Say `release.py recall {self.version}` again in a while")
+            time.sleep(self.conf.get("patience", 600) / 120)
+        place = f"{address}/download/v{version}"
+        if name == "update.txt":
+            files = {line.split()[-1]: int(line.split()[-3]) if line.startswith("xz ") else None for line in said.split("\n") if line.startswith(("url ", "xz "))}
+        elif name == "servers.txt":
+            files = {f"{place}/moonship-server-{line.split()[0]}.gz": int(line.split()[1]) for line in said.split("\n")[1:]}
+        else:
+            files = {f"{place}/Moonship-{version}-linux-x86_64.tar.xz": int(first[2])}
+        for file, size in files.items():
+            lies = re.findall(r"(?im)^content-length: (\d+)", hand.run("/usr/bin/curl", "-fsSLI", "--max-time", "60", file, timeout=90))
+            if not lies or size not in (None, int(lies[-1])):
+                raise Stop(f"{name} leads to {version}, but {file} is not there as it says")
+        return f"{name}: {version}, and {len(files)} file{'s' if len(files) > 1 else ''} that it names"
+
 
 # The command
 
@@ -809,6 +881,15 @@ def go(conf, folder):
         (folder / "ended").write_text("well" if there else "it fell")
 
 
+def recall(conf, folder, version):
+    with open(folder.parent / "lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Stop("a release is under way: `release.py look`")
+        Release(conf, folder, {"version": version, "notes": None, "trial": None, "until": "everywhere", "stands": {}, "base": None}).recall()
+
+
 def begin(folder, words, env):
     """Begins it as a child of the system, and gives its number. It goes on where this Terminal ends, and takes nothing from it: not the Moonship it may be in, not its agent."""
     (folder / "ended").unlink(missing_ok=True)
@@ -830,7 +911,8 @@ def follow(folder, pid):
 
 def main():
     asked = argparse.ArgumentParser(usage=__doc__)
-    asked.add_argument("what", metavar="VERSION|again|look")
+    asked.add_argument("what", metavar="VERSION|again|look|recall")
+    asked.add_argument("version", nargs="?", metavar="VERSION", help="which one is taken back")
     asked.add_argument("--notes", type=lambda path: str(pathlib.Path(path).resolve()))
     asked.add_argument("--until")
     asked.add_argument("--stands", action="append", default=[], metavar="TEST: WHY")
@@ -848,6 +930,10 @@ def main():
     releases = pathlib.Path(conf["home"]) / "target/parity/releases"
     if asked.go:
         return go(conf, asked.go)
+    if (asked.what == "recall") != bool(asked.version) or asked.version and not re.fullmatch(r"\d+\.\d+\.\d+", asked.version):
+        raise Stop("one is taken back by its number: `release.py recall 0.41.2`")
+    if asked.what == "recall":
+        return recall(conf, releases / asked.version, asked.version)
     if asked.what in ("again", "look"):
         folder = releases / (asked.trial or (releases / "last").read_text())
         wanted = json.loads((folder / "asked.json").read_text())

@@ -1829,6 +1829,7 @@
 "Moonship %1$@ could not start on this computer, so this is Moonship %2$@ again." = "Moonship %1$@ bu bilgisayarda başlayamadı, bu yüzden bu yine Moonship %2$@.";
 "It does not come by itself a second time." = "Kendiliğinden bir daha gelmez.";
 "Moonship %@ could not start on this computer, and comes only where it is asked for" = "Moonship %@ bu bilgisayarda başlayamadı ve yalnızca siz isterseniz gelir";
+"Moonship %@ is new, and comes by itself once it has been out for some hours" = "Moonship %@ yeni; yayımlanalı birkaç saat olunca kendiliğinden gelir";
 "Moonship %1$@ is there, which is newer than %2$@" = "Orada Moonship %1$@ var, bu %2$@ sürümünden yeni";
 "%@ cannot be written down" = "%@ not edilemiyor";
 "it did not say why" = "nedenini söylemedi";

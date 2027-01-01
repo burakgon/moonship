@@ -1,6 +1,6 @@
 # An update leaves the version before beside it until the new one has come up
 
-Moonship updates itself on every computer, mostly with nobody looking (ADR-0078). Each way in which it does that was tried at every step with a power cut, a full disk, a version that does not open and a Core that refuses. This is what was found. A version that did not open on a computer had already taken the place of the one that did, which was gone: whoever had it had no Moonship any more, and nothing that could fetch one. On a Mac, where the change failed in the middle, the way back deleted the only App there was, and nothing had made sure that the new one was on the disk before the old one went. Where the Core refused to go on as the new version, every updater said that all went well, and the computer called itself current for as long as the old Core ran. An update of one copy of Moonship began the Keeper of another. A computer that was slow put an older version over a newer one on a third, and wrote over a launcher that its person had written. What was under way was forgotten where the disk was full for a moment.
+Moonship updates itself on every computer, mostly with nobody looking (ADR-0078). Each way in which it does that was tried at every step with a power cut, a full disk, a version that does not open and a Core that refuses. This is what was found. A version that did not open on a computer had already taken the place of the one that did, which was gone: whoever had it had no Moonship any more, and nothing that could fetch one. On a Mac, where the change failed in the middle, the way back deleted the only App there was, and nothing had made sure that the new one was on the disk before the old one went. Where the Core refused to go on as the new version, every updater said that all went well, and the computer called itself current for as long as the old Core ran. An update of one copy of Moonship began the Keeper of another. A computer that was slow put an older version over a newer one on a third, and wrote over a launcher that its person had written. What was under way was forgotten where the disk was full for a moment. And what was broken reached everybody within hours, with no way to take it back.
 
 So:
 
@@ -15,6 +15,7 @@ So:
 - **A place belongs to one who changes it.** Every way of installing, the App's own, a command, a look by itself and another computer's, locks a file beside the place from before it looks at what stands there until the Core has gone on or refused, and takes that file away with it. So nobody puts an older version over a newer one. What another computer sends puts itself in its place, once it is there (`moonship update --place`): by the rules of the version that comes, where before it was a line of shell from the version that sent it.
 - **What a person wrote to begin theirs stays.** At the place of the launcher nothing is replaced but the link that Moonship made, a file that a power cut left empty, and a Moonship itself that was copied there by hand, which then becomes the version before.
 - **What is under way is kept like everything else of a person.** The book of updates is written again until the disk takes it, and the next Core is handed what the disk did not take. A book that cannot be read for now is not begun anew: no update begins until it reads.
+- **A version comes by itself once it has been public for twelve hours, and can be taken back.** The hours count from when a computer first heard of it. A press brings it at once. `tools/release.py recall` makes the release before it the latest again. A computer that has fetched the one that was taken back, and installs at quit, asks once more then, and leaves it where a lower one is the newest.
 
 ## Considered options
 
@@ -23,6 +24,7 @@ So:
 - **Go back at the first start that does not come up.** A log-out in that second would cost the update. Where somebody waits for it, one is enough: that one sees how it ended.
 - **A program of its own that watches.** It can be missing, old or broken like all the others, and a Mac shows a person every program that begins by itself.
 - **Have the Keeper watch the App as well.** It does not begin it, and a computer whose person never opens the window would wait for ever.
+- **Bring a release to some first and then to all.** That takes a server that counts, or a number for every computer. Twelve hours take neither.
 - **Write over a launcher and keep the old one beside it.** What begins a program for a person is theirs, and the terminal where they miss it is on another computer.
 - **This one** (chosen).
 
@@ -32,4 +34,5 @@ So:
 - The version before reads what the later one wrote until then. That it can is a rule (ADR-0091).
 - The first update from 0.61.1 or before has no way back. It is made by the updater of that version, which takes away what it replaced.
 - A computer with a Moonship of before that puts one on another still does it with its own line of shell: without the lock, and over a launcher.
+- A release reaches a computer whose person presses nothing half a day later than before. Where it mends something urgent, that is half a day.
 - A window of a new version that cannot draw, as with the screen off, has not come up and has not failed. The version before stays beside it until it has drawn once.

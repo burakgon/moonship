@@ -1828,6 +1828,7 @@ Update asks it again.	Yeniden denemek için Güncelle’ye basın.
 Moonship %1$s could not start on this computer, so this is Moonship %2$s again.	Moonship %1$s bu bilgisayarda başlayamadı, bu yüzden bu yine Moonship %2$s.
 It does not come by itself a second time.	Kendiliğinden bir daha gelmez.
 Moonship %s could not start on this computer, and comes only where it is asked for	Moonship %s bu bilgisayarda başlayamadı ve yalnızca siz isterseniz gelir
+Moonship %s is new, and comes by itself once it has been out for some hours	Moonship %s yeni; yayımlanalı birkaç saat olunca kendiliğinden gelir
 Moonship %1$s is there, which is newer than %2$s	Orada Moonship %1$s var, bu %2$s sürümünden yeni
 %s cannot be written down	%s not edilemiyor
 it did not say why	nedenini söylemedi

@@ -150,7 +150,7 @@ fn a_program_alone_becomes_the_next_version_and_every_terminal_lives_on() {
 #[test]
 fn a_moonship_that_nobody_looks_after_becomes_the_next_version_by_itself() {
     let mut server = Server::new("99.0.0");
-    server.releases.extend([("MOONSHIP_TEST_MINUTE", "1000".into())]);
+    server.releases.extend([("MOONSHIP_TEST_PUBLIC", "0".into()), ("MOONSHIP_TEST_MINUTE", "1000".into())]);
     std::fs::write(server.ms.dir.join("looks-after"), "100").unwrap();
     let id = server.opens();
     let keeper = std::fs::read_to_string(server.ms.dir.join("run/keeper.pid")).unwrap();
@@ -168,6 +168,24 @@ fn a_moonship_that_nobody_looks_after_becomes_the_next_version_by_itself() {
         std::thread::sleep(Duration::from_millis(50));
     }
     server.ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
+}
+
+/// One that is broken for everybody is found in the first hours, and taken
+/// back: so it comes by itself only after them, and at once where a person asks.
+#[test]
+fn what_came_out_just_now_does_not_come_by_itself_yet_and_does_with_a_press() {
+    let server = Server::new("99.0.0");
+    std::fs::write(server.ms.dir.join("looks-after"), "100").unwrap();
+    server.opens();
+    let heard = server.ms.dir.join("home/.cache/moonship/updates/heard");
+    let deadline = patience();
+    while !(heard.exists() && server.book().contains(r#""looked":"#)) {
+        assert!(Instant::now() < deadline, "it never looked: {} {}", heard.display(), server.book());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(server.version() == version!() && !server.book().contains("99.0.0"), "{}", server.book());
+    let told = brought::brought(&server.ms.dir.join("run"), "");
+    assert!(server.version() == "99.0.0" && server.runs_it(), "{told}");
 }
 
 /// The runtime folder is full, or the computer too busy to answer within five

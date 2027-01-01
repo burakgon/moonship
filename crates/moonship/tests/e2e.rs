@@ -15912,6 +15912,8 @@ fn run_alone(ms: &Moonship, (program, list): &(PathBuf, PathBuf), args: &[&str])
         .command_from(program, args)
         .env("MOONSHIP_UPDATE_FEED", format!("file://{}", list.display()))
         .env("MOONSHIP_UPDATE_TRUST", include_str!("data/alone/key.pem"))
+        // What is out comes by itself at once.
+        .env("MOONSHIP_TEST_PUBLIC", "0")
         .output()
         .unwrap();
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
@@ -16047,10 +16049,11 @@ fn publish_release(release: &std::path::Path, told: &str, version: &str, identif
 }
 
 impl AppWindow {
-    /// The App of `binary`, with more in its environment.
+    /// The App of `binary`, with more in its environment. What comes by itself
+    /// comes at once, as if it had been out for long.
     fn open_app_from(ms: &Moonship, binary: &std::path::Path, env: &[(&str, String)]) -> AppWindow {
         let mut command = ms.command_from(binary, &["app", "--control"]);
-        command.envs(env.iter().map(|(name, value)| (*name, value)));
+        command.env("MOONSHIP_TEST_PUBLIC", "0").envs(env.iter().map(|(name, value)| (*name, value)));
         AppWindow::attend(&mut command)
     }
 }
@@ -16239,6 +16242,38 @@ fn quitting_an_old_window_cannot_install_over_a_newer_app() {
     assert_eq!(app.ask("quit"), "");
     assert!(app.child.wait().unwrap().success());
     assert_eq!(bundle_version(&installed), "99.9.0");
+}
+
+/// It waits for the App to quit, and is asked for once more then: it may have
+/// been taken back since it came.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_was_taken_back_or_cannot_be_asked_for_is_not_installed_as_the_app_quits() {
+    let ms = Moonship::new();
+    let installed = ms.dir.join("Applications/Moonship.app");
+    let binary = installed.join("Contents/MacOS/moonship");
+    make_bundle(&installed, version!(), BUNDLE_ID);
+    let release = ms.dir.join("release");
+    let env = [
+        ("MOONSHIP_UPDATE_FEED", format!("file://{}", release.join("update.txt").display())),
+        ("MOONSHIP_UPDATE_TRUST", format!("identifier \"{BUNDLE_ID}\"")),
+    ];
+    let came = ms.dir.join("home/Library/Caches/com.bgnresearch.moonship/updates/99.0.0");
+    let quits_after = |change: &dyn Fn()| {
+        publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
+        let mut app = AppWindow::open_app_from(&ms, &binary, &env);
+        notice_until(&mut app, "Update 99.0.0");
+        change();
+        assert_eq!(app.ask("quit"), "");
+        assert!(app.child.wait().unwrap().success());
+        bundle_version(&installed)
+    };
+    // Nobody answers: it stays for the next time.
+    assert_eq!(quits_after(&|| std::fs::remove_file(release.join("update.txt")).unwrap()), version!());
+    assert!(came.exists());
+    // The one before is the newest again.
+    assert_eq!(quits_after(&|| publish_release(&release, version!(), version!(), BUNDLE_ID)), version!());
+    assert!(!came.exists());
 }
 
 /// The system does not let the two change places, as where somebody guards the

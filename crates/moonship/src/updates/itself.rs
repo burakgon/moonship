@@ -120,13 +120,21 @@ pub fn due() -> Result<(), String> {
         let reading = J::parse(&own::reading(false)).unwrap_or_default();
         missed |= reading.flag("runs") && reading.str("newest").is_none();
         due.extend(own::due(&reading).filter(comes));
-        due.extend(bridge::computers().unwrap_or_default().iter().filter(|computer| computer.state == "online").filter_map(|computer| {
-            let version = computer.version.filter(|version| *version < FIRST)?;
-            Some(own::entry(&version.to_string(), &Version::current().to_string(), &computer.name))
-        }));
+        due.extend(elsewhere(&bridge::computers().unwrap_or_default(), crate::update::comes_by_itself));
     }
     println!("{}", J::obj().with("due", due.iter().map(Entry::asked).map(|entry| J::from(entry.as_str())).collect::<Vec<_>>()).with("missed", missed).text());
     Ok(())
+}
+
+/// The Moonship here for each of the `computers` that has one of before
+/// [`FIRST`], where it `comes` by itself: somebody may have asked for it here as
+/// it came out, and that was for this computer.
+fn elsewhere(computers: &[bridge::Computer], comes: impl Fn(Version) -> Result<(), String>) -> Vec<Entry> {
+    let older: Vec<Entry> = computers.iter().filter(|computer| computer.state == "online").filter_map(|computer| {
+        let version = computer.version.filter(|version| *version < FIRST)?;
+        Some(own::entry(&version.to_string(), &Version::current().to_string(), &computer.name))
+    }).collect();
+    if older.is_empty() || comes(Version::current()).is_ok() { older } else { Vec::new() }
 }
 
 /// Whether the Moonship of `entry` comes now that nobody asked for it: one that
@@ -217,6 +225,18 @@ mod tests {
 
     fn pi(to: &str) -> Entry {
         Entry { profile: "pi".into(), profiles: vec!["pi".into(), "pi@work".into()], title: "Pi".into(), from: "1.0.0".into(), to: to.into(), by_itself: true, ..Entry::default() }
+    }
+
+    /// Each of those from 0.47 on looks for itself.
+    #[test]
+    fn a_computer_with_an_older_moonship_gets_this_one_by_itself_once_it_has_been_out_for_long_enough() {
+        let computer = |name: &str, state: &str, version: &str| bridge::Computer { name: name.into(), address: name.into(), port: None, route: name.into(), state: state.into(), detail: String::new(), version: Version::parse(version) };
+        let all = [computer("older", "online", "0.46.2"), computer("away", "offline", "0.46.2"), computer("first", "online", "0.47.0"), computer("silent", "online", "")];
+        let due = elsewhere(&all, |version| (version == Version::current()).then_some(()).ok_or_else(String::new));
+        assert_eq!(due, [own::entry("0.46.2", &Version::current().to_string(), "older")]);
+        assert_eq!(elsewhere(&all, |_| Err("It is new.".into())), []);
+        // Nobody asks for how long it has been out where it goes nowhere.
+        assert_eq!(elsewhere(&all[1..], |_| unreachable!()), []);
     }
 
     #[test]

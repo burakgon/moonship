@@ -287,6 +287,13 @@ pub fn check(_: &Source) -> Result<Option<Release>, String> {
     Ok((release.version > Version::current()).then_some(release))
 }
 
+/// The newest that is public, for one who waits for that to quit. Nothing is
+/// installed by it: so nobody's signature is asked.
+pub fn newest_soon(_: &Source) -> Result<Version, String> {
+    let manifest = shared::soon(&format!("{RELEASES}/latest/download/linux-x86_64.txt"), "=https")?;
+    manifest.split_ascii_whitespace().nth(1).and_then(Version::parse).ok_or("wrong update format".into())
+}
+
 fn check_archive(release: &Release, file: &Path) -> Result<(), String> {
     let meta = file.symlink_metadata().map_err(fail)?;
     if !meta.is_file() || meta.len() != release.bytes {

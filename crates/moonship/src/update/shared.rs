@@ -139,6 +139,11 @@ pub(super) fn small(url: &str, protocols: &str, most: u64) -> Result<Vec<u8>, St
     lines(url, protocols, most, &["--retry", "2", "--connect-timeout", "10", "--retry-max-time", "45", "--max-time", "30"])
 }
 
+/// The same for one who waits for it to quit: in a moment, or not at all.
+pub(super) fn soon(url: &str, protocols: &str) -> Result<String, String> {
+    lines(url, protocols, 64 << 10, &["--connect-timeout", "3", "--max-time", "4"]).map(|lines| String::from_utf8_lossy(&lines).into_owned())
+}
+
 fn lines(url: &str, protocols: &str, most: u64, patience: &[&str]) -> Result<Vec<u8>, String> {
     let mut curl = Command::new("/usr/bin/curl");
     curl.args(["--disable", "--globoff", "--fail", "--silent", "--show-error", "--location"]).args(patience);
@@ -166,12 +171,47 @@ pub(super) fn bring(wanted: &Wanted, part: &Path, right: impl Fn(&Path) -> Resul
     })
 }
 
+/// How long a version has been public, in seconds, before it comes by itself:
+/// one that is broken is found, and taken back, in that time. Counted from when
+/// this computer first heard of it, which is no earlier.
+const PUBLIC: u64 = 12 * 60 * 60;
+
 /// Whether `version` may come now with nobody asking for it, or why not.
 pub fn comes_by_itself(version: Version) -> Result<(), String> {
     if !super::back::may_come(version) {
         return Err(format!("Moonship {version} could not start on this computer, and comes only where it is asked for"));
     }
+    let wants = std::env::var("MOONSHIP_TEST_PUBLIC").ok().filter(|_| cfg!(debug_assertions)).and_then(|seconds| seconds.parse().ok()).unwrap_or(PUBLIC);
+    if heard(&super::cache(), version, now()) < wants {
+        return Err(format!("Moonship {version} is new, and comes by itself once it has been out for some hours"));
+    }
     Ok(())
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
+}
+
+/// Of how many versions a computer knows since when: the one that is out, the
+/// one that it has, and a few more where many come out in a row.
+const KNOWN: usize = 8;
+
+/// For how many seconds this computer knows of `version`, by a note in the
+/// `cache`, with a line for each. Where that cannot be told, as the clock was
+/// put back, it begins now.
+fn heard(cache: &Path, version: Version, now: u64) -> u64 {
+    let note = cache.join("heard");
+    let read = |line: &str| line.split_once(' ').and_then(|(of, since)| Some((Version::parse(of)?, since.parse::<u64>().ok()?)));
+    let mut known: Vec<(Version, u64)> = fs::read_to_string(&note).unwrap_or_default().lines().filter_map(read).filter(|(_, since)| *since <= now).collect();
+    if let Some((_, since)) = known.iter().find(|(of, _)| *of == version) {
+        return now - since;
+    }
+    known.push((version, now));
+    let lines: String = known.iter().skip(known.len().saturating_sub(KNOWN)).map(|(of, since)| format!("{of} {since}\n")).collect();
+    if let Err(e) = crate::restore::write(&note, lines.as_bytes()) {
+        eprintln!("moonship: cannot note when Moonship {version} came out: {e}");
+    }
+    0
 }
 
 /// For tests only: a program that is run with the bundle in place of what
@@ -302,6 +342,27 @@ impl Lock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_is_known_since_it_was_first_heard_of_and_a_later_one_begins_anew() {
+        let cache = std::env::temp_dir().join(format!("ms-heard-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&cache);
+        let (one, next) = (Version([1, 0, 0]), Version([1, 0, 1]));
+        assert_eq!((heard(&cache, one, 1000), heard(&cache, one, 1500)), (0, 500));
+        assert_eq!((heard(&cache, next, 2000), heard(&cache, next, 2010)), (0, 10));
+        // Both are asked for, one after the other: that one for itself, and the
+        // one that it has for an older computer.
+        assert_eq!((heard(&cache, one, 2500), heard(&cache, next, 2500)), (1500, 500));
+        // The clock was put back, and a note that says nothing.
+        assert_eq!((heard(&cache, next, 900), heard(&cache, next, 905)), (0, 5));
+        fs::write(cache.join("heard"), "1.0.1").unwrap();
+        assert_eq!((heard(&cache, next, 906), heard(&cache, next, 907)), (0, 1));
+        for patch in 2..40 {
+            assert_eq!(heard(&cache, Version([1, 0, patch]), 1000), 0);
+        }
+        assert_eq!((heard(&cache, Version([1, 0, 39]), 1001), fs::read_to_string(cache.join("heard")).unwrap().lines().count()), (1, KNOWN));
+        fs::remove_dir_all(&cache).unwrap();
+    }
 
     #[test]
     fn one_place_has_one_lock_for_a_package_and_for_a_program_alone() {

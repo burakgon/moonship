@@ -115,6 +115,8 @@ enum Asked {
 pub const FIRST: Duration = Duration::from_secs(5);
 /// How often the App looks again, as Sparkle does by default.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// And after one that found a version that is too new to come by itself.
+const SOON: Duration = Duration::from_secs(60 * 60);
 /// How long "Up to date" and "Update failed" show.
 const TOLD: Duration = Duration::from_secs(6);
 
@@ -263,7 +265,9 @@ impl Updater {
     }
 
     /// At quit: installs what is ready, here and now, so that the next
-    /// launch is of it. Whether it did.
+    /// launch is of it. Whether it did. It may have been taken back since it
+    /// came: so it is asked for once more, and stays for the next time where
+    /// nobody answers.
     pub fn install_ready(&self) -> bool {
         let (app, source, expected) = {
             let mut state = lock(&self.shared);
@@ -276,6 +280,19 @@ impl Updater {
                 _ => return false,
             }
         };
+        let newest = update::newest_soon(&source);
+        if newest.as_ref().map_or(true, |newest| *newest < expected) {
+            let mut state = lock(&self.shared);
+            (state.stage, state.fetched, state.release) = (Stage::Quiet, None, None);
+            match newest {
+                Ok(newest) => {
+                    eprintln!("moonship: Moonship {expected} was taken back, and {newest} is the newest: it is not installed");
+                    let _ = std::fs::remove_dir_all(update::cache().join(expected.to_string()));
+                }
+                Err(why) => eprintln!("moonship: Moonship {expected} is installed another time: {why}"),
+            }
+            return false;
+        }
         let installed = install(&source, &app, &self.bundle, expected);
         let mut state = lock(&self.shared);
         state.stage = match installed {
@@ -385,6 +402,7 @@ impl Worker {
                                 tell(Stage::Available(version));
                             } else if !manual && let Err(why) = update::comes_by_itself(version) {
                                 eprintln!("moonship: {why}");
+                                next = Instant::now() + SOON;
                             } else {
                                 self.fetch(&source, &tell, manual);
                             }
