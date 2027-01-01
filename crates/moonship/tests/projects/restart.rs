@@ -113,6 +113,29 @@ fn a_list_that_does_not_read_is_gone_on_without_as_a_person_says() {
     }
 }
 
+/// As much closed work in the folder `repo` of a project as the list takes
+/// beside that, as the Core writes it: `first`, by its id and its name, and
+/// "Work 1" and so on after it.
+pub(super) fn fill(host: &Host, repo: &std::path::Path, first: (&str, &str)) {
+    let word = |out: &mut Vec<u8>, text: &str| {
+        out.extend((text.len() as u32).to_le_bytes());
+        out.extend(text.as_bytes());
+    };
+    let mut body = vec![1];
+    body.extend(0_u32.to_le_bytes());
+    body.extend(1023_u32.to_le_bytes());
+    for n in 0..1023 {
+        let (id, name) = if n == 0 { (first.0.to_owned(), first.1.to_owned()) } else { (format!("{n:032x}"), format!("Work {n}")) };
+        for text in [id.as_str(), repo.to_str().unwrap(), "doing", "", &name] {
+            word(&mut body, text);
+        }
+    }
+    body.extend(0_u32.to_le_bytes());
+    let file = host.0.join("state/restore.projects.names");
+    let _ = std::fs::remove_file(host.0.join("state/restore.projects.names.flushed"));
+    std::fs::write(&file, [&(body.len() as u32).to_le_bytes()[..], &body].concat()).unwrap();
+}
+
 /// As many pieces of closed work as the list takes, as months leave them: new
 /// work begins all the same, in the project's folder, in a folder of its own and
 /// without a project, and what a tab waits for stays.
@@ -125,24 +148,7 @@ fn new_work_begins_where_closed_work_fills_the_list() {
     host.ok(&["layout"]);
     host.ok(&["handoff"]);
     host.ok(&["shutdown"]);
-    // The work that shares the project's folder, as the Core writes it.
-    let word = |out: &mut Vec<u8>, text: &str| {
-        out.extend((text.len() as u32).to_le_bytes());
-        out.extend(text.as_bytes());
-    };
-    let mut body = vec![1];
-    body.extend(0_u32.to_le_bytes());
-    body.extend(1023_u32.to_le_bytes());
-    for n in 0..1023 {
-        let (id, name) = if n == 0 { (waiting.clone(), "Waits".to_owned()) } else { (format!("{n:032x}"), format!("Work {n}")) };
-        for text in [id.as_str(), repo.to_str().unwrap(), "doing", "", &name] {
-            word(&mut body, text);
-        }
-    }
-    body.extend(0_u32.to_le_bytes());
-    let file = host.0.join("state/restore.projects.names");
-    let _ = std::fs::remove_file(host.0.join("state/restore.projects.names.flushed"));
-    std::fs::write(&file, [&(body.len() as u32).to_le_bytes()[..], &body].concat()).unwrap();
+    fill(&host, &repo, (&waiting, "Waits"));
     assert_eq!(rows(&host).len(), 1024);
     begin(&host, &id, "Today");
     host.ok(&["projects", "create", &id, "Feature"]);
