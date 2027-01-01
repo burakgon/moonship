@@ -87,7 +87,7 @@ fn ways(answer: &str) -> Vec<String> {
 }
 
 /// Puts `folder` into the project at `root` as a person does: its id there.
-fn join_in(host: &Host, root: &Path, folder: &Path) -> String {
+pub(super) fn join_in(host: &Host, root: &Path, folder: &Path) -> String {
     field(&host.ok(&["projects", "repositories", root.to_str().unwrap(), "add", folder.to_str().unwrap()]), "added").to_owned()
 }
 
@@ -693,6 +693,28 @@ fn a_repository_joins_a_work_of_before_beside_it() {
     assert!(!first.exists() && !second.exists());
     assert_eq!((stashed(&web), stashed(&server)), (vec!["draft".to_owned()], vec!["draft".to_owned()]));
     until(|| fs::read_dir(first.parent().unwrap()).unwrap().next().is_none());
+}
+
+/// The Core knows what a row has in it. Where the file that says it is not
+/// handed out in the very moment of a deletion, one worktree alone would go,
+/// and the other be nobody's.
+#[test]
+fn a_work_goes_as_a_whole_also_while_what_is_kept_of_it_cannot_be_read() {
+    let host = Host::new();
+    let (web, server) = (filled(&host, "code/web", "main"), filled(&host, "code/server", "develop"));
+    let project = add(&host, &web);
+    host.ok(&["projects", "create", &project, "Fix login"]);
+    let (first, other) = (place(&host, &project, "fix-login"), join_in(&host, &web, &server));
+    let work = id_of(&host.ok(&["projects", "list"]), &first);
+    host.ok(&["projects", "join", &work, &other]);
+    let second = first.with_file_name("fix-login-server");
+    fs::write(second.join("draft"), "half\n").unwrap();
+    fs::set_permissions(host.0.join("state/restore.projects.repositories"), std::os::unix::fs::PermissionsExt::from_mode(0o200)).unwrap();
+    let seen = host.ok(&["projects", "delete", &work]);
+    assert!(seen.contains(r#""uncommitted":1,"#), "{seen}");
+    host.ok(&["projects", "delete", &work, field(&seen, "key")]);
+    assert!(!first.exists() && !second.exists());
+    assert_eq!(stashed(&server), ["draft"]);
 }
 
 /// What a stand-in installer and a stand-in agent say of where they ran.

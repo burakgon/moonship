@@ -217,6 +217,35 @@ fn a_workspace_of_several_repositories_is_safe_once_every_one_is_merged() {
     assert!(!place.exists());
 }
 
+/// What its row shows is one of them alone then, and the others would be
+/// nobody's, whatever is in them.
+#[test]
+fn nothing_goes_by_itself_while_it_cannot_be_told_which_repositories_it_has() {
+    use super::{repositories::{add, id_of}, together::join_in, worktrees::{filled, place}};
+    let host = Host::new();
+    let (web, server) = (filled(&host, "code/web", "main"), filled(&host, "code/server", "main"));
+    let project = add(&host, &web);
+    host.ok(&["projects", "create", &project, "Fix login"]);
+    let (folder, other) = (place(&host, &project, "fix-login"), join_in(&host, &web, &server));
+    host.ok(&["projects", "join", &id_of(&host.ok(&["projects", "list"]), &folder), &other]);
+    done_days_ago(&folder);
+    git(&web, &["merge", "--quiet", "--ff-only", "ms/fix-login"]);
+    let draft = folder.with_file_name("fix-login-server").join("draft");
+    std::fs::write(&draft, "half a thought\n").unwrap();
+    host.ok(&["projects", "settings", web.to_str().unwrap(), "cleanup-auto", "on"]);
+    host.ok(&["close", "1"]);
+    closes(&host, "Fix login");
+    host.ok(&["shutdown"]);
+    age(&folder);
+    let file = host.0.join("state/restore.projects.repositories");
+    let mut bytes = std::fs::read(&file).unwrap();
+    // As a later version writes it.
+    bytes[4] = 9;
+    std::fs::write(&file, &bytes).unwrap();
+    let said = host.ok(&["projects", "cleanup-auto"]);
+    assert!(said.contains(r#""deleted":[]"#) && folder.exists() && draft.exists(), "{said}");
+}
+
 /// Nobody looks at what goes by itself. A scheduled run asks for that
 /// whether anything at all was written beside the worktrees, whatever its
 /// name; this is the other way in.

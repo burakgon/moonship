@@ -408,6 +408,9 @@ fn in_tabs() -> Option<(BTreeSet<String>, Vec<PathBuf>)> {
 pub(super) fn by_itself(core: &mut UnixStream) -> Result<String, String> {
     let store = super::settings::load();
     let any = store.projects.keys().any(|root| store.rule_of(root).2) || store.all.cleanup.auto == Some(true);
+    // While the file does not read that says which repositories a workspace has,
+    // the list shows one of them alone.
+    let any = any && !super::repositories::unread();
     let (true, Some((rows, folders))) = (any, in_tabs()) else { return Ok(r#"{"version":1,"deleted":[]}"#.into()) };
     let proposed = propose(core, "all")?;
     let value = json::parse(&proposed).ok_or(super::UPDATE)?;

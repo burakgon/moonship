@@ -407,7 +407,9 @@ impl Whole {
 pub(super) fn delete(mut core: UnixStream, id: &str, key: Option<&str>) -> Result<String, String> {
     let facts = super::exchange(&mut core, false, &["deletion", id])?;
     let facts = Facts::read(&facts).ok_or(super::UPDATE)?;
-    let of = super::repositories::now().row(id, &facts.folder);
+    // As the Core knows it, also where the file that says it is not handed out
+    // in this moment: what is not told here stays behind as nobody's.
+    let of = super::repositories::of_id(&mut core, id)?;
     let fate = Fate::of(&facts, &of)?;
     let whole = if fate == Fate::Deleted {
         if let Some(other) = facts.others.first() {
