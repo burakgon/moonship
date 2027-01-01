@@ -434,10 +434,10 @@ impl Taken {
     /// The file `from`, a claim on `of` that no program has, becomes this one's.
     fn take_up(&mut self, of: &Path, from: &Path) -> std::io::Result<()> {
         let file = crate::sys::open_regular(from)?;
-        // Another chat has it, or takes it up now.
-        match super::journal::lock(&file) {
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
-            locked => locked?,
+        // Another chat has it, or takes it up now. Where the drive has no locks
+        // the one that gives it its name first has it.
+        if super::journal::lock(&file).is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock) {
+            return Ok(());
         }
         let mut kept = Vec::new();
         (&file).take(MOST + 1).read_to_end(&mut kept)?;
@@ -642,6 +642,33 @@ mod tests {
             Ok::<_, String>((held, take("claude", "no-locks").items))
         };
         assert_eq!(std::thread::spawn(typed).join().unwrap(), Ok((Some(vec![message("i1", "One"), message("i2", "Two")]), vec![message("i3", "Three")])));
+    }
+
+    /// As a home on NFS is without its lock service: what waits was kept there
+    /// before anything was locked, and the next chat had it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_waits_is_kept_and_taken_on_a_drive_without_locks() {
+        let told = std::thread::spawn(|| {
+            crate::sys::has_no_locks();
+            kept_and_taken("without-locks")
+        });
+        assert_eq!(told.join().unwrap(), (Ok(true), Ok(()), vec![message("i1", "Held"), message("i2", "Kept")], None));
+    }
+
+    /// What a chat held whose program ended, what the one before had kept, and
+    /// what the next has of both, with what was in its way.
+    #[cfg(target_os = "linux")]
+    fn kept_and_taken(session: &str) -> (Result<bool, String>, Result<(), String>, Vec<J>, Option<String>) {
+        let mut holds = Holds::default();
+        let held = holds.keep("claude", session, vec![message("i1", "Held")]).map(|()| holds.settle());
+        if let Some(held) = holds.held.take() {
+            std::fs::rename(&held.at, given_up(&held.of)).unwrap();
+        }
+        let kept = keep("claude", session, vec![message("i2", "Kept")]);
+        let mut taken = take("claude", session);
+        taken.items.sort_by_key(|item| item.str("id").map(str::to_owned));
+        (held, kept, std::mem::take(&mut taken.items), taken.unread.take())
     }
 
     /// What a chat took and did not keep is the next one's, which may begin in
