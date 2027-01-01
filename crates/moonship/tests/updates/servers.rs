@@ -47,33 +47,50 @@ fn installing_one_copy_does_not_activate_a_different_one() {
 
 /// A server's Moonship, one program alone, and the release after it, in a list
 /// signed with a key of this test's.
-struct Server {
-    ms: Moonship,
+pub(super) struct Server {
+    pub(super) ms: Moonship,
     program: PathBuf,
-    releases: Vec<(&'static str, String)>,
+    pub(super) releases: Vec<(&'static str, String)>,
 }
 
 impl Server {
     /// Its next version is `next`, which is the program under test with that
     /// number.
-    fn new(next: &str) -> Server {
+    pub(super) fn new(next: &str) -> Server {
         let ms = Moonship::new();
         let (program, release) = (ms.dir.join("home/.local/lib/moonship/bin/moonship"), ms.dir.join("release"));
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::create_dir_all(&release).unwrap();
         program::place(&program, 0);
+        let mut server = Server { ms, program, releases: Vec::new() };
+        server.releases_as(next, |to| program::packed_as(to, next));
+        let feed = format!("file://{}", release.join("servers.txt").display());
+        let trust = std::fs::read_to_string(release.join("public.pem")).unwrap();
+        server.releases = vec![("MOONSHIP_UPDATE_FEED", feed), ("MOONSHIP_UPDATE_TRUST", trust)];
+        server
+    }
+
+    /// Puts out `next`, whose package `packs` writes, in place of what is there.
+    pub(super) fn releases_as(&self, next: &str, packs: impl FnOnce(&std::path::Path)) {
+        let release = self.ms.dir.join("release");
         let name = if cfg!(target_arch = "aarch64") { "linux-aarch64" } else { "linux-x86_64" };
-        program::packed_as(&release.join(format!("moonship-server-{name}.gz")), next);
+        let _ = std::fs::remove_file(release.join(format!("moonship-server-{name}.gz")));
+        packs(&release.join(format!("moonship-server-{name}.gz")));
         let signs = format!(
             "printf 'moonship-servers-v1 {next}\\n{name} %s %s\\n' $(wc -c < moonship-server-{name}.gz) $(sha256sum moonship-server-{name}.gz | cut -d ' ' -f 1) > servers.txt
-            openssl genpkey -algorithm ed25519 -out secret.pem; openssl pkey -in secret.pem -pubout -out public.pem
+            [ -e secret.pem ] || openssl genpkey -algorithm ed25519 -out secret.pem; openssl pkey -in secret.pem -pubout -out public.pem
             openssl pkeyutl -sign -rawin -inkey secret.pem -in servers.txt -out servers.txt.sig"
         );
         let signed = Command::new("/bin/sh").args(["-euc", &signs]).current_dir(&release).output().unwrap();
         assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
-        let feed = format!("file://{}", release.join("servers.txt").display());
-        let trust = std::fs::read_to_string(release.join("public.pem")).unwrap();
-        Server { ms, program, releases: vec![("MOONSHIP_UPDATE_FEED", feed), ("MOONSHIP_UPDATE_TRUST", trust)] }
+    }
+
+    /// As `opens`, and the process of what goes on there.
+    pub(super) fn opens_job(&self) -> (String, String) {
+        let (opened, id) = self.run(&["open", "--", "sh", "-c", "echo $$ > \"$HOME/job\"; echo before; exec sleep 600"]);
+        assert!(opened, "{id}");
+        self.ms.wait_for_screen(id.trim(), |rows| rows.contains(&"before"));
+        (id.trim().to_owned(), std::fs::read_to_string(self.ms.dir.join("home/job")).unwrap().trim().to_owned())
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -83,7 +100,7 @@ impl Server {
     }
 
     /// Whether `args` went well there, and all it said.
-    fn run(&self, args: &[&str]) -> (bool, String) {
+    pub(super) fn run(&self, args: &[&str]) -> (bool, String) {
         let out = self.command(args).output().unwrap();
         (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
     }
@@ -96,13 +113,13 @@ impl Server {
         id.trim().to_owned()
     }
 
-    fn version(&self) -> String {
+    pub(super) fn version(&self) -> String {
         self.run(&["--version"]).1.trim().trim_start_matches("Moonship ").to_owned()
     }
 
     /// Whether the Core runs what stands there. It runs a file by another name
     /// once that gave its place to a new one.
-    fn runs_it(&self) -> bool {
+    pub(super) fn runs_it(&self) -> bool {
         std::fs::read_link(format!("/proc/{}/exe", self.ms.core_pid().trim())).unwrap() == self.program
     }
 
@@ -112,7 +129,7 @@ impl Server {
     }
 
     /// What is beside the program, in the order of their names.
-    fn beside(&self) -> Vec<String> {
+    pub(super) fn beside(&self) -> Vec<String> {
         let all = std::fs::read_dir(self.program.parent().unwrap()).unwrap();
         let mut names: Vec<String> = all.map(|entry| entry.unwrap().file_name().into_string().unwrap()).filter(|name| name != "moonship").collect();
         names.sort();
