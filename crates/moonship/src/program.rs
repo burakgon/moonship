@@ -66,7 +66,7 @@ pub fn another(runtime: &Runtime, program: &Path) -> Option<PathBuf> {
     let keeper: Pid = std::fs::read_to_string(runtime.keeper_pid_file()).ok()?.trim().parse().ok()?;
     // What one that was killed wrote down is there still.
     sys::process(keeper)?;
-    // One of before 0.61.1 goes on from where it was begun, and from nowhere
+    // One of before 0.62 goes on from where it was begun, and from nowhere
     // else.
     let begun = || sys::arguments(keeper).into_iter().next().map(PathBuf::from);
     let theirs = named(&runtime.program_file()).or_else(begun).filter(|path| stays(path))?;
@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(another(&runtime, &ours), None);
         tells(b"");
         assert_eq!(another(&runtime, &ours), None);
-        // One of before 0.61.1, by its process.
+        // One of before 0.62, by its process.
         std::fs::remove_file(runtime.program_file()).unwrap();
         let begun = PathBuf::from(std::env::args_os().next().unwrap());
         assert_eq!(another(&runtime, &ours), Some(begun.clone()));

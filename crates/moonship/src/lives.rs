@@ -48,7 +48,7 @@ pub fn is_there(lock: &File) -> bool {
     path().is_some_and(|path| lock.metadata().ok().map(file).is_some_and(|held| path.metadata().ok().map(file) == Some(held)))
 }
 
-/// Whether the Keeper of `runtime` lives. One of before 0.61.1 does not tell.
+/// Whether the Keeper of `runtime` lives. One of before 0.62 does not tell.
 fn keeper_lives(runtime: &Runtime) -> bool {
     let Some(path) = path() else { return false };
     let its = |dir: Vec<u8>| dir.is_empty() || runtime::same_place(Path::new(&OsString::from_vec(dir)), &runtime.dir);

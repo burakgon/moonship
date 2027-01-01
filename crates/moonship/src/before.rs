@@ -96,7 +96,7 @@ pub fn forget_fell() {
 }
 
 /// The version that a Core says it is: the first line of its answer. What comes
-/// after it, since 0.61.1, is why.
+/// after it, since 0.62, is why.
 pub fn said(answer: &str) -> Option<Version> {
     Version::parse(answer.lines().next()?.trim())
 }

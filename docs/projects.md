@@ -1359,7 +1359,7 @@ moonship projects remove FOLDER [--look | KEY]
   of before 0.29 `Failed "malformed request"`), and where the Core is
   older and would run the App's own file, asks it the Handoff once
   (ADR-0005). So it does where the Core is of its own version and its file
-  was moved since. The version is the first line of that text. Since 0.61.1 a
+  was moved since. The version is the first line of that text. Since 0.62 a
   second one says why, where the Core is not the version that is installed
   or came up only after several had ended (ADR-0092). In those seconds a chat's program cannot ask its Core who
   its client is and judges it itself, as 0.28 did: the window, a phone

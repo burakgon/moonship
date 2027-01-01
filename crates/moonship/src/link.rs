@@ -116,7 +116,7 @@ pub enum ToCore {
     /// The Keeper did not hand over, for this reason, and runs on as it was.
     HandoffFailed { reason: String },
     /// The socket by which the Core is found is gone: it is to make another
-    /// there. One of before 0.61.1 does not know this, and is ended after a
+    /// there. One of before 0.62 does not know this, and is ended after a
     /// while.
     Listen,
 }

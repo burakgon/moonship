@@ -750,7 +750,7 @@ impl Keeper {
 
     fn state(&self, lock: RawFd, listener: Option<RawFd>) -> Vec<u8> {
         let mut w = Writer::default();
-        // One of before 0.61.1 has none to give to its next Core then, and is
+        // One of before 0.62 has none to give to its next Core then, and is
         // not to read this.
         let version = if listener.is_some() { 3 } else { STATE_VERSION };
         w.tag(STATE_TAG).u32(version).u32(self.next_id);

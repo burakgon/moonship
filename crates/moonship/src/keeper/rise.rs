@@ -255,7 +255,7 @@ impl Keeper {
         if sys::collected(core.pid) {
             return self.core_died();
         }
-        // One of before 0.61.1 does not know how to listen anew.
+        // One of before 0.62 does not know how to listen anew.
         let hangs = [((!core.serves()).then_some(core.since), "serve"), (core.closed, "end"), (core.asked, "listen anew")];
         if let Some((_, what)) = hangs.iter().find(|(since, _)| since.is_some_and(|at| at.elapsed() >= self.rise.within)) {
             eprintln!("moonship keeper: the Core does not {what} for {:?}, and is ended", self.rise.within);

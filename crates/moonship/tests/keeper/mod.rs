@@ -701,7 +701,7 @@ fn a_core_that_follows_one_with_a_socket_of_its_own_is_found_too() {
     assert!(still_running(&pid));
 }
 
-/// As one of before 0.61.1, which runs here where the next one cannot, and is
+/// As one of before 0.62, which runs here where the next one cannot, and is
 /// told what it does not know.
 #[test]
 fn a_core_that_does_not_listen_anew_is_ended_and_another_is_found() {
