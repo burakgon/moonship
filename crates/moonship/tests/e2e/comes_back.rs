@@ -320,7 +320,7 @@ fn a_handoff_to_a_version_of_before_checks_it_while_a_signal_waits() {
 
 fn downgrade(handoff: bool) {
     let ms = Moonship::with_agents();
-    let older = fs::read(version_at("v0.50.2")).unwrap();
+    let older = fs::read(version_at("v0.61.1")).unwrap();
     let a = ms.open(&["cat"]);
     let b = ms.open(&["cat"]);
     ms.ok(&["join", &a, &b, "left"]);

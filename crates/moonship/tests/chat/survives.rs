@@ -639,7 +639,7 @@ exec unshare --user --map-user="$user" --map-group="$group" "$@""#;
                 // tools/survives.sh says it under its table.
                 return eprintln!("NOT RUN: this computer gives a person no mounts of their own (unshare --user --mount)");
             }
-            let out = run(std::env::current_exe().unwrap().as_os_str(), &["--exact", name, "--nocapture"]).unwrap();
+            let out = run(std::env::current_exe().unwrap().as_os_str(), &["--exact", name, "--include-ignored", "--nocapture"]).unwrap();
             let _ = std::fs::remove_dir(&at);
             assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         }
@@ -883,6 +883,52 @@ fn an_engine_that_takes_over_while_the_disk_is_still_full_brings_no_tab_back_twi
         ms.end_programs();
         assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
         assert_eq!(ms.ok(&["restore"]), "");
+    });
+}
+
+/// A Core of before 0.62 tells its Keeper in a word of its own that it brought
+/// all of them back, and that Keeper runs on under the update.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "builds an older release from local history"]
+fn tabs_that_a_version_of_before_brought_back_on_a_full_disk_come_once() {
+    Disk::with("chat::survives::tabs_that_a_version_of_before_brought_back_on_a_full_disk_come_once", |disk| {
+        // Not on that disk, which has no room for one.
+        let folder = disk.0.with_extension("program");
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("moonship");
+        let is = |file: &std::path::Path| {
+            write_program(&folder.join("new"), &std::fs::read(file).unwrap());
+            std::fs::rename(folder.join("new"), &program).unwrap();
+        };
+        let older = version_at("v0.61.1");
+        is(&older);
+        let ms = disk.person("linux");
+        std::fs::remove_file(ms.dir.join("moonship")).unwrap();
+        std::os::unix::fs::symlink(&program, ms.dir.join("moonship")).unwrap();
+        two_tabs(&ms);
+        for handoff in [true, false] {
+            is(&older);
+            restarted_on_a_full_disk(&ms, disk);
+            let kept = layouts(&ms);
+            assert_eq!(ms.ok(&["restore"]).lines().count(), 2, "by a handoff {handoff}");
+            is(env!("CARGO_BIN_EXE_moonship").as_ref());
+            if handoff { ms.ok(&["handoff"]); } else { kill_the_engine(&ms); }
+            for _ in 0..2 {
+                assert_eq!(ms.ok(&["restore"]), "", "by a handoff {handoff}");
+                assert_eq!(ms.ok(&["layout"]).lines().count(), 2, "by a handoff {handoff}");
+                kill_the_engine(&ms);
+            }
+            disk.make_room();
+            wait("the layout of now on the disk", || {
+                let [now, sure] = layouts(&ms);
+                wanted(now != kept[0] && now == sure, || format!("{now:?} {sure:?}"))
+            });
+        }
+        ms.end_programs();
+        assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
+        assert_eq!(ms.ok(&["restore"]), "");
+        std::fs::remove_dir_all(&folder).unwrap();
     });
 }
 
