@@ -330,8 +330,10 @@ Dia, Comet and ChatGPT Atlas, and the beta and developer versions of most.
 The first time, macOS asks for the key to that browser's cookies: with **Always
 Allow** it asks once. From then on the profile is one press away like any other.
 **Bring Sign-ins from Chrome Again** in the same menu takes them once more, for
-when a site has signed you out here. In a workspace of another computer the
-profile is made on that computer, and the sign-ins are kept here.
+when a site has signed you out here. What a site keeps comes whole or not at
+all: what a full disk kept from coming is brought with the next press. In a
+workspace of another computer the profile is made on that computer, and the
+sign-ins are kept here.
 
 Your browser stays as it is: it may be open meanwhile, and nothing is ever
 written into its folder. Passwords, extensions and history do not come along. A
