@@ -287,6 +287,8 @@ pub fn local_connection(start: bool) -> io::Result<Option<UnixStream>> {
     }
     match UnixStream::connect(runtime.socket()) {
         Ok(stream) => return Ok(Some(stream)),
+        // The way to it is barred, or longer than one to a socket may be.
+        Err(e) if matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::NotADirectory | io::ErrorKind::InvalidInput) => return Err(runtime.unusable(e)),
         Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => return Err(e),
         Err(_) => {}
     }
@@ -326,7 +328,7 @@ fn start_keeper(runtime: &Runtime) -> io::Result<()> {
     if crate::apart::begin(runtime, exe, &["keeper"], &runtime.log()) {
         return Ok(());
     }
-    let log = std::fs::File::options().create(true).append(true).open(runtime.log())?;
+    let log = std::fs::File::options().create(true).append(true).open(runtime.log()).map_err(|e| runtime.unusable(e))?;
     let mut command = Command::new(exe);
     command.arg("keeper").stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
     // The process started goes on as the Keeper in another, and ends at

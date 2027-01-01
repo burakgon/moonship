@@ -2,6 +2,7 @@
 //! private to them. `MOONSHIP_RUNTIME_DIR` points elsewhere, as tests do.
 
 use std::ffi::OsStr;
+use std::io;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -30,18 +31,42 @@ impl Runtime {
         Self { dir }
     }
 
-    pub fn ensure_private(&self) -> std::io::Result<()> {
+    /// Has the folder be there, and be this person's alone. One of theirs that
+    /// others could at most look into, as a backup that was unpacked or a
+    /// clean-up leaves it, or that they cannot write in themselves, gets the
+    /// mode it was made with again, without a word: nobody else can have put
+    /// anything there. Where others can, what answers in it may be theirs, and
+    /// it is not used.
+    pub fn ensure_private(&self) -> io::Result<()> {
         use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-        let result = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.dir);
-        result?;
-        let meta = self.dir.symlink_metadata()?;
-        if !meta.is_dir() || meta.uid() != crate::sys::uid() || meta.permissions().mode() & 0o077 != 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "Moonship needs a private runtime directory owned by this user (0700)",
-            ));
+        let made = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.dir);
+        // What stands in its place is told as what it is.
+        let meta = match (self.dir.symlink_metadata(), made) {
+            (Ok(meta), _) => meta,
+            (Err(_), Err(e)) | (Err(e), Ok(())) => return Err(self.unusable(e)),
+        };
+        let mode = meta.permissions().mode() & 0o7777;
+        let why = match () {
+            () if meta.is_symlink() => "it is a link to another place",
+            () if !meta.is_dir() => "it is not a folder",
+            () if meta.uid() != crate::sys::uid() => "it belongs to another user",
+            () if mode & 0o022 != 0 => "other users can write in it",
+            () if mode == 0o700 => return Ok(()),
+            () => return std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| self.unusable(e)),
+        };
+        Err(io::Error::new(io::ErrorKind::PermissionDenied, Unusable { dir: self.dir.clone(), why: why.into() }))
+    }
+
+    /// `e`, which is about the folder or what Moonship keeps in it, as
+    /// something a person can read. That the disk is full stays as the system
+    /// says it, and so does that there are no more files for this program or
+    /// for any: that is none of the folder's.
+    pub fn unusable(&self, e: io::Error) -> io::Error {
+        const FILES: [i32; 2] = [23, 24];
+        if crate::sys::is_full(&e) || Unusable::of(&e).is_some() || e.raw_os_error().is_some_and(|number| FILES.contains(&number)) {
+            return e;
         }
-        Ok(())
+        io::Error::new(e.kind(), Unusable { dir: self.dir.clone(), why: crate::store::words(&e) })
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -132,7 +157,7 @@ impl Runtime {
 
     /// Whether what is made here for a moment finds no room, or the folder
     /// none, which a Mac takes away as it starts.
-    fn refuses(&self, make: impl FnOnce(&Path) -> std::io::Result<()>) -> bool {
+    fn refuses(&self, make: impl FnOnce(&Path) -> io::Result<()>) -> bool {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let at = self.dir.join(format!("room-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let made = self.ensure_private().and_then(|()| make(&at));
@@ -152,6 +177,28 @@ impl Runtime {
         self.dir.join("boot")
     }
 }
+
+/// That the folder cannot be used, and why, in words that stand in a sentence.
+/// It goes along in the error, for the window, which says it in its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unusable {
+    pub dir: PathBuf,
+    pub why: String,
+}
+
+impl Unusable {
+    pub fn of(e: &io::Error) -> Option<&Unusable> {
+        e.get_ref()?.downcast_ref()
+    }
+}
+
+impl std::fmt::Display for Unusable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Moonship cannot use its folder {}: {}", self.dir.display(), self.why)
+    }
+}
+
+impl std::error::Error for Unusable {}
 
 #[cfg(target_os = "macos")]
 fn default_dir() -> PathBuf {
@@ -214,4 +261,77 @@ pub(crate) fn account_dir() -> Option<PathBuf> {
 pub(crate) fn account_dir() -> Option<PathBuf> {
     let (home, xdg) = (std::env::var_os("HOME"), std::env::var_os("XDG_RUNTIME_DIR"));
     Some(account_runtime(home.as_deref(), crate::sys::account_home().as_deref(), xdg.as_deref(), crate::sys::uid(), &|p| p.is_dir()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A folder of the test's own, and the runtime in it.
+    fn runtime(name: &str) -> (PathBuf, Runtime) {
+        let at = std::env::temp_dir().join(format!("moonship-runtime-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        std::fs::create_dir_all(&at).unwrap();
+        let runtime = Runtime { dir: at.join("run") };
+        (at, runtime)
+    }
+
+    fn mode(path: &Path) -> u32 {
+        path.symlink_metadata().unwrap().permissions().mode() & 0o7777
+    }
+
+    #[test]
+    fn a_folder_of_ones_own_that_others_cannot_write_in_is_taken_back_and_used() {
+        let (at, runtime) = runtime("own");
+        for was in [0o700, 0o755, 0o711, 0o740, 0o500, 0o000, 0o1755] {
+            runtime.ensure_private().unwrap();
+            std::fs::set_permissions(&runtime.dir, std::fs::Permissions::from_mode(was)).unwrap();
+            runtime.ensure_private().unwrap_or_else(|e| panic!("{was:o}: {e}"));
+            assert_eq!(mode(&runtime.dir), 0o700, "{was:o}");
+        }
+        std::fs::remove_dir_all(at).unwrap();
+    }
+
+    #[test]
+    fn a_folder_somebody_else_may_have_written_in_is_left_as_it_is_and_named() {
+        let (at, runtime) = runtime("others");
+        let said = |runtime: &Runtime| {
+            let e = runtime.ensure_private().unwrap_err();
+            let why = Unusable::of(&e).unwrap_or_else(|| panic!("{e}"));
+            assert_eq!(why.dir, runtime.dir);
+            assert_eq!(e.to_string(), format!("Moonship cannot use its folder {}: {}", runtime.dir.display(), why.why));
+            why.why.clone()
+        };
+        runtime.ensure_private().unwrap();
+        for was in [0o777, 0o770, 0o702, 0o1777] {
+            std::fs::set_permissions(&runtime.dir, std::fs::Permissions::from_mode(was)).unwrap();
+            assert_eq!(said(&runtime), "other users can write in it");
+            assert_eq!(mode(&runtime.dir), was);
+        }
+        std::fs::remove_dir(&runtime.dir).unwrap();
+        std::fs::write(&runtime.dir, "").unwrap();
+        assert_eq!(said(&runtime), "it is not a folder");
+        std::fs::remove_file(&runtime.dir).unwrap();
+        std::fs::create_dir(at.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(at.join("elsewhere"), &runtime.dir).unwrap();
+        assert_eq!(said(&runtime), "it is a link to another place");
+        std::fs::remove_file(&runtime.dir).unwrap();
+        // What keeps it from being made is said in the system's words.
+        std::fs::write(at.join("file"), "").unwrap();
+        assert_eq!(said(&Runtime { dir: at.join("file/run") }), "Not a directory");
+        std::fs::remove_dir_all(at).unwrap();
+    }
+
+    #[test]
+    fn a_full_disk_is_told_as_such_and_not_as_the_folders() {
+        let full = || io::Error::from_raw_os_error(28);
+        assert!(crate::sys::is_full(&full()));
+        let (at, runtime) = runtime("full");
+        assert!(crate::sys::is_full(&runtime.unusable(full())));
+        let denied = runtime.unusable(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
+        assert!(Unusable::of(&denied).is_some());
+        std::fs::remove_dir_all(at).unwrap();
+    }
 }
