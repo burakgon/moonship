@@ -130,8 +130,9 @@ impl Clock {
         if sight.active && !before.active || sight.panel && !before.panel {
             self.back(now);
         }
+        // What one did that was not in sight before is not known either.
         for &(id, row) in &pulse.rows {
-            if self.rows.insert(id, row).is_some_and(|before| before != row) {
+            if self.rows.insert(id, row) != Some(row) {
                 self.stirred = Some(now);
             }
         }

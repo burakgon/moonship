@@ -339,6 +339,20 @@ fn a_command_that_ended_in_a_shell_is_a_reason_and_typing_is_none() {
     clock.answered(Look::Here, after(now), true);
     clock.follow(after(now + 1000), at(row + 1), SEEN);
     assert!(clock.wants(Look::Here, after(now + 1400)));
+    clock.asked(Look::Here, after(now + 1400));
+    clock.answered(Look::Here, after(now + 1400), true);
+    // What a shell did before it first came in sight is not known, and no
+    // row tells of it: it is read once, and not again as it comes back.
+    let beside = |second: Option<u64>| Pulse { rows: [Some((1, row + 1)), second.map(|row| (2, row))].into_iter().flatten().collect(), ..pulse(&[], &[], "zsh", "main") };
+    for (second, reads) in [(Some(3), true), (None, false), (Some(3), false), (None, false), (Some(4), true)] {
+        now += 60_000;
+        clock.follow(after(now), beside(second), SEEN);
+        assert_eq!(clock.wants(Look::Here, after(now + 400)), reads, "{second:?}");
+        if reads {
+            clock.asked(Look::Here, after(now + 400));
+            clock.answered(Look::Here, after(now + 400), false);
+        }
+    }
 }
 
 fn form(rows: &[String]) -> (Form, Vec<Row>) {

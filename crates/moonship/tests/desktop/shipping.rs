@@ -255,6 +255,18 @@ fn the_panel_follows_the_branch_the_files_and_the_commits() {
     assert!(has(&panel, "next Commit off") && has(&panel, "reason Nothing to commit. Everything is pushed."), "{panel:?}");
 }
 
+/// A shell in a tab that the window has not shown yet changes a file, and
+/// nobody tells of it: it shows as that tab comes to the front.
+#[test]
+fn what_a_shell_did_in_a_tab_not_shown_yet_shows_as_it_comes_to_the_front() {
+    let mut ship = Ship::with(|host, folder| drop(shell_in(host, folder)));
+    ship.see(" Nothing to commit.\n");
+    ship.host.ok(&["write", "2", "echo three >> src/draw.rs\r"]);
+    until(|| std::fs::read_to_string(ship.folder.join("src/draw.rs")).unwrap().ends_with("three\n"));
+    ship.app.click("tab 2");
+    until(|| ship.panel().contains(&"file 0 M src/draw.rs +1".to_owned()));
+}
+
 #[test]
 fn a_press_opens_the_diff_of_a_file_or_a_commit_and_marks_its_row() {
     let mut ship = Ship::with(|host, folder| {
