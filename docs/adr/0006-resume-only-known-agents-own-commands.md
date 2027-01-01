@@ -6,6 +6,8 @@ Moonship therefore resumes only commands whose exact form it knows: `claude --re
 
 One form more: `moonship chat --open <chat>`, a chat's Terminal, its chat named by 32 hexadecimal digits in lower case. It is run by the Moonship that restores, from its own path, never from the one the report names, and opening a chat starts no turn: the agent is not even started.
 
+An agent need not tell it. Which conversation a Codex, an Antigravity or a Claude Code has is found in what it keeps itself, by its own process, and its command is made of that: since 0.62 a Claude Code comes back in its conversation also where Moonship was never set up in it. Claude Code keeps a conversation from its first message on, and refuses to resume one that it does not have. So where it is known that it was open and nothing was said in it, its tab begins it under the same name: `claude --session-id <UUID>`, with the same UUID and no word more.
+
 ## Considered options
 
 - **The protocol as written**: any command. This leaves the persistence described above open.

@@ -381,6 +381,11 @@ impl Core {
     /// shell alone does not come back.
     fn restorable(&self) -> (Layout, BTreeSet<String>) {
         let mut saved = self.layout.restorable();
+        for (id, pid, found) in self.claudes_kept() {
+            if saved.contains(id) && saved.resumes(id).all(|told| resume::trusted(&told.argv).is_none()) {
+                saved.set_resume(id, pid, found);
+            }
+        }
         // What was brought back a moment ago comes back once more.
         for (&id, returned) in &self.returned {
             if saved.contains(id) && saved.resumes(id).next().is_none() {
@@ -484,13 +489,14 @@ impl Core {
     }
 
     /// Lets go of how those that came back are resumed: they told so by
-    /// themselves, or are over. One that ends is kept for a moment, should the
-    /// computer go down, and one that ended soon after it came until somebody
-    /// types there.
+    /// themselves, were found in a conversation, or are over. One that ends is
+    /// kept for a moment, should the computer go down, and one that ended soon
+    /// after it came until somebody types there.
     fn keep_returned(&mut self) {
-        let (layout, terminals, mut look) = (&self.layout, &self.terminals, false);
+        let (layout, terminals, claudes, mut look) = (&self.layout, &self.terminals, &self.claudes, false);
         self.returned.retain(|id, returned| {
-            let Some(t) = terminals.get(id).filter(|_| layout.resumes(*id).next().is_none()) else { return false };
+            let found = claudes.get(id).is_some_and(|found| found.kept);
+            let Some(t) = terminals.get(id).filter(|_| !found && layout.resumes(*id).next().is_none()) else { return false };
             if goes_on(t) {
                 returned.left = None;
                 return true;

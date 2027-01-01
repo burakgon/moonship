@@ -27,6 +27,7 @@ mod sleep;
 mod sleeper;
 mod signing;
 mod turn;
+mod untold;
 mod updates;
 pub use sleeper::home_beside;
 pub(crate) use signing::words as sign_in_words;
@@ -434,6 +435,8 @@ struct Core {
     /// What the conversation is called that each Terminal's Antigravity
     /// shows.
     antigravities: BTreeMap<u32, antigravity::Called>,
+    /// The Claude Code in each Terminal that does not tell how it is resumed.
+    claudes: BTreeMap<u32, untold::Found>,
     /// Finds still stepping through a Terminal's history, one slice a turn.
     finds: Vec<PendingFind>,
     /// The conversation each Terminal was opened to resume, and when, until
@@ -946,6 +949,7 @@ impl Core {
     fn find_untold(&mut self, id: u32) {
         self.find_antigravity(id);
         self.find_codex(id);
+        self.find_claude(id);
         self.keep_chat_title(id);
         self.came_back(id);
     }
@@ -1227,6 +1231,7 @@ impl Core {
                 self.questions_changed(id);
             }
         }
+        self.claude_gone(pid, running);
         let (chats, talks) = (self.layout.chats(), self.layout.talks());
         if running.is_none() {
             for id in self.layout.terminals() {
@@ -1294,6 +1299,7 @@ impl Core {
             backs: BTreeMap::new(),
             codexes: BTreeMap::new(),
             antigravities: BTreeMap::new(),
+            claudes: BTreeMap::new(),
             finds: Vec::new(),
             resuming: BTreeMap::new(),
             returned: BTreeMap::new(),

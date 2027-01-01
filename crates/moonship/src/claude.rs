@@ -184,6 +184,18 @@ pub fn session(pid: sys::Pid) -> Option<Session> {
     written(&home_of(pid)?.join("sessions").join(format!("{pid}.json")))
 }
 
+/// The Claude Code among the programs that `front` leads.
+pub fn in_front(front: sys::Pid) -> Option<sys::Pid> {
+    sys::nearest(front, |pid| agents::Agent::started_with(&sys::arguments(pid)) == Some(agents::Agent::Claude))
+}
+
+/// The session process `pid` wrote down itself, which keeps its own in `home`:
+/// one that was killed leaves its file, and another may have its number now.
+pub fn own_session(pid: sys::Pid, home: &Path) -> Option<Session> {
+    let file = home.join("sessions").join(format!("{pid}.json"));
+    written(&file).filter(|_| writes(pid, &file))
+}
+
 /// The version of the Claude Code in process `pid`, as it wrote it down, or
 /// as the folder its program was installed in is called: none where neither
 /// says.
@@ -346,6 +358,30 @@ fn lines_of(transcript: &Path) -> impl Iterator<Item = Vec<u8>> {
 /// one left to the background has no more than its names there before.
 pub fn begun(transcript: &Path) -> bool {
     lines_of(transcript).any(|line| says(&line)) || std::fs::metadata(transcript).is_ok_and(|file| file.len() >= OPENING)
+}
+
+/// Has the words `args`, which take up a conversation that Claude Code is to
+/// have in `home`, begin it under its name instead where nothing was said in it
+/// yet: it keeps none before the first message, and would end at once as it
+/// finds none (2.1.358). That it was open there is told by the folder it makes
+/// for what its hooks set. Where that is not there, or not all it keeps can be
+/// looked through now, it is asked for the conversation all the same, and says
+/// itself what it finds.
+pub fn afresh(args: &mut [String], home: Option<&Path>) {
+    let ([how, session, rest @ ..], Some(home)) = (args, home) else { return };
+    if how == "--resume" && !rest.iter().any(|word| word == "--fork-session") && resume::uuid(session) && home.join("session-env").join(&*session).is_dir() && keeps_none(home, session) {
+        *how = "--session-id".to_owned();
+    }
+}
+
+/// Whether no transcript of `session` is in `home`, and nothing there is shut.
+fn keeps_none(home: &Path, session: &str) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let name = format!("{session}.jsonl");
+    match std::fs::read_dir(home.join("projects")) {
+        Ok(folders) => folders.into_iter().all(|folder| folder.is_ok_and(|folder| std::fs::metadata(folder.path().join(&name)).is_err_and(|e| matches!(e.kind(), NotFound | NotADirectory)))),
+        Err(e) => e.kind() == NotFound,
+    }
 }
 
 /// The transcripts with what was said before the one at `transcript` begins,
@@ -532,6 +568,42 @@ mod tests {
         // neither is meant.
         assert_eq!(of(vec![is(1, "Alpha", "own", true), is(2, "Burns", "theirs", true), is(3, "Delta", "free", false)], "Delta", &[]), Ok(3));
         assert_eq!(of(vec![is(1, "Alpha", "own", true), is(3, "Delta", "free", false), is(4, "Echo", "other", false)], "claude", &[]), Err(false));
+    }
+
+    /// Begun under its name only where it is known that nothing was said in it:
+    /// what is there and cannot be looked at may have been.
+    #[test]
+    fn a_conversation_without_a_word_is_begun_and_none_that_may_have_one() {
+        use std::os::unix::fs::PermissionsExt;
+        const ID: &str = "0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d";
+        let home = std::env::temp_dir().join(format!("ms-afresh-{}", std::process::id()));
+        let takes = |words: &[&str]| {
+            let mut words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+            super::afresh(&mut words, Some(&home));
+            words.join(" ")
+        };
+        let (up, begun) = (format!("--resume {ID} --effort max"), format!("--session-id {ID} --effort max"));
+        let it = || takes(&["--resume", ID, "--effort", "max"]);
+        // It was never open there.
+        assert_eq!(it(), up);
+        std::fs::create_dir_all(home.join("session-env").join(ID)).unwrap();
+        assert_eq!(it(), begun);
+        let kept = home.join("projects/-home-dev-orbit");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(home.join("projects/.DS_Store"), "").unwrap();
+        std::fs::write(kept.join("0b9a6c1e-3f4d-4a5b-8c7d-000000000001.jsonl"), "").unwrap();
+        assert_eq!(it(), begun);
+        assert_eq!(takes(&["--resume", ID, "--fork-session"]), format!("--resume {ID} --fork-session"));
+        assert_eq!(takes(&["--continue"]), "--continue");
+        let shut = home.join("projects/-home-dev-shut");
+        std::fs::create_dir(&shut).unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0)).unwrap();
+        let seen = it();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(sys::uid() == 0 || seen == up, "{seen}");
+        std::fs::write(kept.join(format!("{ID}.jsonl")), "{}\n").unwrap();
+        assert_eq!(it(), up);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

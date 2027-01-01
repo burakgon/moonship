@@ -494,7 +494,7 @@ On an iPhone, an iPad or an Android phone **Read Aloud** is in the **…** under
 
 ## Set your agents up
 
-Claude Code, Codex, OpenCode, Pi and Antigravity can know Moonship: a skill teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts.
+Claude Code, Codex, OpenCode, Pi and Antigravity can know Moonship: a skill teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and a Claude Code that you opened and did not write to yet is there again after the computer restarts, as one with a conversation is anyway.
 
 **You say yes once, for all your computers.** Where agents do not have it yet, the foot of the Sidebar says so: **Set Up Agents on 3 Computers**. Press it, and a card names every computer you connected with its agents and accounts. Take the tick from one you do not want it on, and press **Set Up**. **Details** shows each file. From then on Moonship looks after it by itself: accounts, agents and computers you add later have it too, and it is renewed with each update of Moonship. A computer with an older Moonship is updated first, by the same press. One that is not connected is set up when it comes back.
 
