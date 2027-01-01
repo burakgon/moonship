@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use crate::fall;
 use crate::layout::Layout;
 use crate::wire::{Reader, Writer};
 
@@ -118,7 +119,7 @@ pub(crate) fn beside(path: &Path, ending: &str) -> PathBuf {
 
 /// Writes the file whole or not at all, for its user alone to read.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    put(path, bytes, |partial, path| std::fs::rename(partial, path))
+    put(path, bytes, rename)
 }
 
 /// The same for what a person has once and changes seldom, such as the list
@@ -134,10 +135,10 @@ pub(crate) fn keep(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Gives a file that is on the disk its second name. Where it cannot have
 /// one, an older file is not to be taken for what was flushed last.
-fn named_twice(path: &Path) -> io::Result<()> {
+pub(crate) fn named_twice(path: &Path) -> io::Result<()> {
     let (sure, flushed) = (beside(path, FLUSHING), beside(path, FLUSHED));
     let _ = std::fs::remove_file(&sure);
-    let named = std::fs::hard_link(path, &sure).and_then(|()| std::fs::rename(&sure, &flushed));
+    let named = fall::step("name twice", path).and_then(|()| std::fs::hard_link(path, &sure)).and_then(|()| rename(&sure, &flushed));
     if named.is_err() {
         let _ = std::fs::remove_file(&sure);
         let _ = std::fs::remove_file(&flushed);
@@ -164,15 +165,23 @@ pub(crate) fn secure(path: &Path) -> io::Result<()> {
 /// the one before or this one, and never an empty one.
 pub(crate) fn place(partial: &Path, path: &Path) -> io::Result<()> {
     flush_file(partial)?;
-    std::fs::rename(partial, path)?;
-    #[cfg(test)]
-    steps::took("rename", path);
+    rename(partial, path)?;
     // It has its name for everybody, and can no more be said to be unwritten.
     let _ = flush_folder(path);
     Ok(())
 }
 
-fn flush_file(path: &Path) -> io::Result<()> {
+/// Gives `partial` the name `path`, whatever has it.
+pub(crate) fn rename(partial: &Path, path: &Path) -> io::Result<()> {
+    fall::step("rename", path)?;
+    std::fs::rename(partial, path)?;
+    #[cfg(test)]
+    steps::took("rename", path);
+    Ok(())
+}
+
+pub(crate) fn flush_file(path: &Path) -> io::Result<()> {
+    fall::step("flush", path)?;
     #[cfg(test)]
     if steps::took("flush", path) {
         return Ok(());
@@ -188,6 +197,7 @@ fn flush_file(path: &Path) -> io::Result<()> {
 /// The names in a folder are the folder's own to flush.
 pub(crate) fn flush_folder(path: &Path) -> io::Result<()> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fall::step("flush", folder)?;
     #[cfg(test)]
     if steps::took("flush", folder) {
         return Ok(());
@@ -200,8 +210,9 @@ fn put(path: &Path, bytes: &[u8], place: impl FnOnce(&Path, &Path) -> io::Result
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
     let partial = beside(path, ".partial");
     let _ = std::fs::remove_file(&partial);
+    fall::step("begin", &partial)?;
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&partial)?;
-    let written = file.write_all(bytes).and_then(|()| place(&partial, path));
+    let written = fall::step("write", &partial).and_then(|()| file.write_all(bytes)).and_then(|()| place(&partial, path));
     if written.is_err() {
         // On a full disk it would only take more of it.
         let _ = std::fs::remove_file(&partial);
@@ -385,7 +396,7 @@ mod tests {
         for bytes in [&b"one"[..], b"two", b""] {
             steps::taken();
             keep(&path, bytes).unwrap();
-            assert_eq!(steps::taken(), ["flush list.partial".to_owned(), "rename list".into(), format!("flush {folder}")]);
+            assert_eq!(steps::taken(), ["flush list.partial".to_owned(), "rename list".into(), format!("flush {folder}"), "rename list.flushed".into()]);
             assert_eq!((std::fs::read(&path).unwrap(), flushed()), (bytes.to_vec(), bytes.to_vec()));
         }
         // It is sure already.
@@ -394,9 +405,9 @@ mod tests {
         assert!(steps::taken().is_empty());
         // One that a version of before wrote is not, until the next start.
         write(&path, b"three").unwrap();
-        assert_eq!((flushed(), steps::taken()), (Vec::new(), Vec::new()));
+        assert_eq!((flushed(), steps::taken()), (Vec::new(), vec!["rename list".to_owned()]));
         secure(&path).unwrap();
-        assert_eq!((flushed(), steps::taken()), (b"three".to_vec(), vec!["flush list".to_owned(), format!("flush {folder}")]));
+        assert_eq!((flushed(), steps::taken()), (b"three".to_vec(), vec!["flush list".to_owned(), "rename list.flushed".into(), format!("flush {folder}")]));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }

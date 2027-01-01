@@ -1,0 +1,546 @@
+//! The files that Moonship keeps for a person: how one is read, and the one way
+//! in which it is changed (ADR-0091).
+//!
+//! Each place did this in a way of its own, and the same three things went
+//! wrong in many of them. A file that could not be read was taken for none, and
+//! the next change wrote over all that was in it. A change that the disk refused
+//! was told as done. And of two that changed one file at once the change of one
+//! was gone. So a file is none only where the system says that there is none.
+//! Whoever changes it has it alone from the reading to the writing. What is to
+//! be written is read by the same reader first. And whatever stands in the way
+//! is said in words, with the file as it was.
+
+use crate::fall;
+use crate::restore::{self, beside};
+use std::fmt;
+use std::fs::File;
+use std::io::{self, Read as _, Write as _};
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// How long one that changes a file waits for another that does.
+const TURN: Duration = Duration::from_secs(5);
+
+/// How often a change is made anew where another program, which takes no turn,
+/// saved the file meanwhile, as an editor does.
+const TRIES: usize = 5;
+
+/// The most a file holds unless it is said: far more than any that is read
+/// whole each time.
+const MOST: u64 = 16 << 20;
+
+/// One file that is kept for a person.
+#[derive(Debug, Clone)]
+pub struct Store {
+    path: PathBuf,
+    most: u64,
+    twice: bool,
+}
+
+/// What a file is from then on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum New {
+    /// What it was.
+    Same,
+    Bytes(Vec<u8>),
+    /// There is none any more.
+    Gone,
+}
+
+/// What stands in the way of reading or changing a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trouble {
+    pub path: PathBuf,
+    pub why: Why,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// There is one, and the system does not hand it out, for now or for good.
+    Unread(String),
+    /// It is a link to what is not there now, as on a disk that is away.
+    Away,
+    /// It is larger than any that Moonship writes, or was to be.
+    Large,
+    /// It is there to be read alone.
+    Shut,
+    /// Another one changes it all the time.
+    Busy,
+    /// It would not have been read again as it was meant, which is a fault of
+    /// Moonship's.
+    Wrong,
+    /// The disk did not take it.
+    Unwritten(String),
+}
+
+impl Trouble {
+    fn new(path: &Path, why: Why) -> Trouble {
+        Trouble { path: path.to_owned(), why }
+    }
+
+    /// Whether it may be over in a moment: then asking again is worth it.
+    pub fn passes(&self) -> bool {
+        !matches!(self.why, Why::Large | Why::Wrong)
+    }
+}
+
+/// What a person reads, where a change was to be made: it was not, and the file
+/// is as it was.
+impl fmt::Display for Trouble {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let file = crate::projects::tools::tilde(&self.path);
+        match &self.why {
+            Why::Unread(why) => write!(f, "Cannot read {file}: {why}. Nothing was changed."),
+            Why::Away => write!(f, "{file} leads to a file that is not there now. Nothing was changed."),
+            Why::Large => write!(f, "{file} would be too large to be read again. Nothing was changed."),
+            Why::Shut => write!(f, "{file} can only be read. Nothing was changed."),
+            Why::Busy => write!(f, "Another program is changing {file}. Try again."),
+            Why::Wrong => write!(f, "Moonship could not write {file} so that it reads the same again. Nothing was changed. Please report it."),
+            Why::Unwritten(why) => write!(f, "Cannot write {file}: {why}. Nothing was changed."),
+        }
+    }
+}
+
+impl From<Trouble> for String {
+    fn from(trouble: Trouble) -> String {
+        trouble.to_string()
+    }
+}
+
+/// The system's own words, without the number it gives them.
+fn words(e: &io::Error) -> String {
+    let said = e.to_string();
+    said.split(" (os error").next().unwrap_or(&said).to_owned()
+}
+
+impl Store {
+    pub fn new(path: impl Into<PathBuf>) -> Store {
+        Store { path: path.into(), most: MOST, twice: false }
+    }
+
+    /// The most it holds, for the reader and for the writer alike.
+    pub fn at_most(mut self, bytes: u64) -> Store {
+        self.most = bytes;
+        self
+    }
+
+    /// Keeps what was flushed last by a second name as well ([`restore::keep`]),
+    /// for what a person has once and cannot make again.
+    pub fn twice(mut self) -> Store {
+        self.twice = true;
+        self
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// What it holds. None only where there is no such file.
+    pub fn read(&self) -> Result<Option<Vec<u8>>, Trouble> {
+        self.read_at(&self.itself()?)
+    }
+
+    /// Changes it. `change` gets what it holds now and says what it holds from
+    /// then on, with what it came to; `reads` is whether the one who reads it
+    /// takes this for what was meant. An error leaves the file as it was.
+    /// `change` is asked again where another program saved the file meanwhile.
+    pub fn change<T>(&self, reads: impl Fn(&[u8]) -> bool, mut change: impl FnMut(Option<&[u8]>) -> Result<(New, T), String>) -> Result<T, String> {
+        let path = self.itself()?;
+        let _turn = self.take_turn(&path)?;
+        for _ in 0..TRIES {
+            let held = self.read_at(&path)?;
+            let (new, came) = change(held.as_deref())?;
+            let new = match new {
+                New::Same => return Ok(came),
+                New::Bytes(bytes) => Some(bytes),
+                New::Gone => None,
+            };
+            if new == held {
+                return Ok(came);
+            }
+            if let Some(bytes) = &new {
+                if bytes.len() as u64 > self.most {
+                    return Err(Trouble::new(&self.path, Why::Large).into());
+                }
+                if !reads(bytes) {
+                    eprintln!("moonship: a change of {} was not written, as it would not have been read again", self.path.display());
+                    return Err(Trouble::new(&self.path, Why::Wrong).into());
+                }
+            }
+            if self.put(&path, held.as_deref(), new.as_deref())? {
+                return Ok(came);
+            }
+        }
+        Err(Trouble::new(&self.path, Why::Busy).into())
+    }
+
+    /// Gives what it holds another name beside its own, which is told: for what
+    /// reads as nothing, before it is begun anew.
+    pub fn aside(&self) -> Result<PathBuf, Trouble> {
+        let path = self.itself()?;
+        let free = (1u32..).map(|n| beside(&path, &format!(".aside-{n}"))).find(|to| to.symlink_metadata().is_err()).unwrap_or_default();
+        // Not every file system gives a file two names.
+        let kept = fall::step("put aside", &path).and_then(|()| std::fs::hard_link(&path, &free).or_else(|_| std::fs::copy(&path, &free).map(drop)));
+        kept.map(|()| free).map_err(|e| Trouble::new(&self.path, Why::Unwritten(words(&e))))
+    }
+
+    /// The file itself: where a link leads, also one over another. A person
+    /// keeps such files in a folder of their own, and a link that is written
+    /// over is one they have no more.
+    fn itself(&self) -> Result<PathBuf, Trouble> {
+        let trouble = |why| Err(Trouble::new(&self.path, why));
+        match self.path.canonicalize() {
+            Ok(path) => return Ok(path),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return trouble(Why::Unread(words(&e))),
+            Err(_) => {}
+        }
+        // There is none, unless what is nearest to it on the way is a link that
+        // leads nowhere now.
+        for part in self.path.ancestors() {
+            match part.symlink_metadata() {
+                Ok(meta) if meta.is_symlink() && part.metadata().is_err() => return trouble(Why::Away),
+                Ok(_) => break,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return trouble(Why::Unread(words(&e))),
+            }
+        }
+        let (folder, name) = (self.path.parent(), self.path.file_name());
+        let folder = folder.and_then(|folder| folder.canonicalize().ok());
+        Ok(folder.zip(name).map_or_else(|| self.path.clone(), |(folder, name)| folder.join(name)))
+    }
+
+    fn read_at(&self, path: &Path) -> Result<Option<Vec<u8>>, Trouble> {
+        let trouble = |why| Err(Trouble::new(&self.path, why));
+        let file = match crate::sys::open_regular(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return trouble(Why::Unread(words(&e))),
+        };
+        let mut bytes = Vec::new();
+        match file.take(self.most + 1).read_to_end(&mut bytes) {
+            Ok(_) if bytes.len() as u64 > self.most => trouble(Why::Large),
+            Ok(_) => Ok(Some(bytes)),
+            Err(e) => trouble(Why::Unread(words(&e))),
+        }
+    }
+
+    /// Waits until nobody else changes the file `path`. It is this one's while
+    /// what is returned is there.
+    fn take_turn(&self, path: &Path) -> Result<File, Trouble> {
+        let trouble = |why| Trouble::new(&self.path, why);
+        let failed = |e: io::Error| trouble(Why::Unwritten(words(&e)));
+        let turn = turn_of(path, restore::path().as_deref().and_then(Path::parent));
+        if let Some(folder) = turn.parent() {
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(failed)?;
+        }
+        let file = File::options().read(true).write(true).create(true).truncate(false).mode(0o600).open(&turn).map_err(failed)?;
+        let until = Instant::now() + TURN;
+        while !crate::sys::try_lock(&file).map_err(failed)? {
+            if Instant::now() >= until {
+                return Err(trouble(Why::Busy));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(file)
+    }
+
+    /// Puts `new` in the place of `held`, which the file holds: on the disk
+    /// before it has the name. False where the file is another one by now.
+    fn put(&self, path: &Path, held: Option<&[u8]>, new: Option<&[u8]>) -> Result<bool, Trouble> {
+        let trouble = |why| Trouble::new(&self.path, why);
+        let failed = |e: io::Error| trouble(Why::Unwritten(words(&e)));
+        // A new name in its folder needs no leave of the file: it is asked for.
+        if held.is_some() && !crate::sys::writable(path) {
+            return Err(trouble(Why::Shut));
+        }
+        let Some(new) = new else {
+            if self.read_at(path)?.as_deref() != held {
+                return Ok(false);
+            }
+            for gone in [beside(path, restore::FLUSHED), path.to_owned()] {
+                match fall::step("remove", &gone).and_then(|()| std::fs::remove_file(&gone)) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(failed(e)),
+                    _ => {}
+                }
+            }
+            let _ = restore::flush_folder(path);
+            return Ok(true);
+        };
+        let mode = path.metadata().map_or(0o600, |meta| meta.permissions().mode() & 0o777);
+        let partial = partial_of(path);
+        let made = self.write(&partial, new, mode, path).map_err(failed);
+        let placed = made.and_then(|()| {
+            if self.read_at(path)?.as_deref() != held {
+                return Ok(false);
+            }
+            restore::rename(&partial, path).map(|()| true).map_err(failed)
+        });
+        if placed != Ok(true) {
+            // On a full disk it would only take more of it.
+            let _ = std::fs::remove_file(&partial);
+            return placed;
+        }
+        // It has its name for everybody, and can no more be said to be
+        // unwritten.
+        let _ = restore::flush_folder(path);
+        if self.twice {
+            let _ = restore::named_twice(path);
+        }
+        Ok(true)
+    }
+
+    fn write(&self, partial: &Path, bytes: &[u8], mode: u32, path: &Path) -> io::Result<()> {
+        if let Some(folder) = path.parent() {
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+        }
+        // What one that ended in the middle left: nobody else has the turn.
+        let _ = std::fs::remove_file(partial);
+        fall::step("begin", partial)?;
+        let mut file = File::options().write(true).create_new(true).mode(mode).open(partial)?;
+        // Whatever is taken off a new file by itself: it is as the one before.
+        file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        fall::step("write", partial)?;
+        file.write_all(bytes)?;
+        restore::flush_file(partial)
+    }
+}
+
+/// What is written before it gets the name of `path`: beside it, out of sight
+/// where that is among a person's own files.
+fn partial_of(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!(".{name}.partial"))
+}
+
+/// What is locked while the file `path` is changed: beside it in `state`, the
+/// folder where Moonship keeps its own, and in there too for a file that stands
+/// among a person's own, as their settings do, where nobody wants to find it.
+fn turn_of(path: &Path, state: Option<&Path>) -> PathBuf {
+    let own = state.map(|state| state.canonicalize().unwrap_or_else(|_| state.to_owned()));
+    match own {
+        Some(state) if !path.starts_with(&state) => {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let mark = path.as_os_str().as_encoded_bytes().iter().fold(0xcbf2_9ce4_8422_2325_u64, |mark, byte| (mark ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3));
+            state.join("turns").join(format!("{name}-{mark:016x}.lock"))
+        }
+        _ => beside(path, ".lock"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn lab(name: &str) -> PathBuf {
+        let lab = std::env::temp_dir().join(format!("moonship-store-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&lab);
+        std::fs::create_dir_all(&lab).unwrap();
+        lab.canonicalize().unwrap()
+    }
+
+    fn mode(path: &Path, mode: u32) {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// Adds a line, as most changes do.
+    fn add(store: &Store, line: &str) -> Result<(), String> {
+        store.change(
+            |_| true,
+            |held| {
+                let mut all = held.unwrap_or_default().to_vec();
+                all.extend_from_slice(line.as_bytes());
+                all.push(b'\n');
+                Ok((New::Bytes(all), ()))
+            },
+        )
+    }
+
+    fn holds(store: &Store) -> String {
+        store.read().unwrap().map_or_else(|| "none".into(), |bytes| String::from_utf8(bytes).unwrap())
+    }
+
+    /// Only the file, and what is locked for it.
+    fn left(lab: &Path) -> Vec<String> {
+        let mut left: Vec<String> = std::fs::read_dir(lab).unwrap().flatten().map(|file| file.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        left
+    }
+
+    #[test]
+    fn a_change_is_made_of_what_is_there_and_leaves_nothing_beside_it() {
+        let lab = lab("change");
+        let store = Store::new(lab.join("new/folder/notes"));
+        assert_eq!(store.read(), Ok(None));
+        add(&store, "one").unwrap();
+        add(&store, "two").unwrap();
+        assert_eq!(holds(&store), "one\ntwo\n");
+        assert_eq!(store.path().metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        // It keeps the leave that others have of it.
+        mode(store.path(), 0o644);
+        add(&store, "three").unwrap();
+        assert_eq!(store.path().metadata().unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(left(store.path().parent().unwrap()).iter().filter(|name| !name.ends_with(".lock")).collect::<Vec<_>>(), ["notes"]);
+        // What is the same writes nothing, and what is said of it is heard.
+        let (before, came) = (store.path().metadata().unwrap().modified().unwrap(), store.change(|_| false, |held| Ok((New::Bytes(held.unwrap().to_vec()), 7))));
+        assert_eq!((came, store.path().metadata().unwrap().modified().unwrap()), (Ok(7), before));
+        assert_eq!(store.change(|_| true, |_| Ok((New::Gone, ()))), Ok(()));
+        assert_eq!(store.read(), Ok(None));
+        assert_eq!(store.change(|_| true, |_| Ok((New::Gone, ()))), Ok(()));
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// None of these is no file: what is in it is not written over.
+    #[test]
+    fn what_cannot_be_read_is_not_taken_for_none() {
+        let lab = lab("unread");
+        let store = Store::new(lab.join("notes")).at_most(64);
+        add(&store, "one").unwrap();
+        mode(store.path(), 0o000);
+        assert!(add(&store, "two").unwrap_err().contains("Cannot read") && store.read().is_err());
+        mode(store.path(), 0o600);
+        assert_eq!(holds(&store), "one\n");
+        // Larger than it can be, and about to be.
+        let said = add(&store, &"x".repeat(64)).unwrap_err();
+        assert!(said.contains("too large to be read again") && holds(&store) == "one\n", "{said}");
+        std::fs::write(store.path(), "x".repeat(65)).unwrap();
+        assert!(add(&store, "two").is_err() && store.path().metadata().unwrap().len() == 65);
+        // A folder in its place, and a pipe, which nobody waits on.
+        std::fs::remove_file(store.path()).unwrap();
+        std::fs::create_dir(store.path()).unwrap();
+        assert!(add(&store, "two").unwrap_err().contains("Cannot read"));
+        std::fs::remove_dir(store.path()).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(store.path()).status().unwrap().success());
+        assert!(add(&store, "two").unwrap_err().contains("Cannot read"));
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_can_only_be_read_stays_as_it_is() {
+        let lab = lab("shut");
+        let store = Store::new(lab.join("notes"));
+        add(&store, "one").unwrap();
+        mode(store.path(), 0o400);
+        assert!(add(&store, "two").unwrap_err().contains("can only be read"));
+        assert!(store.change(|_| true, |_| Ok((New::Gone, ()))).unwrap_err().contains("can only be read"));
+        assert_eq!(holds(&store), "one\n");
+        // Nor is anything left where the folder takes none.
+        mode(store.path(), 0o600);
+        mode(&lab, 0o500);
+        assert!(add(&store, "two").unwrap_err().contains("Cannot write"));
+        mode(&lab, 0o700);
+        assert_eq!((holds(&store), left(&lab).iter().filter(|name| !name.ends_with(".lock")).count()), ("one\n".into(), 1));
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// As a person has them who keeps their settings in a folder of their own.
+    #[test]
+    fn a_link_stays_one_and_what_it_leads_to_is_changed() {
+        let lab = lab("link");
+        let (own, link, over) = (lab.join("own"), lab.join("notes"), lab.join("over"));
+        std::fs::create_dir(&own).unwrap();
+        std::os::unix::fs::symlink("own/mine", &link).unwrap();
+        std::os::unix::fs::symlink("notes", &over).unwrap();
+        let store = Store::new(&over);
+        // The disk it is on is away: that is not no file.
+        assert!(add(&store, "one").unwrap_err().contains("leads to a file that is not there now"));
+        std::fs::write(own.join("mine"), "zero\n").unwrap();
+        add(&store, "one").unwrap();
+        assert!(link.is_symlink() && over.is_symlink() && std::fs::read_to_string(own.join("mine")).unwrap() == "zero\none\n");
+        // The same where the folder is the link, with the file away and back.
+        std::os::unix::fs::symlink("own", lab.join("folder")).unwrap();
+        let store = Store::new(lab.join("folder/more"));
+        assert_eq!(store.read(), Ok(None));
+        std::fs::rename(&own, lab.join("away")).unwrap();
+        assert!(store.read().is_err() && add(&store, "one").is_err());
+        std::fs::rename(lab.join("away"), &own).unwrap();
+        add(&store, "one").unwrap();
+        assert_eq!(std::fs::read_to_string(own.join("more")).unwrap(), "one\n");
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// An editor takes no turn.
+    #[test]
+    fn what_another_program_saves_meanwhile_is_not_written_over() {
+        let lab = lab("editor");
+        let store = Store::new(lab.join("notes"));
+        for first in [false, true] {
+            if first {
+                add(&store, "one").unwrap();
+            }
+            let asked = Cell::new(0);
+            store
+                .change(
+                    |_| true,
+                    |held| {
+                        asked.set(asked.get() + 1);
+                        let mut all = held.unwrap_or_default().to_vec();
+                        if asked.get() == 1 {
+                            std::fs::write(store.path(), "theirs\n").unwrap();
+                        }
+                        all.extend_from_slice(b"mine\n");
+                        Ok((New::Bytes(all), ()))
+                    },
+                )
+                .unwrap();
+            assert_eq!((holds(&store), asked.get()), ("theirs\nmine\n".into(), 2), "{first}");
+            std::fs::remove_file(store.path()).unwrap();
+        }
+        // One that never stops has its way, and is said.
+        let n = Cell::new(0);
+        let said = store.change(
+            |_| true,
+            |_| {
+                n.set(n.get() + 1);
+                std::fs::write(store.path(), format!("{}\n", n.get())).unwrap();
+                Ok((New::Bytes(b"mine\n".to_vec()), ()))
+            },
+        );
+        assert!(said.unwrap_err().contains("Another program is changing") && holds(&store) == format!("{TRIES}\n"));
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// As many as there are windows, phones and commands.
+    #[test]
+    fn of_many_that_change_it_at_once_each_change_is_there() {
+        let lab = lab("many");
+        let store = Store::new(lab.join("notes")).twice();
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                let store = &store;
+                scope.spawn(move || (0..10).for_each(|n| add(store, &format!("{thread}-{n}")).unwrap()));
+            }
+        });
+        let held = holds(&store);
+        assert_eq!(held.lines().collect::<std::collections::BTreeSet<_>>().len(), 80);
+        assert_eq!(std::fs::read(beside(store.path(), restore::FLUSHED)).unwrap(), held.as_bytes());
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    #[test]
+    fn what_would_not_be_read_again_is_not_written() {
+        let lab = lab("again");
+        let store = Store::new(lab.join("notes"));
+        add(&store, "one").unwrap();
+        let said = store.change(|bytes| bytes != b"two\n", |_| Ok((New::Bytes(b"two\n".to_vec()), ())));
+        assert!(said.unwrap_err().contains("Please report it") && holds(&store) == "one\n");
+        // Nor is anything where the one who changes it thinks better of it.
+        assert_eq!(store.change(|_| true, |_| Err::<(New, ()), _>("No.".into())), Err("No.".into()));
+        assert_eq!(holds(&store), "one\n");
+        let aside = store.aside().unwrap();
+        assert_eq!((aside.clone(), std::fs::read(&aside).unwrap()), (lab.join("notes.aside-1"), b"one\n".to_vec()));
+        assert_eq!(store.aside().unwrap(), lab.join("notes.aside-2"));
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    #[test]
+    fn what_is_locked_stands_in_moonships_own_folder() {
+        let state = Path::new("/home/ada/.local/state/moonship");
+        assert_eq!(turn_of(&state.join("browser-profiles"), Some(state)), state.join("browser-profiles.lock"));
+        assert_eq!(turn_of(&state.join("link/settings.json"), Some(state)), state.join("link/settings.json.lock"));
+        let settings = turn_of(Path::new("/home/ada/dotfiles/settings"), Some(state));
+        assert!(settings.starts_with(state.join("turns")) && settings != turn_of(Path::new("/home/ada/.config/moonship/settings"), Some(state)), "{settings:?}");
+        assert_eq!(turn_of(Path::new("/tmp/notes"), None), Path::new("/tmp/notes.lock"));
+    }
+}

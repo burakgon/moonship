@@ -38,6 +38,7 @@ mod cookies;
 mod devices;
 mod directory;
 mod download;
+mod fall;
 mod forward;
 mod core;
 mod crash;
@@ -75,6 +76,7 @@ mod rows;
 mod runtime;
 mod settings;
 mod signature;
+mod store;
 mod sys;
 mod tasks;
 mod updates;
@@ -153,6 +155,7 @@ fn main() -> ExitCode {
         ["keeper", ..] => "keeper",
         _ => "cli",
     };
+    fall::is(role);
     crash::report_panics(role);
     crash::if_asked(role);
     // What drew on the screen leaves by a way of its own on Linux.
