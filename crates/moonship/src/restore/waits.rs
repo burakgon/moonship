@@ -127,7 +127,10 @@ pub fn waits(path: &Path, mine: Owner, took: &Took) -> Waits {
             waits.took.entry(*owner).or_default().extend(ids);
         }
     }
-    waits.took.retain(|owner, _| found.iter().any(|(_, saved)| saved.owner == *owner));
+    // What does not read now may be of any of them, and is there yet.
+    if waits.unread.is_empty() {
+        waits.took.retain(|owner, _| found.iter().any(|(_, saved)| saved.owner == *owner));
+    }
     let mut owners = BTreeSet::from([mine]);
     for (at, mut saved) in found {
         if !owners.insert(saved.owner) {
@@ -462,6 +465,30 @@ mod tests {
         make_way(&path, MINE).unwrap();
         assert_eq!(beside_it(&path).iter().filter(|name| name.starts_with("restore.waits")).count(), 1);
         assert_eq!(std::fs::read_dir(beside(&path, WAITS)).unwrap().count(), 1);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// What is not to be read for a moment is not gone: the next file would say
+    /// nothing of what was taken in of it, and all of that came back once more.
+    #[test]
+    fn what_was_taken_in_of_one_that_does_not_read_now_counts_on() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = lab("counts");
+        let mode = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
+        make_way(&path, MINE).unwrap();
+        write(&path, &tabs(MINE, &[1, 2], &[(BEFORE, &[1, 3])])).unwrap();
+        let took = waits(&path, MINE, &Took::new()).took;
+        assert_eq!(took, Took::from([(BEFORE, BTreeSet::from([1, 3]))]));
+        let folder = beside(&path, WAITS);
+        let file = folders(&path).unwrap().remove(0).join(RESTORE);
+        for (shut, was) in [(&folder, 0o700), (&file, 0o600)] {
+            mode(shut, 0o000);
+            let now = waits(&path, MINE, &took);
+            mode(shut, was);
+            assert_eq!((now.sessions.len(), now.unread.len(), &now.took), (0, 1, &took), "{}", shut.display());
+        }
+        assert_eq!(told(&path), [(50, vec![2])]);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
