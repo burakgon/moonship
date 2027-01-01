@@ -16,14 +16,16 @@ mod local;
 mod rooms;
 
 use guests::Guests;
-use home::Home;
+use home::{Home, Plan};
 use local::{Door, Local};
 use moonship_link::road::{Road, Settings};
-use moonship_link::way::{Name, is_name};
+use moonship_link::way::{Name, PORT, is_name};
 use rooms::Rooms;
+use std::net::{Ipv4Addr, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
@@ -31,6 +33,14 @@ use tokio::sync::Notify;
 /// The longest that another one takes leave: it waits a while for each other
 /// side to have heard it.
 const LEAVES: Duration = Duration::from_secs(10);
+
+/// The one that took leave may have its port so much longer.
+const LETS_GO: Duration = Duration::from_secs(1);
+/// Where another program has the port, how many seconds lie between two looks
+/// whether it still has.
+const LOOKS: u32 = 5;
+/// After so many, ten minutes, it is taken to keep it.
+const KEEPS: u32 = 120;
 
 fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
@@ -78,13 +88,17 @@ async fn run_until_told(home: PathBuf, runtime: PathBuf, program: PathBuf, versi
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    let plan = home.plan();
-    let port = std::fs::read_to_string(folder.join("port")).ok().and_then(|port| port.trim().parse().ok());
+    // While that does not read the router is asked for nothing: a person may
+    // have said so.
+    let plan = home.plan().unwrap_or(Plan { port: PORT, relay: None, mapper: false, alone: false });
+    // Once found on another port than the usual one it stays there: that is
+    // where the others look for it.
+    let port = home.port();
+    let (known, reads) = (port.as_ref().ok().copied().flatten(), port.is_ok());
+    let wanted = known.unwrap_or(plan.port);
     let settings = Settings {
         secret: home.secret().map_err(words)?,
-        // Once found on another port than the usual one it stays there: that
-        // is where the others look for it.
-        port: port.unwrap_or(plan.port),
+        port: to_ask_for(wanted, &plan).await,
         relay: plan.relay.clone(),
         mapper: plan.mapper && !plan.alone,
         alone: plan.alone,
@@ -92,11 +106,13 @@ async fn run_until_told(home: PathBuf, runtime: PathBuf, program: PathBuf, versi
     let guests = folder.join("in");
     let rooms = Rooms::new(Guests::new(guests), program, runtime.join("link-screens"));
     let road = Road::begin(settings, Some(Arc::new(rooms))).await?;
-    if port != Some(road.port()) {
-        let _ = std::fs::write(folder.join("port"), format!("{}\n", road.port()));
+    let taken = wanted != 0 && wanted != road.port();
+    if reads && !taken && known != Some(road.port()) {
+        home.keep_port(road.port());
     }
     let names = if plan.alone { Vec::new() } else { names(road.port()) };
-    let local = Arc::new(Local { road: road.clone(), names, version, leave: Notify::new() });
+    let before = AtomicU16::new(if taken { wanted } else { 0 });
+    let local = Arc::new(Local { road: road.clone(), names, before, version, leave: Notify::new() });
     let door = Door::open(&runtime).map_err(words)?;
     let told = async {
         let (Ok(mut end), Ok(mut stop)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else {
@@ -105,15 +121,30 @@ async fn run_until_told(home: PathBuf, runtime: PathBuf, program: PathBuf, versi
         tokio::select! { _ = end.recv() => {}, _ = stop.recv() => {} }
     };
     let look = async {
-        let mut turn = 0_u32;
+        let (mut turn, mut kept) = (0_u32, 0_u32);
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             road.sort_out();
             turn += 1;
             // What it stands on is gone, or a person set something else:
             // Moonship begins it anew where it is needed.
-            if !home.is_ours() || !door.stands() || turn.is_multiple_of(4) && home.plan() != plan {
+            if !home.is_ours() || !door.stands() || turn.is_multiple_of(4) && home.plan().is_some_and(|now| now != plan) {
                 return;
+            }
+            if local.before.load(Ordering::Relaxed) == 0 || !turn.is_multiple_of(LOOKS) {
+                continue;
+            }
+            // Another program had the port as this one began. Whoever is away
+            // looks for it there: once it is free it is begun there anew, where
+            // that cuts nobody off, or at the latest by the next that begins.
+            let free = is_free(wanted, plan.alone);
+            if free && road.connected().as_array().is_none_or(Vec::is_empty) {
+                return;
+            }
+            kept = if free { 0 } else { kept + 1 };
+            if kept == KEEPS && reads {
+                home.keep_port(road.port());
+                local.before.store(0, Ordering::Relaxed);
             }
         }
     };
@@ -126,6 +157,24 @@ async fn run_until_told(home: PathBuf, runtime: PathBuf, program: PathBuf, versi
     drop(door);
     road.close().await;
     Ok(Some(home))
+}
+
+/// The port to ask for: the one where everybody looks for this computer, and
+/// where another program has that the usual one.
+async fn to_ask_for(wanted: u16, plan: &Plan) -> u16 {
+    let until = Instant::now() + LETS_GO;
+    while wanted != plan.port && !is_free(wanted, plan.alone) {
+        if Instant::now() >= until {
+            return plan.port;
+        }
+        tokio::time::sleep(LETS_GO / 20).await;
+    }
+    wanted
+}
+
+/// Whether no program has this port now.
+fn is_free(port: u16, alone: bool) -> bool {
+    UdpSocket::bind((if alone { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED }, port)).is_ok()
 }
 
 /// What this computer is called in its own network, where a name leads to it

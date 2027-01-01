@@ -82,7 +82,9 @@ of your phone's data, as what was told once is not told again whole.
 
 `moonship link` lists who is connected with this computer now, and by which way.
 It listens on UDP port 47762. A firewall on that computer has to let it in,
-or the straight way works only in the other direction.
+or the straight way works only in the other direction. Where another program has
+that port it takes a free one, and goes back to its own as soon as it can: that is
+where your devices look for it. After ten minutes it stays on the new one.
 
 Whoever may work on this computer stands on [the map](#the-map). **Remove…**
 there takes that back at once. A computer that signed in here over SSH once

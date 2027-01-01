@@ -442,3 +442,59 @@ fn the_next_helper_follows_one_that_is_still_taking_leave() {
     assert_eq!((&after["id"], &after["port"]), (&before["id"], &before["port"]));
     assert!(began.elapsed() < SECOND * 7, "{:?}", began.elapsed());
 }
+
+/// As after a restart of the computer: another program has this one's port for
+/// a moment. Who was away looks for it there.
+#[test]
+fn a_port_that_another_program_had_for_a_moment_is_taken_again() {
+    let mut host = Helper::begin("port", "");
+    let port = |host: &Helper| host.way()["port"].as_u64().unwrap() as u16;
+    let known = port(&host);
+    let ends = |host: &mut Helper| {
+        assert_eq!(host.ask(&json!({"leave": true})).0["ok"], true);
+        assert!(host.child.wait().unwrap().success());
+    };
+    // It has let it go by the time this one begins again.
+    ends(&mut host);
+    let other = std::net::UdpSocket::bind(("127.0.0.1", known)).unwrap();
+    host.child = Helper::run(&host.folder);
+    let second = port(&host);
+    assert_ne!(second, known);
+    let told = host.ask(&json!({"who": true})).0["at"].clone();
+    assert_eq!(told, json!([format!("127.0.0.1:{second}"), format!("127.0.0.1:{known}")]), "who hears of it now finds it later, too");
+    drop(other);
+    ends(&mut host);
+    host.child = Helper::run(&host.folder);
+    assert_eq!(port(&host), known);
+    // It lets it go while this one runs, which then makes room for the next
+    // one: Moonship begins that.
+    ends(&mut host);
+    let other = std::net::UdpSocket::bind(("127.0.0.1", known)).unwrap();
+    host.child = Helper::run(&host.folder);
+    assert_ne!(port(&host), known);
+    drop(other);
+    let end = Instant::now() + SECOND * 15;
+    while host.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "it stayed");
+        std::thread::sleep(SECOND / 20);
+    }
+    host.child = Helper::run(&host.folder);
+    assert_eq!(port(&host), known);
+}
+
+/// As after a new computer was set up from a copy of the old one, which is
+/// still in use: both have the key of one.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_computers_with_one_key_do_not_put_each_other_out() {
+    let (_host, way, _echo, old) = sides().await;
+    let new = Road::begin(settings(2, 0), None).await.unwrap();
+    let mut one = open(&old, &way, Pack::Never).await.unwrap();
+    one.taker.exactly(&mut [0]).await.unwrap();
+    let mut other = open(&new, &way, Pack::Never).await.unwrap();
+    other.taker.exactly(&mut [0]).await.unwrap();
+    for _ in 0..3 {
+        says(&mut one, b"the old one").await;
+        says(&mut other, b"the new one").await;
+        tokio::time::sleep(SECOND).await;
+    }
+}

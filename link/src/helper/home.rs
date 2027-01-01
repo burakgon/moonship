@@ -50,39 +50,77 @@ impl Home {
     /// This computer's key, made where there is none yet.
     pub fn secret(&self) -> io::Result<SecretKey> {
         let place = self.folder.join("key");
-        match fs::read_to_string(&place) {
-            Ok(text) => {
-                if let Some(secret) = secret(text.trim()) {
-                    return Ok(secret);
-                }
-            }
-            Err(why) if why.kind() == io::ErrorKind::NotFound => {}
-            Err(why) => return Err(why),
+        let text = read(&place)?.unwrap_or_default();
+        // An editor may have put its mark before it.
+        if let Some(secret) = secret(text.trim_start_matches('\u{feff}').trim()) {
+            return Ok(secret);
+        }
+        if !text.trim().is_empty() {
+            let free = |n: &u32| fs::symlink_metadata(self.aside(*n)).is_err_and(|why| why.kind() == io::ErrorKind::NotFound);
+            let aside = self.aside((1..1000).find(free).ok_or(io::ErrorKind::AlreadyExists)?);
+            fs::rename(&place, &aside)?;
+            let (place, aside) = (place.display(), aside.display());
+            eprintln!("moonship-link: {place} held no key. It is {aside} now, and phones and computers have to be connected anew.");
         }
         let secret = SecretKey::generate();
-        let new = self.folder.join("key.new");
-        let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&new)?;
-        writeln!(file, "{}", hex(&secret.to_bytes()))?;
-        // Whole on the disk before it counts: without it every phone would
-        // have to be connected anew.
-        file.sync_all()?;
-        fs::rename(new, place)?;
-        File::open(&self.folder)?.sync_all()?;
+        self.put("key", &hex(&secret.to_bytes()))?;
         Ok(secret)
     }
 
-    pub fn plan(&self) -> Plan {
-        let said = fs::read(self.folder.join("settings.json")).ok();
-        let said: Value = said.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+    fn aside(&self, n: u32) -> PathBuf {
+        self.folder.join(format!("key.aside-{n}"))
+    }
+
+    /// Writes a file of one line: whole on the disk before it counts. Without
+    /// its key every phone would have to be connected anew, and without its
+    /// port nobody who is away would find this computer.
+    fn put(&self, name: &str, line: &str) -> io::Result<()> {
+        let new = self.folder.join(format!("{name}.new"));
+        let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&new)?;
+        writeln!(file, "{line}")?;
+        file.sync_all()?;
+        fs::rename(new, self.folder.join(name))?;
+        File::open(&self.folder)?.sync_all()
+    }
+
+    /// The port that this computer was found on last, where everybody looks
+    /// for it: none where it was on none yet.
+    pub fn port(&self) -> io::Result<Option<u16>> {
+        Ok(read(&self.folder.join("port"))?.and_then(|port| port.trim().parse().ok()).filter(|port| *port != 0))
+    }
+
+    pub fn keep_port(&self, port: u16) {
+        if let Err(why) = self.put("port", &port.to_string()) {
+            eprintln!("moonship-link: its port could not be written down: {why}");
+        }
+    }
+
+    /// What a person set. None where that does not read: then it is not known
+    /// what they set.
+    pub fn plan(&self) -> Option<Plan> {
+        let said: Value = match read(&self.folder.join("settings.json")) {
+            Ok(None) => Value::Object(serde_json::Map::new()),
+            Ok(Some(text)) => serde_json::from_str(&text).ok().filter(Value::is_object)?,
+            Err(_) => return None,
+        };
         let is = |key: &str| said.get(key).and_then(Value::as_bool);
         let port = said.get("port").and_then(Value::as_u64).and_then(|port| port.try_into().ok());
         let relay = said.get("relay").and_then(Value::as_str).filter(|url| !url.is_empty());
-        Plan {
+        Some(Plan {
             port: port.unwrap_or(PORT),
             relay: relay.and_then(|url| url.parse().ok()),
             mapper: is("mapper") != Some(false),
             alone: is("alone") == Some(true),
-        }
+        })
+    }
+}
+
+/// What a file holds: none only where there is no such file.
+fn read(file: &Path) -> io::Result<Option<String>> {
+    match fs::read(file) {
+        Ok(held) => Ok(Some(String::from_utf8_lossy(&held).into_owned())),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(why) => Err(why),
     }
 }
 
@@ -113,10 +151,16 @@ mod tests {
         let key = home.secret().unwrap();
         assert_eq!(home.secret().unwrap().to_bytes(), key.to_bytes());
         assert_eq!(fs::metadata(folder.join("key")).unwrap().mode() & 0o777, 0o600);
-        assert_eq!(home.plan(), Plan { port: PORT, relay: None, mapper: true, alone: false });
+        assert_eq!(home.plan(), Some(Plan { port: PORT, relay: None, mapper: true, alone: false }));
         fs::write(folder.join("settings.json"), r#"{"port": 5, "relay": "https://relay.example", "mapper": false}"#).unwrap();
-        assert_eq!(home.plan().port, 5);
-        assert!(home.plan().relay.is_some() && !home.plan().mapper);
+        assert!(home.plan().is_some_and(|plan| plan.port == 5 && plan.relay.is_some() && !plan.mapper));
+        for broken in [&b""[..], b"{\"mapper\": fal", b"[]"] {
+            fs::write(folder.join("settings.json"), broken).unwrap();
+            assert_eq!(home.plan(), None, "{broken:?}");
+        }
+        assert_eq!(home.port().unwrap(), None);
+        home.keep_port(47762);
+        assert_eq!(home.port().unwrap(), Some(47762));
         assert!(home.is_ours());
         fs::remove_file(folder.join("lock")).unwrap();
         assert!(!home.is_ours());
@@ -127,5 +171,33 @@ mod tests {
     fn hexadecimal_digits_are_read_as_they_were_written() {
         assert_eq!(unhex(&hex(&[0, 9, 0xaf, 0xff])), Some(vec![0, 9, 0xaf, 0xff]));
         assert_eq!((unhex("0"), unhex("0g"), unhex("")), (None, None, Some(vec![])));
+    }
+
+    #[test]
+    fn a_key_that_is_there_is_never_lost() {
+        let folder = std::env::temp_dir().join(format!("moonship-link-key-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir(&folder).unwrap();
+        let home = Home::take(&folder, "0.61.0").unwrap().unwrap();
+        let (place, digits) = (folder.join("key"), "17".repeat(32));
+        // As an editor leaves it, with a mark before it or an end as on
+        // Windows.
+        for text in [format!("\u{feff}{digits}\n"), format!("{digits}\r\n"), digits.clone()] {
+            fs::write(&place, &text).unwrap();
+            assert_eq!(hex(&home.secret().unwrap().to_bytes()), digits);
+            assert_eq!(fs::read_to_string(&place).unwrap(), text);
+        }
+        // One that is none is kept beside the new one, each of them.
+        for (n, text) in [(1, &digits[1..]), (2, "\0\0\0")] {
+            fs::write(&place, text).unwrap();
+            let new = home.secret().unwrap();
+            assert_eq!(home.secret().unwrap().to_bytes(), new.to_bytes());
+            assert_eq!(fs::read_to_string(folder.join(format!("key.aside-{n}"))).unwrap(), text);
+        }
+        // Nothing at all is none yet.
+        fs::write(&place, "").unwrap();
+        home.secret().unwrap();
+        assert!(!folder.join("key.aside-3").exists());
+        fs::remove_dir_all(folder).unwrap();
     }
 }

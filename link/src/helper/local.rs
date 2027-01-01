@@ -8,9 +8,11 @@ use moonship_link::stream::{OPENING, join};
 use moonship_link::way::{Name, Way};
 use serde_json::{Value, json};
 use std::io;
+use std::net::SocketAddr;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -24,6 +26,9 @@ const LINE: u64 = 64 << 10;
 pub struct Local {
     pub road: Road,
     pub names: Vec<Name>,
+    /// The port it was found on before, which another program has now: 0 where
+    /// none has.
+    pub before: AtomicU16,
     pub version: String,
     /// Told where another helper is to take this one's place.
     pub leave: Notify,
@@ -123,6 +128,13 @@ impl Local {
     async fn who(&self) -> Value {
         let mut way = self.road.way().await;
         way.names = self.names.clone();
+        // It goes back there once it can: whoever hears its way now has both.
+        let before = self.before.load(Ordering::Relaxed);
+        if before != 0 {
+            let at = way.at.iter().map(|at| SocketAddr::new(at.ip(), before)).collect();
+            let names = way.names.iter().map(|(name, _)| (name.clone(), before)).collect();
+            way.learn(&Way { at, names, ..Way::new(way.id) });
+        }
         let mut all = way.json();
         all["port"] = json!(self.road.port());
         all["version"] = json!(self.version);
