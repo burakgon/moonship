@@ -81,6 +81,7 @@ of your phone's data, as what was told once is not told again whole.
   looking for the straight way.
 
 `moonship link` lists who is connected with this computer now, and by which way.
+It also says why the link does not run, where something is in its way.
 It listens on UDP port 47762. A firewall on that computer has to let it in,
 or the straight way works only in the other direction. Where another program has
 that port it takes a free one, and goes back to its own as soon as it can: that is
@@ -435,7 +436,9 @@ A computer you connect here stays connected too, until `bridge disconnect`: wher
 it doesn’t answer, the command says why, and Moonship goes on trying.
 
 If a computer’s identity changed, Moonship stops and says so. Find out why
-before you remove it and add it again.
+before you remove it and add it again. Where Moonship cannot read its own file
+on a computer, it says that instead, connects to nothing by guess, and leaves
+your list and your phones’ computers as they are until the file reads again.
 
 [How it works](adr/0010-desktop-bridges.md).
 [How computers and phones find each other](adr/0087-every-link-goes-over-iroh-held-by-a-program-of-its-own.md).

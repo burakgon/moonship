@@ -202,7 +202,7 @@ pub fn ensure(within: Duration) -> Option<Standing> {
         leave();
     }
     program()?;
-    begin().ok()?;
+    begin().inspect_err(|why| eprintln!("moonship: the link could not be begun: {why}")).ok()?;
     loop {
         if let Some(standing) = who() {
             return Some(standing);

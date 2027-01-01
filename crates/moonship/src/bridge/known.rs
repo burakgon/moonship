@@ -31,6 +31,7 @@ impl Trouble {
     /// From what ssh and the Bridge said.
     pub fn read(said: &str) -> Self {
         match Why::read(said) {
+            _ if said.contains(super::KEPT) => Self::Unread,
             _ if said.contains("moonship: not found on ") => Self::Absent,
             Why::Away => Self::Silent,
             Why::Refused => Self::Refused,
@@ -64,12 +65,16 @@ pub enum Link {
 }
 
 impl Link {
-    fn of(status: Status, wanted: impl FnOnce() -> bool) -> Self {
+    fn of(status: Status, wants: impl FnOnce() -> Option<bool>) -> Self {
         match status {
             Status::Online { .. } => Self::Online,
             Status::Connecting => Self::Making,
             Status::Retrying(said) => Self::Away(Trouble::read(&said)),
-            Status::Offline(said) => if wanted() { Self::Away(Trouble::read(&said)) } else { Self::Off },
+            Status::Offline(said) => match wants() {
+                Some(true) => Self::Away(Trouble::read(&said)),
+                Some(false) => Self::Off,
+                None => Self::Away(Trouble::Unread),
+            },
         }
     }
 }
@@ -111,7 +116,7 @@ fn one(host: &Host) -> Known {
         name: host.name.clone(),
         id: peer(host).map(|id| me::hex(&id)),
         added: profile::added(&host.name),
-        link: paths.as_ref().map_or(Link::Away(Trouble::Silent), |paths| Link::of(paths.status(), || paths.wanted())),
+        link: paths.as_ref().map_or(Link::Away(Trouble::Silent), |paths| Link::of(paths.status(), || paths.wants())),
         version: paths.as_ref().and_then(Paths::version),
     }
 }

@@ -28,9 +28,10 @@ pub mod take;
 pub mod way;
 
 use crate::network::me;
-use std::fs::{self, DirBuilder, OpenOptions};
+use crate::fall;
+use std::fs::{self, DirBuilder, Metadata, OpenOptions, Permissions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -63,14 +64,38 @@ pub fn folder() -> io::Result<PathBuf> {
 }
 
 /// Sees to it that the folder is there, and that it is this account's alone.
+/// One of its own that others could at most look into is closed, as a copy, an
+/// archive or a repository of such files leaves it: nobody else can have put
+/// anything there. Where others can, nothing in it is believed.
 pub fn private(folder: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
-    let told = fs::symlink_metadata(folder)?;
-    if !told.is_dir() || told.uid() != crate::sys::uid() || told.mode() & 0o077 != 0 {
-        return Err(io::Error::other(format!("{} is not this account's alone", folder.display())));
-    }
-    Ok(())
+    let made = DirBuilder::new().recursive(true).mode(0o700).create(folder);
+    // What stands in its place is told as what it is.
+    let told = fs::symlink_metadata(folder).map_err(|why| made.err().unwrap_or(why))?;
+    let why = match distrust(&told) {
+        _ if told.is_symlink() => "it is a link to another place",
+        _ if !told.is_dir() => "it is not a folder",
+        Some(why) => why,
+        None if told.mode() & 0o7777 == 0o700 => return Ok(()),
+        None => return fs::set_permissions(folder, Permissions::from_mode(0o700)),
+    };
+    let shown = crate::projects::tools::tilde(folder);
+    let cure = if why == WRITTEN { format!(" Take that from them with chmod -R go-w {shown}") } else { String::new() };
+    Err(io::Error::other(format!("Moonship cannot use its folder {shown}: {why}.") + &cure))
 }
+
+/// Why what is there is not to be believed: none where this account alone can
+/// have put it there. On Linux an account has a group of its own by its own
+/// number, which may write what is made for it there.
+pub fn distrust(told: &Metadata) -> Option<&'static str> {
+    let others = if told.gid() == told.uid() { 0o002 } else { 0o022 };
+    match () {
+        () if told.uid() != crate::sys::uid() => Some("it belongs to another user"),
+        () if told.mode() & others != 0 => Some(WRITTEN),
+        () => None,
+    }
+}
+
+const WRITTEN: &str = "other users can write in it";
 
 /// Writes a file whole, on the disk, and then in the place of the one before.
 pub fn put(file: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -82,16 +107,17 @@ pub fn put_as(file: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     let name = file.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy().into_owned();
     let fresh = file.with_file_name(format!(".new-{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let write = || -> io::Result<()> {
+        fall::step("begin", &fresh)?;
         let mut opened = OpenOptions::new().write(true).create_new(true).mode(mode).open(&fresh)?;
+        fall::step("write", &fresh)?;
         opened.write_all(bytes)?;
-        opened.sync_all()?;
-        fs::rename(&fresh, file)
+        crate::restore::place(&fresh, file)
     };
     write().inspect_err(|_| drop(fs::remove_file(&fresh)))
 }
 
 /// Whether anybody needs the road: one who may come in, or a computer that is
-/// saved here.
+/// saved here. Somebody may where that cannot be read.
 fn needed() -> bool {
     guests::any() || crate::bridge::saves_any()
 }
@@ -214,6 +240,35 @@ pub fn name_of(key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As after a copy that keeps no permissions: a repository of dotfiles, an
+    /// archive, a folder that a service keeps alike on two computers.
+    #[test]
+    fn a_folder_that_others_could_look_into_is_closed_and_one_they_can_write_in_is_not_used() {
+        crate::alone::alone(|dir| {
+            let link = dir.join("link");
+            std::fs::create_dir(&link).unwrap();
+            let may = |mode| std::fs::set_permissions(&link, Permissions::from_mode(mode)).unwrap();
+            let mode = || std::fs::metadata(&link).unwrap().permissions().mode() & 0o777;
+            for open in [0o755, 0o750, 0o711, 0o500] {
+                may(open);
+                private(&link).unwrap();
+                assert_eq!(mode(), 0o700, "{open:o}");
+            }
+            may(0o777);
+            let why = private(&link).unwrap_err().to_string();
+            assert_eq!((why.as_str(), mode()), ("Moonship cannot use its folder ~/link: other users can write in it. Take that from them with chmod -R go-w ~/link", 0o777));
+            std::fs::remove_dir(&link).unwrap();
+            std::os::unix::fs::symlink(dir.join("run"), &link).unwrap();
+            assert_eq!(private(&link).unwrap_err().to_string(), "Moonship cannot use its folder ~/link: it is a link to another place.");
+            std::fs::remove_file(&link).unwrap();
+            std::fs::write(&link, "").unwrap();
+            assert_eq!(private(&link).unwrap_err().to_string(), "Moonship cannot use its folder ~/link: it is not a folder.");
+            std::fs::remove_file(&link).unwrap();
+            private(&link).unwrap();
+            assert_eq!(mode(), 0o700);
+        });
+    }
 
     #[test]
     fn a_computer_says_who_it_is_in_letters_and_digits_and_is_read_back() {

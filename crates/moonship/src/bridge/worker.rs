@@ -6,6 +6,7 @@
 //! window (`super::tended`).
 use super::{by_road, known, mux, pace::{Pace, Why}, profile::Host};
 use crate::road::way::Way;
+use crate::store::{New, Reason, Store};
 use crate::{cli, network::{me, revision}, road, runtime::Runtime, sys, update::Version, wire::{Reply, Request}};
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -43,6 +44,9 @@ const LOOKS_MS: &str = "MOONSHIP_LINK_LOOKS_MS";
 const AT_MOST: Duration = Duration::from_secs(60 * 60);
 /// How long the other end may take to say which it is.
 const SAYS: Duration = Duration::from_secs(5);
+
+/// How every reason begins that is this computer's own and not the other's.
+pub const KEPT: &str = "What is kept here of this computer";
 
 fn private_file(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut file = File::options().write(true).create_new(true).mode(0o600).open(path)?;
@@ -267,9 +271,13 @@ impl Paths {
     /// Whether the person wants this computer connected: from Connect until
     /// Disconnect. An earlier Moonship kept no word of it. There it is one
     /// that was connected once, unless what is left of its link says that the
-    /// person ended it.
+    /// person ended it. None where the word does not read: they may have ended
+    /// it, so nothing is begun before it does.
+    pub fn wants(&self) -> Option<bool> {
+        Some(self.host.wanted().ok()?.unwrap_or_else(|| self.pin.exists() && self.state().trim() != "offline"))
+    }
     pub fn wanted(&self) -> bool {
-        self.host.wanted().unwrap_or_else(|| self.pin.exists() && self.state().trim() != "offline")
+        self.wants() == Some(true)
     }
     /// Whether one that failed for this is tried again: `ever` where it was
     /// there before, or is begun again.
@@ -279,8 +287,9 @@ impl Paths {
     /// Keeps what an earlier Moonship left to be read from the link: that
     /// goes as the next one begins, and as the computer starts again.
     pub(super) fn settle(&self) {
-        if self.host.wanted().is_none() && self.pin.exists() {
-            let _ = self.host.want(self.wanted());
+        let left = fs::read_to_string(self.file("status"));
+        if self.host.wanted() == Ok(None) && self.pin.exists() && left.as_ref().err().is_none_or(|why| why.kind() == io::ErrorKind::NotFound) {
+            let _ = self.host.want(left.unwrap_or_default().trim() != "offline");
         }
     }
     /// Why nobody holds the link though it is wanted: none where somebody
@@ -497,17 +506,23 @@ impl Paths {
             return Err(io::Error::other("incompatible bridge, or login shell wrote to stdout"));
         }
         let identity = &hello[8..24];
-        match private_file(&self.pin, identity) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                if fs::read(&self.pin)? != identity {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "Moonship device identity changed. Check the remote computer before pairing again",
-                    ));
-                }
-            }
-            Err(e) => return Err(e),
+        const CHANGED: &str = "Moonship device identity changed. Check the remote computer before pairing again";
+        let kept = |why: crate::store::Trouble| io::Error::other(format!("{KEPT} cannot be read: {}", why.reason()));
+        let pin = Store::new(&self.pin);
+        if pin.read().map_err(kept)?.as_deref() != Some(identity) {
+            let pinned = pin.change_as(|held| held == identity, |held| match held {
+                // One that is cut short was left by a first try on a full disk,
+                // which connected nothing: an earlier Moonship wrote it at its
+                // place. What is there of it has to be this computer's.
+                None => Ok((New::Bytes(identity.to_vec()), ())),
+                Some(held) if held.len() < identity.len() && identity.starts_with(held) => Ok((New::Bytes(identity.to_vec()), ())),
+                Some(held) if held == identity => Ok((New::Same, ())),
+                Some(_) => Err(Reason::from(CHANGED)),
+            });
+            pinned.map_err(|Reason(why)| match why == CHANGED {
+                true => io::Error::new(io::ErrorKind::PermissionDenied, why),
+                false => io::Error::other(format!("{KEPT} could not be written: {why}")),
+            })?;
         }
         Ok(hex(&hello[8..]))
     }
@@ -1678,4 +1693,84 @@ mod tests {
             assert_eq!(greeting(bytes), skip, "{:?}", String::from_utf8_lossy(bytes));
         }
     }
+}
+
+/// A greeting, and the link of the computer that says it, saved in `dir`.
+#[cfg(test)]
+fn greeted(said: u8) -> [u8; HELLO] {
+    let mut hello = [said; HELLO];
+    hello[..8].copy_from_slice(MAGIC);
+    hello
+}
+
+#[cfg(test)]
+fn linked() -> Paths {
+    Paths::for_host(&Host::parse("build", "ops@build", &[]).unwrap()).unwrap()
+}
+
+#[test]
+fn a_first_connection_that_the_disk_refused_does_not_shut_that_computer_out() {
+    crate::alone::at_every_step(
+        |dir| fs::create_dir(dir.join("bridges")).unwrap(),
+        |_| drop(linked().check(&greeted(7))),
+        |_, how| {
+            let paths = linked();
+            let pinned = fs::read(&paths.pin).ok();
+            assert!(pinned.as_ref().is_none_or(|pin| pin == &[7; 16]), "{how}: {pinned:?}");
+            paths.check(&greeted(7)).unwrap_or_else(|why| panic!("{how}: {why}"));
+            let why = paths.check(&greeted(8)).unwrap_err().to_string();
+            assert_eq!(Why::read(&why), Why::Another, "{how}: {why}");
+        },
+    );
+}
+
+#[test]
+fn a_pin_that_an_earlier_moonship_left_short_is_that_computers_alone() {
+    crate::alone::alone(|dir| {
+        fs::create_dir(dir.join("bridges")).unwrap();
+        let paths = linked();
+        for short in [&[][..], &[7; 5]] {
+            fs::write(&paths.pin, short).unwrap();
+            paths.check(&greeted(7)).unwrap();
+            assert_eq!(fs::read(&paths.pin).unwrap(), [7; 16]);
+        }
+        for other in [&[8; 5][..], &[8; 16], &[7; 17]] {
+            fs::write(&paths.pin, other).unwrap();
+            assert_eq!(Why::read(&paths.check(&greeted(7)).unwrap_err().to_string()), Why::Another);
+            assert_eq!(fs::read(&paths.pin).unwrap(), other);
+        }
+        // One that does not read says nothing of who answers.
+        fs::remove_file(&paths.pin).unwrap();
+        fs::create_dir(&paths.pin).unwrap();
+        let why = paths.check(&greeted(7)).unwrap_err().to_string();
+        assert!(why.starts_with(KEPT) && Why::read(&why) == Why::Away, "{why}");
+    });
+}
+
+#[test]
+fn a_computer_that_a_person_disconnected_stays_so_while_that_does_not_read() {
+    use std::os::unix::fs::PermissionsExt;
+    crate::alone::alone(|dir| {
+        let host = Host::parse("studio", "studio", &[]).unwrap();
+        host.save(false).unwrap();
+        fs::write(host.pin().unwrap(), [1; 16]).unwrap();
+        let (paths, word) = (Paths::for_host(&host).unwrap(), dir.join("bridges/.studio.link"));
+        // One that an earlier Moonship connected kept no word.
+        assert_eq!((host.wanted(), paths.wants()), (Ok(None), Some(true)));
+        host.want(false).unwrap();
+        let may = |mode| fs::set_permissions(&word, fs::Permissions::from_mode(mode)).unwrap();
+        may(0);
+        assert!(fs::read(&word).is_err(), "this login reads everything");
+        paths.settle();
+        assert_eq!((paths.wants(), paths.wanted(), paths.dropped()), (None, false, None));
+        assert!(host.want(true).is_err());
+        may(0o600);
+        assert_eq!(host.wanted(), Ok(Some(false)));
+        // Nor is a word that is none taken for one.
+        fs::write(&word, "").unwrap();
+        paths.settle();
+        assert_eq!((paths.wants(), fs::read(&word).unwrap().len()), (None, 0));
+        host.want(true).unwrap();
+        assert_eq!(paths.wants(), Some(true));
+    });
 }

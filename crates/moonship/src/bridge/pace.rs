@@ -20,7 +20,8 @@ pub(super) enum Why {
 impl Why {
     /// `reason` is what ssh and the Bridge said, as it stands in the row.
     pub fn read(reason: &str) -> Self {
-        let has = |words: &[&str]| words.iter().any(|word| reason.contains(word));
+        // Its own words for that are no word of the other computer's.
+        let has = |words: &[&str]| !reason.contains(super::KEPT) && words.iter().any(|word| reason.contains(word));
         if has(&["device identity changed", "REMOTE HOST IDENTIFICATION HAS CHANGED", "Host key verification failed"]) {
             Self::Another
         } else if has(&[

@@ -17,7 +17,7 @@ use crate::restore::{self, beside};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,7 @@ pub struct Store {
     most: u64,
     twice: bool,
     quick: bool,
+    theirs: bool,
 }
 
 /// What a file is from then on.
@@ -123,6 +124,23 @@ impl From<Trouble> for String {
     }
 }
 
+/// Why a change was not made and nothing else of it, for who says the rest in
+/// words of their own ([`Store::change_as`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reason(pub String);
+
+impl From<Trouble> for Reason {
+    fn from(trouble: Trouble) -> Reason {
+        Reason(trouble.reason())
+    }
+}
+
+impl<'a> From<&'a str> for Reason {
+    fn from(why: &'a str) -> Reason {
+        Reason(why.to_owned())
+    }
+}
+
 /// Whether nothing is at `path`. An error where that cannot be told, as where
 /// what leads there is a link to a disk that is away.
 pub fn absent(path: &Path) -> Result<bool, Why> {
@@ -162,6 +180,13 @@ pub fn bytes_of(text: &str, held: Option<&[u8]>) -> Vec<u8> {
     lines.join(&b'\n')
 }
 
+/// Whether the file at `path` has its second name, and so is on the disk
+/// ([`Store::twice`]).
+fn has_both(path: &Path) -> bool {
+    let this = |path: &Path| path.symlink_metadata().ok().map(|meta| (meta.dev(), meta.ino()));
+    this(path).is_some_and(|file| this(&beside(path, restore::FLUSHED)) == Some(file))
+}
+
 /// The system's own words, without the number it gives them.
 pub fn words(e: &io::Error) -> String {
     let said = e.to_string();
@@ -176,7 +201,7 @@ pub fn free_aside(path: &Path) -> PathBuf {
 
 impl Store {
     pub fn new(path: impl Into<PathBuf>) -> Store {
-        Store { path: path.into(), most: MOST, twice: false, quick: false }
+        Store { path: path.into(), most: MOST, twice: false, quick: false, theirs: false }
     }
 
     /// The most it holds, for the reader and for the writer alike.
@@ -200,6 +225,15 @@ impl Store {
         self
     }
 
+    /// It is one of a person's own files, as what their shell or an agent
+    /// reads: where there is none yet, the new one and its folder are made as
+    /// any program makes them, for whoever may look into that person's files.
+    /// Any other new file is theirs alone to read.
+    pub fn theirs(mut self) -> Store {
+        self.theirs = true;
+        self
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -213,7 +247,12 @@ impl Store {
     /// then on, with what it came to; `reads` is whether the one who reads it
     /// takes this for what was meant. An error leaves the file as it was.
     /// `change` is asked again where another program saved the file meanwhile.
-    pub fn change<T>(&self, reads: impl Fn(&[u8]) -> bool, mut change: impl FnMut(Option<&[u8]>) -> Result<(New, T), String>) -> Result<T, String> {
+    pub fn change<T>(&self, reads: impl Fn(&[u8]) -> bool, change: impl FnMut(Option<&[u8]>) -> Result<(New, T), String>) -> Result<T, String> {
+        self.change_as(reads, change)
+    }
+
+    /// The same, where an error is no sentence of its own.
+    pub fn change_as<T, E: From<Trouble>>(&self, reads: impl Fn(&[u8]) -> bool, mut change: impl FnMut(Option<&[u8]>) -> Result<(New, T), E>) -> Result<T, E> {
         let path = self.itself()?;
         let _turn = self.take_turn(&path)?;
         for _ in 0..TRIES {
@@ -224,7 +263,9 @@ impl Store {
                 New::Bytes(bytes) => Some(bytes),
                 New::Gone => None,
             };
-            if new == held {
+            // One that an earlier version wrote as it is now may not be on the
+            // disk itself: it is written once more.
+            if new == held && (!self.twice || new.is_none() || has_both(&path)) {
                 return Ok(came);
             }
             if let Some(bytes) = &new {
@@ -288,11 +329,17 @@ impl Store {
     fn take_turn(&self, path: &Path) -> Result<File, Trouble> {
         let trouble = |why| Trouble::new(&self.path, why);
         let failed = |e: io::Error| trouble(Why::Unwritten(words(&e)));
-        let turn = turn_of(path, restore::path().as_deref().and_then(Path::parent));
-        if let Some(folder) = turn.parent() {
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(failed)?;
-        }
-        let file = File::options().read(true).write(true).create(true).truncate(false).mode(0o600).open(&turn).map_err(failed)?;
+        // A test that has no state folder of its own (`crate::alone`) leaves
+        // that of the person who runs it alone: the folder is its lock.
+        let file = if cfg!(test) && std::env::var_os("MOONSHIP_RESTORE").is_none() {
+            path.ancestors().skip(1).find_map(|folder| File::open(folder).ok()).ok_or_else(|| trouble(Why::Away))?
+        } else {
+            let turn = turn_of(path, restore::path().as_deref().and_then(Path::parent));
+            if let Some(folder) = turn.parent() {
+                std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(failed)?;
+            }
+            File::options().read(true).write(true).create(true).truncate(false).mode(0o600).open(&turn).map_err(failed)?
+        };
         let until = Instant::now() + TURN;
         while !crate::sys::try_lock(&file).map_err(failed)? {
             if Instant::now() >= until {
@@ -325,7 +372,7 @@ impl Store {
             self.flush_folder(path);
             return Ok(true);
         };
-        let mode = path.metadata().map_or(0o600, |meta| meta.permissions().mode() & 0o777);
+        let mode = path.metadata().ok().map(|meta| meta.permissions().mode() & 0o777).or((!self.theirs).then_some(0o600));
         let partial = partial_of(path);
         let made = self.write(&partial, new, mode, path).map_err(failed);
         let placed = made.and_then(|()| {
@@ -348,16 +395,19 @@ impl Store {
         Ok(true)
     }
 
-    fn write(&self, partial: &Path, bytes: &[u8], mode: u32, path: &Path) -> io::Result<()> {
+    /// `mode` is none for one that the system says it for.
+    fn write(&self, partial: &Path, bytes: &[u8], mode: Option<u32>, path: &Path) -> io::Result<()> {
         if let Some(folder) = path.parent() {
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+            std::fs::DirBuilder::new().recursive(true).mode(if self.theirs { 0o777 } else { 0o700 }).create(folder)?;
         }
         // What one that ended in the middle left: nobody else has the turn.
         let _ = std::fs::remove_file(partial);
         fall::step("begin", partial)?;
-        let mut file = File::options().write(true).create_new(true).mode(mode).open(partial)?;
+        let mut file = File::options().write(true).create_new(true).mode(mode.unwrap_or(0o666)).open(partial)?;
         // Whatever is taken off a new file by itself: it is as the one before.
-        file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        if let Some(mode) = mode {
+            file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
         fall::step("write", partial)?;
         file.write_all(bytes)?;
         if self.quick { Ok(()) } else { restore::flush_file(partial) }
@@ -601,6 +651,23 @@ mod tests {
         std::fs::remove_dir_all(lab).unwrap();
     }
 
+    /// An earlier version wrote the same, and waited for no disk.
+    #[test]
+    fn what_stands_there_already_gets_its_second_name_once() {
+        let lab = lab("both");
+        let store = Store::new(lab.join("notes")).twice();
+        std::fs::write(store.path(), "one\n").unwrap();
+        let this = || store.path().metadata().unwrap().ino();
+        let mut were = vec![this()];
+        for _ in 0..2 {
+            store.change(|_| true, |_| Ok::<_, String>((New::Bytes(b"one\n".to_vec()), ()))).unwrap();
+            assert!(has_both(store.path()) && holds(&store) == "one\n");
+            were.push(this());
+        }
+        assert!(were[0] != were[1] && were[1] == were[2], "{were:?}");
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
     #[test]
     fn what_would_not_be_read_again_is_not_written() {
         let lab = lab("again");
@@ -614,6 +681,25 @@ mod tests {
         let aside = store.aside().unwrap();
         assert_eq!((aside.clone(), std::fs::read(&aside).unwrap()), (lab.join("notes.aside-1"), b"one\n".to_vec()));
         assert_eq!(store.aside().unwrap(), lab.join("notes.aside-2"));
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    #[test]
+    fn a_new_file_among_a_persons_own_is_as_any_program_makes_one() {
+        let lab = lab("theirs");
+        let is = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+        std::fs::create_dir(lab.join("as")).unwrap();
+        std::fs::write(lab.join("as/any"), "").unwrap();
+        let theirs = Store::new(lab.join("new/one")).theirs();
+        add(&theirs, "one").unwrap();
+        assert_eq!((is(theirs.path()), is(&lab.join("new"))), (is(&lab.join("as/any")), is(&lab.join("as"))));
+        // One that is there stays as it is, here as well.
+        mode(theirs.path(), 0o640);
+        add(&theirs, "two").unwrap();
+        assert_eq!((is(theirs.path()), holds(&theirs)), (0o640, "one\ntwo\n".into()));
+        let own = Store::new(lab.join("own/one"));
+        add(&own, "one").unwrap();
+        assert_eq!((is(own.path()), is(&lab.join("own"))), (0o600, 0o700));
         std::fs::remove_dir_all(lab).unwrap();
     }
 

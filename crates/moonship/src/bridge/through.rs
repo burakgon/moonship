@@ -304,10 +304,11 @@ fn allowed(id: &str, name: &str, here: &str) -> Result<Host, String> {
     if !record.may(name) {
         return Err(withheld(name, here));
     }
-    if !Paths::for_host(&host).map_err(|e| e.to_string())?.wanted() {
-        return Err(format!("{name} is disconnected on {here}."));
+    match Paths::for_host(&host).map_err(|e| e.to_string())?.wants() {
+        Some(true) => Ok(host),
+        Some(false) => Err(format!("{name} is disconnected on {here}.")),
+        None => Err(Trouble::Unread.says(name, here)),
     }
-    Ok(host)
 }
 
 /// What the link has met that nobody but a person sets right: another

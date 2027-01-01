@@ -5,12 +5,11 @@
 //! Moonship of before it reads the folder as ever. So does how it is found on
 //! the road (`crate::road`).
 use crate::road::way::Way;
+use crate::store::{self, New, Store};
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, ErrorKind};
 use std::net::Ipv6Addr;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
 #[derive(Debug, Clone)]
@@ -122,42 +121,18 @@ impl Host {
     /// the persisted peer pin in place, even if the new route fails.
     pub fn save(&self, replace: bool) -> Result<(), String> {
         let path = path(&self.name)?;
-        let dir = directory()?;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .map_err(|e| e.to_string())?;
-        if !replace && path.symlink_metadata().is_err() {
+        if !replace && store::absent(&path) == Ok(true) {
             // Nobody asked for this one yet, whatever was asked of one that an
             // earlier Moonship removed.
             let _ = fs::remove_file(self.word()?);
             self.forget_way();
         }
-        let temp = dir.join(format!(".new-{}-{}", self.name, std::process::id()));
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)
-            .map_err(|e| e.to_string())?;
-        let write = || -> io::Result<()> {
-            writeln!(&mut &file, "{}", self.route())?;
-            file.sync_all()?;
-            if replace {
-                fs::rename(&temp, &path)
-            } else {
-                fs::hard_link(&temp, &path)
+        let reads = |held: &[u8]| held.len() <= MOST && Self::parsed(&self.name, &store::text_of(Some(held))).is_ok_and(|host| host.route() == self.route());
+        Store::new(path).change(reads, |held| {
+            if held.is_some() && !replace {
+                return Err(format!("bridge {} already exists", self.name));
             }
-        };
-        let result = write();
-        let _ = fs::remove_file(temp);
-        result.map_err(|e| {
-            if e.kind() == io::ErrorKind::AlreadyExists {
-                format!("bridge {} already exists", self.name)
-            } else {
-                e.to_string()
-            }
+            Ok((New::Bytes((self.route() + "\n").into_bytes()), ()))
         })
     }
     pub fn load(name: &str) -> Result<Self, String> {
@@ -173,10 +148,11 @@ impl Host {
         Self::load(name).or_else(|why| if path(name)?.symlink_metadata().is_ok() { Self::parse(name, name, &[]) } else { Err(why) })
     }
     fn read(name: &str, file: &Path) -> Result<Self, String> {
-        if !file.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= 4096) {
-            return Err(format!("missing or invalid bridge {name}"));
-        }
-        let data = fs::read_to_string(file).map_err(|e| e.to_string())?;
+        let invalid = || format!("missing or invalid bridge {name}");
+        let held = Store::new(file).at_most(MOST as u64).read().map_err(|why| format!("bridge {name} cannot be read: {}", why.reason()))?;
+        Self::parsed(name, &store::text_of(Some(&held.ok_or_else(invalid)?)))
+    }
+    fn parsed(name: &str, data: &str) -> Result<Self, String> {
         let fields: Vec<&str> = data.split_ascii_whitespace().collect();
         let (address, options) = fields.split_first().ok_or("empty bridge profile")?;
         Self::parse(name, address, options)
@@ -211,24 +187,20 @@ impl Host {
     }
     /// Whether a person wants this computer connected, as they last said:
     /// none where nobody was asked, or an earlier Moonship, which kept no word.
-    pub fn wanted(&self) -> Option<bool> {
-        fs::read_to_string(self.word().ok()?).ok().map(|word| word.trim() != DISCONNECTED)
+    /// An error where there is a word and it does not read: then nobody knows
+    /// whether they disconnected it.
+    pub fn wanted(&self) -> Result<Option<bool>, String> {
+        let held = Store::new(self.word()?).read().map_err(|why| why.reason())?;
+        held.map(|held| said(&held).ok_or_else(|| "it is not as Moonship writes it".into())).transpose()
     }
     /// Keeps that, over the end of the window, of the login and of the
     /// computer.
-    pub fn want(&self, wanted: bool) -> io::Result<()> {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        if self.wanted() == Some(wanted) {
+    pub fn want(&self, wanted: bool) -> Result<(), String> {
+        if self.wanted() == Ok(Some(wanted)) {
             return Ok(());
         }
-        let word = self.word().map_err(io::Error::other)?;
-        let temp = word.with_file_name(format!(".new-{}-{}-{}", self.name, std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
-        let kept = writeln!(file, "{}", if wanted { CONNECTED } else { DISCONNECTED }).and_then(|()| file.sync_all()).and_then(|()| fs::rename(&temp, &word));
-        if kept.is_err() {
-            let _ = fs::remove_file(temp);
-        }
-        kept
+        let word = if wanted { CONNECTED } else { DISCONNECTED };
+        Store::new(self.word()?).change(|held| said(held) == Some(wanted), |_| Ok((New::Bytes(format!("{word}\n").into_bytes()), ())))
     }
     /// The word goes last: a profile without it is an earlier Moonship's.
     pub fn remove(&self) -> Result<(), String> {
@@ -239,19 +211,33 @@ impl Host {
     }
 }
 
+/// The most a profile holds.
+const MOST: usize = 4096;
+
 /// What the file beside a profile says.
 const CONNECTED: &str = "connected";
 const DISCONNECTED: &str = "disconnected";
+
+fn said(word: &[u8]) -> Option<bool> {
+    match store::text_of(Some(word)).trim() {
+        CONNECTED => Some(true),
+        DISCONNECTED => Some(false),
+        _ => None,
+    }
+}
 
 /// The saved computers by their names: one whose profile cannot be read, with
 /// why, holds up no other.
 type Saved = (String, Result<Host, String>);
 
+/// An error is a folder that cannot be read, as on a disk that is away: that
+/// says nothing of whether there are any.
 pub fn all() -> Result<Vec<Saved>, String> {
-    let entries = match fs::read_dir(directory()?) {
+    let folder = directory()?;
+    let entries = match fs::read_dir(&folder) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e.to_string()),
+        Err(e) if e.kind() == ErrorKind::NotFound && store::absent(&folder) == Ok(true) => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{} cannot be read: {}", crate::projects::tools::tilde(&folder), store::words(&e))),
     };
     listed_profiles(entries)
 }
@@ -276,7 +262,7 @@ fn listed_profiles(
             let file = entry.path();
             let host = Host::read(name, &file);
             // Another window may have removed this profile after read_dir.
-            if host.is_ok() || !file.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+            if host.is_ok() || !file.symlink_metadata().is_err_and(|e| e.kind() == ErrorKind::NotFound) {
                 hosts.push((name.to_owned(), host));
             }
         }
@@ -318,4 +304,52 @@ fn a_refresh_reports_invalid_profiles_and_dangling_links_and_still_has_the_other
     std::os::unix::fs::symlink("missing", &file).unwrap();
     assert_eq!(list(), damaged);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_computer_that_is_saved_or_disconnected_is_so_or_as_it_was_wherever_that_ends() {
+    let host = || Host::parse("studio", "dev@studio", &["--port", "22"]).unwrap();
+    crate::alone::at_every_step(
+        |dir| {
+            fs::create_dir(dir.join("bridges")).unwrap();
+            fs::write(dir.join("bridges/studio"), "dev@old\n").unwrap();
+            fs::write(dir.join("bridges/.studio.link"), "connected\n").unwrap();
+        },
+        |_| {
+            let _ = host().save(true);
+            let _ = host().want(false);
+        },
+        |_, how| {
+            let saved = Host::load("studio").unwrap();
+            assert!(["dev@old", "dev@studio --port 22"].contains(&saved.route().as_str()), "{how}: {}", saved.route());
+            assert!(matches!(saved.wanted(), Ok(Some(_))), "{how}: {:?}", saved.wanted());
+            assert_eq!(host().save(false), Err("bridge studio already exists".into()), "{how}");
+            host().save(true).unwrap();
+            host().want(false).unwrap();
+            assert_eq!((saved.now().unwrap().route(), saved.wanted()), (host().route(), Ok(Some(false))), "{how}");
+        },
+    );
+}
+
+#[test]
+fn the_word_of_a_computer_and_the_folder_of_all_are_none_only_where_there_is_none() {
+    crate::alone::alone(|dir| {
+        assert!(all().unwrap().is_empty());
+        let host = Host::parse("studio", "dev@studio", &[]).unwrap();
+        host.save(false).unwrap();
+        assert_eq!((host.wanted(), all().unwrap().len()), (Ok(None), 1));
+        for odd in ["", "conn", "\u{fffd}"] {
+            fs::write(dir.join("bridges/.studio.link"), odd).unwrap();
+            assert!(host.wanted().is_err(), "{odd:?}");
+        }
+        host.want(true).unwrap();
+        assert_eq!(host.wanted(), Ok(Some(true)));
+        // A link to a disk that is away says nothing of whether there are any.
+        let (here, away) = (dir.join("bridges"), dir.join("away"));
+        fs::rename(&here, &away).unwrap();
+        std::os::unix::fs::symlink(dir.join("disk"), &here).unwrap();
+        assert!(all().is_err() && host.wanted().is_err() && Host::load("studio").is_err());
+        fs::rename(&away, dir.join("disk")).unwrap();
+        assert_eq!((host.wanted(), all().unwrap().len()), (Ok(Some(true)), 1));
+    });
 }

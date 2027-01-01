@@ -230,16 +230,17 @@ use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 pub use place::{ROOM, Step, absent, hex, listed_as};
-pub use worker::Destination;
+pub use worker::{Destination, KEPT};
 pub(crate) use worker::{Broken, HELLO, Keeper};
 /// This installation of Moonship, as every greeting tells it.
 pub(crate) fn installation() -> io::Result<[u8; 16]> {
     worker::device()
 }
 
-/// Whether any other computer is saved here.
+/// Whether any other computer is saved here: one may be where that cannot be
+/// read.
 pub(crate) fn saves_any() -> bool {
-    profile::all().is_ok_and(|all| !all.is_empty())
+    profile::all().map_or(true, |all| !all.is_empty())
 }
 
 /// What the computer that is found by this key is saved as.
@@ -268,7 +269,7 @@ use pace::Why;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
-use worker::{Begun, Paths};
+use worker::{Begun, Paths, Status};
 
 const USAGE: &str =
     "moonship bridge add|set <name> [user@]host [--port N] [--host-key-alias name] [--identity /path/to/key] [--bin /absolute/path]
@@ -414,7 +415,11 @@ fn describe(host: &Host) -> Result<Computer, String> {
     let paths = Paths::for_host(host).map_err(|e| e.to_string())?;
     let text = paths.status();
     let state = text.name().to_owned();
-    let detail = text.detail();
+    let detail = match host.wanted() {
+        // It is not begun by itself before that reads.
+        Err(why) if matches!(text, Status::Offline(_)) => format!("{KEPT} cannot be read: {why}"),
+        _ => text.detail(),
+    };
     Ok(Computer {
         name: host.name.clone(),
         address: host.address.clone(),
@@ -610,7 +615,7 @@ fn known(computers: &mut Vec<Computer>) {
         computers.retain(|one| !ids.contains(&&one.name));
         let seen = if ids.is_empty() { computer.seen.to_string() } else { String::new() };
         let version = Version::parse(&computer.moonship);
-        let name = if computer.name.is_empty() { computer.key.chars().take(8).collect() } else { computer.name };
+        let name = computer.called();
         computers.push(Computer { name: format!("@{}", computer.key), route: name.clone(), address: name, port: None, state: KNOWN.into(), detail: seen, version });
     }
 }

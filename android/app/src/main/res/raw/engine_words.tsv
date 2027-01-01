@@ -1847,6 +1847,11 @@ Moonship was just updated on this computer. Try again.	Bu bilgisayardaki Moonshi
 cannot read %1$s: %2$s	%1$s okunamıyor: %2$s
 cannot write %1$s: %2$s	%1$s yazılamıyor: %2$s
 it cannot be read	okunamıyor
+it can only be read	yalnızca okunabiliyor
+it is too large	çok büyük
+it leads to a file that is not there now	şu anda orada olmayan bir dosyaya götürüyor
+another program is changing it	onu başka bir program değiştiriyor
+it would not read the same again	bir daha aynı biçimde okunamazdı
 it has no folder	bir klasörü yok
 it is not UTF-8	UTF-8 değil
 it is not valid JSON	geçerli bir JSON değil

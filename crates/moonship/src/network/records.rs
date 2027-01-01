@@ -14,19 +14,22 @@
 use super::message::{NAME, Phone, Which, is_id, said};
 use super::picture::Kind;
 use crate::chat::js::J;
-use crate::road::way::is_key;
-use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use crate::fall;
+use crate::road::{self, way::is_key};
+use crate::store::{self, New, Store, Trouble};
+use std::fs::{self, File, OpenOptions, Permissions};
+use std::io::{self, ErrorKind, Read};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The version of a file. One of another is not read, and never written over.
 const VERSION: f64 = 1.;
 
-/// The largest file that is read.
-const MOST: u64 = 64 << 10;
+/// The most a file holds, for the reader and for the writer alike: far more
+/// than that of a phone with a thousand computers. It was 64 KiB for the
+/// reader alone, so that a larger one was written and not read again.
+const MOST: u64 = 1 << 20;
 
 /// The most certificates one phone comes with: the oldest goes.
 const PINS: usize = 8;
@@ -253,32 +256,37 @@ impl Record {
         (self.added, self.seen) = (self.added.min(other.added), self.seen.max(other.seen));
     }
 
-    fn json(&self) -> String {
-        let kept = J::obj()
-            .with("version", VERSION)
-            .with("id", &self.id)
-            .with("name", &self.name)
-            .with("named", &self.named)
-            .with("model", &self.model)
-            .with("kind", self.kind.word())
-            .with("system", &self.system)
-            .with("app", &self.app)
-            .with("added", self.added)
-            .with("seen", self.seen)
-            .with("pins", J::Arr(self.pins.iter().map(J::from).collect()))
-            .with("ssh", J::Bool(self.ssh))
-            .with("key", &self.key)
-            .with("direct", &self.direct)
-            .with("link", &self.link);
-        let kept = match &self.computers {
-            Some(Which::All) => kept.with("computers", "all"),
-            Some(Which::These(names)) => kept.with("computers", J::Arr(names.iter().map(J::from).collect())),
-            None => kept,
-        };
-        let kept = match self.removed {
-            Some(at) => kept.with("removed", at),
-            None => kept,
-        };
+    /// As it stands in its file, over what stood there: what a later Moonship
+    /// keeps of it besides stays.
+    fn json(&self, mut kept: J) -> String {
+        let computers = self.computers.as_ref().map(|computers| match computers {
+            Which::All => J::from("all"),
+            Which::These(names) => J::Arr(names.iter().map(J::from).collect()),
+        });
+        for (field, value) in [
+            ("version", Some(J::from(VERSION))),
+            ("id", Some(J::from(&self.id))),
+            ("name", Some(J::from(&self.name))),
+            ("named", Some(J::from(&self.named))),
+            ("model", Some(J::from(&self.model))),
+            ("kind", Some(J::from(self.kind.word()))),
+            ("system", Some(J::from(&self.system))),
+            ("app", Some(J::from(&self.app))),
+            ("added", Some(J::from(self.added))),
+            ("seen", Some(J::from(self.seen))),
+            ("pins", Some(J::Arr(self.pins.iter().map(J::from).collect()))),
+            ("ssh", Some(J::Bool(self.ssh))),
+            ("key", Some(J::from(&self.key))),
+            ("direct", Some(J::from(&self.direct))),
+            ("link", Some(J::from(&self.link))),
+            ("computers", computers),
+            ("removed", self.removed.map(J::from)),
+        ] {
+            match value {
+                Some(value) => kept.set(field, value),
+                None => drop(kept.remove(field)),
+            }
+        }
         kept.pretty() + "\n"
     }
 
@@ -402,13 +410,13 @@ impl Records {
         self.0.join(format!("{id}.json"))
     }
 
-    /// All of them. An error is a folder that cannot be read, which says
-    /// nothing of whether there are phones.
+    /// All of them. An error is a folder that cannot be read, as on a disk that
+    /// is away, which says nothing of whether there are phones.
     pub fn all(&self) -> Result<Kept, String> {
         let entries = match fs::read_dir(&self.0) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Kept::default()),
-            Err(e) => return Err(e.to_string()),
+            Err(e) if e.kind() == ErrorKind::NotFound && store::absent(&self.0) == Ok(true) => return Ok(Kept::default()),
+            Err(e) => return Err(store::words(&e)),
         };
         let mut kept = Kept::default();
         for entry in entries {
@@ -433,7 +441,7 @@ impl Records {
         }
         let text = match private(&self.file(id)) {
             Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.to_string()),
         };
         Record::read(&text, id).map(Some).ok_or_else(|| "it is not as Moonship writes it".into())
@@ -448,24 +456,22 @@ impl Records {
         let mut kept = self.all()?;
         let (before, garbled) = (kept.phones.clone(), kept.unread.clone());
         let made = change(&mut kept)?;
-        for record in &kept.phones {
-            if !before.contains(record) {
-                self.write(record)?;
+        for record in kept.phones.iter().filter(|record| !before.contains(record)) {
+            // A person wants nothing more of what did not read.
+            if garbled.contains(&record.id) {
+                self.take_off(&record.id)?;
             }
+            self.write(record)?;
         }
         let gone = before.iter().map(|record| &record.id).chain(&garbled).filter(|id| kept.by_id(id).is_none() && !kept.garbled(id));
         for id in gone {
-            fs::remove_file(self.file(id)).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(|e| e.to_string())?;
+            self.take_off(id)?;
         }
         Ok(made)
     }
 
     fn lock(&self) -> Result<File, String> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.0).map_err(|e| e.to_string())?;
-        let meta = fs::symlink_metadata(&self.0).map_err(|e| e.to_string())?;
-        if !meta.is_dir() || meta.uid() != crate::sys::uid() || meta.mode() & 0o077 != 0 {
-            return Err("the folder of the phones is not this account's alone".into());
-        }
+        road::private(&self.0).map_err(|e| e.to_string())?;
         let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).custom_flags(O_NOFOLLOW).open(self.0.join(".lock")).map_err(|e| e.to_string())?;
         let until = Instant::now() + PATIENCE;
         while !crate::sys::try_lock(&file).map_err(|e| e.to_string())? {
@@ -477,29 +483,34 @@ impl Records {
         Ok(file)
     }
 
-    /// Whole, on the disk, and then in the place of the one before.
     fn write(&self, record: &Record) -> Result<(), String> {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let temp = self.0.join(format!(".{}-{}-{}", record.id, std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let write = || -> std::io::Result<()> {
-            let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
-            file.write_all(record.json().as_bytes())?;
-            file.sync_all()?;
-            fs::rename(&temp, self.file(&record.id))
-        };
-        write().map_err(|e| {
-            let _ = fs::remove_file(&temp);
-            e.to_string()
+        let reads = |bytes: &[u8]| std::str::from_utf8(bytes).is_ok_and(|text| Record::read(text, &record.id).is_some());
+        Store::new(self.file(&record.id)).at_most(MOST).change(reads, |held| {
+            let before = J::parse(&store::text_of(held)).filter(|before| matches!(before, J::Obj(_)));
+            Ok((New::Bytes(record.json(before.unwrap_or_else(J::obj)).into_bytes()), ()))
         })
+    }
+
+    fn take_off(&self, id: &str) -> Result<(), String> {
+        let file = self.file(id);
+        match fall::step("remove", &file).and_then(|()| fs::remove_file(&file)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(Trouble { path: file, why: store::Why::Unwritten(store::words(&e)) }.into()),
+            _ => Ok(()),
+        }
     }
 }
 
-/// The words of a file that is this account's and nobody else's to read.
-fn private(file: &Path) -> std::io::Result<String> {
+/// The words of a file that this account alone can have written. One that
+/// others may read, as a copy leaves it, is closed.
+fn private(file: &Path) -> io::Result<String> {
     let opened = OpenOptions::new().read(true).custom_flags(O_NOFOLLOW).open(file)?;
     let meta = opened.metadata()?;
-    if !meta.is_file() || meta.len() > MOST || meta.uid() != crate::sys::uid() || meta.mode() & 0o077 != 0 {
-        return Err(std::io::Error::other("it is not this account's alone"));
+    let why = road::distrust(&meta).or_else(|| (!meta.is_file()).then_some("it is not a file")).or_else(|| (meta.len() > MOST).then_some("it is too large"));
+    if let Some(why) = why {
+        return Err(io::Error::other(why));
+    }
+    if meta.permissions().mode() & 0o777 != 0o600 {
+        let _ = opened.set_permissions(Permissions::from_mode(0o600));
     }
     let mut text = String::new();
     opened.take(MOST).read_to_string(&mut text)?;
@@ -509,26 +520,17 @@ fn private(file: &Path) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::alone::{alone, at_every_step};
 
     const A: &str = "8f1c02d47ab95e3360cc1f2a9b7e54d1";
     const B: &str = "0c4f6d2e8a1b4c5d9e7f3a2b1c0d9e8f";
 
-    /// A folder of its own, gone with the test.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> (Self, Records) {
-            let dir = std::env::temp_dir().join(format!("moonship-phones-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            (Self(dir.clone()), Records::at(dir))
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+    /// What `check` does with the records of a test, in the folder it gets.
+    fn apart(check: impl FnOnce(&Path, &Records)) {
+        alone(|dir| {
+            let folder = dir.join("phones");
+            check(&folder, &Records::at(folder.clone()));
+        });
     }
 
     fn named(id: &str, name: &str, added: u64) -> Record {
@@ -550,99 +552,180 @@ mod tests {
 
     #[test]
     fn a_phone_is_kept_as_it_was_for_this_account_alone() {
-        let (dir, records) = Scratch::new("kept");
-        assert_eq!(records.all(), Ok(Kept::default()));
-        let mut phone = Record { named: "Alex\u{2019}s \"phone\"".into(), kind: Kind::Fold, computers: these(&["studio", "pc"]), ..named(A, "Pixel 10", 1_798_000_000) };
-        phone.came_with(&"ab".repeat(32));
-        save(&records, phone.clone());
-        assert_eq!(records.one(A), Ok(Some(phone.clone())));
-        (phone.computers, phone.ssh) = (Some(Which::All), true);
-        save(&records, phone.clone());
-        save(&records, named(B, "iPhone 17 Pro", 1_797_000_000));
-        let kept = records.all().unwrap();
-        assert_eq!(kept.phones.iter().map(|phone| phone.id.as_str()).collect::<Vec<_>>(), [B, A]);
-        assert_eq!(kept.by_pin(&"ab".repeat(32)), Some(&phone));
-        for file in [dir.0.clone(), dir.0.join(format!("{A}.json"))] {
-            assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o077, 0, "{file:?}");
-        }
-        assert_eq!(records.one("../settings").ok(), None);
-        // Nothing half written lies beside them.
-        let mut names: Vec<_> = fs::read_dir(&dir.0).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
-        names.sort();
-        assert_eq!(names, [".lock".to_owned(), format!("{B}.json"), format!("{A}.json")]);
+        apart(|dir, records| {
+            assert_eq!(records.all(), Ok(Kept::default()));
+            let mut phone = Record { named: "Alex\u{2019}s \"phone\"".into(), kind: Kind::Fold, computers: these(&["studio", "pc"]), ..named(A, "Pixel 10", 1_798_000_000) };
+            phone.came_with(&"ab".repeat(32));
+            save(records, phone.clone());
+            assert_eq!(records.one(A), Ok(Some(phone.clone())));
+            (phone.computers, phone.ssh) = (Some(Which::All), true);
+            save(records, phone.clone());
+            save(records, named(B, "iPhone 17 Pro", 1_797_000_000));
+            let kept = records.all().unwrap();
+            assert_eq!(kept.phones.iter().map(|phone| phone.id.as_str()).collect::<Vec<_>>(), [B, A]);
+            assert_eq!(kept.by_pin(&"ab".repeat(32)), Some(&phone));
+            for file in [dir.to_owned(), dir.join(format!("{A}.json"))] {
+                assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o077, 0, "{file:?}");
+            }
+            assert_eq!(records.one("../settings").ok(), None);
+            // Nothing half written lies beside them.
+            let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            assert_eq!(names, [".lock".to_owned(), format!("{B}.json"), format!("{A}.json")]);
+        });
     }
 
     #[test]
     fn what_cannot_be_read_is_told_and_kept_and_is_never_all() {
-        let (dir, records) = Scratch::new("garbled");
-        save(&records, Record { computers: Some(Which::All), ..named(A, "Pixel 10", 5) });
-        let file = dir.0.join(format!("{A}.json"));
-        let whole = fs::read_to_string(&file).unwrap();
-        let other = |from: &str, to: &str| {
-            assert!(whole.contains(from), "{whole}");
-            whole.replacen(from, to, 1)
-        };
-        for text in [
-            String::new(),
-            whole[..whole.len() / 2].to_owned(),
-            // Of a later Moonship, which may mean another thing by the same.
-            other("\"version\": 1", "\"version\": 2"),
-            other(&format!("\"id\": \"{A}\""), &format!("\"id\": \"{B}\"")),
-            other("\"computers\": \"all\"", "\"computers\": \"ALL\""),
-            other("\"computers\": \"all\"", "\"computers\": true"),
-            other("\"computers\": \"all\"", "\"computers\": [1]"),
-            other("\"computers\": \"all\"", "\"computers\": null"),
-            other("\"computers\": \"all\"", "\"computers\": {}"),
-            other("\"seen\": 5", "\"seen\": 5,\n  \"removed\": \"no\""),
-        ] {
-            fs::write(&file, &text).unwrap();
-            assert!(records.one(A).is_err(), "{text}");
-            let kept = records.all().unwrap();
-            assert!(kept.by_id(A).is_none() && kept.garbled(A), "{text}");
-            // A change of another phone leaves it as it is.
-            save(&records, named(B, "iPhone", 6));
-            assert_eq!(fs::read_to_string(&file).unwrap(), text);
-        }
-        // One that others can write is not believed either.
-        fs::write(&file, &whole).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o666)).unwrap();
-        assert!(records.one(A).is_err());
-        // Until the person takes it away.
-        records.change(|kept| { kept.unread.clear(); Ok(()) }).unwrap();
-        assert!(!file.exists());
-        assert_eq!(records.one(A), Ok(None));
+        apart(|dir, records| {
+            save(records, Record { computers: Some(Which::All), ..named(A, "Pixel 10", 5) });
+            let file = dir.join(format!("{A}.json"));
+            let whole = fs::read_to_string(&file).unwrap();
+            let other = |from: &str, to: &str| {
+                assert!(whole.contains(from), "{whole}");
+                whole.replacen(from, to, 1)
+            };
+            for text in [
+                String::new(),
+                whole[..whole.len() / 2].to_owned(),
+                // Of a later Moonship, which may mean another thing by the same.
+                other("\"version\": 1", "\"version\": 2"),
+                other(&format!("\"id\": \"{A}\""), &format!("\"id\": \"{B}\"")),
+                other("\"computers\": \"all\"", "\"computers\": \"ALL\""),
+                other("\"computers\": \"all\"", "\"computers\": true"),
+                other("\"computers\": \"all\"", "\"computers\": [1]"),
+                other("\"computers\": \"all\"", "\"computers\": null"),
+                other("\"computers\": \"all\"", "\"computers\": {}"),
+                other("\"seen\": 5", "\"seen\": 5,\n  \"removed\": \"no\""),
+            ] {
+                fs::write(&file, &text).unwrap();
+                assert!(records.one(A).is_err(), "{text}");
+                let kept = records.all().unwrap();
+                assert!(kept.by_id(A).is_none() && kept.garbled(A), "{text}");
+                // A change of another phone leaves it as it is.
+                save(records, named(B, "iPhone", 6));
+                assert_eq!(fs::read_to_string(&file).unwrap(), text);
+            }
+            // One that others can write is not believed either.
+            fs::write(&file, &whole).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o666)).unwrap();
+            assert!(records.one(A).is_err());
+            // Until the person takes it away.
+            records.change(|kept| { kept.unread.clear(); Ok(()) }).unwrap();
+            assert!(!file.exists());
+            assert_eq!(records.one(A), Ok(None));
+        });
     }
 
     #[test]
     fn a_change_that_fails_changes_nothing() {
-        let (_dir, records) = Scratch::new("fails");
-        save(&records, named(A, "iPhone", 5));
-        let failed: Result<(), String> = records.change(|kept| {
-            kept.phones.clear();
-            Err("no".into())
+        apart(|_, records| {
+            save(records, named(A, "iPhone", 5));
+            let failed: Result<(), String> = records.change(|kept| {
+                kept.phones.clear();
+                Err("no".into())
+            });
+            assert_eq!(failed, Err("no".into()));
+            assert_eq!(records.one(A), Ok(Some(named(A, "iPhone", 5))));
         });
-        assert_eq!(failed, Err("no".into()));
-        assert_eq!(records.one(A), Ok(Some(named(A, "iPhone", 5))));
+    }
+
+    /// As where it reaches more computers than any person has.
+    #[test]
+    fn whatever_is_written_of_a_phone_is_read_again() {
+        apart(|dir, records| {
+            let mut phone = named(A, "iPhone", 5);
+            (0..1200).for_each(|n| phone.gets(&[format!("build-{n:042}")]));
+            save(records, phone.clone());
+            assert_eq!(records.one(A), Ok(Some(phone.clone())));
+            let file = dir.join(format!("{A}.json"));
+            let whole = fs::read(&file).unwrap();
+            assert!(whole.len() > 64 << 10);
+            // What would be too large is refused, and the one before it stays.
+            let why = records.change(|kept| {
+                kept.phones[0].named = "x".repeat(MOST as usize);
+                Ok(())
+            });
+            assert!(why.is_err_and(|why| why.ends_with("Nothing was changed.")));
+            assert!(fs::read(&file).unwrap() == whole);
+        });
+    }
+
+    #[test]
+    fn what_a_later_moonship_knows_of_a_phone_outlasts_a_change_of_this_one() {
+        apart(|dir, records| {
+            save(records, named(A, "iPhone", 5));
+            let file = dir.join(format!("{A}.json"));
+            fs::write(&file, fs::read_to_string(&file).unwrap().replacen('{', "{\n  \"colour\": \"green\",", 1)).unwrap();
+            records.change(|kept| {
+                kept.phones[0].named = "Travel".into();
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(records.one(A).unwrap().unwrap().named, "Travel");
+            assert!(fs::read_to_string(&file).unwrap().contains("\"colour\": \"green\""));
+        });
+    }
+
+    /// As after a copy that keeps no permissions.
+    #[test]
+    fn what_others_could_only_read_is_closed_and_believed() {
+        apart(|dir, records| {
+            save(records, named(A, "iPhone", 5));
+            let file = dir.join(format!("{A}.json"));
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
+            fs::set_permissions(dir, Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(records.one(A), Ok(Some(named(A, "iPhone", 5))));
+            save(records, named(B, "Pixel 10", 6));
+            assert_eq!((mode(&file), mode(dir)), (0o600, 0o700));
+        });
+    }
+
+    #[test]
+    fn a_change_that_ends_at_any_step_leaves_each_phone_as_it_was_or_as_it_is() {
+        let at = |dir: &Path| Records::at(dir.join("phones"));
+        at_every_step(
+            |dir| {
+                road::private(&dir.join("phones")).unwrap();
+                for phone in [named(A, "iPhone", 5), named(B, "Pixel 10", 6)] {
+                    fs::write(at(dir).file(&phone.id), phone.json(J::obj())).unwrap();
+                }
+            },
+            |dir| {
+                let _ = at(dir).change(|kept| {
+                    kept.phones.iter_mut().for_each(|phone| phone.gets(&["studio".to_owned()]));
+                    Ok(())
+                });
+            },
+            |dir, how| {
+                let kept = at(dir).all().unwrap();
+                assert!(kept.unread.is_empty(), "{how}: {kept:?}");
+                assert_eq!(kept.phones.iter().map(|phone| phone.name.as_str()).collect::<Vec<_>>(), ["iPhone", "Pixel 10"], "{how}");
+                assert!(kept.phones.iter().all(|phone| phone.computers.is_none() || phone.computers == these(&["studio"])), "{how}: {kept:?}");
+                save(&at(dir), named(A, "iPhone", 7));
+            },
+        );
     }
 
     #[test]
     fn many_changes_at_once_lose_none() {
-        let (_dir, records) = Scratch::new("many");
-        save(&records, named(A, "iPhone", 5));
-        std::thread::scope(|scope| {
-            for n in 0..8 {
-                let records = &records;
-                scope.spawn(move || {
-                    records.change(|kept| {
-                        kept.phones[0].gets(&[format!("c{n}")]);
-                        Ok(())
-                    })
-                    .unwrap();
-                });
-            }
+        apart(|_, records| {
+            save(records, named(A, "iPhone", 5));
+            std::thread::scope(|scope| {
+                for n in 0..8 {
+                    scope.spawn(move || {
+                        records.change(|kept| {
+                            kept.phones[0].gets(&[format!("c{n}")]);
+                            Ok(())
+                        })
+                        .unwrap();
+                    });
+                }
+            });
+            let Some(Record { computers: Some(Which::These(names)), .. }) = records.one(A).unwrap() else { panic!() };
+            assert_eq!(names.len(), 8);
         });
-        let Some(Record { computers: Some(Which::These(names)), .. }) = records.one(A).unwrap() else { panic!() };
-        assert_eq!(names.len(), 8);
     }
 
     #[test]
@@ -673,42 +756,43 @@ mod tests {
 
     #[test]
     fn that_nobody_has_decided_what_a_phone_reaches_is_kept_as_that_and_gives_it_nothing() {
-        let (dir, records) = Scratch::new("undecided");
-        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
-        let text = || fs::read_to_string(dir.0.join(format!("{A}.json"))).unwrap();
-        save(&records, named(A, "iPhone", 5));
-        assert!(!text().contains("computers"), "{}", text());
-        let mut phone = records.one(A).unwrap().unwrap();
-        assert_eq!(phone.computers, None);
-        assert!(!phone.may("studio"));
-        // What it tells of itself decides nothing, nor does a computer that
-        // is gone from here.
-        phone.keeps(&names(&["studio"]));
-        phone.gets(&[]);
-        assert_eq!(phone.computers, None);
-        // The first thing that a person does decides it, also that it has
-        // none, and stays decided once that is all it had.
-        phone.loses(&names(&["studio"]), &names(&["studio", "pc"]));
-        assert_eq!(phone.computers, these(&[]));
-        save(&records, phone.clone());
-        assert!(text().contains("\"computers\": []"), "{}", text());
-        assert_eq!(records.one(A), Ok(Some(phone.clone())));
-        // Of two that are one, what was decided for either holds.
-        let undecided = || Record::new(B, 5);
-        for (one, other) in [(undecided(), phone.clone()), (phone.clone(), undecided())] {
-            let mut both = one;
-            both.takes(other);
-            assert_eq!(both.computers, these(&[]));
-        }
-        let mut both = undecided();
-        both.takes(undecided());
-        assert_eq!(both.computers, None);
-        both.takes(Record { computers: Some(Which::All), ..undecided() });
-        assert_eq!(both.computers, Some(Which::All));
-        // Removed and connected again, it is new here.
-        both.goes(6);
-        both.comes_back(7);
-        assert_eq!(both.computers, None);
+        apart(|dir, records| {
+            let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+            let text = || fs::read_to_string(dir.join(format!("{A}.json"))).unwrap();
+            save(records, named(A, "iPhone", 5));
+            assert!(!text().contains("computers"), "{}", text());
+            let mut phone = records.one(A).unwrap().unwrap();
+            assert_eq!(phone.computers, None);
+            assert!(!phone.may("studio"));
+            // What it tells of itself decides nothing, nor does a computer that
+            // is gone from here.
+            phone.keeps(&names(&["studio"]));
+            phone.gets(&[]);
+            assert_eq!(phone.computers, None);
+            // The first thing that a person does decides it, also that it has
+            // none, and stays decided once that is all it had.
+            phone.loses(&names(&["studio"]), &names(&["studio", "pc"]));
+            assert_eq!(phone.computers, these(&[]));
+            save(records, phone.clone());
+            assert!(text().contains("\"computers\": []"), "{}", text());
+            assert_eq!(records.one(A), Ok(Some(phone.clone())));
+            // Of two that are one, what was decided for either holds.
+            let undecided = || Record::new(B, 5);
+            for (one, other) in [(undecided(), phone.clone()), (phone.clone(), undecided())] {
+                let mut both = one;
+                both.takes(other);
+                assert_eq!(both.computers, these(&[]));
+            }
+            let mut both = undecided();
+            both.takes(undecided());
+            assert_eq!(both.computers, None);
+            both.takes(Record { computers: Some(Which::All), ..undecided() });
+            assert_eq!(both.computers, Some(Which::All));
+            // Removed and connected again, it is new here.
+            both.goes(6);
+            both.comes_back(7);
+            assert_eq!(both.computers, None);
+        });
     }
 
     #[test]

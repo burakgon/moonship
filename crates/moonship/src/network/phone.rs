@@ -382,6 +382,28 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_keeps_what_it_was_given_while_the_folder_of_computers_is_away() {
+        crate::alone::alone(|dir| {
+            use std::fs;
+            use std::os::unix::fs::symlink;
+            let disk = dir.join("disk");
+            let away = dir.join("away");
+            fs::create_dir(&disk).unwrap();
+            fs::write(disk.join("studio"), "dev@studio\n").unwrap();
+            symlink(&disk, dir.join("bridges")).unwrap();
+            let records = records::Records::own().unwrap();
+            let granted = || records.one(A).unwrap().unwrap().may("studio");
+            answer(&says(A, &[Want::Use(these(&["studio"]))]), None).unwrap();
+            assert!(granted());
+            fs::rename(&disk, &away).unwrap();
+            let _ = answer(&says(A, &[]), None);
+            fs::rename(&away, &disk).unwrap();
+            answer(&says(A, &[]), None).unwrap();
+            assert!(granted(), "what it asks each time took that away");
+        });
+    }
+
+    #[test]
     fn a_phone_that_only_says_who_it_is_is_known_and_gets_nothing() {
         let mut kept = Kept::default();
         let outcome = heard(&mut kept, &says(A, &[]), None, 100);

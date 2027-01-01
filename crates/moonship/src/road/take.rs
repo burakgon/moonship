@@ -8,7 +8,7 @@
 //! itself, as saying back what measures the way, never comes here.
 
 use super::way::is_key;
-use super::{FROM_VAR, computers, helper};
+use super::{FROM_VAR, computers, guests, helper};
 use crate::bridge::{self, GATES, GATES_VAR, PROOF_VAR};
 use crate::chat::js::J;
 use crate::network::message::{self, NAME, said};
@@ -51,7 +51,7 @@ pub fn run(channel: &str) -> Result<(), String> {
     let key = std::env::var(FROM_VAR).ok().filter(|key| is_key(key)).ok_or("Moonship begins this by itself, for a phone or a computer that came in.")?;
     let words = |why: io::Error| why.to_string();
     let mut ends = Ends { input: File::from(io::stdin().as_fd().try_clone_to_owned().map_err(words)?), output: File::from(io::stdout().as_fd().try_clone_to_owned().map_err(words)?) };
-    let is_phone = phones::with_link(&key).is_some();
+    let is_phone = phones::with_link(&key).is_some() || guests::is_unread(&key);
     let is_computer = !is_phone && computers::one(&key).is_some();
     let done = match channel {
         TERMINAL if is_phone => ends.says(&[YES]).and_then(|()| moonship(&["bridge", "serve"], &[(GATES_VAR, GATES.to_string())])),
@@ -128,11 +128,9 @@ impl Ends {
         let told = self.message()?;
         let word = |field: &str| said(told.str(field).unwrap_or_default(), NAME);
         // It may have been taken away while it said nothing.
-        if computers::one(key).is_none() {
+        if !computers::came(key, &word("name"), &word("moonship"), records::now()) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        // Without it the computer is no less let in.
-        let _ = computers::meets(key, &word("name"), &word("moonship"), records::now());
         let (system, kind) = me::about();
         let here = J::obj().with("name", me::name()).with("moonship", crate::update::Version::current().to_string()).with("system", system).with("kind", kind.word());
         let here = match helper::who() {

@@ -479,7 +479,9 @@ fn host(address: &str) -> &str {
 /// `address` is what it was asked to connect to.
 pub fn plain(reason: &str, address: &str) -> String {
     let (first, host) = (address.split_whitespace().next().unwrap_or(address), host(address));
-    let has = |words: &[&str]| words.iter().any(|word| reason.contains(word));
+    // A file here that may not be read is none that the other computer refused.
+    let here = reason.contains(bridge::KEPT) || reason.starts_with(bridge::UNREAD);
+    let has = |words: &[&str]| !here && words.iter().any(|word| reason.contains(word));
     if has(&["Permission denied", "Too many authentication failures"]) {
         "The key was refused. Check ~/.ssh/config, then try again.".into()
     } else if has(&["identity file"]) {
