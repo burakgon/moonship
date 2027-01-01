@@ -154,8 +154,10 @@ fn in_order(composer: &Composer, said: &[String], told: Option<&J>) -> (Vec<Stri
     (all, unsent.iter().flat_map(|draft| draft.arr("files")).cloned().collect())
 }
 
-/// A page has what stood in the field of the chat `chat`, which is no more.
+/// A page has what stood in the field of the chat `chat`, which is no more: it
+/// goes from there once that page is on the disk.
 pub fn forget_field(chat: &str) {
+    crate::app::kept::settle();
     let mut composer = Composer::new(Some(chat));
     composer.clear();
     composer.keep();
@@ -263,6 +265,30 @@ mod tests {
         take_back(&mut again);
         assert_eq!(there(), ["two", "one"]);
         let _ = std::fs::remove_dir_all(own);
+    }
+
+    /// A page is written by a thread of its own, and the words of the field are
+    /// in that page alone once they went from their own file.
+    #[test]
+    fn what_stood_in_a_field_goes_once_the_page_that_has_it_is_on_the_disk() {
+        let folder = std::env::temp_dir().join(format!("ms-field-goes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let (holds, held) = std::sync::mpsc::channel();
+        let disk = std::thread::spawn({
+            let folder = folder.clone();
+            move || {
+                let still = crate::app::kept::stands::still(&folder);
+                holds.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                drop(still);
+            }
+        });
+        held.recv().unwrap();
+        crate::app::kept::later(&folder.join("page"), b"half a thought".to_vec(), None);
+        forget_field("c0ffee");
+        assert_eq!(std::fs::read(folder.join("page")).unwrap_or_default(), b"half a thought");
+        disk.join().unwrap();
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     /// A start that came to nothing gives everything back in its order, with

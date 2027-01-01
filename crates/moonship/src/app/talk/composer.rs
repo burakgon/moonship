@@ -142,6 +142,9 @@ pub struct Composer {
     /// Something of an earlier window's is kept there and could not be read:
     /// when that is asked for again.
     pub(super) unread: Option<std::time::Instant>,
+    /// So is the draft itself, which gets another name before one of this field
+    /// takes its place.
+    shut_out: bool,
     kept: String,
     /// When the field last changed here, in milliseconds since 1970; and
     /// the draft as the chat's program last had it, whoever wrote it.
@@ -323,6 +326,7 @@ impl Composer {
             Ok(Some(text)) => J::parse(&text).filter(|j| matches!(j, J::Obj(_))).map(Some).ok_or(()),
             other => other.map(|_| None),
         };
+        let shut_out = whole.is_err();
         let written = words_at.as_deref().and_then(written_at);
         let words = match read_kept(words_at) {
             Ok(Some(text)) if text.is_empty() => Err(()),
@@ -375,6 +379,7 @@ impl Composer {
             asks_unkept: false,
             sent_kept: vec![],
             unread: None,
+            shut_out,
             kept: String::new(),
             at: 0.,
             synced: None,
@@ -552,7 +557,7 @@ impl Composer {
         }
         self.at = crate::chat::js::now_ms();
         self.unsaid.get_or_insert_with(std::time::Instant::now);
-        let kept = self.write(&whole);
+        let kept = self.puts_aside().map_or_else(Written::Failed, |()| self.write(&whole));
         (self.tried, self.sure) = (None, false);
         match kept {
             Written::Failed(why) => {
@@ -617,6 +622,22 @@ impl Composer {
     pub fn keep_anew(&mut self) -> Kept {
         self.kept.clear();
         self.keep()
+    }
+
+    /// What could not be read as the field opened is not written over: it has
+    /// another name from now on, which the field says.
+    fn puts_aside(&mut self) -> Result<(), String> {
+        let Some(disk) = self.disk.as_ref().filter(|_| self.shut_out) else { return Ok(()) };
+        let nothing = match disk.whole.metadata() {
+            Ok(meta) => meta.len() == 0,
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        };
+        if !nothing {
+            let aside = crate::store::Store::new(&disk.whole).aside().map_err(|trouble| trouble.reason())?;
+            self.say(format!("What stood here before could not be read. It is kept in {}.", crate::projects::tools::tilde(&aside)));
+        }
+        self.shut_out = false;
+        Ok(())
     }
 
     /// Writes the draft: its words alone first, as 0.28 kept them, so
@@ -687,7 +708,7 @@ impl Composer {
 
     fn moves(&mut self, disk: Option<DraftFiles>) -> bool {
         let there = Composer::with_disk(disk.clone());
-        if !there.empty() || there.editing.is_some() || !there.in_flight.is_empty() {
+        if !there.empty() || there.editing.is_some() || !there.in_flight.is_empty() || there.shut_out || self.puts_aside().is_err() {
             return false;
         }
         let before = std::mem::replace(&mut self.disk, disk);
@@ -2016,6 +2037,29 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(&folder).unwrap().flatten().map(|entry| entry.file_name()).collect();
         let _ = std::fs::remove_dir_all(&folder);
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// Nothing that is typed takes the place of what could not be read, by a
+    /// loss of power or for a moment: that is there by another name, once.
+    #[test]
+    fn a_draft_that_could_not_be_read_is_kept_by_another_name_once_something_is_typed() {
+        let folder = std::env::temp_dir().join(format!("ms-write-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (path, half) = (folder.join("c0ffee.json"), r#"{"text":"a long thought that took an ho"#);
+        std::fs::write(&path, half).unwrap();
+        let mut c = Composer::kept_in(&folder, "c0ffee");
+        assert_eq!((c.text().to_owned(), c.keep(), c.warning.is_none()), (String::new(), Kept::Yes, true));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), half);
+        for words in ["n", "new", ""] {
+            c.set(words);
+            assert_eq!(c.keep(), Kept::Yes);
+            assert_eq!(Composer::kept_in(&folder, "c0ffee").text(), words);
+        }
+        let mut left: Vec<_> = std::fs::read_dir(&folder).unwrap().flatten().map(|entry| entry.path()).collect();
+        assert_eq!((left.len(), std::fs::read_to_string(&left[0]).unwrap().as_str()), (1, half), "{left:?}");
+        assert_eq!(c.warning, Some(format!("What stood here before could not be read. It is kept in {}.", crate::projects::tools::tilde(&left.remove(0)))));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// A disk nearly full takes the small file of words and refuses the
