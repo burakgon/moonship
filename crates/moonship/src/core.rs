@@ -573,11 +573,14 @@ impl Core {
             }
         }
         // What told how to resume it and ended while no Core ran is
-        // forgotten; the end of the rest is heard.
+        // remembered for its grace as well: the computer may be going down,
+        // and the Core before this one was among the first to end. The end of
+        // the rest is heard.
         for (pid, started) in self.layout.resume_owners() {
             let running = sys::process(pid).is_some_and(|process| process.started == started);
             if !running || !self.hear_end(pid) {
-                self.layout.forget_resumes(pid, |r| r.started == started);
+                self.layout.serves(pid, false);
+                let _ = self.kq.after(pid as usize, GRACE);
             }
         }
         for (pid, argv) in self.layout.joinable() {

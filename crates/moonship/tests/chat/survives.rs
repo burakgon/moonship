@@ -274,6 +274,35 @@ fn a_restart_brings_back_the_tabs_the_chat_the_words_not_sent_and_the_message_th
     begun.came_back_after_an_end();
 }
 
+/// As a computer goes down its programs end one after the other, and nobody
+/// says in which order. Where the Core is among the first the Keeper begins
+/// another, which finds the others gone: no person closed them.
+#[test]
+fn what_ended_before_the_keeper_as_the_computer_went_down_comes_back() {
+    let mut begun = Begun::new();
+    drop(begun.app.take());
+    let (keeper, core) = (pid_of(&begun.ms, "keeper"), pid_of(&begun.ms, "core"));
+    let signal = |signal: &str, pids: &[&str]| assert!(Command::new("kill").arg(signal).args(pids).status().unwrap().success());
+    signal("-STOP", &[&keeper]);
+    let children = Command::new("pgrep").args(["-P", &keeper]).output().unwrap();
+    let children = String::from_utf8(children.stdout).unwrap();
+    let children: Vec<&str> = children.split_whitespace().collect();
+    assert!(children.len() == 3 && children.contains(&core.as_str()), "{children:?}");
+    signal("-TERM", &children);
+    wait("them to end", || {
+        let left = children.iter().filter(|pid| still_running(pid)).collect::<Vec<_>>();
+        wanted(left.is_empty(), || format!("{left:?}"))
+    });
+    signal("-CONT", &[&keeper]);
+    wait("the next Core", || wanted(pid_of(&begun.ms, "core") != core, String::new));
+    begun.ms.ok(&["layout"]);
+    // It has written what it found by then.
+    std::thread::sleep(Duration::from_millis(700));
+    begun.ms.reboot();
+    begun.opens();
+    begun.came_back_after_an_end();
+}
+
 /// What Claude Code writes by itself as it opens a conversation again that was
 /// cut off with `step` under way and two commands in the background, as 2.1.358
 /// did: how those ended, and that no answer was wanted.
