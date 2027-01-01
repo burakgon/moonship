@@ -249,6 +249,23 @@ impl Ports {
         given == self.data.given || self.save(Data { given, freed: self.data.freed.clone() })
     }
 
+    /// The tens given before another list took the place of the Core's own stay
+    /// those of the folders that `stays` holds of.
+    pub fn take_in(&mut self, before: &Self, stays: impl Fn(&str) -> bool) {
+        if !self.reads() {
+            return;
+        }
+        let mut data = self.data.clone();
+        for (folder, first) in before.data.given.iter().filter(|(folder, _)| stays(folder)) {
+            if !data.given.contains_key(folder) && !data.given.values().any(|given| given == first) {
+                data.give(folder, *first);
+            }
+        }
+        if data.given != self.data.given {
+            self.save(data);
+        }
+    }
+
     /// Frees the ten of each folder that `stays` does not hold of. Where
     /// that cannot be written, the next Core does it as it loads.
     pub fn sweep(&mut self, stays: impl Fn(&str) -> bool) {

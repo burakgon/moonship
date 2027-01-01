@@ -474,14 +474,27 @@ impl Kept {
                 follow(&mut part.source);
             }
         }
-        // The folder it moved to may have been looked into on the way: it
-        // is one project, which has each repository once.
+        // The folder it moved to may have been looked into on the way.
+        self.each_once();
+    }
+
+    /// Takes in what `before` has beside it, for the rows that a list does not
+    /// have which took the place of the one before.
+    fn take_in(&mut self, before: Kept) {
+        let new: Vec<Work> = before.works.into_iter().filter(|work| self.works.iter().all(|own| own.row != work.row && own.place != work.place)).collect();
+        self.works.extend(new);
+        self.projects.extend(before.projects);
+        self.each_once();
+    }
+
+    /// Each folder is one project, which has each repository once.
+    fn each_once(&mut self) {
         let mut all: Vec<Project> = Vec::with_capacity(self.projects.len());
         for project in self.projects.drain(..) {
             match all.iter_mut().find(|known| known.root == project.root) {
                 None => all.push(project),
                 Some(known) => {
-                    let new: Vec<Listed> = project.listed.into_iter().filter(|listed| known.listed.iter().all(|other| other.folder != listed.folder)).collect();
+                    let new: Vec<Listed> = project.listed.into_iter().filter(|listed| known.listed.iter().all(|other| other.folder != listed.folder && other.id != listed.id)).collect();
                     known.listed.extend(new);
                     known.listed.truncate(MOST);
                 }
@@ -761,6 +774,16 @@ impl Store {
         }
         self.kept.stand(rows.iter().map(|(id, folder, _)| (*id, *folder)));
         let mut next = self.kept.clone();
+        next.follow(rows);
+        self.save(next).unwrap_or(false)
+    }
+
+    /// What the Core kept before another list took the place of its own stays
+    /// with those of `rows` that it is of.
+    pub fn take_in(&mut self, before: &Self, rows: &[Row<'_>]) -> bool {
+        let mut next = self.kept.clone();
+        next.take_in(before.kept.clone());
+        next.stand(rows.iter().map(|(id, folder, _)| (*id, *folder)));
         next.follow(rows);
         self.save(next).unwrap_or(false)
     }

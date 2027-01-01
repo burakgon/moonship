@@ -75,7 +75,8 @@ impl Catalog {
             self.changed();
         }
         (self.path, self.stays, self.behind) = (read.path, read.stays, read.behind);
-        (self.order, self.ports, self.repositories, self.rooted, self.moving) = (read.order, read.ports, read.repositories, read.rooted, read.moving);
+        (self.order, self.rooted, self.moving) = (read.order, read.rooted, read.moving);
+        let (ports, repositories) = (std::mem::replace(&mut self.ports, read.ports), std::mem::replace(&mut self.repositories, read.repositories));
         self.roots = read.roots.into_iter().chain(std::mem::take(&mut self.roots)).collect();
         self.mended = read.mended.filter(|_| !self.stays).or(self.mended.take());
         self.well |= read.well;
@@ -83,6 +84,13 @@ impl Catalog {
             let data = &self.data;
             self.temps.retain(|temp| data.workspaces.iter().all(|w| w.id != temp.id));
             self.take_along(ours);
+        }
+        // What is kept beside the list may be as it was before as well.
+        self.ports.take_in(&ports, |folder| self.data.has(folder));
+        if self.repositories.take_in(&repositories, &rows(&self.data, &self.roots, self.moving.as_ref())) {
+            self.changed();
+        }
+        if others {
             self.settle();
             self.others = true;
         }
@@ -176,6 +184,38 @@ mod tests {
         catalog.add("/work/more", "", false, None).unwrap();
         assert_eq!(folders(&opened(&lab)), ["/work/orbit", "/work/atlas", "/work/notes", "/work/more"]);
         std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// One begun since, which the list of before does not have, is a row all the
+    /// same: what is kept beside the list of it stays too, also where that was
+    /// put back as it was before.
+    #[test]
+    fn a_project_that_such_a_list_does_not_have_keeps_its_repositories_and_its_ports() {
+        for beside_too in [false, true] {
+            let lab = lab("again-beside");
+            let list = lab.join("restore.projects");
+            let atlas = kept(&lab, &["/work/atlas"]).remove(0);
+            let files = ["", ".names", ".repositories", ".ports"].map(|file| beside(&list, file)).into_iter().take(if beside_too { 4 } else { 2 });
+            let before: Vec<_> = files.map(|file| (std::fs::read(&file).ok(), file)).collect();
+            let orbit = kept(&lab, &["/work/orbit"]).remove(0);
+            restore::keep(&beside(&list, ".repositories"), &crate::projects::repositories::tests::of_one("/work/orbit")).unwrap();
+            let mut catalog = opened(&lab);
+            catalog.seen(&[[&atlas, "/work/atlas", "/work/atlas"], [&orbit, "/work/orbit", "/work/orbit"]]);
+            let first = catalog.ports.give("/work/orbit", |_| false).unwrap();
+            let has = |catalog: &Catalog| (folders(catalog).join(" "), catalog.repositories.kept().folders().collect::<Vec<_>>().join(" "), catalog.ports.tens().get("/work/orbit").copied());
+            let all = has(&catalog);
+            assert_eq!(all, ("/work/atlas /work/orbit".into(), "/dev/server /dev/docs".into(), Some(first)));
+            for (bytes, file) in &before {
+                match bytes {
+                    Some(bytes) => restore::write(file, bytes).unwrap(),
+                    None => drop(std::fs::remove_file(file)),
+                }
+            }
+            assert!(catalog.look_again());
+            assert_eq!(has(&catalog), all, "{beside_too}");
+            assert_eq!(has(&opened(&lab)), all, "and at the next start, {beside_too}");
+            std::fs::remove_dir_all(lab).unwrap();
+        }
     }
 
     #[test]
