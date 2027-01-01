@@ -251,10 +251,9 @@ fn a_chat_whose_profile_was_removed_can_be_read_and_sends_nothing_until_that_is_
     let kept = ms.dir.join("home/.local/state/moonship");
     std::fs::create_dir_all(&kept).unwrap();
     std::fs::write(kept.join("trusted"), format!("{}\n", ms.dir.join("folder").canonicalize().unwrap().display())).unwrap();
-    let work = || {
-        assert_eq!(ms.ok(&["profiles", "add", "gemini", "Work"]), "gemini@work\n");
-        ms.ok(&["profiles", "set", "gemini@work", "environment", "WHOSE=work"]);
-    };
+    // Whole at once, as the App makes one: a chat that waits for it looks every
+    // two seconds, and begins with what it finds then.
+    let work = || assert_eq!(ms.ok(&["profiles", "add", "gemini", "Work", "environment", "WHOSE=work"]), "gemini@work\n");
     let prompts = || log(&ms).lines().filter_map(|line| line.strip_prefix("prompt ").map(str::to_owned)).collect::<Vec<_>>();
     work();
     let id = ms.open(&["chat:gemini@work"]);
