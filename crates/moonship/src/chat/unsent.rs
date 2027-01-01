@@ -313,10 +313,12 @@ impl Held {
 }
 
 /// A new file at `path` that is this program's for as long as it is open: no
-/// sweep of another takes it away, and no other chat takes it up.
+/// sweep of another takes it away, and no other chat takes it up. On a drive
+/// without locks that is known by the number in its name alone, as it was of
+/// every version before.
 fn own(path: &Path) -> std::io::Result<File> {
     let file = File::options().append(true).create_new(true).mode(0o600).open(path)?;
-    crate::sys::try_lock(&file)?;
+    let _ = crate::sys::try_lock(&file);
     Ok(file)
 }
 
@@ -622,6 +624,24 @@ mod tests {
             taken.claims.let_go();
             assert_eq!(take("claude", session).items, []);
         }
+    }
+
+    /// As NFS is without its lock service: with a home there what was typed was
+    /// kept before anything was locked.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_was_typed_is_kept_on_a_drive_without_locks() {
+        let typed = || {
+            crate::sys::has_no_locks();
+            let mut live = Holds::default();
+            live.keep("pi", "no-locks", vec![message("i1", "One")])?;
+            live.keep("pi", "no-locks", vec![message("i1", "One"), message("i2", "Two")])?;
+            let held = live.held.as_ref().map(|held| read(&held.at));
+            drop(live);
+            keep("claude", "no-locks", vec![message("i3", "Three")])?;
+            Ok::<_, String>((held, take("claude", "no-locks").items))
+        };
+        assert_eq!(std::thread::spawn(typed).join().unwrap(), Ok((Some(vec![message("i1", "One"), message("i2", "Two")]), vec![message("i3", "Three")])));
     }
 
     /// What a chat took and did not keep is the next one's, which may begin in
