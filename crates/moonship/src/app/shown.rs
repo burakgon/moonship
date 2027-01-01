@@ -119,7 +119,16 @@ struct Line {
     told: bool,
     /// Since when it does not.
     over: Option<Instant>,
+    /// What was asked over it in the last minutes, and over those before it:
+    /// one that is asked again is not done again.
+    calls: Calls,
+    /// The one it takes the place of, which goes once this one stands: until
+    /// then the Core asks over that, and an agent there is never told that
+    /// this window is away.
+    before: Option<Box<Line>>,
 }
+
+type Calls = Arc<Mutex<Vec<u32>>>;
 
 impl Line {
     fn stands(&self) -> u8 {
@@ -128,6 +137,18 @@ impl Line {
 
     fn say(&self, words: &[&str], payload: Vec<u8>) {
         let _ = self.says.send(said(words, payload));
+    }
+
+    /// The one that the Core hears: this, or the one before it as long as this
+    /// does not stand.
+    fn standing(mut self) -> Option<Box<Line>> {
+        if self.stands() == KNOWN { Some(Box::new(self)) } else { self.before.take().filter(|before| before.stands() == KNOWN) }
+    }
+
+    /// The same, where that was told all there is.
+    fn hears(&self) -> Option<&Line> {
+        let before = || self.before.as_deref().filter(|before| before.told && before.stands() == KNOWN);
+        Some(self).filter(|line| line.told).or_else(before)
     }
 
     /// Whether the way goes to a newer Moonship by now, as that computer was
@@ -236,7 +257,7 @@ pub fn tell(rows: Vec<Row>) {
 pub fn gone(number: u32) {
     with(|shown| {
         let Some(page) = shown.pages.remove(&number) else { return };
-        if let Some(line) = shown.lines.get(&page.computer).filter(|line| line.told) {
+        if let Some(line) = shown.lines.get(&page.computer).and_then(Line::hears) {
             line.say(&["gone", &number.to_string()], Vec::new());
         }
     });
@@ -273,7 +294,7 @@ pub fn used(computer: &str, terminals: impl Iterator<Item = u32>) {
 /// shows. Whether that can be asked now.
 pub fn take(computer: &str, number: u32, to: View) -> bool {
     with(|shown| {
-        let Some(line) = shown.lines.get(computer).filter(|line| line.told) else { return false };
+        let Some(line) = shown.lines.get(computer).and_then(Line::hears) else { return false };
         line.say(&["take", &number.to_string()], Vec::new());
         shown.comes.insert((computer.to_owned(), number), to);
         true
@@ -284,7 +305,7 @@ pub fn take(computer: &str, number: u32, to: View) -> bool {
 /// be asked now.
 pub fn close(computer: &str, number: u32) -> bool {
     with(|shown| {
-        let line = shown.lines.get(computer).filter(|line| line.told);
+        let line = shown.lines.get(computer).and_then(Line::hears);
         line.map(|line| line.say(&["close", &number.to_string()], Vec::new())).is_some()
     })
 }
@@ -342,15 +363,17 @@ pub fn forget(computer: &str) {
     });
 }
 
-/// Who asked is answered by this, from any thread.
-pub struct Answers {
-    route: Connection,
-    says: mpsc::Sender<Vec<u8>>,
-}
+/// Who asked is answered by this, from any thread: over the connection there
+/// is, and over the one before it while that is there as well. The Core hears
+/// one of them, and the first answer.
+pub struct Answers(Vec<(Connection, mpsc::Sender<Vec<u8>>)>);
 
 /// None where the connection with that computer broke since.
 pub fn answers(computer: &str) -> Option<Answers> {
-    with(|shown| shown.lines.get(computer).map(|line| Answers { route: line.route.clone(), says: line.says.clone() }))
+    with(|shown| {
+        let line = shown.lines.get(computer)?;
+        Some(Answers(line.before.as_deref().into_iter().chain([line]).map(|line| (line.route.clone(), line.says.clone())).collect()))
+    })
 }
 
 impl Answers {
@@ -360,28 +383,33 @@ impl Answers {
             Err(why) => (false, why.into_bytes()),
         };
         let call = call.to_string();
-        if well && told.len() > LARGE && self.carry(&call, &told).is_ok() {
+        if well && told.len() > LARGE && self.0.iter().any(|(route, _)| carry(route, &call, &told).is_ok()) {
             return;
         }
-        let _ = self.says.send(said(&["answer", &call, if well { "0" } else { "1" }], told));
-    }
-
-    /// A picture or a film goes over a connection of its own, where it stands
-    /// in nobody's way.
-    fn carry(&self, call: &str, told: &[u8]) -> io::Result<()> {
-        let mut stream = self.route.stream(false)?;
-        stream.set_write_timeout(Some(Duration::from_secs(40)))?;
-        stream.write_all(&said(&["carries", call], Vec::new()))?;
-        for part in told.chunks(LARGE) {
-            stream.write_all(&said(&["part"], part.to_vec()))?;
+        let answer = said(&["answer", &call, if well { "0" } else { "1" }], told);
+        for (_, says) in &self.0 {
+            let _ = says.send(answer.clone());
         }
-        stream.write_all(&said(&["end"], Vec::new()))
     }
+}
+
+/// A picture or a film goes over a connection of its own, where it stands in
+/// nobody's way.
+fn carry(route: &Connection, call: &str, told: &[u8]) -> io::Result<()> {
+    let mut stream = route.stream(false)?;
+    stream.set_write_timeout(Some(Duration::from_secs(40)))?;
+    stream.write_all(&said(&["carries", call], Vec::new()))?;
+    for part in told.chunks(LARGE) {
+        stream.write_all(&said(&["part"], part.to_vec()))?;
+    }
+    stream.write_all(&said(&["end"], Vec::new()))
 }
 
 /// Moonship quits: each Core hears that its pages here are gone with it.
 pub fn leaves() {
-    let lines: Vec<Line> = with(|shown| shown.lines.drain().map(|(_, line)| line).collect());
+    let mut lines: Vec<Line> = with(|shown| shown.lines.drain().map(|(_, line)| line).collect());
+    let before: Vec<Line> = lines.iter_mut().filter_map(|line| line.before.take()).map(|line| *line).collect();
+    lines.extend(before);
     let stands: Vec<Arc<AtomicU8>> = lines.iter().filter(|line| line.stands() == KNOWN).map(|line| line.stands.clone()).collect();
     lines.iter().for_each(|line| line.say(&["leaves"], Vec::new()));
     // Each says that it heard it. Until then its connection stays: the link to
@@ -405,13 +433,18 @@ impl Shown {
             if matches!(line.stands(), OLDER) && line.over.is_none() {
                 line.over = Some(now);
             }
+            if matches!(line.stands(), KNOWN | OLDER) || line.before.as_ref().is_some_and(|before| before.stands() != KNOWN) {
+                line.before = None;
+            }
         }
         for (way, ends_at) in ways.iter().filter(|(way, _)| !way.stale()) {
             let rests = |line: &Line| line.over.is_none_or(|since| now < since + if line.stands() == OLDER { LATER } else { AGAIN });
             if self.lines.get(way.name()).is_some_and(|line| rests(line) && !line.left_behind(*ends_at)) {
                 continue;
             }
-            if let Some(line) = self.begin(way) {
+            let calls = self.lines.get(way.name()).map(|line| line.calls.clone()).unwrap_or_default();
+            if let Some(mut line) = self.begin(way, calls) {
+                line.before = self.lines.remove(way.name()).and_then(Line::standing);
                 self.lines.insert(way.name().to_owned(), line);
             }
         }
@@ -423,7 +456,7 @@ impl Shown {
         self.flush(now);
     }
 
-    fn begin(&mut self, way: &Connection) -> Option<Line> {
+    fn begin(&mut self, way: &Connection, calls: Calls) -> Option<Line> {
         let waker = self.waker.clone()?;
         if self.run.is_empty() {
             let mut run = [0; 8];
@@ -436,13 +469,13 @@ impl Shown {
         let hello = said(&["window", &self.run, &self.device, &self.name, if way.remote() { "over" } else { "here" }], Vec::new());
         let (says, queue) = mpsc::channel();
         let stands = Arc::new(AtomicU8::new(ASKS));
-        let (route, now, heard, own) = (way.clone(), stands.clone(), self.heard.clone(), says.clone());
+        let (route, now, heard, own, asked) = (way.clone(), stands.clone(), self.heard.clone(), says.clone(), calls.clone());
         let talks = move || {
             let hears = |word: Word| {
                 heard.lock().unwrap_or_else(PoisonError::into_inner).push((route.name().to_owned(), word));
                 waker.wake();
             };
-            let over = talk(&route, &hello, queue, &own, &now, &hears);
+            let over = talk(&route, &hello, queue, &own, &now, &asked, &hears);
             if now.swap(over, Ordering::AcqRel) == KNOWN {
                 hears(Word::Stands(false));
             }
@@ -450,7 +483,7 @@ impl Shown {
             waker.wake_after(AGAIN + Duration::from_millis(5));
         };
         std::thread::Builder::new().name("pages".into()).spawn(talks).ok()?;
-        Some(Line { route: way.clone(), ends_at: way.ends_at(), says, stands, told: false, over: None })
+        Some(Line { route: way.clone(), ends_at: way.ends_at(), says, stands, told: false, over: None, calls, before: None })
     }
 
     /// What is for the windows of what a Core told. It has a say in the pages
@@ -552,7 +585,7 @@ impl Shown {
 
 /// The connection with one Core, from its first word to its end: how it stands
 /// then.
-fn talk(route: &Connection, hello: &[u8], queue: mpsc::Receiver<Vec<u8>>, own: &mpsc::Sender<Vec<u8>>, stands: &Arc<AtomicU8>, hears: &impl Fn(Word)) -> u8 {
+fn talk(route: &Connection, hello: &[u8], queue: mpsc::Receiver<Vec<u8>>, own: &mpsc::Sender<Vec<u8>>, stands: &Arc<AtomicU8>, calls: &Calls, hears: &impl Fn(Word)) -> u8 {
     let begun = || -> io::Result<Option<std::os::unix::net::UnixStream>> {
         let mut stream = route.stream(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(15)))?;
@@ -586,9 +619,6 @@ fn talk(route: &Connection, hello: &[u8], queue: mpsc::Receiver<Vec<u8>>, own: &
     }
     stands.store(KNOWN, Ordering::Release);
     hears(Word::Stands(true));
-    // The calls of the last minutes: one that is asked again is not done
-    // again.
-    let mut calls: Vec<u32> = Vec::new();
     while let Ok(frame) = wire::receive(&mut stream, WHOLE) {
         let Some(Reply::Browser { words, payload }) = Reply::decode(&frame) else { continue };
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -598,8 +628,10 @@ fn talk(route: &Connection, hello: &[u8], queue: mpsc::Receiver<Vec<u8>>, own: &
             ["asks", call, terminal, ref args @ ..] => {
                 let _ = own.send(said(&["took", call], Vec::new()));
                 let call = number(call);
+                let mut calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
                 if !calls.contains(&call) {
-                    calls.drain(..calls.len().saturating_sub(255));
+                    let old = calls.len().saturating_sub(255);
+                    calls.drain(..old);
                     calls.push(call);
                     hears(Word::Asks { call, terminal: number(terminal), args: args.iter().map(|&arg| arg.to_owned()).collect(), who: payload });
                 }
@@ -649,14 +681,50 @@ mod tests {
         assert!(shown.pages[&8].number == Some(50) && shown.pages[&8].told.is_none() && !shown.pages.contains_key(&9));
     }
 
+    /// A line that stands so, and what is said over it.
+    fn line(stands: u8) -> (Line, mpsc::Receiver<Vec<u8>>) {
+        let (says, hears) = mpsc::channel();
+        (Line { route: Connection::default(), ends_at: None, says, stands: Arc::new(AtomicU8::new(stands)), told: stands == KNOWN, over: None, calls: Calls::default(), before: None }, hears)
+    }
+
+    /// The Core of a computer asks over the line of before until the next one
+    /// stands, however long that takes and however often it is tried: what it
+    /// is told over that one is heard, and only then does it end.
+    #[test]
+    fn a_line_goes_once_the_one_in_its_place_stands() {
+        let mut shown = Shown::default();
+        let ((first, hears), (mut next, later)) = (line(KNOWN), line(ASKS));
+        let (way, stands) = (next.route.clone(), next.stands.clone());
+        next.before = first.standing();
+        shown.lines.insert("studio".into(), next);
+        let heard = |from: &mpsc::Receiver<Vec<u8>>| from.try_iter().map(|said| said.len()).collect::<Vec<_>>();
+        shown.tend(&[(way.clone(), None)]);
+        assert!(heard(&hears).is_empty() && shown.lines["studio"].hears().is_some_and(|line| line.before.is_none()));
+        // The next one broke as it began: it is tried again, and this one goes
+        // on meanwhile.
+        stands.store(BROKE, Ordering::Release);
+        shown.tend(&[(way.clone(), None)]);
+        shown.lines.get_mut("studio").unwrap().hears().unwrap().say(&["gone", "5"], Vec::new());
+        assert!(heard(&hears).len() == 1 && heard(&later).is_empty());
+        let broken = shown.lines.remove("studio").unwrap();
+        let (mut third, last) = line(ASKS);
+        (third.before, third.route) = (broken.standing(), way.clone());
+        let stands = third.stands.clone();
+        shown.lines.insert("studio".into(), third);
+        assert!(heard(&later) == [0] && heard(&hears).is_empty());
+        stands.store(KNOWN, Ordering::Release);
+        shown.tend(&[(way, None)]);
+        assert!(heard(&hears) == [0] && !heard(&last).is_empty() && shown.lines["studio"].told);
+    }
+
     /// Its line says that it knows this window at any moment, and a page that
     /// is told then goes there first.
     #[test]
     fn a_computer_that_knows_this_window_has_a_browser_here_whatever_it_is_told_first() {
         let mut shown = Shown::default();
-        let (says, hears) = mpsc::channel();
-        let stands = Arc::new(AtomicU8::new(ASKS));
-        shown.lines.insert("studio".into(), Line { route: Connection::default(), ends_at: None, says, stands: stands.clone(), told: false, over: None });
+        let (line, hears) = line(ASKS);
+        let stands = line.stands.clone();
+        shown.lines.insert("studio".into(), line);
         shown.row(page(5, "studio"));
         shown.flush(Instant::now());
         assert!(!shown.knows.contains("studio") && hears.try_recv().is_err());
