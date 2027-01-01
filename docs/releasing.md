@@ -19,7 +19,7 @@ A test that fell is run again by itself. Where it is right each time it holds no
 
     tools/release.py again --stands "chat::queue::waits: the test counts on a clock this computer has not"
 
-`--anew STEP` has a step done again although it went well. A battery that runs low, a login that has ended or an answer that Apple does not give are said before anything is built.
+`--anew STEP` has a step done again although it went well. A battery that runs low, a login that has ended, an answer that Apple does not give or a Mac whose disk service stands still, which then makes no disk image until it was restarted, are said before anything is built.
 
 ## What is tried
 
@@ -27,9 +27,15 @@ One short run on this Mac: the tests that open no window, some three thousand, i
 
 The result belongs to the content of the files it is made from, not to the commit. What passed when a branch was brought onto main (`tools/land.py`) is not run again, and neither is what passed on the commit under the version's own, as long as that changes nothing but numbers and notes.
 
-The tests that open windows and begin agents are for whoever changes what they are about: run those by their names, once, while you work on it (`cargo test -p moonship --test bridges desktop::opening`). Every test there is takes about six minutes on a Linux computer with 24 processors, each as a program of its own: `cargo nextest run --workspace -j 48` ([cargo-nextest](https://nexte.st), `.config/nextest.toml`). No release and no landing waits for them, and nothing is tried on GitHub's machines. That keeps a version a matter of minutes, and a fault that slips through is mended by the next one, as quickly.
+The tests that open windows and begin agents are for whoever changes what they are about: run those by their names, once, while you work on it (`cargo test -p moonship --test bridges desktop::opening`). Every test there is takes about five minutes on a Linux computer with 24 processors, each as a program of its own: `cargo nextest run --workspace -j 60` ([cargo-nextest](https://nexte.st), `.config/nextest.toml`). No release and no landing waits for them, and nothing is tried on GitHub's machines. That keeps a version a matter of minutes, and a fault that slips through is mended by the next one, as quickly.
 
 The version's commit goes onto main first. Others may land on top of it while the release is still being made: it stays the commit that was tried. The files lie in a draft that nobody sees until the last step. That step compares every size and sum with GitHub's, sets the tag and opens the release.
+
+## Packages while the commit is tried
+
+    tools/release.py 0.42.0 --of TREE
+
+takes the commit that TREE stands on, where that is the version's own, before main has it: whoever brings it there tries it meanwhile, and the packages are made beside that. They are most of what a release takes. None of it is anywhere before main has that very commit. Where main does not get it, whoever tried it writes why into `target/parity/releases/0.42.0/never`, and the release ends there.
 
 ## To try it
 
@@ -45,7 +51,8 @@ An Apple silicon Mac with the Developer ID in its keychain, `notarytool`'s login
 |---|---|
 | `home`, `build`, `public` | the checkout of main, the tree that releases are built in, and everybody's repository |
 | `there` | a program that runs the building steps on the Linux computer |
-| `place` | a file that is locked while something compiles or measures time on this Mac |
+| `programs` | where you have a second Linux computer: a program that compiles the one for aarch64 there, which Moonship brings to other computers. Where it does not answer the first one does that too |
+| `place` | a file that is locked while something compiles or measures time on this Mac. Whoever holds it for more than the release sets `PLACE_HELD` to another: what measures time waits for that one alone |
 | `tests`, `again` | what runs those tests, and one of them five times by itself |
 | `range` | what looks over the version's commit before others see it |
 | `update-mac`, `update-linux`, `computers` | the proofs: the last release takes this one, and other computers take their program from it |

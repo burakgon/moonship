@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.dont_write_bytecode = True
@@ -124,14 +125,14 @@ class World:
                      "range": ["/usr/bin/true"], "update-mac": ["/bin/echo", "from {old} to {new}, {how}"], "update-linux": ["/bin/echo", "well"], "computers": ["/bin/echo", "hello"], "own-mac": ["/bin/echo", "{how}: well"],
                      "tests": ["/bin/echo", "     Running a (b)\ntest result: ok. 5000 passed; 0 failed"]}
         self.asked = {"version": self.next, "notes": str(self.notes), "trial": None, "until": "everywhere", "stands": {}, "base": None}
-        self.said = []
+        self.said, self.kind = [], Quick
 
     def go(self, **more):
         (self.folder / "here.json").write_text(json.dumps(self.conf))
         self.asked.update(more)
         folder = self.home / "target/parity/releases" / (self.asked["trial"] or self.next)
         folder.mkdir(parents=True, exist_ok=True)
-        one = Quick(self.conf, folder, self.asked)
+        one = self.kind(self.conf, folder, self.asked)
         self.said.clear()
         one.road.tell = lambda *words: self.said.append(" ".join(map(str, words)))
         try:
@@ -162,6 +163,24 @@ class World:
     @property
     def there(self):
         return json.loads(self.github.read_text())["releases"].get(f"v{self.next}")
+
+    def made(self):
+        """Somebody's tree with the version's commit, which main does not have yet."""
+        tree = self.folder / "ahead"
+        git(self.folder, "clone", "-q", "--shared", "--branch", "main", self.public, tree)
+        for key, value in (("user.name", "Ada"), ("user.email", "ada@example.com")):
+            git(tree, "config", key, value)
+        subprocess.run([sys.executable, "-I", tree / "tools/version.py", self.next, self.notes], check=True, capture_output=True)
+        return tree
+
+    def once(self, words, work):
+        """Does that beside the release, as soon as it has said so."""
+        def wait():
+            until = time.time() + 60
+            while not self.told(words) and time.time() < until:
+                time.sleep(0.05)
+            work()
+        threading.Thread(target=wait, daemon=True).start()
 
     def land(self, name):
         """Another brings a commit onto everybody's main."""
@@ -245,6 +264,63 @@ def main_moves_after(world):
     assert world.go() and world.tag == commit and world.main == landed and "version" not in world.began(), world.said
 
 
+def ahead_of_main(world):
+    """Its packages are made while the commit is still being tried. Nothing of it is anywhere before main has it, and where it does not come, the release ends there."""
+    tree, before = world.made(), world.main
+    commit, never = git(tree, "rev-parse", "HEAD"), world.home / f"target/parity/releases/{world.next}/never"
+    world.once("linux-package done", lambda: never.write_text("a test fell"))
+    assert not world.go(of=str(tree)) and world.told("main does not get it: a test fell") and world.there is None and world.tag is None and world.main == before, world.said
+    made = set(world.began())
+    assert {"list", "apple", "linux-package"} <= made and not {"tests", "range", "draft"} & made, world.said
+    never.unlink()
+    world.once("landed begins", lambda: git(tree, "push", "-q", "origin", "HEAD:refs/heads/main"))
+    assert world.go() and world.tag == commit == world.main and git(world.public, "rev-parse", f"{commit}^") == before and not {"version", "list", "linux-package"} & set(world.began()), world.said
+
+
+def ahead_of_another_main(world):
+    """Another was quicker: what goes ahead has to stand on what main has."""
+    tree = world.made()
+    world.land("sails")
+    assert not world.go(of=str(tree)) and world.told("main has moved on") and world.began() == [] and nothing_public(world), world.said
+
+
+def two_linux_computers(world):
+    """The second makes the program for aarch64 beside the first, which makes both where the second does not answer, or falls in the middle."""
+    told = world.folder / "told"
+    second = world.folder / "second"
+    second.write_text('#!/bin/sh\necho "$1 $6" >> "$0.said"\n[ "$1" = "$(cat "$0.falls")" ] && exit 1\n[ "$1" = ready ] || cp "$0.elf" "$5/linux-$6/moonship"\n')
+    second.chmod(0o755)
+
+    def program(machine):
+        head = bytearray(64)
+        head[:6], head[18] = b"\x7fELF\x02\x01", machine
+        return bytes(head)
+
+    class Real(Quick):
+        linux_programs = release.Release.linux_programs
+
+        def there(self, hand, *words, stdin=None):
+            if words[0] == "run" and "target/static" in stdin:
+                with told.open("a") as all:
+                    all.write(" ".join(re.findall(r"--target (\w+)-", stdin)) + ("" if "--version" in stdin else ", unasked") + "\n")
+            if words[0] == "take":
+                (pathlib.Path(words[2]) / "moonship").write_bytes(program(62 if "x86_64" in words[1] else 183))
+
+    world.kind = Real
+    (world.folder / "second.elf").write_bytes(program(183))
+    for turn, (falls, first) in enumerate({"": ["x86_64"], "ready": ["x86_64 aarch64"], "run": ["aarch64, unasked", "x86_64"], None: ["x86_64 aarch64"]}.items()):
+        told.write_text("")
+        (world.folder / "second.falls").write_text(falls or "")
+        world.conf["programs"] = [str(second)] if falls is not None else None
+        assert world.go(until="linux-programs", trial=f"turn-{turn}") and sorted(told.read_text().splitlines()) == first, (falls, told.read_text(), world.said)
+        assert world.told("so the first ") == bool(falls), world.said
+    assert (world.folder / "second.said").read_text().split("\n") == ["ready ", "run aarch64", "ready ", "ready ", "run aarch64", ""]
+    (world.folder / "second.elf").write_bytes(program(62))
+    (world.folder / "second.falls").write_text("")
+    world.conf["programs"] = [str(second)]
+    assert not world.go(until="linux-programs", trial="another-machine") and world.told("the program for Linux on aarch64 is none"), world.said
+
+
 def files_go_wrong(world):
     world.set(spoils="Moonship.dmg")
     assert not world.go() and world.told("GitHub has other files: ['Moonship.dmg']") and nothing_public(world), world.said
@@ -273,6 +349,22 @@ def nobody_may_write(world):
     assert not world.go() and world.told("STOPPED: gh may not write to the repository") and world.began() == [], world.said
 
 
+def no_disk_is_made(world):
+    """macOS's disk service stands still: that is said before anything is built, and not waited for."""
+    still = world.folder / "diskutil"
+    still.write_text("#!/bin/sh\nsleep 60\n")
+    still.chmod(0o755)
+    world.conf["diskutil"] = str(still)
+
+    class Asks(Quick):
+        def ask(self):
+            with (self.folder / "logs/before.txt").open("a") as log:
+                self.makes_images(release.Hand(self.road, release.Step("before", None), log), 1)
+
+    world.kind = Asks
+    assert not world.go() and world.told("STOPPED: this Mac makes no disk image") and world.began() == [], world.said
+
+
 def another_key(world):
     key = world.home / "tools/linux-release.pem"
     key.write_text(key.read_text().replace("MCow", "MCox"))
@@ -297,7 +389,7 @@ def something_is_missing(world):
 
 
 def main():
-    cases = [whole, a_proof_falls, a_test_falls, known_from_below, a_longer_proof, main_moves_before, main_moves_after, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, another_key, the_range_is_not_fit, something_is_missing]
+    cases = [whole, a_proof_falls, a_test_falls, known_from_below, a_longer_proof, main_moves_before, main_moves_after, ahead_of_main, ahead_of_another_main, two_linux_computers, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, no_disk_is_made, another_key, the_range_is_not_fit, something_is_missing]
     named = [case for case in cases if case.__name__ in sys.argv[1:]] or cases
     for case in named:
         began = time.time()

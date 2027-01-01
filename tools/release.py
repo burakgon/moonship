@@ -3,6 +3,7 @@
 
   tools/release.py 0.41.2 --notes FILE    the version's commit, its tests, the packages, the proofs, public
   tools/release.py 0.41.2                 the same, of a commit on main that says 0.41.2 already
+  tools/release.py 0.41.2 --of TREE       the same, of the commit TREE stands on, while it is still being tried: nothing of it goes out before main has it
   tools/release.py again                  goes on where the last one stopped: what is done is not done again
   tools/release.py look                   where it stands, what each step took and what the whole waited for
 
@@ -51,8 +52,9 @@ NUMBERS = {"CHANGELOG.md", "Cargo.toml", "crates/moonship/src/version.rs", "andr
 # The static programs, for whatever Linux there is: both packages have their list in them, and wait for it.
 PROGRAMS = """
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
-cargo build --locked --release -p moonship --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl --target-dir target/static
-test "$(target/static/x86_64-unknown-linux-musl/release/moonship --version)" = "Moonship VERSION"
+cargo build --locked --release -p moonship TARGETS --target-dir target/static
+"""
+RUNS = """test "$(target/static/x86_64-unknown-linux-musl/release/moonship --version)" = "Moonship VERSION"
 """
 # The Linux package's own, for the system's libraries. Chromium is unpacked beside it, by the sum that its script names: that takes half a minute, and the package waits for all of it.
 OWN = """
@@ -135,7 +137,7 @@ class Release:
                   "CARGO_HOME": str(ME / ".cargo"), "RUSTUP_HOME": str(ME / ".rustup"), "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1",
                   "RELEASE_STEP": "1"}  # A computer that others use too may let these steps go first.
         # Whoever signs, asks Apple or GitHub or reaches the Linux computer does it with this account's logins; all else has a home of its own.
-        self.login = {**common, "HOME": str(ME), **{key: os.environ[key] for key in ("SSH_AUTH_SOCK", "TMPDIR") if key in os.environ}}
+        self.login = {**common, "HOME": str(ME), **{key: os.environ[key] for key in ("SSH_AUTH_SOCK", "TMPDIR", "PLACE_HELD") if key in os.environ}}
         home = self.lab / "home"
         self.sealed = {**common, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(self.lab / "tmp"), "MOONSHIP_RUNTIME_DIR": str(home / "run"),
                        "MOONSHIP_SETTINGS": str(home / "config/settings"), "MOONSHIP_RESTORE": str(home / "state/restore")}
@@ -146,7 +148,8 @@ class Release:
     def steps(self):
         return [
             Step("version", self.make_version, (), 20, lambda road: [self.version, self.asked["base"], self.asked["notes"] and sha(self.asked["notes"]), self.trial]),
-            Step("tests", self.tests, ("version",), 240),
+            Step("landed", self.landed, ("version",), 600 if self.asked.get("of") else 5, line=True),
+            Step("tests", self.tests, ("landed",), 240),
             Step("linux-room", lambda hand: self.there(hand, "new", self.tree, self.commit), ("version",), 15),
             Step("linux-programs", self.linux_programs, ("linux-room",), 240),
             Step("linux-own", lambda hand: self.there(hand, "run", stdin=OWN), ("linux-room",), 240),
@@ -170,7 +173,7 @@ class Release:
             *[Step(name, self.long(name), (one["after"],), one["may"]) for name, one in self.conf.get("long", {}).items()],
             Step("proofs", lambda hand: None, ("packages", "update-mac", "update-linux", "computers", *self.conf.get("long", {}), "tests"), 1),
             # Nobody sees a draft: each file goes there the moment it is whole, and what is left for the end takes seconds.
-            Step("range", self.range, ("version",), 10),
+            Step("range", self.range, ("landed",), 10),
             Step("main", self.to_main, ("range",), 10, line=True),
             Step("draft", self.draft, ("main",), 10, line=True),
             Step("send-programs", self.send("moonship-server-linux-x86_64.gz", "moonship-server-linux-aarch64.gz", "moonship-server-macos-arm64.gz", "servers.txt", "servers.txt.sig"), ("draft", "list"), 60, line=True),
@@ -232,13 +235,29 @@ class Release:
             room = shutil.disk_usage(self.home).free >> 30
             if room < 20:
                 raise Stop(f"{room} GB are free on this Mac, and 20 are wanted")
-            hand.beside(lambda: self.may_sign(hand), lambda: self.apple_answers(hand), lambda: self.there(hand, "ready"), lambda: self.trial or self.may_publish(hand))
+            hand.beside(lambda: self.may_sign(hand), lambda: self.makes_images(hand), lambda: self.apple_answers(hand), lambda: self.there(hand, "ready"), lambda: self.trial or self.may_publish(hand))
             hand.say(f"battery {said}, {room} GB free")
 
     def may_sign(self, hand):
         with_name = self.lab / "tmp/echo"
         shutil.copy("/bin/echo", with_name)
         hand.run("codesign", "--force", "--sign", IDENTITY, with_name)
+
+    def makes_images(self, hand, timeout=60):
+        """That an image can be made at all, which is asked of a small one: the real one comes after all the rest."""
+        folder = self.lab / "tmp/image"
+        folder.mkdir()
+        (folder / "words").write_text("Nobody reads this.\n")
+        self.disk_image(hand, folder, self.lab / "tmp/image.dmg", timeout)
+
+    def disk_image(self, hand, folder, image, timeout):
+        """macOS's disk service can come to stand still, and who asks it for a disk then waits for ever, without a word."""
+        try:
+            hand.run(self.conf.get("diskutil", "/usr/sbin/diskutil"), "image", "create", "from", "--volumeName", "Moonship", "--format", "ULMO", folder, image, timeout=timeout)
+        except Stop as why:
+            if "did not end in time" not in str(why):
+                raise
+            raise Stop("this Mac makes no disk image: its disk service stands still, and goes on once the Mac was restarted")
 
     def apple_answers(self, hand):
         # Its words are a list of all that was ever sent: not for a log.
@@ -265,6 +284,11 @@ class Release:
         made = self.road.marks.get("version")
         if made and on_top(self.tree, made["left"]["commit"], "refs/release/main"):
             return self.asked["base"]
+        if self.asked.get("of"):
+            git(self.tree, "fetch", "-q", self.asked["of"], "+HEAD:refs/release/ahead")
+            if not on_top(self.tree, "refs/release/main", "refs/release/ahead"):
+                raise Stop(f"main has moved on, and {self.asked['of']} does not stand on it")
+            return git(self.tree, "rev-parse", "refs/release/ahead")
         return git(self.tree, "rev-parse", "refs/release/main")
 
     # What more than one step uses
@@ -280,8 +304,15 @@ class Release:
         """The Linux computer: there.sh of here.json says how it is reached."""
         return hand.run(self.conf["there"], self.trial or self.version, *words, stdin=stdin and stdin.replace("VERSION", self.version), env=self.login)
 
-    def in_place(self, hand, work):
-        """What compiles or measures time has this Mac to itself, beside the rest of this release; other work here takes the same place."""
+    def in_place(self, hand, work, clock=False):
+        """What compiles or measures time has this Mac to itself, beside the rest of this release; other work here takes the same place. Whoever began this may hold it for more than
+        this: PLACE_HELD names the file that their tests have locked then, and only what looks at the `clock` waits for those."""
+        if held := os.environ.get("PLACE_HELD"):
+            if not clock:
+                return work()
+            with open(held, "a") as tests:
+                fcntl.flock(tests, fcntl.LOCK_EX)
+                return work()
         with self.place:
             if not self.holding:
                 self.within = open(self.conf["place"], "a")
@@ -321,6 +352,8 @@ class Release:
         git(tree, "checkout", "-q", "--detach", base)
         says = lambda: re.search(r'^version = "(.*)"$', git(tree, "show", "HEAD:Cargo.toml"), re.M)[1]
         if says() != self.version:
+            if self.asked.get("of"):
+                raise Stop(f"{self.asked['of']} says {says()}: what goes ahead of main is the version's own commit")
             if not self.asked["notes"]:
                 raise Stop(f"main says {says()}: a release of {self.version} needs --notes")
             hand.run(PYTHON, "-I", tree / "tools/version.py", self.version, self.asked["notes"], env=self.login)
@@ -337,6 +370,25 @@ class Release:
             key.chmod(0o600)
         hand.run("openssl", "pkey", "-in", key, "-pubout", "-out", self.tree / "tools/linux-release.pem")
         git(self.tree, "commit", "-q", "-am", f"A trial of {self.version}, with a key of its own")
+
+    def landed(self, hand):
+        """A release that began before main had its commit (--of) goes no further than its packages until main has it. Whoever tries the commit brings it there, or writes into `never` why it does not come."""
+        if not self.asked.get("of"):
+            return "it is made on what main has"
+        seen, never = None, self.folder / "never"
+        while True:
+            there = git(self.tree, "ls-remote", self.conf["public"], "refs/heads/main")
+            if there != seen:
+                seen = there
+                self.fetch()
+                if on_top(self.tree, self.commit, "refs/release/main"):
+                    return "main has it"
+            if never.exists():
+                raise Stop(f"main does not get it: {never.read_text().strip()}")
+            for _ in range(4):
+                if self.road.why:
+                    raise Stop(self.road.why)
+                time.sleep(1)
 
     def tests(self, hand):
         """The one try of a version, a minute or two. What it said of the same files counts, whenever it was run; a test that falls alone too holds the release until a word stands beside it."""
@@ -361,12 +413,36 @@ class Release:
         return said
 
     def linux_programs(self, hand):
-        self.there(hand, "run", stdin=PROGRAMS)
-        for arch, machine in (("x86_64", 62), ("aarch64", 183)):
-            place = self.made / f"linux-{arch}"
-            place.mkdir(exist_ok=True)
-            self.there(hand, "take", f"static/{arch}-unknown-linux-musl/release/moonship", place)
-            if not stands_alone(place / "moonship", machine):
+        """They need nothing of a system, so any Linux can make them: a second computer the one for aarch64, where here.json names one and it answers. The first has the package's own to compile, and tests maybe."""
+        other, place = self.conf.get("programs"), lambda arch: self.made / f"linux-{arch}"
+
+        def first(*archs):
+            self.there(hand, "run", stdin=PROGRAMS.replace("TARGETS", " ".join(f"--target {arch}-unknown-linux-musl" for arch in archs)) + (RUNS if "x86_64" in archs else ""))
+            for arch in archs:
+                self.there(hand, "take", f"static/{arch}-unknown-linux-musl/release/moonship", place(arch))
+
+        def second(arch):
+            try:
+                hand.run(*other, "run", self.tree, self.commit, self.version, self.made, arch, env=self.login, timeout=900)
+            except Stop as why:
+                self.road.tell(f"the second Linux computer did not make the program for {arch}, so the first does: {why}"[:300])
+                first(arch)
+
+        machines = {"x86_64": 62, "aarch64": 183}
+        for arch in machines:
+            place(arch).mkdir(exist_ok=True)
+        if other:
+            try:
+                hand.run(*other, "ready", env=self.login, timeout=40)
+            except Stop as why:
+                self.road.tell(f"the second Linux computer does not compile now, so the first makes both programs: {why}"[:300])
+                other = None
+        if other:
+            hand.beside(lambda: first("x86_64"), lambda: second("aarch64"))
+        else:
+            first(*machines)
+        for arch, machine in machines.items():
+            if not stands_alone(place(arch) / "moonship", machine):
                 raise Stop(f"the program for Linux on {arch} is none, or needs a library of the system")
 
     def mac_program(self, hand):
@@ -460,7 +536,7 @@ class Release:
         hand.run("cp", "-Rcp", self.app, own)
         self.in_place(hand, lambda: hand.beside(
             lambda: hand.run(PYTHON, "-I", self.tree / "tools/test-chromium.py", own / "Moonship.app"),
-            lambda: [hand.run(PYTHON, "-I", self.tree / f"tools/test-{what}.py", own / "Moonship.app") for what in ("update-delta", *HELPERS)]))
+            lambda: [hand.run(PYTHON, "-I", self.tree / f"tools/test-{what}.py", own / "Moonship.app") for what in ("update-delta", *HELPERS)]), clock=True)
         shutil.rmtree(own)
 
     def apple(self, hand):
@@ -520,7 +596,7 @@ class Release:
         hand.run("ditto", self.app, folder / "Moonship.app")
         (folder / "Applications").symlink_to("/Applications")
         image.unlink(missing_ok=True)
-        hand.run("/usr/sbin/diskutil", "image", "create", "from", "--volumeName", "Moonship", "--format", "ULMO", folder, image)
+        self.disk_image(hand, folder, image, 300)
         shutil.rmtree(folder)
         hand.run("codesign", "--force", "--timestamp", "--sign", IDENTITY, image)
         self.to_apple(hand, image, image)
@@ -760,6 +836,7 @@ def main():
     asked.add_argument("--stands", action="append", default=[], metavar="TEST: WHY")
     asked.add_argument("--anew", action="append", default=[], metavar="STEP")
     asked.add_argument("--trial", metavar="NAME")
+    asked.add_argument("--of", metavar="TREE", type=lambda path: git(path, "rev-parse", "--show-toplevel"))
     asked.add_argument("--here", metavar="FILE", type=pathlib.Path)
     asked.add_argument("--go", metavar="FOLDER", type=pathlib.Path, help=argparse.SUPPRESS)
     asked = asked.parse_args()
@@ -794,6 +871,7 @@ def main():
         return print("now: " + ", ".join(f"{name} since {at}" for name, at in running.items()) if running and not (folder / "ended").exists() else "nothing runs now")
     wanted["stands"].update(one.split(": ", 1) for one in asked.stands)
     wanted["until"] = asked.until or wanted["until"]
+    wanted["of"] = asked.of or wanted.get("of")
     if wanted["trial"] and "main" in release.road.upto(wanted["until"]):
         raise Stop("a trial is never public")
     if wanted["until"] not in release.road.steps:
@@ -802,6 +880,7 @@ def main():
         wanted["notes"] = str(shutil.copy(asked.notes, folder / "notes.md"))
     for step in asked.anew:
         release.road.forget(step)
+    (folder / "never").unlink(missing_ok=True)
     keep(folder, wanted)
     try:
         pid = begin(folder, [PYTHON, "-I", str(ROOT / "tools/release.py"), wanted["version"], "--here", str(here), "--go", str(folder)], release.login)
