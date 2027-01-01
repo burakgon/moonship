@@ -1,6 +1,7 @@
 //! Git and GitHub's `gh` as the parts of a project's page run them: never
 //! with a terminal or a prompt, bounded in time, and what they print on
 //! their error stream kept for the person only where it says why.
+use crate::review::ship::which;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -31,9 +32,8 @@ pub(crate) fn has_git() -> bool {
     if std::env::var_os("MOONSHIP_TEST_WITHOUT_GIT").is_some() {
         return false;
     }
-    let tools = ["/var/db/xcode_select_link", "/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Contents/Developer"];
-    let real = !cfg!(target_os = "macos") || tools.iter().any(|tools| crate::sys::executable(&Path::new(tools).join("usr/bin/git")));
-    real && crate::sys::executable(Path::new(crate::review::ship::programs::GIT))
+    let real = !cfg!(target_os = "macos") || which::developers().is_some();
+    real && crate::sys::executable(Path::new(which::GIT))
 }
 
 /// The line that installs Git here, as a person runs it in a Terminal: empty

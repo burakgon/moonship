@@ -612,7 +612,7 @@ fn no_tests_ran_is_not_said_where_a_hook_may_have_run_them() {
         let t = lab(name, agent);
         let folder = t.1.join("orbit");
         std::fs::write(folder.join("package.json"), r#"{"scripts":{"test":"vitest run"}}"#).unwrap();
-        let made = std::process::Command::new("git").args(["init", "-q"]).current_dir(&folder).status().unwrap();
+        let made = std::process::Command::new(crate::review::ship::which::git()).args(["init", "-q"]).current_dir(&folder).status().unwrap();
         assert!(made.success());
         t
     };
@@ -638,7 +638,7 @@ fn no_tests_ran_is_not_said_where_a_hook_may_have_run_them() {
     // In a folder the project names for them.
     std::fs::create_dir_all(t.1.join("orbit/.husky")).unwrap();
     hook(&t.1.join("orbit/.husky/pre-push"), 0o755);
-    assert!(std::process::Command::new("git").args(["config", "core.hooksPath", ".husky"]).current_dir(t.1.join("orbit")).status().unwrap().success());
+    assert!(std::process::Command::new(crate::review::ship::which::git()).args(["config", "core.hooksPath", ".husky"]).current_dir(t.1.join("orbit")).status().unwrap().success());
     says(&mut t, "before a push", "git push -q", false);
     std::fs::create_dir(t.1.join("orbit/web")).unwrap();
     says(&mut t, "before a push", "cd web && git push -q", false);

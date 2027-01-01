@@ -856,7 +856,7 @@ fn a_moved_project_keeps_its_repositories() {
 
 /// What Git prints in `folder`.
 fn told_by(folder: &Path, args: &[&str]) -> String {
-    let out = Command::new("/usr/bin/git").env_clear().env("HOME", folder).env("PATH", "/usr/bin:/bin").env("GIT_CONFIG_NOSYSTEM", "1").current_dir(folder).args(args).output().unwrap();
+    let out = Command::new(crate::which::git()).env_clear().env("HOME", folder).env("PATH", "/usr/bin:/bin").env("GIT_CONFIG_NOSYSTEM", "1").current_dir(folder).args(args).output().unwrap();
     assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
 }
@@ -978,7 +978,7 @@ fn one_light_read_tells_every_repository_and_asks_no_server() {
     std::fs::write(at("merging").join("one"), "other\n").unwrap();
     git(&at("merging"), &["add", "."]);
     git(&at("merging"), &["commit", "--quiet", "-m", "Other"]);
-    assert!(!Command::new("/usr/bin/git").env_clear().env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").current_dir(at("merging")).args(["-c", "user.name=T", "-c", "user.email=t@example.invalid", "merge", "--quiet", "main"]).output().unwrap().status.success());
+    assert!(!Command::new(crate::which::git()).env_clear().env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").current_dir(at("merging")).args(["-c", "user.name=T", "-c", "user.email=t@example.invalid", "merge", "--quiet", "main"]).output().unwrap().status.success());
     std::fs::remove_dir_all(at("gone")).unwrap();
     let told = light(&host, &row);
     assert_eq!(told.len(), 8);

@@ -150,7 +150,7 @@ mod tests {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, "x").unwrap();
         }
-        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(lab.join("orbit")).args(args).env("HOME", &lab).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap().status.success(), "{args:?}");
+        let git = |args: &[&str]| assert!(std::process::Command::new(crate::review::ship::which::git()).arg("-C").arg(lab.join("orbit")).args(args).env("HOME", &lab).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap().status.success(), "{args:?}");
         std::fs::write(lab.join("orbit/.gitignore"), "target\n").unwrap();
         git(&["init", "-q"]);
         git(&["add", "src"]);

@@ -597,7 +597,7 @@ mod tests {
     }
 
     fn git(at: &Path, args: &[&str]) {
-        let mut command = std::process::Command::new("git");
+        let mut command = std::process::Command::new(crate::review::ship::which::git());
         command.args(["-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "protocol.file.allow=always"]);
         let done = command.args(args).current_dir(at).output().unwrap();
         assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));

@@ -120,7 +120,7 @@ fn with_files() -> (Host, PathBuf, String) {
 }
 
 fn told(folder: &std::path::Path, args: &[&str]) -> String {
-    let out = Command::new("/usr/bin/git").env_clear().env("HOME", folder).current_dir(folder).args(args).output().unwrap();
+    let out = Command::new(crate::which::git()).env_clear().env("HOME", folder).current_dir(folder).args(args).output().unwrap();
     assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap()
 }
@@ -1107,7 +1107,7 @@ fn a_program_in_a_terminal_cannot_publish_or_drop_and_the_person_can() {
     let id: String = field(&host.ok(&["projects", "add", folder.to_str().unwrap()]), "id").into();
     host.install("bin/gh", "#!/bin/sh\necho \"$@\" >> \"$HOME/gh-called\"\necho https://127.0.0.1:9/me/$3\n");
     std::fs::write(folder.join("README.md"), "kept\n").unwrap();
-    let said = |args: &[&str]| String::from_utf8(std::process::Command::new("/usr/bin/git").current_dir(&folder).args(args).output().unwrap().stdout).unwrap().trim().to_owned();
+    let said = |args: &[&str]| String::from_utf8(std::process::Command::new(crate::which::git()).current_dir(&folder).args(args).output().unwrap().stdout).unwrap().trim().to_owned();
     git(&folder, &["stash", "push", "-q", "-u", "-m", "Mine"]);
     let stash = said(&["rev-parse", "stash@{0}"]);
     let ms = format!(

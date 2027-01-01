@@ -20,7 +20,7 @@ impl Repo {
         repo
     }
     pub(crate) fn git(&self, args: &[&str]) -> String {
-        let out = Command::new("/usr/bin/git")
+        let out = Command::new(crate::review::ship::which::git())
             .current_dir(&self.0)
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -549,7 +549,7 @@ fn a_window_that_settles_by_blocks_is_refused_in_words_it_has_and_nothing_is_wri
     repo.git(&["checkout", "-q", "topic"]);
     repo.save("a", "topic\n");
     repo.git(&["commit", "-qam", "topic"]);
-    let merge = Command::new("/usr/bin/git").current_dir(&repo.0).args(["merge", "-q", "other"]).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+    let merge = Command::new(crate::review::ship::which::git()).current_dir(&repo.0).args(["merge", "-q", "other"]).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
     assert!(!merge.status.success());
     let torn = std::fs::read_to_string(repo.0.join("a")).unwrap();
     let here = Call::workspace("00112233445566778899aabbccddeeff").unwrap();
@@ -592,7 +592,7 @@ fn a_file_in_conflict_with_nothing_to_show_says_that_it_is_in_conflict() {
     repo.git(&["checkout", "-q", "topic"]);
     repo.save("a", "topic\n");
     repo.git(&["commit", "-qam", "topic"]);
-    let merge = Command::new("/usr/bin/git").current_dir(&repo.0).args(["merge", "-q", "other"]).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+    let merge = Command::new(crate::review::ship::which::git()).current_dir(&repo.0).args(["merge", "-q", "other"]).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
     assert!(!merge.status.success());
     let here = Call::workspace("00112233445566778899aabbccddeeff").unwrap();
     for shape in [0, HIDE_SPACE] {

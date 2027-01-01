@@ -1002,7 +1002,7 @@ fn every_step_on_a_paused_merge_and_on_the_stash_waits_until_the_repository_s_pr
 
 /// Git run as a person runs it in Terminal, whatever it answers.
 fn typed(repo: &Repo, args: &[&str]) -> std::process::Output {
-    std::process::Command::new("/usr/bin/git")
+    std::process::Command::new(crate::review::ship::which::git())
         .current_dir(&repo.0)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

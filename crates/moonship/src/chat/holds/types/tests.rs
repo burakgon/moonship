@@ -218,7 +218,7 @@ fn a_projects_folder_that_leads_out_of_it_is_listed_by_its_top_alone_and_nothing
 }
 
 fn git(folder: &Path, args: &[&str]) {
-    let mut git = std::process::Command::new("git");
+    let mut git = std::process::Command::new(crate::review::ship::which::git());
     git.current_dir(folder).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
     assert!(git.output().unwrap().status.success(), "{args:?}");
 }

@@ -146,7 +146,7 @@ fn a_rebase_stands_for_the_branch_it_moves_at_each_of_its_stops() {
     };
     // Each stop is a conflict: Git ends with a failure.
     let rebase = |args: &[&str]| {
-        let run = std::process::Command::new("/usr/bin/git").current_dir(&repo.0).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_EDITOR", "true").output().unwrap();
+        let run = std::process::Command::new(crate::review::ship::which::git()).current_dir(&repo.0).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_EDITOR", "true").output().unwrap();
         assert!(!run.status.success(), "{args:?}");
     };
     commit("base\n");

@@ -27,7 +27,7 @@ impl Example {
         ex
     }
     fn git(&self, argv: &[&str]) -> String {
-        let out = Command::new("/usr/bin/git")
+        let out = Command::new(crate::review::ship::which::git())
             .current_dir(&self.root)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .args([

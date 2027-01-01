@@ -7,7 +7,7 @@ const SAFE_DAY: &str = "202001010000";
 /// What git says, as the user would ask it.
 #[track_caller]
 pub(super) fn says(folder: &std::path::Path, args: &[&str]) -> String {
-    let out = Command::new("/usr/bin/git")
+    let out = Command::new(crate::which::git())
         .env_clear()
         .env("HOME", folder)
         .env("PATH", "/usr/bin:/bin")
@@ -314,7 +314,7 @@ fn what_git_would_need_force_for_is_refused_with_the_reason() {
     git(&task.folder, &["commit", "--quiet", "-am", "Mine"]);
     std::fs::write(task.repo.join("notes"), "theirs\n").unwrap();
     git(&task.repo, &["commit", "--quiet", "-am", "Theirs"]);
-    let merge = Command::new("/usr/bin/git")
+    let merge = Command::new(crate::which::git())
         .env("HOME", &task.repo)
         .current_dir(&task.folder)
         .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "merge", "--quiet", "main"])

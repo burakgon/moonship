@@ -7,8 +7,9 @@
 //! turned off, and no step runs at all.
 //!
 //! Every part of Moonship starts Git through `git` here, which carries
-//! what turns them off: the program's path is this file's alone.
-use super::{Result, discard::stamp, oid, safe};
+//! what turns them off: which program that is, `which` says to this file
+//! alone.
+use super::{Result, discard::stamp, oid, safe, which};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -17,9 +18,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
-
-/// The one Git Moonship runs.
-pub(crate) const GIT: &str = "/usr/bin/git";
 
 /// Why no Git runs in a repository whose settings could not be read: each
 /// says what was in the way.
@@ -301,7 +299,7 @@ pub(crate) fn listed(raw: &[u8], tops: &[PathBuf], from: &Path) -> Result<Vec<Pr
 /// are worked out from what this reads. It runs only `rev-parse` and
 /// `config --list`, neither of which starts a program.
 fn bare(root: &Path) -> Command {
-    let mut git = Command::new(GIT);
+    let mut git = Command::new(which::git());
     git.current_dir(root).args(["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "color.ui=false"]);
     for (key, _) in std::env::vars_os() {
         if key.as_encoded_bytes().starts_with(b"GIT_") {
@@ -705,7 +703,7 @@ fn neutral(folder: &Path) -> Result<Vec<(String, String)>> {
 /// given whole. Where the settings cannot be read, no Git: the reason.
 pub(crate) fn git(folder: &Path) -> Result<Command> {
     let off = neutral(folder)?;
-    let mut git = Command::new(GIT);
+    let mut git = Command::new(which::git());
     git.current_dir(folder);
     for (key, _) in std::env::vars_os() {
         if key.as_encoded_bytes().starts_with(b"GIT_") {
@@ -832,7 +830,7 @@ mod tests {
                     }
                     continue;
                 }
-                if !name.ends_with(".rs") || name.contains("tests") || path.ends_with("review/ship/programs.rs") {
+                if !name.ends_with(".rs") || name.contains("tests") || path.ends_with("review/ship/programs.rs") || path.ends_with("review/ship/which.rs") {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap();

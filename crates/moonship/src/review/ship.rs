@@ -23,6 +23,7 @@ pub(crate) mod staging;
 pub(crate) mod steps;
 mod switch;
 pub(crate) use switch::{branches, switch};
+pub(crate) mod which;
 mod sync;
 pub(crate) use sync::{OFFLINE, SLOW, UNREACHABLE, Way, bring, bring_preview, fetch};
 #[cfg(test)]

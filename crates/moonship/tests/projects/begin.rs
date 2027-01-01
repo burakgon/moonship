@@ -25,7 +25,7 @@ pub fn named(host: &Host) {
 
 /// What a Git says of a folder.
 pub fn said_by_git(folder: &Path, args: &[&str]) -> String {
-    let out = Command::new("/usr/bin/git").arg("-C").arg(folder).args(args).env_clear().output().unwrap();
+    let out = Command::new(crate::which::git()).arg("-C").arg(folder).args(args).env_clear().output().unwrap();
     String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
 }
 

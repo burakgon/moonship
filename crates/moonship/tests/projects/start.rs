@@ -798,6 +798,6 @@ fn a_branch_named_by_a_person_and_a_commit_make_a_workspace_that_is_kept_also_fr
 }
 
 fn git_out(folder: &std::path::Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git").current_dir(folder).args(args).output().unwrap();
+    let out = std::process::Command::new(crate::which::git()).current_dir(folder).args(args).output().unwrap();
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }

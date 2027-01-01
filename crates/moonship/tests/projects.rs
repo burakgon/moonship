@@ -246,7 +246,7 @@ fn filled(file: &std::path::Path) -> bool {
 }
 
 fn git(folder: &std::path::Path, args: &[&str]) {
-    let out = Command::new("/usr/bin/git")
+    let out = Command::new(which::git())
         .env_clear()
         .env("HOME", folder)
         .env("PATH", "/usr/bin:/bin")
@@ -546,6 +546,8 @@ fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders() {
     assert_eq!(agents_found(&host, Some(FINDER_PATH), None), ["codex", "profile codex"]);
 }
 
+#[path = "../src/review/ship/which.rs"]
+mod which;
 #[path = "projects/bridge.rs"]
 mod bridge;
 

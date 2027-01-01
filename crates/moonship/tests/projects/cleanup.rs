@@ -49,7 +49,7 @@ fn done_days_ago(folder: &std::path::Path) {
     std::fs::write(folder.join("done.txt"), "done\n").unwrap();
     git(folder, &["add", "done.txt"]);
     let (_, date) = days_ago();
-    let made = Command::new("/usr/bin/git")
+    let made = Command::new(crate::which::git())
         .env_clear()
         .env("HOME", folder)
         .env("PATH", "/usr/bin:/bin")

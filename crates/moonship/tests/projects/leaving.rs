@@ -73,7 +73,7 @@ fn a_project_leaves_in_one_request_with_its_tabs_its_rows_and_its_settings() {
     let settings = std::fs::read_to_string(host.0.join("state/restore.projects.settings")).unwrap();
     assert!(!settings.contains("API_URL") && !settings.contains("green"), "{settings}");
     // Its folders stay, and Git knows the one of the workspace.
-    let worktrees = Command::new("/usr/bin/git").current_dir(&orbit.root).args(["worktree", "list"]).output().unwrap();
+    let worktrees = Command::new(crate::which::git()).current_dir(&orbit.root).args(["worktree", "list"]).output().unwrap();
     assert!(String::from_utf8_lossy(&worktrees.stdout).contains(orbit.made.to_str().unwrap()), "{worktrees:?}");
     assert!(orbit.made.join(".git").exists());
 }

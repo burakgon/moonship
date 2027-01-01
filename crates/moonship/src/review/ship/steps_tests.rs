@@ -127,7 +127,7 @@ fn a_folder_becomes_a_repository_with_a_first_commit_and_its_env_files_left_out(
         fs::write(outside.join(".env"), "TOKEN=secret\n").unwrap();
         let root = outside.to_str().unwrap();
         let said = steps::init(root);
-        let git = |args: &[&str]| String::from_utf8(std::process::Command::new("/usr/bin/git").current_dir(&outside).args(args).output().unwrap().stdout).unwrap();
+        let git = |args: &[&str]| String::from_utf8(std::process::Command::new(crate::review::ship::which::git()).current_dir(&outside).args(args).output().unwrap().stdout).unwrap();
         let files = git(&["ls-files"]);
         let branch = git(&["branch", "--show-current"]);
         let _ = fs::remove_dir_all(&outside);
@@ -245,7 +245,7 @@ fn a_first_commit_leaves_out_what_looks_like_a_key_and_publish_names_one_in_its_
         }
         let root = folder.to_str().unwrap();
         let said = steps::init(root);
-        let git = |args: &[&str]| String::from_utf8(std::process::Command::new("/usr/bin/git").current_dir(&folder).args(args).output().unwrap().stdout).unwrap();
+        let git = |args: &[&str]| String::from_utf8(std::process::Command::new(crate::review::ship::which::git()).current_dir(&folder).args(args).output().unwrap().stdout).unwrap();
         let committed = git(&["ls-files"]);
         // A key committed by the person afterwards is named before a publish.
         git(&["add", "id_rsa"]);

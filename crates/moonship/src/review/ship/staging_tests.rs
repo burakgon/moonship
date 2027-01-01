@@ -175,7 +175,7 @@ fn a_submodule_and_a_repository_inside_the_folder_are_left_as_they_are() {
         let inner = repo.0.join("inner");
         fs::create_dir(&inner).unwrap();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("/usr/bin/git").current_dir(&inner).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+            let out = std::process::Command::new(crate::review::ship::which::git()).current_dir(&inner).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         };
         git(&["init", "-q"]);

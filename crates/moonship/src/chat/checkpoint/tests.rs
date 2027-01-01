@@ -43,7 +43,7 @@ impl Lab {
     }
 
     pub(crate) fn git(&self, args: &[&str]) -> String {
-        let out = own_git(std::process::Command::new("git").current_dir(&self.dir).args(args)).output().unwrap();
+        let out = own_git(std::process::Command::new(crate::review::ship::which::git()).current_dir(&self.dir).args(args)).output().unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
@@ -129,7 +129,7 @@ fn a_checkpoint_holds_each_file_as_it_is_in_a_merge_and_names_one_it_cannot_read
     // A merge stopped at a conflict; a file only meant to be added, empty;
     // one taken out of the index but on disk; one gone; one changed that
     // cannot be read.
-    let merged = own_git(std::process::Command::new("git").current_dir(&lab.dir).args(["merge", "-q", "other"])).output().unwrap();
+    let merged = own_git(std::process::Command::new(crate::review::ship::which::git()).current_dir(&lab.dir).args(["merge", "-q", "other"])).output().unwrap();
     assert!(!merged.status.success());
     let conflicted = lab.read("both.txt").unwrap();
     assert!(conflicted.contains("<<<<<<<"), "{conflicted}");
@@ -225,7 +225,7 @@ fn a_turns_own_changes_leave_out_what_a_pull_brought_in() {
     lab.write("README", "orbit, upstream\n");
     lab.write("docs/guide.md", "guide\n");
     lab.git(&["add", "-A"]);
-    let made = own_git(&mut std::process::Command::new("git"))
+    let made = own_git(&mut std::process::Command::new(crate::review::ship::which::git()))
         .current_dir(&lab.dir)
         .args(["commit", "-q", "-m", "upstream"])
         .env("GIT_AUTHOR_DATE", "2020-01-01T00:00:00Z")
@@ -318,10 +318,10 @@ fn a_work_tree_of_its_own_has_the_code_as_it_was_at_that_turn() {
     assert_eq!(read("src/a.rs").as_deref(), Some("fn a() { then }\n"));
     assert_eq!(read("wip.txt").as_deref(), Some("work in progress\n"));
     assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() { later }\n"));
-    let branch = own_git(std::process::Command::new("git").current_dir(&folder).args(["branch", "--show-current"])).output().unwrap();
+    let branch = own_git(std::process::Command::new(crate::review::ship::which::git()).current_dir(&folder).args(["branch", "--show-current"])).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&branch.stdout).trim(), "fork-of-i1");
     // Clean-up reads where it began.
-    let start = own_git(std::process::Command::new("git").current_dir(&folder).args(["config", "--local", "--get", "branch.fork-of-i1.moonshipStart"])).output().unwrap();
+    let start = own_git(std::process::Command::new(crate::review::ship::which::git()).current_dir(&folder).args(["config", "--local", "--get", "branch.fork-of-i1.moonshipStart"])).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&start.stdout).trim(), then.head.as_deref().unwrap());
     let _ = std::fs::remove_dir_all(&folder);
 }
@@ -475,7 +475,7 @@ fn a_file_git_ignored_before_a_turn_rewrote_the_rules_is_never_taken_away() {
     // The turn rewrites the rules: neither is ignored now, and both are kept
     // in the checkpoint of just before the going back.
     lab.write(".gitignore", "target/\n");
-    let ignored = own_git(std::process::Command::new("git").current_dir(&lab.dir).args(["check-ignore", "keep.secret", "run.log"])).output().unwrap();
+    let ignored = own_git(std::process::Command::new(crate::review::ship::which::git()).current_dir(&lab.dir).args(["check-ignore", "keep.secret", "run.log"])).output().unwrap();
     assert_eq!(ignored.status.code(), Some(1), "neither is ignored now: {}", String::from_utf8_lossy(&ignored.stdout));
     let back = repo.restore("c20", &then.tree, "back to i1").unwrap();
     assert_eq!(lab.read(".gitignore").as_deref(), Some("target/\n*.log\n*.secret\n"));

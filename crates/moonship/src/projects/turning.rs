@@ -692,7 +692,7 @@ mod tests {
         let home = std::env::temp_dir().join(format!("moonship-turning-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let git = |folder: &Path, args: &[&str]| {
-            let mut git = std::process::Command::new("git");
+            let mut git = std::process::Command::new(crate::review::ship::which::git());
             assert!(git.current_dir(folder).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap().status.success(), "{args:?}");
         };
         let made = |name: &str| {

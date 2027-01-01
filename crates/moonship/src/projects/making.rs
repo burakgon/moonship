@@ -615,7 +615,7 @@ mod tests {
         let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("moonship-says-where-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let git = |at: &Path, args: &[&str]| {
-            let mut git = std::process::Command::new("/usr/bin/git");
+            let mut git = std::process::Command::new(crate::review::ship::which::git());
             git.current_dir(at).args(["-c", "user.name=a", "-c", "user.email=a@example.com"]).args(args);
             git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap().status.success()
         };

@@ -212,6 +212,6 @@ fn nothing_goes_from_what_is_not_settled_and_nothing_is_taken_in_that_is_not_who
     assert_eq!(repo(&here).can_go().unwrap_err(), "Finish or abort the merge or rebase here first.");
     let empty = here.dir.with_extension("empty");
     std::fs::create_dir_all(&empty).unwrap();
-    super::super::tests::own_git(std::process::Command::new("git").current_dir(&empty).args(["init", "-q"])).status().unwrap();
+    super::super::tests::own_git(std::process::Command::new(crate::review::ship::which::git()).current_dir(&empty).args(["init", "-q"])).status().unwrap();
     assert_eq!(Repo::of(&empty).unwrap().can_go().unwrap_err(), "Nothing is committed in this repository yet. Commit once, then it can go.");
 }

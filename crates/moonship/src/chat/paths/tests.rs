@@ -22,7 +22,7 @@ impl Lab {
 
     fn git(&self, folder: &str) {
         for args in [&["init", "-q"][..], &["add", "."]] {
-            assert!(std::process::Command::new("git").arg("-C").arg(self.0.join(folder)).args(args).env("HOME", &self.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap().status.success(), "{args:?}");
+            assert!(std::process::Command::new(crate::review::ship::which::git()).arg("-C").arg(self.0.join(folder)).args(args).env("HOME", &self.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap().status.success(), "{args:?}");
         }
     }
 

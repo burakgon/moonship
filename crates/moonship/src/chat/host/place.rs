@@ -232,7 +232,7 @@ mod tests {
         let place = folder.to_string_lossy().into_owned();
         let git = |args: &[&str]| {
             let fixed = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
-            assert!(std::process::Command::new("git").current_dir(&folder).args(fixed).args(args).output().unwrap().status.success(), "{args:?}");
+            assert!(std::process::Command::new(crate::review::ship::which::git()).current_dir(&folder).args(fixed).args(args).output().unwrap().status.success(), "{args:?}");
         };
         git(&["init", "-q", "-b", "main"]);
         std::fs::write(folder.join("a"), "one").unwrap();

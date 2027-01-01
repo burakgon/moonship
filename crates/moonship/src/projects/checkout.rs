@@ -493,7 +493,7 @@ mod tests {
         let at = std::env::temp_dir().join(format!("moonship-remotes-{}", std::process::id()));
         std::fs::create_dir_all(&at).unwrap();
         std::fs::write(at.join("config"), settings.split("[remote \"broken").next().unwrap()).unwrap();
-        let said = std::process::Command::new("/usr/bin/git").env_clear().env("HOME", &at).args(["config", "--null", "--file"]).arg(at.join("config")).args(["--get-regexp", r"^remote\..*\.url$"]).output().unwrap();
+        let said = std::process::Command::new(crate::review::ship::which::git()).env_clear().env("HOME", &at).args(["config", "--null", "--file"]).arg(at.join("config")).args(["--get-regexp", r"^remote\..*\.url$"]).output().unwrap();
         let said = String::from_utf8(said.stdout).unwrap();
         let said: Vec<(&str, &str)> = said.split('\0').filter_map(|row| row.split_once('\n')).map(|(key, url)| (key.strip_prefix("remote.").unwrap().strip_suffix(".url").unwrap(), url)).collect();
         assert_eq!(said, [expected[0], ("origin", "https://second.example/orbit"), expected[1], expected[2]]);
@@ -505,7 +505,7 @@ mod tests {
         let at = std::env::temp_dir().canonicalize().unwrap().join(format!("moonship-remotes-of-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&at);
         let git = |folder: &Path, args: &[&str]| {
-            let mut git = std::process::Command::new("/usr/bin/git");
+            let mut git = std::process::Command::new(crate::review::ship::which::git());
             git.env_clear().env("HOME", &at).env("GIT_CONFIG_NOSYSTEM", "1").current_dir(folder).args(["-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "protocol.file.allow=always"]).args(args);
             assert!(git.output().unwrap().status.success(), "{args:?}");
         };
