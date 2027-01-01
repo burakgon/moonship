@@ -6,13 +6,19 @@
 //! sent: it goes when a person sends it, and never twice by itself.
 
 use super::chips::{self, Quote};
-use super::composer::{self, Composer};
+use super::composer::Composer;
+use super::listed;
 use super::view::Talk;
 use crate::chat::js::J;
 
-/// How many are kept at most: one no answer ever came for is forgotten in
-/// time.
-const MOST: usize = 20;
+/// The name of the list they are kept in.
+pub(super) const LIST: &str = "sent";
+
+/// Each is one by its key.
+pub(super) fn same(one: &J, other: &J) -> bool {
+    one.str("key") == other.str("key")
+}
+
 /// Why one did not go that the chat's program never had.
 pub(super) const LOST: &str = "the connection to the chat was lost before it got there.";
 
@@ -64,27 +70,33 @@ impl Sent {
     }
 }
 
-/// What an earlier window kept in `path`.
-pub(super) fn read(path: &std::path::Path) -> Vec<Sent> {
-    let kept = std::fs::read_to_string(path).ok().and_then(|text| J::parse(&text));
-    kept.map(|kept| kept.arr("sent").iter().filter_map(Sent::of).take(MOST).collect()).unwrap_or_default()
-}
-
 impl Composer {
+    /// Takes up what an earlier window sent and heard no answer to. Where it
+    /// cannot be read it stays, and is looked for again.
+    pub(super) fn read_sent(&mut self) {
+        let Some(path) = self.sent_path() else { return };
+        match listed::read(&path, LIST) {
+            Ok(rows) => {
+                let known = |sent: &Sent| self.in_flight.iter().any(|one| one.key == sent.key);
+                let sent: Vec<Sent> = rows.iter().filter_map(Sent::of).filter(|sent| !known(sent)).collect();
+                self.sent_kept.extend(sent.iter().map(Sent::j));
+                self.in_flight.splice(0..0, sent);
+            }
+            Err(why) => self.stays_unread(&why),
+        }
+    }
+
     /// Keeps `sent` until it is answered.
     fn went(&mut self, sent: Sent) {
-        if self.in_flight.len() >= MOST {
-            self.in_flight.remove(0);
-        }
         self.in_flight.push(sent);
-        self.keep_sent();
+        let _ = self.keep_sent();
     }
 
     /// What went with `key`, now that it is answered: it is kept no longer.
     pub(super) fn answered(&mut self, key: &str) -> Option<Sent> {
         let at = self.in_flight.iter().position(|sent| sent.key == key)?;
         let sent = self.in_flight.remove(at);
-        self.keep_sent();
+        let _ = self.keep_sent();
         Some(sent)
     }
 
@@ -94,16 +106,18 @@ impl Composer {
             return;
         }
         self.in_flight.append(&mut from.in_flight);
-        self.keep_sent();
-        from.keep_sent();
+        // It is kept there until it is here.
+        if self.keep_sent().is_ok() {
+            let _ = from.keep_sent();
+        }
     }
 
-    /// Writes what is on its way beside the draft: nothing where nothing is.
-    pub(super) fn keep_sent(&self) {
-        let Some(path) = self.sent_path() else { return };
-        // It is in memory as well: what this disk does not take is lost only
-        // should the window close before its answer.
-        let _ = if self.in_flight.is_empty() { composer::gone(&path) } else { composer::put(&path, J::obj().with("sent", J::Arr(self.in_flight.iter().map(Sent::j).collect())).text().as_bytes()) };
+    /// Keeps what is on its way beside the draft, with what other windows of
+    /// this chat have there. It is in memory as well: what this disk does not
+    /// take is lost only should the window close before its answer.
+    pub(super) fn keep_sent(&mut self) -> Result<(), String> {
+        let Some(path) = self.sent_path() else { return Ok(()) };
+        listed::keep(&path, LIST, &mut self.sent_kept, self.in_flight.iter().map(Sent::j).collect(), same)
     }
 }
 
@@ -249,6 +263,64 @@ mod tests {
         assert!(c.answered("k1").is_some_and(|sent| !sent.earlier) && c.answered("k1").is_none());
         assert_eq!(folder.composer().in_flight.len(), 1);
         assert!(c.answered("k2").is_some() && !folder.keeps());
+    }
+
+    /// Two windows with the same chat keep there what each of them sent, and
+    /// however many that are.
+    #[test]
+    fn the_receipt_of_one_window_leaves_what_another_sent() {
+        let folder = Folder::new("windows");
+        let (mut first, mut second) = (folder.composer(), folder.composer());
+        first.went(sent("first", "send", "first"));
+        second.went(sent("second", "send", "second"));
+        assert!(first.answered("first").is_some());
+        drop((first, second));
+        let mut next = folder.composer();
+        let keys = |c: &Composer| c.in_flight.iter().map(|sent| sent.key.clone()).collect::<Vec<_>>();
+        assert_eq!(keys(&next), ["second"]);
+        (0..40).for_each(|n| next.went(sent(&format!("k{n}"), "send", "more")));
+        drop(next);
+        assert_eq!(keys(&folder.composer()).len(), 41);
+    }
+
+    /// The field goes to another conversation with what it sent, and leaves
+    /// what another window sent from there.
+    #[test]
+    fn a_field_takes_along_what_it_sent_and_nothing_of_another_window() {
+        let folder = Folder::new("goes-on");
+        let (mut own, mut other) = (folder.composer(), folder.composer());
+        own.set("Half a thought");
+        own.keep();
+        own.went(sent("own", "send", "first"));
+        other.went(sent("other", "send", "second"));
+        assert!(own.goes_in(&folder.0, "decade"));
+        let keys = |chat: &str| Composer::kept_in(&folder.0, chat).in_flight.iter().map(|sent| sent.key.clone()).collect::<Vec<_>>();
+        assert_eq!((keys("decade"), keys("c0ffee")), (vec!["own".to_owned()], vec!["other".to_owned()]));
+        assert_eq!((Composer::kept_in(&folder.0, "decade").text(), folder.composer().text()), ("Half a thought", ""));
+    }
+
+    /// What cannot be read is left where it is, said, and there once it can be.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_was_sent_and_cannot_be_read_now_is_asked_for_again() {
+        use super::super::asking::tests::heard::chat;
+        use std::os::unix::fs::PermissionsExt;
+        let folder = Folder::new("unread");
+        folder.composer().went(sent("k1", "send", "Measure it again"));
+        let path = folder.0.join("c0ffee.sent.json");
+        let may = |mode| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        may(0o200);
+        let mut talk = chat();
+        talk.composer = folder.composer();
+        assert!(talk.composer.in_flight.is_empty());
+        assert_eq!(talk.composer.warning.as_deref(), Some("Something you wrote here before was not sent, and cannot be read now: Permission denied. Moonship looks for it again."));
+        assert!(talk.read_again().is_some() && talk.composer.in_flight.is_empty());
+        talk.composer.went(sent("k2", "send", "And the docs"));
+        may(0o600);
+        talk.composer.unread = Some(std::time::Instant::now());
+        assert!(talk.read_again().is_none());
+        talk.composer.answered("k2").unwrap();
+        assert_eq!((talk.composer.in_flight.len(), folder.composer().in_flight.len()), (1, 1));
     }
 
     #[test]

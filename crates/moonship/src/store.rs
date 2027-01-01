@@ -38,6 +38,7 @@ pub struct Store {
     path: PathBuf,
     most: u64,
     twice: bool,
+    quick: bool,
 }
 
 /// What a file is from then on.
@@ -123,7 +124,7 @@ impl From<Trouble> for String {
 }
 
 /// The system's own words, without the number it gives them.
-fn words(e: &io::Error) -> String {
+pub fn words(e: &io::Error) -> String {
     let said = e.to_string();
     said.split(" (os error").next().unwrap_or(&said).to_owned()
 }
@@ -136,7 +137,7 @@ pub fn free_aside(path: &Path) -> PathBuf {
 
 impl Store {
     pub fn new(path: impl Into<PathBuf>) -> Store {
-        Store { path: path.into(), most: MOST, twice: false }
+        Store { path: path.into(), most: MOST, twice: false, quick: false }
     }
 
     /// The most it holds, for the reader and for the writer alike.
@@ -149,6 +150,14 @@ impl Store {
     /// for what a person has once and cannot make again.
     pub fn twice(mut self) -> Store {
         self.twice = true;
+        self
+    }
+
+    /// Does not wait for the disk: for what changes with every key that
+    /// somebody types, or is soon kept elsewhere. It is whole at any moment, and
+    /// only a loss of power in the next seconds can take the change back.
+    pub fn quick(mut self) -> Store {
+        self.quick = true;
         self
     }
 
@@ -284,7 +293,7 @@ impl Store {
                     _ => {}
                 }
             }
-            let _ = restore::flush_folder(path);
+            self.flush_folder(path);
             return Ok(true);
         };
         let mode = path.metadata().map_or(0o600, |meta| meta.permissions().mode() & 0o777);
@@ -303,7 +312,7 @@ impl Store {
         }
         // It has its name for everybody, and can no more be said to be
         // unwritten.
-        let _ = restore::flush_folder(path);
+        self.flush_folder(path);
         if self.twice {
             let _ = restore::named_twice(path);
         }
@@ -322,7 +331,13 @@ impl Store {
         file.set_permissions(std::fs::Permissions::from_mode(mode))?;
         fall::step("write", partial)?;
         file.write_all(bytes)?;
-        restore::flush_file(partial)
+        if self.quick { Ok(()) } else { restore::flush_file(partial) }
+    }
+
+    fn flush_folder(&self, path: &Path) {
+        if !self.quick {
+            let _ = restore::flush_folder(path);
+        }
     }
 }
 
@@ -411,6 +426,19 @@ mod tests {
         std::fs::remove_dir_all(lab).unwrap();
     }
 
+    /// It only waits for no disk.
+    #[test]
+    fn what_changes_with_every_key_is_whole_all_the_same() {
+        let lab = lab("quick");
+        let store = Store::new(lab.join("notes")).quick();
+        add(&store, "one").unwrap();
+        add(&store, "two").unwrap();
+        assert_eq!((holds(&store), left(&lab).iter().filter(|name| !name.ends_with(".lock")).count()), ("one\ntwo\n".into(), 1));
+        assert_eq!(store.change(|_| true, |_| Ok((New::Gone, ()))), Ok(()));
+        assert_eq!(store.read(), Ok(None));
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
     /// None of these is no file: what is in it is not written over.
     #[test]
     fn what_cannot_be_read_is_not_taken_for_none() {
@@ -418,7 +446,7 @@ mod tests {
         let store = Store::new(lab.join("notes")).at_most(64);
         add(&store, "one").unwrap();
         mode(store.path(), 0o000);
-        assert!(add(&store, "two").unwrap_err().contains("Cannot read") && store.read().is_err());
+        assert!(add(&store, "two").unwrap_err().contains("Cannot read") && store.read().unwrap_err().reason() == "Permission denied");
         mode(store.path(), 0o600);
         assert_eq!(holds(&store), "one\n");
         // Larger than it can be, and about to be.
@@ -426,6 +454,7 @@ mod tests {
         assert!(said.contains("too large to be read again") && holds(&store) == "one\n", "{said}");
         std::fs::write(store.path(), "x".repeat(65)).unwrap();
         assert!(add(&store, "two").is_err() && store.path().metadata().unwrap().len() == 65);
+        assert_eq!(store.read().unwrap_err().reason(), "it is too large");
         // A folder in its place, and a pipe, which nobody waits on.
         std::fs::remove_file(store.path()).unwrap();
         std::fs::create_dir(store.path()).unwrap();

@@ -199,7 +199,7 @@ impl Talks {
                 gone.let_go = true;
                 composer.clear();
                 composer.keep();
-                composer.asks_path().map(std::fs::remove_file);
+                composer.forget_asks();
                 super::plan_notes::forget_in(route.name(), &gone.name);
             }
         }

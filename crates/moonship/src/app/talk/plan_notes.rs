@@ -15,7 +15,7 @@ use super::feed::Noted;
 use super::model::Item;
 use super::plan_lines::{Lines, Room, Strip};
 use super::view::{Frame, Talk, laid_of};
-use super::{asking::meet, sending};
+use super::{asking::meet, composer, sending};
 use crate::app::{
     card::{Paint, tint},
     files::notes::sent_at,
@@ -155,6 +155,9 @@ pub struct Plans {
     /// and those the conversation does not hold, as its program told them.
     gone: HashMap<String, Instant>,
     fetched: HashMap<String, Option<J>>,
+    /// Those whose words are in the field by now, and which stay here as well
+    /// until that is on the disk.
+    in_field: Vec<Which>,
 }
 
 impl Plans {
@@ -843,14 +846,19 @@ impl Talk {
                 self.ask(J::obj().with("do", "item").with("id", ask));
             }
         }
-        if !fates.none() {
-            if self.settle_notes(fates) {
-                changed = true;
-            } else {
-                next = Some(next.map_or(AGAIN, |next| next.min(AGAIN)));
-            }
-        }
-        (changed, next)
+        let again = match fates.none() {
+            true => None,
+            // Their field is not on the disk yet.
+            false if fates.waits_in(&self.plans.in_field) && !self.composer.is_sure() => Some(composer::AGAIN),
+            false => match self.settle_notes(fates) {
+                Some(done) => {
+                    changed = true;
+                    (!done).then_some(composer::AGAIN)
+                }
+                None => Some(AGAIN),
+            },
+        };
+        (changed, next.into_iter().chain(again).min())
     }
 
     /// A card that asks which the conversation does not hold, as its program
@@ -897,10 +905,11 @@ impl Talk {
     }
 
     /// Does with each note what is to be done, at once in the store and in
-    /// the field: of the windows that see the same, one does it. Whether the
-    /// store could be had.
-    fn settle_notes(&mut self, fates: Fates) -> bool {
-        let Some((_, place)) = self.plans.store.clone() else { return true };
+    /// the field: of the windows that see the same, one does it. None where the
+    /// store could not be had; else whether all is done, or some of them wait
+    /// for the field to be on the disk.
+    fn settle_notes(&mut self, fates: Fates) -> Option<bool> {
+        let Some((_, place)) = self.plans.store.clone() else { return Some(true) };
         let now = line_notes::at_once(&place, |book| {
             if book.newer || book.unreadable {
                 return None;
@@ -918,16 +927,31 @@ impl Talk {
                 }
             }
             let notes = book.notes.iter().filter(|note| note.open()).map(|note| (note, false)).chain(book.drafts.iter().map(|draft| (draft, true)));
-            let field: Vec<Note> = notes.filter(|(note, typed)| fates.field.contains(&(note.id, *typed))).map(|(note, _)| note.clone()).collect();
+            let mut field: Vec<(Which, Note)> = notes.map(|(note, typed)| ((note.id, typed), note.clone())).filter(|(which, _)| fates.field.contains(which)).collect();
+            let (mut done, some) = (true, !field.is_empty());
+            // Each goes there once, however often the disk refuses it.
+            field.retain(|(which, _)| !self.plans.in_field.contains(which));
             if !field.is_empty() {
-                self.notes_to_field(&field, fates.by.as_deref());
+                self.plans.in_field.extend(field.iter().map(|(which, _)| *which));
+                self.notes_to_field(&field.into_iter().map(|(_, note)| note).collect::<Vec<_>>(), fates.by.as_deref());
+            }
+            if some {
+                done = self.composer.is_sure();
+            }
+            if done {
                 moved(book, &kept(&fates.field, false));
                 book.drafts.retain(|draft| !fates.field.contains(&(draft.id, true)));
+                self.plans.in_field.retain(|which| !fates.field.contains(which));
             }
-            book.touch();
-            Some(taken(book))
+            if done || !(fates.sent.is_empty() && fates.again.is_empty() && fates.left.is_empty()) {
+                book.touch();
+            }
+            Some((taken(book), done))
         });
-        now.flatten().map(|now| self.take_notes(now)).is_some()
+        now.flatten().map(|(now, done)| {
+            self.take_notes(now);
+            done
+        })
     }
 
     /// The words of `notes` are in the field from now on, and it says so:
@@ -984,7 +1008,7 @@ impl Talk {
     /// closes.
     pub(super) fn notes_written(&self) -> Option<String> {
         let left = unsent(&self.plans.notes, &self.plans.drafts);
-        (!left.is_empty() && !self.plans.shut).then(|| line_notes::as_words(&left))
+        (!left.is_empty() && !self.plans.shut).then(|| line_notes::as_words(&left)).filter(|words| !super::answers::holds(self.composer.text(), words))
     }
 
     /// They are put aside with the rest of what was written in the chat.
@@ -1058,6 +1082,11 @@ struct Fates {
 impl Fates {
     fn none(&self) -> bool {
         self.sent.is_empty() && self.again.is_empty() && self.field.is_empty() && self.left.is_empty()
+    }
+
+    /// Whether there is nothing to do but for those that are `in_field` already.
+    fn waits_in(&self, in_field: &[Which]) -> bool {
+        self.sent.is_empty() && self.again.is_empty() && self.left.is_empty() && self.field.iter().all(|which| in_field.contains(which))
     }
 }
 
@@ -1307,6 +1336,44 @@ pub(super) mod tests {
         talk.follow_notes();
         talk.plans.gone.values_mut().for_each(|since| *since = since.checked_sub(by).unwrap());
         talk.follow_notes();
+    }
+
+    /// The disk refuses the field and takes the notes: what was typed for lines
+    /// of a plan stays there until the field that has it is kept.
+    #[test]
+    fn an_unfinished_line_note_stays_until_the_field_that_has_it_is_kept() {
+        let folder = Folder::new("field-refused");
+        let window = || {
+            let mut talk = chat();
+            talk.composer = composer::Composer::kept_in(&folder.0, "ab12");
+            talk
+        };
+        let kept = |talk: &Talk| (talk.composer.text().matches("Before lunch").count(), talk.plans.drafts.iter().filter(|draft| !draft.resolved).count());
+        let mut first = window();
+        types(&mut first, 3, "Before lunch");
+        crate::app::kept::settle();
+        drop(first);
+        std::fs::create_dir(folder.0.join("ab12.partial")).unwrap();
+        // Each window that opens meanwhile has it in its field, once.
+        for _ in 0..2 {
+            let mut next = window();
+            assert_eq!(kept(&next), (0, 1));
+            hears(&mut next, &answered(r#""by":"iPhone","choice":"yes""#));
+            later(&mut next, TYPED);
+            assert_eq!(kept(&next), (1, 1));
+            next.composer.set(&next.composer.text().replace("lunch", "lunch, or Before lunch"));
+            later(&mut next, TYPED);
+            assert_eq!(kept(&next), (2, 1));
+            crate::app::kept::settle();
+        }
+        let mut last = window();
+        hears(&mut last, &answered(r#""by":"iPhone","choice":"yes""#));
+        later(&mut last, TYPED);
+        std::fs::remove_dir(folder.0.join("ab12.partial")).unwrap();
+        last.composer.tried = None;
+        assert!(last.follow_notes().0);
+        assert_eq!(kept(&last), (1, 0));
+        assert_eq!(kept(&window()), (1, 0));
     }
 
     /// With the no and with the yes: the notes first, by their lines, then

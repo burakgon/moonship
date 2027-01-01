@@ -66,6 +66,7 @@ mod let_go;
 mod looks;
 pub(crate) mod pictures;
 mod line;
+mod listed;
 #[cfg(test)]
 mod long;
 pub(crate) mod looking;
@@ -739,6 +740,9 @@ impl Talks {
                 view.waker().wake_after(Duration::from_millis(500));
             }
             talk.keep_asks();
+            if let Some(next) = talk.read_again() {
+                view.waker().wake_after(next + Duration::from_millis(5));
+            }
             // What an earlier window sent and heard no answer to.
             talk.settle_sent();
             // The effort a key stepped to, once no further step comes.

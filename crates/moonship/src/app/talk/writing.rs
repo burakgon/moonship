@@ -2215,8 +2215,12 @@ impl Talk {
             self.composer.keep();
             self.composer.say("This Terminal shows another conversation now: what you wrote for the one before stands here.".into());
         }
-        before.clear();
-        before.keep();
+        // Where this disk keeps them neither there nor here, they stay with
+        // the other conversation as well.
+        if aside || self.composer.is_sure() {
+            before.clear();
+            before.keep();
+        }
         self.composer.unsaid.get_or_insert_with(Instant::now);
     }
 

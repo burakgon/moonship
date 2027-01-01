@@ -11,6 +11,7 @@
 //! then its question is kept as it was.
 
 use super::asking::Asking;
+use super::listed;
 use super::model::Item;
 use super::question::Own;
 use super::view::Talk;
@@ -19,8 +20,17 @@ use std::time::{Duration, Instant};
 
 /// How long a question no longer told stays in sight, taking keys.
 pub const LINGER: Duration = Duration::from_secs(3);
-/// How many questions that went are kept with what was written for them.
+/// How many questions that went are kept with their words in the field: one
+/// more takes the place of the oldest of these.
 const LEFT_MOST: usize = 8;
+
+/// The name of the list they are kept in.
+pub(super) const LIST: &str = "asks";
+
+/// Each is one by all it says: two windows may have written under the same.
+pub(super) fn same(one: &J, other: &J) -> bool {
+    one.text() == other.text()
+}
 /// What the field says of words it was given from a question that went.
 pub const MOVED: &str = "The question went before it was answered: what you wrote for it is in the field.";
 /// The same while a waiting message is being changed in it.
@@ -73,9 +83,8 @@ pub(super) fn own_words(a: &Asking) -> String {
 /// What was written under the questions of a chat this window has not
 /// opened, as an earlier one kept it.
 pub(super) fn kept_under_asks(composer: &super::composer::Composer) -> Vec<String> {
-    let kept = composer.asks_path().and_then(|path| std::fs::read_to_string(path).ok()).and_then(|text| J::parse(&text));
-    let asks: Vec<Asking> = kept.iter().flat_map(|kept| kept.arr("asks")).filter_map(asking_of).map(|(_, asking)| asking).take(LEFT_MOST).collect();
-    asks.iter().map(own_words).filter(|words| !words.is_empty() && !holds(composer.text(), words)).collect()
+    let kept = composer.asks_path().and_then(|path| listed::read(&path, LIST).ok()).unwrap_or_default();
+    kept.iter().filter_map(asking_of).map(|(_, asking)| own_words(&asking)).filter(|words| !words.is_empty() && !holds(composer.text(), words)).collect()
 }
 
 /// A question kept on the disk, taken up again.
@@ -88,7 +97,7 @@ fn asking_of(kept: &J) -> Option<(String, Asking)> {
         .collect();
     let chosen: Vec<Vec<String>> = kept.arr("chosen").iter().map(|c| match c { J::Arr(ids) => ids.iter().filter_map(J::as_str).map(str::to_owned).collect(), _ => Vec::new() }).collect();
     let questions = own.len().max(chosen.len());
-    if questions == 0 || questions > 64 {
+    if questions == 0 {
         return None;
     }
     let mut chosen = chosen;
@@ -257,8 +266,10 @@ impl Talk {
         let has = moved.is_some();
         if !over.print.is_empty() {
             self.left.retain(|left| left.print != over.print);
-            if self.left.len() >= LEFT_MOST {
-                self.left.remove(0);
+            if self.left.len() >= LEFT_MOST
+                && let Some(oldest) = self.left.iter().position(|left| left.moved.is_some())
+            {
+                self.left.remove(oldest);
             }
             self.left.push(Left { print: over.print.clone(), asking: Asking { hears: None, ..over }, moved, kept: false });
         }
@@ -426,45 +437,60 @@ impl Talk {
     /// Keeps what was chosen and written for its questions beside the
     /// draft, where it changed: a window that opens next takes it up.
     pub(super) fn keep_asks(&mut self) {
-        let Some(path) = self.composer.asks_path() else { return };
         // One answered here too, until its answer was taken.
         let now = self.asking.as_ref().filter(|a| !a.told || self.is_answering(&a.ask));
         let mut all: Vec<J> = now.into_iter().chain(&self.aside).chain(&self.answering).filter_map(|a| kept_of(&a.print, a)).collect();
         // One whose words went into the field is kept there alone.
         all.extend(self.left.iter().filter(|left| left.moved.is_none()).filter_map(|left| kept_of(&left.print, &left.asking)));
-        let text = if all.is_empty() { String::new() } else { J::obj().with("asks", J::Arr(all)).text() };
-        if text == self.composer.asks_kept {
+        if all == self.composer.asks_kept {
             return;
         }
-        let written = if text.is_empty() {
-            match std::fs::remove_file(&path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
+        // It may have left for the field just now: it stays here too until that
+        // is on the disk.
+        let mut stays = self.composer.asks_kept.clone();
+        stays.retain(|kept| all.iter().all(|one| one.str("print") != kept.str("print")));
+        if !stays.is_empty() && !self.composer.is_sure() {
+            all.splice(0..0, stays);
+        }
+        match self.composer.keep_asks(all) {
+            Ok(()) => self.composer.asks_unkept = false,
+            Err(why) if !std::mem::replace(&mut self.composer.asks_unkept, true) => {
+                self.composer.say(format!("What you wrote for the agent's question could not be kept on this computer's disk ({why}): it is on its card while the window is open."));
             }
-        } else {
-            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-            let partial = path.with_extension("partial-asks");
-            let folder = path.parent().map(|folder| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder));
-            folder.unwrap_or(Ok(())).and_then(|()| std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())).and_then(|()| std::fs::rename(&partial, &path)))
-        };
-        if written.is_ok() {
-            self.composer.asks_kept = text;
+            Err(_) => {}
         }
     }
 
-    /// Takes up what an earlier window kept of its questions.
+    /// Takes up what an earlier window kept of its questions. Where it cannot be
+    /// read it stays, and is looked for again.
     pub(super) fn read_kept_asks(&mut self) {
         let Some(path) = self.composer.asks_path() else { return };
-        let Ok(text) = std::fs::read_to_string(&path) else { return };
-        if text.len() > 4 << 20 {
-            return;
+        let rows = match listed::read(&path, LIST) {
+            Ok(rows) => rows,
+            Err(why) => return self.composer.stays_unread(&why),
+        };
+        for row in rows {
+            if !self.composer.asks_kept.iter().any(|kept| same(kept, &row))
+                && let Some((print, asking)) = asking_of(&row)
+            {
+                self.left.push(Left { print, asking, moved: None, kept: true });
+                self.composer.asks_kept.push(row);
+                self.kept_since = None;
+            }
         }
-        let Some(kept) = J::parse(&text) else { return };
-        for (print, asking) in kept.arr("asks").iter().filter_map(asking_of).take(LEFT_MOST) {
-            self.left.push(Left { print, asking, moved: None, kept: true });
+    }
+
+    /// Looks again for what an earlier window kept beside the draft, where that
+    /// could not be read. When to look next.
+    pub(super) fn read_again(&mut self) -> Option<Duration> {
+        let at = self.composer.unread?;
+        let now = Instant::now();
+        if now >= at {
+            self.composer.unread = None;
+            self.composer.read_sent();
+            self.read_kept_asks();
         }
-        self.composer.asks_kept = text;
-        self.kept_since = None;
+        self.composer.unread.map(|at| at.saturating_duration_since(now))
     }
 
     /// Questions kept on the disk that were not asked again once the chat
@@ -497,9 +523,18 @@ impl Talk {
         false
     }
 
-    /// Takes up the questions a chat of the same Terminal left.
+    /// Takes up the questions a chat of the same Terminal left: each as that
+    /// one had it. Words it put in its field, where that could not be kept, are
+    /// not in this one.
     pub(super) fn take_left(&mut self, left: Vec<Left>) {
-        self.left = left;
+        for mut left in left {
+            let words = own_words(&left.asking);
+            if left.moved.is_some() && !words.is_empty() && !holds(self.own_text(), &words) {
+                (left.moved, left.kept) = (None, true);
+            }
+            self.left.retain(|one| one.print != left.print);
+            self.left.push(left);
+        }
     }
 }
 
@@ -586,5 +621,120 @@ mod tests {
         assert!(holds("  no  ", " no"));
         assert!(holds("first thought\n\nWater, cold\nwith lemon", "Water, cold\nwith lemon"));
         assert!(!holds("", ""));
+    }
+}
+
+/// What the next window finds of what was written under questions.
+#[cfg(all(test, target_os = "linux"))]
+mod reopened {
+    use super::super::asking::tests::heard::chat;
+    use super::super::composer::Composer;
+    use super::*;
+
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(of: &str) -> Folder {
+            Folder(std::env::temp_dir().join(format!("ms-asks-{of}-{}", std::process::id())))
+        }
+
+        fn window(&self) -> Talk {
+            let mut talk = chat();
+            talk.composer = Composer::kept_in(&self.0, "ab12");
+            talk.conv.ready = true;
+            talk.read_kept_asks();
+            talk
+        }
+
+        fn rows(&self) -> usize {
+            listed::read(&self.0.join("ab12.asks.json"), LIST).unwrap().len()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn under(n: usize, words: &str) -> Asking {
+        let own = vec![Own { on: true, words: crate::app::multiline::Editor::answer(words.into()) }];
+        Asking { ask: format!("a{n}"), print: format!("question {n}"), own, chosen: vec![vec![]], passed: vec![false], ..Asking::default() }
+    }
+
+    /// As many as are written are read, and none goes for another.
+    #[test]
+    fn nine_pending_answers_reopen_as_nine() {
+        let folder = Folder::new("nine");
+        let mut first = folder.window();
+        (1..=9).for_each(|n| first.put_card_aside(under(n, &format!("reply {n}"))));
+        first.keep_asks();
+        assert_eq!(folder.rows(), 9);
+        drop(first);
+        let mut next = folder.window();
+        let recovered = next.written_under_asks();
+        next.keep_asks();
+        assert_eq!((recovered.len(), folder.rows()), (9, 9), "{recovered:?}");
+        // Nor does one go whose words are nowhere else, as its question went.
+        next.left.iter_mut().for_each(|left| left.asking.own[0].words.field.value.clear());
+        next.left.iter_mut().for_each(|left| left.asking.chosen = vec![vec!["red".into()]]);
+        next.went(under(10, ""));
+        next.keep_asks();
+        assert_eq!(folder.rows(), 9);
+    }
+
+    #[test]
+    fn an_unfinished_answer_stays_until_the_field_that_has_it_is_kept() {
+        let folder = Folder::new("moved");
+        let mut first = folder.window();
+        first.put_card_aside(under(1, "Unfinished"));
+        first.keep_asks();
+        drop(first);
+        let moves = |folder: &Folder| {
+            let mut next = folder.window();
+            assert_eq!(next.written_under_asks(), ["Unfinished"]);
+            next.kept_since = Instant::now().checked_sub(KEPT_WAITS);
+            next.settle_kept_asks();
+            next.keep_asks();
+            assert_eq!(next.composer.text(), "Unfinished");
+            next
+        };
+        // The disk takes the draft not at all, and lets the cards' file go.
+        std::fs::create_dir_all(folder.0.join("ab12.partial")).unwrap();
+        let next = moves(&folder);
+        assert!(next.composer.warning.as_deref().is_some_and(|said| said.contains("could not be kept") && said.ends_with(MOVED)));
+        drop(next);
+        assert_eq!((folder.window().composer.text(), folder.rows()), ("", 1));
+        let mut last = moves(&folder);
+        std::fs::remove_dir(folder.0.join("ab12.partial")).unwrap();
+        // It is tried again after a while, and is then in the field alone.
+        last.keep_asks();
+        assert_eq!(folder.rows(), 1);
+        last.composer.tried = None;
+        last.keep_asks();
+        assert_eq!((folder.rows(), folder.window().composer.text()), (0, "Unfinished"));
+    }
+
+    /// The chat of the same Terminal made next has a field of its own: what the
+    /// one before could not keep there is not taken for kept.
+    #[test]
+    fn what_went_into_a_field_that_was_not_kept_goes_to_the_next_chat() {
+        let folder = Folder::new("made-anew");
+        let mut first = folder.window();
+        std::fs::create_dir_all(folder.0.join("ab12.partial")).unwrap();
+        first.put_card_aside(under(1, "Unfinished"));
+        first.keep_asks();
+        let left = first.let_go_of_asks();
+        assert_eq!(first.composer.text(), "Unfinished");
+        drop(first);
+        std::fs::remove_dir(folder.0.join("ab12.partial")).unwrap();
+        let mut next = folder.window();
+        next.take_left(left);
+        next.keep_asks();
+        assert_eq!((next.composer.text(), next.written_under_asks().len(), folder.rows()), ("", 1, 1));
+        next.kept_since = Instant::now().checked_sub(KEPT_WAITS);
+        next.settle_kept_asks();
+        next.keep_asks();
+        assert_eq!((next.composer.text(), folder.rows()), ("Unfinished", 0));
     }
 }

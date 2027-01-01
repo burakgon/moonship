@@ -134,8 +134,14 @@ pub struct Composer {
     /// Where the draft is kept, and the draft as last kept.
     disk: Option<DraftFiles>,
     /// What was chosen and written for the agent's questions, as last kept
-    /// beside the draft (0.31).
-    pub asks_kept: String,
+    /// beside the draft (0.31); whether the disk did not take it since, as the
+    /// field said once; and what was sent, as last kept.
+    pub asks_kept: Vec<J>,
+    pub asks_unkept: bool,
+    pub(super) sent_kept: Vec<J>,
+    /// Something of an earlier window's is kept there and could not be read:
+    /// when that is asked for again.
+    pub(super) unread: Option<std::time::Instant>,
     kept: String,
     /// When the field last changed here, in milliseconds since 1970; and
     /// the draft as the chat's program last had it, whoever wrote it.
@@ -159,6 +165,10 @@ pub struct Composer {
     /// The last draft could not be written on this computer's disk, as the
     /// field said once.
     unkept: bool,
+    /// When that was tried last; and whether what is written is on the disk for
+    /// sure.
+    pub(super) tried: Option<std::time::Instant>,
+    sure: bool,
     /// Files of this computer a draft kept, to send on their way again: of
     /// the draft like its others until they are.
     pub restore: Vec<J>,
@@ -207,6 +217,10 @@ enum Written {
     Nowhere,
     Failed(String),
 }
+
+/// So long until a disk that refused the draft is asked again, where something
+/// waits for that; and until what could not be read is.
+pub(super) const AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Writes a draft's file whole, or not at all.
 pub(super) fn put(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -265,6 +279,11 @@ impl DraftFiles {
     /// Beside them, what was sent and is not answered yet.
     fn sent(&self) -> PathBuf {
         self.whole.with_extension("sent.json")
+    }
+
+    /// And what was chosen and written for the agent's questions.
+    fn asks(&self) -> PathBuf {
+        self.whole.with_extension("asks.json")
     }
 
     /// Those of `chat`: beside the restore file, a pair for each chat. A
@@ -330,7 +349,6 @@ impl Composer {
             // shown, and nothing is taken for gone.
             (whole, words) => (whole.ok().flatten().or_else(|| words.ok().flatten().map(|text| J::obj().with("text", text))), None),
         };
-        let in_flight = disk.as_ref().map(|disk| super::sent::read(&disk.sent())).unwrap_or_default();
         let mut composer = Composer {
             editor: Editor::chat(String::new()),
             files: vec![],
@@ -353,7 +371,10 @@ impl Composer {
             commands: None,
             asked_commands: false,
             disk,
-            asks_kept: String::new(),
+            asks_kept: vec![],
+            asks_unkept: false,
+            sent_kept: vec![],
+            unread: None,
             kept: String::new(),
             at: 0.,
             synced: None,
@@ -362,11 +383,13 @@ impl Composer {
             unsaid: None,
             since: None,
             unkept: false,
+            tried: None,
+            sure: false,
             restore: vec![],
             drag: None,
             warning: None,
             offer: None,
-            in_flight,
+            in_flight: vec![],
             project: None,
             return_waits: false,
             parked: usize::MAX,
@@ -399,6 +422,7 @@ impl Composer {
             composer.unsaid = Some(std::time::Instant::now());
             composer.since = Some(was);
         }
+        composer.read_sent();
         composer
     }
 
@@ -465,12 +489,37 @@ impl Composer {
     /// Where what was chosen and written for the agent's questions is kept
     /// beside the draft, for the window that opens next (0.31).
     pub fn asks_path(&self) -> Option<PathBuf> {
-        self.disk.as_ref().map(|d| d.whole.with_extension("asks.json"))
+        self.disk.as_ref().map(DraftFiles::asks)
     }
 
     /// Where what was sent is kept until it is answered.
     pub(super) fn sent_path(&self) -> Option<PathBuf> {
         self.disk.as_ref().map(DraftFiles::sent)
+    }
+
+    /// Keeps them there, with what other windows of this chat have there.
+    pub(super) fn keep_asks(&mut self, now: Vec<J>) -> Result<(), String> {
+        let Some(path) = self.asks_path() else { return Ok(()) };
+        super::listed::keep(&path, super::answers::LIST, &mut self.asks_kept, now, super::answers::same)
+    }
+
+    /// Takes away what is kept there, where it can be read: it is elsewhere by
+    /// now.
+    pub(super) fn forget_asks(&mut self) {
+        let kept = self.asks_path().and_then(|path| super::listed::read(&path, super::answers::LIST).ok());
+        self.asks_kept = kept.unwrap_or_default();
+        let _ = self.keep_asks(vec![]);
+    }
+
+    /// Something of an earlier window's lies beside the draft and cannot be
+    /// read, for `why`: it is left as it is, looked for again, and the field
+    /// says so once.
+    pub(super) fn stays_unread(&mut self, why: &str) {
+        let said = format!("Something you wrote here before was not sent, and cannot be read now: {why}. Moonship looks for it again.");
+        if self.unread.is_none() && !self.warning.as_ref().is_some_and(|warning| warning.contains(&said)) {
+            self.say(said);
+        }
+        self.unread = Some(std::time::Instant::now() + AGAIN);
     }
 
     /// Puts a draft in the field in place of what stands there. Its files
@@ -504,8 +553,10 @@ impl Composer {
         self.at = crate::chat::js::now_ms();
         self.unsaid.get_or_insert_with(std::time::Instant::now);
         let kept = self.write(&whole);
+        (self.tried, self.sure) = (None, false);
         match kept {
             Written::Failed(why) => {
+                self.tried = Some(std::time::Instant::now());
                 if !self.unkept {
                     self.warning = Some(format!("This draft could not be kept on this computer's disk ({why}): it is in the field while the window is open."));
                     // Noted beside it where that can be, for the field to
@@ -532,6 +583,23 @@ impl Composer {
             }
             Written::Nowhere => Kept::Nowhere,
         }
+    }
+
+    /// Whether the draft is on the disk as it stands, for sure: what was put in
+    /// the field from elsewhere goes from there only then. A disk that refused
+    /// it is asked again after a while. One that is kept nowhere has nothing to
+    /// wait for.
+    pub(super) fn is_sure(&mut self) -> bool {
+        let Some(disk) = self.disk.clone() else { return true };
+        if self.tried.is_some_and(|tried| tried.elapsed() < AGAIN) || self.keep() != Kept::Yes {
+            return false;
+        }
+        if !self.sure {
+            let flushed = [&disk.words, &disk.whole].into_iter().filter(|file| file.exists()).try_for_each(|file| crate::restore::flush_file(file));
+            self.sure = flushed.and_then(|()| disk.whole.parent().filter(|folder| folder.exists()).map_or(Ok(()), |_| crate::restore::flush_folder(&disk.whole))).is_ok();
+            self.tried = (!self.sure).then(std::time::Instant::now);
+        }
+        self.sure
     }
 
     /// Says `line` over the field, after what it says of a draft this disk
@@ -611,22 +679,35 @@ impl Composer {
         self.moves(chat.and_then(DraftFiles::of))
     }
 
+    /// The same, in a folder of a test's own.
+    #[cfg(test)]
+    pub(super) fn goes_in(&mut self, folder: &std::path::Path, chat: &str) -> bool {
+        self.moves(Some(DraftFiles::in_folder(folder, chat)))
+    }
+
     fn moves(&mut self, disk: Option<DraftFiles>) -> bool {
         let there = Composer::with_disk(disk.clone());
         if !there.empty() || there.editing.is_some() || !there.in_flight.is_empty() {
             return false;
         }
         let before = std::mem::replace(&mut self.disk, disk);
-        self.keep_sent();
-        // Only once it is kept there does it go here.
+        let (mut sent, mut asks) = (std::mem::take(&mut self.sent_kept), std::mem::take(&mut self.asks_kept));
+        let sent_there = self.keep_sent();
+        let asks_there = self.keep_asks(asks.clone());
+        // Only once it is kept there does it go here; and of what every window
+        // with that chat keeps there, what is this one's.
         if self.keep_anew() == Kept::Yes
+            && self.is_sure()
             && let Some(before) = before
         {
-            for path in [&before.words, &before.whole, &before.unkept, &before.sent()] {
+            for path in [&before.words, &before.whole, &before.unkept] {
                 let _ = gone(path);
             }
-            if let Some(asks) = self.asks_path() {
-                let _ = std::fs::rename(before.whole.with_extension("asks.json"), asks);
+            if sent_there.is_ok() {
+                let _ = super::listed::keep(&before.sent(), super::sent::LIST, &mut sent, vec![], super::sent::same);
+            }
+            if asks_there.is_ok() {
+                let _ = super::listed::keep(&before.asks(), super::answers::LIST, &mut asks, vec![], super::answers::same);
             }
         }
         true
