@@ -312,3 +312,24 @@ fn a_start_where_no_window_can_be_opened_says_nothing_against_the_version() {
         assert_eq!((home.stands(), home.fell()), (this(), String::new()), "after {n} of them: {said}");
     }
 }
+
+/// What opens an App can refuse for a moment, as where the computer is short of
+/// processes or the service that does it is begun anew.
+#[test]
+fn an_app_that_is_not_opened_at_the_first_word_is_asked_for_once_more() {
+    let home = Home::new(version!(), "0.1.0");
+    app(&home.place, 0);
+    app(&home.aside, 1);
+    home.opens_a_window();
+    let (opens, away) = (home.ms.dir.join("opens"), home.ms.dir.join("opens-soon"));
+    std::fs::rename(&opens, &away).unwrap();
+    let soon = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(700));
+        std::fs::rename(away, opens).unwrap();
+    });
+    let (went, said) = home.replaced_opens_the_new_one();
+    soon.join().unwrap();
+    assert!(went && !said.contains("did not come up"), "{said}");
+    assert_eq!((home.stands(), home.opened(), home.fell()), (this(), vec![this()], String::new()), "{said}");
+    home.window_quits();
+}

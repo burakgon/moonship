@@ -807,22 +807,39 @@ pub(super) fn is_aside_of(bundle: &Path) -> bool {
     notes.of(bundle).ok().flatten().is_some_and(|note| program_in(&note.aside) == own)
 }
 
+/// How long an App that could not be opened rests before it is asked for again.
+/// The system may lack something for a moment, or begin anew what opens it: that
+/// says nothing of the version. And no oftener, as a Mac may tell a person of
+/// each.
+const AGAIN: [Duration; 3] = [Duration::from_millis(500), Duration::from_secs(2), Duration::from_secs(5)];
+
+fn opened(open: &impl Fn() -> Result<Option<Child>, String>) -> Result<Option<Child>, String> {
+    for rest in AGAIN {
+        match open() {
+            Err(why) => eprintln!("moonship: the App could not be opened, and is asked for once more: {why}"),
+            opened => return opened,
+        }
+        std::thread::sleep(rest);
+    }
+    open()
+}
+
 /// Opens the App in `bundle` by `open`. Where that is a version that has not
 /// come up yet, this stays until it has, and puts the one before in its place
 /// and opens that where it does not within a minute.
 pub(super) fn opens(bundle: &Path, open: impl Fn() -> Result<Option<Child>, String>) -> Result<(), String> {
-    let Some((notes, note)) = Notes::here().and_then(|notes| Some((notes.clone(), notes.of(bundle).ok()??))) else { return open().map(drop) };
+    let Some((notes, note)) = Notes::here().and_then(|notes| Some((notes.clone(), notes.of(bundle).ok()??))) else { return opened(&open).map(drop) };
     if note.stage == Stage::Fell {
         // The App gave the place back by itself: the Core goes on as that one
         // too, if it can.
         super::taken::take_on(None, &program_in(bundle), note.before);
-        return open().map(drop);
+        return opened(&open).map(drop);
     }
     if note.stage == Stage::Up {
-        return open().map(drop);
+        return opened(&open).map(drop);
     }
     let _ = notes.change_of(bundle, |note| (note.stage, note.by) = (Stage::Waits, (0, 0)));
-    let came = open().and_then(|child| comes_up(&notes, bundle, note.version, child));
+    let came = opened(&open).and_then(|child| comes_up(&notes, bundle, note.version, child));
     let Err(why) = came else { return Ok(()) };
     eprintln!("moonship: Moonship {} did not come up: {why}", note.version);
     let _ = notes.keep_fell(note.version);
@@ -841,7 +858,7 @@ pub(super) fn opens(bundle: &Path, open: impl Fn() -> Result<Option<Child>, Stri
         Ok(None) => {}
         Err(why) => eprintln!("moonship: the version before cannot be put back: {why}"),
     }
-    open().map(drop)
+    opened(&open).map(drop)
 }
 
 /// Waits until the App that was begun in `bundle` has come up, or nothing more
