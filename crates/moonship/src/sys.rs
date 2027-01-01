@@ -745,6 +745,17 @@ pub fn locked(file: &File) -> bool {
 /// ENOLCK to each that is asked for.
 #[cfg(all(test, target_os = "linux"))]
 pub fn has_no_locks() {
+    refuses(if cfg!(target_arch = "x86_64") { 73 } else { 32 }, 37);
+}
+
+/// The same as on one that flushes nothing at a word, EINVAL to each `fsync`.
+#[cfg(all(test, target_os = "linux"))]
+pub fn flushes_nothing() {
+    refuses(if cfg!(target_arch = "x86_64") { 74 } else { 82 }, 22);
+}
+
+#[cfg(all(test, target_os = "linux"))]
+fn refuses(call: u32, why: u32) {
     #[repr(C)]
     struct Step(u16, u8, u8, u32);
     #[repr(C)]
@@ -752,9 +763,8 @@ pub fn has_no_locks() {
     unsafe extern "C" {
         fn prctl(option: c_int, ...) -> c_int;
     }
-    const FLOCK: u32 = if cfg!(target_arch = "x86_64") { 73 } else { 32 };
     // By the number of the call: this one is refused, and any other is made.
-    let steps = [Step(0x20, 0, 0, 0), Step(0x15, 0, 1, FLOCK), Step(0x06, 0, 0, 0x0005_0025), Step(0x06, 0, 0, 0x7fff_0000)];
+    let steps = [Step(0x20, 0, 0, 0), Step(0x15, 0, 1, call), Step(0x06, 0, 0, 0x0005_0000 | why), Step(0x06, 0, 0, 0x7fff_0000)];
     let all = Steps(4, steps.as_ptr());
     // SAFETY: the steps are there until both calls are back. They hold for this
     // thread alone, PR_SET_NO_NEW_PRIVS and PR_SET_SECCOMP.

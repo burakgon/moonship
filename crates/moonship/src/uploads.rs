@@ -109,7 +109,7 @@ fn keep_in(all: &Path, path: &Path, name: &str) -> Result<PathBuf, String> {
     let (coming, done) = (own.join(format!("{name}{COMING}")), own.join(&name));
     // It stays where it came, too: what names it there is changed later, if
     // at all, and its folder goes in its time. That may be on another disk.
-    let kept = fs::hard_link(path, &done).or_else(|_| fs::copy(path, &done).and_then(|_| fs::File::open(&done)?.sync_all()));
+    let kept = fs::hard_link(path, &done).or_else(|_| fs::copy(path, &done).and_then(|_| crate::restore::flush_file(&done)));
     let _ = fs::remove_file(&coming);
     if let Err(e) = kept {
         let _ = fs::remove_dir_all(&own);
@@ -248,6 +248,22 @@ mod tests {
         assert_eq!(fs::read_dir(kept.parent().unwrap()).unwrap().count(), 1, "nothing else beside it");
         assert_eq!(under_way(&all.join("files")), 0);
         assert!(keep_in(&all.join("files"), &came, "gone.txt").is_err());
+        fs::remove_dir_all(&all).unwrap();
+    }
+
+    /// As a home on a drive of another computer may be: what came on another disk
+    /// is copied there, and no word has it flushed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_is_kept_on_a_drive_that_flushes_nothing_at_a_word() {
+        let all = std::env::temp_dir().join(format!("ms-files-no-flush-{}", std::process::id()));
+        fs::create_dir_all(&all).unwrap();
+        let files = all.join("files");
+        let kept = std::thread::spawn(move || {
+            crate::sys::flushes_nothing();
+            keep_in(&files, Path::new("/proc/version"), "version.txt")
+        });
+        assert_eq!(fs::read(kept.join().unwrap().unwrap()).unwrap(), fs::read("/proc/version").unwrap());
         fs::remove_dir_all(&all).unwrap();
     }
 

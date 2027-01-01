@@ -55,7 +55,7 @@ fn save(folder: &Path, text: &str, over: bool) -> std::io::Result<(String, bool)
     }
     match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
         // A part of it would be taken for a plan of theirs the next time.
-        Ok(mut file) => file.write_all(body.as_bytes()).and_then(|()| file.sync_all()).inspect_err(|_| drop(std::fs::remove_file(&path))).map(|()| (name, true)),
+        Ok(mut file) => file.write_all(body.as_bytes()).and_then(|()| crate::restore::flushed(file.sync_all())).inspect_err(|_| drop(std::fs::remove_file(&path))).map(|()| (name, true)),
         // The same plan saved twice is there.
         Err(why) if why.kind() == ErrorKind::AlreadyExists => {
             let same = std::fs::read(&path).is_ok_and(|there| there == body.as_bytes());
@@ -108,6 +108,24 @@ mod tests {
         assert_eq!(save(&folder, "# One\n\nSecond", true).unwrap(), ("one.md".into(), true));
         assert_eq!(std::fs::read_to_string(&there).unwrap(), "# One\n\nSecond\n");
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// As a share of another computer is for a Mac: it takes the file, and knows
+    /// no word to flush it by.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_plan_and_a_conversation_are_written_on_a_drive_that_flushes_nothing_at_a_word() {
+        let folder = std::env::temp_dir().join(format!("moonship-plan-no-flush-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let there = folder.clone();
+        let written = std::thread::spawn(move || {
+            crate::sys::flushes_nothing();
+            (save(&there, "# One\n\nFirst", false).map_err(|why| why.to_string()), crate::chat::export::place(&there, "Two.md", b"Second"))
+        });
+        assert_eq!(written.join().unwrap(), (Ok(("one.md".into(), true)), Ok(folder.join("Two.md"))));
+        let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap();
+        assert_eq!([read("one.md"), read("Two.md")], ["# One\n\nFirst\n", "Second"]);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

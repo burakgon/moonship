@@ -195,7 +195,7 @@ pub fn place(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String>
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
                 // A part of it would be taken for the whole.
-                let written = file.write_all(bytes).and_then(|()| file.sync_all());
+                let written = file.write_all(bytes).and_then(|()| crate::restore::flushed(file.sync_all()));
                 return written.inspect_err(|_| drop(std::fs::remove_file(&path))).map_err(failed).map(|()| path.clone());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}

@@ -352,12 +352,13 @@ pub(crate) fn flush_file(path: &Path) -> io::Result<()> {
     if steps::took("flush", path) {
         return Ok(());
     }
-    match std::fs::File::open(path)?.sync_all() {
-        // Some file systems, as those of other computers, flush nothing at a
-        // word: a file there is as sure as it can be.
-        Err(e) if e.raw_os_error().is_some_and(|code| NO_FLUSH.contains(&code)) => Ok(()),
-        flushed => flushed,
-    }
+    flushed(std::fs::File::open(path)?.sync_all())
+}
+
+/// What a flush came to. Some file systems, as those of other computers, flush
+/// nothing at a word: a file there is as sure as it can be.
+pub(crate) fn flushed(done: io::Result<()>) -> io::Result<()> {
+    done.or_else(|e| if e.raw_os_error().is_some_and(|code| NO_FLUSH.contains(&code)) { Ok(()) } else { Err(e) })
 }
 
 /// The names in a folder are the folder's own to flush.

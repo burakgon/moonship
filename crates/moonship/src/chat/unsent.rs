@@ -113,7 +113,7 @@ pub(super) fn place_whole(path: &Path, text: &str) -> Result<(), String> {
         .truncate(true)
         .mode(0o600)
         .open(&beside)
-        .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()))
+        .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| synced(&file)))
         // Its name is the folder's, and flushed with it.
         .and_then(|()| std::fs::rename(&beside, path))
         .and_then(|()| flushed(path.parent()));
@@ -231,7 +231,7 @@ impl Holds {
     /// gone from there. Whether it is.
     pub fn settle(&mut self) -> bool {
         let of = self.held.as_ref().map(|held| held.at.clone()).or(self.gone.take());
-        let written = self.held.as_ref().map_or(Ok(()), |held| crate::fall::step("flush", &held.at).and_then(|()| held.file.sync_all()));
+        let written = self.held.as_ref().map_or(Ok(()), |held| crate::fall::step("flush", &held.at).and_then(|()| synced(&held.file)));
         written.and_then(|()| flushed(of.as_deref().and_then(Path::parent))).is_ok()
     }
 }
@@ -299,7 +299,7 @@ impl Held {
         let _ = std::fs::remove_file(&partial);
         let made = own(&partial).and_then(|mut file| {
             file.write_all(line.as_bytes())?;
-            file.sync_all()?;
+            synced(&file)?;
             crate::fall::step("rename", &self.at)?;
             std::fs::rename(&partial, &self.at)?;
             flushed(self.at.parent()).map(|()| file)
@@ -322,9 +322,14 @@ fn own(path: &Path) -> std::io::Result<File> {
     Ok(file)
 }
 
-/// Has the names in `folder` on the disk.
+/// Has `file` on the disk, as far as that flushes at a word.
+fn synced(file: &File) -> std::io::Result<()> {
+    crate::restore::flushed(file.sync_all())
+}
+
+/// The same for the names in `folder`.
 fn flushed(folder: Option<&Path>) -> std::io::Result<()> {
-    folder.map_or(Ok(()), |folder| File::open(folder)?.sync_all())
+    folder.map_or(Ok(()), |folder| synced(&File::open(folder)?))
 }
 
 /// The number of no program, by which a claim is the next one's to take, also
@@ -474,7 +479,7 @@ impl Taken {
                 let at = claim(path);
                 let written = own(&at).and_then(|mut file| {
                     file.write_all(kept)?;
-                    file.sync_all()?;
+                    synced(&file)?;
                     flushed(at.parent()).map(|()| file)
                 });
                 let file = written.map_err(|e| {
@@ -644,16 +649,19 @@ mod tests {
         assert_eq!(std::thread::spawn(typed).join().unwrap(), Ok((Some(vec![message("i1", "One"), message("i2", "Two")]), vec![message("i3", "Three")])));
     }
 
-    /// As a home on NFS is without its lock service: what waits was kept there
-    /// before anything was locked, and the next chat had it.
+    /// As a home on NFS is without its lock service, or one on a drive that
+    /// flushes nothing at a word: what waits was kept there before any of that
+    /// was asked for, and the next chat had it.
     #[cfg(target_os = "linux")]
     #[test]
-    fn what_waits_is_kept_and_taken_on_a_drive_without_locks() {
-        let told = std::thread::spawn(|| {
-            crate::sys::has_no_locks();
-            kept_and_taken("without-locks")
-        });
-        assert_eq!(told.join().unwrap(), (Ok(true), Ok(()), vec![message("i1", "Held"), message("i2", "Kept")], None));
+    fn what_waits_is_kept_and_taken_on_a_drive_without_locks_or_one_that_flushes_nothing() {
+        for (session, drive) in [("without-locks", crate::sys::has_no_locks as fn()), ("without-flush", crate::sys::flushes_nothing)] {
+            let told = std::thread::spawn(move || {
+                drive();
+                kept_and_taken(session)
+            });
+            assert_eq!(told.join().unwrap(), (Ok(true), Ok(()), vec![message("i1", "Held"), message("i2", "Kept")], None), "{session}");
+        }
     }
 
     /// What a chat held whose program ended, what the one before had kept, and
