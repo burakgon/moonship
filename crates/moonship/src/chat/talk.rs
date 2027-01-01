@@ -332,6 +332,9 @@ pub struct Talk {
     /// What a chat that follows has of the person's and the agent has not,
     /// on the disk as it changes ([`Talk::hold_unsent`]).
     holds: super::unsent::Holds,
+    /// The keys of those the agent has, which the next chat that follows its
+    /// Terminal is to know, too.
+    typed: super::typed::Typed,
     /// Of the messages on their way, those the driver has not typed yet
     /// (`Driver::types`).
     untyped: Vec<String>,
@@ -730,6 +733,7 @@ impl Talk {
             unread_again: draft_unseen.as_ref().map(|_| Instant::now()),
             unsent_for: String::new(),
             holds: super::unsent::Holds::default(),
+            typed: super::typed::Typed::default(),
             untyped: Vec::new(),
             doubts: Vec::new(),
             let_go: Vec::new(),
@@ -1477,13 +1481,25 @@ impl Talk {
         if state != Some("sending") {
             self.untyped.retain(|untyped| untyped != id);
         }
+        if state == Some("sent") && self.files.is_some() && self.of_the_person(id) {
+            self.is_typed(id);
+        }
         if state == Some("sent") && !self.doubts.is_empty() {
             let doubts = std::mem::take(&mut self.doubts);
             let (went, left): (Vec<_>, Vec<_>) = doubts.into_iter().partition(|(id, said)| self.item(id).is_some_and(|item| self.said(&item) > *said));
             self.doubts = left;
-            self.remove(&went.into_iter().map(|(id, _)| id).collect::<Vec<_>>());
+            let went: Vec<String> = went.into_iter().map(|(id, _)| id).collect();
+            went.iter().for_each(|id| self.is_typed(id));
+            self.remove(&went);
         }
         !self.of_the_person(id) || self.hold_unsent()
+    }
+
+    /// The agent has the message `id`. Whoever says it again by a key it was
+    /// sent with is told so, also by the next program.
+    fn is_typed(&mut self, id: &str) {
+        let keys = self.sends.iter().filter(|(_, of)| *of == id).map(|(key, _)| key.clone()).collect();
+        self.typed.has(id, keys);
     }
 
     /// Whether the message `id` was given here, or taken in from a chat
@@ -3672,6 +3688,7 @@ impl Talk {
     /// ends first.
     pub fn keep_unsent(&mut self, session: &str) -> Result<(), String> {
         let agent = self.head.str("agent").unwrap_or_default().to_owned();
+        self.typed.keep(&agent, session);
         super::unsent::keep(&agent, session, self.unsent())?;
         std::mem::take(&mut self.claims).let_go();
         self.holds.keep(&agent, session, Vec::new())
@@ -3680,13 +3697,16 @@ impl Talk {
     /// Keeps on the disk, as it changes, what a chat that follows has of the
     /// person's and the agent has not, for the next chat of the conversation
     /// where this one ends without a word: by a kill, or with the computer.
-    /// Its own journal is nowhere by then. Whether it is kept.
+    /// Its own journal is nowhere by then. Whether it is kept. One that the
+    /// agent has is let go of once its key is there for the next (`typed`).
     fn hold_unsent(&mut self) -> bool {
+        let of = |key: &str| self.head.str(key).unwrap_or_default().to_owned();
+        let (agent, session) = (of("agent"), of("session"));
+        self.typed.keep(&agent, &session);
         if self.files.is_none() {
             return true;
         }
-        let of = |key: &str| self.head.str(key).unwrap_or_default().to_owned();
-        let (agent, session, items) = (of("agent"), of("session"), self.unsent());
+        let items = self.unsent();
         self.holds.keep(&agent, &session, items).is_ok()
     }
 
@@ -3716,7 +3736,8 @@ impl Talk {
                     Some("waiting") if item.str("id").is_some_and(|id| self.for_another(id)) => item,
                     Some("waiting") => item.with("state", "failed").with("why", super::unsent::NOT_TYPED),
                     Some("sending") if untyped => item.with("state", "failed").with("why", super::unsent::NOT_TYPED),
-                    Some("sending" | "unsure") => {
+                    Some("sent") if self.helper || !item.str("id").is_some_and(|id| self.typed.owes(id)) => return None,
+                    Some("sending" | "unsure" | "sent") => {
                         // Those before it that may have gone, too, count as said.
                         let said = self.same(&item).iter().filter(|(at, state)| state == "sent" || at.is_lt() && matches!(state.as_str(), "sending" | "unsure")).count();
                         item.with("state", "unsure").with("why", MAY_HAVE).with(SAID, said as f64)
@@ -3745,15 +3766,34 @@ impl Talk {
         // And what it left by the name it had in the folder it was in before.
         let others = crate::conversations::moved::before(&agent, &session);
         let taken = others.iter().fold(super::unsent::take(&agent, &session), |taken, before| taken.with(super::unsent::take(&agent, before)));
+        // What the agent has is not sent again, whoever says it again.
+        let mut unknown = false;
+        self.typed.keep(&agent, &session);
+        for name in std::iter::once(&session).chain(&others) {
+            match super::typed::read(&agent, name) {
+                Ok(typed) => typed.into_iter().for_each(|(key, id)| {
+                    self.sends.entry(key).or_insert(id);
+                }),
+                Err(_) => unknown = true,
+            }
+        }
         let before = std::mem::replace(&mut self.unsent_for, session);
         for mut item in taken.items.into_iter().filter(|item| item.get("task").is_none()) {
             let said = item.remove(SAID).and_then(|said| said.as_num()).unwrap_or(0.0) as usize;
             let doubt = item.str("state") == Some("unsure");
-            if doubt && self.said(&item) > said {
-                continue;
-            }
             if item.str("state") == Some("waiting") && !item.str("for").is_some_and(|folder| self.elsewhere(folder)) {
                 item = item.with("state", "failed").with("why", super::unsent::NOT_TYPED);
+            }
+            // One that was not typed for sure goes once it is said again
+            // (`not_typed`).
+            if let Some(id) = item.str("id").filter(|_| item.str("why") != Some(super::unsent::NOT_TYPED)) {
+                for key in item.str("key").into_iter().chain(item.arr("with").iter().filter_map(J::as_str)) {
+                    self.sends.entry(key.to_owned()).or_insert_with(|| id.to_owned());
+                }
+            }
+            if doubt && self.said(&item) > said {
+                self.is_typed(item.str("id").unwrap_or_default());
+                continue;
             }
             if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
                 if doubt {
@@ -3768,6 +3808,9 @@ impl Talk {
         self.see_draft();
         self.take_draft(&before);
         self.tell_unread(taken.unread.or(self.draft_unseen.clone()), taken.damaged);
+        if unknown {
+            self.unread_again.get_or_insert_with(|| Instant::now() + UNREAD);
+        }
     }
 
     /// As `take_unsent`, where the conversation is another than the one that
@@ -3875,8 +3918,8 @@ impl Talk {
         if self.claims.is_empty() {
             return;
         }
-        let kept = if self.files.is_some() { self.hold_unsent() && self.holds.settle() } else { self.is_written() };
-        if kept {
+        let kept = self.hold_unsent() && if self.files.is_some() { self.holds.settle() } else { self.is_written() };
+        if kept && self.typed.is_kept() {
             std::mem::take(&mut self.claims).let_go();
         }
     }
@@ -4653,7 +4696,7 @@ mod tests {
     #[test]
     fn what_waits_beside_a_terminal_is_there_in_the_next_chat_whatever_ended_this_one() {
         let send = |talk: &mut Talk, driver: &mut Taker, words: &str, when: &str| {
-            let key = words.replace(' ', "-");
+            let key = journal::new_id().unwrap();
             let answer = talk.request(&person(), &request(&format!(r#"{{"key":"{key}","do":"send","text":"{words}","when":"{when}"}}"#)), driver);
             J::parse(&answer).unwrap().str("id").unwrap_or_else(|| panic!("{answer}")).to_owned()
         };

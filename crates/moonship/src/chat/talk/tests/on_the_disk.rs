@@ -330,6 +330,89 @@ fn words_after_an_answer_are_kept_before_it_is_given() {
     assert!(messages(&t).is_empty(), "{:?}", messages(&t));
 }
 
+/// A client that heard no answer says a message again by its key, and the chat
+/// of the Terminal may be another one by then, as may the conversation's own.
+/// Its agent has the words once, however the one before ended and whatever the
+/// disk took of it.
+#[test]
+fn what_is_said_again_to_the_next_chat_of_a_terminal_reaches_its_agent_once() {
+    let says = |t: &mut Talk, d: &mut Taker| ask(t, d, r#"{"key":"k","do":"send","text":"Look"}"#);
+    for end in ["ends", "cut-off", "cut-off-as-it-goes", "no-key-kept"] {
+        let session = format!("again-{end}");
+        let typed = crate::chat::unsent::place("typed", "claude", &session).unwrap();
+        // Nobody writes where a folder has the name.
+        if end == "no-key-kept" {
+            std::fs::create_dir_all(&typed).unwrap();
+        }
+        let (mut t, mut d) = (beside(&session, &[]), Taker { types: true, ..Taker::default() });
+        let id = says(&mut t, &mut d).str("id").unwrap().to_owned();
+        t.apply(Event::Goes(id.clone()), &mut d);
+        if end != "cut-off-as-it-goes" {
+            t.apply(Event::Sent(id.clone()), &mut d);
+            assert_eq!(on_the_disk(&session).len(), usize::from(end == "no-key-kept"), "{end}");
+        }
+        if end == "ends" {
+            t.keep_unsent(&session).unwrap();
+        }
+        cut_off(t);
+        let _ = std::fs::remove_dir(&typed);
+        for _ in 0..2 {
+            let mut next = beside(&session, &["Look"]);
+            let again = says(&mut next, &mut d);
+            assert_eq!((again.flag("ok"), again.str("id"), d.sent.len()), (true, Some(id.as_str()), 1), "{end}");
+            assert_eq!(messages(&next), [["Look", "sent", ""].map(str::to_owned)], "{end}");
+            cut_off(next);
+        }
+        let mut own = talk(&session);
+        own.head.set("agent", "claude");
+        own.apply(Event::Session(session.clone()), &mut d);
+        assert_eq!((says(&mut own, &mut d).flag("ok"), d.sent.len()), (true, 1), "{end}");
+    }
+}
+
+/// One that was not typed for sure goes once it is said again, in its own
+/// place: it does not wait for a press beside another of the same words.
+#[test]
+fn what_was_not_typed_goes_once_it_is_said_again() {
+    for (session, when) in [("again-typing", "now"), ("again-waits", "after")] {
+        let (mut t, mut d) = (beside(session, &[]), Taker { types: true, ..Taker::default() });
+        let send = J::obj().with("key", "k").with("do", "send").with("text", "Look").with("when", when).text();
+        if when == "after" {
+            t.put(request(r#"{"id":"t1","kind":"turn","began":1}"#));
+        }
+        assert!(ask(&mut t, &mut d, &send).flag("ok"));
+        d.sent.clear();
+        cut_off(t);
+        let mut next = beside(session, &[]);
+        assert_eq!(messages(&next)[0][1], "failed");
+        for _ in 0..2 {
+            assert!(ask(&mut next, &mut d, &send).flag("ok"));
+            assert_eq!((d.sent.as_slice(), messages(&next).len(), messages(&next)[0][1].as_str()), (&["Look".to_owned()][..], 1, "sending"));
+        }
+    }
+}
+
+/// Keys that are there and cannot be read for a moment are asked for again.
+#[cfg(target_os = "linux")]
+#[test]
+fn keys_that_cannot_be_read_now_are_known_later() {
+    use std::os::unix::fs::PermissionsExt;
+    let session = "unread-keys";
+    let (mut t, mut d) = (beside(session, &[]), Taker::default());
+    let send = r#"{"key":"k","do":"send","text":"Look"}"#;
+    let id = ask(&mut t, &mut d, send).str("id").unwrap().to_owned();
+    t.apply(Event::Sent(id), &mut d);
+    cut_off(t);
+    let may = |mode| std::fs::set_permissions(crate::chat::unsent::place("typed", "claude", session).unwrap(), std::fs::Permissions::from_mode(mode)).unwrap();
+    may(0o200);
+    let mut next = beside(session, &["Look"]);
+    may(0o600);
+    assert!(next.wake().is_some());
+    next.unread_again = Some(Instant::now());
+    next.take_unsent_again();
+    assert_eq!((ask(&mut next, &mut d, send).flag("ok"), d.sent.len()), (true, 1));
+}
+
 /// What a draft was kept in and cannot be read is none that is gone: it is
 /// not written over, and stands above what was written since.
 #[cfg(target_os = "linux")]

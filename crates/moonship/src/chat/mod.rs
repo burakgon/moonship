@@ -87,6 +87,7 @@ pub(crate) mod outline;
 /// Terminals, and whether such work was left without an end.
 pub(crate) use kept::beside::{Told as AtWork, left_open};
 pub mod unseen;
+mod typed;
 mod unsent;
 pub(crate) mod visuals;
 pub(crate) mod left;

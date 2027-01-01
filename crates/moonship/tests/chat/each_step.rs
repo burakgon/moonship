@@ -2,7 +2,7 @@
 //! and its disk refusing at each step that takes (`fall.rs`): the next program
 //! has what was before or what was to be, never a word less, and nothing twice.
 use super::claude::{log, STAND_IN};
-use super::follow::{boxed, claude_terminal, records, say, tool, user};
+use super::follow::{boxed, claude_terminal, records, say, shows, tool, user};
 use super::*;
 
 /// The Terminal of a chat that the test starts alone.
@@ -253,5 +253,79 @@ fn what_goes_is_there_once_at_whichever_step_its_program_ends_or_the_disk_refuse
             };
             assert!(right, "{at}: {word} is {told:?} and was given {given} times; {went:?}, {shown:?}");
         }
+    }
+}
+
+/// A phone says a message again by its key until it has heard the answer, also
+/// to the next program that follows the Terminal: that comes half an hour after
+/// everybody left, or with the next version. Its agent has the words once, and
+/// they stand in the chat once.
+#[test]
+fn what_is_said_again_to_the_next_that_follows_a_terminal_reaches_its_agent_once() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let begins = || {
+        let program = Program::start(&ms, &["follow", &id]);
+        let (client, _) = Client::hello(&ms, &id, HELLO);
+        (program, client)
+    };
+    let says = |client: &mut Client, words: &str| {
+        client.say_late(&format!(r#"{{"key":"{words}","do":"send","text":"{words}","when":"now"}}"#));
+        loop {
+            let line = client.lines.recv_timeout(PATIENCE).ok()?;
+            if line.contains(&format!(r#""re":"{words}""#)) {
+                return Some(line);
+            }
+        }
+    };
+    // How each message of these words stands, once its agent answered it or
+    // none of them is on its way.
+    let settled = |words: &str| {
+        let deadline = patience();
+        loop {
+            let (_client, first) = Client::hello(&ms, &id, HELLO);
+            let stand: Vec<String> = messages(&first).into_iter().filter(|[.., text]| text == words).map(|[_, state, _]| state).collect();
+            let answered = first.iter().any(|line| line.contains(&format!("Terminal answer to: {words}")));
+            if stand.iter().all(|state| !matches!(state.as_str(), "waiting" | "sending") && (state != "sent" || answered)) {
+                return stand;
+            }
+            assert!(Instant::now() < deadline, "{words}: {stand:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let holds = || std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats/unsent")).into_iter().flatten().flatten().any(|file| file.path().extension().is_some_and(|end| end == "taken"));
+    let given = || log(&ms).lines().filter(|line| line.starts_with("message ")).count();
+    let all = {
+        let (_program, mut client) = begins();
+        steps(&ms, || {
+            assert!(says(&mut client, "counted").unwrap().contains(OK));
+            assert_eq!(settled("counted"), ["sent"]);
+        })
+    };
+    assert!(all.iter().any(|step| step.contains("chats/typed")), "{all:?}");
+    for at in 0..=all.len() {
+        let (words, before) = (format!("said-{at}"), given());
+        let (mut program, mut client) = begins();
+        if at > 0 {
+            std::fs::write(ms.dir.join("fall"), format!("cli {at} end")).unwrap();
+        }
+        let (answer, deadline) = (says(&mut client, &words), patience());
+        while answer.is_some() && holds() && program.0.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "{at} of {all:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop((client, program));
+        let _ = std::fs::remove_file(ms.dir.join("fall"));
+        for _ in 0..2 {
+            let (_program, mut client) = begins();
+            let again = says(&mut client, &words);
+            assert!(again.as_ref().is_some_and(|again| again.contains(OK)), "{at} of {all:?}: {again:?}");
+            let stand = settled(&words);
+            assert!(stand == ["sent"] && given() == before + 1, "{at} of {all:?}: {answer:?}, then {stand:?}, and it was given {} times", given() - before);
+        }
+        // One that ended before Return left its words in the prompt.
+        ms.ok(&["write", &id, "\x15"]);
+        shows(&ms, &id, "❯ Try \"refactor <filepath>\"");
     }
 }

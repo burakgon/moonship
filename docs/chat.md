@@ -2118,6 +2118,12 @@ key again gives the same answer and does nothing twice. A `send`'s key stays wit
 restart of the program too. Answers: `{"re":KEY,"ok":true,…}` or `{"re":KEY,"error":"Words a person can read."}`; what a
 request changed is told before its answer.
 
+So it is where the program follows an agent in its Terminal, whose journal goes with it: the keys of what that agent has are
+kept past the follower, in `<state>/chats/typed/AGENT-SESSION.json`, a line `{"key","id"}` for each and no word of it, until
+thirty days after the last. The `id` is the one the message had then; the next follower shows it as the agent's record has
+it. Until its key is there, a message is kept as one that may have arrived (`unsure`). One that was not typed for sure is the
+one exception: `failed` in the next follower, it goes in its own place once its key comes again.
+
 A Terminal may show another conversation by the time a request comes there, as after a lost connection. Where one goes on
 in its Terminal (`follows`), a client names the session it means, as the Core tells it of the Terminal, in `"for"`: any
 other conversation there refuses the request (0.19.1). Versions before take it for whatever is there.

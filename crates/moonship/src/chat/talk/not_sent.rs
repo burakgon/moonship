@@ -4,6 +4,7 @@
 //! whose turn failed before anything was done for it (`carry_on`, 0.56.2).
 
 use super::{Driver, J, Talk, Who, mark_of};
+use crate::chat::unsent;
 
 /// So many that may have arrived are remembered once they were put away.
 const MOST: usize = 20;
@@ -14,11 +15,20 @@ impl Talk {
         self.item(id).filter(|item| item.str("kind") == Some("user") && matches!(item.str("state"), Some("failed" | "unsure")))
     }
 
+    /// The message that came with `key` to a chat which followed this
+    /// conversation before, and that was not typed for sure: who says it again
+    /// heard no answer, and it goes in its own place.
+    fn not_typed(&self, key: &str) -> Option<&str> {
+        let is = |id: &&String| self.not_sent(id).is_some_and(|item| item.str("key") == Some(key) && item.str("why") == Some(unsent::NOT_TYPED));
+        self.taken.iter().find(is).map(String::as_str)
+    }
+
     /// `send`, in the place of the message it names as `instead`: that goes
     /// once the new one stands here, whatever becomes of it. Pressed twice,
     /// or where another client was first, it is sent no second time.
     pub(super) fn send_instead(&mut self, who: &Who, key: &str, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
-        let instead = request.str("instead").filter(|_| !self.sends.contains_key(key));
+        let instead = request.str("instead").or_else(|| self.not_typed(key)).filter(|_| !self.sends.contains_key(key)).map(str::to_owned);
+        let instead = instead.as_deref();
         let failed = instead.and_then(|id| self.unanswered().filter(|(message, _)| message.str("id") == Some(id)));
         if let Some(id) = instead.filter(|id| failed.is_none() && self.not_sent(id).is_none()) {
             return Err(match self.item(id).as_ref().and_then(|item| item.str("state")) {
