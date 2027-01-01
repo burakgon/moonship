@@ -236,8 +236,8 @@ pub fn let_go_within(path: &Path, most: std::time::Duration) -> bool {
 
 /// What the person wrote in the chat `chat` that never went to its agent, in
 /// its order, each as the conversation has it. None where it has none here.
-pub fn unsent(chat: &str) -> Option<Vec<J>> {
-    let path = find(&folders(), Some(chat).filter(|chat| valid(chat))?)?;
+pub fn unsent(chat: &str) -> io::Result<Option<Vec<J>>> {
+    let Some(path) = Some(chat).filter(|chat| valid(chat)).and_then(|chat| find(&folders(), chat)) else { return Ok(None) };
     let mut all: Vec<(f64, String, J)> = Vec::new();
     walk(&path, |line, text| {
         if let Line::Item { id, kind, at, .. } = line {
@@ -249,23 +249,27 @@ pub fn unsent(chat: &str) -> Option<Vec<J>> {
             }
         }
         true
-    })
-    .ok()?;
+    })?;
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
     // Several that became one are in that, also where the program ended before
     // they were gone.
     let within = |id: &str, key: &str| all.iter().any(|(_, other, item)| other != id && item.arr("with").iter().any(|with| with.as_str() == Some(key)));
     let said = all.iter().filter(|(_, id, item)| matches!(item.str("state"), Some("waiting" | "failed")) && !item.str("key").is_some_and(|key| within(id, key)));
-    Some(said.map(|(.., item)| item.clone()).collect())
+    Ok(Some(said.map(|(.., item)| item.clone()).collect()))
 }
 
 /// What stood in the field of the chat `chat` and was not sent, as its program
 /// has it for every screen. None where that is nothing.
-pub fn draft(chat: &str) -> Option<J> {
-    let chat = Some(chat).filter(|chat| valid(chat))?;
-    let kept = folders().iter().find_map(|folder| std::fs::read_to_string(folder.join(chat).join("draft.json")).ok())?;
+pub fn draft(chat: &str) -> io::Result<Option<J>> {
     let says = |draft: &J| draft.str("text").is_some_and(|text| !text.trim().is_empty()) || !draft.arr("quotes").is_empty() || !draft.arr("files").is_empty();
-    J::parse(&kept).filter(says)
+    for folder in folders().iter().filter(|_| valid(chat)) {
+        match std::fs::read(folder.join(chat).join("draft.json")) {
+            Ok(kept) => return Ok(J::parse(&String::from_utf8_lossy(&kept)).filter(says)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(None)
 }
 
 /// Takes away the conversation of `chat`, with its files, or those alone where
@@ -1030,13 +1034,13 @@ mod review_tests {
         }
         // Damaged as it was changed: what it said before counts.
         j.append(r#"{"id":"i5","kind":"user","at":5,"text":"ke"#, true).unwrap();
-        let said = unsent(&chat).unwrap();
+        let said = unsent(&chat).unwrap().unwrap();
         assert_eq!(said.iter().map(|item| item.str("text").unwrap()).collect::<Vec<_>>(), ["one two", "failed", "kept"]);
         drop(j);
         // A program that another test starts has it until it runs.
         assert!(let_go(&folder.join(format!("{chat}.jsonl"))));
         forget(&chat);
-        assert_eq!(unsent(&chat), None);
+        assert_eq!(unsent(&chat).unwrap(), None);
     }
 
     /// A line that is none, one of a later version, one that was cut short and

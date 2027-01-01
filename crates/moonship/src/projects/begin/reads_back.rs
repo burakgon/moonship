@@ -68,6 +68,59 @@ fn a_start_that_waits_outlives_a_moment_in_which_its_file_could_not_be_read() {
     });
 }
 
+/// As whoever has such a start back is told all of it, and has it put away after
+/// that, its conversation cannot be read, or what stood in its field.
+#[test]
+fn no_part_is_given_back_for_all_that_was_written_to_a_start() {
+    apart(module_path!(), "no_part_is_given_back_for_all_that_was_written_to_a_start", |lab| {
+        let (_, [_, job]) = waits_for_a_clone(lab);
+        let id = job.file_name().unwrap().to_str().unwrap().to_owned();
+        assert!(Job { state: "failed".into(), ..Job::load(&id).unwrap() }.save());
+        let conversation = journal::path(&"e".repeat(32)).unwrap();
+        let draft = conversation.with_extension("").join("draft.json");
+        std::fs::create_dir_all(draft.parent().unwrap()).unwrap();
+        let asked = |id: &str, text: &str| format!("{{\"id\":\"{id}\",\"kind\":\"user\",\"at\":1,\"key\":\"{id}\",\"text\":\"{text}\",\"state\":\"waiting\"}}\n");
+        std::fs::write(&conversation, [r#"{"agent":"claude"}"#, "\n", &asked("i1", "Fix the login"), &asked("i2", "And its test")].concat()).unwrap();
+        std::fs::write(&draft, r#"{"text":"And then"}"#).unwrap();
+        let (mut core, _moonship) = UnixStream::pair().unwrap();
+        for file in [&conversation, &draft] {
+            let told = unread_for_a_moment(file, || coming::answer(&mut core, &id));
+            assert!(told.is_err(), "{}: {told:?}", file.display());
+        }
+        let told = J::parse(&coming::answer(&mut core, &id).unwrap()).unwrap();
+        assert_eq!((told.arr("said").len(), told.get("draft").and_then(|draft| draft.str("text"))), (2, Some("And then")));
+    });
+}
+
+/// A start was ordered without a word, and its person wrote one since, in its
+/// chat or in the field of that: whoever sees that it failed puts one away for
+/// which nothing was written.
+#[test]
+fn a_start_says_that_something_was_written_for_it_also_where_that_cannot_be_read() {
+    apart(module_path!(), "a_start_says_that_something_was_written_for_it_also_where_that_cannot_be_read", |lab| {
+        let (_, [_, job]) = waits_for_a_clone(lab);
+        let id = job.file_name().unwrap().to_str().unwrap().to_owned();
+        assert!(Job { state: "failed".into(), ..Job::load(&id).unwrap() }.save());
+        let conversation = journal::path(&"e".repeat(32)).unwrap();
+        let draft = conversation.with_extension("").join("draft.json");
+        std::fs::create_dir_all(draft.parent().unwrap()).unwrap();
+        let wrote = || coming::entries(&|_| false).iter().map(|one| one.flag("words")).collect::<Vec<_>>();
+        let head = "{\"agent\":\"claude\"}\n";
+        for (said, field, has) in [
+            ("", r#"{"text":" "}"#, false),
+            ("", r#"{"text":"And then"}"#, true),
+            ("{\"id\":\"i1\",\"kind\":\"user\",\"at\":1,\"text\":\"Fix it\",\"state\":\"waiting\"}\n", "{}", true),
+        ] {
+            std::fs::write(&conversation, [head, said].concat()).unwrap();
+            std::fs::write(&draft, field).unwrap();
+            assert_eq!(wrote(), [has], "{said}{field}");
+            for file in [&conversation, &draft] {
+                assert_eq!(unread_for_a_moment(file, wrote), [true], "{said}{field}: {}", file.display());
+            }
+        }
+    });
+}
+
 /// Writes what comes back after a restart with one tab alone, which has the chat
 /// `chat`: whole by the length it begins with, as each such file is.
 fn a_tab_of(lab: &Path, chat: &str) -> PathBuf {

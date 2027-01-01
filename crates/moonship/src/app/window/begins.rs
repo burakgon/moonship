@@ -468,7 +468,7 @@ pub(super) struct Returning {
     computer: String,
     connection: Connection,
     id: String,
-    answer: mpsc::Receiver<Option<Progress>>,
+    answer: mpsc::Receiver<Result<Progress, String>>,
 }
 
 impl Viewer {
@@ -540,7 +540,7 @@ impl Viewer {
         let (tx, answer) = mpsc::channel();
         let (route, waker, of) = (connection.clone(), view.waker(), id.to_owned());
         let asking = std::thread::Builder::new().name("take-back".into()).spawn(move || {
-            let told = projects::request(&route, &["coming", &of]).ok().and_then(|body| Progress::read(&body));
+            let told = projects::request(&route, &["coming", &of]).and_then(|body| Progress::read(&body).ok_or_else(|| "The computer's answer could not be read.".to_owned()));
             if tx.send(told).is_ok() {
                 waker.wake();
             }
@@ -561,8 +561,11 @@ impl Viewer {
             }
         });
         for (computer, connection, id, told) in came {
-            if told.is_some_and(|progress| self.page_comes_back(view, &computer, &id, progress)) {
-                self.forget_coming(connection, id);
+            match told.map(|progress| self.page_comes_back(view, &computer, &id, progress)) {
+                Ok(true) => self.forget_coming(connection, id),
+                Ok(false) => {}
+                // It stays in the list, with all that was written.
+                Err(why) => self.toast_failed(view, why),
             }
         }
     }

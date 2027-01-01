@@ -173,7 +173,10 @@ pub(in crate::projects) fn entries(there: &dyn Fn(&str) -> bool) -> Vec<J> {
         if state == "failed" {
             end(&mut one, &job);
         }
-        let words = record.as_ref().is_some_and(|record| record.flag("words") || journal::unsent(record.str("chat")).is_some_and(|said| !said.is_empty()));
+        // One without is put away by whoever sees that it failed: where nobody
+        // can tell now, it may have some.
+        let wrote = |chat: &str| Ok::<_, std::io::Error>(journal::unsent(chat)?.is_some_and(|said| !said.is_empty()) || journal::draft(chat)?.is_some());
+        let words = record.as_ref().is_some_and(|record| record.flag("words") || wrote(record.str("chat")).unwrap_or(true));
         told.push(one.with("words", words).with("since", job.started));
     }
     told
@@ -223,7 +226,9 @@ fn told(job: &Job) -> Result<String, String> {
     }
     let order = J::parse(record.str("order")).unwrap_or_else(J::obj);
     let (mut said, mut files) = (Vec::new(), Vec::new());
-    match journal::unsent(record.str("chat")) {
+    // Whoever asks has all of it put away after that (`done`).
+    let unread = |e: std::io::Error| crate::conversations::unread(&crate::store::words(&e));
+    match journal::unsent(record.str("chat")).map_err(unread)? {
         Some(items) => {
             for item in items {
                 said.push(J::from(item.str("text").unwrap_or_default()));
@@ -244,7 +249,7 @@ fn told(job: &Job) -> Result<String, String> {
     if !record.str("chat").is_empty() {
         told.set("chat", record.str("chat"));
     }
-    if let Some(draft) = journal::draft(record.str("chat")) {
+    if let Some(draft) = journal::draft(record.str("chat")).map_err(unread)? {
         told.set("draft", draft);
     }
     if !files.is_empty() {

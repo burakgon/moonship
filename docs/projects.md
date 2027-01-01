@@ -1537,12 +1537,14 @@ moonship projects remove FOLDER [--look | KEY]
   while the question about its folder waits, `stopping` or `failed`, and a failed
   one has `why`, with what Git said in `detail`, or `"stopped":true`. `terminal` is
   left out while its tab is not back after a restart. `words` says that something
-  is written for it. A clone of `clone` stands there too, without a `key`. A window
-  or a phone of before 0.50 passes `coming` by.
+  is written for it, sent or still in its field, or that nobody can tell now. A
+  clone of `clone` stands there too, without a `key`. A window or a phone of before
+  0.50 passes `coming` by.
 - `coming ID` says how far one is: `percent`, one number for the whole, `waits`,
   the server’s name, where nothing comes from it, and `order`, `said` and
   `attached`: what was ordered, every message written for it in its order, the
-  first words first, and the files with them, none of it sent. `coming-stop ID`
+  first words first, and the files with them, none of it sent. Where any of that
+  cannot be read now it says so and nothing else. `coming-stop ID`
   answers the same once it has stopped, or `"late":true` where it was there
   already, and nothing changes then. `coming-done ID` forgets one that failed or
   was stopped, with what was kept for it. Files that were attached stay where
