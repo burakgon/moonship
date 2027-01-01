@@ -23,7 +23,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -581,6 +581,8 @@ fn this_process() -> (sys::Pid, u64) {
 
 /// The App that has not come up yet, where this process is one.
 static RISES: OnceLock<(Notes, PathBuf, (sys::Pid, u64))> = OnceLock::new();
+/// Whether its start is noted nowhere yet.
+static LATE: AtomicBool = AtomicBool::new(false);
 /// What was seen of it, of those below.
 static SEEN: AtomicU8 = AtomicU8::new(0);
 const ANSWERED: u8 = 1;
@@ -660,8 +662,41 @@ fn app_begins() {
             }
         }
         Ok(Start::Known) => {}
-        Err(why) => eprintln!("moonship: {why}"),
+        Err(why) => {
+            eprintln!("moonship: {why}");
+            let _ = RISES.set((notes, bundle, by));
+            LATE.store(true, Ordering::Release);
+        }
     }
+}
+
+/// Nothing could be written as this App began, as on a full disk or in a folder
+/// that was shut. Its start, and how far it came meanwhile, is noted once that
+/// can be: whoever began it waits to read it, and takes one that says nothing
+/// for one that hangs. Not before its window hears something: as it begins,
+/// there is to be no other thread (`sys::prepare_desktop`).
+fn begins_late() {
+    std::thread::spawn(|| {
+        let Some((notes, place, by)) = RISES.get() else { return };
+        let noted = || {
+            if notes.starts(place, *by)? == Start::Falls {
+                // It did not. One that gave its place back stays so.
+                notes.change_of(place, |note| {
+                    if note.stage != Stage::Fell {
+                        (note.stage, note.by) = (Stage::Begun, *by);
+                    }
+                })?;
+            }
+            let seen = SEEN.load(Ordering::Acquire);
+            if seen & LEFT != 0 {
+                notes.leaves(place, *by)?;
+            }
+            notes.reaches(place, *by, stage(seen))
+        };
+        while noted().is_err() {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
 }
 
 fn core_begins() {
@@ -702,6 +737,9 @@ fn seen(what: u8) {
         return;
     }
     let was = SEEN.fetch_or(what, Ordering::AcqRel);
+    if LATE.swap(false, Ordering::AcqRel) {
+        begins_late();
+    }
     let now = stage(was | what);
     if now == stage(was) {
         return;
@@ -839,7 +877,7 @@ pub(super) fn opens(bundle: &Path, open: impl Fn() -> Result<Option<Child>, Stri
         return opened(&open).map(drop);
     }
     let _ = notes.change_of(bundle, |note| (note.stage, note.by) = (Stage::Waits, (0, 0)));
-    let came = opened(&open).and_then(|child| comes_up(&notes, bundle, note.version, child));
+    let came = opened(&open).and_then(|child| comes_up(&notes, bundle, &note, child));
     let Err(why) = came else { return Ok(()) };
     eprintln!("moonship: Moonship {} did not come up: {why}", note.version);
     let _ = notes.keep_fell(note.version);
@@ -863,9 +901,10 @@ pub(super) fn opens(bundle: &Path, open: impl Fn() -> Result<Option<Child>, Stri
 
 /// Waits until the App that was begun in `bundle` has come up, or nothing more
 /// is to be known of it. An error where it ended before, or hangs: then it is
-/// ended.
-fn comes_up(notes: &Notes, bundle: &Path, version: Version, mut child: Option<Child>) -> Result<(), String> {
-    let until = Instant::now() + minute();
+/// ended. Its note was `before`, which is there still where nothing can be
+/// written.
+fn comes_up(notes: &Notes, bundle: &Path, before: &Note, mut child: Option<Child>) -> Result<(), String> {
+    let (version, until) = (before.version, Instant::now() + minute());
     loop {
         let note = match notes.of(bundle) {
             // It was settled, or is another by now, or gave itself up.
@@ -875,7 +914,7 @@ fn comes_up(notes: &Notes, bundle: &Path, version: Version, mut child: Option<Ch
             Err(_) => None,
         };
         let ended = child.as_mut().is_some_and(|child| child.try_wait().is_ok_and(|ended| ended.is_some()));
-        let begun = note.as_ref().is_some_and(|note| note.by.0 > 0);
+        let begun = note.as_ref().is_some_and(|note| note.by.0 > 0 && note.by != before.by);
         if note.as_ref().is_some_and(|note| if begun { !note.lives() } else { ended }) {
             return Err("it ended".into());
         }
@@ -883,7 +922,7 @@ fn comes_up(notes: &Notes, bundle: &Path, version: Version, mut child: Option<Ch
             // It could not say that it is up either where nothing can be
             // written, as on a full disk: then it is left as it is.
             let Some(note) = note.filter(|note| note.stage != Stage::Runs && notes.keep_fell(version).is_ok()) else { return Ok(()) };
-            end(note.by.0, child);
+            end(if begun { note.by.0 } else { 0 }, child);
             return Err("it hung, and was ended".into());
         }
         std::thread::sleep(Duration::from_millis(50));

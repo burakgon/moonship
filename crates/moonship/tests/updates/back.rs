@@ -333,3 +333,24 @@ fn an_app_that_is_not_opened_at_the_first_word_is_asked_for_once_more() {
     assert_eq!((home.stands(), home.opened(), home.fell()), (this(), vec![this()], String::new()), "{said}");
     home.window_quits();
 }
+
+/// Nothing could be written as it began, and a moment later it could: here the
+/// folder was shut, which the Core opens again, and elsewhere the disk was full.
+/// An earlier start of it may be noted there, of which nothing runs.
+#[test]
+fn a_version_that_could_not_note_its_start_at_first_keeps_its_place() {
+    use std::os::unix::fs::PermissionsExt;
+    for earlier in ["", r#""stage":"begun","starts":1,"process":1,"since":1,"#] {
+        let home = Home::new(version!(), "0.1.0");
+        app(&home.place, 0);
+        app(&home.aside, 1);
+        home.opens_a_window();
+        std::fs::write(home.ms.dir.join("state/exchanged"), home.noted().replace(r#""aside""#, &format!(r#"{earlier}"aside""#))).unwrap();
+        std::fs::set_permissions(home.ms.dir.join("state"), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let (went, said) = home.replaced_opens_the_new_one();
+        assert!(went && !said.contains("did not come up"), "{said}");
+        assert_eq!((home.stands(), home.opened(), home.fell()), (this(), vec![this()], String::new()), "{said}");
+        assert!(home.noted().contains(r#""stage":"up""#), "{}", home.noted());
+        home.window_quits();
+    }
+}
