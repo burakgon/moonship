@@ -2276,7 +2276,8 @@ impl App {
     /// Clicks on what is named so, as soon as it is there: a window shows a
     /// thing once it was told of it, and that is another program's to tell.
     /// It presses again only where the window says that nothing came of the
-    /// press: the thing is not there, or not on the screen yet.
+    /// press: the thing is not there, or not on the screen yet, or the rows it is
+    /// among have only just moved.
     #[track_caller]
     fn click(&mut self, what: &str) {
         // As the usage card grows a press still counts for what stood there.
@@ -2288,10 +2289,6 @@ impl App {
             let began = std::time::Instant::now();
             let answer = self.answer(&command);
             if answer.starts_with("ok") {
-                // The card takes no press just as its rows move: again then.
-                if (what.contains("picker-") || what.starts_with("pick named ")) && self.settling() {
-                    continue;
-                }
                 return;
             }
             let waits = answer.starts_with("error missing ") && std::time::Instant::now() < deadline;

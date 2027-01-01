@@ -3537,12 +3537,16 @@ fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     press(&mut app, 0x24, SHIFT, ["\r"; 3]);
     press(&mut app, 0x13, 0, ["2", "2", "\""]);
     until(|| row(&mut app)[3] > one);
-    let [x, y, _, _] = row(&mut app);
-    let [_, top, _, card] = rect_of(&app.scene(), "talk-card card ");
-    assert!(top + card <= y && app.scene().contains("lemon in it. ⏎2\n"), "{}", app.scene());
+    let scene = app.scene();
+    let ([_, y, _, _], [_, top, _, card]) = (rect_of(&scene, "talk-own "), rect_of(&scene, "talk-card card "));
+    assert!(top + card <= y && scene.contains("lemon in it. ⏎2\n"), "{scene}");
     // A press in it puts the cursor there: on its first line, a quarter of
-    // the field at its smallest.
-    app.ask(&format!("click {} {}", x + 1, y + one / 4));
+    // the field at its smallest. It can still be on its way to its place.
+    until(|| {
+        let [x, y, _, _] = row(&mut app);
+        app.ask(&format!("click {} {}", x + 1, y + one / 4));
+        row(&mut app)[..2] == [x, y]
+    });
     press(&mut app, 0x2f, 0, [".", ".", ":"]);
     assert!(app.scene().contains(" written .Water, as cold"), "{}", app.scene());
     // Up from its first line are the choices; the words wait in the field.

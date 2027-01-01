@@ -10177,9 +10177,10 @@ fn a_working_agents_arc_turns_while_it_is_in_sight_and_nothing_is_drawn_for_one_
         app.describe_until(|d| d.find("edge", "sidebar").is_some() == shown);
         if shown { turns(&mut app) } else { app.settles() }
     }
-    // What is written in after it stands over it.
+    // What is written in after it stands over it. The one in front is written
+    // in last and stands on top, where the list shows it with nothing to scroll.
     std::thread::sleep(Duration::from_millis(1100));
-    for shell in &shells {
+    for shell in shells.iter().rev() {
         ms.ok(&["write", shell, "\r"]);
     }
     assert_eq!(app.ask("resize 900 360"), "ok");

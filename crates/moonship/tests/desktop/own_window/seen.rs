@@ -26,8 +26,10 @@ pub(super) fn workspace(host: &Client, name: &str) -> (String, String) {
 /// window shows. The agent.
 pub(super) fn orbit_and_atlas(host: &Client) -> (App, String) {
     two_workspaces(host);
-    let asks = agent_in(host, &workspace(host, "Search").1, &[("working", "Reading list.rs", "Fix the list"), ("blocked:kind=permission", "allow edit to list.rs?", "Fix the list"), ("working", "Editing list.rs", "Fix the list")]);
+    // The agent begins last: its project stands on top from then on, and a
+    // word to it moves nothing.
     let beside = terminal_in(host, "Atlas", "Notes");
+    let asks = agent_in(host, &workspace(host, "Search").1, &[("working", "Reading list.rs", "Fix the list"), ("blocked:kind=permission", "allow edit to list.rs?", "Fix the list"), ("working", "Editing list.rs", "Fix the list")]);
     let mut app = main_window(host, &beside);
     see(&mut app, "\nworkspace local.Draw ");
     until(|| app.row("local.Search").is_some_and(|row| row.says == "Reading list.rs"));

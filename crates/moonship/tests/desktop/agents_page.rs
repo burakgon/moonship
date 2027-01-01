@@ -1980,8 +1980,14 @@ fn to_variables(app: &mut App) {
     wheel_detail(app, -40);
 }
 
-/// Turns the wheel over the detail by `lines`, down where less than none.
+/// Turns the wheel over the detail by `lines`, down where less than none, and
+/// waits until the page stands.
 fn wheel_detail(app: &mut App, lines: i32) {
+    wheel_at_once(app, lines);
+    settled(app);
+}
+
+fn wheel_at_once(app: &mut App, lines: i32) {
     // Over the form, just above its foot; over a profile, which has no
     // foot, just above the page's end at its right.
     let (x, y) = if app.scene().contains("\nbutton agents-form-cancel ") {
@@ -1992,7 +1998,6 @@ fn wheel_detail(app: &mut App, lines: i32) {
         (page[0] + page[2] - 300, page[1] + page[3] - 100)
     };
     app.ask(&format!("wheel {x} {y} {lines}"));
-    settled(app);
 }
 
 /// The lab, Work with a proxy and a key besides what its plan reads.
@@ -2670,9 +2675,11 @@ fn a_name_and_value_pasted_over_a_variable_of_a_far_computer_is_that_one_called_
 #[test]
 fn a_value_entered_before_its_far_computer_told_it_and_left_untouched_changes_nothing() {
     let (pair, mut app) = far_work("HTTPS_PROXY=x ANTHROPIC_API_KEY=y");
-    // Into the value at once, before it is told.
+    // Into the value at once, before it is told: in sight, whether what is left
+    // of the plan is told above it by then or not.
     app.click("agents-account studio.claude@work");
     see(&mut app, "\nagents-field env-value HTTPS_PROXY ");
+    wheel_at_once(&mut app, -40);
     app.click("agents-field env-value HTTPS_PROXY");
     see(&mut app, "\nbutton agents-eye studio.claude@work ANTHROPIC_API_KEY ");
     app.click("agents-field arguments");

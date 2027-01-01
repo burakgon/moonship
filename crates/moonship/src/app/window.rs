@@ -5346,7 +5346,10 @@ impl Viewer {
                     None => line.strip_prefix(&what)?.strip_prefix(' '),
                 });
                 let place = place.map(|line| line.split(' ').map_while(|n| n.parse().ok()).collect::<Vec<i32>>());
-                reply(match place.as_deref() {
+                // The rows of that card take no press for a moment once they
+                // moved, and who sent this one is to send it again.
+                let moved = (what.contains("picker-") || what.starts_with("pick ")) && scene.contains("\npicker-settling\n");
+                reply(match place.as_deref().filter(|_| !moved) {
                     Some(&[x, y, width, height, ..]) => {
                         let (x, y) = (f64::from(x + width / 2), f64::from(y + height / 2));
                         let press = |kind| Event::Mouse(native::Mouse { kind, button: 0, x, y, modifiers: 0, clicks: 1 });

@@ -350,8 +350,8 @@ fn what_is_begun_in_a_chats_terminal_that_goes_without_another_projects_variable
     let [orbit, _] = beside_notes(&ms);
     let words: Vec<String> = program(&ms, &["--first", "first in the chat"]);
     let id = open(&ms, &orbit.0, &words.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
-    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":100}"#);
-    client.until(|line| line.contains("You said: first in the chat"));
+    let (mut client, said) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":100}"#);
+    client.told(&said, |line| line.contains("You said: first in the chat"));
     nth(&ms, "thread/name/set ", 1);
     assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
     assert!(began(&ms, &id).0.starts_with("--remote unix:// -c "));
