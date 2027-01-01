@@ -37,8 +37,7 @@ fn opened(host: &Client) {
         folder = folder.display(),
         url = URL
     );
-    let path = host.0.join("chat.jsonl");
-    std::fs::write(&path, script).unwrap();
+    let path = super::talking::script_at(host, &script);
     let with = format!("PATH={}:/usr/bin:/bin", host.0.display());
     let begun = host.command(&["open", "--", "/usr/bin/env", &with, env!("CARGO_BIN_EXE_moonship"), "chat", "--play", path.to_str().unwrap()]).current_dir(&folder).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
     assert!(begun.status.success(), "{begun:?}");

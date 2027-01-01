@@ -17,8 +17,7 @@ fn says(host: &Client, folder: &Path, branch: &str, words: &str) {
         quoted(&folder.display().to_string()),
         quoted(words)
     );
-    let path = host.0.join("chat.jsonl");
-    std::fs::write(&path, script).unwrap();
+    let path = super::talking::script_at(host, &script);
     let begun = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", path.to_str().unwrap()]).current_dir(folder).output().unwrap();
     assert!(begun.status.success(), "{begun:?}");
 }

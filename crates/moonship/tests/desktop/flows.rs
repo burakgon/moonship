@@ -399,13 +399,16 @@ fn assert_terminal_folder(host: &Client, id: &str, folder: &str) {
     );
 }
 
+/// Puts a program there whole, over the one that is there: a window or its
+/// computer may look for it, or run it, at any moment.
 fn install_in(home: &Client, relative: &str, script: &str) {
     use std::os::unix::fs::PermissionsExt;
-    let path = home.0.join(relative);
+    let (path, made) = (home.0.join(relative), home.0.join(format!("{relative}.made")));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, script).unwrap();
-    crate::stand_ins::ready_to_run(&path);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(&made, script).unwrap();
+    std::fs::set_permissions(&made, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::stand_ins::ready_to_run(&made);
+    std::fs::rename(&made, &path).unwrap();
 }
 
 /// A Git project with an origin on GitHub, and a Terminal in it. The gh the

@@ -603,20 +603,35 @@ gates=$(cat '{local}/gates' 2>/dev/null || printf '%s' "$*" | sed -n 's/.*MOONSH
         (pair, move || std::fs::remove_file(&before).unwrap())
     }
     fn run(&self, args: &[&str]) -> String {
-        let out = self
-            .here
-            .command(args)
-            .env("PATH", format!("{}:/usr/bin:/bin", self.here.0.display()))
-            .env("ORIGIN", "client")
-            .env("PRIVATE_TEST_VALUE", "private")
-            .output()
-            .unwrap();
+        let out = self.asked(args);
         assert!(
             out.status.success(),
             "{args:?}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         String::from_utf8(out.stdout).unwrap()
+    }
+    fn asked(&self, args: &[&str]) -> std::process::Output {
+        self.here
+            .command(args)
+            .env("PATH", format!("{}:/usr/bin:/bin", self.here.0.display()))
+            .env("ORIGIN", "client")
+            .env("PRIVATE_TEST_VALUE", "private")
+            .output()
+            .unwrap()
+    }
+    /// The computer over there is reached again after its connection was
+    /// lost. It comes back by itself too, and who asks as it does is told
+    /// that it is tried again.
+    #[track_caller]
+    fn is_back(&self) {
+        let mut said = String::new();
+        let back = comes(|| {
+            let out = self.asked(&["bridge", "connect", "studio"]);
+            said = String::from_utf8_lossy(&out.stderr).into_owned();
+            out.status.success()
+        });
+        assert!(back, "{said}");
     }
 }
 

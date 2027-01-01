@@ -17,10 +17,18 @@ pub(super) fn play(host: &Client, script: &str) -> String {
     play_in(host, &folder, script)
 }
 
+/// The file a chat plays `script` from, each one of its own: the chat before it
+/// may not have read its own yet.
+pub(super) fn script_at(host: &Client, script: &str) -> std::path::PathBuf {
+    let first = host.0.join("chat.jsonl");
+    let path = std::iter::once(first).chain((2..).map(|n| host.0.join(format!("chat-{n}.jsonl")))).find(|path| !path.exists()).unwrap();
+    std::fs::write(&path, script).unwrap();
+    path
+}
+
 /// A conversation played from `script` in a chat of `folder`.
 pub(super) fn play_in(host: &Client, folder: &std::path::Path, script: &str) -> String {
-    let path = host.0.join("chat.jsonl");
-    std::fs::write(&path, script).unwrap();
+    let path = script_at(host, script);
     let out = host
         .command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", path.to_str().unwrap()])
         .current_dir(folder)

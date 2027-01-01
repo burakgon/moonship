@@ -14,8 +14,7 @@ fn said(host: &Client, folder: &Path, steps: &[(&str, &str)], says: &str) {
         "{{\"agent\":\"claude\",\"name\":\"Claude Code\",\"folder\":\"{}\"}}\n{{\"after\":0,\"state\":{{\"can\":[\"stop\",\"queue\",\"steer\"],\"form\":\"chat\"}}}}\n{{\"after\":0,\"set\":[{{\"id\":\"i1\",\"kind\":\"user\",\"text\":\"Look\",\"mine\":true}},{{\"id\":\"t1\",\"kind\":\"turn\",\"began\":-80000,\"ms\":72000,\"end\":\"done\"}},{steps}{{\"id\":\"n1\",\"kind\":\"text\",\"turn\":\"t1\",\"text\":\"{says}\"}}]}}\n",
         folder.display()
     );
-    let path = host.0.join("chat.jsonl");
-    std::fs::write(&path, script).unwrap();
+    let path = super::talking::script_at(host, &script);
     // Which repositories the project has is read where this Core keeps it.
     let kept = format!("MOONSHIP_RESTORE={}", host.0.join("state/restore").display());
     let begun = host.command(&["open", "--", "/usr/bin/env", &kept, env!("CARGO_BIN_EXE_moonship"), "chat", "--play", path.to_str().unwrap()]).current_dir(folder).output().unwrap();

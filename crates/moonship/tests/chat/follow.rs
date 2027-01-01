@@ -51,7 +51,7 @@ impl Client {
         let out = BufReader::new(relay.stdout.take().unwrap());
         let (tell, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tell.send(line)));
-        let mut client = Client { writer: relay.stdin.take(), relay, lines, again: Default::default(), sent: Vec::new(), under_way: Vec::new() };
+        let mut client = Client { writer: relay.stdin.take(), relay, lines, again: Default::default(), sent: Vec::new(), under_way: Vec::new(), last: Default::default() };
         client.say(r#"{"hello":1,"app":"test","last":100}"#);
         let lines = client.until(|l| l.starts_with(r#"{"ready":true"#));
         (client, lines)
@@ -2354,6 +2354,7 @@ fn a_message_that_could_not_be_typed_stands_after_what_was_said_where_the_conver
     let waits = send(&mut client, "once it has its answer");
     ms.ok(&["close", &id]);
     client.until(|l| item(l, &waits).is_some_and(|i| i.contains(r#""state":"failed""#)));
+    assert!(client.ends(), "the chat of a closed Terminal went on");
     let again = opened_again(&ms);
     drop(Client::reach(&ms, &again));
     let (_, last) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":1}"#);

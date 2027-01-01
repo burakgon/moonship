@@ -686,7 +686,11 @@ fn a_long_list_shows_the_row_gone_to_and_turns_with_the_wheel() {
     let scene = app.scene();
     let numbered: Vec<&str> = scene.lines().find_map(|line| line.strip_prefix("numbered ")).unwrap().split(' ').collect();
     let (first, ninth) = (numbered[0], numbered[8]);
-    assert!(seen(&mut app, first) && !seen(&mut app, ninth), "{scene}");
+    // The one in front is in sight as the window opens, which may be far
+    // down: from the first row on.
+    app.ask("command 27"); // ⌘1
+    until(|| seen(&mut app, first));
+    assert!(!seen(&mut app, ninth), "{}", app.scene());
     app.ask("command 35"); // ⌘9
     let terminal = app.row(ninth).unwrap().terminal;
     see(&mut app, &format!("\npane {terminal} "));

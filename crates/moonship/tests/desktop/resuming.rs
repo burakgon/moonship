@@ -467,7 +467,15 @@ fn one_is_copied_by_its_id_its_command_and_its_record_and_deleted_once_it_is_sai
     until(|| open_in(&host, &codex).is_some());
     let terminal = open_in(&host, &codex).unwrap();
     until(|| app.scene().contains(&format!("\npane {terminal} ")));
-    let menu = app.menu_of(&format!("tab {terminal}"));
+    // Which conversation a tab has is told a moment after the tab.
+    let mut menu = vec![];
+    until(|| {
+        menu = app.menu_of(&format!("tab {terminal}"));
+        menu.contains(&"Resume Command".to_owned()) || {
+            send_key(&mut app, ESCAPE, 0);
+            false
+        }
+    });
     assert!(menu.ends_with(&REST[1..].iter().map(|item| (*item).to_owned()).collect::<Vec<_>>()) && !menu.contains(&"Delete…".to_owned()), "{menu:?}");
     app.choose("Resume Command");
     until(|| app.ask("pasteboard").trim() == format!("ok cd {orbit} && codex resume {codex}"));
@@ -534,7 +542,9 @@ fn a_look_at_the_one_gone_to_says_what_it_was_about_before_it_goes_on() {
     let mut app = window(&pair.here);
     until(|| app.row("studio.Field").is_none() && app.scene().contains("computer-way studio online"));
     app.ask("command 83");
-    listed(&mut app, 6);
+    // That of the other computer in its place, or under that computer's name
+    // where it told of it only after the list was there.
+    until(|| app.picks().iter().any(|row| row.starts_with("Draw the map ")));
     // The one chosen as the list opens.
     until(|| look(&mut app).iter().any(|line| line == "Changed Files"));
     let says = look(&mut app);

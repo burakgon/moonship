@@ -997,7 +997,7 @@ mod tests {
         let later = format!("{}shade\t{chrome}\tdark\nagents\tp0\tonly\tcodex\nagents\t{other}\tsome\tcodex\n", profiles.text());
         let back = Profiles::read(&later);
         assert_eq!((&back.agents, &back.opens, &back.from), (&profiles.agents, &profiles.opens, &profiles.from));
-        assert!(back.text().ends_with(&format!("shade\t{chrome}\tdark\n")) && !back.text().contains("p0"), "{}", back.text());
+        assert!(back.text().ends_with(&format!("shade\t{chrome}\tdark\n")) && !back.text().contains("\tp0\t"), "{}", back.text());
         // Cleared, it has nothing of the browser's any more; gone, nobody
         // speaks of it.
         profiles.clear(&chrome);

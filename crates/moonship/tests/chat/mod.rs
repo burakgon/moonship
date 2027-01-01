@@ -73,6 +73,8 @@ struct Client {
     sent: Vec<String>,
     /// The messages the chat told of that its agent does not have yet.
     under_way: Vec<String>,
+    /// How what it said last begins, to be told where nothing more comes.
+    last: std::collections::VecDeque<String>,
 }
 
 impl Drop for Client {
@@ -281,7 +283,7 @@ impl Client {
         let out = BufReader::new(relay.stdout.take().unwrap());
         let (tell, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tell.send(line)));
-        Client { writer: relay.stdin.take(), relay, lines, again: Default::default(), sent: Vec::new(), under_way: Vec::new() }
+        Client { writer: relay.stdin.take(), relay, lines, again: Default::default(), sent: Vec::new(), under_way: Vec::new(), last: Default::default() }
     }
 
     fn say(&mut self, line: &str) {
@@ -299,9 +301,13 @@ impl Client {
         }
         let line = match self.lines.recv_timeout(PATIENCE) {
             Ok(line) => line,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("the chat never answered"),
-            Err(_) => panic!("the chat ended the connection"),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("the chat never answered after\n{}", self.last.make_contiguous().join("\n")),
+            Err(_) => panic!("the chat ended the connection after\n{}", self.last.make_contiguous().join("\n")),
         };
+        self.last.push_back(line[..line.floor_char_boundary(600)].to_owned());
+        if self.last.len() > 6 {
+            self.last.pop_front();
+        }
         if std::env::var_os("CHAT_TRACE").is_some() {
             eprintln!("<< {}", &line[..line.floor_char_boundary(400)]);
         }

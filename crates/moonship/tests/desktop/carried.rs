@@ -126,8 +126,8 @@ fn all_of_a_chat_goes_on_as_another_account_and_the_one_it_left_says_where() {
     press(&mut app, 0x24, 0, ["\r"; 3]);
     app.click("carried send-here");
     see(&mut app, "You said: one more here");
-    until(|| !app.scene().contains("\ntalk-dock stop "));
-    assert_eq!((over_the_field(&mut app), composer(&mut app)), (None, String::new()));
+    until(|| !app.scene().contains("\ntalk-dock stop ") && over_the_field(&mut app).is_none());
+    assert_eq!(composer(&mut app), "");
     // From here on it is a chat as any other.
     says(&mut app, "and another", "You said: and another");
     assert!(!app.scene().contains("\ncarried question "));

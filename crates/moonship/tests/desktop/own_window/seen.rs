@@ -115,6 +115,11 @@ fn a_question_shows_in_the_row_of_a_workspace_in_its_own_window() {
     // the question under it.
     let says = |app: &mut App| until(|| told(app) == [("local.Search".to_owned(), SAYS.to_owned())]);
     says(&mut app);
+    // Every row has all of its lines by then.
+    for row in ["Search", "Draw"] {
+        see(&mut app, &format!("\nrow-on local.{row} "));
+        until(|| app.row(&format!("local.{row}")).is_some_and(|row| !row.says.is_empty()));
+    }
     app.hold_list();
     let before = places(&mut app);
     host.ok(&["write", &asks, "\r"]);
@@ -124,7 +129,7 @@ fn a_question_shows_in_the_row_of_a_workspace_in_its_own_window() {
     host.ok(&["write", &asks, "\r"]);
     until(|| app.row("local.Search").is_some_and(|row| row.state != "waiting"));
     says(&mut app);
-    until(|| places(&mut app) == before);
+    assert!(comes(|| places(&mut app) == before), "{before:#?}");
 }
 
 /// The heading of a project in a window of its own says so, with its rows

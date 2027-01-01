@@ -2500,7 +2500,7 @@ fn a_connection_lost_while_a_file_goes_over_leaves_the_card_as_it_was_and_start_
     assert!(marker.exists());
     assert_eq!((words(&mut app), card_files(&mut app)), ("Read the dump [big.bin]".to_owned(), vec!["big.bin".to_owned()]));
     assert!(app.row("studio.Read_the_dump_big.bin").is_none());
-    pair.run(&["bridge", "connect", "studio"]);
+    pair.is_back();
     until(|| start_says(&mut app) == "Start");
     app.ask(RETURN);
     until(|| app.row("studio.Read_the_dump_big.bin").is_some_and(|row| row.front));
@@ -2596,7 +2596,9 @@ fn an_at_written_before_the_branches_are_read_names_files_once_they_are() {
 /// unless `signed-out` is there.
 pub(super) fn signed_in(host: &Client) {
     install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
-    std::fs::rename(host.0.join(".local/bin/claude"), host.0.join(".local/bin/claude.chat")).unwrap();
+    // Claude Code is there all the while: where it is gone for a moment, a
+    // window that asks just then has the next agent in its place.
+    install_in(host, ".local/bin/claude.chat", &std::fs::read_to_string(host.0.join(".local/bin/claude")).unwrap());
     install_in(host, ".local/bin/claude", "#!/bin/sh\ncase \" $* \" in *\" --setting-sources \"*) exec \"$HOME/usage-claude\" \"$@\";; esac\nexec \"$HOME/.local/bin/claude.chat\" \"$@\"\n");
 }
 

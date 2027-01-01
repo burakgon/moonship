@@ -322,6 +322,8 @@ fn a_message_that_a_typed_pi_had_taken_and_not_read_as_its_terminal_closed_is_sh
     client.until(|l| item(l, &taken).is_some_and(|i| i.contains(r#""state":"sent""#)));
     ms.ok(&["close", &id]);
     client.until(|l| item(l, &taken).is_some_and(|i| i.contains(r#""state":"failed""#)));
+    // It keeps them for the next chat before it goes.
+    assert!(client.ends(), "the chat of a closed Terminal went on");
     let (_, first) = Client::reach(&ms, &pi_terminal(&ms, &["--session", TYPED]));
     let first = first.join("\n");
     let shown = item(&first, &taken).unwrap_or_else(|| panic!("{first}"));

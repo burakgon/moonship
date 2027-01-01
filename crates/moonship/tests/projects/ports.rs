@@ -13,6 +13,15 @@ const NONE: &str = "- - -";
 /// A program that listens on a port of this computer until it is stopped.
 const SERVES: &str = "import socket,sys,time\ns=socket.socket()\ns.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\ns.bind(('127.0.0.1',int(sys.argv[1])))\ns.listen(5)\nprint('serving',flush=True)\ntime.sleep(600)";
 
+/// One test with a server on a port of its workspace at a time, here and in
+/// the window's own tests, which has this turn as well: two Cores that do not
+/// know of each other give their first workspaces the same ten.
+fn turn() -> std::fs::File {
+    let turn = std::fs::File::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/desktop/ports.rs")).unwrap();
+    turn.lock().unwrap();
+    turn
+}
+
 /// The file a Terminal wrote what it was asked into, once it is whole.
 fn read(file: &Path) -> String {
     until(|| file.exists());
@@ -132,6 +141,7 @@ fn a_port_the_person_says_wins_and_no_terminal_gets_another_ones() {
 
 #[test]
 fn a_ten_with_a_taken_port_goes_to_no_workspace_and_other_ports_can_be_asked_for() {
+    let _turn = turn();
     let host = Host::new();
     let (repo, main) = host.saved_repo();
     let (id, folder, first) = made(&host, &main, "One");

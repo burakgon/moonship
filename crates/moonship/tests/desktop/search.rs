@@ -528,6 +528,14 @@ fn the_wheel_turns_the_list_while_the_files_found_are_shown_beside_it() {
     let turn = |app: &mut App, over: [i32; 4], lines: i32| {
         app.ask(&format!("wheel {} {} {lines}", over[0] + over[2] / 2, over[1] + over[3] / 2));
     };
+    // The list at its top, where the one in front may stand at its end.
+    app.hold_list();
+    let scene = app.scene();
+    let first = scene.lines().find_map(|line| line.strip_prefix("numbered ")?.split(' ').next()).unwrap();
+    let [x, y, w, h] = rect_of(&scene, "button search ");
+    let list = [x, y + h, w, h];
+    turn(&mut app, list, 40);
+    until(|| rect_of(&app.scene(), &format!("workspace {first} "))[1] >= y + h);
     // Over the files found, they alone turn.
     let (was, at_first, panel) = (top(&mut app), found(&mut app), rect_of(&app.scene(), "panel right "));
     turn(&mut app, panel, -10);
@@ -535,8 +543,7 @@ fn the_wheel_turns_the_list_while_the_files_found_are_shown_beside_it() {
     assert_eq!(top(&mut app), was);
     // Over the list, it alone.
     let names = found(&mut app);
-    let list = rect_of(&app.scene(), "workspace local.Project-06 ");
-    turn(&mut app, list, if was > 480 { -10 } else { -4 });
+    turn(&mut app, list, -4);
     until(|| top(&mut app) < was);
     assert_eq!(found(&mut app), names);
 }

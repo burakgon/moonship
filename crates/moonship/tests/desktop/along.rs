@@ -10,10 +10,11 @@ use super::talking::{COMMAND, OPTION, RUNNING, SHIFT, composer, first_in_view, o
 use super::*;
 
 /// All that a window shows, but for how long ago something was: a minute goes
-/// by while a slow computer still puts it there.
+/// by while a slow computer still puts it there. Nor what it keeps of chats
+/// behind others, which it lets go of by itself.
 fn shows(app: &mut App) -> Vec<String> {
     let ago = |word: &str| word == "now" || word.strip_suffix('m').is_some_and(|minutes| minutes.parse::<u8>().is_ok());
-    app.scene().trim_start_matches("ok ").lines().map(|line| line.split(' ').map(|word| if ago(word) { "ago" } else { word }).collect::<Vec<_>>().join(" ")).collect()
+    app.scene().trim_start_matches("ok ").lines().filter(|line| !line.starts_with("talks-held ")).map(|line| line.split(' ').map(|word| if ago(word) { "ago" } else { word }).collect::<Vec<_>>().join(" ")).collect()
 }
 
 /// Waits until a window shows what it did, and tells what differs else.
@@ -935,6 +936,8 @@ fn a_round_trip_leaves_the_window_as_it_was() {
     see(&mut app, &format!("\npane {one} "));
     app.ask("command 40");
     see(&mut app, &format!("\nzoomed {one} "));
+    // That something is half written in the chat its row says a moment later.
+    see(&mut app, &format!("\nrow-draft local.{chat} "));
     let holds = [project(&host, "Orbit"), workspace(&host, "Orbit")];
     for holds in &holds {
         round_trip(&mut app, holds);

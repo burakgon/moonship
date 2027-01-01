@@ -160,7 +160,7 @@ fn it_is_read_as_fast_as_one_chooses() {
 fn what_is_read_goes_on_to_its_end() {
     let host = Client::new();
     play(&host, DONE);
-    let mut app = window(&host, "90");
+    let mut app = window(&host, "250");
     see(&mut app, "\ntalk-text i5 ");
     app.ask(READ);
     let mut blocks: Vec<String> = Vec::new();
@@ -185,7 +185,8 @@ fn what_folds_is_read_while_it_is_open() {
 "#;
     let host = Client::new();
     play(&host, script);
-    let mut app = window(&host, "90");
+    // Each of them is lit long enough to be seen where much runs.
+    let mut app = window(&host, "400");
     see(&mut app, "\ntalk-part-open a1 ");
     app.ask(READ);
     let mut blocks: Vec<String> = Vec::new();
@@ -318,7 +319,8 @@ fn what_is_read_elsewhere_has_a_sign_that_pauses_leads_there_and_stops_it() {
     assert_eq!(sign(&mut app), None);
     app.back_to("local.Atlas");
     until(|| sign(&mut app).is_some());
-    // The panel beside it slides in still.
+    // The chat is read, and the panel beside it slides in still.
+    see(&mut app, "\nforms strip ");
     until(|| {
         let scene = app.scene();
         let (stop, forms) = (rect_of(&scene, "aloud-sign stop "), rect_of(&scene, "forms strip "));

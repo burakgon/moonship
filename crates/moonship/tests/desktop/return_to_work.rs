@@ -321,12 +321,13 @@ fn only_close_puts_an_open_file_away() {
 fn the_keys_for_rows_and_tabs_lead_away_from_a_draft_and_back_to_it() {
     let host = Client::new();
     let mut app = start(&host);
-    // ⌘2 goes to the second row, and ⌘1 back to what was open in the first.
-    app.ask("command 28");
+    // The key of a row goes to it, and that of the other back to what was
+    // open there: ⌘1 and ⌘2, as they stand by when they were used.
+    app.back_to("local.Atlas");
     see(&mut app, "\npane 2 ");
     let scene = app.scene();
     assert!(!scene.contains("files-lines ") && !scene.contains("file discard "), "{scene}");
-    app.ask("command 27");
+    app.back_to("local.Orbit");
     see(&mut app, "files-lines 1 1 1 true");
     // With the keys for tabs, the file is the last of them.
     app.ask("command 3");

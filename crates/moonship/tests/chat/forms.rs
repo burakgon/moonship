@@ -4,8 +4,10 @@ use super::claude::{claude_chat, log, logged, quiet, send, STAND_IN};
 use super::follow::from_the_list;
 use super::*;
 
+/// What each agent was started with. What Claude Code is asked beside a
+/// conversation, as its models, which may be at any time, is none.
 fn argvs(ms: &Moonship) -> Vec<String> {
-    log(ms).lines().filter_map(|l| l.strip_prefix("argv ")).map(str::to_owned).collect()
+    log(ms).lines().filter_map(|l| l.strip_prefix("argv ")).filter(|argv| !argv.contains("--no-session-persistence")).map(str::to_owned).collect()
 }
 
 #[test]

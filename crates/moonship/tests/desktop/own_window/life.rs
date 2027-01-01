@@ -783,7 +783,12 @@ fn a_projects_own_window_goes_along_to_the_folder_it_moved_to() {
     let still = |app: &mut App, window: u32, words: &str| {
         within(app, window, |app| {
             see(app, "\nfile-tab README.md ");
-            assert_eq!(text(app), words);
+            // Until then it is the one of the workspace that was in front.
+            let mut has = String::new();
+            assert!(comes(|| {
+                has = text(app);
+                has == words
+            }), "{has:?} is not {words:?}");
         });
     };
     still(&mut app, own, "not saved");
