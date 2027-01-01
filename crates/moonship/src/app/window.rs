@@ -386,10 +386,14 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     // which opens whatever is the matter with either (ADR-0094). As a rule
     // both are done before its first picture, which has the tabs then.
     connection.brings_tabs_back();
-    let (opens, opened) = mpsc::channel();
-    let route = connection.clone();
-    std::thread::spawn(move || route.begins(|core| drop(opens.send(core))));
-    let writer = opened.recv_timeout(FIRST_PICTURE).ok().flatten();
+    let writer = {
+        let (opens, opened) = mpsc::channel();
+        let route = connection.clone();
+        std::thread::spawn(move || route.begins(|core| drop(opens.send(core))));
+        // Nobody takes one that comes after this: it ends as it is handed over,
+        // and there is another one with each time that the tabs are refused.
+        opened.recv_timeout(FIRST_PICTURE).ok().flatten()
+    };
     // On a full disk the other computers wait for room too.
     if !remote && !connection.no_room() {
         crate::bridge::renew();

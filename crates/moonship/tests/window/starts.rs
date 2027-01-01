@@ -106,6 +106,16 @@ fn tabs_that_their_core_refuses_are_asked_for_until_they_are_back_and_at_once_by
     assert!(comes(|| described_text(&mut app).contains("projects-ready")));
     assert!(!described_text(&mut app).lines().any(|line| line.starts_with("new-work")), "{}", described_text(&mut app));
     assert!(comes(|| front.met() > 2), "asked for {} times", front.met());
+    // None of the lines stays on which they were asked for: a day of this would
+    // leave the App no file to open.
+    let lines = open_sockets(&app);
+    for times in 3..6 {
+        let button = app.describe().center("button", "tabs-again");
+        app.click_at(button);
+        assert!(comes(|| front.met() > times));
+        says(&mut app, why);
+    }
+    assert!(comes(|| open_sockets(&app) <= lines), "{} lines are open, and {lines} were", open_sockets(&app));
     let button = app.describe().center("button", "tabs-again");
     app.click_at(button);
     // It is seen that the press did something, and then the same answer.
@@ -113,6 +123,12 @@ fn tabs_that_their_core_refuses_are_asked_for_until_they_are_back_and_at_once_by
     says(&mut app, why);
     front.is(Rule::Passes);
     is_as_it_was(&ms, &mut app, &id);
+}
+
+/// How many lines the App has open, to whomever.
+fn open_sockets(app: &AppWindow) -> usize {
+    let pid = app.child.id().to_string();
+    open_descriptors(&pid).iter().filter(|what| *what == "socket" || what.starts_with("->") || what.contains("core.sock")).count()
 }
 
 /// As one that came back from a copy of another computer may be.
