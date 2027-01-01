@@ -1405,7 +1405,7 @@ fn begun_before(pair: &Pair) {
     let its = |path: &std::path::PathBuf| path.extension().is_some_and(|end| end == "lock") && path.file_name().unwrap().to_string_lossy().starts_with('b');
     let locks: Vec<_> = std::fs::read_dir(pair.here.0.join("r")).unwrap().map(|entry| entry.unwrap().path()).filter(its).collect();
     let [lock] = &locks[..] else { panic!("{locks:?}") };
-    assert!(std::fs::read_to_string(lock).unwrap().starts_with(env!("CARGO_PKG_VERSION")));
+    assert!(std::fs::read_to_string(lock).unwrap().starts_with(version!()));
     std::fs::write(lock, "").unwrap();
 }
 

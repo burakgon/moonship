@@ -312,7 +312,7 @@ pub(crate) fn since(command: &Command, version: &str) -> bool {
 fn settings(path: &Path, folder: &Path) -> Option<J> {
     let mut server = Socket::connect(path).ok()?;
     let until = Instant::now() + ANSWERS;
-    let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
+    let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", version!());
     ask(&mut server, 1, "initialize", J::obj().with("clientInfo", info).with("capabilities", J::obj().with("experimentalApi", true)), until)?;
     server.say(&J::obj().with("method", "initialized").text());
     let told = ask(&mut server, 2, "config/read", J::obj().with("cwd", folder.to_str()?), until)?;

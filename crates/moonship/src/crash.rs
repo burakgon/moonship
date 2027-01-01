@@ -110,7 +110,7 @@ fn write(logs: &Path, role: &str, info: &PanicHookInfo<'_>) -> std::io::Result<(
     let said = said(info);
     let at = info.location().map_or_else(|| "a place not known".to_owned(), |l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
     let backtrace = std::backtrace::Backtrace::force_capture();
-    let report = format!("Moonship {} ({role}), process {pid}, {when} UTC\npanicked at {at}:\n{said}\n\nbacktrace:\n{backtrace}\n", env!("CARGO_PKG_VERSION"));
+    let report = format!("Moonship {} ({role}), process {pid}, {when} UTC\npanicked at {at}:\n{said}\n\nbacktrace:\n{backtrace}\n", version!());
     std::fs::write(logs.join(name), report)?;
     let mut reports: Vec<_> = std::fs::read_dir(logs)?.filter_map(Result::ok).map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "txt")).collect();
     reports.sort();

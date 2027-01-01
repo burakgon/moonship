@@ -1676,7 +1676,7 @@ impl Bar {
             };
             return Some((icon, text.as_str().into(), Notice::Update));
         }
-        self.list.unread.then(|| (Icon::Agent, concat!("What’s new in ", env!("CARGO_PKG_VERSION")).into(), Notice::News))
+        self.list.unread.then(|| (Icon::Agent, concat!("What’s new in ", version!()).into(), Notice::News))
     }
 
     /// What stays in place around the list, where each is pressed.

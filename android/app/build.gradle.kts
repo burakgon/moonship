@@ -6,7 +6,7 @@ plugins {
 }
 
 val packageVersion = rootDir.resolve("../Cargo.toml").readLines()
-    .dropWhile { it != "[workspace.package]" }.drop(1).takeWhile { !it.startsWith("[") }
+    .dropWhile { it != "[workspace.metadata]" }.drop(1).takeWhile { !it.startsWith("[") }
     .single { it.startsWith("version = ") }.substringAfter('"').substringBefore('"')
 
 // Alerts to a phone whose app is closed go by a relay and Google's push. Both are named here, by properties of the build (`-P…` or `~/.gradle/gradle.properties`), and are empty unless

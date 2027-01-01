@@ -6,6 +6,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use patience::{PATIENCE, comes, found, patience, rest};
 
+#[macro_use]
+#[path = "../src/version.rs"]
+mod version;
+
 /// The user's shell in a test: bash, reading no startup file, the
 /// system's either. A login shell that read /etc/profile would put the
 /// folders of /etc/paths.d (on a Mac Homebrew's, where the real agents may
@@ -595,7 +599,7 @@ gates=$(cat '{local}/gates' 2>/dev/null || printf '%s' "$*" | sed -n 's/.*MOONSH
         let script = std::fs::read_to_string(&ssh).unwrap();
         let (head, serve) = script.split_at(script.find("exec /usr/bin/env -i ").unwrap());
         let serve = serve.trim_end();
-        std::fs::write(&ssh, format!("{head}export BEFORE='{}'\nif [ -e \"$BEFORE\" ]; then\necho 'Moonship {version}.0' >&2\n{ask}{serve}{tell}\nelse\necho 'Moonship {}' >&2\n{serve}\nfi\n", before.display(), env!("CARGO_PKG_VERSION"))).unwrap();
+        std::fs::write(&ssh, format!("{head}export BEFORE='{}'\nif [ -e \"$BEFORE\" ]; then\necho 'Moonship {version}.0' >&2\n{ask}{serve}{tell}\nelse\necho 'Moonship {}' >&2\n{serve}\nfi\n", before.display(), version!())).unwrap();
         crate::stand_ins::ready_to_run(&ssh);
         std::fs::write(&before, "").unwrap();
         let connected = pair.here.command(&["bridge", "connect", "studio"]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).env("MOONSHIP_LINK_LOOKS_MS", looks.to_string()).output().unwrap();
@@ -1563,7 +1567,7 @@ impl App {
         #[cfg(target_os = "macos")]
         {
             let app = client.0.join("Moonship.app");
-            bundle::make_bundle(&app, env!("CARGO_PKG_VERSION"), bundle::BUNDLE_ID);
+            bundle::make_bundle(&app, version!(), bundle::BUNDLE_ID);
             let mut command = Command::new(app.join("Contents/MacOS/moonship"));
             let like = client.command(args);
             command.args(like.get_args());

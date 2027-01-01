@@ -462,7 +462,7 @@ fn after_an_update_a_conversation_followed_by_the_old_version_is_followed_by_the
     let ms = agents();
     let id = claude_terminal(&ms);
     // A newer one, one of this version and a chat's own program stay.
-    for (version, follows) in [("99.0.0", true), (env!("CARGO_PKG_VERSION"), true), ("0.19.0", false)] {
+    for (version, follows) in [("99.0.0", true), (version!(), true), ("0.19.0", false)] {
         let told = another(&ms, &id, version, follows);
         let (_, first) = Client::reach(&ms, &id);
         assert_eq!(field(&first[0], "version").as_deref(), Some(version), "{first:?}");
@@ -470,7 +470,7 @@ fn after_an_update_a_conversation_followed_by_the_old_version_is_followed_by_the
     }
     let told = another(&ms, &id, "0.19.0", true);
     let (_, first) = Client::reach(&ms, &id);
-    assert_eq!(field(&first[0], "version").as_deref(), Some(env!("CARGO_PKG_VERSION")), "{first:?}");
+    assert_eq!(field(&first[0], "version").as_deref(), Some(version!()), "{first:?}");
     assert!(first.join("\n").contains("begun in the terminal"), "{first:?}");
     assert_eq!(told.load(Ordering::Relaxed), 1);
 }
@@ -2501,7 +2501,7 @@ fn a_follower_of_before_gives_way_to_a_client_only_while_it_holds_nothing() {
     say(&ms, &id, "status idle", "told", 2);
     std::thread::sleep(Duration::from_millis(1500));
     let (_, again) = Client::reach(&ms, &id);
-    assert!(again[0].contains(&format!(r#""version":"{}""#, env!("CARGO_PKG_VERSION"))), "{}", again[0]);
+    assert!(again[0].contains(&format!(r#""version":"{}""#, version!())), "{}", again[0]);
     let deadline = patience();
     while old.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline, "the follower of before stayed");

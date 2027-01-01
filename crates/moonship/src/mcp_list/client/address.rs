@@ -43,7 +43,7 @@ impl<'a> Address<'a> {
             call = call.header(name, value);
         }
         if !self.has("User-Agent") {
-            call = call.header("User-Agent", concat!("moonship/", env!("CARGO_PKG_VERSION")));
+            call = call.header("User-Agent", concat!("moonship/", version!()));
         }
         if !self.version.is_empty() {
             call = call.header("MCP-Protocol-Version", &self.version);

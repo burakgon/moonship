@@ -264,7 +264,7 @@ fn serve(shared: &Shared, stream: UnixStream, wake: &dyn Fn()) -> String {
     let since = shared.since.lock().map(|s| s.clone()).unwrap_or_default();
     let mut hello = J::obj()
         .with("hello", 1u64)
-        .with("app", format!("{} {}", if cfg!(target_os = "linux") { "linux" } else { "mac" }, env!("CARGO_PKG_VERSION")))
+        .with("app", format!("{} {}", if cfg!(target_os = "linux") { "linux" } else { "mac" }, version!()))
         .with("by", signed())
         .with("last", shared.last as u64)
         .with("around", true)

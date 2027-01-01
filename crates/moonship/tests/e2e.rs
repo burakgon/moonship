@@ -9,6 +9,10 @@ use std::time::{Duration, Instant};
 
 use patience::{PATIENCE, at_once, comes, patience, rest};
 
+#[macro_use]
+#[path = "../src/version.rs"]
+mod version;
+
 const SYSTEM_FONT_SETTING: &str = if cfg!(target_os = "linux") { "font = monospace" } else { "font = SF Mono" };
 /// Talking's lines, by default: on a Mac the Mac's own recognizer hears;
 /// on Linux nobody is chosen yet (voice, 0.30).
@@ -1024,7 +1028,7 @@ fn a_crash_leaves_a_report_of_what_went_wrong_in_the_users_logs() {
     // What it is, what it said, where; then how it got there.
     let mut lines = report.lines();
     let first = lines.next().unwrap();
-    assert!(first.starts_with(&format!("Moonship {} (app), process ", env!("CARGO_PKG_VERSION"))) && first.ends_with(" UTC"), "{first}");
+    assert!(first.starts_with(&format!("Moonship {} (app), process ", version!())) && first.ends_with(" UTC"), "{first}");
     assert!(names[0].ends_with(".txt") && names[0].contains("-app-"), "{names:?}");
     assert!(report.contains("panicked at crates/moonship/src/") && report.contains("a crash MOONSHIP_CRASH asked for"), "{report}");
     assert!(report.contains("backtrace"), "{report}");
@@ -1381,6 +1385,16 @@ fn open_descriptors(pid: &str) -> Vec<String> {
     let mut open: Vec<String> = lines.iter().enumerate().filter(|(_, line)| numbered(line)).map(|(at, _)| lines.get(at + 1).and_then(|name| name.strip_prefix('n')).unwrap_or_default().split("->").next().unwrap_or_default().to_owned()).collect();
     open.sort_unstable();
     open
+}
+
+/// The engine has no number of its own: the program it is in tells it.
+#[test]
+fn a_terminal_that_is_asked_for_its_name_says_which_moonship_it_is() {
+    let ms = Moonship::new();
+    let name = format!("ghostty (Moonship {})", version!());
+    let script = format!("stty raw -echo; printf '\\033[>q'; r=$(dd bs=1 count={} 2>/dev/null); stty sane; printf '%s' \"$r\" | tr -d '\\033'; exec sleep 600", name.len() + 6);
+    let id = ms.open(&["sh", "-c", &script]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains(&name)));
 }
 
 #[test]
@@ -13592,7 +13606,7 @@ fn the_bundle_holds_the_app_signed_and_the_app_in_it_knows_it() {
     let plist = bundle.join("Contents/Info.plist");
     let key = |name: &str| String::from_utf8(Command::new("plutil").args(["-extract", name, "raw", plist.to_str().unwrap()]).output().unwrap().stdout).unwrap().trim().to_owned();
     assert_eq!((key("CFBundleIdentifier"), key("CFBundleExecutable"), key("CFBundlePackageType")), ("com.bgnresearch.moonship".into(), "moonship".into(), "APPL".into()));
-    assert_eq!(key("CFBundleShortVersionString"), env!("CARGO_PKG_VERSION"));
+    assert_eq!(key("CFBundleShortVersionString"), version!());
     // Its icon: the layers macOS draws in every appearance, and the flat
     // one for where it cannot.
     assert_eq!((key("CFBundleIconName"), key("CFBundleIconFile")), ("Moonship".into(), "Moonship".into()));
@@ -15561,7 +15575,7 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
     let ms = Moonship::new();
     let applications = ms.dir.join("Applications");
     let installed = applications.join("Moonship.app");
-    let current = env!("CARGO_PKG_VERSION");
+    let current = version!();
     make_bundle(&installed, current, BUNDLE_ID);
     let binary = installed.join("Contents/MacOS/moonship");
     let release = ms.dir.join("release");
@@ -15680,7 +15694,7 @@ fn an_update_takes_the_place_of_the_app_and_every_terminal_lives_on() {
 fn an_update_asked_for_from_elsewhere_is_brought_by_the_core_and_the_window_goes_on_as_it_by_itself() {
     let ms = Moonship::new();
     let installed = ms.dir.join("Applications/Moonship.app");
-    make_bundle(&installed, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+    make_bundle(&installed, version!(), BUNDLE_ID);
     let binary = installed.join("Contents/MacOS/moonship");
     let release = ms.dir.join("release");
     std::fs::create_dir_all(&release).unwrap();
@@ -15782,7 +15796,7 @@ fn a_program_alone_becomes_the_next_version_by_a_signed_list_and_every_terminal_
     // A list that somebody changed brings nothing.
     let (ok, said) = run(&["update"]);
     assert!(!ok && said.contains("not signed as Moonship"), "{said}");
-    assert!(version().contains(env!("CARGO_PKG_VERSION")));
+    assert!(version().contains(version!()));
 
     std::fs::write(list, include_str!("data/alone/servers.txt")).unwrap();
     let (ok, said) = run(&["update", "--check"]);
@@ -15807,7 +15821,7 @@ fn the_updater_uses_only_the_delta_and_falls_back_to_xz_then_zip() {
     use std::path::Path;
     let ms = Moonship::new();
     let installed = ms.dir.join("Applications/Moonship.app");
-    let current = env!("CARGO_PKG_VERSION");
+    let current = version!();
     let release = ms.dir.join("release");
     let next = release.join("Moonship.app");
     let binary = installed.join("Contents/MacOS/moonship");
@@ -15934,9 +15948,9 @@ fn installed_release_notes_work_offline_keep_focus_and_remember_the_read_version
     // Whoever begins with this version has nothing to catch up on. Whoever
     // had another one is told, also if it never kept which: before 0.17
     // that was kept only once the notes had been read.
-    let news = concat!("What’s new in ", env!("CARGO_PKG_VERSION"));
+    let news = concat!("What’s new in ", version!());
     let read = ms.dir.join("state/release-read");
-    assert_eq!(std::fs::read_to_string(&read).unwrap(), env!("CARGO_PKG_VERSION"));
+    assert_eq!(std::fs::read_to_string(&read).unwrap(), version!());
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("pane", &id).is_some());
     app.settles();
@@ -15959,7 +15973,7 @@ fn installed_release_notes_work_offline_keep_focus_and_remember_the_read_version
     assert!(app.ask("menus").contains("What’s New"));
     app.click_at(shown.center("button", "notice"));
     let notes = app.describe_until(|d| d.find("notes", "installed").is_some());
-    assert!(notes.find("release", env!("CARGO_PKG_VERSION")).is_some());
+    assert!(notes.find("release", version!()).is_some());
     assert!(notes.find("notes", "install").is_none());
     assert_eq!(app.ask("links").trim(), "ok");
     app.click_at(notes.center("notes", "github"));
@@ -16004,7 +16018,7 @@ fn an_external_update_explains_both_versions_without_interrupting_a_draft() {
     write_settings(&ms, "updates = off\n");
     let installed = ms.dir.join("Applications/Moonship.app");
     let binary = installed.join("Contents/MacOS/moonship");
-    let current = env!("CARGO_PKG_VERSION");
+    let current = version!();
     make_bundle(&installed, current, BUNDLE_ID);
     let env = [
         ("MOONSHIP_UPDATE_FEED", format!("file://{}/offline", ms.dir.display())),
@@ -16054,7 +16068,7 @@ fn the_cli_handoff_retires_a_pending_offer_without_a_focus_change_and_restart_re
     let ms = Moonship::new();
     let installed = ms.dir.join("Applications/Moonship.app");
     let binary = installed.join("Contents/MacOS/moonship");
-    make_bundle(&installed, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+    make_bundle(&installed, version!(), BUNDLE_ID);
     let release = ms.dir.join("release");
     publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
     let env = [
@@ -16089,7 +16103,7 @@ fn quitting_an_old_window_cannot_install_over_a_newer_app() {
     let ms = Moonship::new();
     let installed = ms.dir.join("Applications/Moonship.app");
     let binary = installed.join("Contents/MacOS/moonship");
-    make_bundle(&installed, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+    make_bundle(&installed, version!(), BUNDLE_ID);
     let release = ms.dir.join("release");
     publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
     let env = [
@@ -16111,7 +16125,7 @@ fn quitting_an_old_window_cannot_install_over_a_newer_app() {
 #[test]
 fn an_update_that_came_before_a_restart_does_not_come_again() {
     let ms = Moonship::new();
-    let current = env!("CARGO_PKG_VERSION");
+    let current = version!();
     let installed = ms.dir.join("Applications/Moonship.app");
     make_bundle(&installed, current, BUNDLE_ID);
     let came = ms.dir.join("home/Library/Caches/com.bgnresearch.moonship/updates/99.0.0/unpacked/Moonship.app");
@@ -16139,7 +16153,7 @@ fn a_newly_installed_core_retires_only_older_queued_apps() {
     let ms = Moonship::new();
     let installed = ms.dir.join("Applications/Moonship.app");
     let binary = installed.join("Contents/MacOS/moonship");
-    let current = env!("CARGO_PKG_VERSION");
+    let current = version!();
     make_bundle(&installed, current, BUNDLE_ID);
     let output = ms.command_from(&binary, &["open", "--", "sh", "-c", "echo before; exec sleep 600"]).output().unwrap();
     let id = String::from_utf8(output.stdout).unwrap().trim().to_owned();
@@ -16168,7 +16182,7 @@ fn a_newly_installed_core_retires_only_older_queued_apps() {
 fn the_app_reviews_an_update_before_installing_it_and_preserves_install_at_quit() {
     let ms = Moonship::new();
     let installed = ms.dir.join("Applications/Moonship.app");
-    let current = env!("CARGO_PKG_VERSION");
+    let current = version!();
     make_bundle(&installed, current, BUNDLE_ID);
     let binary = installed.join("Contents/MacOS/moonship");
     let release = ms.dir.join("release");
@@ -16973,7 +16987,7 @@ fn a_terminal_shown_while_the_window_is_off_screen_is_not_seen() {
     #[cfg(target_os = "macos")]
     let mut app = {
         let bundle = ms.dir.join("Moonship.app");
-        make_bundle(&bundle, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+        make_bundle(&bundle, version!(), BUNDLE_ID);
         AppWindow::open_app_from(&ms, &bundle.join("Contents/MacOS/moonship"), &[])
     };
     #[cfg(target_os = "linux")]
@@ -17085,7 +17099,7 @@ fn an_alert_while_the_window_is_behind_posts_a_notification_and_clears_when_atte
     //    notifications, behaves as today.
     for (dir_name, ident) in [("Wrong.app", "com.example.other"), ("NotAnApp", BUNDLE_ID)] {
         let wrong = ms.dir.join(dir_name);
-        make_bundle(&wrong, env!("CARGO_PKG_VERSION"), ident);
+        make_bundle(&wrong, version!(), ident);
         let mut other = AppWindow::open_app_from(&ms, &wrong.join("Contents/MacOS/moonship"), &[]);
         other.describe_until(|d| d.find("pane", &shell).is_some());
         other.hears_of_all();
@@ -17102,7 +17116,7 @@ fn an_alert_while_the_window_is_behind_posts_a_notification_and_clears_when_atte
     //    control mode: never touches UNUserNotificationCenter, records every
     //    post, removal, auth transition and click.
     let bundle = ms.dir.join("Moonship.app");
-    make_bundle(&bundle, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+    make_bundle(&bundle, version!(), BUNDLE_ID);
     let resources = bundle.join("Contents/Resources");
     std::fs::create_dir_all(&resources).unwrap();
     for name in ["blocked", "done", "error"] {
@@ -17270,7 +17284,7 @@ fn an_alert_while_the_window_is_behind_posts_a_notification_and_clears_when_atte
     ms.ok(&["write", &a, "\r"]);
     wait_for_status(&ms, &a, "working");
     let no_wav = ms.dir.join("NoWav.app");
-    make_bundle(&no_wav, env!("CARGO_PKG_VERSION"), BUNDLE_ID);
+    make_bundle(&no_wav, version!(), BUNDLE_ID);
     let mut fallback = AppWindow::open_app_from(&ms, &no_wav.join("Contents/MacOS/moonship"), &[]);
     fallback.describe_until(|d| d.find("pane", &b).is_some());
     fallback.hears_of_all();

@@ -649,7 +649,7 @@ fn program(start: Start) -> Result<(), String> {
                 .with("name", name)
                 .with("folder", head.str("folder").unwrap_or(&folder))
                 .with("session", head.str("session").unwrap_or_default())
-                .with("version", env!("CARGO_PKG_VERSION"))
+                .with("version", version!())
                 .with("created", js::now_ms())
                 .with("play", true);
             (talk::Talk::create(&chat, head)?, Box::new(player))
@@ -773,7 +773,7 @@ fn program(start: Start) -> Result<(), String> {
                     }
                     Box::new(acp)
                 }
-                Some(agent) => return Err(format!("Moonship {} cannot go on with a chat with {agent}", env!("CARGO_PKG_VERSION"))),
+                Some(agent) => return Err(format!("Moonship {} cannot go on with a chat with {agent}", version!())),
                 None => return Err("this conversation names no agent".into()),
             };
             (talk, driver)
@@ -789,7 +789,7 @@ fn program(start: Start) -> Result<(), String> {
                 .with("name", "Codex")
                 .with("folder", folder.as_str())
                 .with("session", session.as_str())
-                .with("version", env!("CARGO_PKG_VERSION"))
+                .with("version", version!())
                 .with("created", js::now_ms());
             for (id, chosen) in [("model", &new.model), ("effort", &new.effort), ("mode", &new.mode)] {
                 if let Some(chosen) = chosen {
@@ -836,7 +836,7 @@ fn program(start: Start) -> Result<(), String> {
                 .with("name", "Pi")
                 .with("folder", folder.as_str())
                 .with("session", session.as_str())
-                .with("version", env!("CARGO_PKG_VERSION"))
+                .with("version", version!())
                 .with("created", js::now_ms());
             for (id, chosen) in [("model", &new.model), ("effort", &new.effort)] {
                 if let Some(chosen) = chosen {
@@ -887,7 +887,7 @@ fn program(start: Start) -> Result<(), String> {
                 .with("name", drive::acp::Acp::name(new.agent))
                 .with("folder", folder.as_str())
                 .with("session", session.as_str())
-                .with("version", env!("CARGO_PKG_VERSION"))
+                .with("version", version!())
                 .with("created", js::now_ms());
             for (id, chosen) in [("model", &new.model), ("effort", &new.effort), ("mode", &new.mode)] {
                 if let Some(chosen) = chosen {
@@ -966,7 +966,7 @@ fn program(start: Start) -> Result<(), String> {
                 .with("name", "Claude Code")
                 .with("folder", folder.as_str())
                 .with("session", session.as_str())
-                .with("version", env!("CARGO_PKG_VERSION"))
+                .with("version", version!())
                 .with("created", js::now_ms());
             if let Some(fork) = &whole {
                 head.set("fork", fork.json());
@@ -1141,7 +1141,7 @@ fn follow(terminal: &str) -> Result<(), String> {
         .with("name", name)
         .with("folder", folder)
         .with("session", session)
-        .with("version", env!("CARGO_PKG_VERSION"))
+        .with("version", version!())
         .with("created", js::now_ms());
     let fleeting = path.with_file_name(format!("follow-{}.jsonl", std::process::id()));
     let talk = talk::Talk::fleeting(&chat, head, &fleeting)?;
@@ -1640,7 +1640,7 @@ fn hello(stream: UnixStream, last: usize) -> Result<Line, String> {
 fn hello_as(stream: UnixStream, last: usize, by: &str, inside: bool) -> Result<Line, String> {
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
     let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
-    let hello = J::obj().with("hello", 1u64).with("app", format!("cli {}", env!("CARGO_PKG_VERSION"))).with("by", by).with("last", last);
+    let hello = J::obj().with("hello", 1u64).with("app", format!("cli {}", version!())).with("by", by).with("last", last);
     // In a Terminal it says so first: then it may read, send and stop only.
     if inside {
         writer.write_all(b"{\"inside\":true}\n").map_err(|e| e.to_string())?;

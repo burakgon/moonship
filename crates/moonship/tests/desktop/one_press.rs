@@ -11,7 +11,7 @@ use super::versions::{codex, guarded, open_page};
 use super::*;
 use std::time::{Duration, Instant};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = version!();
 
 /// This computer, and others with the number of a Terminal in each that has a
 /// program at work.

@@ -46,7 +46,7 @@ TRUST = ('identifier "com.bgnresearch.moonship" and anchor apple generic and cer
 PYTHON = "/usr/bin/python3"
 ME = pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir)
 # All that a version's commit changes (tools/version.py). What was tried on the commit under it counts for it as well.
-NUMBERS = {"CHANGELOG.md", "Cargo.toml", "Cargo.lock", "android/app/build.gradle.kts", "mobile/project.yml", "docs/survives.md"}
+NUMBERS = {"CHANGELOG.md", "Cargo.toml", "crates/moonship/src/version.rs", "android/app/build.gradle.kts", "mobile/project.yml", "docs/survives.md"}
 
 # The static programs, for whatever Linux there is: both packages have their list in them, and wait for it.
 PROGRAMS = """

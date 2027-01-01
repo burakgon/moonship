@@ -4,7 +4,7 @@
 use super::computers_card::{line, saved, says};
 use super::*;
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = version!();
 
 /// The line to the other computer. Cut off, what runs there comes to the end
 /// of its input, as it does when an SSH connection ends. A file `slow` there

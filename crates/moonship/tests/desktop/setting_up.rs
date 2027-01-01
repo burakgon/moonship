@@ -234,7 +234,7 @@ fn one_that_is_away_one_with_an_earlier_moonship_and_one_that_fails_are_each_tol
     let mut app = lab.window();
     // One with an earlier Moonship tells nothing of its agents: the line
     // about that comes first, and this one after it.
-    foot_says(&mut app, &format!("Update barn · {}", env!("CARGO_PKG_VERSION")));
+    foot_says(&mut app, &format!("Update barn · {}", version!()));
     app.click("button others-away");
     foot_says(&mut app, "Set Up Agents on 2 Computers");
     app.click("button others");

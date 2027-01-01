@@ -7,7 +7,7 @@ use crate::directory;
 use crate::json::quoted;
 use crate::wire::{Reader, Reply, Request, Writer};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = version!();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {

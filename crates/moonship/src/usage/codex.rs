@@ -38,7 +38,7 @@ impl Server {
                 Server::Own(Run::start(command, parent, true)?.most(most))
             }
         };
-        let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
+        let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", version!());
         let hello = J::obj().with("clientInfo", info).with("capabilities", J::obj().with("experimentalApi", true));
         if server.ask(1, "initialize", Some(hello), until, limit)?.is_err() {
             return Err(Problem::Failed(format!("{TITLE}'s server did not take Moonship as a client.")));

@@ -92,7 +92,7 @@ impl Call {
         let call = J::obj().with("given", given).with("result", self.result.clone());
         // No sign in it ends the script it stands in, or begins a tag.
         let word = |it: &J| it.text().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
-        let words = format!("{BEGINS}{page}{ENDS}\n<script>{HOST}({}, {}, {})</script>\n", word(&J::from(self.tool.as_str())), word(&J::from(env!("CARGO_PKG_VERSION"))), word(&call));
+        let words = format!("{BEGINS}{page}{ENDS}\n<script>{HOST}({}, {}, {})</script>\n", word(&J::from(self.tool.as_str())), word(&J::from(version!())), word(&call));
         (words.len() <= MOST + HOST.len()).then_some(words)
     }
 }

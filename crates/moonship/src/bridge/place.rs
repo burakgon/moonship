@@ -191,17 +191,17 @@ impl Servers {
             return if whole(&path) { Ok(path) } else { Err("The program to put there is damaged.".into()) };
         }
         let folder = update::cache().parent().ok_or("no cache folder")?.join("servers");
-        let version = folder.join(env!("CARGO_PKG_VERSION"));
+        let version = folder.join(version!());
         let path = version.join(&file);
         if whole(&path) {
             return Ok(path);
         }
         // Those of other versions are of no more use.
-        for other in fs::read_dir(&folder).into_iter().flatten().flatten().filter(|other| other.file_name() != env!("CARGO_PKG_VERSION")) {
+        for other in fs::read_dir(&folder).into_iter().flatten().flatten().filter(|other| other.file_name() != version!()) {
             let _ = fs::remove_dir_all(other.path());
         }
         fs::DirBuilder::new().recursive(true).mode(0o700).create(&version).map_err(|e| e.to_string())?;
-        let url = format!("{RELEASES}/v{}/{file}", env!("CARGO_PKG_VERSION"));
+        let url = format!("{RELEASES}/v{}/{file}", version!());
         once(&path, &Wanted { url: &url, protocols: "=https", size, quiet: QUIET }, whole, stop, tell)
     }
 }

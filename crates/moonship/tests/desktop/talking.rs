@@ -6899,7 +6899,7 @@ fn a_followed_chat_of_before_with_a_card_open_keeps_it_as_a_window_of_this_versi
     // without having been left, and goes on with the whole conversation and
     // with the words in its field.
     until(|| old.try_wait().unwrap().is_some());
-    until(|| told_version(&sock).as_deref() == Some(env!("CARGO_PKG_VERSION")));
+    until(|| told_version(&sock).as_deref() == Some(version!()));
     say("told to the newer one", "You said: told to the newer one");
     see(&mut app, "You said: told to the newer one");
     see(&mut app, "You said: begun in a terminal");

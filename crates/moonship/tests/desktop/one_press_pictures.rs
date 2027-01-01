@@ -76,7 +76,7 @@ fn pictures_of_one_press_over_the_list() {
     app.ask("resize 1280 800");
     app.ask("computers");
     says(&mut app, "computers-update-all", "Update 5 Computers");
-    tells(&mut app, &format!("Update 5 Computers · {}", env!("CARGO_PKG_VERSION")));
+    tells(&mut app, &format!("Update 5 Computers · {}", version!()));
     pictures.take(&mut app, "list-offer");
     app.click("computers-update-all");
     until(|| app.scene().matches("Installing… ").count() == 4);
@@ -99,7 +99,7 @@ fn pictures_of_the_line_in_the_sidebar() {
     let lab = Several::behind(&["attic", "studio"]);
     many_projects(&lab.here);
     ["attic", "studio"].iter().for_each(|name| lab.has(name, "holds", true));
-    let version = env!("CARGO_PKG_VERSION");
+    let version = version!();
     // Somebody who has not read yet what is new in this one.
     std::fs::write(lab.here.0.join("state/release-read"), "0.1.0").unwrap();
     let mut app = window(&lab.here);
@@ -126,7 +126,7 @@ fn pictures_of_one_with_a_long_name() {
     let lab = Several::behind(&["the-workshop-over-the-old-garage"]);
     let mut app = window(&lab.here);
     app.ask("resize 1280 800");
-    tells(&mut app, &format!("Update the-workshop-over-the-old-garage · {}", env!("CARGO_PKG_VERSION")));
+    tells(&mut app, &format!("Update the-workshop-over-the-old-garage · {}", version!()));
     pictures.take(&mut app, "long-offer");
     app.ask("computers");
     says(&mut app, "computers-row the-workshop-over-the-old-garage", "Online · Moonship 0.5.0");
@@ -172,7 +172,7 @@ fn pictures_of_the_command_in_search() {
     let lab = Several::behind(&["attic", "studio"]);
     let mut app = window(&lab.here);
     app.ask("resize 1280 800");
-    tells(&mut app, &format!("Update 2 Computers · {}", env!("CARGO_PKG_VERSION")));
+    tells(&mut app, &format!("Update 2 Computers · {}", version!()));
     app.ask("command 57");
     app.ask("commit update");
     std::thread::sleep(Duration::from_millis(400));

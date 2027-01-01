@@ -127,7 +127,7 @@ pub(super) fn preview(version: Version, bytes: Option<Vec<u8>>) -> Preview {
 /// Whether this version came since the user was last told what is new. To
 /// whoever opens Moonship for the first time everything is.
 pub(super) fn unread() -> bool {
-    last_read().is_some_and(|version| version != env!("CARGO_PKG_VERSION"))
+    last_read().is_some_and(|version| version != version!())
 }
 
 fn last_read() -> Option<String> {
@@ -150,7 +150,7 @@ pub(super) fn mark_read() {
     if let Some(path) = restore::path() {
         let _ = restore::write(
             &path.with_file_name("release-read"),
-            env!("CARGO_PKG_VERSION").as_bytes(),
+            version!().as_bytes(),
         );
     }
 }
@@ -169,7 +169,7 @@ mod tests {
         let export = std::process::Command::new("python3")
             .arg("-I")
             .arg(root.join("tools/release-notes.py"))
-            .arg(env!("CARGO_PKG_VERSION"))
+            .arg(version!())
             .output()
             .unwrap();
         assert!(export.status.success());
@@ -209,10 +209,17 @@ mod tests {
         // Whoever updates reads them first in the Moonship they still have,
         // and one of before 0.25 shows every asterisk and backtick.
         let newest = CHANGELOG.split("\n## ").nth(1).unwrap();
-        assert!(newest.starts_with(env!("CARGO_PKG_VERSION")), "{}", &newest[..20]);
+        assert!(newest.starts_with(version!()), "{}", &newest[..20]);
         for line in newest.lines() {
             assert!(!line.contains("**") && !line.contains('`'), "{line}");
         }
+    }
+
+    #[test]
+    fn the_program_has_the_number_of_its_workspace() {
+        // The packages and the phones take it from there, the program from version.rs.
+        let workspace = include_str!("../../../../Cargo.toml");
+        assert!(workspace.contains(&format!("\n[workspace.metadata]\nversion = \"{}\"\n", version!())), "{}", version!());
     }
 
     #[test]

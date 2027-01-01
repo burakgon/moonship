@@ -304,7 +304,7 @@ fn told(states: &[PathBuf], of: Option<&str>, record: Option<impl Read>, asked: 
             let words = found.words.trim_start_matches('\u{feff}');
             let pictures = Pictures::of(words, &folder, home.as_deref());
             // Of all it is made of, what this version puts around it too.
-            let made = [words, &pictures.mark(), env!("CARGO_PKG_VERSION")].join("\0");
+            let made = [words, &pictures.mark(), version!()].join("\0");
             let stamp: String = crate::sys::sha256(made.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect();
             if asked.have.as_deref() == Some(stamp.as_str()) {
                 return answer.with("stamp", stamp).with("same", true);

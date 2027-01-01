@@ -545,7 +545,7 @@ mod tests {
         assert!(Version([0, 10, 0]) > Version([0, 9, 9]));
         assert!(Version([1, 0, 0]) > Version([0, 99, 99]));
         assert_eq!(Version([0, 10, 2]).to_string(), "0.10.2");
-        assert_eq!(Version::current().to_string(), env!("CARGO_PKG_VERSION"));
+        assert_eq!(Version::current().to_string(), version!());
     }
 
     #[test]

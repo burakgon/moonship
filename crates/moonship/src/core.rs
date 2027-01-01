@@ -1981,7 +1981,7 @@ impl Core {
             Request::Who { pid } => Reply::Text { text: self.who(Some(pid)).word() },
             // Asked by this computer's App as it starts: one of a newer
             // version hands this Core off to its own file (`forward`).
-            Request::CoreVersion => Reply::Text { text: env!("CARGO_PKG_VERSION").into() },
+            Request::CoreVersion => Reply::Text { text: version!().into() },
             // Heard by the bridge at this end, beside the Core: a recording
             // and a service are seconds of work the Core never waits on.
             Request::Voice { .. } => Reply::Failed { reason: "Talking is heard by another computer through its bridge.".into() },
@@ -4100,7 +4100,7 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     env.push(("TERM".into(), "xterm-256color".into()));
     env.push(("COLORTERM".into(), "truecolor".into()));
     env.push(("TERM_PROGRAM".into(), "Moonship".into()));
-    env.push(("TERM_PROGRAM_VERSION".into(), env!("CARGO_PKG_VERSION").into()));
+    env.push(("TERM_PROGRAM_VERSION".into(), version!().into()));
     // Agents that draw pictures among their lines, where a terminal shows
     // them: Pi asks no terminal and knows those it does by their names;
     // Claude Code has them off here and there. What the person says goes

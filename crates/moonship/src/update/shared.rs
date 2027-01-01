@@ -35,7 +35,7 @@ impl Version {
 
     /// This binary's.
     pub fn current() -> Version {
-        Version::parse(env!("CARGO_PKG_VERSION")).expect("the crate's version is three numbers")
+        Version::parse(version!()).expect("the crate's version is three numbers")
     }
 }
 

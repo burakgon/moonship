@@ -514,6 +514,7 @@ fn replies(s: &mut Screen) -> Vec<u8> {
 
 #[test]
 fn queries_are_answered_as_events_the_way_xterm_answers_them() {
+    vt::set_version("1.2.3");
     let cases: [(&[u8], &[u8]); 9] = [
         // Primary device attributes: a VT220 with ANSI colors.
         (b"\x1b[c", b"\x1b[?62;22c"),
@@ -531,7 +532,7 @@ fn queries_are_answered_as_events_the_way_xterm_answers_them() {
         (b"\x1b[5n\x1b[6n", b"\x1b[0n\x1b[1;1R"),
         // XTVERSION: programs draw images only on terminals they know by
         // the first word.
-        (b"\x1b[>q", concat!("\x1bP>|ghostty (Moonship ", env!("CARGO_PKG_VERSION"), ")\x1b\\").as_bytes()),
+        (b"\x1b[>q", b"\x1bP>|ghostty (Moonship 1.2.3)\x1b\\"),
     ];
     for (bytes, reply) in cases {
         let mut s = screen(10, 5, bytes);

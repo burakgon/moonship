@@ -16,7 +16,6 @@ tools/survives.sh --write tries them and writes both.
 import argparse, datetime, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CRATES = ("desktop", "macos", "moonship", "moonship-mobile", "setup", "vt")
 ROWS, BYTES, LINE, HEADING = 96, 32768, 768, 100
 
 
@@ -106,12 +105,7 @@ def main():
 
     texts, was = {}, re.escape(old)
     swap(texts, "Cargo.toml", rf'^version = "{was}"$', f'version = "{new}"')
-    texts["Cargo.lock"] = lock = read("Cargo.lock")
-    here = [name for name in CRATES if f'\nname = "{name}"\nversion = "{old}"\n' in lock]
-    if not {"moonship", "vt"} <= set(here):
-        raise Refused("Cargo.lock does not have the crates at the version before")
-    for name in here:
-        swap(texts, "Cargo.lock", rf'^name = "{name}"\nversion = "{was}"$', f'name = "{name}"\nversion = "{new}"')
+    swap(texts, "crates/moonship/src/version.rs", rf'^        "{was}" // version$', f'        "{new}" // version')
     swap(texts, "mobile/project.yml", rf'MARKETING_VERSION: "{was}"', f'MARKETING_VERSION: "{new}"')
     iphone = number(texts, "mobile/project.yml", r'CURRENT_PROJECT_VERSION: "(\d+)"', asked.iphone)
     android = number(texts, "android/app/build.gradle.kts", r"versionCode = (\d+)\b", asked.android)

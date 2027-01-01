@@ -2273,7 +2273,7 @@ impl SettingsScreen {
         match row {
             Row::Advanced => (!self.advanced).then(|| ("Models and keys, silence, tidying, your words".into(), false)),
             Row::Setup => self.set_up.clone(),
-            Row::Version => Some((env!("CARGO_PKG_VERSION").to_owned(), false)),
+            Row::Version => Some((version!().to_owned(), false)),
             _ => None,
         }
     }
@@ -4777,7 +4777,7 @@ mod tests {
             assert!(form.feet.is_empty());
         }
         let said = card.describe(&now(&settings), (1280, 800), 1.);
-        assert_eq!(said.matches(env!("CARGO_PKG_VERSION")).count(), 1, "{said}");
+        assert_eq!(said.matches(version!()).count(), 1, "{said}");
         assert!(said.contains("\nsetting-version state ") && said.contains(" Check for Updates\n"), "{said}");
         // Search finds it by Moonship's name too.
         assert!(Row::Version.rank("moonship", &settings) > 0);

@@ -245,7 +245,7 @@ fn about(s: &State) {
     unsafe {
         let dialog = gtk_about_dialog_new();
         gtk_about_dialog_set_program_name(dialog, c"Moonship".as_ptr());
-        gtk_about_dialog_set_version(dialog, name(env!("CARGO_PKG_VERSION")).as_ptr());
+        gtk_about_dialog_set_version(dialog, name(VERSION.get()).as_ptr());
         gtk_about_dialog_set_comments(
             dialog,
             c"A home for terminals and the coding agents that run in them.".as_ptr(),

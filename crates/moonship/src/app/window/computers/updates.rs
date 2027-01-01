@@ -96,7 +96,7 @@ impl Fleet {
         if !updated.is_empty() && self.updates.over.is_some_and(|over| now.saturating_duration_since(over) < TOLD) {
             return Some(Others::Updated(updated));
         }
-        let away = *self.updates.away.get_or_insert_with(|| put_away().and_then(|path| std::fs::read_to_string(path).ok()).is_some_and(|version| version == env!("CARGO_PKG_VERSION")));
+        let away = *self.updates.away.get_or_insert_with(|| put_away().and_then(|path| std::fs::read_to_string(path).ok()).is_some_and(|version| version == version!()));
         let left: Vec<String> = self.updates.offered.iter().filter(|name| !itself.contains(name)).cloned().collect();
         (!waits && !away && !left.is_empty()).then_some(Others::Behind(left))
     }
@@ -174,7 +174,7 @@ impl Viewer {
                 self.fleet.updates.round.clear();
                 self.fleet.updates.away = Some(true);
                 if let Some(path) = put_away()
-                    && let Err(e) = crate::restore::write(&path, env!("CARGO_PKG_VERSION").as_bytes())
+                    && let Err(e) = crate::restore::write(&path, version!().as_bytes())
                 {
                     eprintln!("moonship: {}: {e}", path.display());
                 }
@@ -198,8 +198,8 @@ impl Viewer {
         let which = |names: &[String]| names.iter().map(|name| crate::app::text_field::visible(name)).collect::<Vec<_>>().join(", ");
         let about = match behind.as_slice() {
             [] => return None,
-            [_] => format!("Moonship {}", env!("CARGO_PKG_VERSION")),
-            many => format!("Moonship {} on {}", env!("CARGO_PKG_VERSION"), which(many)),
+            [_] => format!("Moonship {}", version!()),
+            many => format!("Moonship {} on {}", version!(), which(many)),
         };
         Some((crate::app::computers::update_words(&behind), about))
     }

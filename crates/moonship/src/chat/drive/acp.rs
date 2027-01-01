@@ -312,7 +312,7 @@ impl Acp {
             self.events.push(Event::State(J::obj().with("phase", "starting")));
         }
         let capabilities = J::obj().with("fs", J::obj().with("readTextFile", false).with("writeTextFile", false)).with("terminal", false).with("subagents", J::obj());
-        let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
+        let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", version!());
         self.call("initialize", J::obj().with("protocolVersion", 1u64).with("clientCapabilities", capabilities).with("clientInfo", info), "initialize", true);
         Ok(())
     }

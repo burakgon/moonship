@@ -491,7 +491,7 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
 /// in a turn that runs, and go as if the person had typed them then, with
 /// the mode, model and effort the conversation has.
 fn in_conversation(task: &Task, run: &mut Run, chat: &mut Chat) -> Result<(End, String), String> {
-    marks_tasks(chat.hello.str("version").unwrap_or_default(), env!("CARGO_PKG_VERSION"))?;
+    marks_tasks(chat.hello.str("version").unwrap_or_default(), version!())?;
     let mut files = Vec::new();
     for path in task.file_paths() {
         files.push(J::from(chat.upload(&path)?));
@@ -990,7 +990,7 @@ impl Chat {
     fn open(stream: UnixStream) -> Result<Chat, String> {
         stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
         let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
-        let hello = J::obj().with("hello", 1u64).with("app", format!("tasks {}", env!("CARGO_PKG_VERSION"))).with("by", "Scheduled task").with("last", 50u64);
+        let hello = J::obj().with("hello", 1u64).with("app", format!("tasks {}", version!())).with("by", "Scheduled task").with("last", 50u64);
         writer.write_all(format!("{}\n", hello.text()).as_bytes()).map_err(|e| e.to_string())?;
         let mut chat = Chat { reader: BufReader::new(stream), writer, hello: J::Null, state: J::Null, items: Vec::new(), answers: Vec::new(), gone: Vec::new() };
         loop {

@@ -501,7 +501,7 @@ impl Joined {
         (self.pending, self.early, self.changing) = (HashMap::new(), Vec::new(), 0);
         self.roots_unanswered();
         self.tag = crate::chat::journal_id()[..8].to_owned();
-        let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
+        let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", version!());
         self.exchange("initialize", J::obj().with("clientInfo", info).with("capabilities", J::obj().with("experimentalApi", true)), until)?;
         self.say(&J::obj().with("method", "initialized"));
         if self.own_ref().is_some() {

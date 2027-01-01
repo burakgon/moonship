@@ -12,6 +12,9 @@ macro_rules! eprintln {
     }};
 }
 
+#[macro_use]
+mod version;
+
 mod again;
 mod agents;
 mod alerts;
@@ -109,6 +112,7 @@ static MEMORY: sys::Memory = sys::Memory;
 fn main() -> ExitCode {
     // Before an update can move it away.
     beside::folder();
+    vt::set_version(version!());
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     #[cfg(target_os = "linux")]
@@ -116,6 +120,7 @@ fn main() -> ExitCode {
         sys::boot_is_kept_in(runtime::Runtime::locate().boot_file());
         if matches!(args.as_slice(), [] | ["app" | "render", ..] | ["--on", _, "app" | "render", ..]) {
             sys::prepare_desktop(desktop::window::gtk());
+            desktop::window::set_version(version!());
         }
     }
     // An agent's command may well begin the window, and with it the Core. A
@@ -229,7 +234,7 @@ fn main() -> ExitCode {
         ["pin", id] => pin(id, true),
         ["unpin", id] => pin(id, false),
         ["version" | "--version"] => {
-            println!("Moonship {}", env!("CARGO_PKG_VERSION"));
+            println!("Moonship {}", version!());
             Ok(())
         }
         // What it says is for the phone that began it.

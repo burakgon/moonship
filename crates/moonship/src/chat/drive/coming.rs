@@ -154,7 +154,7 @@ impl Coming {
             .with("name", name)
             .with("folder", waits.folder.as_str())
             .with("session", session)
-            .with("version", env!("CARGO_PKG_VERSION"))
+            .with("version", version!())
             .with("created", crate::chat::js::now_ms())
             .with("begin", waits.key.as_str());
         // Opened again once its tab is gone, it goes on where it was: its

@@ -308,7 +308,7 @@ fn greet(way: &mut dyn Way, until: Instant, discover: Instant) -> Result<Greeted
         }
         Err(_) => {}
     }
-    let client = J::obj().with("name", "moonship").with("version", env!("CARGO_PKG_VERSION"));
+    let client = J::obj().with("name", "moonship").with("version", version!());
     let greeting = J::obj().with("protocolVersion", OLD).with("capabilities", super::apps::can()).with("clientInfo", client);
     way.speaks("");
     let mut hello = way.ask("initialize", greeting.clone(), until);
@@ -345,7 +345,7 @@ fn newer(it: J) -> Result<Greeted, No> {
 
 /// The params of a request of the newer way: each says for itself who asks.
 fn of_its_own(params: J) -> J {
-    let client = J::obj().with("name", "moonship").with("version", env!("CARGO_PKG_VERSION"));
+    let client = J::obj().with("name", "moonship").with("version", version!());
     params.with("_meta", J::obj().with("io.modelcontextprotocol/protocolVersion", NEW).with("io.modelcontextprotocol/clientInfo", client).with("io.modelcontextprotocol/clientCapabilities", super::apps::can()))
 }
 

@@ -384,7 +384,7 @@ impl Talk {
                 self.later.job("pull-act", key, true, move || facts::acts(&pull, &what, &how, &head).map(|()| J::obj()));
                 None
             }
-            _ => Some(Err(format!("Moonship {} does not know “{}”.", env!("CARGO_PKG_VERSION"), word("what")))),
+            _ => Some(Err(format!("Moonship {} does not know “{}”.", version!(), word("what")))),
         }
     }
 }

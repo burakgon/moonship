@@ -29,7 +29,7 @@ impl Home {
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         super::super::program::place(&program, 0);
         if cfg!(target_os = "linux") {
-            std::fs::write(client.lab().join("moonship/VERSION"), env!("CARGO_PKG_VERSION")).unwrap();
+            std::fs::write(client.lab().join("moonship/VERSION"), version!()).unwrap();
         }
         let opens = format!("#!/bin/sh\nfor of in keeper core; do\n  pid=$(cat '{run}/'$of.pid 2>/dev/null) && kill -0 \"$pid\" 2>/dev/null && echo \"$of runs\" >> '{lab}/opened'\ndone\necho \"$1\" >> '{lab}/opened'\n", run = client.0.join("r").display(), lab = client.lab().display());
         write_lab_program(&client.lab().join("open"), &opens);

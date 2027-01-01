@@ -100,7 +100,7 @@ impl Others {
     /// Its words, and shorter ones where there is no room for them.
     pub fn words(&self) -> [String; 2] {
         match self {
-            Others::Behind(names) => [format!("{} · {}", update_words(names), env!("CARGO_PKG_VERSION")), update_words(names)],
+            Others::Behind(names) => [format!("{} · {}", update_words(names), version!()), update_words(names)],
             Others::Going(_, names) if names.len() == 1 => twice(format!("Updating {}…", visible(&names[0]))),
             Others::Going(over, names) => [format!("Updating {} of {} computers…", over + 1, names.len()), format!("Updating {} of {}…", over + 1, names.len())],
             Others::Updated(names) if names.len() == 1 => twice(format!("{} is updated", visible(&names[0]))),
@@ -173,7 +173,7 @@ impl Others {
             Others::Cut(chats) if chats.len() == 1 => format!("{}\nIt was at work when Moonship or its computer restarted, and goes on where it left off.", few(chats)),
             Others::Cut(chats) => format!("{}\nThey were at work when Moonship or their computer restarted, and go on where they left off.", few(chats)),
             Others::Carrying(_, chats) | Others::WentOn(chats) => few(chats),
-            Others::Behind(names) => format!("Moonship {} for {}. What runs there goes on.", env!("CARGO_PKG_VERSION"), all(names)),
+            Others::Behind(names) => format!("Moonship {} for {}. What runs there goes on.", version!(), all(names)),
             Others::Going(_, names) => format!("Moonship on {}. See how each goes.", all(names)),
             Others::Updated(names) => format!("Moonship on {}", all(names)),
             Others::Refused(names) => format!("Moonship on {}. See why, and try again.", all(names)),
@@ -196,7 +196,7 @@ mod tests {
         let names = |of: &[&str]| of.iter().map(|name| name.to_string()).collect::<Vec<_>>();
         let (mend, cut) = (chats(&[("Mend the parser", "local")]), chats(&[("Mend the parser", "local"), ("Read the tests", "studio"), ("Plan the week", "local")]));
         let (one, three) = (names(&["studio"]), names(&["studio", "box", "attic"]));
-        let version = env!("CARGO_PKG_VERSION");
+        let version = version!();
         for (others, whole, short) in [
             (Others::Behind(one.clone()), format!("Update studio · {version}"), "Update studio"),
             (Others::Behind(three.clone()), format!("Update 3 Computers · {version}"), "Update 3 Computers"),

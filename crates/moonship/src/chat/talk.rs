@@ -2976,7 +2976,7 @@ impl Talk {
                         None => return String::new(),
                     }
                 }
-                _ => Err(format!("Moonship {} does not know “{what}”.", env!("CARGO_PKG_VERSION"))),
+                _ => Err(format!("Moonship {} does not know “{what}”.", version!())),
             }
         };
         self.wrote |= result.is_ok() && by_the_person(who, request);
@@ -3956,7 +3956,7 @@ fn told_version() -> String {
     if let Ok(version) = std::env::var("MOONSHIP_CHAT_VERSION") {
         return version;
     }
-    env!("CARGO_PKG_VERSION").to_owned()
+    version!().to_owned()
 }
 
 /// The questions of a card without the previews of their choices.

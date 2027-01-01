@@ -32,6 +32,17 @@ pub use unicode_data::VERSION as UNICODE_VERSION;
 use output::Row;
 use parser::{Actions, Csi, Parser};
 use std::collections::{HashMap, VecDeque};
+use std::sync::OnceLock;
+
+/// The number of the Moonship that this engine is in.
+static VERSION: OnceLock<&str> = OnceLock::new();
+
+/// Says the number of the Moonship that this engine is in, once, before the
+/// first screen: a program that asks a terminal for its name is told it. The
+/// engine has none of its own, or every version would compile it anew.
+pub fn set_version(number: &'static str) {
+    let _ = VERSION.set(number);
+}
 
 /// The bytes that are printable ASCII: text that takes one column each.
 const PRINTABLE: std::ops::RangeInclusive<u8> = 0x20..=0x7e;
@@ -3438,7 +3449,8 @@ impl Actions for Grid {
                 _ => {}
             },
             (Some(b'>'), None, b'q') if seq.get(0) == 0 => {
-                self.reply(concat!("\x1bP>|", "ghostty (Moonship ", env!("CARGO_PKG_VERSION"), ")", "\x1b\\").as_bytes());
+                let number = VERSION.get().copied().unwrap_or_default();
+                self.reply(format!("\x1bP>|ghostty (Moonship {number})\x1b\\").as_bytes());
             }
             (None, None, b'I') => self.tab_forward(n),
             (None, None, b'Z') => self.tab_back(n),

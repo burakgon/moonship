@@ -184,6 +184,7 @@ thread_local! {
     /// The look the window's Theme fixes, over the application's.
     static WINDOW_DARK: Cell<Option<bool>> = const { Cell::new(None) };
     static HIDDEN: Cell<bool> = const { Cell::new(false) };
+    static VERSION: Cell<&'static str> = const { Cell::new("") };
 }
 
 struct State {
@@ -556,6 +557,12 @@ pub(super) extern "C" fn browser_event(overlay: Ptr, id: u32, action: u32) {
 pub fn gtk() -> Option<u32> {
     // SAFETY: the GTK 4 version query needs no display or initialized state.
     (handle(c"libgtk-4.so.1") != 0).then(|| unsafe { gtk_get_minor_version() })
+}
+
+/// The number that the About window says, told on the main thread. A Mac's is
+/// in the bundle.
+pub fn set_version(number: &'static str) {
+    VERSION.set(number);
 }
 
 impl App {

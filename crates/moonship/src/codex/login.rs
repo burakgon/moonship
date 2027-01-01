@@ -358,7 +358,7 @@ struct Client {
 impl Client {
     fn join(path: &Path) -> Option<Client> {
         let mut client = Client { socket: Socket::connect(path).ok()?, heard: VecDeque::new(), asked: 0, until: Instant::now() + TELLS };
-        let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
+        let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", version!());
         client.ask("initialize", J::obj().with("clientInfo", info).with("capabilities", J::obj().with("experimentalApi", true)))?;
         client.socket.say(&J::obj().with("method", "initialized").text());
         Some(client)

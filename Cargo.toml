@@ -2,8 +2,14 @@
 resolver = "3"
 members = ["crates/vt", "crates/macos", "crates/desktop", "crates/moonship", "mobile/Engine"]
 
-[workspace.package]
+# The number of this version stands here for whoever packs it, and in
+# crates/moonship/src/version.rs for the program: tools/version.py writes both.
+# No package has it: cargo compiles one with another number from nothing, and
+# all that stands on it.
+[workspace.metadata]
 version = "0.61.0"
+
+[workspace.package]
 edition = "2024"
 license = "AGPL-3.0-only"
 repository = "https://github.com/burakgon/moonship"

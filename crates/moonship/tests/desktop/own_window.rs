@@ -939,7 +939,7 @@ fn one_window_of_an_installed_moonship_looks_for_updates() {
     let mut app = {
         let folder = host.0.join("installed/moonship");
         std::fs::create_dir_all(folder.join("bin")).unwrap();
-        std::fs::write(folder.join("VERSION"), env!("CARGO_PKG_VERSION")).unwrap();
+        std::fs::write(folder.join("VERSION"), version!()).unwrap();
         let (ours, there) = (env!("CARGO_BIN_EXE_moonship"), folder.join("bin/moonship"));
         std::fs::hard_link(ours, &there).or_else(|_| std::fs::copy(ours, &there).map(drop)).unwrap();
         let like = host.command(&["app", "--control"]);

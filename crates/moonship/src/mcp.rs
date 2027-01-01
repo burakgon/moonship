@@ -132,7 +132,7 @@ fn error(id: &str, code: i32, msg: &str) -> String {
 fn info() -> String {
     format!(
         r#"{{"name":"moonship","version":"{}"}}"#,
-        env!("CARGO_PKG_VERSION")
+        version!()
     )
 }
 fn supported() -> String {

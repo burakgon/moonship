@@ -4125,7 +4125,7 @@ mod tests {
         }
         // One that held nothing as the line was opened may only have been slow
         // to answer then. This version's never is.
-        for (version, is) in [("0.0.1", true), (env!("CARGO_PKG_VERSION"), false)] {
+        for (version, is) in [("0.0.1", true), (version!(), false)] {
             let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("c"), true);
             begins(&mut talk, "e1", version, "quiet");
             assert_eq!(asked(&mut talk), is);
@@ -4161,7 +4161,7 @@ mod tests {
         let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("c"), true);
         begins(&mut talk, "e1", "0.0.1", "quiet");
         talk.set_shows(crate::settings::Steps::Messages, &Default::default());
-        begins(&mut talk, "e2", env!("CARGO_PKG_VERSION"), "quiet");
+        begins(&mut talk, "e2", version!(), "quiet");
         assert_eq!(talk.opened.shows, crate::settings::Steps::Messages);
     }
 
