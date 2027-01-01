@@ -295,12 +295,13 @@ pub(super) fn copy_of(file: &Path, list: Option<&Path>) -> Option<Vec<u8>> {
 }
 
 /// Goes on without `unread`, one of the two files that hold the rows: with
-/// `copy` in its place, or with none. What it is called from then on. With a
-/// list that begins anew everything that follows the rows goes aside too.
+/// `copy` in its place, or with none. What it is called from then on. Either
+/// may have fewer rows, and what follows these would lose what it has of the
+/// others. So all of it goes aside too, and the copies where none goes on.
 pub(super) fn begin_without(list: &Path, unread: &Path, copy: Option<&[u8]>) -> io::Result<PathBuf> {
     let anew = unread == list && copy.is_none();
-    let all = FILES.iter().map(|ending| beside(list, ending)).flat_map(|file| [beside(&file, restore::FLUSHED), file]);
-    let ending = put_aside(list, &all.filter(|file| file != unread && anew && file.symlink_metadata().is_ok()).collect::<Vec<_>>())?;
+    let all = FILES.iter().map(|ending| beside(list, ending)).flat_map(|file| [copy.is_none().then(|| beside(&file, restore::FLUSHED)), Some(file)]).flatten();
+    let ending = put_aside(list, &all.filter(|file| file != unread && file.symlink_metadata().is_ok()).collect::<Vec<_>>())?;
     let kept = beside(unread, &ending);
     // One that nobody can read, or that is somebody else's, has no second name
     // everywhere: it takes the other one.
@@ -605,6 +606,30 @@ mod tests {
         let catalog = opened(&lab);
         assert!(ids(&catalog) == ['a'] && held(&lab, ".names.aside-2") == Some(twice), "{:?}", ids(&catalog));
         std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// The same where a person goes on without a file that a later version
+    /// wrote: with its copy, which knows less, or with none.
+    #[test]
+    fn whoever_goes_on_without_a_file_has_all_that_was_beside_it_still() {
+        for (file, new, stay) in [("", false, ['a', 'c']), (".names", true, ['a', 'b'])] {
+            let lab = of_a_person("mend-without");
+            let mut later = held(&lab, file).unwrap();
+            later[4] = 9;
+            private(&at(&lab, file), &later);
+            if !new {
+                let older = Data { workspaces: vec![Workspace { temp: false, ..row('a', "/work/orbit", "") }], given: BTreeSet::new() };
+                private(&at(&lab, ".flushed"), &older.encode());
+            }
+            let all = || std::fs::read_dir(&lab).unwrap().flatten().filter_map(|file| Some((file.file_name(), std::fs::read(file.path()).ok()?))).collect::<Vec<_>>();
+            let before = all();
+            let mut catalog = opened(&lab);
+            assert!(catalog.is_unread() && catalog.recover(new).is_ok() && !catalog.is_unread());
+            assert_eq!(ids(&catalog), stay);
+            let gone: Vec<_> = before.iter().filter(|(_, bytes)| all().iter().all(|(_, now)| now != bytes)).map(|(name, _)| name).collect();
+            assert!(gone.is_empty(), "{file:?}: {gone:?}");
+            std::fs::remove_dir_all(&lab).unwrap();
+        }
     }
 
     #[test]

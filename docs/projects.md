@@ -1720,7 +1720,8 @@ gives anything it
 begins empty. Where something of a file was lost, the files as they were get a
 second name first that ends in `.aside-1`, the next time `.aside-2`: the
 damaged one, and with the list or the names all five, as what has no row
-leaves the others. Where the disk has no room for that, what could be read
+leaves the others. So it is where you go on without one that cannot be read
+(below). Where the disk has no room for that, what could be read
 is shown and no change of the list is made until it has. A notification says
 so once. They are yours to delete. To go
 back to one, copy all of them somewhere, put the file in place under its own
