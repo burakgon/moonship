@@ -43,12 +43,18 @@ fn another_that_comes_stands_over_the_one_that_was_there() {
     app.ask("focus in");
     app.ask("resize 760 700");
     see(&mut app, " waits | Waits for you: Type the code from your phone\n");
-    let before = strip(&app.scene(), "Type the code from your phone");
+    // Once all else of the page has come, which moves the field and it.
+    let mut before = [0; 4];
+    until(|| {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let was = std::mem::replace(&mut before, strip(&app.scene(), "Type the code from your phone"));
+        was == before
+    });
     std::fs::write(go, "").unwrap();
     see(&mut app, &format!(" waits | Waits for you: {LONG}\n"));
     let scene = app.scene();
     let (first, second) = (strip(&scene, "Type the code from your phone"), strip(&scene, LONG));
-    assert!(first == before && second[1] + second[3] < first[1] && second[3] > first[3], "{scene}");
+    assert!(first == before && second[1] + second[3] < first[1] && second[3] > first[3], "{before:?}: {scene}");
     app.click("talk-dock wait-done-code");
     assert_eq!(ended(&out), "done\nexit 0\n");
     until(|| !app.scene().contains("Waits for you"));

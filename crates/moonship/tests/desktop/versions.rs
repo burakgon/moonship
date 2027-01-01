@@ -720,8 +720,8 @@ fn an_update_that_ends_at_once_is_followed_to_its_end_and_the_bar_and_the_page_c
     app.click("button agents-update local.codex");
     bar_says(&mut app, Some((1, "Claude Code 2.1.352 → 2.1.360")));
     row_ends(&mut app, "local.codex", "0.179.0");
-    see(&mut app, "\nbutton agents-update-all local ");
-    assert!(line(&mut app, "button agents-update-all local ").ends_with(" | Update 1 Agent"), "{}", app.scene());
+    // The page counts anew once it has the next answer.
+    until(|| line(&mut app, "button agents-update-all local ").ends_with(" | Update 1 Agent"));
     assert_eq!(updates(&host.0).len(), 1);
     answered(&host);
 }
