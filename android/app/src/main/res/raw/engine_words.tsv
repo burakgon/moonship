@@ -2890,6 +2890,7 @@ Alerts from %s arrive here.	%s bilgisayarının uyarıları buraya geliyor.
 Answered on %s	%s bilgisayarında yanıtlandı
 Open Moonship once to keep its alerts.	Uyarılarının sürmesi için Moonship’i bir kez açın.
 This computer could not keep the phone’s alerts: %s.	Bu bilgisayar telefonun uyarı ayarlarını kaydedemedi: %s.
+This computer could not read which phones get its alerts: %s.	Bu bilgisayar uyarılarının hangi telefonlara gideceğini okuyamadı: %s.
 The agent has no such skill here.	Ajanın burada böyle bir becerisi yok.
 A message from %s was not taken in time, so it was not delivered.	%s tarafından gönderilen bir mesaj zamanında alınmadı, bu yüzden iletilmedi.
 A message from %s is held back and was not delivered.	%s tarafından gönderilen bir mesaj bekletiliyor, iletilmedi.

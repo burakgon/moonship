@@ -24,10 +24,11 @@ pub mod sealed;
 use crate::chat::js::J;
 use crate::notifications::{Kind, Notice, clip};
 use crate::projects::Place;
-use crate::restore::Owner;
+use crate::restore::{self, Owner};
+use crate::store::{New, Reason, Store};
 use relay::Answer;
 use sealed::{Key, News, What};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// What only a person does here, as a refusal names it.
@@ -240,6 +241,9 @@ pub trait Now {
 pub struct Alerts {
     phones: Vec<Phone>,
     ended: Vec<Ended>,
+    /// Rows of both that do not read, as of a later Moonship: each stays as it
+    /// is until its phone says again who it is.
+    unread: [Vec<J>; 2],
     /// When a window was last used.
     used: Option<u64>,
     serial: u64,
@@ -335,6 +339,11 @@ impl Alerts {
         std::mem::take(&mut self.changed)
     }
 
+    /// It did, and could not be written.
+    pub fn unkept(&mut self) {
+        self.changed = true;
+    }
+
     /// Someone uses a window at `now`.
     pub fn used(&mut self, now: u64) {
         self.used = Some(now);
@@ -376,6 +385,7 @@ impl Alerts {
         }
         self.ended.retain(|ended| !same(&ended.id, &ended.direct));
         self.phones.retain(|phone| phone.id == given.id || !same(&phone.id, &phone.direct));
+        self.forget_unread(&given.id);
         self.serial += 1;
         let Given { id, name, key, relay, address, until, kinds, direct, device, .. } = given;
         let until = until.min(now + AHEAD);
@@ -452,7 +462,14 @@ impl Alerts {
         let before = (self.phones.len(), self.ended.len());
         self.phones.retain(|phone| phone.id != id);
         self.ended.retain(|ended| ended.id != id);
-        self.changed |= before != (self.phones.len(), self.ended.len());
+        let forgotten = self.forget_unread(id);
+        self.changed |= forgotten || before != (self.phones.len(), self.ended.len());
+    }
+
+    fn forget_unread(&mut self, id: &str) -> bool {
+        let before = self.unread.each_ref().map(Vec::len);
+        self.unread.iter_mut().for_each(|rows| rows.retain(|row| row.str("phone") != Some(id)));
+        before != self.unread.each_ref().map(Vec::len)
     }
 
     /// The person at this computer stops a phone's alerts: it stays so until
@@ -710,8 +727,9 @@ impl Alerts {
         crate::restore::path().map(|path| path.with_file_name("alerts"))
     }
 
-    /// As kept: what waits is of the Terminals of the Keeper `owner` names.
-    pub fn encode(&self, owner: Owner) -> Vec<u8> {
+    /// What no phone is asked for again: who they are, where each is reached,
+    /// and which hear nothing more.
+    fn listed(&self) -> [Vec<J>; 2] {
         let mark = |one: &mut J, direct: &Option<Vec<u8>>, paired: bool, device: &Option<String>| {
             if let Some(device) = device {
                 one.set("device", device.as_str());
@@ -721,8 +739,7 @@ impl Alerts {
                 one.set("paired", paired);
             }
         };
-        let mut phones = Vec::new();
-        for phone in &self.phones {
+        let phone = |phone: &Phone| {
             let mut one = J::obj()
                 .with("phone", phone.id.as_str())
                 .with("name", phone.name.as_str())
@@ -730,34 +747,56 @@ impl Alerts {
                 .with("relay", phone.relay.as_str())
                 .with("address", phone.address.as_str())
                 .with("until", phone.until)
-                .with("kinds", kinds_words(&phone.kinds))
-                .with("micros", phone.micros)
-                .with("warned", phone.warned);
+                .with("kinds", kinds_words(&phone.kinds));
             mark(&mut one, &phone.direct, phone.paired, &phone.device);
+            one
+        };
+        let ended = |one: &Ended| {
+            let mut kept = J::obj().with("phone", one.id.as_str()).with("name", one.name.as_str()).with("why", one.why).with("at", one.at);
+            mark(&mut kept, &one.direct, one.paired, &one.device);
+            kept
+        };
+        let [phones, others] = &self.unread;
+        [self.phones.iter().map(phone).chain(phones.iter().cloned()).collect(), self.ended.iter().map(ended).chain(others.iter().cloned()).collect()]
+    }
+
+    /// As kept: what waits is of the Terminals of the Keeper `owner` names.
+    /// Where that is more than is read again, what came first is let go until
+    /// it is not, and never a phone.
+    pub fn encode(&self, owner: Owner) -> Vec<u8> {
+        let all = self.encoded(owner, 0);
+        if all.len() as u64 <= LARGEST {
+            return all;
+        }
+        let of = |phone: &Phone| phone.waiting.iter().map(|waiting| waiting.news.number).chain(phone.shown.iter().map(|shown| shown.news.number)).collect::<Vec<_>>();
+        let mut numbers = self.phones.iter().flat_map(of).collect::<BTreeSet<_>>();
+        loop {
+            let middle = numbers.iter().nth(numbers.len() / 2).copied();
+            numbers = middle.map(|middle| numbers.split_off(&middle.saturating_add(1))).unwrap_or_default();
+            let fits = self.encoded(owner, numbers.first().copied().unwrap_or(u64::MAX));
+            if fits.len() as u64 <= LARGEST || numbers.is_empty() {
+                return fits;
+            }
+        }
+    }
+
+    /// The same with what waits since the notification `since`.
+    fn encoded(&self, owner: Owner, since: u64) -> Vec<u8> {
+        let [mut phones, ended] = self.listed();
+        for (one, phone) in phones.iter_mut().zip(&self.phones) {
+            one.set("micros", phone.micros);
+            one.set("warned", phone.warned);
             for (member, at) in [("sent", phone.sent), ("loud", phone.loud), ("since", phone.since)] {
                 if let Some(at) = at {
                     one.set(member, at);
                 }
             }
-            one.set("waiting", phone.waiting.iter().map(|w| J::obj().with("of", w.of.as_str()).with("after", w.after).with("news", w.news.whole())).collect::<Vec<_>>());
-            one.set(
-                "shown",
-                phone
-                    .shown
-                    .iter()
-                    .map(|s| {
-                        let one = J::obj().with("of", s.of.as_str()).with("news", s.news.whole()).with("sent", s.sent);
-                        if let Some(over) = s.over { one.with("over", over) } else { one }
-                    })
-                    .collect::<Vec<_>>(),
-            );
-            phones.push(one);
-        }
-        let mut ended = Vec::new();
-        for one in &self.ended {
-            let mut kept = J::obj().with("phone", one.id.as_str()).with("name", one.name.as_str()).with("why", one.why).with("at", one.at);
-            mark(&mut kept, &one.direct, one.paired, &one.device);
-            ended.push(kept);
+            one.set("waiting", phone.waiting.iter().filter(|w| w.news.number >= since).map(|w| J::obj().with("of", w.of.as_str()).with("after", w.after).with("news", w.news.whole())).collect::<Vec<_>>());
+            let shown = phone.shown.iter().filter(|s| s.news.number >= since).map(|s| {
+                let one = J::obj().with("of", s.of.as_str()).with("news", s.news.whole()).with("sent", s.sent);
+                if let Some(over) = s.over { one.with("over", over) } else { one }
+            });
+            one.set("shown", shown.collect::<Vec<_>>());
         }
         let mut all = J::obj().with("version", VERSION).with("owner", sealed::keeper_word(owner)).with("phones", phones).with("ended", ended);
         if let Some(used) = self.used {
@@ -778,7 +817,10 @@ impl Alerts {
         let at = |one: &J, member: &str| one.num(member).filter(|at| *at >= 0.).map(|at| at as u64);
         let mut alerts = Alerts { used: at(&all, "used").filter(|_| ours), ..Alerts::default() };
         for one in all.arr("phones") {
-            let Some(given) = read(&one.text()) else { continue };
+            let Some(given) = read(&one.text()) else {
+                alerts.unread[0].push(one.clone());
+                continue;
+            };
             alerts.serial += 1;
             let of = |list: &str| if ours { one.arr(list) } else { &[] };
             alerts.phones.push(Phone {
@@ -812,14 +854,63 @@ impl Alerts {
         }
         for one in all.arr("ended") {
             let direct = one.str("direct").and_then(|mark| crate::resume::base64(mark.as_bytes()));
-            let (Some(id), Some(why)) = (one.str("phone"), ENDS.into_iter().find(|why| one.str("why") == Some(why))) else { continue };
+            let (Some(id), Some(why)) = (one.str("phone"), ENDS.into_iter().find(|why| one.str("why") == Some(why))) else {
+                alerts.unread[1].push(one.clone());
+                continue;
+            };
             alerts.ended.push(Ended { id: id.to_owned(), name: name(one.str("name").unwrap_or_default()), direct, paired: one.flag("paired"), device: one.str("device").map(str::to_owned), why, at: at(one, "at").unwrap_or(0) });
         }
         Some(alerts)
     }
 
-    pub fn load(path: Option<&Path>, owner: Owner) -> Alerts {
-        path.and_then(|path| crate::notifications::read_limited(path, LARGEST)).and_then(|bytes| Alerts::decode(&bytes, owner)).unwrap_or_default()
+    /// What the file at `path` says, or why it cannot be read now. Of one that
+    /// says nothing any more, as a power cut may leave it, what was on the disk
+    /// for sure.
+    pub fn load(path: &Path, owner: Owner) -> Result<Alerts, String> {
+        let read = |path: &Path| {
+            let held = Store::new(path).at_most(LARGEST).read().map_err(|why| why.reason())?;
+            Ok::<_, String>(held.map(|held| Alerts::decode(&held, owner)))
+        };
+        match read(path)? {
+            None => Ok(Alerts::default()),
+            Some(Some(alerts)) => Ok(alerts),
+            Some(None) => {
+                eprintln!("moonship: {} does not say any more which phones get alerts: what was on the disk before holds, and a phone that is not in that says so again as Moonship is opened there", path.display());
+                Ok(read(&restore::beside(path, restore::FLUSHED))?.flatten().unwrap_or_default())
+            }
+        }
+    }
+}
+
+/// The file they are kept in.
+#[derive(Debug, Default)]
+pub struct File {
+    /// Which phones are on the disk itself, by its second name too.
+    listed: Option<[Vec<J>; 2]>,
+}
+
+impl File {
+    /// Writes them into the file at `path`. Which phones there are is waited
+    /// for until it is on the disk itself: the phone hears that it is in, and
+    /// says it no more. What waits for them is over within the hour, and too
+    /// often another for the Core to wait for it.
+    pub fn keep(&mut self, path: &Path, alerts: &Alerts, owner: Owner) -> Result<(), String> {
+        let listed = alerts.listed();
+        let nobody = listed.iter().all(Vec::is_empty);
+        if !nobody && self.listed.as_ref() == Some(&listed) {
+            return restore::write(path, &alerts.encode(owner)).map_err(|e| crate::store::words(&e));
+        }
+        let file = Store::new(path).at_most(LARGEST).twice();
+        let reads = |bytes: &[u8]| Alerts::decode(bytes, owner).is_some_and(|read| read.listed() == listed);
+        let kept = file.change_as(reads, |held| {
+            // What says nothing now may still be told from by whoever wrote it.
+            if held.is_some_and(|held| !held.is_empty() && Alerts::decode(held, owner).is_none()) {
+                file.aside()?;
+            }
+            Ok::<_, Reason>((if nobody { New::Gone } else { New::Bytes(alerts.encode(owner)) }, ()))
+        });
+        self.listed = kept.is_ok().then_some(listed);
+        kept.map_err(|Reason(why)| why)
     }
 }
 
@@ -973,6 +1064,127 @@ mod tests {
 
     fn state(alerts: &Alerts, now: u64) -> J {
         J::parse(&alerts.state(now, "studio", true, None)).unwrap()
+    }
+
+    /// Twenty phones, and as many notifications as the list has, each as long
+    /// as one may be.
+    #[test]
+    fn however_much_waits_each_phone_is_read_again() {
+        let mut alerts = Alerts::default();
+        for n in 1..=PHONES {
+            alerts.add(&json(n as u8, ""), true, |_| Some(false), NOW).unwrap();
+        }
+        alerts.used(NOW);
+        let most = crate::notifications::MOST as u64;
+        for n in 1..=most {
+            let item = News { words: "x".repeat(1000), ..news(n, Kind::Done, 0, NOW) };
+            alerts.post(&format!("notice {n}"), &item, NOW);
+        }
+        alerts.tend(NOW, &world());
+        let bytes = alerts.encode(KEEPER);
+        assert!(bytes.len() as u64 <= LARGEST && alerts.encoded(KEEPER, 0).len() as u64 > LARGEST, "{} bytes", bytes.len());
+        let read = Alerts::decode(&bytes, KEEPER).unwrap();
+        assert_eq!(read.listed(), alerts.listed());
+        // What came last waits still, for each of them.
+        for phone in &read.phones {
+            let waits: Vec<u64> = phone.waiting.iter().map(|waiting| waiting.news.number).collect();
+            assert!(waits.len() > 50 && waits == (most + 1 - waits.len() as u64..=most).collect::<Vec<_>>(), "{waits:?}");
+        }
+        // Few are all there.
+        assert_eq!(one().encode(KEEPER), one().encoded(KEEPER, 0));
+    }
+
+    #[test]
+    fn phones_outlast_a_power_cut_and_what_waits_for_them_is_all_it_takes() {
+        crate::alone::alone(|dir| {
+            let (path, flushed) = (dir.join("state/alerts"), dir.join("state/alerts.flushed"));
+            let (mut file, mut alerts) = (File::default(), one());
+            alerts.used(NOW);
+            file.keep(&path, &alerts, KEEPER).unwrap();
+            post(&mut alerts, 1, Kind::Done, 7, NOW);
+            file.keep(&path, &alerts, KEEPER).unwrap();
+            let waits = |alerts: &Alerts| (alerts.phones.len(), alerts.phones.iter().map(|phone| phone.waiting.len()).sum::<usize>());
+            assert_eq!(waits(&Alerts::load(&path, KEEPER).unwrap()), (1, 1));
+            std::fs::write(&path, "").unwrap();
+            assert_eq!(waits(&Alerts::load(&path, KEEPER).unwrap()), (1, 0));
+            // The one of a version before has one name until it is kept again.
+            std::fs::write(&path, alerts.encode(KEEPER)).unwrap();
+            std::fs::remove_file(&flushed).unwrap();
+            File::default().keep(&path, &Alerts::load(&path, KEEPER).unwrap(), KEEPER).unwrap();
+            assert!(flushed.exists());
+            // Nothing is left of the key of one that is taken away.
+            alerts.remove(&id(1));
+            file.keep(&path, &alerts, KEEPER).unwrap();
+            assert!(!path.exists() && !flushed.exists() && Alerts::load(&path, KEEPER).unwrap().none());
+        });
+    }
+
+    #[test]
+    fn a_file_of_phones_that_does_not_read_is_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        crate::alone::alone(|dir| {
+            let path = dir.join("state/alerts");
+            File::default().keep(&path, &one(), KEEPER).unwrap();
+            let mode = |mode| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            let mut two = one();
+            two.add(&json(2, ""), true, |_| Some(false), NOW).unwrap();
+            mode(0);
+            assert_eq!(Alerts::load(&path, KEEPER).unwrap_err(), "Permission denied");
+            assert_eq!(File::default().keep(&path, &two, KEEPER).unwrap_err(), "Permission denied");
+            mode(0o600);
+            assert_eq!(Alerts::load(&path, KEEPER).unwrap().phones.len(), 1);
+            // One of a later version keeps another name.
+            let later = r#"{"version":2,"phones":[]}"#;
+            std::fs::write(&path, later).unwrap();
+            std::fs::remove_file(dir.join("state/alerts.flushed")).unwrap();
+            assert!(Alerts::load(&path, KEEPER).unwrap().none());
+            File::default().keep(&path, &two, KEEPER).unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("state/alerts.aside-1")).unwrap(), later);
+            assert_eq!(Alerts::load(&path, KEEPER).unwrap().phones.len(), 2);
+        });
+    }
+
+    #[test]
+    fn a_phone_whose_row_does_not_read_stays_there_until_it_says_again_who_it_is() {
+        let other = format!(r#"{{"phone":"{}","key":"of a later kind"}}"#, id(2));
+        let gone = r#"{"phone":"x","why":"of a later kind"}"#;
+        let kept = String::from_utf8(one().encode(KEEPER)).unwrap();
+        let kept = kept.replacen(r#""phones":["#, &format!(r#""phones":[{other},"#), 1).replacen(r#""ended":["#, &format!(r#""ended":[{gone}"#), 1);
+        let mut alerts = Alerts::decode(kept.as_bytes(), KEEPER).unwrap();
+        let rows = |alerts: &Alerts| {
+            let all = J::parse(std::str::from_utf8(&alerts.encode(KEEPER)).unwrap()).unwrap();
+            ["phones", "ended"].map(|list| all.arr(list).iter().map(J::text).collect::<Vec<_>>())
+        };
+        assert_eq!((alerts.phones.len(), alerts.ended.len()), (1, 0));
+        alerts.change(&id(1), r#"{"name":"Travel"}"#).unwrap();
+        let [phones, ended] = rows(&alerts);
+        assert!(phones.len() == 2 && phones[0].contains("Travel") && phones[1] == other && ended == [gone], "{phones:?} {ended:?}");
+        alerts.add(&json(2, ""), true, |_| Some(false), NOW).unwrap();
+        let [phones, ended] = rows(&alerts);
+        assert!(phones.len() == 2 && !phones.contains(&other) && ended == [gone], "{phones:?} {ended:?}");
+    }
+
+    #[test]
+    fn a_phone_that_is_taken_in_costs_no_other_one_wherever_that_ends() {
+        let two = || {
+            let mut two = one();
+            two.add(&json(2, ""), true, |_| Some(false), NOW).unwrap();
+            two
+        };
+        crate::alone::at_every_step(
+            |dir| {
+                std::fs::create_dir_all(dir.join("state")).unwrap();
+                std::fs::write(dir.join("state/alerts"), one().encode(KEEPER)).unwrap();
+            },
+            |dir| drop(File::default().keep(&dir.join("state/alerts"), &two(), KEEPER)),
+            |dir, how| {
+                let path = dir.join("state/alerts");
+                let phones = || Alerts::load(&path, KEEPER).unwrap().phones.iter().map(|phone| phone.id.clone()).collect::<Vec<_>>();
+                assert!([vec![id(1)], vec![id(1), id(2)]].contains(&phones()), "{how}");
+                File::default().keep(&path, &two(), KEEPER).unwrap();
+                assert_eq!(phones(), [id(1), id(2)], "{how}");
+            },
+        );
     }
 
     #[test]

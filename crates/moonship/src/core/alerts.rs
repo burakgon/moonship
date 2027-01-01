@@ -7,7 +7,7 @@ use crate::network::records::{Record, Records};
 use super::*;
 use crate::alerts::relay::{self, Answer};
 use crate::alerts::sealed::{News, What};
-use crate::alerts::{Alerts, Job, Now, of};
+use crate::alerts::{Alerts, File, Job, Now, of};
 use crate::notifications::{Kind, Notice};
 use crate::rows::Row;
 use std::cell::OnceCell;
@@ -19,9 +19,18 @@ pub(super) const TIMER: usize = (1 << 39) + 5;
 /// How long a phone waits at most to hear how its test went.
 const TEST: Duration = Duration::from_secs(20);
 
+/// How long after the file could not be read or written it is tried again.
+const AGAIN: Duration = Duration::from_secs(15);
+
 /// The phones, and what is on its way to them.
 pub(super) struct Phones {
     alerts: Alerts,
+    file: File,
+    /// Why the file could not be read, until it could: nobody knows which
+    /// phones there are then.
+    unread: Option<String>,
+    /// What the log says of the file, until it is read and written again.
+    said: String,
     /// The notifications posted since the turn began, by their numbers.
     posted: Vec<u64>,
     /// Looked at as the turn ends, also where nothing else moved.
@@ -39,12 +48,32 @@ impl Phones {
     pub(super) fn new() -> Phones {
         let (tell, heard) = mpsc::channel();
         let wake = UnixStream::pair().ok().filter(|(ours, theirs)| ours.set_nonblocking(true).and(theirs.set_nonblocking(true)).is_ok());
-        Phones { alerts: Alerts::default(), posted: Vec::new(), due: true, tests: Vec::new(), tell, heard, wake }
+        Phones { alerts: Alerts::default(), file: File::default(), unread: None, said: String::new(), posted: Vec::new(), due: true, tests: Vec::new(), tell, heard, wake }
     }
 
     /// Takes in what was kept, for the Keeper `owner` names.
     pub(super) fn load(&mut self, owner: restore::Owner) {
-        self.alerts = Alerts::load(Alerts::path().as_deref(), owner);
+        let Some(path) = Alerts::path() else { return };
+        match Alerts::load(&path, owner) {
+            Ok(alerts) => (self.alerts, self.unread) = (alerts, None),
+            Err(why) => {
+                self.says(format!("{} cannot be read: {why}", path.display()));
+                self.unread = Some(why);
+            }
+        }
+    }
+
+    /// Writes into the log what is wrong with the file, once.
+    fn says(&mut self, what: String) {
+        if self.said != what {
+            eprintln!("moonship: {what}");
+            self.said = what;
+        }
+    }
+
+    /// Whether there is nobody to tell.
+    fn none(&self) -> bool {
+        self.alerts.none() && self.unread.is_none()
     }
 
     pub(super) fn fd(&self) -> Option<RawFd> {
@@ -53,7 +82,7 @@ impl Phones {
 
     /// A notification was posted: whom it goes to is seen as the turn ends.
     pub(super) fn posted(&mut self, number: u64) {
-        if !self.alerts.none() {
+        if !self.none() {
             self.posted.push(number);
         }
     }
@@ -108,14 +137,17 @@ impl Phones {
 
     /// Writes what changed: at once, as a box may only leave once its count
     /// is kept, and a phone's key only be kept once it is asked for.
-    fn keep(&mut self, owner: restore::Owner) -> io::Result<()> {
+    fn keep(&mut self, owner: restore::Owner) -> Result<(), String> {
         let Some(path) = Alerts::path().filter(|_| self.alerts.take_changed()) else { return Ok(()) };
-        let kept = if self.alerts.none() {
-            std::fs::remove_file(&path).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
-        } else {
-            restore::write(&path, &self.alerts.encode(owner))
-        };
-        kept.inspect_err(|reason| eprintln!("moonship: {}: {reason}", path.display()))
+        let kept = self.file.keep(&path, &self.alerts, owner);
+        match &kept {
+            Ok(()) => self.said.clear(),
+            Err(why) => {
+                self.alerts.unkept();
+                self.says(format!("{} cannot be written: {why}", path.display()));
+            }
+        }
+        kept
     }
 }
 
@@ -244,11 +276,18 @@ impl Core {
     /// Once a turn: gives what was posted to the phones that want it, sends
     /// what may go, and tells those that asked for a test how it went.
     pub(super) fn tend_alerts(&mut self) {
-        let posted = std::mem::take(&mut self.phones.posted);
-        let moved = self.layout_changed || !self.changed.is_empty() || !posted.is_empty();
-        if !std::mem::take(&mut self.phones.due) && (!moved || self.phones.alerts.none()) {
+        let moved = self.layout_changed || !self.changed.is_empty() || !self.phones.posted.is_empty();
+        if !std::mem::take(&mut self.phones.due) && (!moved || self.phones.none()) {
             return;
         }
+        if self.phones.unread.is_some() {
+            self.phones.load(self.owner);
+            if self.phones.unread.is_some() {
+                let _ = self.kq.after(TIMER, AGAIN);
+                return;
+            }
+        }
+        let posted = std::mem::take(&mut self.phones.posted);
         let now = seconds();
         self.phones.hear(now);
         let mut alerts = std::mem::take(&mut self.phones.alerts);
@@ -278,7 +317,7 @@ impl Core {
         self.answer_tests(false);
         let wait = self.phones.alerts.wait(now).map(Duration::from_secs);
         let test = self.phones.tests.iter().map(|(_, _, until)| until.saturating_duration_since(Instant::now()) + Duration::from_millis(10)).min();
-        if let Some(wait) = [wait, test].into_iter().flatten().min() {
+        if let Some(wait) = [wait, test, (!kept).then_some(AGAIN)].into_iter().flatten().min() {
             let _ = self.kq.after(TIMER, wait);
         }
     }
@@ -314,6 +353,12 @@ impl Core {
     /// are then; a test once the relay answered.
     pub(super) fn alerts_request(&mut self, client: RawFd, words: &[String]) -> Option<Reply> {
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        if self.phones.unread.is_some() {
+            self.phones.load(self.owner);
+        }
+        if let Some(why) = &self.phones.unread {
+            return Some(Reply::Failed { reason: format!("This computer could not read which phones get its alerts: {why}.") });
+        }
         let now = seconds();
         let direct = direct();
         let known = |mark: &[u8]| paired(&direct, mark);
@@ -352,6 +397,8 @@ impl Core {
         let kept = if words.len() == 1 { Ok(()) } else { self.phones.keep(self.owner).map_err(|reason| format!("This computer could not keep the phone’s alerts: {reason}.")) };
         if kept.is_err() {
             self.phones.alerts = before;
+            // It may have come as far as the file all the same.
+            self.phones.alerts.unkept();
         }
         Some(done.and(kept).map_or_else(|reason| Reply::Failed { reason }, |()| self.alerts_state()))
     }
@@ -360,6 +407,6 @@ impl Core {
     /// to anyone: whether a phone is told what the agents here say.
     pub(super) fn used(&mut self) -> Reply {
         self.phones.alerts.used(seconds());
-        Reply::Text { text: format!("{{\"done\":true,\"phones\":{}}}", !self.phones.alerts.none()) }
+        Reply::Text { text: format!("{{\"done\":true,\"phones\":{}}}", !self.phones.none()) }
     }
 }

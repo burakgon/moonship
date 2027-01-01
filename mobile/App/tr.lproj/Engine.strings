@@ -2891,6 +2891,7 @@
 "Answered on %@" = "%@ bilgisayarında yanıtlandı";
 "Open Moonship once to keep its alerts." = "Uyarılarının sürmesi için Moonship’i bir kez açın.";
 "This computer could not keep the phone’s alerts: %@." = "Bu bilgisayar telefonun uyarı ayarlarını kaydedemedi: %@.";
+"This computer could not read which phones get its alerts: %@." = "Bu bilgisayar uyarılarının hangi telefonlara gideceğini okuyamadı: %@.";
 "The agent has no such skill here." = "Ajanın burada böyle bir becerisi yok.";
 "A message from %@ was not taken in time, so it was not delivered." = "%@ tarafından gönderilen bir mesaj zamanında alınmadı, bu yüzden iletilmedi.";
 "A message from %@ is held back and was not delivered." = "%@ tarafından gönderilen bir mesaj bekletiliyor, iletilmedi.";

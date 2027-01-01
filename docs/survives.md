@@ -56,6 +56,8 @@ A Mac clears its temporary files now and then, and Linux does once you have logg
 
 The files that you may write yourself, `settings` and `profiles` in `~/.config/moonship`, are changed as they are on the disk at that moment, so that what you saved in an editor meanwhile stays, and every other line keeps its bytes. One that is a link into a folder of yours stays a link, and one that can only be read is left alone. While a file cannot be read nothing in it is changed: the settings are those that were read last, and no agent starts in an account that it was not meant for.
 
+So it is with what Moonship keeps beside them: your computers and your phones with what each may do, who gets alerts, your MCP servers, the keys of the services that listen and the folders that you trust. While one of these cannot be read, nobody is let in or put out on a guess, and nothing is written over it. An entry that does not read costs itself alone, and stays where it is.
+
 What an agent had at work in the background, its sub-agents and commands, ends with its program, whatever ends that. The chat of Claude Code names each of them, says whether the computer restarted or its Terminal was closed, and **Continue** has it go on with them.
 
 Those that were at work then go on with one press: **Continue 6 Cut-Off Chats** at the foot of the list, of all connected computers together, and in Search. Under it stands what cut them off, and on which computer: *Cut off by a restart on studio*. Each is told to go on where it left off, as **Continue** in its chat does it; where a message of yours waited, that goes. Before that press nothing does. The × leaves them as they are, each with its own Continue, and one that cannot go on says why.
