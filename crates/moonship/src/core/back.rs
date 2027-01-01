@@ -532,6 +532,12 @@ impl Core {
         }
     }
 
+    /// Whether a chat came back in Terminal `id` whose program only begins: it
+    /// did not say yet that it is one.
+    pub(super) fn chat_comes_back(&self, id: u32) -> bool {
+        self.returned.get(&id).is_some_and(|returned| returned.left.is_none() && crate::chat::opened_by(&returned.resume.argv).is_some())
+    }
+
     /// Someone typed into Terminal `id`. Where an agent came back and ended,
     /// they go on with the shell.
     pub(super) fn typed_where_it_returned(&mut self, id: u32) {

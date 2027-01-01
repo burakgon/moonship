@@ -1197,7 +1197,7 @@ impl Core {
             return Reply::Failed { reason: crate::chat::HOLDS.into() };
         }
         let Some(Conversation { agent: whose, pid, session, folder }) = self.layout.conversation(id) else {
-            let begins = terminal.opened.is_some() && self.layout.program(id) == "moonship";
+            let begins = terminal.opened.is_some() && (self.layout.program(id) == "moonship" || self.chat_comes_back(id));
             return Reply::Failed { reason: if begins { crate::chat::BEGINS } else { "This Terminal tells of no conversation." }.into() };
         };
         let agent = agent(id, terminal, &self.layout);

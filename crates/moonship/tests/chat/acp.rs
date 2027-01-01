@@ -217,9 +217,26 @@ fn a_chat_that_only_begins_is_waited_for_by_whoever_comes() {
     ms.install(format!("#!/bin/sh\nif [ \"$1\" = chat ]; then echo >> \"$HOME/begins\"; sleep 2; fi\nexec '{}' \"$@\"\n", built.display()).as_bytes());
     let out = ms.build_command(&["open", "--", "chat:gemini"]).output().unwrap();
     let id = String::from_utf8(out.stdout).unwrap();
-    let (_client, first) = Client::reach_from(&ms, built, id.trim());
-    assert!(first.iter().any(|line| line.contains(r#""agent":"gemini""#)), "{first:?}");
+    let reads = |id: &str| {
+        let (_client, first) = Client::reach_from(&ms, built, id.trim());
+        assert!(first.iter().any(|line| line.contains(r#""agent":"gemini""#)), "{first:?}");
+    };
+    reads(&id);
     assert_eq!(std::fs::read_to_string(ms.dir.join("home/begins")).unwrap(), "\n");
+    // And after a restart, where all of them come back at once: this one waits
+    // for its conversation, which the program before it has for a while yet.
+    wait("its tab to be kept", || wanted(std::fs::read(ms.dir.join("state/restore")).is_ok_and(|kept| String::from_utf8_lossy(&kept).contains("--open")), String::new));
+    ms.reboot();
+    let mut kept = std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats")).unwrap().map(|one| one.unwrap().path());
+    let held = std::fs::File::open(kept.find(|path| path.extension().is_some_and(|end| end == "jsonl")).unwrap()).unwrap();
+    wait("its program to be gone", || wanted(held.try_lock().is_ok(), String::new));
+    let again = ms.ok(&["restore"]);
+    let goes = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(2));
+        drop(held);
+    });
+    reads(&again);
+    goes.join().unwrap();
 }
 
 /// A chat whose profile was removed is there to be read, says which one is gone
