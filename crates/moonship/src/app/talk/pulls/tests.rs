@@ -218,6 +218,22 @@ mod asked {
         assert!(talk.opened.pulls.is_empty());
     }
 
+    /// The chat is looked at once that moment is over, also where nothing is
+    /// told and nothing drawn by then.
+    #[test]
+    fn a_step_that_was_done_and_changed_nothing_is_a_button_again_after_a_moment() {
+        let talk = &mut chat();
+        told(talk, r#","next":"ready""#);
+        presses(talk, Does::Next);
+        hears(talk, &[format!(r#"{{"re":"{}","ok":true}}"#, asked(talk)[0].0)]);
+        talk.conv.stands_at(talk.conv.now());
+        talk.conv.later(COMES.as_millis() as f64 - 1000.);
+        assert!(!talk.poll() && line(talk).starts_with("[at work]"));
+        talk.conv.later(1005.);
+        assert!(talk.poll() && !talk.poll());
+        assert!(line(talk).ends_with("(Ready)"), "{}", line(talk));
+    }
+
     #[test]
     fn what_was_not_done_says_why_under_its_line_until_the_next_press() {
         let talk = &mut chat();

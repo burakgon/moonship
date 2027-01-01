@@ -1113,8 +1113,8 @@ impl Talk {
         // Nothing may be drawn while a page is not there yet.
         self.pages_later();
         // A picture made meanwhile is drawn; what was copied is a button
-        // again.
-        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on() | self.ring_goes() | self.turns_stand() | self.earlier_stands() | self.files_read();
+        // again, and so is what was done to a pull request.
+        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on() | self.ring_goes() | self.turns_stand() | self.earlier_stands() | self.files_read() | self.pulls_look(self.conv.now());
         let drawn = self.drawings.poll();
         if drawn {
             self.look_came();

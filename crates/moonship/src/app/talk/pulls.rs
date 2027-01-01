@@ -527,12 +527,13 @@ impl Talk {
         true
     }
 
-    /// Before the conversation is laid out: a step that was done is over once
-    /// the pull request is told otherwise than it was, or after a moment, and
-    /// what is asked of one goes with what it was about.
-    pub(super) fn pulls_look(&mut self, now: f64) {
+    /// Before the conversation is laid out, and where nothing else is drawn
+    /// meanwhile: a step that was done is over once the pull request is told
+    /// otherwise than it was, or after a moment, and what is asked of one goes
+    /// with what it was about. Whether any of them changed.
+    pub(super) fn pulls_look(&mut self, now: f64) -> bool {
         if self.opened.pulls.is_empty() {
-            return;
+            return false;
         }
         let state = &self.conv.state;
         let mut changed = false;
@@ -545,6 +546,7 @@ impl Talk {
             !done && (doing.asks.is_some() || doing.went.is_some() || doing.why.is_some())
         });
         self.opened.rev += u64::from(changed);
+        changed
     }
 
     /// What a rest on a line, or on one of its buttons, says.
