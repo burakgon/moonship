@@ -364,6 +364,24 @@ fn a_start_that_waits_goes_on_after_the_core_began_anew() {
     assert_eq!(said_by_git(&folder, &["branch", "--show-current"]), "trunk");
 }
 
+/// A program that was ended has its conversation until it is gone, and where
+/// the disk is busy with what it wrote last that takes a while. The next one
+/// waits for that, or its tab would be gone.
+#[test]
+fn a_start_that_waits_is_there_again_though_its_program_of_before_still_ends() {
+    let host = at_the_gate();
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&host.0.join("gum"), &start("chat:claude", "Read the README", ""))]);
+    assert!(state(&shown(&host, integer(&said, "terminal"))).contains(r#""held":"clone""#));
+    host.ok(&["shutdown"]);
+    let mut chats = fs::read_dir(host.0.join(super::made_up::CHATS)).unwrap().map(|one| one.unwrap().path());
+    let held = fs::File::open(chats.find(|path| path.extension().is_some_and(|end| end == "jsonl")).unwrap()).unwrap();
+    until(|| held.try_lock().is_ok());
+    host.ok(&["restore"]);
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    drop(held);
+    assert!(state(&shown(&host, the_chat(&host))).contains(r#""held":"clone""#));
+}
+
 /// The Terminal of the one chat there is, whatever its number is by now.
 #[track_caller]
 fn the_chat(host: &Host) -> u64 {

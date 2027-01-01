@@ -651,7 +651,14 @@ impl Talk {
     /// is done to it before what was left open is ended.
     pub fn open_then(chat: &str, first: impl FnOnce(&mut Talk)) -> Result<Talk, String> {
         let path = journal::path(chat).ok_or("no state folder for conversations")?;
-        let (journal, head, seen) = Journal::open(&path).map_err(|e| match e.kind() {
+        let opened = match Journal::open(&path) {
+            // One that goes on says in which Terminal. Any other is the program
+            // before this one, which ends: without its conversation this one
+            // would end as well, and its tab be gone.
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && super::holder(chat).is_none() && journal::let_go_within(&path, journal::GOES) => Journal::open(&path),
+            opened => opened,
+        };
+        let (journal, head, seen) = opened.map_err(|e| match e.kind() {
             // One program to a conversation: it says where the other is.
             std::io::ErrorKind::WouldBlock => match super::holder(chat) {
                 Some(terminal) => format!("This conversation is open in Terminal {terminal} already."),

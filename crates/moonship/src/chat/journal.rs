@@ -85,6 +85,10 @@ const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 
 const UNUSED: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 /// How long a program that was told to end may take until it is gone.
 const ENDS: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long the next one waits for its conversation, which has nothing else to
+/// do: also a program that was killed is gone only once the disk has taken what
+/// it wrote last, and a busy one takes its time.
+pub const GOES: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Lets go of conversations whose tab closed more than 30 days ago, with
 /// their files: never one a program holds (its lock), nor one `saved` names
@@ -215,7 +219,12 @@ pub fn held_at(path: &Path) -> bool {
 /// Waits until no program has the journal at `path` open any more: one that
 /// was told to end has it until it is gone. False where one keeps it.
 pub fn let_go(path: &Path) -> bool {
-    let until = std::time::Instant::now() + ENDS;
+    let_go_within(path, ENDS)
+}
+
+/// The same for `most` at most.
+pub fn let_go_within(path: &Path, most: std::time::Duration) -> bool {
+    let until = std::time::Instant::now() + most;
     while held_at(path) {
         if std::time::Instant::now() >= until {
             return false;
