@@ -1574,6 +1574,14 @@ The file changed since it was read. Look at it again.	Dosya okunduğundan beri d
 This file is over 512 KB: resolve it in your editor.	Bu dosya 512 KB’tan büyük: çakışmayı düzenleyicinizde çözün.
 This file mixes line endings: resolve it in your editor.	Bu dosyada satır sonları karışık: çakışmayı düzenleyicinizde çözün.
 This file cannot be written safely here. Nothing was changed.	Bu dosya burada güvenle yazılamıyor. Hiçbir şey değişmedi.
+Cannot read %1$s: %2$s.	%1$s okunamıyor: %2$s.
+Cannot write %1$s: %2$s.	%1$s yazılamıyor: %2$s.
+%s leads to a file that is not there now.	%s şu anda yerinde olmayan bir dosyaya götürüyor.
+%s would be too large to be read again.	%s yeniden okunamayacak kadar büyük olurdu.
+%s can only be read.	%s yalnızca okunabiliyor.
+Another program is changing %s.	%s dosyasını şu anda başka bir program değiştiriyor.
+Moonship could not write %s so that it reads the same again.	Moonship, %s dosyasını yeniden aynı okunacak şekilde yazamadı.
+Please report it.	Lütfen bunu bildirin.
 The write was not confirmed. Look at the file before going on.	Yazma doğrulanmadı. Devam etmeden önce dosyaya bakın.
 This picture is too large to show here.	Bu resim burada gösterilemeyecek kadar büyük.
 No commits yet. Make the first commit to see history.	Henüz commit yok. Geçmişi görmek için ilk commit’i yapın.
@@ -2911,6 +2919,10 @@ A profile's name has at most %s characters.	Bir profilin adı en fazla %s karakt
 A profile is called %s already.	%s adında bir profil zaten var.
 Moonship keeps at most %s profiles: delete one first.	Moonship en fazla %s profil tutar: önce birini silin.
 That browser profile is gone.	Bu tarayıcı profili artık yok.
+The browser’s profiles cannot be read now (%s).	Tarayıcının profilleri şu anda okunamıyor (%s).
+Until they can be, no agent may use one and none is changed.	Okunabilene kadar hiçbir ajan bunları kullanamaz ve hiçbiri değiştirilmez.
+A newer Moonship keeps the browser’s profiles.	Tarayıcının profillerini daha yeni bir Moonship saklıyor.
+In this one no agent may use them and none is changed.	Bu sürümde hiçbir ajan bunları kullanamaz ve hiçbiri değiştirilmez.
 The profiles could not be kept: %s.	Profiller saklanamadı: %s.
 This Moonship does not know that of the browser's profiles.	Bu Moonship, tarayıcı profilleri için bunu henüz bilmiyor.
 The app may not show notifications yet. Open it, allow them, then send it again.	Uygulamanın bildirim izni yok. Uygulamayı açıp izin verin, sonra yeniden gönderin.

@@ -28,6 +28,8 @@ pub struct Asker {
     /// Where a page it opens opens; none where no profile is open to it.
     pub opens: Option<String>,
     pub profiles: Vec<Offered>,
+    /// Why nobody can say now what is open to it.
+    pub why: Option<String>,
 }
 
 /// What becomes of what an agent asks.
@@ -51,20 +53,22 @@ impl Asker {
     /// computer.
     pub fn of(profiles: &Profiles, key: Option<&str>, title: &str, root: &str) -> Asker {
         let offered = |id: String| Offered { name: profiles.name(&id), colour: profiles.find(&id).map_or(0, |profile| profile.colour), allowed: key.is_none_or(|key| profiles.allows(&id, key)), id };
-        Asker { key: key.map(str::to_owned), title: title.to_owned(), opens: profiles.opens_in(key, root), profiles: profiles.ids().into_iter().map(offered).collect() }
+        let opens = profiles.opens_in(key, root);
+        let why = profiles.cannot().filter(|_| key.is_some() || opens.is_none());
+        Asker { key: key.map(str::to_owned), title: title.to_owned(), opens, profiles: profiles.ids().into_iter().map(offered).collect(), why }
     }
 
     /// Whoever asks on a computer whose Moonship says nothing of this: all its
     /// pages are in one profile, and open to all.
     pub fn of_before() -> Asker {
         let only = Offered { id: DEFAULT.into(), name: "Default".into(), colour: 0, allowed: true };
-        Asker { key: None, title: String::new(), opens: Some(DEFAULT.into()), profiles: vec![only] }
+        Asker { key: None, title: String::new(), opens: Some(DEFAULT.into()), profiles: vec![only], why: None }
     }
 
     pub fn told(&self) -> String {
         let row = |of: &Offered| J::obj().with("id", of.id.as_str()).with("name", of.name.as_str()).with("colour", of.colour).with("allowed", of.allowed);
         let mut told = J::obj().with("title", self.title.as_str()).with("profiles", J::Arr(self.profiles.iter().map(row).collect()));
-        for (name, said) in [("key", &self.key), ("opens", &self.opens)] {
+        for (name, said) in [("key", &self.key), ("opens", &self.opens), ("why", &self.why)] {
             if let Some(said) = said {
                 told.set(name, said.as_str());
             }
@@ -77,7 +81,7 @@ impl Asker {
         let text = |of: &J, key: &str| of.str(key).unwrap_or_default().to_owned();
         let row = |row: &J| Offered { id: text(row, "id"), name: text(row, "name"), colour: row.num("colour").unwrap_or_default() as usize, allowed: row.flag("allowed") };
         let said = |key: &str| told.str(key).map(str::to_owned);
-        Some(Asker { key: said("key"), title: text(&told, "title"), opens: said("opens"), profiles: told.arr("profiles").iter().map(row).collect() })
+        Some(Asker { key: said("key"), title: text(&told, "title"), opens: said("opens"), profiles: told.arr("profiles").iter().map(row).collect(), why: said("why") })
     }
 
     pub fn find(&self, id: &str) -> Option<&Offered> {
@@ -116,6 +120,7 @@ pub fn judge(asker: &Asker, computer: &str, args: &[String], profile_of: impl Fn
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let as_asked = || Verdict::Ask(args.to_vec());
     match words[..] {
+        ["profiles" | "open", ..] if let Some(why) = &asker.why => Verdict::Refused(why.clone(), None),
         ["profiles"] => Verdict::Told(asker.rows()),
         ["open", ref options @ .., url] => {
             let Some((background, named)) = options_of(options) else { return as_asked() };
@@ -144,6 +149,9 @@ pub fn judge(asker: &Asker, computer: &str, args: &[String], profile_of: impl Fn
             let id = there(&profile).1;
             if profile.is_empty() || asker.may(id) {
                 return as_asked();
+            }
+            if let Some(why) = &asker.why {
+                return Verdict::Refused(why.clone(), None);
             }
             let gone = Offered { id: id.to_owned(), name: "That".into(), colour: 0, allowed: false };
             let of = asker.find(id).unwrap_or(&gone);
@@ -262,6 +270,22 @@ mod tests {
         assert!(of == DEFAULT && why.starts_with("The user has not opened a browser profile to you."), "{why}");
         // What does not read the browser itself says.
         assert_eq!(opens(&profiles, Some("pi"), "", &format!("open --quick {url}")), asks(format!("open --quick {url}")));
+    }
+
+    /// Where nobody can say what is open to it, an agent reads why, and the
+    /// person is not asked to open it: that could not be kept.
+    #[test]
+    fn nothing_opens_as_long_as_it_cannot_be_read_what_is_open_to_whom() {
+        let later = Profiles::read("moonship browser profiles 2\nprofile\tp1\t0\tProfile-p1\tWork\nagents\tp1\tonly\tcodex\n");
+        let why = later.cannot().unwrap();
+        let asker = Asker::of(&later, Some("codex"), "Codex", "");
+        let asker = Asker::read(asker.told().as_bytes()).unwrap();
+        for words in ["profiles", "open https://example.com/", "open --profile Work https://example.com/", "text 4"] {
+            assert_eq!(judge(&asker, "", &args(words), |_| "p1".into()), Verdict::Refused(why.clone(), None), "{words}");
+        }
+        // The person's own pages are where they were.
+        let person = Asker::of(&later, None, "", "");
+        assert_eq!(judge(&person, "", &args("open https://example.com/"), |_| unreachable!()), Verdict::Ask(args("open --profile default https://example.com/")));
     }
 
     #[test]

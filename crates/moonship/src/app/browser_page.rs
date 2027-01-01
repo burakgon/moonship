@@ -411,7 +411,21 @@ impl BrowserPage {
     fn among<'a>(&'a self, own: &'a Profiles, id: &'a str) -> (&'a Profiles, &'a str) {
         let (computer, its) = there(id);
         let of = computer.and_then(|computer| self.there.iter().find(|there| there.computer == computer));
-        of.map_or((own, id), |there| (&there.profiles, its))
+        of.filter(|there| there.profiles.known(its)).map_or((own, id), |there| (&there.profiles, its))
+    }
+
+    /// Whether a computer said its profiles, and `id` is none of them: what it
+    /// kept is here as long as nobody removes it.
+    fn left_here(&self, id: &str) -> bool {
+        let (computer, its) = there(id);
+        computer.is_some_and(|computer| self.there.iter().any(|there| there.computer == computer && !there.profiles.known(its)))
+    }
+
+    /// What was done here could not be kept, for this reason. What was typed
+    /// stays in its field.
+    pub fn refuse(&mut self, profiles: &Profiles, why: String) {
+        self.settle(profiles);
+        (self.refused, self.saved, self.detail_top) = (Some(why), None, 0);
     }
 
     /// How a row of the list is called: another computer's Default as that
@@ -434,11 +448,9 @@ impl BrowserPage {
         computers.sort_by_key(|name| (name.to_lowercase(), *name));
         computers.dedup();
         let of = |computer: &str| -> Vec<String> {
-            let ids: Vec<&str> = match self.there.iter().find(|there| there.computer == computer) {
-                Some(there) => there.profiles.list.iter().map(|profile| profile.id.as_str()).collect(),
-                None => own.jars.iter().filter(|jar| jar.computer == computer).map(|jar| jar.id.as_str()).collect(),
-            };
-            std::iter::once(DEFAULT).chain(ids).map(|id| said(computer, id)).collect()
+            let told: Vec<&str> = self.there.iter().filter(|there| there.computer == computer).flat_map(|there| &there.profiles.list).map(|profile| profile.id.as_str()).collect();
+            let kept = own.jars.iter().filter(|jar| jar.computer == computer && !told.contains(&jar.id.as_str())).map(|jar| jar.id.as_str());
+            std::iter::once(DEFAULT).chain(told.iter().copied()).chain(kept).map(|id| said(computer, id)).collect()
         };
         own.ids().into_iter().chain(computers.into_iter().flat_map(of)).collect()
     }
@@ -661,7 +673,7 @@ impl BrowserPage {
         let mut jobs = Vec::new();
         if id != PRIVATE {
             jobs.push((Spot::Clear, button("Clear Data…")));
-            if own {
+            if own || self.left_here(id) {
                 jobs.push((Spot::Delete, button("Delete Profile…")));
             }
         }
@@ -689,6 +701,10 @@ impl BrowserPage {
         // A row's sentence is its control's tip; what is said under a row
         // is what the person needs to see: why a name was not kept, and of
         // the built-in profiles what they are.
+        let cannot = facts.profiles.cannot();
+        if let Some(why) = cannot.as_ref().or(self.refused.as_ref().filter(|_| !own)) {
+            col.note(why, 2, 12.);
+        }
         if own {
             col.caption("Profile");
             self.lay_out_name(&mut col);
@@ -705,7 +721,8 @@ impl BrowserPage {
         col.caption("Pages");
         // The browser of another computer: whose network its pages use, and
         // who uses them where that one does not say it itself.
-        let said_it = computer.is_none() || self.there.iter().any(|there| Some(there.computer.as_str()) == computer);
+        let left = self.left_here(id);
+        let said_it = computer.is_none() || !left && self.there.iter().any(|there| Some(there.computer.as_str()) == computer);
         if let Some(name) = computer {
             let open = match facts.pages(id) {
                 0 => "None now".to_owned(),
@@ -714,7 +731,9 @@ impl BrowserPage {
             };
             col.says("Open", &open);
             col.says("Network", &format!("{name}’s own, with its localhost and its VPN."));
-            if !said_it {
+            if left {
+                col.says("Used by", &format!("You. {name} does not name it any more, and its sign-ins stay until you delete it."));
+            } else if !said_it {
                 col.says("Used by", &format!("You and {name}’s agents, which reach no other page of yours."));
             }
         }
@@ -1889,7 +1908,7 @@ mod tests {
     fn a_profiles_row_offers_what_its_page_has_a_button_for() {
         let mut profiles = Profiles::read("");
         let work = profiles.add("Work").unwrap();
-        let kept = Profiles::read(&profiles.text());
+        let kept = Profiles::read(profiles.text());
         let facts = Facts { profiles: &kept, computer: "local", projects: &[], pages: &[], imports: true };
         let size = (1360, 850);
         let jobs = |chosen: &str| BrowserPage::new(&kept, Some(chosen)).row_jobs(&facts, size, 1.).into_iter().map(|(words, _)| words).collect::<Vec<_>>();
@@ -1909,7 +1928,7 @@ mod tests {
         for name in ["studio", "Attic PC"] {
             profiles.computer(name);
         }
-        let mut kept = Profiles::read(&profiles.text());
+        let mut kept = Profiles::read(profiles.text());
         let pages = [("@studio".to_owned(), 2)];
         let facts = Facts { profiles: &profiles, computer: "local", projects: &[], pages: &pages, imports: true };
         let listed = [DEFAULT, PRIVATE, &work, "@Attic PC", "@studio"];
@@ -1953,7 +1972,8 @@ mod tests {
         let mut page = BrowserPage::new(&profiles, None);
         page.know(accounts(), vec![There { computer: "studio".into(), profiles: theirs, accounts: accounts() }]);
         let shop = said("studio", &shop);
-        assert_eq!(page.rows(&profiles)[3..], ["@Attic PC", "@Attic PC/p1", "@studio", &shop]);
+        // What one kept that its computer does not name any more is still here.
+        assert_eq!(page.rows(&profiles)[3..], ["@Attic PC", "@Attic PC/p1", "@studio", &shop, "@studio/p1"]);
         assert_eq!([page.title(&profiles, "@Attic PC/p1"), page.title(&profiles, &shop), page.title(&profiles, "@studio")], ["Bank", "Shop", "studio"]);
         let mut spots = |chosen: &str| {
             page.choose(&profiles, chosen);
@@ -1961,6 +1981,7 @@ mod tests {
             spots.filter(|spot| !spot.starts_with("row-") && !spot.starts_with("colour-") && spot != "add").collect::<Vec<_>>().join(" ")
         };
         assert_eq!(spots("@Attic PC/p1"), "clear");
+        assert_eq!(spots("@studio/p1"), "delete clear");
         assert_eq!(spots(&shop), "delete clear name new-pages agent-claude agent-claude@work agent-codex agents-later opens");
         assert_eq!(spots("@studio"), "clear new-pages agent-claude agent-claude@work agent-codex agents-later opens");
         // Its private pages are its own.
@@ -1990,7 +2011,7 @@ mod tests {
         let mut page = BrowserPage::new(&mine, Some(&bank));
         page.know(accounts(), vec![There { computer: "studio".into(), profiles: theirs, accounts: accounts() }]);
         let press = |page: &mut BrowserPage, mine: &mut Profiles, spot: Spot| {
-            let kept = Profiles::read(&mine.text());
+            let kept = Profiles::read(mine.text());
             let facts = Facts { profiles: &kept, computer: "local", projects: &[], pages: &[], imports: true };
             page.row_chosen(spot, mine, &facts, (1360, 850), 1.)
         };
@@ -2037,6 +2058,25 @@ mod tests {
         assert_eq!(left("Office", Some(Spot::Name)), (Ok(false), "Office".into()));
         assert!(matches!(left("Home", Some(Spot::Name)), (Err(why), name) if !why.is_empty() && name == "Office"));
         assert_eq!(left("Other", None), (Ok(false), "Office".into()));
+    }
+
+    /// What could not be kept is said where it was done, of a profile that is
+    /// built in too, and what was typed stays.
+    #[test]
+    fn why_something_was_not_kept_is_read_on_the_page_and_the_name_stays_as_it_was_typed() {
+        let mut profiles = Profiles::read("");
+        let work = profiles.add("Work").unwrap();
+        for chosen in [work.as_str(), DEFAULT, "@studio"] {
+            profiles.computer("studio");
+            let facts = Facts { profiles: &profiles, computer: "local", projects: &[], pages: &[], imports: true };
+            let mut page = BrowserPage::new(&profiles, Some(chosen));
+            (page.name, page.focus, page.saved) = (TextField::new("Office".into(), false), Some(Spot::Name), Some(Instant::now()));
+            page.refuse(&profiles, "The disk is full.".into());
+            page.settle(&profiles);
+            assert_eq!((page.chosen.as_str(), page.name.value.as_str(), page.saved), (chosen, "Office", None));
+            let said = page.describe(&facts, (2720, 1700), 2.);
+            assert!(said.contains("The disk is full."), "{chosen}: {said}");
+        }
     }
 
     #[test]

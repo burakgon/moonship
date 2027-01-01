@@ -483,11 +483,6 @@ impl Fleet {
         self.others.get(name).is_some_and(Parked::ready)
     }
 
-    /// Whether a computer is saved here no more.
-    pub(super) fn removed(&self, name: &str) -> bool {
-        self.read && !self.jobs.contains_key(name) && !self.hosts.iter().any(|host| host.name == name)
-    }
-
     /// Whether a saved computer is one to connect to, or to disconnect.
     pub(super) fn connected(&self, name: &str) -> Option<bool> {
         self.hosts.iter().find(|host| host.name == name).map(|host| host.state != "offline")

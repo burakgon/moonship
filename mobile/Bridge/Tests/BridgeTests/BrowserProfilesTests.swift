@@ -25,6 +25,15 @@ struct BrowserProfilesTests {
         #expect(BrowserProfiles(json: #"{"profiles":[],"made":"p1"}"#) == nil && BrowserProfiles(json: "no") == nil)
     }
 
+    /// One whose line does not read there is missing too, and keeps its sign-ins.
+    @Test func whatAPersonRemovedIsGoneAndNothingElse() throws {
+        let before = try #require(BrowserProfiles(json: Self.told))
+        #expect(before.removed == nil && before.isGone("p00000000") && !before.isGone("p1a2b3c4d"))
+        let says = #"{"profiles":[{"id":"default","name":"Default"}],"removed":["p1a2b3c4d",7]}"#
+        let list = try #require(BrowserProfiles(json: says))
+        #expect(list.isGone("p1a2b3c4d") && !list.isGone("p5e6f7a8b") && !list.isGone("default"))
+    }
+
     @Test func aNewPageOpensWhereItsProjectDoes() throws {
         let list = try #require(BrowserProfiles(json: Self.told))
         #expect(list.opening(in: "/work/shop") == "p1a2b3c4d")

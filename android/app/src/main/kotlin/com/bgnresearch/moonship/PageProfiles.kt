@@ -76,7 +76,7 @@ internal class PageProfiles(private val host: Computer) {
 
     /** What the pages of profiles that are gone kept here goes with them. */
     private fun take(answer: BrowserBook.Told) {
-        val gone = (PageStore.kept(host.app, host.id) + list?.profiles.orEmpty().map { it.id }).filter { answer.list[it] == null }
+        val gone = (PageStore.kept(host.app, host.id) + list?.profiles.orEmpty().map { it.id }).filter(answer.list::gone)
         // An open menu is not drawn anew where nothing changed.
         val next = answer.list.copy(made = "")
         if (list != next) list = next

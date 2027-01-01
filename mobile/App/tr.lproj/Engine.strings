@@ -1575,6 +1575,14 @@
 "This file is over 512 KB: resolve it in your editor." = "Bu dosya 512 KB’tan büyük: çakışmayı düzenleyicinizde çözün.";
 "This file mixes line endings: resolve it in your editor." = "Bu dosyada satır sonları karışık: çakışmayı düzenleyicinizde çözün.";
 "This file cannot be written safely here. Nothing was changed." = "Bu dosya burada güvenle yazılamıyor. Hiçbir şey değişmedi.";
+"Cannot read %1$@: %2$@." = "%1$@ okunamıyor: %2$@.";
+"Cannot write %1$@: %2$@." = "%1$@ yazılamıyor: %2$@.";
+"%@ leads to a file that is not there now." = "%@ şu anda yerinde olmayan bir dosyaya götürüyor.";
+"%@ would be too large to be read again." = "%@ yeniden okunamayacak kadar büyük olurdu.";
+"%@ can only be read." = "%@ yalnızca okunabiliyor.";
+"Another program is changing %@." = "%@ dosyasını şu anda başka bir program değiştiriyor.";
+"Moonship could not write %@ so that it reads the same again." = "Moonship, %@ dosyasını yeniden aynı okunacak şekilde yazamadı.";
+"Please report it." = "Lütfen bunu bildirin.";
 "The write was not confirmed. Look at the file before going on." = "Yazma doğrulanmadı. Devam etmeden önce dosyaya bakın.";
 "This picture is too large to show here." = "Bu resim burada gösterilemeyecek kadar büyük.";
 "No commits yet. Make the first commit to see history." = "Henüz commit yok. Geçmişi görmek için ilk commit’i yapın.";
@@ -2912,6 +2920,10 @@
 "A profile is called %@ already." = "%@ adında bir profil zaten var.";
 "Moonship keeps at most %@ profiles: delete one first." = "Moonship en fazla %@ profil tutar: önce birini silin.";
 "That browser profile is gone." = "Bu tarayıcı profili artık yok.";
+"The browser’s profiles cannot be read now (%@)." = "Tarayıcının profilleri şu anda okunamıyor (%@).";
+"Until they can be, no agent may use one and none is changed." = "Okunabilene kadar hiçbir ajan bunları kullanamaz ve hiçbiri değiştirilmez.";
+"A newer Moonship keeps the browser’s profiles." = "Tarayıcının profillerini daha yeni bir Moonship saklıyor.";
+"In this one no agent may use them and none is changed." = "Bu sürümde hiçbir ajan bunları kullanamaz ve hiçbiri değiştirilmez.";
 "The profiles could not be kept: %@." = "Profiller saklanamadı: %@.";
 "This Moonship does not know that of the browser's profiles." = "Bu Moonship, tarayıcı profilleri için bunu henüz bilmiyor.";
 "The app may not show notifications yet. Open it, allow them, then send it again." = "Uygulamanın bildirim izni yok. Uygulamayı açıp izin verin, sonra yeniden gönderin.";

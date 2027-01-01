@@ -229,6 +229,11 @@ a page in another profile it sees that there is one and in which, and neither it
 title nor its address. What you hand over yourself from such a page, a marked-up
 picture or an element you pointed at, it gets.
 
+Where Moonship cannot read who may use a profile, as in a file that a disk left
+damaged, it is yours alone until you say so again. No sign-in is deleted for
+that: one goes only with a profile that you delete, on this computer and on your
+phones.
+
 When an agent wants a page in a profile that is closed to it, it is told to say
 what it needs it for. The window says so as well, “Codex wants to use a page in
 the browser profile Bank.”, and **Allow** opens the profile to it.

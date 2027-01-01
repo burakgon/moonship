@@ -4,7 +4,7 @@
 //! person signs in to in one of them here is kept in a folder of its own
 //! beside this computer's profiles.
 use super::*;
-use crate::app::browser_profiles::{DEFAULT, Profiles, said};
+use crate::app::browser_profiles::{DEFAULT, GONE, Profiles, said};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -42,6 +42,8 @@ pub(super) struct Asking {
     answer: mpsc::Receiver<Result<String, String>>,
     /// Nothing was to change there: that it does not answer is no news.
     list: bool,
+    /// The profile it was asked to remove.
+    removes: Option<String>,
     then: Then,
 }
 
@@ -60,6 +62,7 @@ impl Viewer {
     /// the words of the request after `browser`.
     pub(super) fn ask_profiles(&mut self, view: View, computer: &str, words: &[&str], then: Then) {
         let list = matches!(words, ["list"]);
+        let removes = if let ["remove", id] = words { Some((*id).to_owned()) } else { None };
         let Some(route) = self.route_of(computer) else {
             if !list {
                 self.not_asked(view, then, format!("{computer} is not connected."));
@@ -76,7 +79,7 @@ impl Viewer {
             }
         };
         if std::thread::Builder::new().name("browser-profiles".into()).spawn(asks).is_ok() {
-            self.browser_more.asking.push(Asking { computer: computer.to_owned(), answer, list, then });
+            self.browser_more.asking.push(Asking { computer: computer.to_owned(), answer, list, removes, then });
         }
     }
 
@@ -121,16 +124,16 @@ impl Viewer {
         let mut answers = Vec::new();
         self.browser_more.asking.retain(|asking| match asking.answer.try_recv() {
             Ok(answer) => {
-                answers.push((asking.computer.clone(), asking.list, asking.then, answer));
+                answers.push((asking.computer.clone(), asking.list, asking.removes.clone(), asking.then, answer));
                 false
             }
             Err(mpsc::TryRecvError::Empty) => true,
             Err(mpsc::TryRecvError::Disconnected) => false,
         });
-        for (computer, list, then, answer) in answers {
+        for (computer, list, removes, then, answer) in answers {
             match answer {
                 Ok(told) => {
-                    self.told_there(view, &computer, &told);
+                    self.told_there(view, &computer, &told, removes.as_deref());
                     let made = crate::chat::js::J::parse(&told).and_then(|told| told.str("made").map(str::to_owned));
                     match (then, made) {
                         (Then::Page(page), Some(made)) => self.made_for(view, page, &said(&computer, &made)),
@@ -141,6 +144,8 @@ impl Viewer {
                 }
                 // One of before says that it does not know the word.
                 Err(_) if list => {}
+                // It went before: what it kept here goes now.
+                Err(why) if removes.is_some() && why.contains(GONE) => self.heard_there(view, &computer, &Profiles::read(""), removes.as_deref()),
                 // What was shown as done meanwhile is not.
                 Err(why) => {
                     self.ask_profiles(view, &computer, &["list"], Then::Nothing);
@@ -150,24 +155,11 @@ impl Viewer {
         }
     }
 
-    /// A computer said its profiles: what each keeps here goes by the name and
-    /// the mark it has there, and that of one that is gone goes with it.
-    fn told_there(&mut self, view: View, computer: &str, told: &str) {
+    /// A computer said its profiles, as it was asked to remove `removed` of
+    /// them or for no such reason.
+    fn told_there(&mut self, view: View, computer: &str, told: &str, removed: Option<&str>) {
         let Some(theirs) = Profiles::read_told(told) else { return };
-        let own = self.own_profiles(view);
-        let kept: Vec<String> = own.jars.iter().filter(|jar| jar.computer == computer).map(|jar| jar.id.clone()).collect();
-        let mut news = false;
-        for profile in kept.iter().filter_map(|id| theirs.find(id)) {
-            news |= own.jar(computer, &profile.id, &profile.name, profile.colour);
-        }
-        news |= own.only_jars(computer, &theirs.ids());
-        for id in kept.iter().filter(|id| !theirs.known(id)) {
-            self.close_pages_in(view, &said(computer, id));
-        }
-        if news {
-            self.keep_profiles(view);
-            self.sync_computers(view);
-        }
+        self.heard_there(view, computer, &theirs, removed);
         let changed = THERE.with_borrow_mut(|there| {
             let there = there.entry(computer.to_owned()).or_default();
             let changed = there.profiles.as_ref() != Some(&theirs);
@@ -179,20 +171,39 @@ impl Viewer {
         }
     }
 
-    /// Has a place here for what profile `id` of `computer` keeps, called and
-    /// marked so.
-    pub(super) fn jar_there(&mut self, view: View, computer: &str, id: &str, name: &str, colour: usize) {
-        if self.own_profiles(view).jar(computer, id, name, colour) {
-            self.keep_profiles(view);
+    /// What each of its profiles keeps here goes by that, and the pages close
+    /// of those that somebody removed.
+    fn heard_there(&mut self, view: View, computer: &str, theirs: &Profiles, removed: Option<&str>) {
+        let own = self.own_profiles(view);
+        let kept: Vec<String> = own.jars.iter().filter(|jar| jar.computer == computer).map(|jar| jar.id.clone()).collect();
+        // What cannot be written down now is heard again with the next answer.
+        if !own.hears(computer, theirs, removed) || self.keep_profiles(view).is_err() {
+            return;
         }
+        let own = self.browser_profiles();
+        let gone: Vec<String> = kept.into_iter().filter(|id| own.jar_of(computer, id).is_none()).collect();
+        for id in gone {
+            self.close_pages_in(view, &said(computer, &id));
+        }
+        self.sync_computers(view);
+    }
+
+    /// Has a place here for what profile `id` of `computer` keeps, called and
+    /// marked so: why not, where there is none and it cannot be kept.
+    pub(super) fn jar_there(&mut self, view: View, computer: &str, id: &str, name: &str, colour: usize) -> Result<(), String> {
+        if !self.own_profiles(view).jar(computer, id, name, colour) {
+            return Ok(());
+        }
+        let kept = self.keep_profiles(view);
+        if self.browser_profiles().jar_of(computer, id).is_some() { Ok(()) } else { kept }
     }
 
     /// The same as that computer said it, or as it was called here before.
-    pub(super) fn keeps_there(&mut self, view: View, computer: &str, id: &str) {
+    pub(super) fn keeps_there(&mut self, view: View, computer: &str, id: &str) -> Result<(), String> {
         let known = of(computer).and_then(|theirs| theirs.find(id).map(|profile| (profile.name.clone(), profile.colour)));
         match known {
             Some((name, colour)) => self.jar_there(view, computer, id, &name, colour),
-            None if self.browser_profiles().jar_of(computer, id).is_some() => {}
+            None if self.browser_profiles().jar_of(computer, id).is_some() => Ok(()),
             None => self.jar_there(view, computer, id, "", 0),
         }
     }
@@ -211,8 +222,9 @@ impl Viewer {
         }
         match self.own_profiles(view).does(words) {
             Ok(made) => {
-                self.keep_profiles(view);
-                if let (Some(page), Some(made)) = (page, made) {
+                if self.keeps_profiles(view)
+                    && let (Some(page), Some(made)) = (page, made)
+                {
                     self.made_for(view, page, &made);
                 }
             }

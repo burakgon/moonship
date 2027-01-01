@@ -68,13 +68,15 @@ public struct BrowserProfiles: Sendable, Equatable {
     public let opens: [String: String]
     /// The one that was just made, in the answer to that.
     public let made: String?
+    /// Those that a person removed there; nil from a Moonship that does not say.
+    public let removed: Set<String>?
 
     public init(
         _ profiles: [Profile], newPages: String = standard, projects: [String: String] = [:],
-        opens: [String: String] = [:], made: String? = nil
+        opens: [String: String] = [:], made: String? = nil, removed: Set<String>? = nil
     ) {
         (self.profiles, self.newPages, self.projects) = (profiles, newPages, projects)
-        (self.opens, self.made) = (opens, made)
+        (self.opens, self.made, self.removed) = (opens, made, removed)
     }
 
     /// Out of its answer to whoever asked for the list or changed it.
@@ -94,6 +96,7 @@ public struct BrowserProfiles: Sendable, Equatable {
             let `default`: String?
             let projects, opens: [String: String]?
             let made: String?
+            let removed: Lossy<String>?
         }
         guard let told = try? JSONDecoder().decode(Answer.self, from: Data(text.utf8)) else { return nil }
         var seen = Set<String>()
@@ -107,11 +110,15 @@ public struct BrowserProfiles: Sendable, Equatable {
                 let colour = $0.colour.map { abs($0 % Self.colours.count) }
                 return Profile(id: $0.id, name: $0.name, colour: colour, agents: agents($0.agents), from: $0.from)
             }, newPages: told.default ?? Self.standard, projects: told.projects ?? [:], opens: told.opens ?? [:],
-            made: told.made)
+            made: told.made, removed: told.removed.map { Set($0.items) })
         guard self[Self.standard] != nil else { return nil }
     }
 
     public subscript(id: String) -> Profile? { profiles.first { $0.id == id } }
+
+    /// Whether what its pages kept goes: one can be missing because its line in
+    /// the computer's file does not read, and nobody removed it.
+    public func isGone(_ id: String) -> Bool { self[id] == nil && removed?.contains(id) != false }
 
     /// Where a new page of a project opens; nil for work in none.
     public func opening(in project: String?) -> String {

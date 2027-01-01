@@ -681,6 +681,9 @@ pub fn check(name: &str, route: &str) -> Result<(), Wrong> {
 /// Both entry points use the same route validation, worker lifetime and
 /// peer check. Starting a window is an explicit user action.
 pub fn change(op: &str, name: &str, route: &str) -> Result<(), String> {
+    if op == "remove" {
+        crate::app::browser_profiles::computer_goes(name)?;
+    }
     match (op, name.strip_prefix('@')) {
         ("disconnect", Some(_)) => return incoming::disconnect(name).map_err(|e| e.to_string()),
         ("remove", Some(key)) => return crate::road::computers::remove(key).map_err(|e| e.to_string()),

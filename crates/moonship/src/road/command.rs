@@ -80,6 +80,8 @@ fn removed(name: &str) -> Result<String, String> {
     let [computer] = named[..] else {
         return Err(if named.is_empty() { format!("No computer called {name} connects to this one. See moonship link.") } else { format!("More than one is called {name}. Give the first eight digits of its key, as moonship link --json has it.") });
     };
+    // As the window calls it, which keeps what its browser left here.
+    crate::app::browser_profiles::computer_goes(&format!("@{}", computer.key))?;
     computers::remove(&computer.key).map_err(|e| e.to_string())?;
     Ok(format!("{} does not come in this way any more. Where it still signs in over SSH, take its key out of ~/.ssh/authorized_keys too.", computer.name))
 }

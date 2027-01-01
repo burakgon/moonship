@@ -37,5 +37,5 @@ ADR-0039 has only ticked sites copied, because agents drive this browser. That s
 - Some sites tie a sign-in to the browser it was made in: they ask to sign in again here. Passwords, extensions and history do not come along.
 - Sign-ins that were brought age on their own: a site that signs the person out in their Chrome does not sign them out here.
 - Sign-ins stay where they were made or brought. A profile on a phone has the same name and the same agents as on the computer, and one signs in there once for each profile.
-- What a phone or another computer keeps for a profile goes the next time it hears that the profile is gone.
+- What a phone or another computer keeps for a profile goes the next time it hears that a person removed it, which the list says by the profile's id. That a list does not have a profile is no such word: it may not have been read, and every sign-in there would go for that.
 - What an agent did in a profile before it was closed to it stays done.

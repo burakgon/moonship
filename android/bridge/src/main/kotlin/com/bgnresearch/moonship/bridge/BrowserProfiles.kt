@@ -45,8 +45,13 @@ data class BrowserProfiles(
     val opens: Map<String, String> = emptyMap(),
     /** The one that was just made, in the answer to that. */
     val made: String = "",
+    /** Those that a person removed there; none from a Moonship that does not say. */
+    val removed: Set<String>? = null,
 ) {
     operator fun get(id: String) = profiles.firstOrNull { it.id == id }
+
+    /** Whether what its pages kept goes: one can be missing because its line in the computer's file does not read, and nobody removed it. */
+    fun gone(id: String) = this[id] == null && removed?.contains(id) != false
 
     /** The person's own between the two that are always there. */
     val ordered get() = listOfNotNull(this[STANDARD]) + profiles.filter { it.own } + listOfNotNull(this[SECRET])
@@ -71,7 +76,8 @@ data class BrowserProfiles(
             val told = told(text) ?: return null
             val all = (told.opt("profiles") as? JSONArray ?: return null).let { rows -> (0 until rows.length()).mapNotNull { profile(rows.opt(it) as? JSONObject) } }.distinctBy { it.id }
             if (all.none { it.id == STANDARD }) return null
-            return BrowserProfiles(all, told.word("default").ifEmpty { STANDARD }, told.pairs("projects"), told.pairs("opens"), told.word("made"))
+            val removed = (told.opt("removed") as? JSONArray)?.let { ids -> (0 until ids.length()).mapNotNull { ids.opt(it) as? String }.toSet() }
+            return BrowserProfiles(all, told.word("default").ifEmpty { STANDARD }, told.pairs("projects"), told.pairs("opens"), told.word("made"), removed)
         }
 
         private fun profile(told: JSONObject?): BrowserProfile? {

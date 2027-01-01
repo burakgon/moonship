@@ -46,7 +46,7 @@ final class PageProfiles {
     func take(_ text: String, changed: Bool = false) throws -> Set<String> {
         guard let next = BrowserProfiles(json: text) else { throw BridgeFailure.malformed }
         if changed { changes += 1 }
-        let gone = kept.union(list?.profiles.map(\.id) ?? []).filter { next[$0] == nil }
+        let gone = kept.union(list?.profiles.map(\.id) ?? []).filter(next.isGone)
         // An open menu is not built anew where nothing changed.
         if list != next { list = next }
         guard told != text || !gone.isEmpty else { return gone }

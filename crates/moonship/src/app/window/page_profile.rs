@@ -354,11 +354,8 @@ impl Viewer {
             return self.ask_profiles(view, &what.computer, &words, profiles_there::Then::Bring);
         }
         let made = self.own_profiles(view).bring(what.source.browser.name, &what.source.folder(), &what.title, what.agents);
-        match made {
-            Ok(id) => {
-                self.keep_profiles(view);
-                self.brought_goes(view, &id, true);
-            }
+        match made.and_then(|id| self.keep_profiles(view).map(|()| id)) {
+            Ok(id) => self.brought_goes(view, &id, true),
             Err(why) => self.not_brought(view, why),
         }
     }
@@ -366,14 +363,15 @@ impl Viewer {
     /// Another computer has the profile now, or has not.
     pub(super) fn made_there(&mut self, view: View, made: Result<String, String>) {
         let Some(what) = with(|bringing| bringing.what.clone()) else { return };
-        match made {
-            Ok(id) => {
-                let profile = said(&what.computer, &id);
-                self.keeps_there(view, &what.computer, &id);
-                self.own_profiles(view).comes_from(&profile, what.source.browser.name, &what.source.folder());
-                self.keep_profiles(view);
-                self.brought_goes(view, &profile, true);
-            }
+        let kept = made.and_then(|id| {
+            let profile = said(&what.computer, &id);
+            self.keeps_there(view, &what.computer, &id)?;
+            self.own_profiles(view).comes_from(&profile, what.source.browser.name, &what.source.folder());
+            self.keep_profiles(view)?;
+            Ok(profile)
+        });
+        match kept {
+            Ok(profile) => self.brought_goes(view, &profile, true),
             Err(why) => self.not_brought(view, why),
         }
     }
@@ -418,7 +416,9 @@ impl Viewer {
             return self.toast_failed(view, why);
         }
         self.own_profiles(view).brought_now(&profile);
-        self.keep_profiles(view);
+        // They are there, and only when they came is not kept: as they are
+        // brought again that is said anew.
+        let _ = self.keep_profiles(view);
         self.with_pages_in(view, &profile, |there, view, page, _| {
             let _ = there.browser(view, &format!("perform {page} reload"));
         });

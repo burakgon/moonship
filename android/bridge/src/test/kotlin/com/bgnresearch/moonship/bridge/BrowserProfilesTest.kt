@@ -29,6 +29,14 @@ class BrowserProfilesTest {
         for (none in listOf("no", """{"profiles":[],"made":"p1"}""", """{"profiles":7}""")) assertNull(BrowserProfiles.of(none))
     }
 
+    /** One whose line does not read there is missing too, and keeps its sign-ins. */
+    @Test fun whatAPersonRemovedIsGoneAndNothingElse() {
+        val before = BrowserProfiles.of(told)!!
+        assertEquals(listOf(true, false), listOf("p00000000", "p1a2b3c4d").map(before::gone))
+        val list = BrowserProfiles.of("""{"profiles":[{"id":"default","name":"Default"}],"removed":["p1a2b3c4d",7]}""")!!
+        assertEquals(listOf(true, false, false), listOf("p1a2b3c4d", "p5e6f7a8b", "default").map(list::gone))
+    }
+
     @Test fun aNewPageOpensWhereItsProjectDoes() {
         val list = BrowserProfiles.of(told)!!
         // Its own, none, one without a profile of its own, and one whose profile is no more.

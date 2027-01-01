@@ -11,9 +11,17 @@
 //!
 //! The file is the one word on the profiles of its computer (ADR-0088): which
 //! there are, which agents may use each, and which were brought from a browser
-//! of the person's. This App writes it, and so does the Core here for a phone
-//! or a window of another computer ([`asked`]), each under a lock.
+//! of the person's. This App changes it, and so does the Core here for a phone
+//! or a window of another computer ([`asked`]), each as it is on the disk then
+//! and while no other does ([`crate::store`]).
+//!
+//! It leads to all that a person is signed in to, and says who else may use
+//! that. So where something of it cannot be read no agent may use what it may
+//! have been about, and nothing goes but what a person removed: that is written
+//! down as they do.
 use crate::chat::js::J;
+use crate::store::{New, Store, Trouble};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -128,8 +136,10 @@ impl Agents {
         }
     }
 
+    /// None where it does not read: one account that was left out would be let
+    /// in.
     fn of(how: &str, keys: &[&str]) -> Option<Agents> {
-        let keys: Vec<String> = keys.iter().filter(|key| plain_key(key)).take(64).map(|key| (*key).to_owned()).collect();
+        let keys = keys.iter().map(|key| plain_key(key).then(|| (*key).to_owned())).collect::<Option<Vec<String>>>()?;
         match how {
             "but" => Some(Agents::But(keys)),
             "only" => Some(Agents::Only(keys)),
@@ -142,11 +152,18 @@ impl Agents {
         J::obj().with("how", how).with("keys", J::Arr(keys.iter().map(|key| J::from(key.as_str())).collect()))
     }
 
+    /// As another computer says it: the person's alone where that does not read.
     pub fn read(told: Option<&J>) -> Agents {
-        let keys: Vec<&str> = told.map(|told| told.arr("keys").iter().filter_map(J::as_str).collect()).unwrap_or_default();
-        told.and_then(|told| Agents::of(told.str("how").unwrap_or_default(), &keys)).unwrap_or_default()
+        let keys = |told: &'_ J| told.arr("keys").iter().map(|key| key.as_str().map(str::to_owned)).collect::<Option<Vec<String>>>();
+        let read = told.and_then(|told| Agents::of(told.str("how")?, &keys(told)?.iter().map(String::as_str).collect::<Vec<_>>()));
+        read.unwrap_or(Agents::Only(Vec::new()))
     }
 }
+
+/// What holds where nothing is said of a profile, and where that could not be
+/// read.
+static EVERY: Agents = Agents::But(Vec::new());
+static NONE: Agents = Agents::Only(Vec::new());
 
 /// The profile of the person's own browser that one of these is a copy of.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,6 +202,10 @@ pub struct Profiles {
     /// Folders of profiles deleted or cleared, removed when Chromium next
     /// starts.
     pub gone: Vec<String>,
+    /// The profiles that a person removed, by their ids, of which none is ever
+    /// another one's: what another computer keeps for one of them goes by this,
+    /// and by nothing else.
+    removed: Vec<String>,
     /// Which agents may use each profile: every one where nothing is said.
     pub agents: Vec<(String, Agents)>,
     /// Where the pages an agent opens open, by its account, whatever the
@@ -192,10 +213,24 @@ pub struct Profiles {
     pub opens: Vec<(String, String)>,
     /// Which were brought from a browser of the person's.
     pub from: Vec<Brought>,
-    /// What a later version wrote: it stays as it is.
-    rest: Vec<String>,
+    /// The lines that say who may use a profile in a way that is not known here,
+    /// each with the id of that: as long as nobody says it anew it is the
+    /// person's alone, and the line stays as it is.
+    odd: Vec<(String, Vec<u8>)>,
+    /// What else does not read here, as a later version may have written it: it
+    /// stays as it is.
+    rest: Vec<Vec<u8>>,
+    /// The file is of a later version, which is not written over.
+    newer: bool,
+    /// There is none yet.
+    absent: bool,
+    /// Why it could not be read the last time: what is here is from before.
+    trouble: Option<Trouble>,
     path: Option<PathBuf>,
-    /// The file as it was read or written last, and when that was looked at.
+    /// They as the file had them when it was read or written last. None where
+    /// it was never read.
+    base: Option<Box<Profiles>>,
+    /// The file as it was read last, and when that was looked at.
     stamp: Stamp,
     looked: Option<Instant>,
 }
@@ -208,59 +243,102 @@ fn stamp(path: &Path) -> Stamp {
 }
 
 const HEADER: &str = "moonship browser profiles 1";
-/// How long whoever changes the file waits for another who does.
-const TURN: Duration = Duration::from_secs(2);
+/// What it begins with in any version.
+const OURS: &str = "moonship browser profiles ";
+/// Stands before a line that did not read, as of a file that was cut short: as
+/// it was it could be read as something else the next time.
+const UNREAD: &[u8] = b"unread\t";
+/// What is said where a later version keeps them.
+const NEWER: &str = "A newer Moonship keeps the browser’s profiles. In this one no agent may use them and none is changed.";
 
 /// Where the profiles of this computer are kept.
 fn kept_at() -> Option<PathBuf> {
     crate::restore::path().map(|path| path.with_file_name("browser-profiles"))
 }
 
-/// Runs `change` with the file at `path` to itself: another process that
-/// changes it waits for its turn.
-fn alone<T>(path: &Path, change: impl FnOnce() -> T) -> T {
-    let mut lock = path.as_os_str().to_owned();
-    lock.push(".lock");
-    if let Some(folder) = path.parent() {
-        let _ = std::fs::create_dir_all(folder);
-    }
-    let lock = std::fs::File::options().create(true).append(true).open(lock);
-    if let Ok(lock) = &lock {
-        let until = Instant::now() + TURN;
-        while matches!(crate::sys::try_lock(lock), Ok(false)) && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(5));
+/// Does to `now` what was done to `base` to make it `mine`, where `same` tells
+/// whether two of them are one: what others changed beside it stays.
+fn carry<T: Clone + PartialEq>(now: &mut Vec<T>, base: &[T], mine: &[T], same: impl Fn(&T, &T) -> bool) {
+    let of = |all: &[T], one: &T| all.iter().find(|other| same(other, one)).cloned();
+    now.retain(|one| of(base, one).is_none() || of(mine, one).is_some());
+    for one in mine.iter().filter(|one| of(base, one).as_ref() != Some(one)) {
+        match now.iter_mut().find(|other| same(other, one)) {
+            Some(other) => *other = one.clone(),
+            None => now.push(one.clone()),
         }
     }
-    change()
 }
 
 impl Profiles {
     /// The profiles kept by this App, or only the built-in ones.
     pub fn load() -> Profiles {
-        kept_at().map(|path| Profiles::load_at(&path)).unwrap_or_else(|| Profiles::read(""))
+        kept_at().map_or_else(Profiles::none, |path| Profiles::load_at(&path))
+    }
+
+    /// Those of before the first that a person makes.
+    fn none() -> Profiles {
+        Profiles { default_folder: "Default".into(), new_pages: DEFAULT.into(), ..Profiles::default() }
     }
 
     fn load_at(path: &Path) -> Profiles {
         let stamp = stamp(path);
-        let text = std::fs::read_to_string(path).unwrap_or_default();
-        Profiles { path: Some(path.to_owned()), stamp, ..Profiles::read(&text) }
+        let read = match Store::new(path).read() {
+            Ok(held) => Profiles::held(held.as_deref()).of_file(),
+            Err(trouble) => Profiles { trouble: Some(trouble), ..Profiles::none() },
+        };
+        Profiles { path: Some(path.to_owned()), stamp, ..read }
     }
 
-    /// The file's, where another process changed it since: looked for at
-    /// most twice a second.
+    /// What the file holds, where there is one. One that holds nothing was not
+    /// written so.
+    fn held(held: Option<&[u8]>) -> Profiles {
+        held.map_or_else(|| Profiles { absent: true, ..Profiles::none() }, Profiles::lines)
+    }
+
+    /// The same, as what the file has now.
+    fn of_file(self) -> Profiles {
+        Profiles { base: Some(Box::new(Profiles { base: None, ..self.clone() })), ..self }
+    }
+
+    /// Why none of them can be changed now, and no agent may use one: the file
+    /// cannot be read, or is of a later version.
+    pub fn cannot(&self) -> Option<String> {
+        let unread = |trouble: &Trouble| format!("The browser’s profiles cannot be read now ({}). Until they can be, no agent may use one and none is changed.", trouble.reason());
+        self.trouble.as_ref().map(unread).or_else(|| self.newer.then(|| NEWER.to_owned()))
+    }
+
+    /// Whether it is known where the sign-ins of each are. Until the file was
+    /// read once it is not: a page would open in another folder than the
+    /// person's, and they would be signed out.
+    pub fn stand(&self) -> Result<(), String> {
+        match self.cannot() {
+            Some(why) if self.trouble.is_some() && self.base.is_none() => Err(why),
+            _ => Ok(()),
+        }
+    }
+
+    /// The file's, where another process changed it since, or where it cannot
+    /// be read any more or can again: looked for at most twice a second.
     pub fn renewed(&mut self) -> Option<Profiles> {
-        let path = self.path.as_ref()?;
+        let path = self.path.clone()?;
         if self.looked.is_some_and(|at| at.elapsed() < Duration::from_millis(500)) {
             return None;
         }
         self.looked = Some(Instant::now());
-        let now = stamp(path);
-        if now.is_none() || now == self.stamp {
+        let now = stamp(&path);
+        // What could not be read is asked for each time: what stood in the way
+        // need not be seen on the file.
+        if self.trouble.is_none() && now == self.stamp {
             return None;
         }
-        let new = Profiles { looked: self.looked, ..Profiles::load_at(path) };
-        self.stamp = new.stamp;
-        (new.text() != self.text()).then_some(new)
+        self.stamp = now;
+        let new = match Store::new(&path).read() {
+            // It was there, and somebody took it away: what it said stays here.
+            Ok(None) if self.base.as_ref().is_some_and(|base| !base.absent) => Profiles { trouble: None, ..self.clone() },
+            Ok(held) => Profiles { path: Some(path), stamp: now, looked: self.looked, ..Profiles::held(held.as_deref()).of_file() },
+            Err(trouble) => Profiles { trouble: Some(trouble), ..self.clone() },
+        };
+        (new.trouble != self.trouble || new.newer != self.newer || new.bytes() != self.bytes()).then_some(new)
     }
 
     /// The same at once, before what they say is changed.
@@ -271,74 +349,250 @@ impl Profiles {
 
     /// Changes the file of this computer as it is now, and gives what it says
     /// then with what `change` came to.
-    pub fn change<T>(change: impl FnOnce(&mut Profiles) -> Result<T, String>) -> Result<(Profiles, T), String> {
+    pub fn change<T>(change: impl FnMut(&mut Profiles) -> Result<T, String>) -> Result<(Profiles, T), String> {
         Profiles::change_at(&kept_at().ok_or("There is no home folder to keep the profiles in.")?, change)
     }
 
-    fn change_at<T>(path: &Path, change: impl FnOnce(&mut Profiles) -> Result<T, String>) -> Result<(Profiles, T), String> {
-        alone(path, || {
-            let mut profiles = Profiles::load_at(path);
-            let came = change(&mut profiles)?;
-            profiles.write(path)?;
-            Ok((profiles, came))
-        })
+    fn change_at<T>(path: &Path, mut change: impl FnMut(&mut Profiles) -> Result<T, String>) -> Result<(Profiles, T), String> {
+        let mut is = Profiles::none();
+        let came = Store::new(path).change(
+            |bytes| Profiles::lines(bytes).bytes() == bytes,
+            |held| {
+                let was = Profiles::held(held);
+                if was.newer {
+                    return Err(NEWER.into());
+                }
+                is = was.clone();
+                let came = change(&mut is)?;
+                is.settle();
+                let same = is == was;
+                is.absent &= same;
+                Ok((if same { New::Same } else { New::Bytes(is.bytes()) }, came))
+            },
+        )?;
+        // When it is looked at next, and whatever others made of it meanwhile.
+        Ok((Profiles { path: Some(path.to_owned()), stamp: None, ..is.of_file() }, came))
     }
 
-    fn write(&mut self, path: &Path) -> Result<(), String> {
-        crate::restore::write(path, self.text().as_bytes()).map_err(|error| format!("The profiles could not be kept: {error}."))?;
-        self.stamp = stamp(path);
-        Ok(())
+    /// Keeps what was changed here since the file was read, beside what others
+    /// changed in it. Where that cannot be written they are as before, and this
+    /// says why.
+    pub fn save(&mut self) -> Result<(), String> {
+        let Some(path) = self.path.clone() else {
+            self.share();
+            return Ok(());
+        };
+        let mine = std::mem::take(self);
+        let base = mine.base.as_deref().cloned().unwrap_or_else(Profiles::none);
+        let kept = Profiles::change_at(&path, |now| {
+            // Where somebody took it away all that is known goes in again.
+            let under = if now.absent { Profiles { absent: true, ..base.clone() } } else { std::mem::take(now) };
+            *now = mine.onto(&base, under);
+            Ok(())
+        });
+        let looked = mine.looked;
+        let (now, kept) = match kept {
+            Ok((now, ())) => (now, Ok(())),
+            Err(why) => (Profiles { path: Some(path), stamp: mine.stamp, trouble: mine.trouble, base: mine.base, ..base }, Err(why)),
+        };
+        *self = Profiles { looked, ..now };
+        self.share();
+        kept
     }
 
-    /// What a file says; a line it does not know is left out, as a later
-    /// version may add some.
-    pub fn read(text: &str) -> Profiles {
-        let mut profiles = Profiles { default_folder: "Default".into(), new_pages: DEFAULT.into(), ..Profiles::default() };
-        let mut lines = text.lines();
-        if lines.next() != Some(HEADER) {
-            return profiles;
+    /// What was changed here of `base`, done to what the file says `now`.
+    fn onto(&self, base: &Profiles, mut now: Profiles) -> Profiles {
+        for (mine, base, now) in [(&self.default_folder, &base.default_folder, &mut now.default_folder), (&self.new_pages, &base.new_pages, &mut now.new_pages)] {
+            if mine != base {
+                now.clone_from(mine);
+            }
         }
-        for line in lines {
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields[..] {
-                ["default-folder", folder] if plain_folder(folder) => profiles.default_folder = folder.into(),
-                ["new-pages", id] => profiles.new_pages = id.into(),
-                ["profile", id, colour, folder, name] if plain_id(id) && plain_folder(folder) && profiles.list.len() < MOST => {
-                    let name = clean_name(name);
-                    if !name.is_empty() && profiles.find(id).is_none() {
-                        profiles.list.push(Profile { id: id.into(), name, colour: colour.parse().unwrap_or(0) % COLOURS.len(), folder: folder.into() });
-                    }
+        carry(&mut now.list, &base.list, &self.list, |a, b| a.id == b.id);
+        carry(&mut now.projects, &base.projects, &self.projects, |a, b| (&a.0, &a.1) == (&b.0, &b.1));
+        carry(&mut now.computers, &base.computers, &self.computers, |a, b| a.name == b.name);
+        carry(&mut now.jars, &base.jars, &self.jars, |a, b| (&a.computer, &a.id) == (&b.computer, &b.id));
+        carry(&mut now.gone, &base.gone, &self.gone, |a, b| a == b);
+        carry(&mut now.removed, &base.removed, &self.removed, |a, b| a == b);
+        carry(&mut now.agents, &base.agents, &self.agents, |a, b| a.0 == b.0);
+        carry(&mut now.opens, &base.opens, &self.opens, |a, b| a.0 == b.0);
+        carry(&mut now.from, &base.from, &self.from, |a, b| a.id == b.id);
+        carry(&mut now.odd, &base.odd, &self.odd, |a, b| a.0 == b.0);
+        // Two were given one name at the same time.
+        for id in self.list.iter().map(|p| &p.id).filter(|id| base.find(id).is_none()) {
+            if let Some(name) = now.find(id).map(|p| p.name.clone()).filter(|name| now.check_name(name, Some(id)).is_err()) {
+                let name = now.named_for(&name);
+                now.list.iter_mut().filter(|p| p.id == *id).for_each(|p| p.name.clone_from(&name));
+            }
+        }
+        now
+    }
+
+    /// What a file says, and for none at all those of before the first.
+    pub fn read(text: impl AsRef<[u8]>) -> Profiles {
+        let text = text.as_ref();
+        if text.is_empty() { Profiles::none() } else { Profiles::lines(text) }
+    }
+
+    /// What a file says, each line by itself: one that does not read costs no
+    /// other, and stays in the file as they are changed.
+    fn lines(bytes: &[u8]) -> Profiles {
+        let mut profiles = Profiles::none();
+        // Each is written with its end. Without one the last was cut short, and
+        // what came behind it is not here.
+        let (whole, cut) = bytes.strip_suffix(b"\n").map_or((bytes, true), |whole| (whole, false));
+        let mut lines = whole.split(|byte| *byte == b'\n').map(|line| line.strip_suffix(b"\r").unwrap_or(line)).peekable();
+        let first = lines.next().unwrap_or_default();
+        let version = first.strip_prefix(OURS.as_bytes()).and_then(|number| std::str::from_utf8(number).ok()?.parse::<u32>().ok());
+        profiles.newer = version.is_some_and(|version| version > 1);
+        if version.is_none() && !HEADER.as_bytes().starts_with(first) {
+            profiles.rest.push([UNREAD, first].concat());
+        }
+        // Whether something may have said who may use a profile, and nobody
+        // knows of which; whether there is one that does not read; and the lines
+        // that speak of one by its id.
+        let (mut unsure, mut lost, mut speak) = (cut || version.is_none(), false, Vec::new());
+        // Every file begins with these two.
+        let mut first_two = [false; 2];
+        let mut new_pages = Vec::new();
+        while let Some(line) = lines.next() {
+            let last = cut && lines.peek().is_none();
+            let fields: Vec<&[u8]> = line.split(|byte| *byte == b'\t').collect();
+            // A name ends its line, and reads whatever is odd or missing in it.
+            let named = matches!(fields[..], [b"profile", _, _, _, _] | [b"there", _, _, _, _, _]);
+            let text = |(at, field): (usize, &&[u8])| match std::str::from_utf8(field) {
+                Ok(field) => Some(Cow::from(field.to_owned())),
+                Err(_) if named && at + 1 == fields.len() => Some(Cow::from(String::from_utf8_lossy(field).into_owned())),
+                Err(_) => None,
+            };
+            let words: Vec<Cow<str>> = fields.iter().enumerate().map(text).collect::<Option<_>>().unwrap_or_default();
+            let words: Vec<&str> = words.iter().map(|word| &**word).collect();
+            if let ["new-pages", id] = words[..]
+                && !last
+            {
+                new_pages.push(id.to_owned());
+            }
+            if (!last || named) && let Some(of) = profiles.takes(&words) {
+                first_two = [first_two[0] || fields[0] == b"default-folder", first_two[1] || fields[0] == b"new-pages"];
+                speak.extend(of.map(|of| (of, line)));
+                continue;
+            }
+            // With a wrong letter in its word, or a wrong end before it, this
+            // may have said who may use a profile, and nobody knows of which.
+            // Such a line does so once: what a person says after that holds.
+            let word = fields[0];
+            let near = word.len() == 6 && (1..3).contains(&word.iter().zip(b"agents").filter(|(one, other)| one != other).count());
+            let odd = near || !word.iter().all(|byte| matches!(byte, b'a'..=b'z' | b'-')) || line.windows(6).skip(usize::from(word == b"agents")).any(|word| word == b"agents");
+            let odd = odd && !line.starts_with(UNREAD);
+            unsure |= odd;
+            let of = |id: &&&[u8]| std::str::from_utf8(id).is_ok_and(|id| plain_id(id) || id == DEFAULT || id == PRIVATE);
+            match (fields[0], fields.get(1).filter(of)) {
+                (b"", _) if fields.len() == 1 => {}
+                // One that another ran into is no word of its profile any more.
+                (b"agents", Some(id)) if !last && !odd => {
+                    let id = String::from_utf8_lossy(id).into_owned();
+                    speak.push((id.clone(), line));
+                    profiles.odd.push((id, line.to_vec()));
                 }
-                ["project", computer, root, id] => profiles.projects.push((computer.into(), root.into(), id.into())),
-                ["computer", folder, name] if plain_folder(folder) && !name.is_empty() && profiles.computers.iter().all(|c| c.name != name) => {
-                    profiles.computers.push(Computer { name: name.into(), folder: folder.into() });
+                (b"agents", _) => {
+                    unsure = true;
+                    profiles.rest.push([UNREAD, line].concat());
                 }
-                ["there", folder, computer, id, colour, name] if plain_folder(folder) && !computer.is_empty() && plain_id(id) && profiles.jar_of(computer, id).is_none() => {
-                    let (computer, id, folder) = (computer.into(), id.into(), folder.into());
-                    profiles.jars.push(Jar { computer, id, folder, colour: colour.parse().unwrap_or(0) % COLOURS.len(), name: clean_name(name) });
+                _ => {
+                    lost |= matches!(fields[usize::from(line.starts_with(UNREAD))], b"profile" | b"there");
+                    profiles.rest.push(if odd || last { [UNREAD, line].concat() } else { line.to_vec() });
                 }
-                ["gone", folder] if plain_folder(folder) => profiles.gone.push(folder.into()),
-                ["agents", id, how, ref keys @ ..] if let Some(agents) = Agents::of(how, keys) => profiles.agents.push((id.into(), agents)),
-                ["opens", key, id] if plain_key(key) => profiles.opens.push((key.into(), id.into())),
-                ["from", id, at, browser, folder] => profiles.from.push(Brought { id: id.into(), at: at.parse().unwrap_or(0), browser: browser.into(), folder: folder.into() }),
-                ["default-folder" | "new-pages" | "profile" | "project" | "computer" | "there" | "gone" | "agents" | "opens" | "from", ..] | [""] => {}
-                _ => profiles.rest.push(line.into()),
+            }
+        }
+        let ids = profiles.ids();
+        if let Some(id) = new_pages.into_iter().find(|id| ids.contains(id)) {
+            profiles.new_pages = id;
+        }
+        let known = |of: &String| match there(of) {
+            (None, _) => ids.contains(of) || profiles.removed.contains(of),
+            (Some(computer), id) => profiles.jar_of(computer, id).is_some(),
+        };
+        // What is said of a profile that does not read stays with it. Where
+        // every row reads, and it was said of one that is not there, the id has
+        // a wrong letter: that, too, counts once.
+        let of_none: Vec<Vec<u8>> = if lost {
+            speak.iter().filter(|(of, _)| !known(of)).map(|(_, line)| line.to_vec()).collect()
+        } else {
+            profiles.odd.iter().filter(|(of, _)| !known(of)).map(|(_, line)| [UNREAD, line].concat()).collect()
+        };
+        unsure |= !lost && (!of_none.is_empty() || profiles.agents.iter().any(|(of, _)| !known(of)));
+        profiles.rest.extend(of_none);
+        if unsure || first_two != [true; 2] {
+            for id in ids {
+                if !profiles.agents.iter().any(|(of, _)| *of == id) && !profiles.odd.iter().any(|(of, _)| *of == id) {
+                    profiles.agents.push((id, NONE.clone()));
+                }
             }
         }
         profiles.settle();
         profiles
     }
 
+    /// Takes in what a line says: none where it does not read, and else the id
+    /// of the profile that it speaks of, if it does of any.
+    fn takes(&mut self, words: &[&str]) -> Option<Option<String>> {
+        let of = |id: &str| Some(Some(id.to_owned()));
+        match *words {
+            ["default-folder", folder] if plain_folder(folder) => self.default_folder = folder.into(),
+            ["new-pages", id] => return of(id),
+            ["profile", id, colour, folder, name] if plain_id(id) && plain_folder(folder) && self.find(id).is_none() => {
+                let name = Some(clean_name(name)).filter(|name| !name.is_empty()).unwrap_or_else(|| self.free_name());
+                self.list.push(Profile { id: id.into(), name, colour: colour.parse().unwrap_or(0) % COLOURS.len(), folder: folder.into() });
+            }
+            ["project", computer, root, id] => {
+                self.projects.push((computer.into(), root.into(), id.into()));
+                return of(id);
+            }
+            ["project-quoted", computer, root, id] if let Some(J::Str(root)) = J::parse(root) => {
+                self.projects.push((computer.into(), root, id.into()));
+                return of(id);
+            }
+            ["computer", folder, name] if plain_folder(folder) && !name.is_empty() && self.computers.iter().all(|c| c.name != name) => {
+                self.computers.push(Computer { name: name.into(), folder: folder.into() });
+            }
+            ["there", folder, computer, id, colour, name] if plain_folder(folder) && !computer.is_empty() && plain_id(id) && self.jar_of(computer, id).is_none() => {
+                let (computer, id, folder) = (computer.into(), id.into(), folder.into());
+                self.jars.push(Jar { computer, id, folder, colour: colour.parse().unwrap_or(0) % COLOURS.len(), name: clean_name(name) });
+            }
+            ["gone", folder] if plain_folder(folder) => self.gone.push(folder.into()),
+            ["removed", id] if plain_id(id) => self.removed.push(id.into()),
+            ["agents", id, how, ref keys @ ..] if let Some(agents) = Agents::of(how, keys) => {
+                self.agents.push((id.into(), agents));
+                return of(id);
+            }
+            ["opens", key, id] if plain_key(key) => {
+                self.opens.push((key.into(), id.into()));
+                return of(id);
+            }
+            ["from", id, at, browser, folder] => {
+                self.from.push(Brought { id: id.into(), at: at.parse().unwrap_or(0), browser: browser.into(), folder: folder.into() });
+                return of(id);
+            }
+            ["from-quoted", id, at, browser, folder] if let Some(J::Str(folder)) = J::parse(folder) => {
+                self.from.push(Brought { id: id.into(), at: at.parse().unwrap_or(0), browser: browser.into(), folder });
+                return of(id);
+            }
+            _ => return None,
+        }
+        Some(None)
+    }
+
     /// Nothing is said of a profile that is not there.
     fn settle(&mut self) {
+        self.list.retain(|p| !self.removed.contains(&p.id));
         if !self.known(&self.new_pages) || self.new_pages == PRIVATE {
             self.new_pages = DEFAULT.into();
         }
         let known: Vec<String> = self.ids();
         self.projects.retain(|(_, _, id)| known.contains(id));
+        self.odd.retain(|(id, _)| known.contains(id) && !self.agents.iter().any(|(of, _)| of == id));
         self.agents.retain(|(id, agents)| known.contains(id) && *agents != Agents::default());
-        let closed = &self.agents;
-        self.opens.retain(|(key, id)| known.contains(id) && closed.iter().find(|(of, _)| of == id).is_none_or(|(_, agents)| agents.have(key)));
+        let opens = std::mem::take(&mut self.opens);
+        self.opens = opens.into_iter().filter(|(key, id)| known.contains(id) && self.said_of(id).have(key)).collect();
         let jars = &self.jars;
         self.from.retain(|from| {
             let (computer, id) = there(&from.id);
@@ -346,14 +600,17 @@ impl Profiles {
         });
     }
 
-    pub fn text(&self) -> String {
+    /// They as the file has them.
+    fn bytes(&self) -> Vec<u8> {
         let mut text = format!("{HEADER}\ndefault-folder\t{}\nnew-pages\t{}\n", self.default_folder, self.new_pages);
         for p in &self.list {
             text.push_str(&format!("profile\t{}\t{}\t{}\t{}\n", p.id, p.colour, p.folder, p.name));
         }
         for (computer, root, id) in &self.projects {
-            if !computer.contains(['\t', '\n']) && !root.contains(['\t', '\n']) {
-                text.push_str(&format!("project\t{computer}\t{root}\t{id}\n"));
+            // A folder can have any name.
+            match root.contains(char::is_control) {
+                false => text.push_str(&format!("project\t{computer}\t{root}\t{id}\n")),
+                true => text.push_str(&format!("project-quoted\t{computer}\t{}\t{id}\n", crate::json::quoted(root))),
             }
         }
         for Computer { name, folder } in &self.computers {
@@ -370,32 +627,33 @@ impl Profiles {
             text.push_str(&format!("opens\t{key}\t{id}\n"));
         }
         for Brought { id, at, browser, folder } in &self.from {
-            if !folder.contains(['\t', '\n']) {
-                text.push_str(&format!("from\t{id}\t{at}\t{browser}\t{folder}\n"));
+            match folder.contains(char::is_control) {
+                false => text.push_str(&format!("from\t{id}\t{at}\t{browser}\t{folder}\n")),
+                true => text.push_str(&format!("from-quoted\t{id}\t{at}\t{browser}\t{}\n", crate::json::quoted(folder))),
             }
         }
         for folder in &self.gone {
             text.push_str(&format!("gone\t{folder}\n"));
         }
-        for line in &self.rest {
-            text.push_str(&format!("{line}\n"));
+        for id in &self.removed {
+            text.push_str(&format!("removed\t{id}\n"));
         }
-        text
+        let mut bytes = text.into_bytes();
+        for line in self.odd.iter().map(|(_, line)| line).chain(&self.rest) {
+            bytes.extend_from_slice(line);
+            bytes.push(b'\n');
+        }
+        bytes
+    }
+
+    #[cfg(test)]
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.bytes()).into_owned()
     }
 
     /// What a window kept since this was asked last.
     pub fn kept_since(times: &mut usize) -> Option<Profiles> {
         KEPT.with_borrow(|(now, kept)| if std::mem::replace(times, *now) == *now { None } else { kept.clone() })
-    }
-
-    /// Keeps them; what could not be written is said where it was asked.
-    pub fn save(&mut self) -> Result<(), String> {
-        let kept = match self.path.clone() {
-            Some(path) => alone(&path, || self.write(&path)),
-            None => Ok(()),
-        };
-        self.share();
-        kept
     }
 
     /// Has the other windows take them up.
@@ -518,29 +776,48 @@ impl Profiles {
         if let Some(at) = self.list.iter().position(|p| p.id == id) {
             let profile = self.list.remove(at);
             self.gone.push(profile.folder);
+            self.removed.push(profile.id);
         }
         self.settle();
     }
 
+    /// Whether a person removed the profile `id`.
+    pub fn was_removed(&self, id: &str) -> bool {
+        self.removed.iter().any(|of| of == id)
+    }
+
+    /// What the file says of who may use it.
+    fn said_of(&self, id: &str) -> &Agents {
+        let said = self.agents.iter().find(|(of, _)| of == id).map(|(_, agents)| agents);
+        said.unwrap_or(if self.odd.iter().any(|(of, _)| of == id) { &NONE } else { &EVERY })
+    }
+
+    /// Who may use it as long as the file reads: nobody but the person while it
+    /// does not, and where a later version may mean something else by it.
+    fn open_to(&self, id: &str) -> &Agents {
+        if self.trouble.is_some() || self.newer { &NONE } else { self.said_of(id) }
+    }
+
     /// Which agents may use it.
     pub fn agents_of(&self, id: &str) -> Agents {
-        self.agents.iter().find(|(of, _)| of == id).map(|(_, agents)| agents.clone()).unwrap_or_default()
+        self.open_to(id).clone()
     }
 
     pub fn set_agents(&mut self, id: &str, agents: Agents) {
         self.agents.retain(|(of, _)| of != id);
+        self.odd.retain(|(of, _)| of != id);
         self.agents.push((id.to_owned(), agents));
         self.settle();
     }
 
     /// Whether any profile is closed to any agent.
     pub fn closed_to_some(&self) -> bool {
-        !self.agents.is_empty()
+        self.ids().iter().any(|id| *self.open_to(id) != EVERY)
     }
 
     /// Whether the agent of account `key` may use it.
     pub fn allows(&self, id: &str, key: &str) -> bool {
-        self.agents.iter().find(|(of, _)| of == id).is_none_or(|(_, agents)| agents.have(key))
+        self.open_to(id).have(key)
     }
 
     /// Where the pages of the agent of account `key` open, where a person said
@@ -565,6 +842,7 @@ impl Profiles {
     /// word first; what it may not use is passed over. None where it may use
     /// no profile at all.
     pub fn opens_in(&self, key: Option<&str>, root: &str) -> Option<String> {
+        self.stand().ok()?;
         let may = |id: &&str| key.is_none_or(|key| self.allows(id, key));
         let own = key.and_then(|key| self.opens_of(key)).filter(may);
         let of_project = || self.of_project("local", root).filter(may);
@@ -658,14 +936,21 @@ impl Profiles {
         }
     }
 
-    /// The profiles of a computer are these from now on: what one of them that
-    /// is gone there kept here goes. Whether anything did.
-    pub fn only_jars(&mut self, computer: &str, ids: &[String]) -> bool {
-        let gone: Vec<String> = self.jars.extract_if(.., |jar| jar.computer == computer && !ids.contains(&jar.id)).map(|jar| jar.folder).collect();
-        let any = !gone.is_empty();
+    /// A computer said its profiles: what each keeps here goes by the name and
+    /// the mark it has there. What one kept goes only where a person removed
+    /// that, which its computer says, or `removed` where it was asked to from
+    /// here. One that it does not name may only not have been read there.
+    /// Whether anything is new.
+    pub fn hears(&mut self, computer: &str, theirs: &Profiles, removed: Option<&str>) -> bool {
+        let goes = |jar: &mut Jar| jar.computer == computer && (theirs.was_removed(&jar.id) || Some(jar.id.as_str()) == removed && theirs.find(&jar.id).is_none());
+        let gone: Vec<String> = self.jars.extract_if(.., goes).map(|jar| jar.folder).collect();
+        let mut news = !gone.is_empty();
         self.gone.extend(gone);
+        for profile in &theirs.list {
+            news |= self.jar_of(computer, &profile.id).is_some() && self.jar(computer, &profile.id, &profile.name, profile.colour);
+        }
         self.settle();
-        any
+        news
     }
 
     /// The profile a project names, if any.
@@ -705,6 +990,7 @@ impl Profiles {
             .with("default", self.new_pages.as_str())
             .with("projects", J::Obj(of_projects.map(|(_, root, id)| (root.clone(), J::from(id.as_str()))).collect()))
             .with("opens", J::Obj(self.opens.iter().map(|(key, id)| (key.clone(), J::from(id.as_str()))).collect()))
+            .with("removed", J::Arr(self.removed.iter().map(J::from).collect()))
     }
 
     /// Those of another computer, as it told them: a name and a mark for each,
@@ -715,7 +1001,7 @@ impl Profiles {
         let mut profiles = Profiles::read("");
         for row in told.arr("profiles") {
             let id = row.str("id").unwrap_or_default();
-            if plain_id(id) && profiles.find(id).is_none() && profiles.list.len() < MOST {
+            if plain_id(id) && profiles.find(id).is_none() {
                 let colour = row.num("colour").unwrap_or_default() as usize % COLOURS.len();
                 profiles.list.push(Profile { id: id.into(), name: clean_name(row.str("name").unwrap_or_default()), colour, folder: String::new() });
                 if let Some(browser) = row.str("from") {
@@ -731,6 +1017,7 @@ impl Profiles {
         };
         profiles.projects = pairs("projects").into_iter().map(|(root, id)| ("local".into(), root, id)).collect();
         profiles.opens = pairs("opens");
+        profiles.removed = told.arr("removed").iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
         profiles.settle();
         Some(profiles)
     }
@@ -830,8 +1117,19 @@ pub fn import_words(profile: &str, sites: &[String], cookies: &[crate::cookies::
     format!("{{\"profile\":{},\"sites\":[{}],\"replace\":[{}],\"cookies\":[{}]}}", quoted(profile), sites.join(","), hosts.join(","), rows.join(","))
 }
 
+/// A person removes the computer `name`: what its browser kept here is written
+/// down to go before the computer does, for then nobody knows whose it was.
+pub fn computer_goes(name: &str) -> Result<(), String> {
+    let Some(path) = kept_at() else { return Ok(()) };
+    let forgets = |profiles: &mut Profiles| {
+        profiles.forget_computer(name);
+        Ok(())
+    };
+    Profiles::change_at(&path, forgets).map(drop)
+}
+
 /// What is said to one that names a profile there is no longer.
-const GONE: &str = "That browser profile is gone.";
+pub const GONE: &str = "That browser profile is gone.";
 /// What is said to a request that is none of these.
 pub const UNKNOWN: &str = "This Moonship does not know that of the browser's profiles.";
 /// What a program is refused, as `who` says it.
@@ -848,7 +1146,11 @@ pub fn needs_person(words: &[&str]) -> bool {
 /// of one it made as `made`.
 pub fn asked(words: &[&str]) -> Result<String, String> {
     let (profiles, made) = match words {
-        ["list"] => (Profiles::load(), None),
+        // Not read is not none: whoever asks keeps to what it heard before.
+        ["list"] => match Profiles::load() {
+            Profiles { trouble: Some(trouble), .. } => return Err(format!("The browser’s profiles cannot be read now ({}).", trouble.reason())),
+            profiles => (profiles, None),
+        },
         words => Profiles::change(|profiles| profiles.does(words))?,
     };
     let told = profiles.told();
@@ -920,6 +1222,8 @@ fn random_hex() -> String {
 }
 
 #[cfg(test)]
+mod kept;
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -939,11 +1243,11 @@ mod tests {
         assert_eq!(back.gone, ["Default"]);
         assert!(back.default_folder.starts_with("Default-"));
         // A later version's lines are passed over; a folder that leads out
-        // is never taken.
+        // is never taken. They stay in the file.
         let bent = format!("{text}future\tline\nprofile\tpx\t0\t../x\tEvil\ngone\t../..\n");
         let read = Profiles::read(&bent);
         assert_eq!((read.list.len(), read.gone.len()), (1, 1));
-        assert!(read.text().ends_with("future\tline\n"));
+        assert!(read.text().ends_with("future\tline\nprofile\tpx\t0\t../x\tEvil\ngone\t../..\n"));
         profiles.remove(&work);
         assert_eq!((profiles.new_pages.as_str(), profiles.projects.len()), (DEFAULT, 0));
         assert!(profiles.words(&[(7, DEFAULT.into())]).contains("\"7\":\"default\""));
@@ -958,13 +1262,13 @@ mod tests {
         assert!(plain_folder(&studio.folder) && plain_folder(&attic.folder) && studio.folder != attic.folder);
         // It is no profile, and none that a page here could open in.
         assert!(!profiles.known("studio") && profiles.ids() == [DEFAULT, PRIVATE]);
-        assert_eq!(Profiles::read(&profiles.text()).computers, [studio.clone(), attic.clone()]);
+        assert_eq!(Profiles::read(profiles.text()).computers, [studio.clone(), attic.clone()]);
         profiles.clear("@studio");
         let anew = profiles.computer("studio");
         assert_ne!(anew.folder, studio.folder);
         profiles.forget_computer("Büro PC");
         profiles.forget_computer("nobody");
-        let back = Profiles::read(&profiles.text());
+        let back = Profiles::read(profiles.text());
         assert_eq!((back.computers, back.gone), (vec![anew], vec![studio.folder, attic.folder]));
     }
 
@@ -996,7 +1300,10 @@ mod tests {
 
         let later = format!("{}shade\t{chrome}\tdark\nagents\tp0\tonly\tcodex\nagents\t{other}\tsome\tcodex\n", profiles.text());
         let back = Profiles::read(&later);
-        assert_eq!((&back.agents, &back.opens, &back.from), (&profiles.agents, &profiles.opens, &profiles.from));
+        // Of whom the line of `p0` was nobody knows: one that has none is the
+        // person's alone.
+        let agents = [&profiles.agents[..], &[(PRIVATE.to_owned(), NONE.clone())]].concat();
+        assert_eq!((&back.agents, &back.opens, &back.from), (&agents, &profiles.opens, &profiles.from));
         assert!(back.text().ends_with(&format!("shade\t{chrome}\tdark\n")) && !back.text().contains("\tp0\t"), "{}", back.text());
         // Cleared, it has nothing of the browser's any more; gone, nobody
         // speaks of it.
@@ -1056,7 +1363,7 @@ mod tests {
         mine.comes_from(&id, "Chrome", "Default");
         mine.brought_now(&id);
         assert_eq!((mine.copy_of("studio", "Chrome", "Default"), mine.copy_of("", "Chrome", "Default")), (Some(id.as_str()), None));
-        let kept = Profiles::read(&mine.text());
+        let kept = Profiles::read(mine.text());
         assert_eq!((&kept.jars, &kept.from), (&mine.jars, &mine.from));
         // Each is cleared alone.
         mine.clear(&id);
@@ -1064,10 +1371,18 @@ mod tests {
         assert_eq!(mine.computer("studio").folder, default);
         mine.clear("@studio");
         assert!(mine.computer("studio").folder != default && mine.gone == [folder.clone(), default.clone()]);
-        assert!(!mine.only_jars("studio", std::slice::from_ref(&work)) && mine.only_jars("studio", &[]) && mine.jars.is_empty() && mine.from.is_empty());
+        // It goes as somebody removes it there, and not as it is not named.
+        let none = Profiles::read("");
+        assert!(mine.hears("studio", &told, None) && mine.name(&id) == "Work", "as it is called there");
+        assert!(!mine.hears("studio", &told, None) && !mine.hears("studio", &none, None) && mine.jars.len() == 1 && mine.from.len() == 1);
+        theirs.remove(&work);
+        let told = Profiles::read_told(&theirs.told().text()).unwrap();
+        assert!(mine.hears("studio", &told, None) && mine.jars.is_empty() && mine.from.is_empty());
+        mine.jar("studio", &work, "Work", 4);
+        assert!(mine.hears("studio", &none, Some(&work)) && mine.jars.is_empty());
         mine.jar("studio", &work, "Work", 4);
         mine.forget_computer("studio");
-        assert!(mine.jars.is_empty() && mine.computers.is_empty() && mine.gone.len() == 5);
+        assert!(mine.jars.is_empty() && mine.computers.is_empty() && mine.gone.len() == 6);
     }
 
     /// A phone and a window of another computer change them beside this App,
@@ -1084,6 +1399,7 @@ mod tests {
         for words in [&["rename", &work, "Office"][..], &["colour", &work, "3"], &["agents", &work, "only", "codex", "claude@work"], &["opens", "codex", &work], &["project", "/site", &work], &["new-pages", &work]] {
             asks(words).unwrap();
         }
+        app.looked = Some(Instant::now());
         assert_eq!(app.renewed(), None, "it was looked at a moment ago");
         app.looked = None;
         let new = app.renewed().unwrap();

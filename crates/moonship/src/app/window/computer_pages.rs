@@ -58,14 +58,21 @@ impl Viewer {
     /// to, with the way out for the pages of its computer: why not, where that
     /// cannot be.
     pub(super) fn browser_of(&mut self, view: View, profile: &str) -> Result<(), String> {
+        self.browser_profiles().stand()?;
         let (Some(computer), id) = there(profile) else {
             self.sync_browser_profiles(view);
             return Ok(());
         };
         let route = self.route_of(computer).ok_or_else(|| format!("{computer} is not connected."))?;
         shown::port(&route).map_err(|error| format!("The way to {computer} could not be made: {error}."))?;
+        // Written down before the browser has it: what a person signs in to in
+        // a folder that nobody knows of is there for nobody the next time.
+        if self.browser_profiles().computers.iter().all(|kept| kept.name != computer) {
+            self.own_profiles(view).computer(computer);
+            self.keep_profiles(view)?;
+        }
         if !matches!(id, DEFAULT | PRIVATE) {
-            self.keeps_there(view, computer, id);
+            self.keeps_there(view, computer, id)?;
         }
         self.sync_computers(view);
         Ok(())
@@ -75,25 +82,18 @@ impl Viewer {
     /// with the folder it keeps its sign-ins in and its door, when that
     /// changed.
     pub(super) fn sync_computers(&mut self, view: View) {
-        if !self.browser_knows(view, "computers") {
+        if !self.browser_knows(view, "computers") || self.browser_profiles().stand().is_err() {
             return;
         }
         let doors = shown::doors();
         let profiles = self.browser_profiles();
-        let before = profiles.computers.len();
-        let computers: Vec<J> = doors.into_iter().map(|(name, door)| {
-            let folder = profiles.computer(&name).folder;
+        let computers: Vec<J> = doors.into_iter().filter_map(|(name, door)| {
+            let folder = profiles.computers.iter().find(|kept| kept.name == name)?.folder.clone();
             let own = profiles.jars.iter().filter(|jar| jar.computer == name).map(|jar| J::obj().with("id", jar.id.as_str()).with("folder", jar.folder.as_str()));
-            J::obj().with("profiles", J::Arr(own.collect())).with("name", name).with("folder", folder).with("door", u64::from(door))
+            Some(J::obj().with("profiles", J::Arr(own.collect())).with("name", name).with("folder", folder).with("door", u64::from(door)))
         }).collect();
         let gone: Vec<J> = profiles.gone.iter().map(J::from).collect();
         let words = J::obj().with("computers", computers).with("gone", gone).text();
-        let kept = if profiles.computers.len() == before { Ok(()) } else { profiles.save() };
-        if let Err(why) = kept
-            && let Some(bar) = &mut self.bar
-        {
-            bar.word = Some(why);
-        }
         if TOLD.with_borrow(|told| *told == words) {
             return;
         }
@@ -107,12 +107,6 @@ impl Viewer {
     pub(super) fn tend_shown(&mut self, view: View) {
         if self.role != Role::Main || !self.browser_there() {
             return;
-        }
-        // A computer can be removed from anywhere, also while no window is
-        // open.
-        let kept: Vec<String> = self.browser_profiles().computers.iter().map(|computer| computer.name.clone()).collect();
-        for computer in kept.into_iter().filter(|name| self.fleet.removed(name)).collect::<Vec<_>>() {
-            self.browser_goes(view, &computer);
         }
         let ways = std::iter::once(&self.connection).chain(self.fleet.answering());
         let ways: Vec<_> = ways.map(|way| (way.clone(), self.fleet.ends_at(way.name()))).collect();
@@ -173,7 +167,8 @@ impl Viewer {
         if let (Some(computer), id) = there(&profile)
             && let Some(of) = asker.find(id)
         {
-            self.jar_there(view, computer, id, &of.name, of.colour);
+            // Where that cannot be kept the next line says so.
+            let _ = self.jar_there(view, computer, id, &of.name, of.colour);
         }
         let lists = args.first().is_some_and(|word| word == "list").then_some(asker);
         let asked = self.browser_of(view, &profile).and_then(|()| {
@@ -336,8 +331,9 @@ impl Viewer {
     }
 
     /// A computer was removed, and its browser with it: the pages of its
-    /// workspaces close, and what it kept here goes.
-    fn browser_goes(&mut self, view: View, computer: &str) {
+    /// workspaces close. What it kept here was given up then, and goes as
+    /// Chromium next starts.
+    pub(super) fn browser_goes(&mut self, view: View, computer: &str) {
         let name = computer.to_owned();
         let close = move |there: &mut Viewer, view: View| {
             let listed = there.list_named(&name).map(|bar| bar.browsers.in_profiles().map(|(page, _)| page).collect::<Vec<_>>());
@@ -350,11 +346,6 @@ impl Viewer {
             windows::have(other, close.clone());
         }
         shown::forget(computer);
-        let profiles = self.browser_profiles();
-        profiles.forget_computer(computer);
-        if let Err(why) = profiles.save() {
-            self.toast_failed(view, why);
-        }
         self.sync_computers(view);
         // Settings may show just that one.
         view.request_frame();

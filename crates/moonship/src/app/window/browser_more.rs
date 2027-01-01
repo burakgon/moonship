@@ -220,12 +220,18 @@ impl Viewer {
     }
 
     /// What was changed from elsewhere holds in every window here from now on:
-    /// the pages of a profile that is gone close.
+    /// the pages of a profile that somebody removed close, and so do those of a
+    /// computer. One that is only not there any more, nobody removed.
     fn take_up_profiles(&mut self, view: View, new: &Profiles) {
-        let gone: Vec<String> = self.browser_profiles().ids().into_iter().filter(|id| !new.known(id)).collect();
+        let was = self.browser_profiles();
+        let gone: Vec<String> = was.ids().into_iter().filter(|id| new.was_removed(id)).collect();
+        let left: Vec<String> = was.computers.iter().map(|computer| computer.name.clone()).filter(|name| new.computers.iter().all(|computer| computer.name != *name)).collect();
         new.share();
         for id in gone {
             self.close_pages_in(view, &id);
+        }
+        for computer in left {
+            self.browser_goes(view, &computer);
         }
         windows::wake_all();
     }
@@ -249,7 +255,8 @@ impl Viewer {
     /// leaves that to those that have it.
     pub(super) fn sync_browser_profiles(&mut self, view: View) {
         self.name_page_profiles(view);
-        if !self.browser_knows(view, "profiles") {
+        // As long as nobody knows them it is told nothing.
+        if !self.browser_knows(view, "profiles") || self.browser_profiles().stand().is_err() {
             return;
         }
         let here = self.here();
@@ -286,19 +293,32 @@ impl Viewer {
         let before = profiles.gone.len();
         profiles.gone.retain(|folder| left.contains(&folder.as_str()));
         if profiles.gone.len() != before {
+            // Else they are told once more, and are not there.
             let _ = profiles.save();
         }
     }
 
-    /// Keeps the profiles and tells the browser: what could not be kept is
-    /// said on the bar.
-    pub(super) fn keep_profiles(&mut self, view: View) {
-        if let Err(why) = self.browser_profiles().save()
-            && let Some(bar) = &mut self.bar
-        {
-            bar.word = Some(why);
-        }
+    /// Keeps the profiles and tells the browser. Where they cannot be kept they
+    /// are as they were, and this says why.
+    pub(super) fn keep_profiles(&mut self, view: View) -> Result<(), String> {
+        let kept = self.browser_profiles().save();
         self.sync_browser_profiles(view);
+        view.request_frame();
+        kept
+    }
+
+    /// The same of what a person did, who reads why it was not kept. Whether it
+    /// was.
+    pub(super) fn keeps_profiles(&mut self, view: View) -> bool {
+        let kept = self.keep_profiles(view);
+        kept.map_err(|why| self.profiles_unkept(view, why)).is_ok()
+    }
+
+    /// Says why, on the Browser page where that shows.
+    fn profiles_unkept(&mut self, view: View, why: String) {
+        let Some(mut page) = self.browser_more.page.take() else { return self.toast_failed(view, why) };
+        page.refuse(self.browser_profiles(), why);
+        self.browser_more.page = Some(page);
         view.request_frame();
     }
 
@@ -511,16 +531,17 @@ impl Viewer {
             (Some(true), false) => {
                 let mut profiles = self.own_profiles(view).clone();
                 let Some(page) = &mut self.browser_more.page else { return };
-                match page.leave(&mut profiles) {
-                    Ok(false) => {}
+                let name = page.title(&profiles, &page.chosen);
+                let kept = match page.leave(&mut profiles) {
+                    Ok(false) => Ok(()),
                     Ok(true) => {
                         *self.browser_profiles() = profiles;
-                        self.keep_profiles(view);
+                        self.keep_profiles(view)
                     }
-                    Err(why) => {
-                        let name = page.title(&profiles, &page.chosen);
-                        self.toast_failed(view, format!("{name} was not renamed. {why}"));
-                    }
+                    Err(why) => Err(why),
+                };
+                if let Err(why) = kept {
+                    self.toast_failed(view, format!("{name} was not renamed. {why}"));
                 }
                 self.browser_page_asks(view);
                 self.browser_more.page = None;
@@ -700,7 +721,7 @@ impl Viewer {
         let imports = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "import"));
         let mut profiles = std::mem::take(self.browser_profiles());
         let outcome = {
-            let snapshot = Profiles::read(&profiles.text());
+            let snapshot = profiles.clone();
             let facts = Facts { profiles: &snapshot, computer: &here, projects: &projects, pages: &pages, imports };
             self.browser_more.page.as_mut().map_or(browser_page::Outcome::Stay, |page| act(page, &mut profiles, &facts))
         };
@@ -715,7 +736,9 @@ impl Viewer {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_browser_page(view),
-            Outcome::Changed => self.keep_profiles(view),
+            Outcome::Changed => {
+                self.keeps_profiles(view);
+            }
             Outcome::ProjectsMenu(under) => self.projects_menu(view, under),
             Outcome::AgentsMenu(under) => self.openers_menu(view, under),
             Outcome::Clear(id) => self.ask_clear(view, id),
@@ -733,10 +756,9 @@ impl Viewer {
                 }
             }
             Outcome::Row(changed) => {
-                if changed {
-                    self.keep_profiles(view);
+                if !changed || self.keeps_profiles(view) {
+                    self.browser_row_menu(view);
                 }
-                self.browser_row_menu(view);
             }
             Outcome::HeadMore(under) => {
                 let mut menu = Menu::new();
@@ -845,7 +867,9 @@ impl Viewer {
             Asked::Bring(what) => self.bring_now(view, *what, ticked),
             Asked::Clear(id) => {
                 self.own_profiles(view).clear(&id);
-                self.keep_profiles(view);
+                if !self.keeps_profiles(view) {
+                    return;
+                }
                 self.sync_computers(view);
                 // Its pages open again in its new folder, as they were.
                 self.with_pages_in(view, &id, Viewer::move_page);
@@ -855,17 +879,21 @@ impl Viewer {
                 if let (Some(computer), its) = there(&id) {
                     return self.change_profiles(view, computer, &["remove", its], None);
                 }
+                self.own_profiles(view).remove(&id);
+                if let Err(why) = self.browser_profiles().save() {
+                    return self.profiles_unkept(view, why);
+                }
                 self.with_pages_in(view, &id, |there, view, page, _| {
                     let _ = there.browser(view, &format!("close {page}"));
                 });
-                self.own_profiles(view).remove(&id);
                 if let Some(page) = &mut self.browser_more.page {
                     let profiles = self.browser_more.profiles.as_ref();
                     if let Some(profiles) = profiles {
                         page.choose(profiles, DEFAULT);
                     }
                 }
-                self.keep_profiles(view);
+                self.sync_browser_profiles(view);
+                view.request_frame();
             }
         }
     }
@@ -912,7 +940,7 @@ impl Viewer {
         let (projects, pages) = self.page_lists();
         let here = self.here();
         let imports = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "import"));
-        let profiles = Profiles::read(&self.browser_profiles().text());
+        let profiles = self.browser_profiles().clone();
         let facts = Facts { profiles: &profiles, computer: &here, projects: &projects, pages: &pages, imports };
         let Some(page) = &self.browser_more.page else { return };
         let mut menu = Menu::new();
@@ -956,7 +984,7 @@ impl Viewer {
                 } else if profiles.of_project(&here, &root) == Some(profile.as_str()) {
                     profiles.set_project(&here, &root, None);
                 }
-                self.keep_profiles(view);
+                self.keeps_profiles(view);
             }
             Do::Opens(key, on) => {
                 let _ = self.own_profiles(view);

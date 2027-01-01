@@ -178,6 +178,8 @@ import WebKit
         #expect(PageProfiles(of: UUID(), shelf: shelf).list == nil)
         // Deleted on the computer, it goes here too.
         let left = Self.list.replacing(#"{"id":"pwork","name":"Work","colour":1,"agents":{"how":"but","keys":["codex"]}},"#, with: "")
+        let unread = left.replacing(#""profiles":["#, with: #""removed":["pother"],"profiles":["#)
+        #expect(try later.take(unread).isEmpty && later.keeps("pwork") && later.list?["pwork"] == nil)
         #expect(try later.take(left) == ["pwork"] && !later.keeps("pwork") && later.list?["pwork"] == nil)
         #expect(throws: (any Error).self) { try later.take("{}") }
         #expect(later.list != nil)
