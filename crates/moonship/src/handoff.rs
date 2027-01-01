@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 /// Bumped whenever the Core's encoding changes. A version reads every format
 /// it was released to accept, and refuses the rest before anything is lost.
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 const TAG: u8 = b'H';
 
 /// Hands this process over to `exe`, running as `role` (`core` or
@@ -242,6 +242,10 @@ pub struct State {
     /// Since version 9, written only where there is one: with none, a version
     /// that knows of none takes over as before.
     pub far_ends: Vec<FarEnd>,
+    /// The updates of this computer, as their file is to have them
+    /// (`updates::Book`). Since version 10, written only where that file does
+    /// not: the disk did not take it yet.
+    pub updates: Vec<u8>,
 }
 
 /// The far end of a Bridge that the Core began (ADR-0067), and the process
@@ -310,7 +314,8 @@ pub struct ClientState {
 impl State {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.tag(TAG).u32(if self.far_ends.is_empty() { 8 } else { VERSION }).u32(self.next_id).u32(self.listener as u32);
+        let version = if !self.updates.is_empty() { VERSION } else if !self.far_ends.is_empty() { 9 } else { 8 };
+        w.tag(TAG).u32(version).u32(self.next_id).u32(self.listener as u32);
         w.u32(self.keeper as u32).bytes(&self.keeper_inbox).bytes(&self.keeper_outbox);
         w.u32(self.requester.map_or(u32::MAX, |fd| fd as u32)).u32(self.terminals.len() as u32);
         for t in &self.terminals {
@@ -347,11 +352,14 @@ impl State {
                 w.u32(pane.passive.into());
             }
         }
-        if !self.far_ends.is_empty() {
+        if version >= 9 {
             w.u32(self.far_ends.len() as u32);
             for far in &self.far_ends {
                 w.u32(far.pid as u32).u64(far.started).u32(far.asker as u32).u64(far.asker_started);
             }
+        }
+        if version >= 10 {
+            w.bytes(&self.updates);
         }
         w.finish()
     }
@@ -453,7 +461,9 @@ impl State {
                 far_ends.push(FarEnd { pid: r.u32()? as i32, started: r.u64()?, asker: r.u32()? as i32, asker_started: r.u64()? });
             }
         }
+        let updates = if version >= 10 { r.bytes()?.to_vec() } else { Vec::new() };
         Some(State {
+            updates,
             far_ends,
             windows,
             next_id,
@@ -503,5 +513,14 @@ mod tests {
         assert_eq!(told[5..9], 9u32.to_le_bytes());
         assert_eq!(State::decode(&told).unwrap().far_ends, state.far_ends);
         assert!(State::decode(&[&(told.len() as u32 - 5).to_le_bytes()[..], &told[4..told.len() - 1]].concat()).is_err());
+        // So do the updates whose file could not be written, with far ends or
+        // without.
+        for far_ends in [state.far_ends.clone(), Vec::new()] {
+            (state.far_ends, state.updates) = (far_ends, b"{\"last\":4}".to_vec());
+            let told = state.encode();
+            assert_eq!(told[5..9], 10u32.to_le_bytes());
+            let again = State::decode(&told).unwrap();
+            assert_eq!((&again.far_ends, &again.updates), (&state.far_ends, &state.updates));
+        }
     }
 }

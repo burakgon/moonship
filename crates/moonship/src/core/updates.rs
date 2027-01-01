@@ -16,16 +16,30 @@ use looks::Looks;
 pub(super) const TIMER: usize = (1 << 39) + 1;
 const LOOKS_EVERY: Duration = Duration::from_secs(1);
 
+/// How long after the disk refused its file that is asked for again, once it
+/// did so for some times.
+const AGAIN_MOST: Duration = Duration::from_secs(60);
+
 #[derive(Default)]
 pub(super) struct Updates {
     book: Book,
-    /// As its file has it, and the Keeper whose Terminals it names, with
-    /// when this computer began.
-    kept: Book,
+    /// As the windows were told of them.
+    told: Vec<Entry>,
+    /// As its file has it, where that is known, and the Keeper whose Terminals
+    /// it names, with when this computer began.
+    kept: Option<Book>,
     owner: restore::Owner,
     boot: u64,
-    /// Why the file could not be written, the last time.
+    /// Why the file could not be read as this Core began: nothing of it is
+    /// known then, and nothing is changed until it is.
+    unread: Option<String>,
+    /// Why it could not be had the last time, when it is asked for again, and
+    /// how long that was after the last time.
     failed: Option<String>,
+    again: Option<Instant>,
+    waits: Duration,
+    /// This Core took them over, and has not looked at them yet.
+    fresh: bool,
     /// How the program of the one that runs reads its terminal, and how
     /// much it had printed when, that it printed nothing since.
     mode: Mode,
@@ -41,8 +55,49 @@ pub(super) struct Updates {
 impl Updates {
     pub(super) fn load(owner: restore::Owner) -> Updates {
         let boot = sys::booted_at().unwrap_or(0);
-        let book = Book::load(Book::path().as_deref(), owner, boot);
-        Updates { kept: Book::default(), book, owner, boot, due: true, looks: Looks::new(), ..Updates::default() }
+        let mut updates = Updates { owner, boot, due: true, looks: Looks::new(), ..Updates::default() };
+        updates.read();
+        updates
+    }
+
+    /// Reads them from their file, as this Core begins, and again where it could
+    /// not be read then.
+    fn read(&mut self) {
+        let read = Book::store().map_or(Ok(Book::default()), |store| Book::load(&store, self.owner, self.boot));
+        self.unread = match read {
+            Ok(book) => {
+                (self.book, self.fresh) = (book, true);
+                None
+            }
+            Err(trouble) => Some(trouble.into()),
+        };
+        self.had(self.unread.clone());
+    }
+
+    /// Notes why the file could not be had, or that it was.
+    fn had(&mut self, failed: Option<String>) {
+        if let Some(reason) = failed.as_ref().filter(|_| failed != self.failed) {
+            eprintln!("moonship: {reason}");
+        }
+        self.waits = if failed.is_some() { (self.waits * 2).clamp(LOOKS_EVERY, AGAIN_MOST) } else { Duration::ZERO };
+        self.again = failed.is_some().then(|| Instant::now() + self.waits);
+        self.failed = failed;
+    }
+
+    /// What the next Core has to be told, as their file does not say it: where
+    /// that could not be written, or cannot be read now. Else nothing, which a
+    /// version that does not know of it takes over too.
+    pub(super) fn hands_down(&self) -> Vec<u8> {
+        let Some(store) = Book::store().filter(|_| self.unread.is_none()) else { return Vec::new() };
+        let holds = self.book.bytes(self.owner, self.boot);
+        if store.read().is_ok_and(|held| held == holds) { Vec::new() } else { holds.unwrap_or_default() }
+    }
+
+    /// Goes on with what the Core before this one handed down.
+    pub(super) fn take_over(&mut self, bytes: &[u8]) {
+        if let Some(book) = Book::of_bytes(bytes, self.owner, self.boot) {
+            (self.book, self.fresh, self.unread) = (book, true, None);
+        }
     }
 
     /// Whether Terminal `id` is one of theirs that nobody sees.
@@ -56,23 +111,28 @@ impl Updates {
     }
 
     /// Writes what changed, at once: a crash and a restart find it as it is.
+    /// What the disk does not take is written once it does.
     fn keep(&mut self) {
-        if self.book == self.kept {
+        if self.unread.is_some() {
             return;
         }
-        let Some(path) = Book::path() else { return };
-        let failed = self.book.keep(&path, self.owner, self.boot).err().map(|reason| format!("{}: {reason}", path.display()));
-        if let Some(reason) = failed.as_ref().filter(|_| failed != self.failed) {
-            eprintln!("moonship: {reason}");
+        if self.kept.as_ref() == Some(&self.book) {
+            self.again = None;
+        } else if self.again.is_none_or(|again| Instant::now() >= again)
+            && let Some(store) = Book::store()
+        {
+            let wrote = self.book.keep(&store, self.owner, self.boot);
+            if wrote.is_ok() {
+                self.kept = Some(self.book.clone());
+            }
+            self.had(wrote.err());
         }
-        self.failed = failed;
-        self.kept = self.book.clone();
     }
 
     /// Notes what the one with number `id` came to, and why. The Terminal
     /// that nothing needs any more is given back.
     fn settle(&mut self, id: u32, state: State) -> Option<u32> {
-        (self.mode, self.still, self.due) = (Mode::default(), None, true);
+        (self.mode, self.still, self.due, self.again) = (Mode::default(), None, true, None);
         self.book.settle(id, state, now())
     }
 }
@@ -86,15 +146,23 @@ impl Core {
     /// Once a turn: begins what may begin, and notes what ended without a
     /// word.
     pub(super) fn tend_updates(&mut self) {
-        if self.updates.book.entries.is_empty() && self.updates.kept.entries.is_empty() {
-            return self.updates.keep();
+        if !self.updates.book.entries.is_empty() || !self.updates.told.is_empty() {
+            self.tend_entries();
         }
+        self.updates.keep();
+        let looks = self.updates.book.running().is_some() || self.updates.again.is_some();
+        if looks && !self.updates.armed {
+            self.updates.armed = self.kq.after(TIMER, LOOKS_EVERY).is_ok();
+        }
+    }
+
+    fn tend_entries(&mut self) {
         self.forget_update_terminals();
+        let fresh = std::mem::take(&mut self.updates.fresh);
         if let Some(entry) = self.updates.book.running() {
             let terminal = entry.terminal.and_then(|id| self.terminals.get(&id));
             if terminal.is_none_or(|t| t.ended || t.exit_status.is_some()) {
-                // Nothing was kept yet: this Core just took them over.
-                let state = unsaid(entry.kind, terminal.map(|t| t.exit_status), self.updates.kept.entries.is_empty());
+                let state = unsaid(entry.kind, terminal.map(|t| t.exit_status), fresh);
                 self.settle_update(entry.id, state);
             }
         }
@@ -103,11 +171,24 @@ impl Core {
                 self.begin_update(id);
             }
         }
-        if self.updates.book.running().is_some() && !self.updates.armed {
-            self.updates.armed = self.kq.after(TIMER, LOOKS_EVERY).is_ok();
+        if self.updates.told != self.updates.book.entries {
+            self.updates.told = self.updates.book.entries.clone();
+            self.layout_changed = true;
         }
-        self.layout_changed |= self.updates.book != self.updates.kept;
-        self.updates.keep();
+    }
+
+    /// Asks for their file again where it could not be read as this Core began:
+    /// nothing is changed in what is not known. A Terminal of one became a tab
+    /// meanwhile, and stays one, as somebody may be in it.
+    fn know_updates(&mut self) -> Result<(), String> {
+        if self.updates.unread.is_none() {
+            return Ok(());
+        }
+        self.updates.read();
+        for entry in &mut self.updates.book.entries {
+            entry.shown |= entry.terminal.is_some_and(|id| self.layout.contains(id));
+        }
+        self.updates.unread.clone().map_or(Ok(()), Err)
     }
 
     /// Notes what the one with number `id` came to, and closes its Terminal
@@ -205,6 +286,9 @@ impl Core {
     /// The timer went off: how the one that runs stands.
     pub(super) fn update_timer(&mut self) {
         self.updates.armed = false;
+        if self.updates.again.is_some_and(|again| Instant::now() >= again) {
+            let _ = self.know_updates();
+        }
         let Some(entry) = self.updates.book.running() else { return };
         let (id, was) = (entry.id, entry.state.clone());
         let Some(t) = entry.terminal.and_then(|terminal| self.terminals.get(&terminal)) else { return };
@@ -250,6 +334,9 @@ impl Core {
 
     fn updates_asked(&mut self, client: RawFd, words: &[&str]) -> Result<Reply, String> {
         let number = |word: &str| word.parse::<u32>().map_err(|_| format!("not a number: {word}"));
+        if words.first() != Some(&"by-itself") {
+            self.know_updates()?;
+        }
         let left = match words {
             ["list"] => Vec::new(),
             ["start", asked @ ..] => {

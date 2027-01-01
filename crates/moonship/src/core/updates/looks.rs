@@ -117,7 +117,7 @@ impl Core {
         looks.next = looks.next.min(now() + EVERY);
         if looks.under_way.as_ref().is_some_and(|look| look.since.elapsed() > LIMIT) {
             self.stop_looking();
-        } else if looks.under_way.is_none() && looks.itself.brings() && now() >= looks.next {
+        } else if looks.under_way.is_none() && looks.itself.brings() && now() >= looks.next && self.updates.unread.is_none() {
             looks.next = now() + AGAIN;
             if let Err(reason) = self.look_for_updates() {
                 eprintln!("moonship: cannot look for what is newer: {reason}");

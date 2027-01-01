@@ -9,7 +9,8 @@
 
 use crate::chat::js::J;
 use crate::restore::Owner;
-use std::path::{Path, PathBuf};
+use crate::store::{New, Store, Trouble};
+use std::path::PathBuf;
 
 pub mod asks;
 pub mod command;
@@ -538,19 +539,39 @@ impl Book {
         crate::restore::path().map(|path| path.with_file_name("updates"))
     }
 
-    pub fn load(path: Option<&Path>, owner: Owner, boot: u64) -> Book {
-        path.and_then(|path| crate::sys::small_text(path, 1 << 20)).and_then(|text| Book::of_text(&text, owner, boot)).unwrap_or_default()
+    /// The file there, of which a version of before reads up to a MiB.
+    pub fn store() -> Option<Store> {
+        Some(Store::new(Book::path()?).at_most(1 << 20))
+    }
+
+    /// What `bytes` tell the Core of `owner`, as [`Book::of_text`] reads them.
+    pub fn of_bytes(bytes: &[u8], owner: Owner, boot: u64) -> Option<Book> {
+        Book::of_text(std::str::from_utf8(bytes).ok()?, owner, boot)
+    }
+
+    /// What its file is to hold: none where there is nothing to keep.
+    pub fn bytes(&self, owner: Owner, boot: u64) -> Option<Vec<u8>> {
+        let empty = *self == (Book { last: self.last, ..Book::default() });
+        (!empty).then(|| self.text(owner, boot).into_bytes())
+    }
+
+    /// As its file has it for the Core of `owner`, or why it cannot be read: it
+    /// is not empty then. One that reads as nothing gets another name beside
+    /// it, and begins anew.
+    pub fn load(store: &Store, owner: Owner, boot: u64) -> Result<Book, Trouble> {
+        let Some(held) = store.read()? else { return Ok(Book::default()) };
+        if let Some(book) = Book::of_bytes(&held, owner, boot) {
+            return Ok(book);
+        }
+        let aside = store.aside()?;
+        eprintln!("moonship: {} does not read as a list of updates, and is kept as {}", store.path().display(), aside.display());
+        Ok(Book::default())
     }
 
     /// Writes it, or takes the file away where there is nothing to keep.
-    pub fn keep(&self, path: &Path, owner: Owner, boot: u64) -> std::io::Result<()> {
-        if *self == (Book { last: self.last, ..Book::default() }) {
-            return match std::fs::remove_file(path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            };
-        }
-        crate::restore::write(path, self.text(owner, boot).as_bytes())
+    pub fn keep(&self, store: &Store, owner: Owner, boot: u64) -> Result<(), String> {
+        let reads = |bytes: &[u8]| Book::of_bytes(bytes, owner, boot).is_some_and(|book| book.entries.len() == self.entries.len());
+        store.change(reads, |_| Ok((self.bytes(owner, boot).map_or(New::Gone, New::Bytes), ())))
     }
 }
 

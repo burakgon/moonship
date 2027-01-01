@@ -136,12 +136,47 @@ fn a_restart_cuts_what_was_under_way_and_says_by_what() {
 #[test]
 fn an_empty_book_leaves_no_file() {
     let folder = std::env::temp_dir().join(format!("moonship-updates-{}", std::process::id()));
-    let file = folder.join("updates");
+    let file = Store::new(folder.join("updates"));
     let book = three();
     book.keep(&file, (1, 2), 3).unwrap();
-    assert_eq!(Book::load(Some(&file), (1, 2), 3), book);
+    assert_eq!(Book::load(&file, (1, 2), 3), Ok(book));
     Book::default().keep(&file, (1, 2), 3).unwrap();
-    assert!(!file.exists() && Book::default().keep(&file, (1, 2), 3).is_ok());
-    assert_eq!(Book::load(Some(&file), (1, 2), 3), Book::default());
+    assert!(!file.path().exists() && Book::default().keep(&file, (1, 2), 3).is_ok());
+    assert_eq!(Book::load(&file, (1, 2), 3), Ok(Book::default()));
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_book_that_cannot_be_read_is_not_an_empty_one_and_is_not_written_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = std::env::temp_dir().join(format!("moonship-updates-unread-{}", std::process::id()));
+    let (file, book) = (Store::new(folder.join("updates")), three());
+    let mode = |mode| std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    book.keep(&file, (1, 2), 3).unwrap();
+    mode(0o000);
+    let said = Book::load(&file, (1, 2), 3).unwrap_err().to_string();
+    assert!(said.starts_with("Cannot read ") && said.ends_with("Nothing was changed."), "{said}");
+    assert!(Book::default().keep(&file, (1, 2), 3).is_err());
+    mode(0o600);
+    assert_eq!(Book::load(&file, (1, 2), 3), Ok(book));
+    // What reads as nothing is kept under another name.
+    std::fs::write(file.path(), "{\"updates\":[").unwrap();
+    assert_eq!(Book::load(&file, (1, 2), 3), Ok(Book::default()));
+    assert_eq!(std::fs::read_to_string(folder.join("updates.aside-1")).unwrap(), "{\"updates\":[");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// As 0.42.2 and 0.47.0 wrote it: before and after what comes by itself.
+#[test]
+fn what_an_older_version_kept_of_its_updates_reads_as_it_was_meant() {
+    let first = r#"{"keeper":42,"since":"123","boot":"0","last":1,"updates":[{"id":1,"kind":"update","profile":"pi","title":"Pi","from":"1.0.0","to":"1.1.0","state":"runs","terminal":7}]}"#;
+    assert_eq!(Book::of_text(first, (42, 123), 0).unwrap().running().unwrap().terminal, Some(7));
+    let after = Book::of_text(first, (43, 124), 0).unwrap();
+    assert_eq!((after.entries[0].terminal, after.entries[0].state.clone()), (None, State::Cut(STOPPED.into())));
+    let later = r#"{"keeper":42,"since":"123","boot":"1000000","last":3,"updates":[{"id":3,"kind":"moonship","profile":"moonship","title":"Moonship","from":"0.47.0","to":"0.48.0","state":"failed","says":"Offline","by_itself":true,"at":99}],"tried":[{"kind":"moonship","profile":"moonship","on":"","to":"0.48.0","times":3}],"looked":95}"#;
+    let mut after = Book::of_text(later, (43, 124), 500_000_000).unwrap();
+    assert_eq!(after.looked, 95);
+    // It was tried often enough, and the next one was not.
+    let entry = after.entries[0].clone();
+    assert!(!after.found(vec![entry.clone()]).0 && after.found(vec![Entry { to: "0.49.0".into(), ..entry }]).0);
 }

@@ -3356,6 +3356,7 @@ impl Core {
             followers: self.followers.keys().copied().collect(),
             windows: self.windows.clone(),
             far_ends: self.far_ends.all(),
+            updates: self.updates.hands_down(),
         }
     }
 
@@ -3374,6 +3375,7 @@ impl Core {
         let mut core = Core::new(runtime, listener, keeper, state.next_id)?;
         core.windows = state.windows;
         core.far_ends.take_over(state.far_ends);
+        core.updates.take_over(&state.updates);
         core.pages.begun_anew(Instant::now());
         for t in state.terminals {
             let mut screen = vt::Screen::new(t.cols, t.rows);
