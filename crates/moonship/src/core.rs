@@ -1138,11 +1138,13 @@ impl Core {
         }
         let top = t.pid;
         let kept = self.layout.resumes_by(id).filter(|&(pid, told)| told.time == 0 && sys::process(pid).is_some()).find_map(|(pid, told)| Some((pid, antigravity::resumes(&told.argv)?)));
-        // Of two it is the one in front, where Ctrl-Z stopped the other.
-        let stands = |pid: Pid| sys::process(pid).is_some_and(|process| process.group == process.foreground);
+        // Of two it is the one in front, where Ctrl-Z stopped the other. With both
+        // of them stopped it is the one before.
+        let front = || Self::front_of(top).and_then(antigravity::in_front);
         let other = match &kept {
-            Some((pid, _)) if stands(*pid) => None,
-            _ => Self::front_of(top).and_then(antigravity::in_front),
+            Some((pid, _)) if has_terminal(*pid) => None,
+            Some(_) => front().filter(|pid| has_terminal(*pid)),
+            None => front(),
         };
         let (known, pid) = match (other, &kept) {
             (Some(pid), _) => {
@@ -4155,6 +4157,11 @@ fn one_at_a_time(runtime: &Runtime) {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Whether program `pid` has its terminal: none that Ctrl-Z stopped does.
+fn has_terminal(pid: Pid) -> bool {
+    sys::process(pid).is_some_and(|process| process.group == process.foreground)
 }
 
 /// Whether the program that a Restore brought back in `t` runs, or is about

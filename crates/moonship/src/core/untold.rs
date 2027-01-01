@@ -47,11 +47,12 @@ impl Core {
         let (known, t) = (self.claudes.get(&id), self.terminals.get(&id)?);
         let lives = known.filter(|known| known.lives());
         let runs = !t.ended && t.exit_status.is_none() && t.asleep().is_none() && (t.typed.agent == Some(Agent::Claude) || self.layout.program(id) == Agent::Claude.name());
-        // Of two it is the one in front, where Ctrl-Z stopped the other. And one
-        // that ended is kept for its grace, should the computer go down.
-        let front = || runs.then(|| Self::front_of(t.pid).and_then(claude::in_front)).flatten();
-        let stands = |known: &&Found| sys::process(known.pid).is_some_and(|process| process.group == process.foreground);
-        let Some(pid) = lives.filter(stands).map(|known| known.pid).or_else(front).or(lives.map(|known| known.pid)) else { return known.cloned() };
+        // Of two it is the one in front, where Ctrl-Z stopped the other. With both
+        // of them stopped it is the one before, and so is one that ended, for its
+        // grace, should the computer go down.
+        let before = lives.map(|known| known.pid);
+        let front = || runs.then(|| Self::front_of(t.pid).and_then(claude::in_front)).flatten().filter(|pid| before.is_none() || has_terminal(*pid));
+        let Some(pid) = before.filter(|pid| has_terminal(*pid)).or_else(front).or(before) else { return known.cloned() };
         // One that tells by itself knows best.
         if self.layout.resume(id, pid).is_some() {
             return None;

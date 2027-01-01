@@ -448,9 +448,14 @@ fn of_two_antigravities_in_one_tab_the_one_in_front_comes_back() {
     begins(2);
     say(&ms, &id, "the second", "• You said: the second", 1);
     first_is(false);
-    // What it shows is told of that one from then on.
+    // With both of them stopped it is the one they were in last, whatever else
+    // they do in that shell.
     ms.ok(&["write", &id, "\u{1a}"]);
     ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["write", &id, "echo in the shell\r"]);
+    shows(&ms, &id, "in the shell");
+    std::thread::sleep(Duration::from_secs(2));
+    first_is(false);
     ms.ok(&["write", &id, "fg %1\r"]);
     say(&ms, &id, "the first again", "• You said: the first again", 1);
     first_is(true);
