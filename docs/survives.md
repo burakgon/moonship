@@ -58,6 +58,8 @@ The files that you may write yourself, `settings` and `profiles` in `~/.config/m
 
 So it is with what Moonship keeps beside them: your computers and your phones with what each may do, who gets alerts, your MCP servers, the keys of the services that listen and the folders that you trust. While one of these cannot be read, nobody is let in or put out on a guess, and nothing is written over it. An entry that does not read costs itself alone, and stays where it is.
 
+As a Mac goes down it ends your agents first, and Moonship some seconds after them. The system says so before it ends the first one, and from then on Moonship notes nothing: each agent is back in its conversation after the restart as you left it, and a chat says that the restart cut it off, not that its agent failed.
+
 What an agent had at work in the background, its sub-agents and commands, ends with its program, whatever ends that. The chat of Claude Code names each of them, says whether the computer restarted or its Terminal was closed, and **Continue** has it go on with them.
 
 Those that were at work then go on with one press: **Continue 6 Cut-Off Chats** at the foot of the list, of all connected computers together, and in Search. Under it stands what cut them off, and on which computer: *Cut off by a restart on studio*. Each is told to go on where it left off, as **Continue** in its chat does it; where a message of yours waited, that goes. Before that press nothing does. The × leaves them as they are, each with its own Continue, and one that cannot go on says why.

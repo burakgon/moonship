@@ -7,6 +7,7 @@ use super::drive::Driver;
 use super::js::J;
 use super::show::Show;
 use super::talk::{Talk, UNKEPT, Who};
+use crate::down::Down;
 use crate::sys::{self, Kevent, Kqueue};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -289,6 +290,8 @@ pub struct Host {
     yielded: bool,
     /// Can be read once the Terminal was closed.
     closing: io::PipeReader,
+    /// Whether this computer goes down: nothing is noted from then on.
+    down: Down,
     /// The checkpoints of its turns, and what is asked of taking back.
     taking: takeback::Taking,
     /// What the agent's own program in the Terminal it follows is asked to
@@ -384,6 +387,7 @@ impl Host {
             yielded: false,
             later: HashMap::new(),
             closing,
+            down: Down::new(),
             path,
             idle: 0,
             stirred: false,
@@ -432,6 +436,11 @@ impl Host {
             // interruption, nothing to do.
             if n == 0 && wake.is_none_or(|at| Instant::now() < at) {
                 continue;
+            }
+            // Its agent ends with the computer, not by itself: the chat is cut
+            // off, as by a power cut, and says so once it is opened again.
+            if self.down.goes() {
+                std::process::exit(129);
             }
             self.stirred = false;
             let turned = Instant::now();

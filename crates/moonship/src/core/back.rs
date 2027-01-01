@@ -389,6 +389,12 @@ impl Core {
                 saved.set_resume(id, 0, Resume { started, ..returned.resume.clone() });
             }
         }
+        // What its program took back a moment ago is not over yet.
+        for (&id, (at, pid, told)) in &self.took_back {
+            if at.elapsed() < GRACE && saved.contains(id) && saved.resumes(id).all(|told| resume::trusted(&told.argv).is_none()) {
+                saved.set_resume(id, *pid, told.clone());
+            }
+        }
         let talks = |id: u32| self.terminals.get(&id).is_some_and(|t| t.rest.sleeper.is_some()) || saved.resumes(id).any(|r| r.uid == sys::uid() && resume::trusted(&r.argv).is_some());
         let temps: Vec<(u32, &String)> = saved.workspaces.iter().filter(|(_, workspace)| self.projects.is_temp(workspace)).map(|(&id, workspace)| (id, workspace)).collect();
         let kept: BTreeSet<String> = temps.iter().filter(|(id, _)| talks(*id)).map(|(_, workspace)| (*workspace).clone()).collect();
@@ -495,7 +501,8 @@ impl Core {
             look |= !returned.ended && !over;
             !over
         });
-        if look {
+        self.took_back.retain(|id, (at, ..)| terminals.contains_key(id) && at.elapsed() < GRACE);
+        if look || !self.took_back.is_empty() {
             let _ = self.kq.after(KEEP, GRACE);
         }
     }

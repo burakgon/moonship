@@ -993,7 +993,7 @@ impl Keeper {
     /// Whether the PTY of Terminal `id` should be read now.
     fn should_read(&self, id: u32) -> bool {
         let Some(t) = self.terminals.get(&id) else { return false };
-        self.core.is_some() && !self.throttled && !t.ended && !t.paused && t.since.len() < link::SINCE_LIMIT
+        (self.core.is_some() || self.rise.down.is_some()) && !self.throttled && !t.ended && !t.paused && t.since.len() < link::SINCE_LIMIT
     }
 
     /// Watches the PTY of Terminal `id` for output exactly when it should:

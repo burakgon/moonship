@@ -9,7 +9,8 @@
 //! counts as well as what is on the disk, there are steps too.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// One step in which a file changes: `what` is done to `path` next. An error
 /// where a test has the disk refuse it.
@@ -22,6 +23,15 @@ pub fn step(_what: &str, _path: &Path) -> io::Result<()> {
 #[cfg(not(debug_assertions))]
 pub fn is(_role: &'static str) {}
 
+/// The file with which a test says that the computer goes down, as its kernel
+/// would: it does for as long as that is there.
+pub const DOWN: &str = "MOONSHIP_TEST_DOWN";
+
+pub fn goes_down() -> bool {
+    static DOWN_AT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    cfg!(debug_assertions) && DOWN_AT.get_or_init(|| std::env::var_os(DOWN).map(PathBuf::from)).as_ref().is_some_and(|at| at.exists())
+}
+
 #[cfg(debug_assertions)]
 pub use tried::{is, step};
 
@@ -29,8 +39,7 @@ pub use tried::{is, step};
 mod tried {
     use super::*;
     use std::io::Write as _;
-    use std::path::PathBuf;
-    use std::sync::{Mutex, OnceLock, PoisonError};
+    use std::sync::{Mutex, PoisonError};
 
     /// The file in which a test says where: a line `ROLE N HOW`, with `end` or
     /// `refuse` for HOW, or `ROLE count`, which ends nothing and notes each

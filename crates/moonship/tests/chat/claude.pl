@@ -56,6 +56,8 @@ logged('in', Cwd::getcwd());
 logged('program', $0);
 logged('pid', $$);
 logged('parent', getppid());
+# As Claude Code ends where it is told to, which a Mac that goes down tells it first.
+$SIG{TERM} = sub { exit 143 } if -e "$ENV{HOME}/hears-term";
 logged('mark', $ENV{MOONSHIP_CHAT} // '', 'token', defined $ENV{OSC7577_TOKEN} ? 'yes' : 'no');
 # Whether it may show its list of sessions, as the variable that turns it off has it.
 logged('list', $ENV{CLAUDE_CODE_DISABLE_AGENT_VIEW} // 'unsaid');

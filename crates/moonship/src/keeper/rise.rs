@@ -21,6 +21,11 @@ const TOLD: u32 = 10;
 /// then, and how long the Keeper rests where nothing helps, in milliseconds.
 const TEST: &str = "MOONSHIP_TEST_RISE";
 
+/// How long a computer may take to go down at most. A Mac said it eleven seconds
+/// before it ended the first program, and waits longer where a service of its
+/// own does not end.
+const GOES_DOWN: Duration = Duration::from_secs(300);
+
 /// What the next Core is begun as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Way {
@@ -56,6 +61,8 @@ pub(super) struct Rise {
     of: Option<handoff::Which>,
     /// Whether it was said that there is no program to begin one from.
     gone: bool,
+    /// Since when this computer goes down.
+    pub(super) down: Option<Instant>,
 }
 
 /// How long a Core has to serve until it has come up.
@@ -68,7 +75,7 @@ impl Rise {
         let told = std::env::var(TEST).ok().filter(|_| cfg!(debug_assertions)).unwrap_or_default();
         let mut told = told.split(' ').map(|ms| ms.parse().ok().map(Duration::from_millis));
         let mut time = |secs| told.next().flatten().unwrap_or(Duration::from_secs(secs));
-        Rise { within: time(60), serves: time(60), rests: time(30), way: Way::Whole, falls: 0, tries: 0, before_fell: false, next: None, of: None, gone: false }
+        Rise { within: time(60), serves: time(60), rests: time(30), way: Way::Whole, falls: 0, tries: 0, before_fell: false, next: None, of: None, gone: false, down: None }
     }
 
     /// How long the next start waits: a Core that keeps falling as soon as it
@@ -129,6 +136,11 @@ impl Keeper {
         if self.core.is_some() {
             return; // the one that was handed over (`watch_all`)
         }
+        if self.goes_down() {
+            self.refresh_all();
+            self.rise.next = Some(Instant::now() + Duration::from_secs(1));
+            return;
+        }
         let installed = self.program();
         if let Some(of) = installed.as_deref().and_then(handoff::which) {
             if self.rise.of.is_some_and(|before| before != of) {
@@ -163,6 +175,22 @@ impl Keeper {
         }
     }
 
+    /// Whether this computer goes down: the Core left because of it, and the next
+    /// one would find every program ended and note that. Until then their output
+    /// is read on, without which some could not end. A computer that still runs
+    /// after so long does not go down.
+    fn goes_down(&mut self) -> bool {
+        if !crate::down::said() {
+            self.rise.down = None;
+            return false;
+        }
+        let since = *self.rise.down.get_or_insert_with(|| {
+            eprintln!("moonship keeper: this computer goes down, and no Core is begun any more");
+            Instant::now()
+        });
+        since.elapsed() < GOES_DOWN
+    }
+
     pub(super) fn core_died(&mut self) {
         // Its exit may come before what it wrote last, which a client may
         // have been told is done: that is read and carried out first.
@@ -181,7 +209,8 @@ impl Keeper {
         if self.stopping {
             return;
         }
-        if up {
+        // One that left as this computer goes down did not fall.
+        if up || self.goes_down() {
             self.start_core();
         } else {
             self.core_fell(Duration::ZERO);

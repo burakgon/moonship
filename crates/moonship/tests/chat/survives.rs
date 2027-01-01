@@ -274,6 +274,21 @@ fn a_restart_brings_back_the_tabs_the_chat_the_words_not_sent_and_the_message_th
     begun.came_back_after_an_end();
 }
 
+/// A Mac that goes down ends the agents first, and Moonship up to three seconds
+/// after them (ADR-0096). In 0.61 the chat said then that Claude Code had ended
+/// unexpectedly, and the message that waited had failed.
+#[test]
+fn a_mac_that_goes_down_brings_back_the_tabs_the_chat_the_words_not_sent_and_the_message_that_waits() {
+    let ms = person();
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    std::fs::write(ms.dir.join("home/hears-term"), "").unwrap();
+    let mut begun = Begun::at(ms);
+    drop(begun.app.take());
+    goes_down::as_a_mac_does(&begun.ms);
+    begun.opens();
+    begun.came_back_after_an_end();
+}
+
 /// As a computer goes down its programs end one after the other, and nobody
 /// says in which order. Where the Core is among the first the Keeper begins
 /// another, which finds the others gone: no person closed them.

@@ -166,6 +166,8 @@ impl Moonship {
             // Where a test says at which step a process ends, or has the disk
             // refuse.
             .env("MOONSHIP_TEST_FALL", self.dir.join("fall"))
+            // And where its computer goes down.
+            .env("MOONSHIP_TEST_DOWN", self.dir.join("down"))
             // The clock of scheduled tasks runs in this Core, beside its own
             // restore file, and looks a second after it starts.
             .env("MOONSHIP_TASKS_CLOCK", "on")
@@ -10816,6 +10818,11 @@ read line
 /// sleeps.
 fn after_reboot(ms: &Moonship) -> Vec<String> {
     ms.reboot();
+    come_back(ms)
+}
+
+/// The same of a computer that went down in another way.
+fn come_back(ms: &Moonship) -> Vec<String> {
     let ids: Vec<String> = ms.ok(&["restore"]).lines().map(str::to_owned).collect();
     ids.iter()
         .map(|id| {
@@ -11310,6 +11317,8 @@ fn only_a_report_signed_now_by_the_terminals_programs_and_naming_a_trusted_comma
     }
     // However they broke the rules, none cost the Core its life.
     assert_eq!(Some(ms.core_pid()), core);
+    // What was taken back is gone once a moment's grace is over.
+    std::thread::sleep(Duration::from_millis(2500));
     assert_eq!(after_reboot(&ms), cases.into_iter().map(|(_, back)| back).collect::<Vec<_>>());
     assert!(!ms.dir.join("planted-ran").exists() && !home.join("pwned").exists());
 }
@@ -17779,6 +17788,8 @@ mod mcp_list;
 mod barred;
 #[path = "harness/brought.rs"]
 mod brought;
+#[path = "harness/goes_down.rs"]
+mod goes_down;
 #[cfg(target_os = "macos")]
 #[path = "harness/bundle.rs"]
 mod bundle;
@@ -18152,3 +18163,5 @@ fn keeper_identity_in_a_replaced_runtime_is_left_alone_even_on_shutdown() {
 mod comes_back;
 #[path = "e2e/every_step.rs"]
 mod every_step;
+#[path = "e2e/goes_down.rs"]
+mod ends_as_a_mac_does;

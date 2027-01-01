@@ -227,6 +227,12 @@ fn scarce(info: &str, pressure: &str) -> bool {
     little || waits.is_some_and(|share| share >= 10.0)
 }
 
+/// Linux tells every program at once that it goes down, this one among them: it
+/// ends by that, and need not ask.
+pub fn goes_down() -> bool {
+    false
+}
+
 /// The memory this user's process `pid` takes, in bytes, with its share of
 /// what it has in common with others; where the kernel does not tell that,
 /// what is its alone. None of one that is gone.

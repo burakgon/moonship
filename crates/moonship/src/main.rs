@@ -39,6 +39,7 @@ mod conversations;
 mod cookies;
 mod devices;
 mod directory;
+mod down;
 mod download;
 mod fall;
 mod forward;

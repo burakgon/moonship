@@ -965,3 +965,27 @@ fn what_waits_to_come_back_outlasts_a_next_version_that_cannot_read_it() {
     ms.ok(&["handoff"]);
     assert_eq!(ms.ok(&["restore"]).lines().count(), 1);
 }
+
+/// A Core begun on a computer that goes down would find one program after the
+/// other ended, and note it (ADR-0096). Until the end what they say is read, as
+/// one with much to say could not end otherwise. Where the computer goes on after
+/// all there is a Core again, and it has every word.
+#[test]
+fn no_core_is_begun_as_the_computer_goes_down_and_what_the_programs_say_is_read_on() {
+    let ms = Moonship::new();
+    let speaks = "echo ready; until [ -e ~/go ]; do sleep 0.05; done; i=0; while [ $i -lt 6000 ]; do echo line $i; i=$((i+1)); done; echo > ~/said; exec cat";
+    let id = ms.open(&["sh", "-c", speaks]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"ready"));
+    let core = ms.core_pid();
+    let (down, home) = (ms.dir.join("down"), ms.dir.join("home"));
+    std::fs::write(&down, "").unwrap();
+    assert!(Command::new("kill").args(["-9", core.trim()]).status().unwrap().success());
+    std::fs::write(home.join("go"), "").unwrap();
+    assert!(comes(|| home.join("said").exists()), "it waits for somebody to read what it says");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(ms.core_pid(), core, "a Core was begun");
+    std::fs::remove_file(down).unwrap();
+    assert!(comes(|| ms.core_pid() != core), "no Core is there again");
+    ms.wait_for_screen(&id, |rows| rows.contains(&"line 5999"));
+    assert!(ms.ok(&["read", &id, "--all"]).lines().any(|line| line.trim_end() == "line 0"));
+}

@@ -318,6 +318,15 @@ pub fn short_of_memory() -> bool {
     told == 0 && level >= 2
 }
 
+/// Whether this Mac goes down. Its kernel says so before it ends the first
+/// program, and never takes it back.
+pub fn goes_down() -> bool {
+    let (mut said, mut size) = (0 as c_int, size_of::<c_int>());
+    // SAFETY: as in `short_of_memory`.
+    let told = unsafe { sysctlbyname(c"kern.willshutdown".as_ptr(), (&raw mut said).cast(), &mut size, std::ptr::null_mut(), 0) };
+    told == 0 && said != 0
+}
+
 /// The memory this user's process `pid` takes, in bytes: its footprint, as
 /// Activity Monitor tells it. None of one that is gone.
 pub fn footprint(pid: Pid) -> u64 {

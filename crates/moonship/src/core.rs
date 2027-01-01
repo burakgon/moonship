@@ -37,6 +37,7 @@ use crate::antigravity;
 use crate::chat::prompt;
 use crate::claude::{self, Shown};
 use crate::codex;
+use crate::down::Down;
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
 use crate::layout::{self, Conversation, Layout, Phase, Resume, Untold};
@@ -409,6 +410,8 @@ struct Core {
     /// Whether what comes back after a reboot may have changed since it
     /// was last kept.
     restore_changed: bool,
+    /// Whether this computer goes down: nothing is noted from then on.
+    down: Down,
     /// The Terminals whose agent is at work, or asks, as the restore file has
     /// it: where the computer goes down, that was cut off. One that ends stays
     /// for as long as its command does, since the computer may be going down.
@@ -441,6 +444,10 @@ struct Core {
     /// told so itself or its person left it: a computer that ends before that
     /// brings it back again.
     returned: BTreeMap<u32, back::Returned>,
+    /// How what runs in a Terminal was to be resumed until its program took that
+    /// back, and when it did: an agent does as it ends, and may end with the
+    /// computer.
+    took_back: BTreeMap<u32, (Instant, Pid, Resume)>,
     /// parity (0.29): what the agent a chat runs in its Terminal form told,
     /// by Terminal, kept for the chat and taken for nothing else.
     held: BTreeMap<u32, held::Kept>,
@@ -667,6 +674,11 @@ impl Core {
                 // The hook of before told of sessions in the background, too.
                 if claude::session(heard.pid).is_some_and(|session| session.background) {
                     return;
+                }
+                if report == resume::Report::Clear
+                    && let Some(told) = self.layout.resume(id, heard.pid).filter(|told| resume::trusted(&told.argv).is_some())
+                {
+                    self.took_back.insert(id, (Instant::now(), heard.pid, told.clone()));
                 }
                 let (argv, cwd) = match report {
                     resume::Report::Clear => (Vec::new(), None),
@@ -1274,6 +1286,7 @@ impl Core {
             opens: None,
             flusher: None,
             restore_changed: true,
+            down: Down::new(),
             at_work: BTreeSet::new(),
             following: BTreeSet::new(),
             settling: false,
@@ -1284,6 +1297,7 @@ impl Core {
             finds: Vec::new(),
             resuming: BTreeMap::new(),
             returned: BTreeMap::new(),
+            took_back: BTreeMap::new(),
             held: BTreeMap::new(),
             instead: BTreeMap::new(),
             around: around::Told::default(),
@@ -1387,6 +1401,12 @@ impl Core {
                 .then_some(Duration::ZERO)
                 .or(inbox_timeout);
             let n = self.kq.wait(&mut events, timeout)?;
+            // What ends now ends with the computer, and is there again with it.
+            // All that came before is written by now.
+            if self.down.goes() {
+                eprintln!("moonship: this computer goes down, and the Core notes nothing more");
+                std::process::exit(0);
+            }
             for ev in &events[..n] {
                 self.handle(ev)?;
             }
@@ -3899,7 +3919,7 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     // Core reads say, where they are not the person's own file, as in a
     // test; with the stand-in tests give for what holds, and for the login
     // all this is of.
-    for name in ["MOONSHIP_SETTINGS", crate::awake::TOOL, crate::login::STAND_IN] {
+    for name in ["MOONSHIP_SETTINGS", crate::awake::TOOL, crate::login::STAND_IN, crate::fall::DOWN] {
         if let Some(value) = std::env::var_os(name).and_then(|value| value.into_string().ok()) {
             env.push((name.into(), value));
         }
