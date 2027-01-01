@@ -315,12 +315,14 @@ impl Files {
     /// A note on the lines chosen, or on the line of the cursor: the one
     /// there already, or what was typed for them and left.
     pub(super) fn add_note(&mut self) {
-        let (Some(place), Some(e)) = (self.notes_place(), &self.editor) else { return };
-        match line_notes::with(&place, |book| (book.newer, book.unreadable)) {
-            (true, _) => return self.say(line_notes::NEWER),
-            (_, true) => return self.say(line_notes::UNREADABLE),
+        let Some(place) = self.notes_place().filter(|_| self.editor.is_some()) else { return };
+        match line_notes::with(&place, |book| (book.newer, book.unreadable, book.lacks_some())) {
+            (true, ..) => return self.say(line_notes::NEWER),
+            (_, true, _) => return self.say(line_notes::UNREADABLE),
+            (.., true) => self.say(line_notes::SOME),
             _ => {}
         }
+        let Some(e) = &self.editor else { return };
         let (start, end) = e.line_span();
         if end - start + 1 > line_notes::LINES {
             return self.say(line_notes::TOO_MANY);
@@ -378,7 +380,7 @@ impl Files {
                     old.body = body;
                     old.sent = 0;
                 }
-                None if book.unresolved() >= line_notes::MOST => return Err(line_notes::FULL),
+                None if book.full() => return Err(line_notes::FULL),
                 None => notes.push(Note::new(At::File(FileAt { path, start, end, lines, changed: false }), body)),
             }
             line_notes::fits(&notes)?;

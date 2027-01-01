@@ -555,15 +555,15 @@ impl Changes {
         }
     }
 
-    /// The notes kept here could not be read: a notice under the head.
+    /// The notes kept here, or some of them, could not be read: a notice under
+    /// the head.
     fn unread_notice(&self, c: &mut Canvas<'_>, r: Rect) {
-        let Some(why) = &self.unread else { return };
-        let long = format!("The notes kept here could not be read ({why}): none is kept until they can be");
-        let n = shared::Notice { tone: shared::Tone::Warn, words: &long, ..shared::Notice::default() };
+        let Some(long) = self.unread else { return };
+        let n = shared::Notice { tone: shared::Tone::Warn, words: long, ..shared::Notice::default() };
         let laid = shared::notice_at(r, &n, c.p.scale);
         shared::notice(&mut c.p, &laid, &n, shared::Lit::default(), c.theme, &mut shared::quiet);
         c.p.fill(Rect { y: bottom(r) - c.px(1.).max(1), height: c.px(1.).max(1), ..r }, 0., c.theme.edge());
-        c.say(format_args!("change notes-unread"), r, &long);
+        c.say(format_args!("change notes-unread"), r, long);
     }
 
     /// The row of find, under the head while find is open: its field with

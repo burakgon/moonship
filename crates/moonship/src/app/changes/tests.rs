@@ -499,3 +499,86 @@ fn the_page_says_whose_changes_it_shows_and_leads_on_to_the_next() {
     assert!(none.beside().is_empty() && none.onward().is_none());
     gone(folder);
 }
+
+/// The page with a new file of 450 lines in front, all of them chosen.
+fn with_a_long_file() -> Changes {
+    let mut ui = sample();
+    let added = File { path: "src/table.rs".into(), status: 'A', staged: false, from: None };
+    let text = format!("new file mode 100644\n@@ -0,0 +1,450 @@\n{}", (0..450).map(|n| format!("+    row({n}),\n")).collect::<String>());
+    let files = vec![file("README.md"), file("src/İş.rs"), file("src/pane.rs"), added.clone()];
+    ui.listed(Arc::new(List { root: "/orbit".into(), branch: "work".into(), files }));
+    ui.arrived(3, Diff::read(Patch { file: added, text, digest: [7; 32] }), false);
+    ui.focus(3);
+    let first = ui.diff.as_ref().unwrap().first_numbered().unwrap();
+    ui.select(first, false);
+    ui.select(first + 449, true);
+    ui
+}
+
+/// The words of its notes, as the next window has them.
+fn bodies_after_a_restart(folder: &std::path::Path) -> (Vec<String>, String) {
+    crate::app::line_notes::as_after_a_restart(folder);
+    let mut next = with_a_long_file();
+    next.keep_notes();
+    let said = words(&mut next);
+    (next.review.notes.iter().map(|note| note.body.clone()).collect(), said.lines().filter(|line| line.contains("notes-unread")).collect())
+}
+
+/// A note on lines of a diff is on as many of them as one on a file, and the
+/// page says so as the file's does.
+#[test]
+fn a_note_on_more_lines_than_one_is_on_is_refused_in_words() {
+    let folder = own_store("long");
+    let mut ui = with_a_long_file();
+    ui.write(None);
+    assert_eq!((ui.writing().is_none(), ui.notice.map(|(said, _)| said)), (true, Some(crate::app::line_notes::TOO_MANY)));
+    // Fifty fewer are as many as it takes.
+    let first = ui.diff.as_ref().unwrap().first_numbered().unwrap();
+    ui.select(first, false);
+    ui.select(first + 399, true);
+    ui.write(None);
+    ui.writing_mut().unwrap().body.insert("Should this be made by a program?");
+    ui.save_note();
+    ui.keep_notes();
+    assert_eq!(bodies_after_a_restart(&folder), (vec!["Should this be made by a program?".to_owned()], String::new()));
+    gone(folder);
+}
+
+/// 0.61 took one on as many lines as were chosen, and its next window read
+/// none of the project's notes for it. They are all there again, and that one
+/// opens where it is, as does one that was only typed.
+#[test]
+fn a_note_on_more_lines_that_an_earlier_moonship_took_costs_no_other() {
+    for typed in [false, true] {
+        let folder = own_store(if typed { "long-typed" } else { "long-kept" });
+        let mut ui = with_a_long_file();
+        let long = ui.snapshot().unwrap();
+        note(&mut ui, 2, "Of weeks ago");
+        let taken = notes::Note { body: "Should this be made by a program?".into(), id: 7, ..long };
+        if typed { ui.review.leave_for_a_test(taken) } else { ui.review.notes.push(taken) }
+        ui.keep_notes();
+        let (bodies, said) = bodies_after_a_restart(&folder);
+        assert!(bodies.contains(&"Of weeks ago".to_owned()) && bodies.len() == if typed { 1 } else { 2 } && said.is_empty(), "{bodies:?} {said}");
+        let mut next = with_a_long_file();
+        next.keep_notes();
+        next.write(None);
+        assert_eq!(next.writing().map(|editor| editor.body.field.value.as_str()), Some("Should this be made by a program?"), "{typed}");
+        gone(folder);
+    }
+}
+
+/// A file in which something is no note is said, and what reads is there.
+#[test]
+fn notes_that_do_not_read_are_said_while_the_others_are_shown() {
+    let folder = own_store("cut");
+    let mut ui = sample();
+    note(&mut ui, 2, "First");
+    note(&mut ui, 3, "Second");
+    let place = ui.notes_store().unwrap();
+    crate::app::line_notes::as_after_a_restart(&folder);
+    let whole = std::fs::read(&place).unwrap();
+    std::fs::write(&place, &whole[..whole.len() - 20]).unwrap();
+    let (bodies, said) = bodies_after_a_restart(&folder);
+    assert!(bodies == ["First"] && said.contains(crate::app::line_notes::SOME), "{bodies:?} {said}");
+    gone(folder);
+}

@@ -152,12 +152,12 @@ saved, it is resolved. Each row then says what was done, with **Undo**, and
 with nothing left in conflict **Continue Merge** goes on. **Ask Claude Code
 to Resolve the Conflicts** hands them over.
 
-A note on lines opens in the gap under them, "⌘⏎ adds it", and stands as a
-card with Edit, Delete and Resolve. **Notes 3** in the head lists them, and
-**Send 3 Notes to Claude Code** hands them to the agent; its arrow has a new
-chat with each agent and **Copy Notes as Text**. With several repositories the
-list has the notes of all, each repository's under its name, and they go in one
-message.
+A note on lines, 400 of them at most, opens in the gap under them, "⌘⏎ adds
+it", and stands as a card with Edit, Delete and Resolve. **Notes 3** in the head
+lists them, and **Send 3 Notes to Claude Code** hands them to the agent; its
+arrow has a new chat with each agent and **Copy Notes as Text**. With several
+repositories the list has the notes of all, each repository's under its name,
+and they go in one message.
 
 ## Commit and push
 

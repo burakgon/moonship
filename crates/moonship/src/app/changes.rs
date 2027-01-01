@@ -437,7 +437,7 @@ pub struct Changes {
     kept: Vec<u8>,
     /// Why their file could not be read, where it could not: it is never
     /// written over, and the bar says so.
-    unread: Option<String>,
+    unread: Option<&'static str>,
     find: find::Find,
     layout: page::Layout,
     /// The page must be laid out again.

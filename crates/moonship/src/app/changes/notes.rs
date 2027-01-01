@@ -217,6 +217,12 @@ impl Review {
         }
     }
 
+    /// One that was typed and left, as a page before this one had it.
+    #[cfg(test)]
+    pub fn leave_for_a_test(&mut self, note: Note) {
+        self.drafts.push(note);
+    }
+
     /// Another version of a file is in view: what is about it goes along.
     pub fn settle(&mut self, place: &Place, before: Option<&Diff>, diff: &Diff) {
         let editor = self.editor.as_mut().map(|editor| &mut editor.note);
@@ -351,17 +357,21 @@ impl Changes {
             self.review.store = Some(place.clone());
             self.review.seen = u64::MAX;
             self.kept = self.review.encode();
-            self.unread = line_notes::with(&place, |book| match (book.newer, book.unreadable) {
-                (true, _) => Some("a newer Moonship keeps them".to_owned()),
-                (_, true) => Some("they are not notes this Moonship reads".to_owned()),
-                _ => None,
-            });
             // What was written before the folder was known goes in too.
             if !self.review.notes.is_empty() || !self.review.drafts.is_empty() {
                 self.kept.clear();
             }
         }
-        if self.unread.is_some() {
+        // Asked each time: a file that did not read for a moment does later.
+        let (shut, unread) = line_notes::look(&place, |book| match (book.newer, book.unreadable) {
+            (true, _) => (true, Some("The notes kept here could not be read (a newer Moonship keeps them): none is kept until they can be")),
+            (_, true) => (true, Some("The notes kept here could not be read: none is kept until they can be")),
+            _ => (false, book.lacks_some().then_some(line_notes::SOME)),
+        });
+        if self.unread != unread {
+            (self.unread, self.dirty) = (unread, true);
+        }
+        if shut {
             return;
         }
         let bytes = self.review.encode();
@@ -470,7 +480,7 @@ impl Changes {
     }
 
     /// The chosen lines as they are now, with nothing said about them.
-    fn snapshot(&self) -> Result<Note, &'static str> {
+    pub(super) fn snapshot(&self) -> Result<Note, &'static str> {
         let nothing = "Choose the lines first.";
         let (Some(diff), Some((start, end)), Some(place)) = (&self.diff, self.span(), self.place()) else { return Err(nothing) };
         let (title, quote) = diff.selection(start, end)?;
@@ -543,7 +553,12 @@ impl Changes {
                 Ok(note) => {
                     let same = |other: &Note| other.place == note.place && !other.lost && (other.start, other.end) == (note.start, note.end);
                     let index = self.review.notes.iter().position(same);
-                    let draft = self.review.drafts.iter().position(same).map(|at| self.review.drafts.remove(at));
+                    let draft = self.review.drafts.iter().position(same);
+                    // What was written on more of them before is still there.
+                    if index.is_none() && draft.is_none() && note.lines.len() > line_notes::LINES {
+                        return self.say(line_notes::TOO_MANY);
+                    }
+                    let draft = draft.map(|at| self.review.drafts.remove(at));
                     // A new note has its id from the first: its words
                     // typed are kept by it until it is added.
                     let note = Note { id: line_notes::fresh(), ..note };
@@ -564,7 +579,12 @@ impl Changes {
         if self.writing().is_some_and(|editor| fields::first(&editor.body, 0)) {
             return;
         }
-        if self.review.finish() {
+        let full = || self.notes_store().is_some_and(|place| line_notes::with(&place, |book| book.full()));
+        let new = |editor: &Editor| editor.index.is_none() && !editor.body.field.value.trim().is_empty();
+        if self.review.editor.as_ref().is_some_and(new) && full() {
+            self.review.editor.iter_mut().for_each(|editor| editor.problem = Some(line_notes::FULL));
+            self.dirty = true;
+        } else if self.review.finish() {
             (self.selected, self.anchor) = (None, None);
         } else {
             // Its card says why, and may be higher for it.

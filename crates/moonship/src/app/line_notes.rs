@@ -9,7 +9,8 @@
 //! workspace. The first time a store is opened their notes come into it,
 //! and the old file goes only once the new one is written: a person's words
 //! are never lost on the way (`bring_in`). A file that cannot be read, or is
-//! of a newer Moonship, is never written over.
+//! of a newer Moonship, is never written over. One in which something is no
+//! note is put aside before it is, and the notes before that are there.
 //!
 //! As Orca's "Annotate AI Diff" (`docs/.../review/annotate-ai-diff.mdx`):
 //! notes stay on their lines once sent, Resolve folds them, and only those
@@ -47,6 +48,7 @@ pub const TOO_MANY: &str = "Choose at most 400 lines for a note.";
 pub const FULL: &str = "That is as many notes as a project keeps. Send or resolve some first.";
 pub const NEWER: &str = "A newer Moonship keeps the notes of this project. Write them there.";
 pub const UNREADABLE: &str = "The notes of this project could not be read, so nothing is written over them.";
+pub const SOME: &str = "Some notes of this project could not be read. The file with them is kept beside the others.";
 
 /// Lines of a file, from 0, and their text as it was when the note was
 /// written.
@@ -228,39 +230,36 @@ impl Note {
         w.str(&self.body).u32(self.resolved.into()).u64(self.sent).u64(self.written).u64(self.id);
     }
 
+    /// Whatever was written is read, of any number of lines: a note on more
+    /// of them than one is written on today cost a project all it had. None
+    /// only where nobody can tell where it ends.
     fn read(r: &mut Reader<'_>, version: u8) -> Option<Note> {
         let at = match r.u32()? {
             0 => {
-                let path = r.str().filter(|p| crate::review::files::wide(p))?;
-                let (start, end) = (usize::try_from(r.u64()?).ok()?, usize::try_from(r.u64()?).ok()?);
-                let lines = r.strs()?;
-                lines_fit(start, end, lines.len())?;
+                let (path, start, _) = (text(r)?, r.u64()?, r.u64()?);
+                let count = r.u32()?;
+                let (start, end, lines) = lines_from(start, count, r, text)?;
                 At::File(FileAt { path, start, end, lines, changed: flag(r)? })
             }
             1 => {
-                let (source, commit) = (r.u32()?, r.bytes()?.to_vec());
-                (source <= 2 && commit.len() <= 64).then_some(())?;
-                let (path, staged) = (r.str()?, flag(r)?);
-                let digest = r.bytes()?.try_into().ok()?;
-                let (start, end) = (usize::try_from(r.u64()?).ok()?, usize::try_from(r.u64()?).ok()?);
-                let count = r.u32()? as usize;
-                (count <= r.0.len() / 8).then_some(())?;
-                lines_fit(start, end, count)?;
-                let lines = (0..count).map(|_| Some((flag(r)?, r.str()?))).collect::<Option<_>>()?;
-                At::Diff(DiffAt { source, commit, path, staged, digest, start, end, lines, lost: flag(r)?, title: r.str()?, within: r.str()?, quote: r.str()? })
+                let (source, commit, path, staged) = (r.u32()?, r.bytes()?.to_vec(), text(r)?, flag(r)?);
+                // Without it the lines are found by what they say.
+                let digest = r.bytes()?.try_into().unwrap_or([0; 32]);
+                let (start, _, count) = (r.u64()?, r.u64()?, r.u32()?);
+                let (start, end, lines) = lines_from(start, count, r, |r| Some((flag(r)?, text(r)?)))?;
+                At::Diff(DiffAt { source, commit, path, staged, digest, start, end, lines, lost: flag(r)?, title: text(r)?, within: text(r)?, quote: text(r)? })
             }
             2 => {
-                let (plan, ask) = (r.str()?, r.str()?);
-                let (start, end) = (usize::try_from(r.u64()?).ok()?, usize::try_from(r.u64()?).ok()?);
-                let lines = r.strs()?;
-                lines_fit(start, end, lines.len())?;
+                let (plan, ask, start, _) = (text(r)?, text(r)?, r.u64()?, r.u64()?);
+                let count = r.u32()?;
+                let (start, end, lines) = lines_from(start, count, r, text)?;
                 At::Plan(PlanAt { plan, ask, start, end, lines })
             }
             _ => return None,
         };
-        let (body, resolved, sent, written) = (r.str()?, flag(r)?, r.u64()?, r.u64()?);
-        let id = if version >= 2 { r.u64().filter(|id| *id != 0)? } else { fresh() };
-        Some(Note { id, at, body, resolved, sent, written })
+        let (body, resolved, sent, written) = (text(r)?, flag(r)?, r.u64()?, r.u64()?);
+        let id = if version >= 2 { Some(r.u64()?).filter(|id| *id != 0) } else { None };
+        Some(Note { id: id.unwrap_or_else(fresh), at, body, resolved, sent, written })
     }
 }
 
@@ -270,16 +269,25 @@ pub fn lines_said(start: usize, end: usize) -> String {
 }
 
 fn flag(r: &mut Reader<'_>) -> Option<bool> {
-    match r.u32()? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
+    Some(r.u32()? != 0)
 }
 
-/// Lines from `start` to `end` are `count`, and not too many.
-fn lines_fit(start: usize, end: usize, count: usize) -> Option<()> {
-    (count > 0 && count <= LINES && end.checked_sub(start)? + 1 == count).then_some(())
+/// Words as they stand there: a byte that is no text costs itself.
+fn text(r: &mut Reader<'_>) -> Option<String> {
+    Some(String::from_utf8_lossy(r.bytes()?).into_owned())
+}
+
+/// The `count` lines of a note that begins at `start`, and where it ends:
+/// behind as many as there are, and it has one at least.
+fn lines_from<T: Default>(start: u64, count: u32, r: &mut Reader<'_>, line: impl Fn(&mut Reader<'_>) -> Option<T>) -> Option<(usize, usize, Vec<T>)> {
+    // Each has four bytes at least: no more are made room for.
+    let count = Some(count as usize).filter(|count| *count <= r.0.len() / 4)?;
+    let mut lines = (0..count).map(|_| line(r)).collect::<Option<Vec<T>>>()?;
+    if lines.is_empty() {
+        lines.push(T::default());
+    }
+    let start = start.min(u64::from(u32::MAX)) as usize;
+    Some((start, start + lines.len() - 1, lines))
 }
 
 #[derive(Clone, Debug)]
@@ -307,6 +315,11 @@ pub struct Book {
     pub newer: bool,
     /// Its file is there and could not be read: nothing is written over it.
     pub unreadable: bool,
+    /// Something in its file is no note, and what is behind it is not here
+    /// either: the file is put aside before one is written without that. And
+    /// whether it was, in this run.
+    broken: bool,
+    aside: bool,
     /// Something changed that its file does not have yet.
     changed: bool,
     /// It only rises: every time there is something else to show.
@@ -339,6 +352,22 @@ impl Book {
         self.notes.iter().position(|note| note.id == id)
     }
 
+    /// Whether the person has notes here that are not shown.
+    pub fn lacks_some(&self) -> bool {
+        self.broken || self.aside
+    }
+
+    /// Whether it takes no further note: as many as it keeps, or so much in
+    /// them that its file would soon be larger than any that is read.
+    pub fn full(&self) -> bool {
+        let long = |note: &Note| match &note.at {
+            At::File(at) => at.lines.iter().map(|line| line.len() + 4).sum(),
+            At::Diff(at) => at.quote.len() + at.lines.iter().map(|(_, line)| line.len() + 8).sum::<usize>(),
+            At::Plan(at) => at.lines.iter().map(|line| line.len() + 4).sum(),
+        };
+        self.unresolved() >= MOST || self.notes.iter().chain(&self.drafts).map(|note| note.body.len() + long(note) + 200).sum::<usize>() > kept::MOST as usize / 4 * 3
+    }
+
     /// How many notes are not resolved.
     pub fn unresolved(&self) -> usize {
         self.notes.iter().filter(|note| !note.resolved).count()
@@ -363,12 +392,11 @@ impl Book {
     }
 }
 
-/// What a kept file holds.
+/// What a kept file holds: also of one that is not whole, as far as it reads.
 #[derive(Debug, PartialEq, Eq)]
 enum Kept {
-    Notes { notes: Vec<Note>, drafts: Vec<Note> },
+    Notes { notes: Vec<Note>, drafts: Vec<Note>, whole: bool },
     Newer,
-    Rubbish,
 }
 
 fn encode(book: &Book, at: &[String; 2]) -> Vec<u8> {
@@ -383,30 +411,30 @@ fn encode(book: &Book, at: &[String; 2]) -> Vec<u8> {
     w.finish()
 }
 
-/// The length first, then the version: a file cut short, or with a byte
-/// of its counts changed, is rubbish, never fewer notes.
+/// The length first, then the version. Of a file that was cut short, or in
+/// which something is no note, those before that are read, and it is said to
+/// be not whole.
 fn decode(bytes: &[u8]) -> Kept {
-    let (Some(head), Some(body)) = (bytes.get(..4).and_then(|h| <[u8; 4]>::try_from(h).ok()), bytes.get(4..)) else { return Kept::Rubbish };
-    if u32::from_le_bytes(head) as usize != body.len() {
-        return Kept::Rubbish;
-    }
+    let (head, body) = bytes.split_at(bytes.len().min(4));
+    let as_long = <[u8; 4]>::try_from(head).is_ok_and(|head| u32::from_le_bytes(head) as usize == body.len());
     let mut r = Reader(body);
     let version = match r.u8() {
-        Some(v) if v > VERSION => return Kept::Newer,
+        Some(v) if v > VERSION && as_long => return Kept::Newer,
         Some(v @ 1..=VERSION) => v,
-        _ => return Kept::Rubbish,
+        _ => return Kept::Notes { notes: Vec::new(), drafts: Vec::new(), whole: false },
     };
-    let read = |mut r: Reader<'_>| {
-        let _at = [r.str()?, r.str()?];
-        let some = |r: &mut Reader<'_>| {
-            let count = r.u32()? as usize;
-            (count <= r.0.len() / 40).then_some(())?;
-            (0..count).map(|_| Note::read(r, version)).collect::<Option<Vec<_>>>()
-        };
-        let (notes, drafts) = (some(&mut r)?, some(&mut r)?);
-        r.end(Kept::Notes { notes, drafts })
+    let (mut notes, mut drafts) = (Vec::new(), Vec::new());
+    let mut read = || {
+        let _at = [text(&mut r)?, text(&mut r)?];
+        for list in [&mut notes, &mut drafts] {
+            for _ in 0..r.u32()? {
+                list.push(Note::read(&mut r, version)?);
+            }
+        }
+        r.0.is_empty().then_some(())
     };
-    read(r).unwrap_or(Kept::Rubbish)
+    let whole = read().is_some() && as_long;
+    Kept::Notes { notes, drafts, whole }
 }
 
 /// The books of the projects whose notes were read, by where they are
@@ -488,11 +516,22 @@ fn load(place: &Path) -> Book {
     let stamp = stamp_of(place);
     let book = match kept::read(place).map(|bytes| bytes.map(|bytes| decode(&bytes))) {
         Ok(None) => Book::default(),
-        Ok(Some(Kept::Notes { notes, drafts })) => Book { notes, drafts, ..Book::default() },
+        Ok(Some(Kept::Notes { notes, drafts, whole })) => Book { notes, drafts, broken: !whole, ..Book::default() },
         Ok(Some(Kept::Newer)) => Book { newer: true, ..Book::default() },
-        Ok(Some(Kept::Rubbish)) | Err(_) => Book { unreadable: true, ..Book::default() },
+        Err(_) => Book { unreadable: true, ..Book::default() },
     };
     Book { stamp, ..book }
+}
+
+/// As the next window finds them: every book under `at` is written down, and
+/// read anew once it is asked for.
+#[cfg(test)]
+pub fn as_after_a_restart(at: &Path) {
+    kept::settle();
+    books().retain(|(p, _)| !p.starts_with(at));
+    // What still waited has nothing to write now. Until it was asked, another
+    // thread may have the store's lock for it.
+    kept::settle();
 }
 
 /// The store's file by its length and the time it was written.
@@ -593,7 +632,7 @@ pub fn at_once<T>(place: &Path, f: impl FnOnce(&mut Book) -> T) -> Option<T> {
     let book = open(&mut books, place, matches!(lock, Held::Had(_)));
     let out = book.change(f);
     if let Some(bytes) = book.goes(place) {
-        let written = kept::put(place, &bytes);
+        let written = put(place, &bytes, book.broken);
         book.went(place, written.is_ok());
     }
     let waits = book.waits();
@@ -622,13 +661,24 @@ fn write_down(place: &Path) -> std::io::Result<()> {
     book.read_again(place);
     // Kept apart until a file is there that can be read.
     let Some(bytes) = book.goes(place) else { return later() };
+    let broken = book.broken;
     drop(all);
-    let written = kept::put(place, &bytes);
+    let written = put(place, &bytes, broken);
     let mut all = books();
     if let Some((_, book)) = all.iter_mut().find(|(p, _)| p == place) {
         book.went(place, written.is_ok());
     }
     written
+}
+
+/// Writes the file at `place` anew. One that is not whole has another name
+/// before that: what nobody could read in it is there for who can.
+fn put(place: &Path, bytes: &[u8], broken: bool) -> std::io::Result<()> {
+    if broken {
+        let aside = kept::store(place).aside().map_err(|trouble| std::io::Error::other(trouble.to_string()))?;
+        eprintln!("moonship: some notes could not be read: {} has them", aside.display());
+    }
+    kept::put(place, bytes)
 }
 
 /// What `f` finds in the notes kept at `place`, to be read alone: without the
@@ -698,7 +748,7 @@ impl Book {
             return;
         }
         let now = load(place);
-        (self.notes, self.drafts, self.newer, self.unreadable, self.stamp) = (now.notes, now.drafts, now.newer, now.unreadable, now.stamp);
+        (self.notes, self.drafts, self.newer, self.unreadable, self.broken, self.stamp) = (now.notes, now.drafts, now.newer, now.unreadable, now.broken, now.stamp);
         if !self.newer && !self.unreadable {
             self.replay();
         }
@@ -737,6 +787,7 @@ impl Book {
     fn went(&mut self, place: &Path, written: bool) {
         let (going, journals) = self.going.take().unwrap_or_default();
         if written {
+            self.aside |= std::mem::take(&mut self.broken);
             self.stamp = stamp_of(place);
             self.pending_since = self.waits().then(Instant::now);
             for file in journals {
@@ -967,12 +1018,10 @@ fn old_files(bytes: &[u8]) -> Option<(Vec<Note>, Vec<Note>)> {
     (count <= r.0.len() / 40).then_some(())?;
     let notes = (0..count)
         .map(|_| {
-            let path = r.str().filter(|p| crate::review::files::wide(p))?;
-            let (start, end) = (usize::try_from(r.u64()?).ok()?, usize::try_from(r.u64()?).ok()?);
-            let lines = r.strs()?;
-            lines_fit(start, end, lines.len())?;
-            let body = r.str()?;
-            let changed = flag(&mut r)?;
+            let (path, start, _) = (text(&mut r)?, r.u64()?, r.u64()?);
+            let count = r.u32()?;
+            let (start, end, lines) = lines_from(start, count, &mut r, text)?;
+            let (body, changed) = (text(&mut r)?, flag(&mut r)?);
             Some(Note::new(At::File(FileAt { path, start, end, lines, changed }), body))
         })
         .collect::<Option<Vec<_>>>()?;
@@ -991,13 +1040,11 @@ fn old_diff(bytes: &[u8]) -> Option<(Vec<Note>, Vec<Note>)> {
             .map(|_| {
                 let (source, commit) = (r.u32()?, r.bytes()?.to_vec());
                 (source <= 2).then_some(())?;
-                let (path, staged) = (r.str()?, r.u32()? != 0);
+                let (path, staged) = (text(r)?, flag(r)?);
                 let digest = r.bytes()?.try_into().ok()?;
-                let (start, end) = (r.u64()? as usize, r.u64()? as usize);
-                let count = r.u32()? as usize;
-                (count <= r.0.len() / 8 && end.checked_sub(start)? + 1 == count).then_some(())?;
-                let lines = (0..count).map(|_| Some((r.u32()? != 0, r.str()?))).collect::<Option<_>>()?;
-                let (lost, title, within, quote, body) = (r.u32()? != 0, r.str()?, r.str()?, r.str()?, r.str()?);
+                let (start, _, count) = (r.u64()?, r.u64()?, r.u32()?);
+                let (start, end, lines) = lines_from(start, count, r, |r| Some((flag(r)?, text(r)?)))?;
+                let (lost, title, within, quote, body) = (flag(r)?, text(r)?, text(r)?, text(r)?, text(r)?);
                 Some(Note::new(At::Diff(DiffAt { source, commit, path, staged, digest, start, end, lines, lost, title, within, quote }), body))
             })
             .collect::<Option<Vec<_>>>()
@@ -1021,8 +1068,10 @@ pub fn tidy() {
         if kept::partial(&entry.file_name()) || !entry.metadata().is_ok_and(|meta| meta.is_file() && kept::old(&meta)) {
             continue;
         }
+        // Another window may be at it: then it is no store nobody came back to.
+        let Held::Had(_lock) = hold(&file, 1) else { continue };
         let Ok(Some(bytes)) = kept::read(&file) else { continue };
-        let Kept::Notes { notes, drafts } = decode(&bytes) else { continue };
+        let Kept::Notes { notes, drafts, whole: true } = decode(&bytes) else { continue };
         let Some(at) = at_of(&bytes) else { continue };
         let [computer, root] = &at;
         let mut book = Book { notes, drafts, ..Book::default() };
@@ -1255,15 +1304,25 @@ mod tests {
 
     /// Lets go of the books under `at`, once what is new in them was written.
     fn forget(at: &Path) {
-        kept::settle();
-        books().retain(|(p, _)| !p.starts_with(at));
+        as_after_a_restart(at);
     }
 
     /// The notes and drafts the disk has at `place`, once it has all.
     fn on_disk(place: &Path) -> (Vec<Note>, Vec<Note>) {
         kept::settle();
-        let Kept::Notes { notes, drafts } = decode(&std::fs::read(place).unwrap()) else { panic!("not written") };
+        let Kept::Notes { notes, drafts, .. } = decode(&std::fs::read(place).unwrap()) else { panic!("not written") };
         (notes, drafts)
+    }
+
+    /// Does to the store's file what another process does: under the store's
+    /// lock, as the thread that writes here may be at it just now.
+    fn as_another(place: &Path, does: impl FnOnce()) {
+        let _lock = loop {
+            if let Held::Had(lock) = hold(place, TRIES) {
+                break lock;
+            }
+        };
+        does();
     }
 
     /// For the tests that leave a change waiting: what is done at quit goes
@@ -1393,7 +1452,7 @@ mod tests {
         });
         // The new store is on the disk with all of them, and only then are
         // the old files gone.
-        let Kept::Notes { notes, drafts } = decode(&std::fs::read(&place).unwrap()) else { panic!("not written") };
+        let Kept::Notes { notes, drafts, .. } = decode(&std::fs::read(&place).unwrap()) else { panic!("not written") };
         assert_eq!((notes.len(), drafts.len()), (3, 1));
         assert!(!old_files.exists() && !old_diff.exists());
         // An older Moonship that writes its old file again meanwhile: the
@@ -1411,7 +1470,7 @@ mod tests {
     }
 
     #[test]
-    fn a_store_cut_short_is_rubbish_and_one_of_a_newer_moonship_is_never_written_over() {
+    fn of_a_store_cut_short_what_is_whole_is_read_and_one_of_a_newer_moonship_is_never_written_over() {
         let folder = own("kept");
         let mut book = Book { notes: vec![file_note(0, "Why?"), file_note(3, "Sent")], ..Book::default() };
         book.notes[1].sent = 1_766_000_000;
@@ -1420,23 +1479,85 @@ mod tests {
         let bytes = encode(&book, &at);
         let Kept::Notes { notes, .. } = decode(&bytes) else { panic!() };
         assert_eq!(notes, book.notes);
+        let mut before = 0;
         for end in 0..bytes.len() {
-            assert_eq!(decode(&bytes[..end]), Kept::Rubbish, "{end}");
+            let Kept::Notes { notes, drafts, whole: false } = decode(&bytes[..end]) else { panic!("{end}") };
+            assert!(notes.len() >= before && notes == book.notes[..notes.len()] && drafts.is_empty(), "{end}");
+            before = notes.len();
         }
+        assert_eq!(before, 3);
         let mut newer = bytes.clone();
         newer[4] = VERSION + 1;
         assert_eq!(decode(&newer), Kept::Newer);
-        for (name, bytes) in [("newer", newer), ("rubbish", b"not notes".to_vec())] {
+        // What is no note is put aside, and a new one is written.
+        for (name, bytes, goes) in [("newer", newer, false), ("none", b"not notes".to_vec(), true), ("cut", bytes[..bytes.len() - 9].to_vec(), true)] {
             let file = folder.join(name);
             std::fs::write(&file, &bytes).unwrap();
-            with(&file, |book| {
+            let lacks = with(&file, |book| {
                 book.notes.push(file_note(7, "Over it?"));
                 book.touch();
+                book.lacks_some()
             });
             kept::settle();
-            assert_eq!(std::fs::read(&file).unwrap(), bytes, "{name}");
+            let aside = std::fs::read(folder.join(format!("{name}.aside-1"))).ok();
+            assert_eq!((lacks, aside), (goes, goes.then(|| bytes.clone())), "{name}");
+            if !goes {
+                assert_eq!(std::fs::read(&file).unwrap(), bytes, "{name}");
+                continue;
+            }
+            // It is said for as long as this window is there, and the next has
+            // no more to say.
+            assert!(with(&file, |book| book.lacks_some()));
+            forget(&file);
+            let bodies = with(&file, |book| (!book.lacks_some()).then(|| book.notes.iter().map(|note| note.body.clone()).collect::<Vec<_>>()).unwrap());
+            assert_eq!(bodies, if name == "cut" { &["Why?", "Sent", "Over it?"][..] } else { &["Over it?"] });
+            assert!(!folder.join(format!("{name}.aside-2")).exists());
         }
         forget(&folder);
+    }
+
+    /// 0.61 took a note on a diff on as many lines as were chosen, and read no
+    /// store in which one is on more than 400: with it every note of the
+    /// project was gone.
+    #[test]
+    fn a_note_is_read_however_many_lines_it_is_on_and_whatever_else_is_odd_in_it() {
+        let lines = |count: usize| (0..count).map(|n| (n % 2 == 0, format!("row({n})"))).collect::<Vec<_>>();
+        let diff = |lines: Vec<(bool, String)>| DiffAt { digest: [7; 32], path: "src/table.rs".into(), start: 3, end: 2 + lines.len(), lines, title: "src/table.rs#4".into(), quote: "> +row(0)".into(), ..DiffAt::default() };
+        let long = Note::new(At::Diff(diff(lines(450))), "Should this be made by a program?".into());
+        let draft = Note::new(At::File(FileAt { path: "src/table.rs".into(), start: 0, end: 899, lines: vec![String::new(); 900], changed: false }), "Half".into());
+        // A file can have any name that the system takes.
+        let named = Note::new(At::File(FileAt { path: "src/\u{202e}a\tb.rs".into(), start: 4, end: 4, lines: vec!["one".into()], changed: false }), "Odd".into());
+        let book = Book { notes: vec![file_note(0, "Of weeks ago"), long, named, file_note(9, "Behind it")], drafts: vec![draft], ..Book::default() };
+        let bytes = encode(&book, &["local".into(), "/tmp/orbit".into()]);
+        assert_eq!(decode(&bytes), Kept::Notes { notes: book.notes.clone(), drafts: book.drafts.clone(), whole: true });
+        // One that no Moonship writes costs no other, nor itself.
+        let odd = Book { notes: vec![Note { at: At::Diff(DiffAt { source: 9, end: usize::MAX, lines: vec![], ..diff(vec![(true, "new".into())]) }), id: 0, ..file_note(0, "Odd") }, file_note(9, "Behind it")], ..Book::default() };
+        let Kept::Notes { notes, whole: true, .. } = decode(&encode(&odd, &Default::default())) else { panic!() };
+        assert!(notes[0].id != 0 && notes[0].span() == (3, 3) && notes[1] == odd.notes[1], "{notes:?}");
+        // A byte that is no text costs itself.
+        let mut bytes = bytes;
+        let at = bytes.windows(12).position(|bytes| bytes == b"Of weeks ago").unwrap();
+        bytes[at] = 0xff;
+        let Kept::Notes { notes, whole: true, .. } = decode(&bytes) else { panic!() };
+        assert_eq!((notes[0].body.as_str(), notes.len()), ("\u{fffd}f weeks ago", 4));
+    }
+
+    /// As many as it keeps, or as much as its file holds: said before a note
+    /// is taken that would stay in no file.
+    #[test]
+    fn a_project_is_full_before_its_file_would_be_larger_than_is_read() {
+        let mut book = Book { notes: vec![file_note(0, "One")], ..Book::default() };
+        assert!(!book.full());
+        book.notes = (0..MOST).map(|n| file_note(n, "One")).collect();
+        assert!(book.full());
+        book.notes[0].resolved = true;
+        assert!(!book.full());
+        let long = "x".repeat(15 << 10);
+        let mut all = Book::default();
+        while !all.full() {
+            all.notes.push(Note { sent: 1, resolved: all.notes.len() % 2 == 0, ..Note::new(At::Diff(DiffAt { quote: long.clone(), lines: vec![(true, long.clone())], ..DiffAt::default() }), "Why?".into()) });
+        }
+        assert!(all.unresolved() < MOST && encode(&all, &Default::default()).len() < kept::MOST as usize);
     }
 
     /// Notes written on the files of a repository while those went by the
@@ -1580,6 +1701,43 @@ mod tests {
 
     /// A program that goes on after a quit was begun: what was left beside
     /// the file then is no older word that comes back.
+    #[test]
+    fn a_note_more_costs_none_that_is_there_wherever_its_writing_ends() {
+        one_more(0, &["First", "Last"]);
+    }
+
+    #[test]
+    fn a_damaged_file_is_put_aside_and_no_note_goes_wherever_that_ends() {
+        one_more(9, &["First"]);
+    }
+
+    /// A note more in a file from whose end `cut` bytes are gone, and in which
+    /// these are `whole`.
+    fn one_more(cut: usize, whole: &[&str]) {
+        let at = || place("local", "/tmp/orbit").unwrap();
+        crate::alone::at_every_step(
+            |dir| {
+                kept::as_in(&dir.join("state"), || {
+                    let (place, book) = (at(), Book { notes: vec![file_note(3, "First"), file_note(9, "Last")], ..Book::default() });
+                    let bytes = encode(&book, &place_of(&place));
+                    kept::put(&place, &bytes[..bytes.len() - cut]).unwrap();
+                });
+            },
+            |_| {
+                with(&at(), |book| book.notes.push(file_note(20, "Another")));
+                kept::settle();
+                flush_waiting();
+            },
+            |_, how| {
+                let now = with(&at(), |book| book.notes.iter().map(|note| note.body.clone()).collect::<Vec<_>>());
+                assert!(now == [whole, &["Another"]].concat() || how.ends_with("end") && now == whole, "{how}: {now:?}");
+                // And what nobody could read is there for who can.
+                let mut all = std::fs::read_dir(at().parent().unwrap()).unwrap().map(|entry| std::fs::read(entry.unwrap().path()).unwrap_or_default());
+                assert!(all.any(|bytes| bytes.windows(4).any(|word| word == b"Last")), "{how}");
+            },
+        );
+    }
+
     #[test]
     fn what_was_left_beside_the_file_goes_once_the_file_has_it() {
         let _alone = alone();
@@ -1749,14 +1907,24 @@ mod tests {
         book.notes.push(file_note(3, "new note"));
         book.note_changes(&before, &[]);
         books().push((place.clone(), book));
-        for bytes in [vec![0], vec![1, 0, 0, 0, VERSION + 1]] {
-            kept::put(&place, &bytes).unwrap();
+        // Neither a store of a later version is written over, nor one that
+        // cannot be read: here a folder stands in its place.
+        let newer = vec![1, 0, 0, 0, VERSION + 1];
+        for stands in [Some(&newer), None] {
+            as_another(&place, || match stands {
+                Some(bytes) => kept::put(&place, bytes).unwrap(),
+                None => std::fs::remove_file(&place).and_then(|()| std::fs::create_dir(&place)).unwrap(),
+            });
             with(&place, |b| {
-                assert!(b.newer || b.unreadable);
+                assert_eq!((b.newer, b.unreadable), (stands.is_some(), stands.is_none()));
                 assert_eq!(b.pending.len(), 2);
             });
-            assert_eq!(std::fs::read(&place).unwrap(), bytes);
+            assert_eq!(std::fs::read(&place).ok().as_ref(), stands);
         }
+        as_another(&place, || {
+            std::fs::remove_dir(&place).unwrap();
+            kept::put(&place, &newer).unwrap();
+        });
         flush_waiting();
         forget(&place);
         kept::put(&place, &[]).unwrap();
