@@ -10,12 +10,10 @@ use super::js::J;
 use crate::conversations::{self, Conversation, moved};
 use crate::projects::resuming::Here;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How many of those that came from one are told, the newest.
 const MOST: usize = 60;
-/// How long the program of one that ends may take until it is gone.
-const ENDS: Duration = Duration::from_secs(5);
 
 /// What a side question is called until something is said in it.
 pub const SIDE: &str = "Side question";
@@ -52,10 +50,7 @@ pub fn told(of: &Of) -> J {
 pub fn counts(of: &Of, ends: Option<&str>) -> J {
     let folders = journal::folders();
     if let Some(path) = ends.and_then(|chat| journal::find(&folders, chat)) {
-        let until = Instant::now() + ENDS;
-        while journal::held_at(&path) && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        journal::let_go(&path);
     }
     counted(of, copies(&folders))
 }

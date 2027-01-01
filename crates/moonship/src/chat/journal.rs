@@ -74,6 +74,8 @@ const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 
 /// How long a copy of another conversation is kept in which nothing came about
 /// since it began: there is nothing in it to go back to (0.52).
 const UNUSED: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+/// How long a program that was told to end may take until it is gone.
+const ENDS: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Lets go of conversations whose tab closed more than 30 days ago, with
 /// their files: never one a program holds (its lock), nor one `saved` names
@@ -171,6 +173,19 @@ pub fn held_at(path: &Path) -> bool {
     File::open(path).is_ok_and(|file| crate::sys::locked(&file))
 }
 
+/// Waits until no program has the journal at `path` open any more: one that
+/// was told to end has it until it is gone. False where one keeps it.
+pub fn let_go(path: &Path) -> bool {
+    let until = std::time::Instant::now() + ENDS;
+    while held_at(path) {
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    true
+}
+
 /// What the person wrote in the chat `chat` that never went to its agent, in
 /// its order, each as the conversation has it. None where it has none here.
 pub fn unsent(chat: &str) -> Option<Vec<J>> {
@@ -213,9 +228,10 @@ pub fn forget(chat: &str) {
 }
 
 /// The same where whoever wrote in it has all of it back: its files stay
-/// where they lie, for it is by their paths that they have those.
+/// where they lie, for it is by their paths that they have those. Its tab is
+/// gone a moment before its program is, which is waited for.
 pub fn give_back(chat: &str) {
-    if !valid(chat) || held(chat) {
+    if !valid(chat) || find(&folders(), chat).is_some_and(|path| !let_go(&path)) {
         return;
     }
     for folder in folders() {
