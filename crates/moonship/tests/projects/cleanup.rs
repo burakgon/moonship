@@ -68,6 +68,16 @@ fn terminals(row: &str) -> Vec<String> {
     list.split(',').filter(|n| !n.is_empty()).map(str::to_owned).collect()
 }
 
+/// Waits until nothing is open in the work called `name`, by the list and by the
+/// file that brings tabs back, which is written a moment later.
+fn closes(host: &Host, name: &str) {
+    until(|| {
+        let list = host.ok(&["projects", "list"]);
+        let (id, kept) = (field(item(&list, name), "id"), std::fs::read(host.0.join("state/restore")).unwrap_or_default());
+        terminals(item(&list, name)).is_empty() && !kept.windows(id.len()).any(|at| at == id.as_bytes())
+    });
+}
+
 #[test]
 fn only_a_merged_workspace_that_holds_nothing_is_safe_and_only_it_goes_by_itself() {
     let host = Host::new();
@@ -111,7 +121,7 @@ fn only_a_merged_workspace_that_holds_nothing_is_safe_and_only_it_goes_by_itself
             host.ok(&["close", &terminal]);
         }
     }
-    until(|| ["Merged", "Dirty", "Ahead"].iter().all(|name| terminals(item(&host.ok(&["projects", "list"]), name)).is_empty()));
+    ["Merged", "Dirty", "Ahead"].iter().for_each(|name| closes(&host, name));
     // Not while anything in it changed today: a file, or Git.
     assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":[]"#));
     assert!(merged.exists());
@@ -126,6 +136,31 @@ fn only_a_merged_workspace_that_holds_nothing_is_safe_and_only_it_goes_by_itself
     assert!(list.contains(r#""name":"Dirty""#) && list.contains(r#""name":"Ahead""#) && !list.contains(r#""name":"Merged""#));
     // What went is told, for the page to say.
     assert!(host.ok(&["projects", "cleanup", root]).contains(r#""last":{"at":"#));
+}
+
+/// After a restart a tab is not back before a window asks for it, and the list
+/// says until then that nothing is open where it was.
+#[test]
+fn a_workspace_does_not_go_by_itself_before_its_tab_is_back() {
+    let host = Host::new();
+    let (repo, main) = host.saved_repo();
+    host.ok(&["projects", "create", &main, "Merged"]);
+    let list = host.ok(&["projects", "list"]);
+    let folder = PathBuf::from(field(item(&list, "Merged"), "folder"));
+    done_days_ago(&folder);
+    git(&repo, &["merge", "--quiet", "--ff-only", field(item(&list, "Merged"), "branch")]);
+    host.ok(&["projects", "settings", repo.to_str().unwrap(), "cleanup-auto", "on"]);
+    host.ok(&["shutdown"]);
+    age(&folder);
+    let open = || terminals(item(&host.ok(&["projects", "list"]), "Merged"));
+    assert!(open().is_empty());
+    assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":[]"#) && folder.exists());
+    host.ok(&["restore"]);
+    until(|| open().len() == 1);
+    host.ok(&["close", &open()[0]]);
+    closes(&host, "Merged");
+    age(&folder);
+    assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":["Merged"]"#) && !folder.exists());
 }
 
 /// One of several repositories is merged as a whole once each that has
@@ -158,7 +193,7 @@ fn a_workspace_of_several_repositories_is_safe_once_every_one_is_merged() {
     // By itself once nobody has touched any of them for a day.
     host.ok(&["projects", "settings", project, "cleanup-auto", "on"]);
     host.ok(&["close", "1"]);
-    until(|| terminals(item(&host.ok(&["projects", "list"]), "Fix login")).is_empty());
+    closes(host, "Fix login");
     age(&web);
     assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":[]"#), "server changed today");
     age(&server);
@@ -200,7 +235,7 @@ fn what_was_written_beside_the_worktrees_does_not_go_by_itself_whatever_its_name
     git(&two.server, &["branch", "--force", "main", "ms/fix-login"]);
     host.ok(&["projects", "settings", project, "cleanup-auto", "on"]);
     host.ok(&["close", "1"]);
-    until(|| terminals(item(&host.ok(&["projects", "list"]), "Fix login")).is_empty());
+    closes(host, "Fix login");
     age(&web);
     age(&server);
     let (at, _) = days_ago();

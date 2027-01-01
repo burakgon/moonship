@@ -289,6 +289,10 @@ pub(in crate::projects) fn answer(core: &mut UnixStream, root: &str, change: &[&
             let all = super::of(root).repositories;
             let one = all.iter().find(|one| if valid_id(which) { one.id == *which } else { one.folder == folder });
             exchange(core, false, &["repository-remove", root, one.map_or(which, |one| &one.id)]).map_err(older)?;
+            // What was noted of its pull request goes along.
+            if let Some(one) = one {
+                super::super::pulls::Note::forget(&one.id);
+            }
             None
         }
         _ => return Err(USAGE.into()),

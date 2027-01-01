@@ -66,18 +66,23 @@ fn left(record: &Record) -> bool {
 
 /// So long the clone of the order `key` is kept once it is over, in seconds.
 pub(in crate::projects) fn kept_for(key: &str) -> u64 {
-    match Record::read(key) {
-        Some(record) if record.step() == step::COMING && !record.str("chat").is_empty() => WORDS,
+    match Record::known(key) {
+        Ok(Some(record)) if record.step() == step::COMING && !record.str("chat").is_empty() => WORDS,
         // Until somebody starts something in it, it is known where it came
         // from, and what stayed behind there.
-        Some(record) if record.flag("asks") => WORDS,
-        _ => REST,
+        Ok(Some(record)) if record.flag("asks") => WORDS,
+        Ok(_) => REST,
+        // It may be one of those.
+        Err(_) => WORDS,
     }
 }
 
-/// The keys of the orders whose clones are told still.
-pub(super) fn keys() -> Vec<String> {
-    cloning::list_jobs().iter().filter_map(|job| cloning::key_of(&job.id)).collect()
+/// Tells of a word, as the key of what a tab waits for, whether one has it that
+/// may come back after a restart: then it is not over, however long ago it was.
+/// Each is one of these where the tabs cannot be told now.
+pub(in crate::projects) fn in_tabs() -> impl Fn(&str) -> bool {
+    let said = std::cell::LazyCell::new(|| crate::restore::path().map_or_else(|| Some(Vec::new()), |path| crate::restore::waits::all_said(&path)));
+    move |word| said.as_ref().is_none_or(|said| said.windows(word.len()).any(|at| at == word.as_bytes()))
 }
 
 /// The ids of those that something waits for in a Terminal.

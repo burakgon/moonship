@@ -5,8 +5,10 @@
 //! made and at every step, and kept for a day; one of a clone that did not end
 //! for as long as that is shown, and one that waits for its person for as long,
 //! since what was written is in it.
+use super::super::small;
 use crate::chat::journal;
 use crate::chat::js::J;
+use crate::store::{Store, Trouble};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -68,7 +70,7 @@ impl Record {
     /// Changes the record of `key` as it is on the disk now.
     pub fn change(key: &str, change: impl FnOnce(&mut Record)) -> Result<(), String> {
         let _turn = Self::turn(key)?;
-        let mut record = Self::read(key).ok_or("That start is not there any more.")?;
+        let mut record = Self::known(key)?.ok_or("That start is not there any more.")?;
         change(&mut record);
         record.write()
     }
@@ -77,10 +79,18 @@ impl Record {
         super::super::valid_id(key).then(|| all().map(|all| all.join(key)))?
     }
 
+    /// For showing it: none also where it does not read.
     pub fn read(key: &str) -> Option<Record> {
-        let bytes = super::super::read_private(&Self::path(key)?, 4 << 20).ok()??;
-        let j = J::parse(std::str::from_utf8(&bytes).ok()?).filter(|j| j.str("key") == Some(key))?;
-        Some(Record { key: key.to_owned(), j })
+        Self::known(key).ok().flatten()
+    }
+
+    /// What is kept of the order, or why that cannot be told. Such a one may
+    /// be owed to its person still, and nothing is made a second time over it.
+    pub fn known(key: &str) -> Result<Option<Record>, Trouble> {
+        let Some(path) = Self::path(key) else { return Ok(None) };
+        let Some(bytes) = Store::new(&path).at_most(4 << 20).read()? else { return Ok(None) };
+        let j = std::str::from_utf8(&bytes).ok().and_then(J::parse).filter(|j| j.str("key") == Some(key));
+        j.map(|j| Some(Record { key: key.to_owned(), j })).ok_or_else(|| small::strange(&path, small::NOT_OURS))
     }
 
     /// On the disk before anything that it says is done.
@@ -159,18 +169,19 @@ impl Record {
     }
 
     /// Lets go of those older than a day, but for the ones in `held`, and for
-    /// one that waits, which is kept as long as words are.
+    /// one that waits or that cannot be read now, which are kept as long as
+    /// words are, and as a tab is that may come back to it.
     pub fn sweep(held: &[String]) {
         let Some(entries) = all().and_then(|all| std::fs::read_dir(all).ok()) else { return };
-        let now = SystemTime::now();
+        let (now, named) = (SystemTime::now(), super::in_tabs());
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(key) = name.to_str().map(|name| name.split_once('.').map_or(name, |(key, _)| key)).filter(|key| super::super::valid_id(key)) else { continue };
             // As old as what it says: what lies beside it is written once.
             let said = Self::path(key).and_then(|path| path.metadata().ok()).or_else(|| entry.metadata().ok());
             let age = said.and_then(|meta| now.duration_since(meta.modified().ok()?).ok()).map_or(0, |age| age.as_secs());
-            let old = age > KEPT && (age > super::coming::WORDS || !Self::read(key).is_some_and(|record| record.waits()));
-            if old && !held.iter().any(|kept| kept == key) {
+            let old = age > KEPT && (age > super::coming::WORDS || Self::known(key).is_ok_and(|record| !record.is_some_and(|record| record.waits())));
+            if old && !held.iter().any(|kept| kept == key) && !named(key) {
                 Self::forget(key);
             }
         }

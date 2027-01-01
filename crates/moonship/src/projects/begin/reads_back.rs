@@ -1,0 +1,63 @@
+//! A start that waits for its person, where what is kept of it cannot be read
+//! for a moment.
+use super::super::reads_back::{apart, unread_for_a_moment};
+use super::super::cloning::{self, Job};
+use super::*;
+
+/// A clone did not come to its end two days ago, and a person wrote something
+/// for what was to start in it: for thirty days they can have it back. As a
+/// window looks through the clones, that start's own file cannot be read.
+#[test]
+fn a_start_that_waits_outlives_a_moment_in_which_its_file_could_not_be_read() {
+    apart(module_path!(), "a_start_that_waits_outlives_a_moment_in_which_its_file_could_not_be_read", |lab| {
+        let (id, key) = ("c".repeat(32), "d".repeat(32));
+        let mut record = Record::new(&key, r#"{"kind":"clone","folder":"/work/gum","address":"charmbracelet/gum","start":{"agent":"chat:claude","words":"Fix the login"}}"#);
+        record.set("step", step::COMING);
+        record.set("chat", "e".repeat(32));
+        record.set("words", true);
+        record.write().unwrap();
+        let job = Job { id: id.clone(), folder: "/work/gum".into(), shown: "https://github.com/charmbracelet/gum".into(), state: "failed".into(), why: "github.com did not answer.".into(), started: now_ns() / 1_000_000_000 - 2 * 86_400, ..Job::default() };
+        assert!(job.save() && cloning::belongs(&id, &key));
+        let told = || coming::entries(&|_| false).iter().filter(|one| one.flag("words")).count();
+        cloning::sweep();
+        assert_eq!(told(), 1, "before anything went wrong");
+        unread_for_a_moment(&lab.join("state/restore.projects.begun").join(&key), cloning::sweep);
+        assert_eq!(told(), 1);
+    });
+}
+
+/// Two starts wait for their clones, and nobody came back to them for a month.
+/// The tab of one is among those that come back after a restart.
+#[test]
+fn what_a_tab_waits_for_is_there_for_as_long_as_that_may_come_back() {
+    apart(module_path!(), "what_a_tab_waits_for_is_there_for_as_long_as_that_may_come_back", |lab| {
+        let month = 31 * 86_400;
+        let (named, other) = ("d".repeat(32), "e".repeat(32));
+        for (id, key) in [("a".repeat(32), &named), ("b".repeat(32), &other)] {
+            let mut record = Record::new(key, r#"{"kind":"clone","folder":"/work/gum","address":"charmbracelet/gum","start":{"agent":"chat:claude","words":"Fix the login"}}"#);
+            record.set("step", step::COMING);
+            record.set("chat", "c".repeat(32));
+            record.write().unwrap();
+            let file = std::fs::File::options().append(true).open(lab.join("state/restore.projects.begun").join(key)).unwrap();
+            file.set_modified(std::time::SystemTime::now() - Duration::from_secs(month)).unwrap();
+            assert!(Job { id: id.clone(), folder: "/work/gum".into(), state: "failed".into(), started: now_ns() / 1_000_000_000 - month, ..Job::default() }.save() && cloning::belongs(&id, key));
+        }
+        let waits = lab.join("state/restore.waits/1/restore");
+        std::fs::create_dir_all(waits.parent().unwrap()).unwrap();
+        // Whole by the length it begins with, as each of them is.
+        let said = format!("chat --begin {named}");
+        crate::restore::write(&waits, &[&(said.len() as u32).to_le_bytes()[..], said.as_bytes()].concat()).unwrap();
+        let sweep = || {
+            cloning::sweep();
+            Record::sweep(&[]);
+        };
+        let there = || [&named, &other].map(|key| (Record::read(key).is_some(), cloning::list_jobs().iter().any(|job| cloning::key_of(&job.id).as_ref() == Some(key))));
+        unread_for_a_moment(&waits, sweep);
+        assert_eq!(there(), [(true, true); 2], "nobody knows which are named");
+        sweep();
+        assert_eq!(there(), [(true, true), (false, false)]);
+        std::fs::remove_file(&waits).unwrap();
+        sweep();
+        assert_eq!(there(), [(false, false); 2]);
+    });
+}

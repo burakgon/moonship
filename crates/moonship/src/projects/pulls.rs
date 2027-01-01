@@ -4,7 +4,9 @@
 //! runs here, in a worker, never in a window or in the Core's own loop.
 use super::github::{self, Github};
 use super::host::{Act, Comment, Host, Log, Method, Page};
+use super::small;
 use crate::chat::js::J;
+use crate::store::{New, Trouble};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -17,8 +19,6 @@ pub(crate) const LINE_MOVED: &str = "New commits came since you looked. See that
 const SAID: usize = 24 << 10;
 /// How much of one comment an agent is given: the rest is on the page.
 const QUOTED: usize = 4 << 10;
-/// How large the watcher's note of a pull request may grow.
-const NOTE: usize = 64 << 10;
 
 /// The commands of this file, as `projects` names them.
 pub(crate) fn ours(command: &str) -> bool {
@@ -78,12 +78,8 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
                 if note.watch && was == "off" {
                     // What was said before the eye opened is the person's
                     // to tell, by anyone.
-                    for newest in [note.said.last(), note.vouched.last()].into_iter().flatten() {
-                        let key = format!("review:{newest}");
-                        if !note.told.contains(&key) {
-                            note.told.push(key);
-                        }
-                    }
+                    let newest: Vec<String> = [note.said.last(), note.vouched.last()].into_iter().flatten().map(|id| format!("review:{id}")).collect();
+                    note.tell_of(&newest);
                     let said = note.said.clone();
                     note.hand(said);
                     note.untold.clear();
@@ -91,7 +87,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
                 }
                 true
             });
-            let note = note.ok_or("Moonship has not seen a pull request of this workspace yet. Open its page first.")?;
+            let note = note?.ok_or("Moonship has not seen a pull request of this workspace yet. Open its page first.")?;
             Ok(J::obj().with("version", 1u64).with("watch", note.level() != "off").with("tell", note.level()).with("own", !note.tell.is_empty()).text())
         }
         // The comments from outside the repository the person was shown on
@@ -103,7 +99,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             Note::change(own, |note| {
                 note.show(ids.iter().map(|id| (*id).to_owned()).collect());
                 true
-            });
+            })?;
             Ok(r#"{"version":1}"#.into())
         }
         ("pull-page", [] | [_]) => {
@@ -121,14 +117,19 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             if page.as_ref().is_some_and(|page| !Note::looked(own, &gh.repo, &branch, page)) {
                 return Ok(answer.text());
             }
-            let noted = Note::read(own);
+            // What its agent is told goes by the note: where that does not read,
+            // the page says so, in the place of what the agent was not told.
+            let (noted, unread) = match Note::known(own) {
+                Ok(noted) => (noted, String::new()),
+                Err(trouble) => (None, trouble.to_string()),
+            };
             let level = noted.as_ref().map_or_else(|| crate::settings::current().pull_tell.to_owned(), |note| note.level().to_owned());
             let itself = noted.as_ref().is_some_and(|note| !note.tell.is_empty());
             let note = noted.filter(|note| note.level() != "off");
             let outside = note.as_ref().zip(page.as_ref()).map_or(0, |(note, page)| note.unshown(page).len());
             Ok(answer
-                .with("watch", note.is_some())
-                .with("untold", note.as_ref().map_or("", |note| note.untold.as_str()))
+                .with("watch", note.is_some() || !unread.is_empty())
+                .with("untold", note.as_ref().map_or(unread.as_str(), |note| note.untold.as_str()))
                 .with("outside", outside)
                 // 0.31: what it tells, and whether this one says so itself.
                 .with("tell", level)
@@ -172,7 +173,11 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             let page = gh.page(&branch, Some(number))?.ok_or("GitHub has no such pull request any more.")?;
             let noted = Note::read(own).filter(|note| note.on(&gh.repo, &branch, &page).is_some());
             // What is handed over is noted where the note is of this one.
-            let change = |change: &dyn Fn(&mut Note) -> bool| if noted.is_some() { Note::change(own, change) } else { None };
+            let change = |change: &dyn Fn(&mut Note) -> bool| {
+                if noted.is_some() {
+                    let _ = Note::change(own, change);
+                }
+            };
             let text = match (*what, rest) {
                 ("checks", []) => ask_checks(&page, &gh).ok_or("No check of it failed.")?,
                 ("review", []) => {
@@ -198,13 +203,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
                     let (keys, text, _) = super::watch::tellable(&page, &fresh, &gh, true).ok_or("Nothing waits to be told: no check failed, and no comment is open.")?;
                     let outside = note.outside(&page);
                     change(&|note| {
-                        for key in &keys {
-                            if !note.told.contains(key) {
-                                note.told.push(key.clone());
-                            }
-                        }
-                        let keep = note.told.len().saturating_sub(20);
-                        note.told.drain(..keep);
+                        note.tell_of(&keys);
                         note.hand(outside.clone());
                         note.missed.clear();
                         note.untold.clear();
@@ -637,14 +636,21 @@ pub(super) struct Note {
     pub missed: Vec<String>,
 }
 
+/// What the checks `names` that failed at `head` are told by. A note keeps
+/// twenty of these: with the names of a hundred checks in each it would be
+/// larger than an earlier version reads, so a number stands for many.
+pub(super) fn failed_key(head: &str, names: &str) -> String {
+    if names.len() <= 100 { format!("checks:{head}:{names}") } else { format!("checks:{head}:#{:016x}", crate::versions::number(names)) }
+}
+
 /// Whether a pull request of this state can still be merged.
 pub(super) fn live(state: &str) -> bool {
     matches!(state, "open" | "draft")
 }
 
-/// Runs `f` while no other process of this computer changes a note: the
-/// watcher's look and the person's press each read a note, change their own
-/// fields and write it, and neither loses what the other wrote.
+/// Runs `f` while no other process of this computer changes a note, also one
+/// of an earlier version, which goes by this lock alone, and while none takes
+/// away what is locked for one of them.
 fn locked<T>(f: impl FnOnce() -> T) -> T {
     use std::os::unix::fs::OpenOptionsExt;
     let path = crate::restore::path().map(|path| {
@@ -661,13 +667,9 @@ fn locked<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
-fn note_path(id: &str) -> Option<PathBuf> {
-    if !super::valid_id(id) {
-        return None;
-    }
-    let mut path = crate::restore::path()?.into_os_string();
-    path.push(format!(".projects.{id}.pull"));
-    Some(path.into())
+/// How the name of the file ends that holds the note of `id`.
+fn file(id: &str) -> Option<String> {
+    super::valid_id(id).then(|| format!(".projects.{id}.pull"))
 }
 
 fn words(value: &J) -> Vec<String> {
@@ -675,9 +677,16 @@ fn words(value: &J) -> Vec<String> {
 }
 
 impl Note {
+    /// For showing it: none also where it does not read.
     pub(super) fn read(id: &str) -> Option<Self> {
-        let bytes = super::catalog::read_private(&note_path(id)?, NOTE).ok()??;
-        Self::parse(&String::from_utf8(bytes).ok()?)
+        Self::parse(&small::load(&file(id)?))
+    }
+
+    /// The same, or why it cannot be told. That is no reason to begin anew:
+    /// what the person chose for it is in there, and what its agent was told.
+    pub(super) fn known(id: &str) -> Result<Option<Self>, Trouble> {
+        let Some(file) = file(id) else { return Ok(None) };
+        small::read(&file).map(|text| Self::parse(&text))
     }
 
     fn parse(text: &str) -> Option<Self> {
@@ -753,16 +762,40 @@ impl Note {
             .with("dequeued", self.dequeued.as_str())
     }
 
-    pub(super) fn write(&self, id: &str) {
-        if let Some(path) = note_path(id) {
-            let _ = crate::restore::write(&path, self.json().text().as_bytes());
-        }
+    /// Changes what is kept of `id`, read under the lock, and tells what came
+    /// of it once it is on the disk.
+    fn keep<T>(id: &str, mut change: impl FnMut(&mut Option<Self>) -> T) -> Result<T, String> {
+        let file = file(id).ok_or(super::UNKNOWN)?;
+        let text = |note: &Option<Self>| note.as_ref().map_or_else(String::new, |note| note.json().text());
+        locked(|| small::change(&file, None, Self::parse, text, |note| Ok(change(note))))
     }
 
+    /// One that cannot be read stays.
     pub(super) fn forget(id: &str) {
-        if let Some(path) = note_path(id) {
-            let _ = std::fs::remove_file(path);
+        let Some(store) = file(id).and_then(|file| small::store(&file)) else { return };
+        locked(|| {
+            if store.change(|_| true, |_| Ok((New::Gone, ()))).is_ok() {
+                let _ = std::fs::remove_file(crate::restore::beside(store.path(), ".lock"));
+            }
+        });
+    }
+
+    /// Notes what the agent was told, by key: the last twenty of it.
+    pub(super) fn tell_of(&mut self, keys: &[String]) {
+        for key in keys {
+            if !self.was_told(key) {
+                self.told.push(key.clone());
+            }
         }
+        let keep = self.told.len().saturating_sub(20);
+        self.told.drain(..keep);
+    }
+
+    /// Whether the agent was told `key`, also where a version noted that which
+    /// wrote every name into it.
+    pub(super) fn was_told(&self, key: &str) -> bool {
+        let same = |told: &str| told.strip_prefix("checks:").and_then(|rest| rest.split_once(':')).is_some_and(|(head, names)| failed_key(head, names) == key);
+        self.told.iter().any(|told| told == key || same(told))
     }
 
     /// The comments of others on it, by id, newest last: all of them, or
@@ -933,15 +966,8 @@ impl Note {
     /// Notes what a look saw of the workspace's pull request, onto the
     /// note as it is at that moment: what the person or another look
     /// changed meanwhile stays.
-    pub(super) fn seen(id: &str, repo: &str, branch: &str, page: &Page, counts: bool) -> (Option<Self>, Self) {
-        locked(|| {
-            let before = Self::read(id);
-            let note = Self::after(before.as_ref(), repo, branch, page, counts);
-            if before.as_ref() != Some(&note) {
-                note.write(id);
-            }
-            (before, note)
-        })
+    pub(super) fn seen(id: &str, repo: &str, branch: &str, page: &Page, counts: bool) -> Result<Self, String> {
+        Self::keep(id, |kept| kept.insert(Self::after(kept.as_ref(), repo, branch, page, counts)).clone())
     }
 
     /// The same of a look or an act of the person's, who may ask for any
@@ -954,7 +980,10 @@ impl Note {
             Self::forget(id);
             before = Self::default();
         }
-        let on = before.on(repo, branch, page).map(|branch| Self::seen(id, repo, branch, page, false));
+        let on = before.on(repo, branch, page);
+        if let Some(branch) = on {
+            let _ = Self::seen(id, repo, branch, page, false);
+        }
         on.is_some()
     }
 
@@ -983,23 +1012,21 @@ impl Note {
     /// a window's list has it from then on, and the text of the next
     /// repository's names it. What the watcher finds at its first look is news.
     /// One that was seen meanwhile is noted already.
-    pub(super) fn opened(id: &str, mut note: Self) {
-        locked(|| {
-            let before = Self::read(id).unwrap_or_default();
-            if (before.number, &before.repo) != (note.number, &note.repo) {
-                (note.event, note.what, note.news, note.seen) = (before.event, before.what, before.news, now());
-                note.write(id);
-            }
+    pub(super) fn opened(id: &str, note: &Self) {
+        let _ = Self::keep(id, |kept| {
+            let before = kept.take().unwrap_or_default();
+            let noted = (before.number, &before.repo) == (note.number, &note.repo);
+            *kept = Some(if noted { before } else { Self { event: before.event, what: before.what, news: before.news, seen: now(), ..note.clone() } });
         });
     }
 
-    /// Changes the note as it is now, read again under the lock, and writes
-    /// it where `change` says so. None where there is no note.
-    pub(super) fn change(id: &str, change: impl FnOnce(&mut Self) -> bool) -> Option<Self> {
-        locked(|| {
-            let mut note = Self::read(id)?;
+    /// Changes the note as it is now, read again under the lock, and keeps
+    /// that where `change` says so. None where there is no note.
+    pub(super) fn change(id: &str, mut change: impl FnMut(&mut Self) -> bool) -> Result<Option<Self>, String> {
+        Self::keep(id, |kept| {
+            let mut note = kept.clone()?;
             if change(&mut note) {
-                note.write(id);
+                *kept = Some(note.clone());
             }
             Some(note)
         })
@@ -1100,6 +1127,27 @@ mod tests {
         assert_eq!(wrong.on("team/Orbit", "topic", &of(8, "other", "open")), None);
         assert_eq!(wrong.on("team/Orbit", "other", &of(8, "other", "open")), Some("other"));
         assert!(!own.strays("team/Orbit", &of(12, "topic", "merged")) && !own.strays("team/Atlas", &of(12, "other", "open")));
+    }
+
+    /// Twenty of a hundred checks by their names made a note that is larger than
+    /// it may be, and the agent was told the same again with each look.
+    #[test]
+    fn many_checks_that_failed_are_told_once_and_their_note_stays_small() {
+        let head = "a".repeat(40);
+        let names = |n: usize| (0..n).map(|n| format!("build / a runner with a long name ({n})")).collect::<Vec<_>>().join(",");
+        assert_eq!(failed_key(&head, "build,test"), format!("checks:{head}:build,test"));
+        let mut note = Note::default();
+        for n in 90..120 {
+            let key = failed_key(&head, &names(n));
+            assert!(!note.was_told(&key));
+            note.tell_of(&[key.clone(), key.clone()]);
+            assert!(note.was_told(&key) && note.told.len() <= 20);
+        }
+        assert!(note.json().text().len() < 8 << 10);
+        // A version before this one noted every name.
+        note.told = vec![format!("checks:{head}:{}", names(100)), format!("checks:{head}:test")];
+        assert!(note.was_told(&failed_key(&head, &names(100))) && note.was_told(&failed_key(&head, "test")));
+        assert!(!note.was_told(&failed_key(&head, &names(99))) && !note.was_told(&failed_key(&"b".repeat(40), &names(100))));
     }
 
     /// After every push to the base GitHub does not know for a while whether

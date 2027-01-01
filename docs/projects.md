@@ -1546,7 +1546,8 @@ moonship projects remove FOLDER [--look | KEY]
   GitHub, its size and `"safe":true` for one that is proposed and holds
   nothing found nowhere else. Each has the key `delete` takes:
   `delete ID KEY` deletes it as **Delete…** does. `cleanup-auto` deletes
-  the merged ones that hold nothing, have no Terminal open and in which
+  the merged ones that hold nothing, have no Terminal open and none that
+  comes back to them after a restart, and in which
   nothing changed for a day (no file Git sees, no commit, no agent's
   conversation; `"whole":true` where every file was looked at,
   `"talking":true` where an agent's program has one open), for the

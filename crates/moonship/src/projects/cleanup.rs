@@ -10,7 +10,7 @@ use super::tools::{gh, git};
 use crate::json::{self, Kind, Value, quoted};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A workspace as the list tells it.
@@ -388,15 +388,27 @@ fn last() -> String {
     std::str::from_utf8(&bytes).ok().filter(|text| json::parse(text).is_some()).map_or_else(|| "null".to_owned(), |text| text.trim().to_owned())
 }
 
+/// The rows and the folders that tabs are in, by the files that bring them back
+/// after a restart: of one that is not back yet the list shows nothing open.
+/// None where one of these files cannot be read now.
+fn in_tabs() -> Option<(BTreeSet<String>, Vec<PathBuf>)> {
+    let (mut rows, mut folders) = (BTreeSet::new(), Vec::new());
+    let Some(path) = crate::restore::path() else { return Some((rows, folders)) };
+    let all = crate::restore::waits::waits(&path, (0, 0), &BTreeMap::new());
+    for layout in all.sessions.iter().map(|session| &session.saved.layout) {
+        rows.extend(layout.workspaces.values().cloned());
+        folders.extend(layout.terminals().into_iter().filter_map(|id| layout.folder(id)).map(PathBuf::from));
+    }
+    all.unread.is_empty().then_some((rows, folders))
+}
+
 /// Deletes, one by one, the merged workspaces that hold nothing and in which
 /// nothing changed for a day, of the projects whose rule says they go by
 /// themselves, and notes what went.
 pub(super) fn by_itself(core: &mut UnixStream) -> Result<String, String> {
     let store = super::settings::load();
     let any = store.projects.keys().any(|root| store.rule_of(root).2) || store.all.cleanup.auto == Some(true);
-    if !any {
-        return Ok(r#"{"version":1,"deleted":[]}"#.into());
-    }
+    let (true, Some((rows, folders))) = (any, in_tabs()) else { return Ok(r#"{"version":1,"deleted":[]}"#.into()) };
     let proposed = propose(core, "all")?;
     let value = json::parse(&proposed).ok_or(super::UPDATE)?;
     let Some(Value { kind: Kind::Array(items), .. }) = value.get("workspaces") else { return Err(super::UPDATE.into()) };
@@ -404,8 +416,10 @@ pub(super) fn by_itself(core: &mut UnixStream) -> Result<String, String> {
     for item in items {
         let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
         let yes = |key: &str| item.get(key).is_some_and(|v| &proposed[v.start..v.end] == "true");
-        // A Terminal a person has open is never closed by itself.
-        let open = item.get("terminals").is_none_or(|v| &proposed[v.start..v.end] != "0");
+        // A Terminal a person has open is never closed by itself, and one that
+        // is to come back finds its folder.
+        let comes_back = rows.contains(text("id")) || folders.iter().any(|at| at.starts_with(text("folder")));
+        let open = comes_back || item.get("terminals").is_none_or(|v| &proposed[v.start..v.end] != "0");
         // Nor a workspace someone worked in today, in Moonship or not: a
         // file, Git, or an agent's conversation; or one not looked at whole.
         let touched = item.get("touched").and_then(|v| proposed[v.start..v.end].parse::<u64>().ok()).unwrap_or(u64::MAX);

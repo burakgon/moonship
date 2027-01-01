@@ -83,7 +83,7 @@ fn noted(id: &str, gh: &github::Github, branch: &str, pull: &remote::Pull) -> u6
     let number = told.num("number").filter(|n| *n >= 1. && *n < 1e10).map_or(0, |n| n as u64);
     if number > 0 {
         let word = |key: &str| told.str(key).unwrap_or_default().to_owned();
-        Note::opened(id, Note {
+        Note::opened(id, &Note {
             repo: gh.repo.clone(), branch: branch.to_owned(), number, title: word("title"), url: word("url"),
             state: pull.state.to_owned(), checks: word("checks"), review: "none".into(), head: pull.head.clone(), ..Note::default()
         });

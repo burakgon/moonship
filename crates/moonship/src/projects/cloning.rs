@@ -11,6 +11,7 @@ use super::address::{self, Address, No, Protocol};
 use super::begin;
 use super::tools::{expand, tilde};
 use crate::json::{self, Kind, Value, quoted};
+use crate::store::{Store, Trouble};
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::DirBuilderExt;
@@ -48,8 +49,32 @@ fn beside(id: &str, what: &str) -> Option<PathBuf> {
 /// The key of the order that clone `id` is for, of the last one where it was
 /// given another. One of the command line has none.
 pub(super) fn key_of(id: &str) -> Option<String> {
-    let bytes = super::read_private(&beside(id, ".key")?, 64).ok()??;
-    String::from_utf8(bytes).ok().filter(|key| super::valid_id(key))
+    known_key(id).ok().flatten()
+}
+
+/// The same, or an error where it cannot be told now.
+fn known_key(id: &str) -> Result<Option<String>, Trouble> {
+    let Some(path) = beside(id, ".key") else { return Ok(None) };
+    let bytes = Store::new(path).at_most(64).read()?;
+    Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()).filter(|key| super::valid_id(key)))
+}
+
+/// The keys of the orders whose clones are told still. None where one cannot be
+/// told now: then nothing is let go of.
+pub(super) fn keys() -> Option<Vec<String>> {
+    let entries = match fs::read_dir(jobs()?) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    let mut keys = Vec::new();
+    for entry in entries {
+        let name = entry.ok()?.file_name();
+        if let Some(id) = name.to_str().filter(|id| super::valid_id(id)) {
+            keys.extend(known_key(id).ok()?);
+        }
+    }
+    Some(keys)
 }
 
 /// Has clone `id` be for the order `key`.
@@ -326,10 +351,11 @@ pub(super) fn list(core: &mut UnixStream) -> String {
 
 /// Lets go of the files of clones that ended long ago.
 pub(super) fn sweep() {
-    let now = now();
+    let (now, named) = (now(), begin::in_tabs());
     for job in list_jobs().into_iter().filter(|job| job.state != "running") {
-        let kept = key_of(&job.id).map_or(86_400, |key| begin::kept_for(&key));
-        if now.saturating_sub(job.started) > kept {
+        let Ok(key) = known_key(&job.id) else { continue };
+        let over = now.saturating_sub(job.started) > key.as_ref().map_or(86_400, |key| begin::kept_for(key));
+        if over && !key.is_some_and(|key| named(&key)) {
             forget(&job.id);
         }
     }

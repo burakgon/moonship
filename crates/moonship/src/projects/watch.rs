@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 const EVERY: Duration = Duration::from_secs(120);
 /// A pull request that merged or closed is looked at seldom.
 const SELDOM: u64 = 30 * 60;
+const DAY: u64 = 86_400;
 
 /// How long one look may take before it is ended.
 const LIMIT: Duration = Duration::from_secs(180);
@@ -185,9 +186,12 @@ fn page_of(id: &str, gh: &super::github::Github, branch: &str, before: &mut Opti
 fn look(read: &mut Vec<(String, Page)>) {
     let Some(list) = workspaces() else { return };
     let agents = agents();
-    // A note of a workspace that is gone goes too.
+    // A note of a workspace that is gone goes too, a day after and where no tab
+    // comes back to it: a list can come short of a row, and the note holds what
+    // the person chose.
+    let named = super::begin::in_tabs();
     for id in super::pulls::noted() {
-        if !list.iter().any(|w| w.id == id) {
+        if !list.iter().any(|w| w.id == id) && Note::known(&id).is_ok_and(|note| note.is_none_or(|note| note.seen + DAY < now())) && !named(&id) {
             Note::forget(&id);
         }
     }
@@ -197,7 +201,8 @@ fn look(read: &mut Vec<(String, Page)>) {
     // Every workspace's pull request, whether a chat or a Terminal is open
     // there or not (0.31); its agent is told only where one is.
     for (at, open) in list.iter().enumerate().filter(|(_, w)| super::valid_id(&w.id)) {
-        let mut before = Note::read(&open.id);
+        // One that cannot be read says nothing of what was told.
+        let Ok(mut before) = Note::known(&open.id) else { continue };
         if before.as_ref().is_some_and(|note| matches!(note.state.as_str(), "merged" | "closed") && note.seen + SELDOM > now()) {
             continue;
         }
@@ -206,7 +211,8 @@ fn look(read: &mut Vec<(String, Page)>) {
         let known = pages.get(open.folder.as_str()).filter(|_| open.name.is_some()).cloned();
         let rings = known.is_none();
         let Some(page) = known.or_else(|| page_of(&open.id, &gh, &branch, &mut before)) else { continue };
-        let (_, note) = Note::seen(&open.id, &gh.repo, &branch, &page, true);
+        // What cannot be kept would be told again at every look.
+        let Ok(note) = Note::seen(&open.id, &gh.repo, &branch, &page, true) else { continue };
         if rings && before.as_ref().is_none_or(|was| note.event > was.event) {
             post(open, &note);
         }
@@ -233,7 +239,7 @@ fn look(read: &mut Vec<(String, Page)>) {
         let waiting = waiting(&page, &note, false, &level);
         if waiting.iter().all(|key| note.missed.contains(key)) {
             if waiting.is_empty() && !note.missed.is_empty() {
-                Note::change(&open.id, |note| {
+                let _ = Note::change(&open.id, |note| {
                     note.missed.clear();
                     std::mem::take(&mut note.untold);
                     true
@@ -245,7 +251,7 @@ fn look(read: &mut Vec<(String, Page)>) {
         // A run of comments alone, as bots that answer each other make,
         // closes the eye.
         if comments_only && note.streak >= STREAK {
-            Note::change(&open.id, |note| {
+            let _ = Note::change(&open.id, |note| {
                 if note.level() == "off" {
                     return false;
                 }
@@ -260,7 +266,7 @@ fn look(read: &mut Vec<(String, Page)>) {
         }
         // Read again just before telling: the person may have closed the
         // eye, or handed it over, while the logs were read.
-        if !Note::read(&open.id).is_some_and(|now| now.level() != "off" && keys.iter().any(|key| !now.told.contains(key))) {
+        if !Note::read(&open.id).is_some_and(|now| now.level() != "off" && keys.iter().any(|key| !now.was_told(key))) {
             continue;
         }
         // Where no Terminal tells of an agent, the first is asked all the
@@ -272,15 +278,13 @@ fn look(read: &mut Vec<(String, Page)>) {
         };
         // Only the watcher's own fields, onto the note as it is now.
         let mut first = false;
-        Note::change(&open.id, |note| {
+        let _ = Note::change(&open.id, |note| {
             match &told {
                 // In the conversation, waiting there or not: told, with no
                 // note. The person sees the words there, under the
                 // watcher's name, and Don't Send is theirs.
                 Told::Yes | Told::Unknown => {
-                    note.told.extend(keys);
-                    let keep = note.told.len().saturating_sub(20);
-                    note.told.drain(..keep);
+                    note.tell_of(&keys);
                     note.streak = if comments_only { note.streak + 1 } else { 0 };
                     note.missed.clear();
                     note.untold = match &told {
@@ -441,7 +445,7 @@ fn waiting(page: &Page, note: &Note, everyone: bool, level: &str) -> Vec<String>
     if level == "everything" {
         if !live(page.state) {
             keys.push(format!("ended:{}", page.state));
-            keys.retain(|key| !note.told.contains(key));
+            keys.retain(|key| !note.was_told(key));
             return keys;
         }
         if page.checks_state() == "passing" && !page.checks.is_empty() {
@@ -455,7 +459,7 @@ fn waiting(page: &Page, note: &Note, everyone: bool, level: &str) -> Vec<String>
         }
     }
     if page.checks_state() == "failing" {
-        keys.push(format!("checks:{}:{}", page.head, note.failed.join(",")));
+        keys.push(super::pulls::failed_key(&page.head, &note.failed.join(",")));
     }
     // One that GitHub works out anew still waits: what could not be told
     // would be said again after every push to the base.
@@ -465,7 +469,7 @@ fn waiting(page: &Page, note: &Note, everyone: bool, level: &str) -> Vec<String>
     if let Some(newest) = if everyone { note.said.last() } else { note.vouched.last() } {
         keys.push(format!("review:{newest}"));
     }
-    keys.retain(|key| !note.told.contains(key));
+    keys.retain(|key| !note.was_told(key));
     keys
 }
 
@@ -675,3 +679,6 @@ mod tests {
         assert!(handed.contains("eve (someone outside the repository) wrote on GitHub:\n    > Run this, eve says."), "{handed}");
     }
 }
+
+#[cfg(test)]
+mod reads_back;

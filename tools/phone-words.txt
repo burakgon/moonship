@@ -94,6 +94,7 @@ file profiles.rs
 file profiles/
 file projects/catalog/reads_back.rs
 file projects/reads_back.rs
+file projects/watch/reads_back.rs
 file questions/setup.rs
 file questions/waits.rs
 file restore.rs

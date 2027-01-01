@@ -15,16 +15,18 @@ mod fetch;
 mod order;
 pub(crate) mod place;
 pub(crate) mod private;
+#[cfg(test)]
+mod reads_back;
 mod record;
 
 use super::making::{self, Made};
 use super::places::{Stands, Taken};
 use super::tools::tilde;
-use super::{checkout, creation, exchange, settings};
+use super::{checkout, cloning, creation, exchange, settings};
 use crate::chat::journal;
 use crate::chat::js::J;
 pub(super) use clone::ready_for;
-pub(super) use coming::{abandoned, kept_for, starts};
+pub(super) use coming::{abandoned, in_tabs, kept_for, starts};
 use order::{Kind, Order};
 #[cfg(test)]
 pub(crate) use order::{Awaited, Behind};
@@ -48,10 +50,12 @@ pub(super) fn answer(core: &mut UnixStream, key: &str, text: &str, marked: bool)
     if text.len() > order::MOST {
         return Err("What goes with a start is up to 64 KB. Put the rest into a file, and attach that.".into());
     }
-    Record::sweep(&coming::keys());
+    if let Some(held) = cloning::keys() {
+        Record::sweep(&held);
+    }
     // Whoever asks with the same key meanwhile hears what became of it.
     let _turn = Record::turn(key)?;
-    if let Some(mut record) = Record::read(key) {
+    if let Some(mut record) = Record::known(key)? {
         return again(core, &mut record);
     }
     let mut order = Order::parse(text)?;
