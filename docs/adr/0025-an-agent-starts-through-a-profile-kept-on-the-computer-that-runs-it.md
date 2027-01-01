@@ -33,4 +33,4 @@ From 0.25 an agent is started through a **profile**: the agent as its user set i
 
 From 0.29 a person can name, for a profile, the one that starts in its place when its plan is used up (ADR-0038). A conversation still never changes its account.
 
-From 0.61 a profile that cannot be read, or that is gone, starts nothing and says which line or which file it is about (ADR-0091). Until then the agent as it is installed started in its place, which is another account: in a folder that the person had given to one account, the other one read and wrote.
+From 0.62 a profile that cannot be read, or that is gone, starts nothing and says which line or which file it is about (ADR-0091). Until then the agent as it is installed started in its place, which is another account: in a folder that the person had given to one account, the other one read and wrote.

@@ -11,9 +11,10 @@
 //! phone this file no longer holds is refused at once. This module reads and
 //! writes the file as Direct does, with the same checks of who owns it.
 
+use crate::road::distrust;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -66,11 +67,11 @@ fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
-/// The folder as Direct trusts it: a folder of this user's that no one
-/// else may read or enter.
+/// The folder as Direct trusts it: a folder of this user's that no one else
+/// can have put anything into. Direct closes one that others could look into.
 fn trusted(folder: &Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(folder).map_err(|e| e.to_string())?;
-    if !meta.is_dir() || meta.uid() != crate::sys::uid() || meta.mode() & 0o077 != 0 {
+    if !meta.is_dir() || distrust(&meta).is_some() {
         return Err("Moonship Direct's folder is not this account's alone".into());
     }
     Ok(())
@@ -92,12 +93,12 @@ pub fn paired(folder: &Path) -> Result<Vec<Paired>, String> {
     Ok(parse(&text).ok_or("Moonship Direct's list of phones could not be read")?.into_iter().filter(|phone| phone.expires > now).collect())
 }
 
-/// Reads the file as Direct does: this user's, no one else's to read, a
+/// Reads the file as Direct does: this user's, no one else's to write, a
 /// plain file, small.
 fn read(file: &Path) -> Result<String, String> {
     let opened = OpenOptions::new().read(true).custom_flags(O_NOFOLLOW).open(file).map_err(|e| e.to_string())?;
     let meta = opened.metadata().map_err(|e| e.to_string())?;
-    if !meta.is_file() || meta.len() > MOST || meta.uid() != crate::sys::uid() || meta.mode() & 0o077 != 0 {
+    if !meta.is_file() || meta.len() > MOST || distrust(&meta).is_some() {
         return Err("Moonship Direct's list of phones is not this account's alone".into());
     }
     let mut text = String::new();
@@ -158,24 +159,13 @@ pub fn revoke(folder: &Path, pin: &[u8]) -> Result<(), String> {
     let text = read(&file)?;
     let phones = parse(&text).ok_or("Moonship Direct's list of phones could not be read")?;
     let kept: Vec<Paired> = phones.into_iter().filter(|phone| phone.expires > now && phone.pin != pin).collect();
-    // As Foundation's atomic write: a file beside it, then a rename.
-    let fresh = folder.join(format!(".members.json.{}", std::process::id()));
-    let result = (|| {
-        let mut out = OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(O_NOFOLLOW).open(&fresh).map_err(|e| e.to_string())?;
-        out.write_all(written(&kept).as_bytes()).map_err(|e| e.to_string())?;
-        out.sync_all().map_err(|e| e.to_string())?;
-        fs::set_permissions(&fresh, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
-        fs::rename(&fresh, &file).map_err(|e| e.to_string())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&fresh);
-    }
-    result
+    crate::road::put(&file, written(&kept).as_bytes()).map_err(|e| crate::store::words(&e))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ms-phones-{name}-{}", std::process::id()));
@@ -209,8 +199,8 @@ mod tests {
         let after = paired(&dir).unwrap();
         assert_eq!(after, vec![Paired { pin: b.clone(), expires: later }]);
         let meta = fs::metadata(dir.join("members.json")).unwrap();
-        assert_eq!(meta.mode() & 0o777, 0o600, "Direct refuses a file others may read");
-        assert!(fs::read_dir(&dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".members")));
+        assert_eq!(meta.mode() & 0o777, 0o600, "others may read who comes in");
+        assert!(fs::read_dir(&dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with('.')));
         // Revoking it twice, or a phone never paired, changes nothing else.
         revoke(&dir, &a).unwrap();
         revoke(&dir, &[7; 32]).unwrap();
@@ -218,23 +208,41 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn a_phone_is_out_or_in_wherever_taking_it_out_ends_and_the_others_stay() {
+        let phone = |n: u8| Paired { pin: vec![n; 32], expires: 4_000_000_000 };
+        crate::alone::at_every_step(
+            |dir| put(dir, &written(&[phone(1), phone(2)])),
+            |dir| drop(revoke(dir, &[1; 32])),
+            |dir, how| {
+                let left = paired(dir).unwrap();
+                assert!(left == [phone(1), phone(2)] || left == [phone(2)], "{how}: {left:?}");
+                revoke(dir, &[1; 32]).unwrap();
+                assert_eq!(paired(dir).unwrap(), [phone(2)], "{how}");
+            },
+        );
+    }
+
     /// A list that is not Direct's is an error, never "no phone paired",
     /// and nothing is written over it.
     #[test]
-    fn a_list_others_may_read_or_that_is_not_directs_is_refused() {
+    fn a_list_others_could_write_or_that_is_not_directs_is_refused() {
         let dir = folder("refused");
         put(&dir, "not json");
         assert!(paired(&dir).is_err());
         assert!(revoke(&dir, &[1; 32]).is_err());
         assert_eq!(fs::read_to_string(dir.join("members.json")).unwrap(), "not json");
         put(&dir, "[]");
-        fs::set_permissions(dir.join("members.json"), fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(paired(&dir).is_err());
-        fs::set_permissions(dir.join("members.json"), fs::Permissions::from_mode(0o600)).unwrap();
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(paired(&dir).is_err());
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(paired(&dir).unwrap(), vec![]);
+        let file = dir.join("members.json");
+        let may = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        for (path, open, closed) in [(&file, 0o666, 0o644), (&dir, 0o777, 0o755)] {
+            may(path, open);
+            assert!(paired(&dir).is_err() && revoke(&dir, &[1; 32]).is_err());
+            // As a copy without its permissions leaves it: no phone is out by
+            // that.
+            may(path, closed);
+            assert_eq!(paired(&dir).unwrap(), vec![]);
+        }
         fs::remove_file(dir.join("members.json")).unwrap();
         assert_eq!(paired(&dir).unwrap(), vec![], "no file: Direct never paired a phone");
         fs::remove_dir_all(&dir).unwrap();

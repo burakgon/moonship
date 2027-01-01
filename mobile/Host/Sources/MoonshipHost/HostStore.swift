@@ -87,26 +87,52 @@ struct HostStore: Sendable {
         }
     #endif
 
-    private func load<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
-        let directory = try FileManager.default.attributesOfItem(atPath: home.path)
-        guard directory[.type] as? FileAttributeType == .typeDirectory,
-            (directory[.ownerAccountID] as? NSNumber)?.uint32Value == geteuid(),
-            let access = directory[.posixPermissions] as? NSNumber, access.intValue & 0o077 == 0
+    /// What is this account's own. Where others could do no more than look at
+    /// it, as after a copy without its permissions, it is closed to them: what
+    /// they could have written is the only one that is not believed.
+    private static func own(_ path: String, _ type: FileAttributeType) throws -> [FileAttributeKey: Any] {
+        let info = try FileManager.default.attributesOfItem(atPath: path)
+        guard info[.type] as? FileAttributeType == type,
+            (info[.ownerAccountID] as? NSNumber)?.uint32Value == geteuid(),
+            let mode = (info[.posixPermissions] as? NSNumber)?.intValue, mode & 0o022 == 0
         else { throw LinkFailure.untrusted }
+        if mode & 0o077 != 0 {
+            try FileManager.default.setAttributes([.posixPermissions: mode & 0o700], ofItemAtPath: path)
+        }
+        return info
+    }
+    private func load<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
+        _ = try Self.own(home.path, .typeDirectory)
         let url = home.appending(path: name)
-        let info = try FileManager.default.attributesOfItem(atPath: url.path)
-        guard info[.type] as? FileAttributeType == .typeRegular,
-            let fileSize = info[.size] as? NSNumber, fileSize.intValue <= 64 << 10,
-            let mode = info[.posixPermissions] as? NSNumber, mode.intValue & 0o077 == 0,
-            (info[.ownerAccountID] as? NSNumber)?.uint32Value == geteuid()
+        let info = try Self.own(url.path, .typeRegular)
+        guard let fileSize = info[.size] as? NSNumber, fileSize.intValue <= 64 << 10
         else { throw LinkFailure.untrusted }
         return try JSONDecoder().decode(type, from: Data(contentsOf: url))
     }
+    /// Whole or not at all, closed to others from its first byte on, and on
+    /// the disk itself before anybody hears of it: a phone that was told it is
+    /// in asks no more. Only ever under `changes.lock`.
     private func save(_ value: some Encodable, _ name: String) throws {
-        let file = home.appending(path: name)
-        try JSONEncoder().encode(value).write(to: file, options: [.atomic])
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        let data = try JSONEncoder().encode(value)
+        let path = home.appending(path: name).path
+        let partial = path + ".partial"
+        unlink(partial)
+        let file = open(partial, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard file >= 0 else { throw LinkFailure.unavailable }
+        let count = data.withUnsafeBytes { Darwin.write(file, $0.baseAddress, $0.count) }
+        let written = count == data.count && Self.flush(file)
+        Darwin.close(file)
+        guard written, Darwin.rename(partial, path) == 0 else {
+            unlink(partial)
+            throw LinkFailure.unavailable
+        }
+        // The name is the folder's own to flush.
+        let folder = open(home.path, O_RDONLY | O_CLOEXEC)
+        guard folder >= 0 else { return }
+        _ = Self.flush(folder)
+        Darwin.close(folder)
     }
+    private static func flush(_ file: Int32) -> Bool { fcntl(file, F_FULLFSYNC) == 0 || fsync(file) == 0 }
     private func locked<T>(_ block: () throws -> T) throws -> T {
         let file = open(home.appending(path: "changes.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard file >= 0 else { throw LinkFailure.unavailable }

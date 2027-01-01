@@ -50,6 +50,7 @@ final class HostConsole {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 guard let self else { return }
                 refresh()
+                resume()
             }
         }
     }
@@ -72,9 +73,10 @@ final class HostConsole {
         endStaleCode()
     }
 
-    /// Off, or on again with what was chosen before.
+    /// Off, or on again with what was chosen before. Off is kept also where it
+    /// does not run at the moment, as it would begin again by itself.
     func turn(on: Bool) throws {
-        guard on != running else { return }
+        if on && running { return }
         guard !elsewhere else { throw HostRefusal.elsewhere }
         guard on else {
             try store.setEnabled(false)
@@ -117,7 +119,6 @@ final class HostConsole {
     func refresh() {
         if running, let saved = try? store.settings(), saved.enabled == false { shutdown() }
         local = interfaces()
-        if elsewhere && !running { launch() }
         endStaleCode()
     }
 
@@ -140,10 +141,18 @@ final class HostConsole {
         return yes ? .yes : store.asked().contains(access) ? .asked : .unasked
     }
 
-    /// As it was left. Where that cannot be it stays off, and whoever turns it
-    /// on is told so.
+    /// As it was left. Where that cannot be it is off for now, and whoever
+    /// turns it on is told so.
     func launch() {
-        guard let saved = try? store.prepare(), (try? leases()) == true, saved.enabled != false else { return }
+        _ = try? store.prepare()
+        resume()
+    }
+
+    /// It is on until a person turns it off: what kept it from beginning, or
+    /// ended it, or the other Moonship that had the phones, may be gone by now.
+    private func resume() {
+        guard !running, let saved = try? store.settings(), (try? leases()) == true, saved.enabled != false
+        else { return }
         try? open()
     }
 

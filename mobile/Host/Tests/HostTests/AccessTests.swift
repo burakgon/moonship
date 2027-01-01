@@ -59,7 +59,7 @@ import Testing
         #expect(try store.members().isEmpty)
     }
 
-    @Test func expiredKeysAndInsecureFilesFailClosed() throws {
+    @Test func expiredKeysAndFilesThatOthersCouldWriteFailClosed() throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         let store = fixture.store
@@ -77,13 +77,55 @@ import Testing
         let other = try LinkTicket(grant: fresh, key: fixture.key)
         #expect(try store.members().count == 1)
         #expect(store.allowed(other.pin))
-        try manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
+        try manager.setAttributes([.posixPermissions: 0o666], ofItemAtPath: path.path)
         #expect(!store.allowed(other.pin))
         #expect(throws: LinkFailure.untrusted) { try store.members() }
         try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
-        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.home.path)
+        try manager.setAttributes([.posixPermissions: 0o777], ofItemAtPath: store.home.path)
         #expect(!store.allowed(other.pin))
         #expect(throws: LinkFailure.untrusted) { try store.identity() }
+    }
+
+    /// As a copy without its permissions leaves them: no phone is out by that.
+    @Test func filesThatOthersCouldOnlyReadAreClosedAndBelieved() throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let manager = FileManager.default
+        let home = fixture.store.home
+        func mode(_ file: URL) throws -> Int? {
+            (try manager.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber)?.intValue
+        }
+        let files = ["host.json", "members.json", "settings.json"].map { home.appending(path: $0) }
+        for file in files { try manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path) }
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.path)
+        #expect(fixture.store.allowed(fixture.ticket.pin))
+        #expect(try fixture.store.identity().pin == fixture.ticket.server)
+        #expect(try fixture.store.settings().addresses == ["127.0.0.1"])
+        #expect(try mode(home) == 0o700)
+        for file in files { #expect(try mode(file) == 0o600) }
+    }
+
+    /// What ended Direct, or kept it from beginning, is no word of a person.
+    @Test @MainActor func directBeginsAgainByItselfUntilAPersonTurnsItOff() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let host = fixture.store.home.appending(path: "host.json")
+        let kept = try Data(contentsOf: host)
+        try Data("{".utf8).write(to: host)
+        let console = HostConsole(store: fixture.store, installation: Data(count: 16))
+        defer { console.shutdown() }
+        console.launch()
+        #expect(!console.running)
+        try kept.write(to: host)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !console.running, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(console.running)
+        // As it ends by itself: off is kept also then.
+        console.shutdown()
+        try console.turn(on: false)
+        try await Task.sleep(for: .seconds(3))
+        #expect(!console.running)
+        #expect(try fixture.store.settings().enabled == false)
     }
 
     @MainActor @Test func windowCoordinatesUseCoreGraphicsNumbers() throws {
