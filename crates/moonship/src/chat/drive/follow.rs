@@ -339,8 +339,11 @@ impl Follow {
         let told = std::mem::take(&mut self.told);
         self.heard(told);
         // A turn the transcript leaves open while Claude Code waits has
-        // ended.
-        if self.reader.running() && !self.told.works() {
+        // ended. One that was written in just now may have begun since the
+        // Core told this: that one ends as any other, once Claude Code rests
+        // over it, or its answer would be a turn of its own.
+        let may_run = self.told.reports > 0 && rests::just_now(self.reader.last);
+        if self.reader.running() && !self.told.works() && !may_run {
             self.reader.finish(self.rested());
             self.tell();
         }
@@ -1992,6 +1995,34 @@ mod turns {
         let step = |event: Event| if let Event::Set(item) = event { item.str("state").filter(|_| item.str("id") == Some("t1")).map(str::to_owned) } else { None };
         assert_eq!(follow.events().into_iter().filter_map(step).next_back().as_deref(), Some("stopped"));
         assert!(follow.reader.subagents().is_empty());
+    }
+
+    /// One that began in the moment in which its chat was opened, after the
+    /// Core had told that Claude Code waits, goes on: ended there, its answer
+    /// stood in a second one.
+    #[test]
+    fn a_turn_that_begins_as_its_chat_opens_is_one_with_its_answer() {
+        let ends = |at: f64, reports: u64| {
+            let core = Arc::new(Mutex::new(Core::Tells("idle")));
+            let mut follow = follower(&core, Instant::now());
+            (follow.told.status, follow.told.reports) = ("idle".into(), reports);
+            let row = |kind: &str, uuid: &str, more: &str| format!(r#"{{"type":"{kind}","uuid":"{uuid}","timestamp":"{}","message":{{"role":"{kind}"{more}}}}}"#, super::super::claude::iso(at));
+            follow.reader.line(row("user", "u1", r#","content":"Draw""#).as_bytes());
+            follow.read();
+            follow.reader.line(row("assistant", "a1", r#","id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"Drawn."}]"#).as_bytes());
+            let turn = |event: &Event| match event {
+                Event::Set(item) if item.str("kind") == Some("turn") => Some(format!("{} {}", item.str("id").unwrap(), item.str("end").unwrap_or("runs"))),
+                _ => None,
+            };
+            follow.tell();
+            follow.events().iter().filter_map(turn).collect::<Vec<_>>()
+        };
+        assert_eq!(ends(now_ms() - 500.0, 1), ["t-u1 runs", "t-u1 done"]);
+        // One of before was over, and so is one whose agent tells no Status:
+        // nothing else would end that.
+        for (at, reports) in [(now_ms() - 60_000.0, 1), (now_ms() - 500.0, 0)] {
+            assert_eq!(ends(at, reports), ["t-u1 runs", "t-u1 done", "t-a1 runs", "t-a1 done"]);
+        }
     }
 
     /// As one that was cut, or whose answer a hook held back: its Status is

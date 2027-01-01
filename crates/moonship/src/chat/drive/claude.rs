@@ -3302,6 +3302,14 @@ pub(super) fn iso_ms(text: &str) -> Option<f64> {
     Some(((days * 86_400 + h * 3600 + min * 60 + s) * 1000 + ms) as f64)
 }
 
+/// The same the other way.
+#[cfg(test)]
+pub(in crate::chat::drive) fn iso(ms: f64) -> String {
+    let ms = ms as u64;
+    let ((y, m, d), s) = (crate::crash::civil(ms / 86_400_000), ms / 1000 % 86_400);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z", s / 3600, s / 60 % 60, s % 60, ms % 1000)
+}
+
 /// The words this chat's profile adds to Claude Code's command, as far as
 /// a chat passes them on.
 fn profile_words() -> Vec<String> {

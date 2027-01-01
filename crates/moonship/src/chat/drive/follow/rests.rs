@@ -13,6 +13,12 @@ const RESTS: Duration = Duration::from_secs(2);
 /// it ([`HOLD_MOST`](crate::chat::kept::HOLD_MOST)).
 pub(super) const HOOKS: Duration = Duration::from_secs(10);
 
+/// Whether what has this time was written so lately that the Status may not
+/// tell of it yet. One from a clock that was ahead tells nothing.
+pub(super) fn just_now(when: f64) -> bool {
+    (-1_000.0..HOOKS.as_millis() as f64).contains(&(now_ms() - when))
+}
+
 /// The last sign of work in a turn: by its item, how much of the transcript
 /// was read then, whether the Status said that it works, and whether one Esc
 /// from here stopped it. And from when on it is known, and how many reports

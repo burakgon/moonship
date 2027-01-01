@@ -217,6 +217,13 @@ impl Follow {
         self.heard(told, Duration::ZERO);
     }
 
+    /// Whether the last of what its file has was written so lately that its
+    /// Status may not tell of it yet. One from a clock that was ahead tells
+    /// nothing.
+    fn just_now(&self) -> bool {
+        (-1_000.0..10_000.0).contains(&(crate::chat::js::now_ms() - self.said.last))
+    }
+
     pub fn folder(&self) -> &str {
         &self.told.folder
     }
@@ -269,13 +276,14 @@ impl Follow {
 
     /// Ends a turn that the file leaves open though Pi waits: at once where
     /// it was answered or Pi was seen at work in it. Its file has the next
-    /// message a moment before its Status does, and a turn ended for that
-    /// would leave its answer to a second one.
+    /// message a moment before its Status does, also as the chat opens, and a
+    /// turn ended for that would leave its answer to a second one.
     fn left_open(&mut self, now: Instant, ahead: Duration) {
         let Some(turn) = self.said.turn() else { return };
         let until = match self.ahead.take() {
             _ if self.works() || self.said.answered() => now,
             Some((of, until)) if of == turn => until,
+            _ if self.just_now() => now + ahead.max(AHEAD),
             _ => now + ahead,
         };
         if self.works() || now < until {
@@ -1429,8 +1437,13 @@ mod line {
             }).collect()
         };
         let turn = |id: &str, ended: bool| (format!("t-{id}"), ended);
-        // One left open before the chat was: over.
+        // One left open before the chat was: over. One that began just as the
+        // chat did is none of those.
         row("e1", "null", asked);
+        let mut follow = follower(at("idle"), Instant::now());
+        follow.said.line(format!(r#"{{"type":"message","id":"e0","parentId":null,"timestamp":"{}","message":{asked}}}"#, crate::chat::drive::claude::iso(crate::chat::js::now_ms() - 500.0)).as_bytes());
+        follow.read();
+        assert_eq!(turns(&mut follow), [turn("e0", false)]);
         let start = Instant::now();
         let mut follow = follower(at("idle"), start);
         follow.grow = super::Grow::at(Some(file.clone()), 0);
