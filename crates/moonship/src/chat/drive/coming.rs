@@ -159,13 +159,8 @@ impl Coming {
             .with("begin", waits.key.as_str());
         // Opened again once its tab is gone, it goes on where it was: its
         // conversation is in the home of this profile.
-        if super::acp::Acp::agent(agent).is_some()
-            && let Some(known) = known
-        {
-            let through = crate::profiles::told(known).profile;
-            if !through.is_empty() {
-                head.set("through", through);
-            }
+        if let Some(through) = known.map(|known| crate::profiles::told(known).profile).filter(|through| !through.is_empty()) {
+            head.set("through", through);
         }
         let mut talk = Talk::create(&waits.chat, head)?;
         if let Some(first) = waits.first.clone() {

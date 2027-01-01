@@ -1,6 +1,7 @@
 //! A chat with an ACP agent, Antigravity's `agy acp`, through a stand-in that
 //! speaks the protocol as agy did on this Mac (`acp.pl`).
 use super::claude::{quiet, send};
+use super::survives::{wait, wanted};
 use super::*;
 
 pub(super) fn acp_chat() -> (Moonship, Client) {
@@ -202,4 +203,85 @@ fn a_chat_whose_tab_is_gone_is_found_by_its_words_and_goes_on_where_it_was() {
     let run = super::tasks::run_now(&ms, &field(&made, "id").unwrap());
     assert!(run.contains(r#""end":"done""#), "{run}");
     assert!(search().contains(r#""terminal":"#), "{}", search());
+}
+
+/// A chat whose profile was removed is there to be read, says which one is gone
+/// and sends nothing to another account, also after a restart. What was
+/// written meanwhile goes once the profile is there again and a person says so,
+/// or to another agent of their choice.
+#[test]
+fn a_chat_whose_profile_was_removed_can_be_read_and_sends_nothing_until_that_is_there_again() {
+    let ms = agents();
+    let stand_in = include_str!("acp.pl").replace("logged('prompt', $text);", "logged('prompt', $text, $ENV{WHOSE} // 'default');");
+    write_program(&ms.dir.join("bin/gemini"), stand_in.as_bytes());
+    let kept = ms.dir.join("home/.local/state/moonship");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("trusted"), format!("{}\n", ms.dir.join("folder").canonicalize().unwrap().display())).unwrap();
+    let work = || {
+        assert_eq!(ms.ok(&["profiles", "add", "gemini", "Work"]), "gemini@work\n");
+        ms.ok(&["profiles", "set", "gemini@work", "environment", "WHOSE=work"]);
+    };
+    let prompts = || log(&ms).lines().filter_map(|line| line.strip_prefix("prompt ").map(str::to_owned)).collect::<Vec<_>>();
+    work();
+    let id = ms.open(&["chat:gemini@work"]);
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    send(&mut client, "first");
+    quiet(&mut client);
+    assert_eq!(prompts(), ["first work"]);
+    drop(client);
+    ms.ok(&["close", &id]);
+    let list = || ms.ok(&["projects", "conversations", "--with", "first"]);
+    wait("its program to be gone", || {
+        let list = list();
+        wanted(!list.contains(r#""running":true"#), || list)
+    });
+    let found = list();
+    assert!(found.contains("gemini@work"), "{found}");
+    let chat = field(&found, "id").unwrap();
+    ms.ok(&["profiles", "remove", "gemini@work"]);
+    let again = number(&ms.ok(&["projects", "resume", "gemini", &chat]), "terminal").unwrap().to_string();
+    // It is there to be read, and says which profile is gone.
+    let reads = |first: &[String]| {
+        let first = first.join("\n");
+        assert!(first.contains(r#""text":"You said: first""#), "{first}");
+        assert!(first.contains(r#""text":"Its profile gemini@work was removed. Nothing is sent until it is there again, or until you continue with another agent.""#), "{first}");
+        assert!(first.contains(r#""id":"other-account""#), "{first}");
+        first
+    };
+    let (mut client, first) = Client::reach(&ms, &again);
+    reads(&first);
+    let sent = client.ask_lines(r#"{"do":"send","text":"second","when":"now"}"#).join("\n");
+    assert!(sent.contains(r#""state":"waiting""#) && sent.contains(r#""held":"They wait until its profile gemini@work is there again.""#), "{sent}");
+    let now = client.ask(&format!(r#"{{"do":"now","id":"{}"}}"#, field(sent.lines().last().unwrap(), "id").unwrap()));
+    assert!(now.contains(r#""error":"Its profile gemini@work was removed.""#), "{now}");
+    // Nor does it after a restart of the computer.
+    wait("its tab to be kept", || wanted(std::fs::read(ms.dir.join("state/restore")).is_ok_and(|kept| String::from_utf8_lossy(&kept).contains(&chat)), String::new));
+    drop(client);
+    ms.reboot();
+    // One of before did not say which profile it goes through, and does from
+    // then on.
+    let journal = kept.join(format!("chats/{chat}.jsonl"));
+    let said = std::fs::read_to_string(&journal).unwrap();
+    std::fs::write(&journal, said.replacen(r#","through":"gemini@work""#, "", 1)).unwrap();
+    let again = ms.ok(&["restore"]).trim().to_owned();
+    let (mut client, first) = Client::reach(&ms, &again);
+    let first = reads(&first);
+    assert!(said.contains(r#","through":"gemini@work""#) && std::fs::read_to_string(&journal).unwrap().contains(r#"{"through":"gemini@work"}"#), "{said}");
+    assert!(first.contains(r#""held":"They wait until its profile gemini@work is there again.""#), "{first}");
+    client.ask(r#"{"do":"go"}"#);
+    client.ask(r#"{"do":"draft","text":"Something else"}"#);
+    assert_eq!(prompts(), ["first work"]);
+    // Once it is there again the chat goes on through it.
+    work();
+    let gone = |first: &[String]| !first.iter().any(|line| line.contains("was removed"));
+    let mut client = None;
+    wait("the chat to have its profile again", || {
+        let (next, first) = Client::reach(&ms, &again);
+        client = gone(&first).then_some(next);
+        wanted(client.is_some(), || first.join("\n"))
+    });
+    let mut client = client.unwrap();
+    client.ask(r#"{"do":"go"}"#);
+    client.until(|line| line.contains(r#""text":"You said: second""#));
+    assert_eq!(prompts(), ["first work", "second work"]);
 }

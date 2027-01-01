@@ -151,9 +151,42 @@ pub fn effort(agent: Agent) -> Option<String> {
 }
 
 /// The program of `agent` for what runs here: its profile's, or else the
-/// one found.
+/// one found. None as well where nothing is to be started here ([`needed`]).
 pub fn program(agent: Agent) -> Option<PathBuf> {
-    told(agent).program.or_else(|| agent.program())
+    needed(agent).ok()
+}
+
+/// The same, or why there is none, in a person's words. Nothing of a profile
+/// that is away is started in another account.
+pub fn needed(agent: Agent) -> Result<PathBuf, String> {
+    if let Some(away) = away(agent) {
+        return Err(away.why);
+    }
+    told(agent).program.or_else(|| agent.program()).ok_or_else(|| format!("{} is not installed on this computer.", agent.title()))
+}
+
+/// A profile that nothing goes through now, and why, in a person's words.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Away {
+    pub id: String,
+    pub why: String,
+}
+
+/// The profile of `agent` that this program's Terminal goes through, where that
+/// was removed or cannot be read: asked anew each time, as it may be there
+/// again.
+pub fn away(agent: Agent) -> Option<Away> {
+    let id = Some(told(agent).profile).filter(|id| id.contains('@'))?;
+    let why = match path().map(|path| crate::store::Store::new(path).read()) {
+        Some(Err(trouble)) => format!("Its profile {id} cannot be read now: {}.", trouble.reason()),
+        Some(Ok(Some(text))) if Profiles::parse(&String::from_utf8_lossy(&text)).of(&id).is_some() => return None,
+        _ => was_removed(&id),
+    };
+    Some(Away { id, why })
+}
+
+fn was_removed(id: &str) -> String {
+    format!("Its profile {id} was removed.")
 }
 
 /// Whether a chat with `agent` starts with its profile's arguments: Codex's
@@ -670,6 +703,22 @@ impl Profiles {
         homes
     }
 
+    /// Whether `id` is a profile a person made that is not there any more.
+    pub fn gone(&self, id: &str) -> bool {
+        id.contains('@') && self.of(id).is_none()
+    }
+
+    /// What a chat gets that is opened again through the profile `id`: all that
+    /// this says, or its name alone where it is gone, which starts nothing
+    /// ([`needed`]).
+    pub fn gives(&self, id: &str) -> Vec<(String, String)> {
+        match self.of(id) {
+            Some(profile) => profile.environment(),
+            None if !id.contains('@') => Vec::new(),
+            None => vec![(VARIABLE.to_owned(), id.to_owned())],
+        }
+    }
+
     /// The profile a Terminal that was started through one goes on through:
     /// the one the file has; or the agent's own, of which the file need say
     /// nothing, where that start was given arguments, which are all it adds.
@@ -715,7 +764,13 @@ impl Profiles {
             Ok(Start { id: profile.id(), extras: extras.to_owned(), argv, env: profile.environment_with(extras), home: profile.lives(), keeps: profile.keeps() })
         };
         if let Some(through) = through {
-            // One that is gone since leaves the agent as it is installed.
+            if self.gone(through.profile) {
+                // Never in another account. A chat that is there is opened all
+                // the same, to be read.
+                let opens = argv.windows(2).any(|words| words[0] == "chat" && matches!(words[1].as_str(), "--open" | "--begin"));
+                let alone = || Start { id: through.profile.to_owned(), extras: through.extras.to_owned(), argv: argv.to_vec(), env: self.gives(through.profile), home: None, keeps: None };
+                return if opens { Ok(Some(alone())) } else { Err(was_removed(through.profile)) };
+            }
             return self.kept(through).map(|profile| started(&profile, argv.to_vec(), through.extras)).transpose();
         }
         let Some(first) = argv.first() else { return Ok(None) };
@@ -1809,8 +1864,13 @@ mod tests {
         let work = profiles.start(&resumed, Some(Through::plain("claude@work")), "").unwrap().unwrap();
         assert_eq!((work.id.as_str(), &work.argv), ("claude@work", &resumed));
         assert!(work.env.contains(&("CLAUDE_CONFIG_DIR".to_owned(), "/homes/work".to_owned())));
-        // The profile is gone since: the agent as it is installed.
-        assert_eq!(profiles.start(&resumed, Some(Through::plain("claude@gone")), ""), Ok(None));
+        // The profile is gone since: nothing goes on in another account. A
+        // chat is opened to be read, and is told which one is gone.
+        assert_eq!(profiles.start(&resumed, Some(Through::plain("claude@gone")), ""), Err("Its profile claude@gone was removed.".to_owned()));
+        for opens in [&["/app/moonship", "chat", "--open", "0123"][..], &["/bin/sh", "-c", "…", "/bin/zsh", "/app/moonship", "chat", "--open", "0123"], &["/app/moonship", "chat", "--begin", "0123"]] {
+            let chat = profiles.start(&argv(opens), Some(Through::plain("claude@gone")), "").unwrap().unwrap();
+            assert_eq!((chat.id.as_str(), &chat.argv, chat.env), ("claude@gone", &argv(opens), vec![(VARIABLE.to_owned(), "claude@gone".to_owned())]));
+        }
         // A Helper of the same agent works in its opener's home, by word or by path.
         for words in [&["claude", "-p"][..], &["/usr/local/bin/claude", "-p"], &["chat:claude"]] {
             assert_eq!(profiles.start(&argv(words), None, "claude@work").unwrap().unwrap().id, "claude@work", "{words:?}");
@@ -1952,13 +2012,12 @@ mod tests {
         assert_eq!(effort.start(&argv(&["chat:claude"]), None, "").unwrap().unwrap().argv, ["chat:claude"]);
         assert_eq!(effort.start(&argv(&["claude"]), None, "").unwrap().unwrap().argv, ["claude", "--effort", "high"]);
         // An agent's own profile, of which the file says nothing, keeps the
-        // arguments its start was given as any other does; with none, and
-        // for a profile that is gone, the agent is as it is installed.
+        // arguments its start was given as any other does; with none the
+        // agent is as it is installed.
         let again = none.start(&argv(&["/bin/sh", "-c", "…"]), Some(Through { profile: "claude", extras: "--add-dir /x" }), "").unwrap().unwrap();
         assert_eq!((again.id.as_str(), again.extras.as_str()), ("claude", "--add-dir /x"));
         assert!(again.env.contains(&(ARGUMENTS.to_owned(), "--add-dir /x".to_owned())), "{:?}", again.env);
         assert_eq!(none.start(&argv(&["/bin/sh"]), Some(Through::plain("claude")), ""), Ok(None));
-        assert_eq!(none.start(&argv(&["/bin/sh"]), Some(Through { profile: "claude@gone", extras: "--add-dir /x" }), ""), Ok(None));
         // What stands in for a Terminal gets that Terminal's arguments again.
         let again = profiles.start(&argv(&["/bin/sh", "-c", "…"]), Some(Through { profile: "claude@work", extras: "--add-dir '/a b'" }), "").unwrap().unwrap();
         assert!(again.env.contains(&(ARGUMENTS.to_owned(), "--chrome --add-dir '/a b'".to_owned())), "{:?}", again.env);

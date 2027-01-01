@@ -303,6 +303,7 @@ pub struct Host {
     /// How much memory it uses, while the computer is short of it.
     weighs: weighs::Weighs,
     place: place::Place,
+    account: switching::Account,
     /// It goes on under another account.
     carrying: carrying::Carrying,
     switching: switching::Switching,
@@ -345,6 +346,7 @@ impl Host {
             around: around::Around::of(&path),
             weighs: weighs::Weighs::default(),
             place: place::Place::default(),
+            account: switching::Account::default(),
             carrying: carrying::Carrying::default(),
             switching: switching::Switching::default(),
             crossing: crossing::Crossing::default(),
@@ -392,6 +394,7 @@ impl Host {
         let mut events = [EMPTY; 64];
         held::probe();
         self.look_around();
+        self.looks_at_its_account(Instant::now());
         self.settle();
         // Whether it was gone back in before this program read it.
         self.look_there();
@@ -414,7 +417,7 @@ impl Host {
             let stays = self.driver.over() && self.taking.writes();
             // What ran in the last turn waits for its files, a while at most.
             let ran = self.talk.ran_owed().then(|| Instant::now() + Duration::from_millis(500));
-            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("stops", self.taking.stops.as_ref().map(stops::Stops::wake)), ("turning", self.turning.wake()), ("carrying", self.carrying.wake()), ("switching", self.switching.wake()), ("crossing", self.crossing.wake()), ("soon", soon), ("later", later), ("ran", ran), ("weighs", self.weighs.wake(self.clients.len())), ("place", self.place.wake(self.clients.len()))];
+            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("stops", self.taking.stops.as_ref().map(stops::Stops::wake)), ("turning", self.turning.wake()), ("carrying", self.carrying.wake()), ("switching", self.switching.wake()), ("crossing", self.crossing.wake()), ("soon", soon), ("later", later), ("ran", ran), ("weighs", self.weighs.wake(self.clients.len())), ("place", self.place.wake(self.clients.len())), ("account", self.account.wake(self.clients.len()))];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
             // A message that may go went in the round that let it go, or is
             // looked at again: with nothing else to come it would stay.
@@ -487,6 +490,9 @@ impl Host {
             self.crosses();
             self.weighs(now);
             self.looks_at_its_place(now);
+            if self.account.wake(self.clients.len()).is_some_and(|at| now >= at) {
+                self.looks_at_its_account(now);
+            }
             self.settle();
             // Never while files are being taken back: they are put back as
             // they were first, and whoever asked is told.
@@ -549,6 +555,9 @@ impl Host {
         }
         if self.going.is_some() || self.leaving_front.is_some() || self.reading.is_some() || self.holding.is_some() {
             return Err("It changes form now: a moment.".into());
+        }
+        if let Some(away) = self.talk.profile_away() {
+            return Err(away.why.clone());
         }
         let mut command = self.driver.terminal()?;
         self.late = None;
@@ -780,8 +789,12 @@ impl Host {
 
     /// Before a message begins a turn: an agent that has other MCP servers
     /// than the person's list gives it now, and takes them only as it begins,
-    /// rests where nothing of it runs, and begins again for the message.
+    /// rests where nothing of it runs, and begins again for the message. Where
+    /// its profile was removed since, the message waits.
     fn freshen(&mut self) {
+        if self.talk.profile_away().is_none() {
+            self.looks_at_its_account(Instant::now());
+        }
         if !self.talk.working() && !self.driver.busy() && self.driver.outdated() {
             self.driver.rest();
         }

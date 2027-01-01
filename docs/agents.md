@@ -235,6 +235,8 @@ A value that may be a key shows as dots until you press its eye, and its × asks
 
 From then on it stands beside the first wherever you choose an agent, each with its own plan, so you see which account has room before you start. Point at a row in the list or at a tab, and it says which account its agent runs in, and with which address that one is signed in, as the **…** of its chat and the card of **Usage** do. **Colour** on the profile’s page marks both. **Resume a Conversation…** lists the conversations of both, and each goes on in its own.
 
+Nothing goes on in another account by itself. Remove a profile, and a chat that went through it is still there to be read: it says which profile was removed, and what you write waits until you add that profile again or continue with another agent. An agent that was in a terminal through it lies there after a restart, says the same and starts nothing.
+
 Moonship holds no key of your agents’ accounts and signs in nowhere. It asks each agent’s own program what the plan has left, which costs no message, keeps the answer for five minutes, asks once for profiles that share a sign-in and add the same variables, and never changes accounts by itself. **Check Again** asks at once. Claude Code and Codex can have a login of their own. Antigravity has one for the whole computer.
 
 #### A conversation under another account

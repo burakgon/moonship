@@ -118,12 +118,49 @@ pub(in crate::chat) fn environment_of(profile: &str, folder: &str) -> Option<Vec
     if now == profile || now.is_empty() && profile == agent.name() {
         return None;
     }
-    let given = crate::profiles::read().of(profile).map(crate::profiles::Profile::environment).unwrap_or_default();
+    let given = crate::profiles::read().gives(profile);
     // Nothing of it stands in this program's, and nothing is to.
     (!(now.is_empty() && given.is_empty())).then(|| environment(folder, &given))
 }
 
+/// When it is looked again for the profile this chat goes through.
+#[derive(Default)]
+pub(super) struct Account {
+    next: Option<Instant>,
+}
+
+impl Account {
+    /// Only while that is away, and somebody looks on.
+    pub(super) fn wake(&self, clients: usize) -> Option<Instant> {
+        self.next.filter(|_| clients > 0)
+    }
+}
+
+/// How often that is.
+const LOOKS: Duration = Duration::from_secs(2);
+
 impl Host {
+    /// Whether the profile this chat goes through is there: nothing goes while
+    /// it is not, as that would be in another account. Once it is there again
+    /// this program begins anew with what that gives it.
+    pub(super) fn looks_at_its_account(&mut self, now: Instant) {
+        if self.driver.follows() || self.switching.busy() || self.talk.leaves() {
+            return;
+        }
+        let away = self.talk.head.str("agent").and_then(crate::chat::agent_of).and_then(crate::profiles::away);
+        let back = self.talk.profile_away().filter(|_| away.is_none()).map(|was| crate::profiles::read().gives(&was.id));
+        self.account.next = (away.is_some() || back.is_some()).then(|| now + LOOKS);
+        match back {
+            None => self.talk.profile_is(away),
+            // A turn that runs goes on in the program that has it.
+            Some(_) if self.talk.working() => {}
+            Some(given) => {
+                self.driver.rest();
+                self.renewed(&environment(self.talk.folder(), &given), None);
+            }
+        }
+    }
+
     /// The request to have another agent go on, or to undo that, if `value` is
     /// one: its answer now, or none where that comes later.
     pub(super) fn switching(&mut self, fd: RawFd, value: &J, who: &Who) -> Option<Option<String>> {

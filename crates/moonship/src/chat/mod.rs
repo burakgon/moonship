@@ -689,6 +689,7 @@ fn program(start: Start) -> Result<(), String> {
                 let items = items.into_iter().map(|item| item.with("turn", id.as_str())).collect();
                 talk.finish_lost(&turn, items, end);
             })?;
+            talk.says_its_profile();
             // What it waits for goes on without anybody, and so does it.
             if let Some(waits) = talk.begins().and_then(place::waiting) {
                 let (talk, coming) = drive::coming::Coming::again(waits, talk);
@@ -699,7 +700,10 @@ fn program(start: Start) -> Result<(), String> {
             }
             // What was written while it waited goes now; without any of it,
             // and with no setup before it, the agent begins as in a new chat.
-            let begins = talk.head.get("setup").is_none() && (opened == As::Moved || opened == As::Begun && talk.known().is_empty());
+            // Nor through a profile that is away: that is said, and the chat is
+            // there to be read.
+            let away = talk.head.str("agent").and_then(agent_of).and_then(crate::profiles::away).is_some();
+            let begins = !away && talk.head.get("setup").is_none() && (opened == As::Moved || opened == As::Begun && talk.known().is_empty());
             if opened == As::Begun {
                 talk.waits_on();
             }
@@ -743,7 +747,7 @@ fn program(start: Start) -> Result<(), String> {
                     joined.placed(talk.head.str("placed") == Some("yes"));
                     // A turn may go on at the server, and Codex may ask:
                     // joined at once, unless a setup is to run first.
-                    if !session.is_empty() || talk.head.get("setup").is_none() {
+                    if !away && (!session.is_empty() || talk.head.get("setup").is_none()) {
                         joined.start();
                     }
                     Box::new(joined)
@@ -785,14 +789,7 @@ fn program(start: Start) -> Result<(), String> {
             // A conversation of Codex's found again goes on here.
             let session = new.resume.clone().unwrap_or_default();
             let copy = copy_of(&mut new, &chat, &mut folder)?;
-            let mut head = J::obj()
-                .with("chat", chat.as_str())
-                .with("agent", "codex")
-                .with("name", "Codex")
-                .with("folder", folder.as_str())
-                .with("session", session.as_str())
-                .with("version", version!())
-                .with("created", js::now_ms());
+            let mut head = head_of(&chat, "codex", "Codex", &folder, &session);
             for (id, chosen) in [("model", &new.model), ("effort", &new.effort), ("mode", &new.mode)] {
                 if let Some(chosen) = chosen {
                     head.set(id, chosen.as_str());
@@ -832,14 +829,7 @@ fn program(start: Start) -> Result<(), String> {
                 None => drive::claude::uuid_of(&journal::new_id()?),
             };
             let copy = copy_of(&mut new, &chat, &mut folder)?;
-            let mut head = J::obj()
-                .with("chat", chat.as_str())
-                .with("agent", "pi")
-                .with("name", "Pi")
-                .with("folder", folder.as_str())
-                .with("session", session.as_str())
-                .with("version", version!())
-                .with("created", js::now_ms());
+            let mut head = head_of(&chat, "pi", "Pi", &folder, &session);
             for (id, chosen) in [("model", &new.model), ("effort", &new.effort)] {
                 if let Some(chosen) = chosen {
                     head.set(id, chosen.as_str());
@@ -883,14 +873,7 @@ fn program(start: Start) -> Result<(), String> {
             let chat = journal::new_id()?;
             let session = new.resume.clone().unwrap_or_default();
             let copy = copy_of(&mut new, &chat, &mut folder)?;
-            let mut head = J::obj()
-                .with("chat", chat.as_str())
-                .with("agent", new.agent)
-                .with("name", drive::acp::Acp::name(new.agent))
-                .with("folder", folder.as_str())
-                .with("session", session.as_str())
-                .with("version", version!())
-                .with("created", js::now_ms());
+            let mut head = head_of(&chat, new.agent, drive::acp::Acp::name(new.agent), &folder, &session);
             for (id, chosen) in [("model", &new.model), ("effort", &new.effort), ("mode", &new.mode)] {
                 if let Some(chosen) = chosen {
                     head.set(id, chosen.as_str());
@@ -900,12 +883,6 @@ fn program(start: Start) -> Result<(), String> {
             if let Some(name) = new.resume.as_deref().and_then(|session| journal::named(new.agent, session)) {
                 head.set("title", name);
                 head.set(journal::NAMED, true);
-            }
-            // Opened again once its tab is gone, it goes on where it was:
-            // its conversation is in the home of this profile.
-            let through = agent_of(new.agent).map(|agent| crate::profiles::told(agent).profile).unwrap_or_default();
-            if !through.is_empty() {
-                head.set("through", through);
             }
             if let Some(copy) = &copy {
                 copy.mark(&mut head);
@@ -962,14 +939,7 @@ fn program(start: Start) -> Result<(), String> {
             // and Claude's own copy of its conversation up to that answer.
             let copy = copy_of(&mut new, &chat, &mut folder)?;
             let whole = whole.map(|(of, _)| drive::back::Fork::of_all(&of));
-            let mut head = J::obj()
-                .with("chat", chat.as_str())
-                .with("agent", "claude")
-                .with("name", "Claude Code")
-                .with("folder", folder.as_str())
-                .with("session", session.as_str())
-                .with("version", version!())
-                .with("created", js::now_ms());
+            let mut head = head_of(&chat, "claude", "Claude Code", &folder, &session);
             if let Some(fork) = &whole {
                 head.set("fork", fork.json());
             }
@@ -1025,6 +995,15 @@ fn program(start: Start) -> Result<(), String> {
     // the middle of it, it is not run again by itself.
     let driver = if again { drive::setup::Setup::again(driver, &talk) } else { drive::setup::Setup::before(driver, &talk.chat, setups) };
     shown(talk, driver, first, in_terminal)
+}
+
+/// The head of a new chat with `agent`, in `folder` and its conversation
+/// `session`. It says the profile too: opened again once its tab is gone, the
+/// chat goes on where it was, as its conversation is in the home of that one.
+fn head_of(chat: &str, agent: &str, name: &str, folder: &str, session: &str) -> J {
+    let head = J::obj().with("chat", chat).with("agent", agent).with("name", name).with("folder", folder).with("session", session).with("version", version!()).with("created", js::now_ms());
+    let through = agent_of(agent).map(|agent| crate::profiles::told(agent).profile).unwrap_or_default();
+    if through.is_empty() { head } else { head.with("through", through) }
 }
 
 /// Says where it is read why an agent did not begin.

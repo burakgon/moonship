@@ -16,7 +16,6 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-pub const MISSING: &str = "Codex is not installed on this computer.";
 pub const OLD: &str = "This Codex is too old to start as a chat. Update Codex, or start it as a Terminal.";
 pub const DOWN: &str = "Codex’s server did not start. Start Codex as a Terminal.";
 pub use crate::chat::failed::CODEX_SIGNED_OUT as SIGNIN;
@@ -107,7 +106,7 @@ impl Own {
     /// chosen, with every repository of the project. What it opens or begins
     /// there goes without the `names` of another project's variables.
     pub fn terminal(&self, folder: &str, thread: &str, names: &[String]) -> Result<Command, String> {
-        let program = crate::profiles::program(crate::agents::Agent::Codex).ok_or(MISSING)?;
+        let program = crate::profiles::needed(crate::agents::Agent::Codex)?;
         let mut command = crate::agents::command(&program);
         crate::codex::start::joins(&mut command, names);
         match (thread, &self.chosen.model) {
@@ -149,7 +148,7 @@ pub fn apart(folder: &str, server: Option<crate::sys::Pid>) -> Apart {
 /// is at work there.
 fn server() -> Result<PathBuf, String> {
     use crate::codex::login::{daemon, renew};
-    let program = crate::profiles::program(crate::agents::Agent::Codex).ok_or(MISSING)?;
+    let program = crate::profiles::needed(crate::agents::Agent::Codex)?;
     let codex = || {
         let mut command = crate::agents::command(&program);
         // Not the chat's: it outlives it, as it does Codex's own program, and

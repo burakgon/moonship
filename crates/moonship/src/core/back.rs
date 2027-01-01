@@ -640,7 +640,10 @@ impl Core {
         let theirs: Vec<String> = profile.iter().flat_map(|profile| profile.environment_with(through.extras)).map(|(name, _)| name).collect();
         let Some(program) = self.resumed(talk.command, with.argv, with.env, &theirs) else { return Came::Waits("Cannot start the shell. Check the settings on this computer.".into()) };
         let (Ok(folder) | Err(folder)) = talk.place;
-        match self.open_in(&program, &folder, with.env, None, workspace.as_deref(), profile.map(|_| through)) {
+        // A chat whose profile was removed is told its name: it is there to be
+        // read, and starts nothing.
+        let through = (profile.is_some() || with.profiles.gone(through.profile)).then_some(through);
+        match self.open_in(&program, &folder, with.env, None, workspace.as_deref(), through) {
             Ok(id) => {
                 self.returns(id, Some(talk.resume));
                 self.named_as(with, id)
@@ -660,7 +663,7 @@ impl Core {
         let Some(talk) = talk.filter(|talk| !talk.is_chat()) else { return Ok(None) };
         // Never through another account than its own.
         let through = crate::profiles::Through { profile: saved.profile(was.1), extras: saved.extras(was.1) };
-        let gone = through.profile.contains('@') && with.profiles.kept(through).is_none();
+        let gone = with.profiles.gone(through.profile);
         let why = if gone { Some(asleep::PROFILE_GONE) } else { talk.place.is_err().then_some(asleep::FOLDER_GONE) };
         if !talk.slept && why.is_none() {
             return Ok(None);

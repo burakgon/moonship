@@ -2220,6 +2220,10 @@
 "Its conversation is gone." = "Konuşması artık yok.";
 "%@ is not installed any more." = "%@ artık kurulu değil.";
 "Its profile was removed." = "Profili kaldırılmış.";
+"Its profile %@ was removed." = "%@ profili kaldırılmış.";
+"Its profile %1$@ cannot be read now: %2$@." = "%1$@ profili şu an okunamıyor: %2$@.";
+"Nothing is sent until it is there again, or until you continue with another agent." = "Profil yeniden eklenene ya da başka bir ajanla devam edene kadar hiçbir şey gönderilmez.";
+"They wait until its profile %@ is there again." = "%@ profili yeniden eklenene kadar beklerler.";
 "It said nothing for a minute." = "Bir dakika boyunca hiçbir şey söylemedi.";
 "Moonship's own program is not there any more." = "Moonship’in kendi programı artık yerinde değil.";
 "It ended without a word." = "Hiçbir şey söylemeden kapandı.";

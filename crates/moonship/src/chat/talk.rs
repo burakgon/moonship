@@ -471,6 +471,9 @@ pub struct Talk {
     /// for the chat to go on in the conversation its Terminal form held.
     sent_count: u64,
     taking_up: bool,
+    /// The profile its agent is had through, where nothing can go through that
+    /// now (`switched`).
+    profile_away: Option<crate::profiles::Away>,
     /// Whether the folder is in a Git repository, as found at the start:
     /// told in the hello where it is not, for a window to say why no
     /// checkpoint was kept (0.29).
@@ -787,6 +790,7 @@ impl Talk {
             pulls: pulls::Pulls::default(),
             sent_count: 0,
             taking_up: false,
+            profile_away: None,
             outside_git: false,
             helper: false,
             named: HashMap::new(),
@@ -1111,7 +1115,7 @@ impl Talk {
     /// whichever agent it is: it may hold another by the time the chat is
     /// back (parity). And while the chat waits to go on in that one.
     fn holds(&self) -> bool {
-        self.in_terminal() || self.taking_up || self.cold.compacts()
+        self.in_terminal() || self.taking_up || self.cold.compacts() || self.profile_away.is_some()
     }
 
     /// Nobody here sent what runs: it began by itself as work in the
@@ -1125,15 +1129,19 @@ impl Talk {
     /// with the turn under way where that holds them too, the nearer first.
     /// Back from the Terminal they still wait for the turn; the chat goes
     /// on in the conversation the Terminal began only once it is over.
-    fn held_by_form(&self) -> Option<&'static str> {
+    fn held_by_form(&self) -> Option<String> {
+        if let Some(away) = &self.profile_away {
+            return Some(format!("They wait until its profile {} is there again.", away.id));
+        }
         let turn = self.running.is_some();
-        match (self.in_terminal(), self.taking_up) {
+        let why = match (self.in_terminal(), self.taking_up) {
             (true, _) if turn => Some("They go once the chat is back from the Terminal and the turn under way is over."),
             (true, _) => Some("They go once the chat is back from the Terminal."),
             (false, true) if turn => Some("They go once the turn under way is over and the chat goes on in the conversation the Terminal began."),
             (false, true) => Some("They go once the chat goes on in the conversation the Terminal began."),
             (false, false) => None,
-        }
+        };
+        why.map(str::to_owned)
     }
 
     /// Messages wait for the chat to go on in the conversation its
@@ -1995,7 +2003,7 @@ impl Talk {
     /// The waiting messages that wait for the agent, or for a turn, alone:
     /// none while somebody changes one of them.
     fn unheld(&self) -> impl Iterator<Item = String> {
-        let lined = if self.leaves() || self.is_edited() || self.crosses() { Vec::new() } else { self.lined() };
+        let lined = if self.leaves() || self.is_edited() || self.crosses() || self.profile_away.is_some() { Vec::new() } else { self.lined() };
         lined.into_iter().filter(|id| self.held.is_none() || self.past.contains(id))
     }
 
@@ -2622,7 +2630,9 @@ impl Talk {
         let held = match self.told.str("held") {
             // A Helper's record says it, or what its start waits for first.
             told if self.helper || told.is_some() => told.map(str::to_owned),
-            _ => self.held.as_deref().or_else(|| self.held_by_form()).or(self.is_edited().then_some("edit")).map(str::to_owned).or_else(|| self.awaited()).or_else(|| self.held_by_return()),
+            // Nothing that is pressed has them go before that.
+            _ if self.profile_away.is_some() => self.held_by_form(),
+            _ => self.held.clone().or_else(|| self.held_by_form()).or_else(|| self.is_edited().then(|| "edit".to_owned())).or_else(|| self.awaited()).or_else(|| self.held_by_return()),
         };
         if let Some(held) = held.filter(|_| !self.lined().is_empty()).or_else(|| self.held_by_folder().then(|| moved::FOLDER.to_owned())) {
             state.set("held", held);
@@ -4045,6 +4055,9 @@ impl Talk {
         if self.leaves() {
             return Err(moved::ON_ITS_WAY.into());
         }
+        if let Some(away) = &self.profile_away {
+            return Err(away.why.clone());
+        }
         if self.is_edited() {
             return Err(before::CHANGED.into());
         }
@@ -4382,7 +4395,7 @@ mod tests {
         leaves: bool,
         /// It sleeps, and how often it was asked for.
         sleeps: bool,
-        woken: usize,
+        pub(in crate::chat::talk) woken: usize,
         /// It types in a Terminal, and tells as a message goes.
         types: bool,
         /// It keeps names of its conversations.

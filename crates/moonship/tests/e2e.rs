@@ -11028,6 +11028,27 @@ fn an_agent_starts_as_its_profile_says_wherever_it_is_started_and_goes_on_so_aft
     ms.wait_for_screen(&ids[0], |rows| rows.contains(&"after none nonenone"));
 }
 
+/// An agent whose profile was removed lies there after a restart and says so:
+/// it goes on in no other account.
+#[test]
+fn an_agent_whose_profile_was_removed_starts_in_no_other_account_after_a_reboot() {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/claude"), PROFILED.as_bytes());
+    assert_eq!(ms.ok(&["profiles", "add", "claude", "Work"]), "claude@work\n");
+    let id = ms.open(&["claude@work"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    let ran = || std::fs::read_to_string(ms.dir.join("home/ran")).unwrap_or_default();
+    let before = ran();
+    assert!(before.contains("profile=claude@work"), "{before}");
+    ms.ok(&["profiles", "remove", "claude@work"]);
+    ms.reboot();
+    let back = ms.ok(&["restore"]);
+    let back = back.trim();
+    let status = ms.ok(&["status"]);
+    assert!(status.lines().any(|line| line.starts_with(&format!("{back}\tasleep\t")) && line.ends_with("\tIt did not wake: Its profile was removed.")), "{status}");
+    assert_eq!(ran(), before);
+}
+
 #[test]
 fn a_start_takes_a_model_an_effort_and_arguments_of_its_own_which_are_that_starts_alone_and_never_the_profiles() {
     let ms = Moonship::with_agents();

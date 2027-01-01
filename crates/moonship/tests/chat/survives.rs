@@ -15,7 +15,7 @@ const FIELD: &str = "half a thought";
 /// Asks until there is an answer, as long as a busy computer may take, and
 /// says how long it waited for what where none came.
 #[track_caller]
-fn wait<T>(what: &str, mut ask: impl FnMut() -> Result<T, String>) -> T {
+pub(super) fn wait<T>(what: &str, mut ask: impl FnMut() -> Result<T, String>) -> T {
     let began = Instant::now();
     loop {
         match ask() {
@@ -26,7 +26,7 @@ fn wait<T>(what: &str, mut ask: impl FnMut() -> Result<T, String>) -> T {
     }
 }
 
-fn wanted(there: bool, seen: impl FnOnce() -> String) -> Result<(), String> {
+pub(super) fn wanted(there: bool, seen: impl FnOnce() -> String) -> Result<(), String> {
     if there { Ok(()) } else { Err(seen()) }
 }
 

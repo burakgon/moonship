@@ -31,12 +31,13 @@ impl Talk {
     /// Whether a copy of all of it can be made: its agent keeps a record of it
     /// that is copied whole, and something was said in it. One that is itself
     /// to begin as a copy has none yet, and a Helper's is not the person's to
-    /// have go on elsewhere.
+    /// have go on elsewhere. Where the record of one lies whose profile is
+    /// away nobody can tell.
     pub fn can_carry(&self) -> bool {
         let word = |key: &str| self.head.str(key).unwrap_or_default();
         let kept = crate::chat::carry::AGENTS.contains(&word("agent")) && !word("session").is_empty();
         let said = || self.entries.iter().any(|entry| entry.kind == "user" && !matches!(entry.item.as_ref().and_then(|item| item.str("state")), Some("waiting" | "sending" | "failed" | "unsure")));
-        kept && !self.helper && !self.head.flag("play") && super::super::drive::back::Fork::of(self.head.get("fork")).is_none() && self.begins().is_none() && said()
+        kept && self.profile_away.is_none() && !self.helper && !self.head.flag("play") && super::super::drive::back::Fork::of(self.head.get("fork")).is_none() && self.begins().is_none() && said()
     }
 
     /// Whether nothing of it changes while it is copied: nothing runs or asks.

@@ -408,6 +408,7 @@ What the agents of that table keep themselves is not read. A chat had here with 
 its journal for as long as that is kept, 30 days after its tab closed, with `"journal":true` and the chat's own id.
 `projects resume gemini CHAT chat` opens it as `moonship chat --open CHAT` does, through the profile it was had with:
 its agent loads the conversation, and where it cannot, the chat is there to be read and says that this one begins anew.
+Through a profile that was removed it is opened to be read, and nothing goes on in another account (0.62; `no-profile` below).
 Of the chats with an agent that lists its conversations itself, a journal adds only what that agent does not keep:
 Antigravity's answers, whose history has the person's words alone. No conversation is listed twice.
 
@@ -1353,6 +1354,12 @@ program's clock. One read back from a record that does not say has none.
             turn is `done`.
             `"of":"torn"` (0.52): a part of the agent's record that belongs here is no whole one, as where its disk was full:
             something is missing in this place, however much.
+            `"id":"no-profile"` (0.62): the profile its agent is had through was removed, or cannot be read. The
+            conversation is there to be read and its agent is not begun, in no other account either: "Its profile claude@work
+            was removed. Nothing is sent until it is there again, or until you continue with another agent.", a `failure`
+            `access` with `other-account`. What is written waits, `held` "They wait until its profile claude@work is there
+            again.". While a client is there the program looks for it every two seconds. Once it is there again it begins
+            anew with what that gives it, so a client's line ends there, and what waited goes at `go`.
             `"of":"no-folder"` (0.53, with that as its id): the conversation's `folder` is not there any more. Its action
             `look-again` looks at once. A client that can choose one sends `{"key","do":"act","id":"no-folder",
             "action":"folder","folder":PATH}`: the conversation goes on there, after the question of trust where that folder

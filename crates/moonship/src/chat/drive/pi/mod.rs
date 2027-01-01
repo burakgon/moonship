@@ -399,7 +399,7 @@ impl Pi {
             }
             self.after = None;
         }
-        let path = crate::profiles::program(Agent::Pi).ok_or("Pi is not installed on this computer.")?;
+        let path = crate::profiles::needed(Agent::Pi)?;
         let goes_back = self.back.as_ref().map(|_| crate::launch::adapter("pi-back", "mjs", include_str!("back.mjs"))).transpose()?;
         let mut command = crate::agents::command(&path);
         self.servers.none_yet();
@@ -1355,7 +1355,7 @@ impl Driver for Pi {
         self.ready = false;
         self.booted = None;
         self.pending.clear();
-        let path = crate::profiles::program(Agent::Pi).ok_or("Pi is not installed on this computer.")?;
+        let path = crate::profiles::needed(Agent::Pi)?;
         // Where its file stood: what is said there from now on comes back.
         let file = self.file.clone().filter(|f| f.is_file()).or_else(|| file::file_of(&self.session, &self.folder));
         let length = file.as_ref().and_then(|f| std::fs::metadata(f).ok()).map_or(0, |m| m.len());

@@ -7,6 +7,8 @@
 use super::*;
 use crate::chat::brief::{self, Of};
 use crate::chat::drive::back::Fork;
+use crate::chat::failed::{Failed, Kind};
+use crate::profiles::Away;
 
 /// Of the head: what it said of each agent that went on here before, by the
 /// profile it was had through.
@@ -16,9 +18,13 @@ const KEPT: &str = "agents";
 const HEARD: &str = "heard";
 /// Of the head: the profile of the agent there now, where another was before.
 const AS: &str = "as";
+/// The profile its agent is had through, where that is not the agent's own.
+const THROUGH: &str = "through";
 /// What the note is of.
 const AGENT: &str = "agent";
 pub const UNDO: &str = "undo-agent";
+/// The note that nothing goes through the profile of the agent here now.
+pub(super) const NO_PROFILE: &str = "no-profile";
 
 /// The members of a head that are its agent's.
 const OWN: [&str; 24] = [
@@ -134,7 +140,7 @@ impl Talk {
             .with("agent", next.agent.as_str())
             .with("name", next.name.as_str())
             .with(AS, next.profile.as_str())
-            .with("through", next.profile.as_str())
+            .with(THROUGH, next.profile.as_str())
             .with(HEARD, knows)
             .with(CARRY, carry.map_or(J::Null, J::Str))
             .with(KEPT, kept);
@@ -171,11 +177,38 @@ impl Talk {
     pub fn is_had_through(&mut self, profile: &str) {
         self.set_head(AS, J::from(profile));
     }
+
+    /// It says which profile that is, which a chat of before 0.62 does not.
+    pub fn says_its_profile(&mut self) {
+        let agent = self.head.str("agent").and_then(crate::chat::agent_of);
+        let through = agent.map(|agent| crate::profiles::told(agent).profile).unwrap_or_default();
+        if !through.is_empty() && self.head.get(AS).is_none() && self.head.get(THROUGH).is_none() {
+            self.set_head(THROUGH, J::from(through));
+        }
+    }
+
+    /// The profile its agent is had through is `away`, or there. Without it what
+    /// was said is there to be read, and what a person writes waits: it goes to
+    /// another account by their word alone.
+    pub fn profile_is(&mut self, away: Option<Away>) {
+        let text = away.as_ref().map(|away| format!("{} Nothing is sent until it is there again, or until you continue with another agent.", away.why));
+        self.profile_away = away;
+        let said = self.item(NO_PROFILE).map(|note| note.str("text").unwrap_or_default().to_owned());
+        match text {
+            Some(text) if said.as_ref() != Some(&text) => drop(self.put(Failed::new(Kind::Access, text).on(J::obj().with("id", NO_PROFILE)))),
+            None if said.is_some() => self.remove(&[NO_PROFILE.to_owned()]),
+            _ => {}
+        }
+    }
+
+    pub fn profile_away(&self) -> Option<&Away> {
+        self.profile_away.as_ref()
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Taker, Tried, person, talk};
+    use super::super::tests::{Taker, Tried, person, request, talk};
     use super::*;
 
     fn say(t: &mut Tried, d: &mut Taker, text: &str) {
@@ -235,6 +268,42 @@ mod tests {
         t.goes_on_with(&next("pi", "Pi"), "claude");
         let carry = word(&t, CARRY);
         assert!(carry.contains("Draw the orbit") && carry.contains("And a moon") && carry.contains("the person had with the agent"), "{carry}");
+    }
+
+    /// What was said is there to be read, the note says which profile is gone,
+    /// and nothing that waits goes, by itself or with a press.
+    #[test]
+    fn nothing_goes_while_the_profile_of_the_agent_is_away() {
+        let mut t = talk("profile-away");
+        let mut d = Taker::default();
+        t.head.set("agent", "claude");
+        say(&mut t, &mut d, "first");
+        let note = |t: &Tried| t.item(NO_PROFILE).map(|note| format!("{} [{}]", note.str("text").unwrap(), note.get("action").and_then(|action| action.str("id")).unwrap_or_default()));
+        let away = Away { id: "claude@work".into(), why: "Its profile claude@work was removed.".into() };
+        t.profile_is(Some(away.clone()));
+        t.profile_is(Some(away.clone()));
+        assert_eq!(note(&t).as_deref(), Some("Its profile claude@work was removed. Nothing is sent until it is there again, or until you continue with another agent. [other-account]"));
+        let asks = |t: &mut Tried, d: &mut Taker, line: &str| request(&t.request(&person(), &request(line), d));
+        let sent = asks(&mut t, &mut d, r#"{"key":"a","do":"send","when":"now","text":"second"}"#);
+        assert!(sent.flag("ok"), "{sent:?}");
+        t.rouse(&mut d);
+        asks(&mut t, &mut d, r#"{"key":"b","do":"go"}"#);
+        let now = J::obj().with("key", "c").with("do", "now").with("id", sent.str("id").unwrap());
+        assert_eq!(asks(&mut t, &mut d, &now.text()).str("error"), Some("Its profile claude@work was removed."));
+        t.next(&mut d);
+        assert_eq!((d.sent.len(), d.woken, t.queue().len()), (1, 0, 1));
+        const WAIT: Option<&str> = Some("They wait until its profile claude@work is there again.");
+        assert_eq!(t.state().str("held"), WAIT);
+        // The next program says so too, with the way out of it, and a restart is
+        // not what they wait for.
+        let (said, mut t) = (note(&t), t.again());
+        assert_eq!(note(&t), said);
+        t.profile_is(Some(away));
+        assert_eq!((note(&t), t.state().str("held")), (said, WAIT));
+        t.profile_is(None);
+        asks(&mut t, &mut d, r#"{"key":"d","do":"go"}"#);
+        t.next(&mut d);
+        assert_eq!((note(&t), d.sent.len()), (None, 2));
     }
 
     #[test]

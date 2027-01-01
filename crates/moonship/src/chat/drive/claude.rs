@@ -518,7 +518,7 @@ impl Claude {
             }
             self.after = None;
         }
-        let path = crate::profiles::program(crate::agents::Agent::Claude).ok_or("Claude Code is not installed on this computer.")?;
+        let path = crate::profiles::needed(crate::agents::Agent::Claude)?;
         // Claude keeps its transcript once a message went: from then on it
         // is resumed, and `--session-id` would collide (orca.md, trap 2).
         // Resumed once Claude has taken a message of it, which the journal
@@ -2340,7 +2340,7 @@ impl Driver for Claude {
         // Only once this agent is proven gone does the other start.
         self.rest();
         self.guesses_no_more();
-        let path = crate::profiles::program(crate::agents::Agent::Claude).ok_or("Claude Code is not installed on this computer.")?;
+        let path = crate::profiles::needed(crate::agents::Agent::Claude)?;
         let mut command = crate::agents::command(&path);
         let words = profile_words();
         // The person's MCP servers, before every other word.

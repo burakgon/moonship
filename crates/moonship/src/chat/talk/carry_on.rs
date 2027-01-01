@@ -372,16 +372,22 @@ fn without_compact(mut item: J) -> Option<J> {
     Some(item)
 }
 
-/// Whether a note tells why a turn failed, with what helps.
+/// Whether a note tells why a turn failed. The one of a profile that is away is
+/// of no turn: it stands, with what helps, for as long as that is so.
+fn failed(item: &J) -> bool {
+    item.get("failure").is_some() && item.str("id") != Some(super::switched::NO_PROFILE)
+}
+
+/// Whether it does, with what helps.
 fn helps(item: &J) -> bool {
-    item.get("failure").is_some() && (item.get("action").is_some() || item.get("actions").is_some())
+    failed(item) && (item.get("action").is_some() || item.get("actions").is_some())
 }
 
 /// Whether a note has a button of ours, or tells why a turn failed with what
 /// helps.
 fn offers(item: &J) -> bool {
     let action = item.get("action").and_then(|action| action.str("id"));
-    action.is_some_and(|id| item.get("failure").is_some() || [GO, COMPACT].contains(&id))
+    action.is_some_and(|id| failed(item) || [GO, COMPACT].contains(&id))
 }
 
 #[cfg(test)]
