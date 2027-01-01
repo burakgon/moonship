@@ -115,7 +115,10 @@ fn a_page_that_is_not_there_yet_opens_once_it_is_and_one_that_is_gone_says_so() 
     app.click(CARD);
     std::thread::sleep(std::time::Duration::from_millis(300));
     std::fs::write(drawn(&host), "<h1>Latency</h1>").unwrap();
+    // Nothing else moves in the window meanwhile.
+    let written = std::time::Instant::now();
     nth(&mut app, 1);
+    assert!(written.elapsed() < std::time::Duration::from_secs(40), "it was asked for again only as something else was drawn: {:?}", written.elapsed());
     app.click(&format!("tab {id}"));
     see(&mut app, " Latency by region | Page | Open\n");
     // Its agent is done with the answer, and the page is gone.

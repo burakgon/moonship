@@ -1110,6 +1110,8 @@ impl Talk {
     /// Takes what the line heard; whether anything changed.
     pub fn poll(&mut self) -> bool {
         self.ask_find();
+        // Nothing may be drawn while a page is not there yet.
+        self.pages_later();
         // A picture made meanwhile is drawn; what was copied is a button
         // again.
         let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on() | self.ring_goes() | self.turns_stand() | self.earlier_stands() | self.files_read();
@@ -1486,7 +1488,6 @@ impl Talk {
         self.placed(self.origin(frame, height) - f64::from(frame.feed.y) / frame.scale, end);
         self.near(room);
         self.ask_paths(room);
-        self.pages_later();
         (height, end)
     }
 
