@@ -53,7 +53,7 @@ pub fn why(path: &Path, e: &io::Error) -> String {
 /// What the Core and its Keeper keep beside `restore`, by their names after it
 /// or beside it, and the folders there.
 const AFTER: [&str; 9] = ["", ".projects", ".projects.names", ".projects.order", ".projects.repositories", ".projects.ports", ".projects.settings", ".turned", ".started"];
-const BESIDE: [&str; 10] = ["list", "list-kept", "notifications", "alerts", "sign-ins", "updates", "replaced", "before", "fell", "keeper.lock"];
+const BESIDE: [&str; 10] = ["list", "list-kept", "notifications", "alerts", "sign-ins", "updates", "exchanged", "before", "fell", "keeper.lock"];
 const FOLDERS: [&str; 5] = ["chats", "asleep", "turns", "temporary", "windows"];
 
 /// Sees to it that each of the files that the Core keeps beside the one at

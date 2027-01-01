@@ -10,7 +10,7 @@
 //! fail ([`begins`]), and the third that none came up of gives the place back.
 //! Of a Core the Keeper sees it: it begins the one that was set aside, which
 //! goes to its place first. What of it has to be known by the next process is
-//! one file beside the layout, `replaced`, with a note for each place.
+//! one file beside the layout, `exchanged`, with a note for each place.
 
 use super::shared::{Lock, minute};
 use super::Version;
@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 /// The program in an app or a package, from the folder of that.
 const PROGRAM: &str = if cfg!(target_os = "macos") { "Contents/MacOS/moonship" } else { "bin/moonship" };
 /// The file with the notes, beside the layout, and the most that is read of it.
-const NAME: &str = "replaced";
+const NAME: &str = "exchanged";
 const MOST: u64 = 64 << 10;
 /// The start of an App that none before came up of: it gives its place back.
 const LAST: u32 = 3;

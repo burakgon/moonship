@@ -16314,7 +16314,7 @@ fn an_app_that_cannot_be_put_in_its_place_leaves_the_one_there_as_it_is() {
     assert_eq!(bundle_version(&installed), version!());
     let left: Vec<_> = std::fs::read_dir(&applications).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(left, ["Moonship.app"], "{said}");
-    assert!(!ms.dir.join("state/replaced").exists(), "{said}");
+    assert!(!ms.dir.join("state/exchanged").exists(), "{said}");
 }
 
 #[cfg(target_os = "macos")]

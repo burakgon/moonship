@@ -249,7 +249,7 @@ fn an_update_that_is_cut_at_any_step_leaves_a_moonship_that_runs_and_is_done_aga
     let (falls, whole) = (server.ms.dir.join("falls"), server.program.parent().unwrap().parent().unwrap());
     let update = || server.command(&["update"]).env("MOONSHIP_TEST_FALL", &falls).output().unwrap();
     for step in 1.. {
-        for file in ["replaced", "replaced.flushed", "before", "fell"] {
+        for file in ["exchanged", "exchanged.flushed", "before", "fell"] {
             let _ = std::fs::remove_file(server.ms.dir.join("state").join(file));
         }
         std::fs::remove_dir_all(whole).unwrap();

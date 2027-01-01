@@ -53,11 +53,11 @@ impl Home {
     fn notes(&self, version: &str, before: &str) {
         let text = format!(r#"{{"places":[{{"place":"{}","version":"{version}","before":"{before}","aside":"{}"}}]}}"#, self.place.display(), self.aside.display());
         std::fs::create_dir_all(self.ms.dir.join("state")).unwrap();
-        std::fs::write(self.ms.dir.join("state/replaced"), text).unwrap();
+        std::fs::write(self.ms.dir.join("state/exchanged"), text).unwrap();
     }
 
     fn noted(&self) -> String {
-        std::fs::read_to_string(self.ms.dir.join("state/replaced")).unwrap_or_default()
+        std::fs::read_to_string(self.ms.dir.join("state/exchanged")).unwrap_or_default()
     }
 
     fn fell(&self) -> String {
@@ -144,7 +144,7 @@ fn the_app_says_that_a_version_gave_its_place_back_to_it() {
     let home = Home::new(NEXT, version!());
     app(&home.place, 0);
     let noted = home.noted().replace(r#""aside""#, r#""stage":"fell","aside""#);
-    std::fs::write(home.ms.dir.join("state/replaced"), noted).unwrap();
+    std::fs::write(home.ms.dir.join("state/exchanged"), noted).unwrap();
     let mut window = AppWindow::attend(&mut home.command(&home.place, &["app", "--control"]));
     let says = format!("Moonship 99.0.0 could not start on this computer, so this is {} again.", this());
     let deadline = patience();
