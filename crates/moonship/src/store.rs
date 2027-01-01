@@ -199,6 +199,16 @@ pub fn free_aside(path: &Path) -> PathBuf {
     (1u32..).map(|n| beside(path, &format!(".aside-{n}"))).find(|to| to.symlink_metadata().is_err()).unwrap_or_default()
 }
 
+/// The one of them that what is at `path` has by now.
+fn has_aside(path: &Path) -> Option<PathBuf> {
+    let is = path.metadata().ok()?;
+    let same = |other: &std::fs::Metadata, to: &Path| {
+        let copy = || other.is_file() && other.len() == is.len() && std::fs::read(path).is_ok_and(|bytes| std::fs::read(to).is_ok_and(|copy| copy == bytes));
+        (other.dev(), other.ino()) == (is.dev(), is.ino()) || copy()
+    };
+    (1u32..).map(|n| beside(path, &format!(".aside-{n}"))).map_while(|to| to.symlink_metadata().ok().map(|other| (other, to))).find_map(|(other, to)| same(&other, &to).then_some(to))
+}
+
 impl Store {
     pub fn new(path: impl Into<PathBuf>) -> Store {
         Store { path: path.into(), most: MOST, twice: false, quick: false, theirs: false }
@@ -313,12 +323,19 @@ impl Store {
     }
 
     /// Gives what it holds another name beside its own, which is told: for what
-    /// reads as nothing, before it is begun anew.
+    /// reads as nothing, before it is begun anew. One is enough: a disk that
+    /// refuses what was to come next is asked again, some of it more than once
+    /// a second, and each time for this first.
     pub fn aside(&self) -> Result<PathBuf, Trouble> {
         let path = self.itself()?;
+        if let Some(has) = has_aside(&path) {
+            return Ok(has);
+        }
         let free = free_aside(&path);
-        // Not every file system gives a file two names.
-        let kept = fall::step("put aside", &path).and_then(|()| std::fs::hard_link(&path, &free).or_else(|_| std::fs::copy(&path, &free).map(drop)));
+        // Not every file system gives a file two names. Of a copy that found no
+        // room nothing stays.
+        let copied = || std::fs::copy(&path, &free).map(drop).inspect_err(|_| drop(std::fs::remove_file(&free)));
+        let kept = fall::step("put aside", &path).and_then(|()| std::fs::hard_link(&path, &free).or_else(|_| copied()));
         kept.map(|()| free).map_err(|e| Trouble::new(&self.path, Why::Unwritten(words(&e))))
     }
 
@@ -737,7 +754,14 @@ mod tests {
         assert_eq!(holds(&store), "one\n");
         let aside = store.aside().unwrap();
         assert_eq!((aside.clone(), std::fs::read(&aside).unwrap()), (lab.join("notes.aside-1"), b"one\n".to_vec()));
+        // It has that one from then on, also where that is a copy.
+        assert_eq!(store.aside().unwrap(), aside);
+        std::fs::remove_file(&aside).unwrap();
+        std::fs::copy(store.path(), &aside).unwrap();
+        assert_eq!(store.aside().unwrap(), aside);
+        add(&store, "two").unwrap();
         assert_eq!(store.aside().unwrap(), lab.join("notes.aside-2"));
+        assert_eq!(std::fs::read(&aside).unwrap(), b"one\n");
         std::fs::remove_dir_all(lab).unwrap();
     }
 

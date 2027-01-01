@@ -1738,6 +1738,29 @@ mod tests {
         );
     }
 
+    /// A disk may take nothing more for hours, and is asked three times a
+    /// second.
+    #[test]
+    fn a_damaged_file_has_one_other_name_however_often_the_disk_refuses_the_next() {
+        let folder = own("one-aside");
+        let place = folder.join("store");
+        let book = Book { notes: vec![file_note(3, "First"), file_note(9, "Last")], ..Book::default() };
+        let whole = encode(&book, &["local".to_owned(), "/tmp/orbit".to_owned()]);
+        let cut = &whole[..whole.len() - 9];
+        std::fs::write(&place, cut).unwrap();
+        // Nothing can be begun under the name that each new one has first.
+        let partial = place.with_extension(std::process::id().to_string());
+        std::fs::create_dir(&partial).unwrap();
+        with(&place, |book| book.notes.push(file_note(20, "Another")));
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let asides = || std::fs::read_dir(&*folder).unwrap().flatten().filter(|file| file.file_name().to_string_lossy().contains(".aside-")).count();
+        assert_eq!((asides(), std::fs::read(&place).unwrap() == cut), (1, true));
+        std::fs::remove_dir(&partial).unwrap();
+        assert_eq!(on_disk(&place).0.iter().map(|note| note.body.as_str()).collect::<Vec<_>>(), ["First", "Another"]);
+        assert_eq!((asides(), std::fs::read(folder.join("store.aside-1")).unwrap() == cut), (1, true));
+        forget(&folder);
+    }
+
     #[test]
     fn what_was_left_beside_the_file_goes_once_the_file_has_it() {
         let _alone = alone();
