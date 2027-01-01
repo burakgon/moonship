@@ -47,16 +47,25 @@ impl Core {
         let (known, t) = (self.claudes.get(&id), self.terminals.get(&id)?);
         let lives = known.filter(|known| known.lives());
         let runs = !t.ended && t.exit_status.is_none() && t.asleep().is_none() && (t.typed.agent == Some(Agent::Claude) || self.layout.program(id) == Agent::Claude.name());
-        // One that ended is kept for its grace, should the computer go down.
-        let Some(pid) = lives.map(|known| known.pid).or_else(|| runs.then(|| Self::front_of(t.pid).and_then(claude::in_front)).flatten()) else { return known.cloned() };
+        // Of two it is the one in front, where Ctrl-Z stopped the other. And one
+        // that ended is kept for its grace, should the computer go down.
+        let front = || runs.then(|| Self::front_of(t.pid).and_then(claude::in_front)).flatten();
+        let stands = |known: &&Found| sys::process(known.pid).is_some_and(|process| process.group == process.foreground);
+        let Some(pid) = lives.filter(stands).map(|known| known.pid).or_else(front).or(lives.map(|known| known.pid)) else { return known.cloned() };
         // One that tells by itself knows best.
         if self.layout.resume(id, pid).is_some() {
             return None;
         }
-        let home = lives.map(|known| known.home.clone()).or_else(|| claude::home_of(pid))?;
+        let same = lives.filter(|known| known.pid == pid);
+        let home = same.map(|known| known.home.clone()).or_else(|| claude::home_of(pid))?;
         // One that left its own to the background, or wrote nothing down yet.
         let Some(session) = claude::own_session(pid, &home).filter(|session| !session.background && !session.left()) else { return known.cloned() };
-        let kept = lives.is_some_and(|known| known.kept && known.session == session.id) || crate::chat::claude_record(&home, &session.id).is_some();
+        let kept = same.is_some_and(|known| known.kept && known.session == session.id) || crate::chat::claude_record(&home, &session.id).is_some();
+        // Where nothing was said in it yet, the other is what there is to come
+        // back to.
+        if !kept && same.is_none() && lives.is_some_and(|known| known.kept) {
+            return known.cloned();
+        }
         Some(Found { pid, started: sys::process(pid)?.started, home, session: session.id, folder: session.folder, kept })
     }
 

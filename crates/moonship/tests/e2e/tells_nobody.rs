@@ -178,3 +178,28 @@ fn a_claude_code_in_which_nothing_was_said_is_there_again() {
     fs::remove_dir(home.join("session-env").join(b)).unwrap();
     assert_eq!(back(&ms).1, [again(a), format!("No conversation found with session ID: {b}")]);
 }
+
+/// Somebody stops one with Ctrl-Z and begins another in the same tab: that is
+/// the one they work in, until they go back to the first.
+#[test]
+fn of_two_in_one_tab_the_one_in_front_comes_back() {
+    let ms = lab();
+    let [a, b, ..] = IDS;
+    let id = typed(&ms, &format!("claude {a}"));
+    say(&ms, &id, "the first");
+    keeps(&ms, &[a], &[]);
+    ms.ok(&["write", &id, "\u{1a}"]);
+    ms.wait_for_screen(&id, at_prompt);
+    keeps(&ms, &[a], &[]);
+    ms.ok(&["write", &id, &format!("claude {b}\r")]);
+    shows(&ms, &id, &format!("reported {b}"));
+    say(&ms, &id, "the second");
+    keeps(&ms, &[b], &[a]);
+    ms.ok(&["write", &id, "\u{4}"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["write", &id, "fg\r"]);
+    say(&ms, &id, "the first again");
+    keeps(&ms, &[a], &[b]);
+    ms.reboot();
+    assert_eq!(back(&ms).1, [again(a)]);
+}
