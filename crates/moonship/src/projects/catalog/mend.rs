@@ -84,15 +84,18 @@ fn rest(n: usize, bytes: &[u8]) -> Option<Vec<u8>> {
     Some(kept.encode()).filter(|rest| rest != bytes)
 }
 
+/// Whether another version wrote file `n`: it has another number, or is larger
+/// than any of this one's, and nothing is missing at its end. That stays as it
+/// is, and all else that does not read is damaged ([`mend`]).
+fn of_another(n: usize, bytes: &[u8]) -> bool {
+    !bytes.is_empty() && whole(n, bytes) && (bytes.len() > MAX_BYTES || bytes.get(4) != Some(&VERSION))
+}
+
 /// The list at `list` and what stands beside it, each with what tells whether it
 /// says something to this version. One that is damaged is put right, and the
 /// person's own repositories are moved from where they once were kept.
 pub(super) fn kept_files(list: &Path) -> Vec<KeptFile> {
-    let kept = |n: usize| KeptFile {
-        path: beside(list, FILES[n]),
-        most: if n == REPOSITORIES { theirs::MOST } else { MAX_BYTES } as u64,
-        reads: Box::new(move |bytes| bytes.is_empty() || !whole(n, bytes) || reads(n, bytes) || n == REPOSITORIES && theirs::is(bytes)),
-    };
+    let kept = |n: usize| KeptFile { path: beside(list, FILES[n]), most: u32::MAX.into(), reads: Box::new(move |bytes| !of_another(n, bytes)) };
     (0..FILES.len()).map(kept).collect()
 }
 
@@ -147,10 +150,10 @@ pub(super) fn mend(list: &Path) -> Result<Mended, PathBuf> {
             Ok(Some(bytes)) if !whole(n, &bytes) || bytes.is_empty() && flushed(n).is_some_and(|copy| !copy.is_empty()) => Found::Damaged(bytes),
             Ok(Some(bytes)) if rest(n, &bytes).is_some() => Found::Damaged(bytes),
             Ok(Some(bytes)) if reads(n, &bytes) => Found::Whole(bytes),
-            // What follows the rows goes on without what another version wrote,
-            // which stays. All five begin with one number, as others of ours do:
-            // what has that one and does not read is not what belongs there.
-            Ok(Some(bytes)) if n > NAMES && bytes.get(4) == Some(&VERSION) => Found::Damaged(bytes),
+            // All five begin with one number, as others of ours do: what has
+            // that one and does not read is not what belongs there. What follows
+            // the rows goes on without what another version wrote.
+            Ok(Some(bytes)) if !of_another(n, &bytes) => Found::Damaged(bytes),
             Ok(Some(bytes)) if n > NAMES => Found::Whole(bytes),
             Err(e) if e.kind() == io::ErrorKind::FileTooLarge => Found::Lost,
             Err(_) if n > NAMES => Found::Closed,
@@ -533,6 +536,21 @@ mod tests {
             private(&at(&lab, file), &later);
             let catalog = opened(&lab);
             assert!(catalog.mended.is_none() && ids(&catalog) == ['a', 'b', 'c'] && held(&lab, file) == Some(later), "{file}");
+        }
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// It is asked before it takes over, while the one that runs still can.
+    #[test]
+    fn what_the_next_version_would_put_right_does_not_keep_it_away() {
+        let lab = of_a_person("mend-next");
+        let (files, all) = (kept_files(&at(&lab, "")), FILES.map(|file| held(&lab, file).unwrap()));
+        let takes = |n: usize, bytes: &[u8]| bytes.len() as u64 <= files[n].most && (files[n].reads)(bytes);
+        let whole = |len: usize, version: u8| [&(len as u32).to_le_bytes()[..], &vec![version; len]].concat();
+        for (n, file) in FILES.iter().enumerate() {
+            let damaged = [Vec::new(), all[n][..9].to_vec(), vec![b'x'; 70 << 20]];
+            assert!(all.iter().chain(&damaged).all(|bytes| takes(n, bytes)), "{file:?}");
+            assert!(!takes(n, &whole(1, VERSION + 1)) && !takes(n, &whole(MAX_BYTES, VERSION)), "{file:?}");
         }
         std::fs::remove_dir_all(lab).unwrap();
     }
