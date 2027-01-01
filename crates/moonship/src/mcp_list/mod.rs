@@ -7,7 +7,8 @@
 //! may hold keys, which leave it only for the program or the service they are
 //! for, and for the eye that is pressed on one. What an agent is given names
 //! a server and its revision, never a value (`given`). A file that does not
-//! read is never taken for an empty list, and never written over.
+//! read is never taken for an empty list, and never written over; an entry of
+//! it that does not read costs no other one (`Unread`).
 //!
 //! `asked` answers a window, a phone and the command line, in the types of
 //! `told`; `paste` makes a server of what its maker's page gives, and
@@ -30,6 +31,8 @@ pub mod told;
 pub mod written;
 
 use crate::chat::js::J;
+use crate::store::{New, Store};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -132,6 +135,28 @@ pub struct Server {
     other: Vec<(String, J)>,
 }
 
+/// An entry of the file that is no server this Moonship can read. It stays as
+/// it stands, in its place, until the person mends it or takes it out, and the
+/// agents get the others.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unread {
+    /// What the list calls it: what it calls itself, where nothing else there is
+    /// called so, and else a name made of what it holds.
+    pub name: String,
+    /// Why it does not read, as “it has no command and no address”.
+    pub why: String,
+    /// How many servers stand before it.
+    before: usize,
+    holds: J,
+}
+
+impl Unread {
+    /// Whether it is the entry of the server called `name`.
+    fn is(&self, name: &str) -> bool {
+        self.holds.str("name").is_some_and(|own| own.eq_ignore_ascii_case(name))
+    }
+}
+
 /// An entry Moonship wrote into an agent's own list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Written {
@@ -167,11 +192,15 @@ pub struct Refused {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct List {
     pub servers: Vec<Server>,
+    pub unread: Vec<Unread>,
     /// Whether Moonship may add its entries to an agent's own list; none
     /// where nobody was asked.
     pub own: BTreeMap<String, bool>,
     pub written: Vec<Written>,
     pub refused: Vec<Refused>,
+    /// The answers and the entries that do not read, which stay as they are.
+    own_unread: Vec<(String, J)>,
+    written_unread: Vec<J>,
     /// What a later Moonship wrote beside them.
     other: Vec<(String, J)>,
 }
@@ -331,11 +360,12 @@ impl Server {
     /// A server as the file has it, or why that is none.
     fn read(value: &J) -> Result<Server, String> {
         let words = |key: &str| -> Result<Vec<String>, String> {
-            match value.get(key) {
-                None => Ok(Vec::new()),
-                Some(J::Arr(words)) => words.iter().map(|word| word.as_str().map(str::to_owned).ok_or_else(|| format!("its {key} are words"))).collect(),
-                Some(_) => Err(format!("its {key} are a list of words")),
-            }
+            let all = match value.get(key) {
+                None => Some(Vec::new()),
+                Some(J::Arr(words)) => words.iter().map(|word| word.as_str().map(str::to_owned)).collect(),
+                Some(_) => None,
+            };
+            all.ok_or_else(|| format!("“{key}” is no list of words"))
         };
         let name = value.str("name").ok_or("it has no name")?;
         let runs = match (value.get("command"), value.str("url")) {
@@ -348,7 +378,7 @@ impl Server {
         server.values = match value.get(server.values_are()) {
             None => Vec::new(),
             Some(J::Obj(members)) => members.iter().map(|(name, value)| value.as_str().map(|value| (name.clone(), value.to_owned())).ok_or_else(|| format!("the value of {name} is no text"))).collect::<Result<_, String>>()?,
-            Some(_) => return Err(format!("its {} are names with a value each", server.values_are())),
+            Some(_) => return Err(format!("“{}” has no names with a value each", server.values_are())),
         };
         server.hidden = words("hidden")?;
         server.off = words("off")?;
@@ -425,27 +455,36 @@ impl List {
         }
         let mut list = List::default();
         let Some(J::Arr(servers)) = value.get("servers") else { return Err("it has no servers".into()) };
-        for (at, server) in servers.iter().enumerate() {
-            let which = || server.str("name").filter(|name| check_name(name).is_ok()).map_or_else(|| format!("number {}", at + 1), str::to_owned);
-            let server = Server::read(server).map_err(|why| format!("its server {} does not read ({})", which(), why.trim_end_matches('.')))?;
-            if list.of(&server.name).is_some() {
-                return Err(format!("{} is there twice", server.name));
+        for holds in servers {
+            let server = Server::read(holds).and_then(|server| match list.of(&server.name) {
+                Some(known) => Err(format!("there is another “{}” before it", known.name)),
+                None if list.servers.len() >= MOST => Err(format!("{MOST} servers stand before it, and a list has no more")),
+                None => Ok(server),
+            });
+            match server {
+                Ok(server) => list.servers.push(server),
+                Err(why) => list.unread.push(Unread { name: String::new(), why, before: list.servers.len(), holds: holds.clone() }),
             }
-            list.servers.push(server);
         }
-        if list.servers.len() > MOST {
-            return Err(format!("it has more than {MOST} servers"));
+        for at in 0..list.unread.len() {
+            let holds = &list.unread[at].holds;
+            let own = holds.str("name").filter(|name| !name.is_empty() && name.len() <= LONGEST_NAME && !name.chars().any(char::is_control) && !list.has(name));
+            list.unread[at].name = own.map_or_else(|| format!("entry-{}", &written::digest(holds)[..4]), str::to_owned);
         }
         for (agent, answer) in value.get("own").map(J::members).unwrap_or_default() {
             match answer.as_str() {
-                Some("yes") => list.own.insert(agent.clone(), true),
-                Some("no") => list.own.insert(agent.clone(), false),
-                _ => return Err(format!("the answer for {agent} is yes or no")),
-            };
+                Some("yes") => drop(list.own.insert(agent.clone(), true)),
+                Some("no") => drop(list.own.insert(agent.clone(), false)),
+                _ => list.own_unread.push((agent.clone(), answer.clone())),
+            }
         }
         for entry in value.arr("written") {
-            let text = |key: &str| entry.str(key).map(str::to_owned).ok_or("an entry it wrote does not read");
-            list.written.push(Written { agent: text("agent")?, home: text("home")?, name: text("name")?, revision: entry.num("revision").ok_or("an entry it wrote does not read")? as u32, digest: text("digest")? });
+            let text = |key: &str| entry.str(key).map(str::to_owned);
+            let read = || Some(Written { agent: text("agent")?, home: text("home")?, name: text("name")?, revision: entry.num("revision")? as u32, digest: text("digest")? });
+            match read() {
+                Some(written) => list.written.push(written),
+                None => list.written_unread.push(entry.clone()),
+            }
         }
         for row in value.arr("refused") {
             let text = |key: &str| row.str(key).unwrap_or_default().to_owned();
@@ -457,10 +496,14 @@ impl List {
 
     /// The file's text.
     pub fn text(&self) -> String {
-        let written = self.written.iter().map(|entry| J::obj().with("agent", &entry.agent).with("home", &entry.home).with("name", &entry.name).with("revision", u64::from(entry.revision)).with("digest", &entry.digest)).collect::<Vec<_>>();
-        let mut list = J::obj().with("mcp", VERSION).with("servers", self.servers.iter().map(Server::json).collect::<Vec<_>>());
-        list.set("own", J::Obj(self.own.iter().map(|(agent, yes)| (agent.clone(), J::from(if *yes { "yes" } else { "no" }))).collect()));
-        list.set("written", written);
+        let written = self.written.iter().map(|entry| J::obj().with("agent", &entry.agent).with("home", &entry.home).with("name", &entry.name).with("revision", u64::from(entry.revision)).with("digest", &entry.digest));
+        let mut servers = self.servers.iter().map(Server::json).collect::<Vec<_>>();
+        // The last one first, as each puts those behind it further back.
+        self.unread.iter().rev().for_each(|one| servers.insert(one.before, one.holds.clone()));
+        let mut list = J::obj().with("mcp", VERSION).with("servers", servers);
+        let own = self.own.iter().map(|(agent, yes)| (agent.clone(), J::from(if *yes { "yes" } else { "no" })));
+        list.set("own", J::Obj(own.chain(self.own_unread.iter().filter(|(agent, _)| !self.own.contains_key(agent)).cloned()).collect()));
+        list.set("written", written.chain(self.written_unread.iter().cloned()).collect::<Vec<_>>());
         if !self.refused.is_empty() {
             let refused = self.refused.iter().map(|row| J::obj().with("agent", &row.agent).with("home", &row.home).with("name", &row.name).with("why", &row.why).with("fixed", row.fixed).with("due", &row.due)).collect::<Vec<_>>();
             list.set("refused", refused);
@@ -476,6 +519,25 @@ impl List {
         self.servers.iter().find(|server| server.name.eq_ignore_ascii_case(name))
     }
 
+    /// Whether anything in it is called `name`.
+    fn has(&self, name: &str) -> bool {
+        self.of(name).is_some() || self.unread.iter().any(|one| one.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Why `of` has no server called `name`.
+    pub fn gone(&self, name: &str) -> String {
+        match self.unread.iter().find(|one| one.name.eq_ignore_ascii_case(name)) {
+            Some(one) => format!("“{}” in your list does not read. Mend it in its file, or remove it.", one.name),
+            None => gone(name),
+        }
+    }
+
+    /// Whether an agent keeps the entry of this name that it was given before:
+    /// it is that of a server which does not read now.
+    pub fn waits(&self, name: &str) -> bool {
+        self.of(name).is_none() && self.unread.iter().any(|one| one.is(name))
+    }
+
     /// Whether the agent called `agent` is to have `server`: one that reads
     /// only a list of its own (`own`), once a person said yes to that.
     pub fn gives(&self, server: &Server, agent: &str, own: bool) -> bool {
@@ -487,15 +549,16 @@ impl List {
         self.own.get(agent) == Some(&true) || self.written.iter().map(|entry| &entry.agent).chain(self.refused.iter().map(|row| &row.agent)).any(|known| known == agent)
     }
 
-    fn of_mut(&mut self, name: &str) -> Result<&mut Server, String> {
-        self.servers.iter_mut().find(|server| server.name.eq_ignore_ascii_case(name)).ok_or_else(|| gone(name))
+    /// Where the server called `name` stands.
+    fn at(&self, name: &str) -> Result<usize, String> {
+        self.servers.iter().position(|server| server.name.eq_ignore_ascii_case(name)).ok_or_else(|| self.gone(name))
     }
 
     /// Puts another server into it.
     pub fn add(&mut self, server: Server) -> Result<(), String> {
         server.check()?;
-        if let Some(known) = self.of(&server.name) {
-            return Err(taken(&known.name));
+        if self.has(&server.name) {
+            return Err(taken(self.of(&server.name).map_or(&server.name, |known| &known.name)));
         }
         if self.servers.len() >= MOST {
             return Err(format!("A list has up to {MOST} servers."));
@@ -509,13 +572,13 @@ impl List {
     /// signed in goes with what it was found of.
     pub fn set(&mut self, name: &str, revision: u32, mut server: Server) -> Result<(), String> {
         server.check()?;
-        let at = self.servers.iter().position(|known| known.name.eq_ignore_ascii_case(name)).ok_or_else(|| gone(name))?;
+        let at = self.at(name)?;
         let known = &self.servers[at];
         if known.revision != revision {
             return Err(changed_elsewhere(&known.name));
         }
-        if let Some(other) = self.servers.iter().enumerate().find(|(other, known)| *other != at && known.name.eq_ignore_ascii_case(&server.name)) {
-            return Err(taken(&other.1.name));
+        if !known.name.eq_ignore_ascii_case(&server.name) && self.has(&server.name) {
+            return Err(taken(self.of(&server.name).map_or(&server.name, |other| &other.name)));
         }
         if server.given_otherwise(known) {
             server.revision = known.revision.wrapping_add(1).max(1);
@@ -537,15 +600,22 @@ impl List {
         Ok(())
     }
 
-    /// Takes a server out of it.
-    pub fn remove(&mut self, name: &str) -> Result<Server, String> {
-        let at = self.servers.iter().position(|server| server.name.eq_ignore_ascii_case(name)).ok_or_else(|| gone(name))?;
-        Ok(self.servers.remove(at))
+    /// Takes a server out of it, or an entry that does not read.
+    pub fn remove(&mut self, name: &str) -> Result<(), String> {
+        let Ok(at) = self.at(name) else {
+            let at = self.unread.iter().position(|one| one.name.eq_ignore_ascii_case(name)).ok_or_else(|| gone(name))?;
+            self.unread.remove(at);
+            return Ok(());
+        };
+        self.servers.remove(at);
+        self.unread.iter_mut().filter(|one| one.before > at).for_each(|one| one.before -= 1);
+        Ok(())
     }
 
     /// Turns a server on or off for an agent.
     pub fn switch(&mut self, name: &str, agent: &str, on: bool) -> Result<(), String> {
-        let server = self.of_mut(name)?;
+        let at = self.at(name)?;
+        let server = &mut self.servers[at];
         server.off.retain(|off| off != agent);
         if !on {
             server.off.push(agent.to_owned());
@@ -559,7 +629,7 @@ impl List {
     /// were until now.
     pub fn answer(&mut self, agent: &str, yes: bool, named: &[&str]) -> Result<(), String> {
         if let Some(gone) = named.iter().find(|name| self.of(name).is_none()) {
-            return Err(self::gone(gone));
+            return Err(self.gone(gone));
         }
         let first = yes && self.own.get(agent) != Some(&true);
         for server in &mut self.servers {
@@ -739,34 +809,43 @@ fn started_with() -> Option<PathBuf> {
 /// that is not there is an empty list.
 pub fn read_at(path: &Path) -> Result<List, String> {
     match crate::projects::read_private(path, FILE_MOST) {
-        Ok(None) => Ok(List::default()),
-        Ok(Some(bytes)) => std::str::from_utf8(&bytes).map_err(|_| "it is not text".to_owned()).and_then(List::parse).map_err(|why| unreadable(path, &why)),
+        Ok(held) => of_bytes(held.as_deref()).map_err(|why| unreadable(path, &why)),
         Err(error) => Err(unreadable(path, &crate::projects::settings::why_not(path, &error))),
     }
+}
+
+fn of_bytes(held: Option<&[u8]>) -> Result<List, String> {
+    let Some(held) = held else { return Ok(List::default()) };
+    std::str::from_utf8(held).map_err(|_| "it is not text".to_owned()).and_then(List::parse)
 }
 
 fn unreadable(path: &Path, why: &str) -> String {
     format!("Moonship could not read your MCP servers in {}: {why}. It changes none of them until that file reads again.", crate::projects::tools::tilde(path))
 }
 
-/// Changes the list in the file at `path` as `change` says: read, changed and
-/// written whole under one lock, so that two changes at once both stay.
-/// Refused where the file does not read. A change that leaves it as it was
-/// writes nothing.
-pub fn update_at<T>(path: &Path, change: impl FnOnce(&mut List) -> Result<T, String>) -> Result<T, String> {
-    let _held = crate::projects::settings::hold(path, "Another change of your MCP servers did not end. Try again.")?;
-    let mut list = read_at(path)?;
-    let before = list.clone();
-    let answer = change(&mut list)?;
-    if list == before {
-        return Ok(answer);
-    }
-    let text = list.text();
-    if text.len() > FILE_MOST {
-        return Err("That would make your list of MCP servers larger than the 4 MB Moonship keeps.".into());
-    }
-    crate::projects::tools::write_whole(path, text.as_bytes()).map_err(|_| "Moonship could not save your MCP servers.".to_owned())?;
-    Ok(answer)
+/// Changes the list in the file at `path` as `change` says, which is asked
+/// again where another program saved it meanwhile: two changes at once both
+/// stay. Refused where the file does not read. A change that leaves it as it
+/// was writes nothing.
+pub fn update_at<T>(path: &Path, mut change: impl FnMut(&mut List) -> Result<T, String>) -> Result<T, String> {
+    // Whether it is this person's alone to read is looked at first.
+    read_at(path)?;
+    let unread = Cell::new(0);
+    let reads = |bytes: &[u8]| of_bytes(Some(bytes)).is_ok_and(|list| list.unread.len() <= unread.get());
+    Store::new(path).at_most(FILE_MOST as u64).change(reads, |held| {
+        let mut list = of_bytes(held).map_err(|why| unreadable(path, &why))?;
+        let before = list.clone();
+        let answer = change(&mut list)?;
+        if list == before {
+            return Ok((New::Same, answer));
+        }
+        unread.set(list.unread.len());
+        let text = list.text();
+        if text.len() > FILE_MOST {
+            return Err("That would make your list of MCP servers larger than the 4 MB Moonship keeps.".into());
+        }
+        Ok((New::Bytes(text.into_bytes()), answer))
+    })
 }
 
 #[cfg(test)]

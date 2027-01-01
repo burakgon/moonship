@@ -276,6 +276,25 @@ fn a_row_says_who_has_a_server_and_what_there_is_to_do() {
     assert!(servers.is_sorted_by_key(|name| name.to_lowercase()), "{servers:?}");
 }
 
+/// It cannot be tried or changed here: why is said, and what there is to do.
+#[test]
+fn of_an_entry_that_does_not_read_the_page_says_why_and_offers_to_remove_it() {
+    const WHY: &str = "It does not read in ~/.config/moonship/mcp-servers: it has no name. Mend it there, or remove it here.";
+    let mut page = every_state();
+    let github = page.computers[0].told.as_mut().unwrap().servers.iter_mut().find(|server| server.name == "github").unwrap();
+    (github.unread, github.revision, github.answered, github.why) = (true, 0, Some(mcp_list::Answered::Failed), WHY.into());
+    github.tools.clear();
+    github.used.iter_mut().for_each(|used| (used.on, used.fixed, used.why) = (false, true, "Does not get it, as it does not read".into()));
+    show(&mut page, server("github"));
+    sizes(|size, scale, place, which| {
+        page.inside = Some(place);
+        let laid = page.lay_out(size, scale);
+        let says = said(&laid);
+        assert!(says.contains("Does not read") && says.replace('\n', " ").contains("it has no name"), "{which}: {says}");
+        assert!(laid.rect(&Spot::Remove).is_some() && laid.rect(&Spot::Try).is_none(), "{which}: {says}");
+    });
+}
+
 /// “Every agent” is each of them: one that cannot be given the server is
 /// left out by name.
 #[test]

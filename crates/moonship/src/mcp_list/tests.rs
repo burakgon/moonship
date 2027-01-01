@@ -78,9 +78,7 @@ fn an_unreadable_list_is_never_written_over() {
     for (text, why) in [
         ("{\"mcp\":1,\"servers\":[}", "it is not the list Moonship writes"),
         ("", "it is not the list Moonship writes"),
-        (r#"{"mcp":1,"servers":[{"name":"linear"}]}"#, "its server linear does not read (it has no command and no address)"),
-        (r#"{"mcp":1,"servers":[{"name":"two words","url":"https://a.example"}]}"#, "its server number 1 does not read (A name has letters, digits, - and _ only)"),
-        (r#"{"mcp":1,"servers":[{"name":"a","url":"https://a.example"},{"name":"A","url":"https://b.example"}]}"#, "A is there twice"),
+        (r#"{"mcp":1,"servers":{}}"#, "it has no servers"),
         (r#"{"mcp":3,"servers":[]}"#, "a newer Moonship wrote it"),
     ] {
         let path = kept.put(text);
@@ -374,4 +372,87 @@ fn the_fixtures_are_what_the_types_say() {
     for (server, told) in list.servers.iter().zip(&all.servers) {
         assert_eq!((server.shown(), server.revision, server.keyed(), server.tried.as_ref().map(|tried| tried.answered)), (told.shown.clone(), told.revision, told.keyed, told.answered), "{}", server.name);
     }
+}
+
+/// As an editor, a script or a program that keeps folders alike may leave one:
+/// Moonship writes none itself.
+#[test]
+fn an_entry_that_does_not_read_stays_in_its_place_and_costs_no_other_one() {
+    const LINEAR: &str = r#"{"name":"linear","note":[1,2]}"#;
+    const WORDS: &str = r#"{"name":"two words","url":"https://a.example"}"#;
+    const TWICE: &str = r#"{"name":"Good","command":"tool"}"#;
+    let kept = Kept::new("one-bad-server");
+    let (good, other) = (r#"{"name":"good","command":["tool"]}"#, r#"{"name":"other","url":"https://o.example"}"#);
+    let written = r#"{"agent":"codex","home":"/home/u/.codex","name":"linear","revision":2,"digest":"9f2c"}"#;
+    let text = format!(r#"{{"mcp":1,"servers":[{LINEAR},{good},{WORDS},"x",{other},{TWICE}],"own":{{"codex":"yes","pi":"later"}},"written":[{written},{{"agent":"codex"}}]}}"#);
+    let path = kept.put(&text);
+    let told = |words: &[&str]| answer(&path, words, &here()).map(|text| Told::parse(&text).unwrap());
+    let called = |holds: &str| format!("entry-{}", &super::written::digest(&J::parse(holds).unwrap())[..4]);
+    let all = told(&["list"]).unwrap();
+    assert_eq!((all.problem.as_str(), kept.text()), ("", text));
+    let rows = [
+        ("linear".to_owned(), ": it has no command and no address."),
+        ("good".into(), ""),
+        ("two words".into(), ". A name has letters, digits, - and _ only."),
+        (called(r#""x""#), ": it has no name."),
+        ("other".into(), ""),
+        (called(TWICE), ": “command” is no list of words."),
+    ];
+    assert_eq!(all.servers.len(), rows.len());
+    for (server, (name, why)) in all.servers.iter().zip(&rows) {
+        let says = format!("It does not read in {}{why} Mend it there, or remove it here.", crate::projects::tools::tilde(&path));
+        assert_eq!((&server.name, server.unread, server.why.as_str()), (name, !why.is_empty(), if why.is_empty() { "" } else { says.as_str() }));
+        assert_eq!((all.standing(server) == Standing::Unread, server.used.len()), (server.unread, 3));
+        assert!(server.used.iter().all(|used| !server.unread || !used.switch() && !used.why.is_empty()), "{server:?}");
+    }
+    // Codex has what it was given while that read, and nobody takes it for
+    // Codex's own.
+    let has = |name: &str| all.have(all.server(name).unwrap()).map(|agent| agent.id.as_str()).collect::<Vec<_>>();
+    assert_eq!((has("linear"), has("two words")), (vec!["codex"], vec![]));
+    let list = read_at(&path).unwrap();
+    assert!(list.waits("Linear") && !list.waits("good") && !list.waits("gone"));
+    assert_eq!(list.servers.iter().map(|server| server.name.as_str()).collect::<Vec<_>>(), ["good", "other"]);
+    // None of it can be changed but by taking it out, and its name is taken.
+    const WHY: &str = "“linear” in your list does not read. Mend it in its file, or remove it.";
+    for words in [&["entry", "linear"][..], &["value", "linear", "KEY"], &["set", "linear", "0", "{}"], &["use", "linear", "claude", "on"], &["carry", "linear"], &["allow", "codex", "yes", "linear"]] {
+        assert_eq!(told(words).unwrap_err(), WHY, "{words:?}");
+    }
+    assert_eq!(told(&["add", r#"{"name":"Linear","url":"https://new.example"}"#]).unwrap_err(), "There is a “Linear” in your list already.");
+    // What changes beside them leaves each as it stands, in its place.
+    told(&["add", r#"{"name":"new","url":"https://new.example"}"#]).unwrap();
+    told(&["use", "good", "claude", "off"]).unwrap();
+    told(&["allow", "codex", "no"]).unwrap();
+    let now = J::parse(&kept.text()).unwrap();
+    let stands: Vec<_> = now.arr("servers").iter().enumerate().filter(|(at, _)| ![1, 4, 6].contains(at)).map(|(_, holds)| holds.text()).collect();
+    assert_eq!(stands, [LINEAR, WORDS, r#""x""#, TWICE]);
+    assert_eq!((now.arr("servers")[6].str("name"), now.get("own").unwrap().text().as_str(), now.arr("written").len()), (Some("new"), r#"{"codex":"no","pi":"later"}"#, 2));
+    // Each goes as a person takes it out, and no other one. The second of a
+    // name is called so once the first is gone.
+    let left = told(&["remove", "good"]).unwrap();
+    assert!(left.server("good").unwrap().unread && left.server(&called(TWICE)).is_none());
+    for name in ["linear", "two words", &called(r#""x""#), "good"] {
+        let before = J::parse(&kept.text()).unwrap().arr("servers").len();
+        assert!(told(&["remove", name]).unwrap().server(name).is_none());
+        assert_eq!(J::parse(&kept.text()).unwrap().arr("servers").len(), before - 1);
+    }
+    assert_eq!(told(&["list"]).unwrap().servers.iter().map(|server| server.name.as_str()).collect::<Vec<_>>(), ["other", "new"]);
+}
+
+#[test]
+fn a_change_of_the_list_that_ends_at_any_step_leaves_it_whole() {
+    crate::alone::at_every_step(
+        |dir| {
+            let path = dir.join("mcp-servers");
+            std::fs::write(&path, LIST).unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        },
+        |dir| drop(answer(&dir.join("mcp-servers"), &["remove", "linear"], &here())),
+        |dir, how| {
+            let path = dir.join("mcp-servers");
+            let list = read_at(&path).unwrap();
+            assert!(list.of("github").is_some() && list.unread.is_empty(), "{how}");
+            let _ = update_at(&path, |list| list.remove("linear"));
+            assert_eq!(read_at(&path).unwrap().servers.len(), 1, "{how}");
+        },
+    );
 }

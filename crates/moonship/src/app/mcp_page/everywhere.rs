@@ -372,7 +372,7 @@ impl McpPage {
             Standing::Works(tools) => Cell::Works(tools),
             Standing::SignIn => Cell::SignIn,
             Standing::EachSignsIn => Cell::EachSignsIn,
-            Standing::Failed => Cell::Failed(computer.failure(&known.why)),
+            Standing::Failed | Standing::Unread => Cell::Failed(computer.failure(&known.why)),
         }
     }
 

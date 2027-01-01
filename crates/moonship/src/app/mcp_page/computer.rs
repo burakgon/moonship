@@ -475,7 +475,7 @@ impl Computer {
         let Some(open) = &self.open else { return };
         let Some(server) = self.server(&open.server) else { return };
         let (name, revision, said) = (server.name.clone(), server.revision, server.said.clone());
-        let ask_whole = open.asked != Some(revision) && !self.changing(&name);
+        let ask_whole = open.asked != Some(revision) && !server.unread && !self.changing(&name);
         let ask_signed = !open.signed && server.answered == Some(Answered::SignIn);
         if ask_whole {
             self.whole = Some((name.clone(), self.ask(&["entry", &name], waker)));

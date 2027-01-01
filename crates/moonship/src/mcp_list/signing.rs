@@ -135,7 +135,10 @@ pub fn asked_in(path: &Path, words: &[&str]) -> Result<String, String> {
 }
 
 fn asked_with(path: &Path, words: &[&str], here: &Here, open: &Open, within: Within) -> Result<String, String> {
-    let server = |name: &str| super::read_at(path)?.of(name).cloned().ok_or_else(|| super::gone(name));
+    let server = |name: &str| {
+        let list = super::read_at(path)?;
+        list.of(name).cloned().ok_or_else(|| list.gone(name))
+    };
     if let ["signed", name] = words {
         everyone(path, &server(name)?, here, open, within)?;
         return asked::answer(path, &["list"], here);
@@ -401,10 +404,10 @@ fn keep(of: &Of, server: &Server, found: Option<&Found>) {
     let _ = super::update_at(&of.path, |list| {
         let Some(known) = list.servers.iter_mut().find(|known| known.name == of.server && known.runs == server.runs) else { return Ok(()) };
         known.signed.insert(of.profile.clone(), found.is_some());
-        if let Some(found) = found
+        if let Some(found) = &found
             && known.tried.as_ref().is_none_or(|tried| tried.answered == Answered::SignIn && (tried.tools != found.tools || tried.version != found.version))
         {
-            known.tried = Some(found);
+            known.tried = Some(found.clone());
         }
         Ok(())
     });

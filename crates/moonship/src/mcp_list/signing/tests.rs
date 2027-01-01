@@ -34,7 +34,7 @@ impl Lab {
         server.tried = Some(Tried { at: 5, answered: Answered::SignIn, why: String::new(), said: String::new(), version: String::new(), tools: Vec::new() });
         crate::mcp_list::update_at(&lab.list(), |list: &mut List| {
             list.own.insert("codex".into(), true);
-            list.add(server)?;
+            list.add(server.clone())?;
             list.add(Server::new("files", Runs::Command(vec!["files-mcp".into()])))
         })
         .unwrap();

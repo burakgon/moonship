@@ -1527,8 +1527,9 @@ impl McpPage {
             _ if standing == Standing::Untried => ("Not tried yet".to_owned(), Ink::Third, false),
             _ => (standing.words(), ink_of(&standing), false),
         };
-        let tip = if since.is_some() || server.answered.is_none() { String::new() } else { tried_tip(server) };
-        let buttons = vec![(Spot::Try, try_words(computer, server).to_owned(), Kind::Plain, since.is_some() || removing), (Spot::Remove, "Remove…".to_owned(), Kind::Danger, removing)];
+        let tip = if since.is_some() || server.answered.is_none() || server.unread { String::new() } else { tried_tip(server) };
+        let mut buttons = vec![(Spot::Try, try_words(computer, server).to_owned(), Kind::Plain, since.is_some() || removing), (Spot::Remove, "Remove…".to_owned(), Kind::Danger, removing)];
+        buttons.retain(|(spot, ..)| !server.unread || *spot == Spot::Remove);
         let mut col = self.lay_out_head(&server.name, says, &tip, false, buttons, detail, scale, laid);
         if let Some(why) = computer.refused(&server.name, &On::Server) {
             col.words(why, Style::Quiet, Ink::Red, 20.);
@@ -1541,7 +1542,7 @@ impl McpPage {
                 col.words(&says, Style::Message, Ink::Second, 19.);
                 col.y += px(12.);
             }
-            None if standing == Standing::Failed => {
+            None if matches!(standing, Standing::Failed | Standing::Unread) => {
                 col.words(&computer.failure(&server.why), Style::Quiet, Ink::Label, 20.);
                 if let Some(open) = computer.open.as_ref().filter(|open| open.server == server.name && !open.said.field.value.is_empty()) {
                     col.y += px(6.);
@@ -2937,7 +2938,7 @@ fn try_words(computer: &Computer, server: &told::Server) -> &'static str {
 fn ink_of(standing: &Standing) -> Ink {
     match standing {
         Standing::SignIn => Ink::Orange,
-        Standing::Failed => Ink::Red,
+        Standing::Failed | Standing::Unread => Ink::Red,
         _ => Ink::Third,
     }
 }

@@ -84,6 +84,8 @@ pub enum Standing {
     /// It asks for a sign-in, and each agent that has it does that itself.
     EachSignsIn,
     Failed,
+    /// Its entry in the file is none Moonship can read.
+    Unread,
 }
 
 /// A server of the list.
@@ -109,6 +111,9 @@ pub struct Server {
     pub headers: bool,
     /// Whether its address holds more than where it is, which may be a key.
     pub keyed: bool,
+    /// It is an entry of the file that does not read: nothing but `name` and
+    /// `why` is told of it, and all there is to do is to remove it.
+    pub unread: bool,
     /// For each of `agents`, in their order.
     pub used: Vec<Used>,
 }
@@ -163,6 +168,7 @@ impl Standing {
             Standing::SignIn => "Needs you to sign in".into(),
             Standing::EachSignsIn => "Each agent signs in for itself".into(),
             Standing::Failed => "Failed".into(),
+            Standing::Unread => "Does not read".into(),
         }
     }
 }
@@ -213,6 +219,7 @@ impl Told {
     /// signed in.
     pub fn standing(&self, server: &Server) -> Standing {
         match server.answered {
+            _ if server.unread => Standing::Unread,
             None => Standing::Untried,
             Some(Answered::Works) => Standing::Works(server.tools.len()),
             Some(Answered::Failed) => Standing::Failed,
@@ -277,7 +284,7 @@ impl Told {
                     })
                     .collect::<Vec<_>>();
                 let tools = server.tools.iter().map(|tool| J::obj().with("name", &tool.name).with("about", &tool.about)).collect::<Vec<_>>();
-                J::obj()
+                let told = J::obj()
                     .with("name", &server.name)
                     .with("kind", kind(server.address))
                     .with("shown", &server.shown)
@@ -290,7 +297,8 @@ impl Told {
                     .with("tools", tools)
                     .with("headers", server.headers)
                     .with("keyed", server.keyed)
-                    .with("used", used)
+                    .with("used", used);
+                if server.unread { told.with("unread", true) } else { told }
             })
             .collect::<Vec<_>>();
         let found = self
@@ -350,6 +358,7 @@ impl Told {
                     tools: tools_of(server.arr("tools")),
                     headers: server.flag("headers"),
                     keyed: server.flag("keyed"),
+                    unread: server.flag("unread"),
                     used: server
                         .arr("used")
                         .iter()

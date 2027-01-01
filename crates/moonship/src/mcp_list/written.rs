@@ -420,7 +420,9 @@ impl Place {
     fn plan(&self, list: &mut List, standing: &Result<Option<Standing>, String>, around: &Around) -> Plan {
         let agent = self.agent.name();
         let here = |of: &str, home: &str| self.is(of, Path::new(home));
-        let (mut ours, others): (Vec<Written>, Vec<Written>) = std::mem::take(&mut list.written).into_iter().partition(|entry| here(&entry.agent, &entry.home));
+        // One whose server does not read now stays there as it is.
+        let all = std::mem::take(&mut list.written);
+        let (mut ours, others): (Vec<Written>, Vec<Written>) = all.into_iter().partition(|entry| here(&entry.agent, &entry.home) && !list.waits(&entry.name));
         let (refused, rest): (Vec<Refused>, Vec<Refused>) = std::mem::take(&mut list.refused).into_iter().partition(|row| here(&row.agent, &row.home));
         (list.written, list.refused) = (others, rest);
         let mut wanted: Vec<Server> = list.servers.iter().filter(|server| !self.left && list.gives(server, agent, true)).cloned().collect();
@@ -816,6 +818,29 @@ mod tests {
             let refused = read_at(&path).unwrap().refused;
             assert_eq!(refused.iter().map(|row| (row.why.as_str(), row.fixed)).collect::<Vec<_>>(), [(why, false); 2], "{text}");
         }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// An agent keeps what it was given while that read: nothing says that it is
+    /// not to have it.
+    #[test]
+    fn a_server_that_does_not_read_any_more_stays_in_an_agents_own_list() {
+        let (folder, path) = lab(&[command("memory"), command("notes")]);
+        let place = antigravity(&folder);
+        let settle = || settle(&path, std::slice::from_ref(&place), None, false);
+        settle();
+        let held = std::fs::read_to_string(&path).unwrap();
+        let words = held.find("\"command\": [").unwrap();
+        let end = words + held[words..].find(']').unwrap() + 1;
+        std::fs::write(&path, format!("{}\"command\": \"serve\"{}", &held[..words], &held[end..])).unwrap();
+        let (waits, other) = (read_at(&path).unwrap().unread[0].name.clone(), read_at(&path).unwrap().servers[0].name.clone());
+        update_at(&path, |list| list.switch(&other, "agy", false)).unwrap();
+        settle();
+        assert_eq!(names(&place), waits);
+        // Taken out of the list it goes from there as well.
+        update_at(&path, |list| list.remove(&waits)).unwrap();
+        settle();
+        assert_eq!((names(&place), read_at(&path).unwrap().written.len()), (String::new(), 0));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

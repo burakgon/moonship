@@ -11,7 +11,7 @@
 use super::{List, Tool};
 use crate::chat::js::J;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -120,8 +120,11 @@ pub fn is_name(name: &str) -> bool {
 }
 
 /// Lets go of the pages no server of `list` has any more, a while after they
-/// came.
+/// came; of none while an entry does not read, which may have some.
 pub fn sweep(list: &List) {
+    if !list.unread.is_empty() {
+        return;
+    }
     let has = |name: &str| list.servers.iter().filter_map(|server| server.tried.as_ref()).any(|tried| tried.tools.iter().any(|tool| tool.app == name));
     for file in folder().and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten() {
         let old = file.metadata().and_then(|about| about.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT));
@@ -150,13 +153,13 @@ pub fn of(server: &str, tool: &str) -> Option<String> {
     written?;
     let mut here = HERE.lock().unwrap_or_else(PoisonError::into_inner);
     if here.as_ref().is_none_or(|(at, _)| *at != written) {
-        *here = Some((written, pages(&path)));
+        // One that cannot be read now is asked for again.
+        *here = Some((written, pages(&super::read_at(&path).ok()?)));
     }
     here.as_ref()?.1.get(&(called(server), called(tool))).cloned()
 }
 
-fn pages(path: &Path) -> HashMap<(String, String), String> {
-    let list = super::read_at(path).unwrap_or_default();
+fn pages(list: &List) -> HashMap<(String, String), String> {
     let of = |server: &super::Server| {
         let name = called(&server.name);
         let tools = server.tried.iter().flat_map(|tried| &tried.tools).filter(|tool| is_name(&tool.app));

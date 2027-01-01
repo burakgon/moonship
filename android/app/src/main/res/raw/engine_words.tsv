@@ -2052,6 +2052,24 @@ Moonship could not read your MCP servers in %1$s: its server number %2$s does no
 Moonship could not read your MCP servers in %1$s: %2$s is there twice. It changes none of them until that file reads again.	Moonship MCP sunucularınızı okuyamadı (%1$s): %2$s iki kez geçiyor. O dosya yeniden okunana kadar hiçbirini değiştirmez.
 Moonship could not read your MCP servers in %1$s: the answer for %2$s is yes or no. It changes none of them until that file reads again.	Moonship MCP sunucularınızı okuyamadı (%1$s): %2$s için yanıt yes ya da no olmalı. O dosya yeniden okunana kadar hiçbirini değiştirmez.
 Moonship could not read your MCP servers in %s: an entry it wrote does not read. It changes none of them until that file reads again.	Moonship MCP sunucularınızı okuyamadı (%s): Moonship’in yazdığı bir kayıt okunamıyor. O dosya yeniden okunana kadar hiçbirini değiştirmez.
+It does not read in %1$s: %2$s.	%1$s dosyasında okunamıyor: %2$s.
+It does not read in %s.	%s dosyasında okunamıyor.
+It does not read in %s: it has no name.	%s dosyasında okunamıyor: adı yok.
+It does not read in %s: it has a command and an address.	%s dosyasında okunamıyor: hem komutu hem adresi var.
+It does not read in %s: it has no command and no address.	%s dosyasında okunamıyor: ne komutu ne adresi var.
+It does not read in %1$s: “%2$s” is no list of words.	%1$s dosyasında okunamıyor: “%2$s” bir sözcük listesi değil.
+It does not read in %1$s: “%2$s” has no names with a value each.	%1$s dosyasında okunamıyor: “%2$s” bölümünde her birinin değeri olan adlar yok.
+It does not read in %1$s: the value of %2$s is no text.	%1$s dosyasında okunamıyor: %2$s değeri metin değil.
+It does not read in %1$s: there is another “%2$s” before it.	%1$s dosyasında okunamıyor: ondan önce bir “%2$s” daha var.
+It does not read in %1$s: %2$s servers stand before it, and a list has no more.	%1$s dosyasında okunamıyor: önünde %2$s sunucu var ve bir listede daha fazlası olamaz.
+“%s” is no list of words	“%s” bir sözcük listesi değil
+“%s” has no names with a value each	“%s” bölümünde her birinin değeri olan adlar yok
+%s servers stand before it, and a list has no more	önünde %s sunucu var ve bir listede daha fazlası olamaz
+Mend it there, or remove it here.	Orada düzeltin ya da buradan kaldırın.
+Has it as it was when it read last	Okunabildiği son hâli onda duruyor
+Does not get it, as it does not read	Okunamadığı için ona verilmiyor
+“%s” in your list does not read.	Listenizdeki “%s” okunamıyor.
+Mend it in its file, or remove it.	Dosyasında düzeltin ya da kaldırın.
 It did not take them, and says why in this chat	Onları kabul etmedi; nedenini bu sohbette söylüyor
 One of them kept your messages waiting, so it goes on without them. Try each in MCP Servers: one that is silent is left out from then on	Biri mesajlarınızı beklettiği için onlarsız devam ediyor. Her birini bilgisayarda Settings › MCP Servers’da deneyin: yanıt vermeyen, o andan sonra dışarıda bırakılır
 It did not answer Claude Code within half a minute, so this chat goes on without it.	Claude Code’a yarım dakika içinde yanıt vermedi, bu yüzden bu sohbet onsuz devam ediyor.

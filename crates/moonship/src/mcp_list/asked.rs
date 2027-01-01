@@ -52,10 +52,11 @@ pub fn asked(words: &[&str]) -> Result<String, String> {
 pub fn asked_at(path: &Path, words: &[&str]) -> Result<String, String> {
     match words {
         ["try", name] => {
-            let server = super::read_at(path)?.of(name).cloned().ok_or_else(|| super::gone(name))?;
-            let tried = client::tried(&server)?;
+            let list = super::read_at(path)?;
+            let server = list.of(name).ok_or_else(|| list.gone(name))?;
+            let tried = client::tried(server)?;
             super::update_at(path, |list| {
-                list.found(&server.name, server.revision, tried);
+                list.found(&server.name, server.revision, tried.clone());
                 super::apps::sweep(list);
                 Ok(())
             })?;
@@ -153,11 +154,11 @@ pub fn answer(path: &Path, words: &[&str], here: &Here) -> Result<String, String
         ["list"] => {}
         ["entry", name] => {
             let list = super::read_at(path)?;
-            return Ok(told::Entry::of(list.of(name).ok_or_else(|| super::gone(name))?).json());
+            return Ok(told::Entry::of(list.of(name).ok_or_else(|| list.gone(name))?).json());
         }
         ["value", name, value] => {
             let list = super::read_at(path)?;
-            let server = list.of(name).ok_or_else(|| super::gone(name))?;
+            let server = list.of(name).ok_or_else(|| list.gone(name))?;
             let (name, value) = server.values.iter().find(|(known, _)| server.same_value(known, value)).ok_or_else(|| format!("{} has no {value}.", server.name))?;
             return Ok(J::obj().with("version", 1u64).with("name", name).with("value", value).text());
         }
@@ -166,12 +167,12 @@ pub fn answer(path: &Path, words: &[&str], here: &Here) -> Result<String, String
         // told with `add`, and the agents it is switched off for.
         ["carry", name] => {
             let list = super::read_at(path)?;
-            let server = list.of(name).ok_or_else(|| super::gone(name))?;
+            let server = list.of(name).ok_or_else(|| list.gone(name))?;
             return Ok(Along::of(server, None, &elsewhere::called("local")).json(server.revision));
         }
         ["carry", name, revision, keys @ ("keys" | "none")] => {
             let list = super::read_at(path)?;
-            let server = list.of(name).ok_or_else(|| super::gone(name))?;
+            let server = list.of(name).ok_or_else(|| list.gone(name))?;
             // The yes was for what it was then.
             if revision.parse() != Ok(server.revision) {
                 return Err(super::changed_elsewhere(&server.name));
@@ -193,7 +194,7 @@ pub fn answer(path: &Path, words: &[&str], here: &Here) -> Result<String, String
             let revision = revision.parse().map_err(|_| UNKNOWN)?;
             let said = J::parse(text).ok_or(UNKNOWN)?;
             change(&mut |list| {
-                let known = list.of(name).ok_or_else(|| super::gone(name))?;
+                let known = list.of(name).ok_or_else(|| list.gone(name))?;
                 if known.revision != revision {
                     return Err(super::changed_elsewhere(&known.name));
                 }
@@ -201,7 +202,7 @@ pub fn answer(path: &Path, words: &[&str], here: &Here) -> Result<String, String
                 list.set(name, revision, server)
             })?;
         }
-        ["remove", name] => change(&mut |list| list.remove(name).map(drop))?,
+        ["remove", name] => change(&mut |list| list.remove(name))?,
         ["use", name, id, how @ ("on" | "off")] => {
             agent(id)?;
             change(&mut |list| list.switch(name, id, *how == "on"))?;
@@ -243,7 +244,9 @@ pub fn tell(path: &Path, here: &Here) -> Told {
     // theirs.
     let ours = |of: &Listed, theirs: &Theirs| list.written.iter().any(|entry| of.is_of(&entry.agent) && entry.name == theirs.name && entry.digest == theirs.digest);
     let theirs: Vec<(&Listed, Vec<Theirs>)> = here.lists.iter().map(|of| (of, of.servers().into_iter().filter(|theirs| !ours(of, theirs)).collect())).collect();
-    let servers = list.servers.iter().map(|server| server_told(server, used(path, &list, server, here, &theirs))).collect();
+    let mut servers: Vec<told::Server> = list.servers.iter().map(|server| server_told(server, used(path, &list, server, here, &theirs))).collect();
+    // In their places, and so the last one first.
+    list.unread.iter().rev().for_each(|one| servers.insert(one.before, unread_told(path, &list, one, here)));
     // One that is out of the list and still in an agent's.
     let place = |entry: &super::Written| here.places.iter().find(|place| place.is(&entry.agent, Path::new(&entry.home)));
     let why = |entry: &super::Written| list.refused.iter().find(|row| (&row.agent, &row.home, &row.name) == (&entry.agent, &entry.home, &entry.name)).map(|row| &row.why);
@@ -359,7 +362,36 @@ fn server_told(server: &Server, used: Vec<told::Used>) -> told::Server {
         tools: tried.map(|tried| tried.tools.clone()).unwrap_or_default(),
         headers: server.is_address() && !server.values.is_empty(),
         keyed: server.keyed(),
+        unread: false,
         used,
+    }
+}
+
+/// An entry that does not read, told as a server that no agent is given: with
+/// why, and nothing else of it.
+fn unread_told(path: &Path, list: &List, one: &super::Unread, here: &Here) -> told::Server {
+    let used = here.agents.iter().map(|agent| {
+        let written = list.written.iter().any(|entry| entry.agent == agent.id && !entry.digest.is_empty() && one.is(&entry.name) && list.waits(&entry.name));
+        let why = if written { "Has it as it was when it read last" } else { "Does not get it, as it does not read" };
+        told::Used { agent: agent.id.clone(), on: written, written, why: why.into(), fixed: true, ..told::Used::default() }
+    });
+    let file = tilde(path);
+    let why = if one.why.ends_with('.') { format!("It does not read in {file}. {}", one.why) } else { format!("It does not read in {file}: {}.", one.why) };
+    told::Server {
+        name: one.name.clone(),
+        address: false,
+        shown: String::new(),
+        revision: 0,
+        answered: Some(super::Answered::Failed),
+        tried: 0,
+        why: why + " Mend it there, or remove it here.",
+        said: String::new(),
+        version: String::new(),
+        tools: Vec::new(),
+        headers: false,
+        keyed: false,
+        unread: true,
+        used: used.collect(),
     }
 }
 

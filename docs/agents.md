@@ -546,6 +546,7 @@ Chats have a change from your next message on. In a terminal, Claude Code, OpenC
 - **In a chat** the panel says “Your list” of a server from it, “Yours” or “This project” of the others, and “From your next message” of one that the chat has not yet. Claude Code and Codex tell a chat how each server stands. The others tell it nothing, so theirs stand there without a state, and the panel says where to look.
 - **A server that is slow** holds a chat up for five seconds at most, and only once: the message goes without your servers, and the agent has them soon after its turn. One that gave no answer within a minute when it was tried is given to no chat until it does.
 - **What your organization says holds.** Where its settings name Claude Code’s servers themselves, Claude Code gets none of your list. A profile whose arguments say `--strict-mcp-config` or `--no-mcp` gets none either.
+- **An entry that does not read**, as after a slip in an editor, costs you that one server. It stays in the file, in its place, and on the page it says **Does not read** and why: mend it in the file, or take it out with **Remove…**. Your agents get all the others. An agent that has it in its own file already keeps it as it was.
 
 ### On several computers
 
