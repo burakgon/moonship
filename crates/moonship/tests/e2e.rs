@@ -16471,7 +16471,7 @@ fn the_app_reviews_an_update_before_installing_it_and_preserves_install_at_quit(
     let again = app.describe_until(|d| d.find("release", "99.0.0").is_some());
     app.click_at(again.center("notes", "install"));
     let canonical = std::fs::canonicalize(&installed).unwrap().display().to_string();
-    let relaunched = |app: &mut AppWindow| {
+    let relaunched = |app: &mut AppWindow, goes_on: bool| {
         let deadline = patience();
         while app.ask("relaunched").trim_start_matches("ok").trim() != canonical {
             assert!(Instant::now() < deadline, "the App never opened anew");
@@ -16480,10 +16480,10 @@ fn the_app_reviews_an_update_before_installing_it_and_preserves_install_at_quit(
         assert_eq!(bundle_version(&installed), "99.0.0");
         assert!(!fetched.exists());
         let new = std::fs::metadata(&binary).map(|m| std::os::unix::fs::MetadataExt::ino(&m).to_string()).unwrap();
-        assert!(running_files(&keeper).contains(&new));
+        assert_eq!(running_files(&keeper).contains(&new), goes_on);
         ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
     };
-    relaunched(&mut app);
+    relaunched(&mut app, true);
     drop(app);
 
     // By default, it fetches an update as soon as it opens, and installs it
@@ -16507,7 +16507,8 @@ fn the_app_reviews_an_update_before_installing_it_and_preserves_install_at_quit(
     let preview = app.describe_until(|d| d.find("release", "99.0.0").is_some());
     assert_eq!(bundle_version(&installed), current);
     app.click_at(preview.center("notes", "install"));
-    relaunched(&mut app);
+    // The Core that runs is of that version since, and is left alone.
+    relaunched(&mut app, false);
     drop(app);
 
     // …or as it quits.
