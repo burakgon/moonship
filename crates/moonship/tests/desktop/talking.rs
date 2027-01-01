@@ -3532,9 +3532,13 @@ fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     // As much as it needs, in as many lines as that takes, in the field
     // under the card.
     app.ask(&format!("commit {}", "Water, as cold as it can be had here, and a slice of lemon in it. ".repeat(3)));
+    until(|| row(&mut app)[3] > one);
+    // While it is as high as it was for one line less, its first is out of
+    // sight.
+    let [_, _, _, less] = row(&mut app);
     press(&mut app, 0x24, SHIFT, ["\r"; 3]);
     press(&mut app, 0x13, 0, ["2", "2", "\""]);
-    until(|| row(&mut app)[3] > one);
+    until(|| row(&mut app)[3] > less);
     let scene = app.scene();
     let ([_, y, _, _], [_, top, _, card]) = (rect_of(&scene, "talk-own "), rect_of(&scene, "talk-card card "));
     assert!(top + card <= y && scene.contains("lemon in it. ⏎2\n"), "{scene}");
