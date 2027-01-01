@@ -606,6 +606,8 @@ mod read;
 
 #[path = "resuming/home.rs"]
 mod made_up;
+#[path = "harness/barred.rs"]
+mod barred;
 #[path = "harness/opencode.rs"]
 mod opencode_made;
 

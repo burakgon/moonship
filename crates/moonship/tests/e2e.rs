@@ -10750,16 +10750,14 @@ fn a_restore_file_that_is_not_one_brings_nothing_back_and_is_kept_and_where_none
     ms.reboot();
     // Where nothing can be written they are there all the same, once: that
     // they are is known to the next Core, and written as soon as it can be.
-    use std::os::unix::fs::PermissionsExt;
-    let state = file.parent().unwrap();
-    let before = std::fs::read(&file).unwrap();
-    std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let (before, full) = (std::fs::read(&file).unwrap(), ms.dir.join("fall"));
+    std::fs::write(&full, "core every refuse").unwrap();
     let back = ms.ok(&["restore"]);
     let layout = ms.ok(&["layout"]);
     assert_eq!((layout.as_str(), std::fs::read(&file).unwrap() == before), (format!("tab {}\n", back.trim()).as_str(), true));
     ms.crash_core();
     assert_eq!((ms.ok(&["restore"]), ms.ok(&["layout"])), (String::new(), layout.clone()));
-    std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::remove_file(full).unwrap();
     // It is away for a moment, as what was there is put where it waits.
     assert!(comes(|| std::fs::read(&file).is_ok_and(|now| now != before)));
     assert_eq!((ms.ok(&["restore"]), ms.ok(&["layout"])), (String::new(), layout));
@@ -17777,6 +17775,8 @@ mod keeper;
 mod chat;
 mod consultations;
 mod mcp_list;
+#[path = "harness/barred.rs"]
+mod barred;
 #[path = "harness/brought.rs"]
 mod brought;
 #[cfg(target_os = "macos")]

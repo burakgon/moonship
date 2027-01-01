@@ -485,8 +485,7 @@ fn restoring_terminals_saved_before_projects_keeps_helpers_with_their_opener() {
     let host = Host::new();
     // Making Projects unavailable leaves Restore with a legacy layout
     // that has folders and Helper relationships but no workspace IDs.
-    let blocked = host.0.join("state/restore.projects");
-    std::fs::create_dir_all(&blocked).unwrap();
+    let barred = crate::barred::bar(&host.0.join("state/restore.projects"));
     let orbit = host.0.join("Orbit");
     let atlas = host.0.join("Atlas");
     std::fs::create_dir(&orbit).unwrap();
@@ -496,7 +495,7 @@ fn restoring_terminals_saved_before_projects_keeps_helpers_with_their_opener() {
         host.command(&["open", "--parent", "1", "--", "cat"]).current_dir(&atlas).output().unwrap().status.success()
     );
     host.ok(&["shutdown"]);
-    std::fs::remove_dir(blocked).unwrap();
+    barred.open();
     host.ok(&["restore"]);
     let rows = host.ok(&["projects", "list"]);
     assert_eq!(rows.matches(r#""folder":"#).count(), 1, "{rows}");
@@ -619,19 +618,22 @@ fn project_state_that_does_not_read_is_left_alone_and_blocks_no_shells() {
     let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     let of = |mode| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
     assert_eq!(mode(), 0o600);
-    of(0o000);
+    let barred = crate::barred::bar(&path);
     let refused = host.fails(&["projects", "list"]);
     assert!(refused.contains("Cannot read Projects") && refused.contains("restore.projects"), "{refused}");
     host.ok(&["open", "--", "sh"]);
     host.ok(&["write", "1", "echo still-''running\r"]);
     until(|| host.ok(&["read", "1"]).contains("still-running"));
-    host.ok(&["shutdown"]);
-    // One that others may read is the person's all the same, and theirs alone
-    // from then on.
-    of(0o644);
+    barred.open();
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    assert_eq!(host.ok(&["projects", "list"]), saved);
-    assert_eq!((mode(), std::fs::read(&path).unwrap()), (0o600, bytes));
+    // One that others may read is the person's all the same, and theirs alone
+    // from then on. And so is one that was shut.
+    for shut in [0o644, 0o000] {
+        host.ok(&["shutdown"]);
+        of(shut);
+        assert_eq!(host.ok(&["projects", "list"]), saved);
+        assert_eq!((mode(), std::fs::read(&path).unwrap()), (0o600, bytes.clone()));
+    }
 }
 
 /// A change goes to the one row that has the id. What stands behind it by the

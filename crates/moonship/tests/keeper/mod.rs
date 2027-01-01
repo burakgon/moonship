@@ -126,6 +126,11 @@ fn falls(ms: &Moonship) -> Vec<String> {
     std::fs::read_to_string(ms.dir.join("falls")).unwrap_or_default().lines().map(str::to_owned).collect()
 }
 
+/// What the Keeper and its Cores wrote down of it.
+fn said(ms: &Moonship) -> String {
+    std::fs::read_to_string(ms.dir.join("run/core.log")).unwrap_or_default()
+}
+
 #[test]
 fn a_next_keeper_that_cannot_begin_after_it_agreed_costs_no_program() {
     let ms = Moonship::new();
@@ -203,7 +208,7 @@ fn a_next_version_whose_core_falls_at_every_start_is_followed_by_the_version_bef
     let answer = ms.run(&["handoff"]);
     assert!(!answer.status.success(), "{answer:?}");
     let built: &Path = env!("CARGO_BIN_EXE_moonship").as_ref();
-    assert!(comes(|| answers(&ms, built)), "the program runs on, and nobody reaches it: {:?}", falls(&ms));
+    assert!(comes(|| answers(&ms, built)), "the program runs on, and nobody reaches it: {:?}\n{}", falls(&ms), said(&ms));
     assert!(still_running(&pid));
     // Each way three times at the most.
     assert_eq!(falls(&ms), ["", "", "", "3", "4", "5"]);
@@ -243,7 +248,7 @@ fn a_version_before_that_did_not_answer_is_asked_again_before_the_next_start() {
     // By then the Core of before has noted where its program stands.
     next_falls_after(&ms, &format!("[ ! -e '{0}' ] || mv -f '{0}' '{1}'", busy.display(), aside.display()));
     let answer = ms.run(&["handoff"]);
-    assert!(comes(|| answers(&ms, env!("CARGO_BIN_EXE_moonship").as_ref())), "nobody reaches the program that runs on: {:?}, {answer:?}", falls(&ms));
+    assert!(comes(|| answers(&ms, env!("CARGO_BIN_EXE_moonship").as_ref())), "nobody reaches the program that runs on: {:?}, {answer:?}\n{}", falls(&ms), said(&ms));
     assert!(ms.dir.join("busy.once").exists(), "it answered at once");
     assert_eq!(falls(&ms), ["", "", "", "3", "4", "5"]);
     assert_eq!(what_runs(&ms).len(), 2, "{:?}", what_runs(&ms));

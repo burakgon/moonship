@@ -158,10 +158,7 @@ fn a_shell_can_still_split_where_a_core_began_without_its_projects() {
     let saved = there.ok(&["projects", "add", "~"]);
     there.ok(&["projects", "open", field(&saved, "id")]);
     here.bridge_to(&there);
-    let path = there.0.join("state/restore.projects");
-    let backup = there.0.join("original");
-    std::fs::rename(&path, &backup).unwrap();
-    std::fs::create_dir(&path).unwrap();
+    let barred = crate::barred::bar(&there.0.join("state/restore.projects"));
     assert!(there.fails(&["handoff"]).contains("state/restore.projects"));
     let core = || std::fs::read_to_string(there.0.join("r/core.pid")).unwrap();
     let before = core();
@@ -169,8 +166,7 @@ fn a_shell_can_still_split_where_a_core_began_without_its_projects() {
     until(|| core() != before);
     assert!(there.fails(&["projects", "list"]).contains("Cannot read Projects"));
     assert_eq!(here.client(27, &[1, 1, 0, 0, 0]).read(), [1, 2, 0, 0, 0]);
-    std::fs::remove_dir(&path).unwrap();
-    std::fs::rename(backup, path).unwrap();
+    barred.open();
     there.ok(&["handoff"]);
     assert_eq!(there.ok(&["projects", "list"]), saved.replace("terminals\":[]", "terminals\":[1,2]"));
 }

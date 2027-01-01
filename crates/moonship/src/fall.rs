@@ -34,7 +34,8 @@ mod tried {
 
     /// The file in which a test says where: a line `ROLE N HOW`, with `end` or
     /// `refuse` for HOW, or `ROLE count`, which ends nothing and notes each
-    /// step behind the file's name with `.steps`.
+    /// step behind the file's name with `.steps`. With `every` for N the disk
+    /// refuses each step for as long as the file is there.
     pub const SAID: &str = "MOONSHIP_TEST_FALL";
 
     static ROLE: OnceLock<&'static str> = OnceLock::new();
@@ -65,14 +66,18 @@ mod tried {
             let mut notes = std::fs::File::options().create(true).append(true).open(notes)?;
             return writeln!(notes, "{what} {}", path.display());
         }
+        // No space left on the disk.
+        let full = || Err(io::Error::from_raw_os_error(28));
+        if number == "every" {
+            return full();
+        }
         if number.parse() != Ok(taken.1) {
             return Ok(());
         }
         // Once: whoever comes after this one goes on.
         let _ = std::fs::remove_file(at);
         if how == "refuse" {
-            // No space left on the disk.
-            return Err(io::Error::from_raw_os_error(28));
+            return full();
         }
         // As a power cut or a kill ends it: nothing is put in order.
         eprintln!("moonship: ended by a test before it could {what} {}", path.display());

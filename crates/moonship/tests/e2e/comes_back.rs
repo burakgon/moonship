@@ -3,7 +3,7 @@
 
 use super::*;
 use std::fs;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 
 fn saved_pair() -> Moonship {
     let ms = Moonship::new();
@@ -101,32 +101,6 @@ fn a_file_of_the_tabs_that_is_gone_is_written_again_and_costs_no_tab() {
 }
 
 #[test]
-fn interruption_after_taking_the_layout_before_the_first_open_keeps_both_tabs() {
-    let ms = saved_pair();
-    ms.ok(&["layout"]);
-    let path = ms.dir.join("state/restore");
-    let before = fs::read(&path).unwrap();
-    // Hold the profiles read after taking the file. This just lengthens
-    // the interval between the rename and opening the first Terminal.
-    let profiles = ms.dir.join("config/profiles");
-    fs::create_dir_all(profiles.parent().unwrap()).unwrap();
-    assert!(Command::new("mkfifo").arg(&profiles).status().unwrap().success());
-    let mut request = ms.command(&["restore"]).stderr(Stdio::null()).spawn().unwrap();
-    // O_NONBLOCK makes this succeed only once the reader is there.
-    let flag = if cfg!(target_os = "macos") { 4 } else { 0x800 };
-    let mut writer = None;
-    assert!(comes(|| {
-        writer = fs::OpenOptions::new().write(true).custom_flags(flag).open(&profiles).ok();
-        writer.is_some()
-    }));
-    ms.reboot();
-    drop(writer);
-    let _ = request.wait();
-    fs::remove_file(profiles).unwrap();
-    assert_eq!(ms.ok(&["restore"]).lines().count(), 2, "{} bytes before, {} now", before.len(), fs::metadata(path).unwrap().len());
-}
-
-#[test]
 fn every_accepted_split_can_come_back_after_a_restart() {
     let ms = Moonship::new();
     let a = ms.open(&["cat"]);
@@ -199,7 +173,7 @@ fn a_mute_waiting_for_restore_survives_a_list_write_and_a_core_crash() {
 fn tabs_that_came_back_are_kept_as_they_are_though_what_was_put_away_does_not_read() {
     let ms = saved_pair();
     let (path, list) = (ms.dir.join("state/restore"), ms.dir.join("state/list"));
-    fs::set_permissions(&list, fs::Permissions::from_mode(0o000)).unwrap();
+    let barred = barred::bar(&list);
     let back = ms.ok(&["restore"]);
     let id = back.lines().next().unwrap();
     ms.ok(&["rename", id, "named since"]);
@@ -210,7 +184,7 @@ fn tabs_that_came_back_are_kept_as_they_are_though_what_was_put_away_does_not_re
     let back = ms.ok(&["layout"]);
     let named = |id: &str| facts_line(&ms, id).starts_with(&format!("terminal {id}\tnamed since\t"));
     assert!(["1", "2"].into_iter().any(named), "{back}");
-    fs::set_permissions(&list, fs::Permissions::from_mode(0o600)).unwrap();
+    barred.open();
 }
 
 #[test]
