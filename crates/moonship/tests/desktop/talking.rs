@@ -6584,6 +6584,8 @@ fn a_link_of_another_computers_chat_leads_to_that_computer() {
         let [x, y, ..] = rect_of(&app.scene(), &format!("{row} "));
         app.ask(&format!("click {} {}", x + 24, y + 20));
     };
+    // What it says of the folder comes a moment later, and the words move up.
+    see(&mut app, "\ntalk-note no-folder ");
     first_words(&mut app, "talk-text i6");
     see(&mut app, &format!("Nothing that Moonship knows of listens on port {port} on studio."));
     assert_eq!(app.ask("links").trim(), "ok", "a server of this computer was opened");
