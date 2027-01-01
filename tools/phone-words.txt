@@ -93,6 +93,7 @@ file picture.rs
 file profiles.rs
 file profiles/
 file projects/catalog/reads_back.rs
+file projects/reads_back.rs
 file questions/setup.rs
 file questions/waits.rs
 file restore.rs
@@ -516,7 +517,6 @@ Use projects join ID REPOSITORY [--from KEY].
 Use projects repositories FOLDER, projects repositories FOLDER add PATH or projects repositories FOLDER remove PATH.
 Use projects repositories --find WORDS.
 No other agent was started on this.
-Moonship could not keep which agents work on one task.
 A start is named by a key of 32 hexadecimal digits.
 %s gets no branch here.
 Name it in --repositories too.

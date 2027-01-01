@@ -5,9 +5,10 @@
 //! beside the projects' own file. Only the saved text runs, never the file:
 //! when the file it came from says something else, the yes is gone.
 
+use super::small;
 use crate::json::{self, Kind, Value, quoted};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The most of a file read to propose from.
 const READ_MOST: usize = 256 << 10;
@@ -306,37 +307,33 @@ pub fn yaml(text: &str, section: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Where the saved setups are: beside the projects' own file.
-fn path() -> Option<PathBuf> {
-    let file = crate::restore::path()?;
-    let mut name = file.into_os_string();
-    name.push(".setup");
-    Some(name.into())
-}
+/// The file the saved setups are in, beside the projects' own.
+const FILE: &str = ".setup";
 
 /// The setups saved on this computer, by the project's root.
 pub fn load() -> BTreeMap<String, Saved> {
+    decode(&small::load(FILE))
+}
+
+fn decode(text: &str) -> BTreeMap<String, Saved> {
     let mut out = BTreeMap::new();
-    let Some(bytes) = path().and_then(|p| super::catalog::read_private(&p, 4 << 20).ok().flatten()) else { return out };
-    let Some(value) = std::str::from_utf8(&bytes).ok().and_then(json::parse) else { return out };
+    let Some(value) = json::parse(text) else { return out };
     let Some(Value { kind: Kind::Object(members), .. }) = value.get("projects") else { return out };
     for member in members {
         let saved = &member.value;
         let (Some(command), Some(hash)) = (saved.get("command").and_then(Value::as_str), saved.get("from").and_then(Value::as_str)) else { continue };
-        let on = saved.get("on").is_some_and(|v| matches!(v.kind, Kind::Bool) && &bytes[v.start..v.end] == b"true");
+        let on = saved.get("on").is_some_and(|v| matches!(v.kind, Kind::Bool) && &text[v.start..v.end] == "true");
         out.insert(member.name.clone(), Saved { command: command.to_owned(), on, hash: hash.to_owned() });
     }
     out
 }
 
-fn store(all: &BTreeMap<String, Saved>) -> Result<(), String> {
-    let path = path().ok_or("Moonship cannot keep a setup on this computer.")?;
+fn encode(all: &BTreeMap<String, Saved>) -> String {
     let rows: Vec<String> = all
         .iter()
         .map(|(root, s)| format!(r#"{}:{{"command":{},"on":{},"from":{}}}"#, quoted(root), quoted(&s.command), s.on, quoted(&s.hash)))
         .collect();
-    let text = format!("{{\"version\":1,\"projects\":{{{}}}}}\n", rows.join(","));
-    crate::restore::write(&path, text.as_bytes()).map_err(|_| "Moonship could not save the setup.".to_owned())
+    format!("{{\"version\":1,\"projects\":{{{}}}}}\n", rows.join(","))
 }
 
 /// What the line of the project at `root` says: the saved command while
@@ -455,7 +452,10 @@ pub fn root_of(folder: &str) -> Option<String> {
 /// COMMAND` (one's own words, ticked) or `--clear` (back to what the
 /// project proposes). What the line says then.
 pub fn change(root: &str, args: &[&str]) -> Result<String, String> {
-    let mut all = load();
+    small::change(FILE, None, decode, encode, |all| changed(all, root, args))
+}
+
+fn changed(all: &mut BTreeMap<String, Saved>, root: &str, args: &[&str]) -> Result<String, String> {
     let now = state(root, all.get(root));
     let proposal = || propose(Path::new(root));
     match args {
@@ -488,7 +488,6 @@ pub fn change(root: &str, args: &[&str]) -> Result<String, String> {
         }
         _ => return Err("Use --on [COMMAND], --off, --set COMMAND or --clear.".into()),
     }
-    store(&all)?;
     Ok(state(root, all.get(root)).map_or_else(|| "{}".to_owned(), |s| s.json()))
 }
 

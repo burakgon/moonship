@@ -32,21 +32,24 @@ fn a_settings_file_that_does_not_read_is_left_as_it_is_and_no_change_is_made() {
         &["projects", "settings", root, "name", "Other"],
     ];
 
-    // Others may read it: Moonship reads only a file of its owner's alone.
-    set_mode(&file, 0o644);
+    // The system does not hand it out.
+    set_mode(&file, 0);
     for change in changes {
         let said = host.fails(change);
         assert!(said.contains("could not read the projects’ settings"), "{said}");
     }
     // Reading the project notes what tells its repository: never over it.
     host.ok(&["projects", "about", root]);
-    assert_eq!(std::fs::read(&file).unwrap(), kept);
-    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o644);
     let all = host.ok(&["projects", "settings", "all"]);
-    assert!(all.contains("restore.projects.settings") && all.contains("others may read it"), "{all}");
+    assert!(all.contains("restore.projects.settings") && all.contains("It changes none of them"), "{all}");
+    // One that others may read, as out of a backup, is the person's all the
+    // same, and theirs alone from then on.
+    set_mode(&file, 0o644);
+    assert_eq!(std::fs::read(&file).unwrap(), kept);
+    assert!(host.ok(&["projects", "settings", root]).contains("https://x.test"));
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
 
-    // Larger than Moonship reads: the same.
-    set_mode(&file, 0o600);
+    // Larger than Moonship reads: the same as where it is not handed out.
     let mut large = kept.clone();
     large.resize(kept.len() + (4 << 20), b' ');
     std::fs::write(&file, &large).unwrap();

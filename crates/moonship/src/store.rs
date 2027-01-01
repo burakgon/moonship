@@ -305,6 +305,13 @@ impl Store {
         })
     }
 
+    /// Whether another one is at it now: for the Core, which waits for nobody
+    /// where it can leave a thing.
+    pub fn is_busy(&self) -> bool {
+        let turn = self.itself().map(|path| turn_of(&path, restore::path().as_deref().and_then(Path::parent)));
+        turn.is_ok_and(|turn| File::open(turn).is_ok_and(|file| !crate::sys::try_lock(&file).unwrap_or(true)))
+    }
+
     /// Gives what it holds another name beside its own, which is told: for what
     /// reads as nothing, before it is begun anew.
     pub fn aside(&self) -> Result<PathBuf, Trouble> {

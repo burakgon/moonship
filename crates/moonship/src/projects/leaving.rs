@@ -124,7 +124,7 @@ pub(super) fn leave(core: &mut UnixStream, root: &str, key: &str) -> Result<Stri
         // Its rows are there still: so is what was said of it.
         if let Some(kept) = kept {
             let _ = settings::update(|store| {
-                store.projects.insert(root.to_owned(), kept);
+                store.projects.insert(root.to_owned(), kept.clone());
                 Ok(())
             });
         }

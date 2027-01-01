@@ -12,6 +12,7 @@
 //! the SHA-256 of what the repository said, gone once it says otherwise,
 //! as a setup's is.
 
+use super::small;
 use crate::json::{self, Kind, Value, quoted};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -256,17 +257,17 @@ pub struct Programs {
 const PROGRAMS_KEPT: usize = 8;
 const PROGRAMS_SET: usize = 256;
 
-/// Where the saved actions are: beside the projects' own file.
-fn path() -> Option<PathBuf> {
-    let file = crate::restore::path()?;
-    let mut name = file.into_os_string();
-    name.push(".actions");
-    Some(name.into())
+/// The file the saved actions and what was allowed are in, beside the
+/// projects' own.
+const KEPT: &str = ".actions";
+
+/// Where that is.
+pub fn store_path() -> Option<PathBuf> {
+    small::store(KEPT).map(|store| store.path().to_owned())
 }
 
-/// The file the actions and what was allowed are kept in.
-pub fn store_path() -> Option<PathBuf> {
-    path()
+fn change_kept<T>(moved: small::Moved, with: impl FnMut(&mut BTreeMap<String, Kept>) -> Result<T, String>) -> Result<T, String> {
+    small::change(KEPT, moved, decode, encode, with)
 }
 
 /// The sets of a repository's own Git settings that a person allowed to
@@ -279,28 +280,31 @@ pub fn allowed_programs(root: &str) -> Vec<Programs> {
 /// Git settings, which are `set`, to run programs. Only a person allows:
 /// the caller has looked at who asks.
 pub fn allow_programs(root: &str, hash: &str, set: Vec<(String, String)>) -> Result<(), String> {
-    let mut all = load();
-    let kept = all.entry(root.to_owned()).or_default();
-    kept.programs.retain(|p| p.hash != hash);
-    kept.programs.insert(0, Programs { hash: hash.to_owned(), set: set.into_iter().take(PROGRAMS_SET).collect() });
-    kept.programs.truncate(PROGRAMS_KEPT);
-    store(&all).map_err(|_| "Moonship could not keep what you allowed.".to_owned())
+    let allowed = Programs { hash: hash.to_owned(), set: set.into_iter().take(PROGRAMS_SET).collect() };
+    change_kept(None, |all| {
+        let kept = all.entry(root.to_owned()).or_default();
+        kept.programs.retain(|p| p.hash != hash);
+        kept.programs.insert(0, allowed.clone());
+        kept.programs.truncate(PROGRAMS_KEPT);
+        Ok(())
+    })
 }
 
 /// Forgets every set of a repository's own Git settings that a person
 /// allowed to run programs, of the project `root`: they are asked for
 /// again, and run nothing until then.
 pub fn forget_programs(root: &str) -> Result<(), String> {
-    let mut all = load();
-    let Some(kept) = all.get_mut(root).filter(|kept| !kept.programs.is_empty()) else { return Ok(()) };
-    kept.programs.clear();
-    store(&all).map_err(|_| "Moonship could not forget what you allowed.".to_owned())
+    change_kept(None, |all| {
+        if let Some(kept) = all.get_mut(root) {
+            kept.programs.clear();
+        }
+        Ok(())
+    })
 }
 
 /// Everything kept on this computer, by the project's root.
 pub fn load() -> BTreeMap<String, Kept> {
-    let Some(bytes) = path().and_then(|p| super::catalog::read_private(&p, 4 << 20).ok().flatten()) else { return BTreeMap::new() };
-    std::str::from_utf8(&bytes).ok().map(decode).unwrap_or_default()
+    decode(&small::load(KEPT))
 }
 
 fn decode(body: &str) -> BTreeMap<String, Kept> {
@@ -351,7 +355,6 @@ fn decode(body: &str) -> BTreeMap<String, Kept> {
 fn encode(all: &BTreeMap<String, Kept>) -> String {
     let rows: Vec<String> = all
         .iter()
-        .filter(|(_, kept)| *kept != &Kept::default())
         .map(|(root, kept)| {
             let actions: Vec<String> = kept.actions.iter().map(Action::json).collect();
             let allowed: Vec<String> = kept.allowed.iter().map(|h| quoted(h)).collect();
@@ -378,36 +381,6 @@ fn encode(all: &BTreeMap<String, Kept>) -> String {
         })
         .collect();
     format!("{{\"version\":1,\"projects\":{{{}}}}}\n", rows.join(","))
-}
-
-fn store(all: &BTreeMap<String, Kept>) -> Result<(), String> {
-    let path = path().ok_or("Moonship cannot keep actions on this computer.")?;
-    crate::restore::write(&path, encode(all).as_bytes()).map_err(|_| "Moonship could not save the actions.".to_owned())
-}
-
-/// What is kept is changed by one program at a time, each reading it again
-/// under the lock, so that no Deny is lost to a write in between. One that
-/// would wait longer than `wait` gives up.
-fn lock(wait: std::time::Duration) -> Result<std::fs::File, String> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    const FAILED: &str = "Moonship could not save the actions.";
-    let path = path().ok_or("Moonship cannot keep actions on this computer.")?;
-    if let Some(folder) = path.parent() {
-        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder);
-    }
-    let mut name = path.into_os_string();
-    name.push(".lock");
-    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(&name).map_err(|_| FAILED.to_owned())?;
-    let until = std::time::Instant::now() + wait;
-    loop {
-        if crate::sys::try_lock(&file).map_err(|_| FAILED.to_owned())? {
-            return Ok(file);
-        }
-        if std::time::Instant::now() >= until {
-            return Err("Moonship is saving this computer's actions just now. Try again.".into());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
 }
 
 /// A file of the project's main checkout, if it is a plain file of a size
@@ -757,10 +730,13 @@ pub fn change(root: &str, args: &[&str], who: Result<(), String>) -> Result<Stri
     if needs_person(args) && !person {
         return Err(refused());
     }
-    // What is kept is read again under the lock, and written before it
-    // goes.
-    let _lock = lock(std::time::Duration::from_secs(2))?;
-    let mut all = load();
+    change_kept(None, |all| changing(all, root, args, person, &refused))?;
+    Ok(answer(root))
+}
+
+/// The same in what is kept, which is this one's until it is written: no Deny
+/// is lost to a press in between.
+fn changing(all: &mut BTreeMap<String, Kept>, root: &str, args: &[&str], person: bool, refused: &dyn Fn() -> String) -> Result<(), String> {
     let mut kept = all.get(root).cloned().unwrap_or_default();
     let body = read(Path::new(root), FILE);
     let old = body.as_deref().map(shared_of).unwrap_or_default();
@@ -913,9 +889,10 @@ pub fn change(root: &str, args: &[&str], who: Result<(), String>) -> Result<Stri
         kept.allowed.retain(|h| now.iter().any(|l| l.source == Source::Repository && consent(&l.action) == *h));
         kept.seen.retain(|m| now.iter().any(|l| l.source == Source::Repository && key_mark(&l.action) == *m));
     }
-    all.insert(root.to_owned(), kept);
-    store(&all)?;
-    Ok(answer(root))
+    if all.contains_key(root) || kept != Kept::default() {
+        all.insert(root.to_owned(), kept);
+    }
+    Ok(())
 }
 
 const USAGE: &str = "Use add NAME COMMAND, edit ID, remove ID, allow ID, deny ID or run ID.";
@@ -997,16 +974,16 @@ pub fn find(folder: &str, word: &str) -> Result<(Listed, String), String> {
 }
 
 /// Notes the action run last of a project, for its button. The Core waits
-/// for no one: while another program changes what is kept, it is not
-/// noted.
+/// for no one: while another program changes what is kept, which looks at the
+/// project's folder for it, it is not noted.
 pub fn note_last(root: &str, id: &str) {
-    let Ok(_lock) = lock(std::time::Duration::ZERO) else { return };
-    let mut all = load();
-    let kept = all.entry(root.to_owned()).or_default();
-    if kept.last != id {
-        kept.last = id.to_owned();
-        let _ = store(&all);
+    if small::store(KEPT).is_none_or(|store| store.is_busy()) {
+        return;
     }
+    let _ = change_kept(None, |all| {
+        id.clone_into(&mut all.entry(root.to_owned()).or_default().last);
+        Ok(())
+    });
 }
 
 /// The word that asks a computer to run an action of the workspace a
@@ -1158,7 +1135,7 @@ fn said_file() -> Option<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let place = path()?;
+    let place = store_path()?;
     let folder = place.parent()?;
     let name = folder.join(format!(".actions-said-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let _ = std::fs::remove_file(&name);

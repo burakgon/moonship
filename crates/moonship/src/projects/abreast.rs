@@ -6,20 +6,20 @@
 //! Clean Up from then on, or keeps them all; nothing of them is deleted by
 //! itself.
 use super::cleanup::{self, Row};
+use super::small;
 use super::tools::{each, git};
 use crate::chat::js::J;
 use crate::review::workspaces::making::{self, Turn};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Said of a workspace that nobody else was given the task of.
 const ALONE: &str = "No other agent was started on this.";
-const UNKEPT: &str = "Moonship could not keep which agents work on one task.";
 /// The most agents of one task: more are compared by nobody.
 pub(crate) const MOST: usize = 4;
-/// How long another that writes the file is waited for.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// The file it is kept in, beside the projects' own.
+const FILE: &str = ".projects.abreast";
 /// How long it is known where those of a task begin, before one of them has
 /// a folder, in seconds: they are asked for within a moment.
 const BEFORE: u64 = 3600;
@@ -74,28 +74,25 @@ fn commit_ok(head: &str) -> bool {
     matches!(head.len(), 40 | 64) && head.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-fn path() -> Option<PathBuf> {
-    let mut name = crate::restore::path()?.into_os_string();
-    name.push(".projects.abreast");
-    Some(name.into())
-}
-
 /// What is kept: nothing where the file is not there or does not read.
 pub(super) fn load() -> Abreast {
-    let bytes = path().and_then(|path| super::catalog::read_private(&path, 1 << 20).ok().flatten()).unwrap_or_default();
-    std::str::from_utf8(&bytes).map(Abreast::read).unwrap_or_default()
+    Abreast::read(&small::load(FILE))
 }
 
 /// Changes what is kept, as the only one that does so now.
-fn change<T>(with: impl FnOnce(&mut Abreast) -> Result<T, String>) -> Result<T, String> {
-    let path = path().ok_or(UNKEPT)?;
-    let folder = path.parent().ok_or(UNKEPT)?;
-    let _turn = Turn::at(folder, Instant::now() + PATIENCE).ok_or(UNKEPT)?;
-    let mut all = load();
-    let said = with(&mut all)?;
-    all.without_gone(|folder| Path::new(folder).is_dir(), now());
-    crate::restore::write(&path, all.text().as_bytes()).map_err(|_| UNKEPT.to_owned())?;
-    Ok(said)
+fn change<T>(mut with: impl FnMut(&mut Abreast) -> Result<T, String>) -> Result<T, String> {
+    small::change(FILE, None, Abreast::read, Abreast::text, |all| {
+        let said = with(all)?;
+        all.without_gone(|folder| !is_gone(folder), now());
+        Ok(said)
+    })
+}
+
+/// Whether the folder was deleted, as that of a workspace is, and is not away
+/// with all that is around it, as on a disk that is not connected.
+fn is_gone(folder: &str) -> bool {
+    let folder = Path::new(folder);
+    !folder.is_dir() && folder.parent().is_some_and(Path::is_dir)
 }
 
 fn now() -> u64 {
@@ -121,7 +118,7 @@ pub(crate) fn begin(key: &str, dir: &Path, base: &str, head: &mut String, ask: i
     let status = ask(head);
     // Not kept, it begins there all the same: only the next may not.
     let _ = change(|all| {
-        all.begin(key, Start { of, head: head.clone(), status }, now());
+        all.begin(key, Start { of: of.clone(), head: head.clone(), status }, now());
         Ok(())
     });
     status
@@ -371,3 +368,6 @@ mod tests {
         assert!(key_ok("k0123456") && !key_ok("k012") && !key_ok("k012-456") && !key_ok(&"k".repeat(65)));
     }
 }
+
+#[cfg(test)]
+mod reads_back;

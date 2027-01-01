@@ -620,4 +620,6 @@ pub fn kept_words(kept: usize) -> Option<String> {
 }
 
 #[cfg(test)]
+mod reads_back;
+#[cfg(test)]
 mod tests;

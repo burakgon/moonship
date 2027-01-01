@@ -1635,7 +1635,9 @@ them with the last of those folders. `restore.setup` holds
 each project’s setup command, whether it is ticked, and the SHA-256 of
 what it was proposed from. `restore.actions` holds each project’s own
 actions, the SHA-256 of each repository action you allowed to run at its
-moment, and the one run last. `restore.projects.settings` holds each
+moment, and the one run last. `restore.started` holds what each project was
+last started with, and what it always starts with. `restore.projects.settings`
+holds each
 project's own settings and those of all projects, its variables too,
 readable by you alone; they never go into the repository or to a phone.
 `restore.projects.clones` holds the clones in the making and those that

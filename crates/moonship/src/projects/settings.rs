@@ -3,9 +3,11 @@
 //! never in the repository and never told to a phone. A setting a project
 //! leaves alone follows the one for all projects, and that one Moonship's
 //! own; every answer says which a value comes from.
+use super::small;
 use super::tools::{expand, tilde};
 use crate::app::voice::misheard;
 use crate::json::{self, Kind, Value, quoted};
+use crate::store::Why;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -27,7 +29,10 @@ pub const MOST_SHARED: usize = 32;
 /// Untouched this many days, a workspace is proposed for cleanup unless
 /// told otherwise.
 pub const DAYS: u32 = 30;
-pub(super) const FILE_MOST: usize = 4 << 20;
+/// The file they are in, beside the projects' own.
+const FILE: &str = ".projects.settings";
+/// The most that is read of it.
+pub(super) const FILE_MOST: usize = small::MOST;
 /// The longest line of a project's own words.
 const WORDS_MOST: usize = 2000;
 
@@ -137,9 +142,7 @@ pub struct Store {
 
 /// Where the settings are: beside the projects' own file.
 pub(super) fn path() -> Option<PathBuf> {
-    let mut name = crate::restore::path()?.into_os_string();
-    name.push(".projects.settings");
-    Some(name.into())
+    small::store(FILE).map(|store| store.path().to_owned())
 }
 
 /// Where cloned and new projects go where nothing says and there is no other
@@ -355,34 +358,26 @@ impl Store {
 }
 
 /// The settings saved on this computer; none where there is no file, or
-/// where it does not read, which [`trouble`] then tells.
+/// where it does not read, which [`trouble`] then tells. Of those that a later
+/// Moonship wrote, what this one knows.
 pub fn load() -> Store {
-    read().unwrap_or_default()
+    Store::parse(&small::load(FILE))
 }
 
-/// The settings saved on this computer, or why the file there does not
-/// read. Only a file that is not there is none: one that does not read is
+/// The settings saved on this computer, or why this Moonship does not change
+/// them. Only a file that is not there is none: one that does not read is
 /// never taken for no settings, and never written over.
 pub(super) fn read() -> Result<Store, String> {
-    let Some(path) = path() else { return Ok(Store::default()) };
-    match super::catalog::read_private(&path, FILE_MOST) {
-        Ok(None) => Ok(Store::default()),
-        Ok(Some(bytes)) => match std::str::from_utf8(&bytes).ok().filter(|text| json::parse(text).is_some()) {
-            Some(text) => Ok(Store::parse(text)),
-            None => Err(unreadable(&path, "it is not the settings Moonship writes")),
-        },
-        Err(error) => Err(unreadable(&path, &why_not(&path, &error))),
-    }
+    small::read(FILE).map(|text| Store::parse(&text)).map_err(|trouble| {
+        let why = if trouble.why == Why::Large { "it is larger than the 4 MB Moonship keeps".into() } else { trouble.reason() };
+        format!("Moonship could not read the projects’ settings in {}: {why}. It changes none of them until that file reads again.", tilde(&trouble.path))
+    })
 }
 
 /// Why the settings cannot be read, as a person reads it; none where they
 /// can, or there are none yet.
 pub fn trouble() -> Option<String> {
     read().err()
-}
-
-fn unreadable(path: &Path, why: &str) -> String {
-    format!("Moonship could not read the projects’ settings in {}: {why}. It changes none of them until that file reads again.", tilde(path))
 }
 
 /// What keeps the file at `path` from being read, which `error` told: one of
@@ -396,7 +391,7 @@ pub(crate) fn why_not(path: &Path, error: &std::io::Error) -> String {
         Ok(meta) if !meta.is_file() => "it is not a file".into(),
         Ok(meta) if meta.uid() != crate::sys::uid() => "it belongs to another account".into(),
         Ok(meta) if meta.mode() & 0o077 != 0 => format!("others may read it, and Moonship reads it only as its owner’s alone (mode 600, it is {:o})", meta.mode() & 0o777),
-        Ok(meta) if meta.len() > FILE_MOST as u64 => "it is larger than the 4 MB Moonship keeps".into(),
+        Ok(meta) if meta.len() > small::MOST as u64 => "it is larger than the 4 MB Moonship keeps".into(),
         Ok(_) if error.kind() == std::io::ErrorKind::PermissionDenied => "Moonship may not open it".into(),
         Ok(_) => "it could not be read".into(),
     }
@@ -406,17 +401,19 @@ pub(crate) fn why_not(path: &Path, error: &std::io::Error) -> String {
 /// under one lock, so that two changes at once both stay. Refused where
 /// the file there does not read, and where it would grow past what is
 /// read again.
-pub fn update<T>(change: impl FnOnce(&mut Store) -> Result<T, String>) -> Result<T, String> {
-    let path = path().ok_or("Moonship cannot keep settings on this computer.")?;
-    let _held = hold(&path, "Another change of the projects’ settings did not end. Try again.")?;
-    let mut store = read()?;
-    let answer = change(&mut store)?;
-    let text = store.text();
-    if text.len() > FILE_MOST {
-        return Err("That would make the projects’ settings larger than the 4 MB Moonship keeps. Keep a value this long in a file, and name the file here.".into());
-    }
-    super::tools::write_whole(&path, text.as_bytes()).map_err(|_| "Moonship could not save the setting.".to_owned())?;
-    Ok(answer)
+pub fn update<T>(change: impl FnMut(&mut Store) -> Result<T, String>) -> Result<T, String> {
+    update_moved(None, change)
+}
+
+fn update_moved<T>(moved: small::Moved, mut change: impl FnMut(&mut Store) -> Result<T, String>) -> Result<T, String> {
+    read()?;
+    small::change(FILE, moved, Store::parse, Store::text, |store| {
+        let answer = change(store)?;
+        if store.text().len() > small::MOST {
+            return Err("That would make the projects’ settings larger than the 4 MB Moonship keeps. Keep a value this long in a file, and name the file here.".into());
+        }
+        Ok(answer)
+    })
 }
 
 /// The lock beside the file at `path`, held while one change reads and
@@ -826,7 +823,7 @@ pub fn says(name: &str, value: &str) -> bool {
 /// Moves what is kept of a project from one folder to another, as it was
 /// found again there.
 pub fn moved(from: &str, to: &str) -> Result<(), String> {
-    update(|store| {
+    update_moved(Some((from, to)), |store| {
         // Never over another project's own.
         if store.says_of(to) {
             return Err(TAKEN.into());

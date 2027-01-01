@@ -12,9 +12,9 @@
 //! The computer says what every other project starts with: what Settings
 //! has for all projects, already worked out, so that a phone opens on what
 //! the window opens on and never on what was used last.
+use super::small;
 use crate::json::{self, Kind, Value, quoted};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 /// A new workspace on a branch of its own: fresh, here or from another.
 pub const BRANCH: &str = "branch";
@@ -51,37 +51,38 @@ pub fn usual_place(settings: &crate::settings::Settings) -> &'static str {
     if settings.new_work_place == BRANCH { BRANCH } else { FOLDER }
 }
 
-/// Where it is kept: beside the projects' own file.
-fn path() -> Option<PathBuf> {
-    let file = crate::restore::path()?;
-    let mut name = file.into_os_string();
-    name.push(".started");
-    Some(name.into())
-}
+/// The file it is kept in, beside the projects' own.
+const FILE: &str = ".started";
 
 /// What is kept; nothing where nothing was started yet or the file cannot
 /// be read.
 pub fn load() -> Started {
-    path().and_then(|p| super::catalog::read_private(&p, 4 << 20).ok().flatten()).map_or_else(Started::default, |bytes| Started::read(&bytes))
+    Started::read(&small::load(FILE))
+}
+
+fn change(moved: small::Moved, with: impl Fn(&mut Started)) -> Result<(), String> {
+    small::change(FILE, moved, Started::read, Started::text, |all| {
+        with(all);
+        Ok(())
+    })
 }
 
 /// Notes a start in the project at `root`: of `profile` (empty for a
 /// Terminal only) where it is said, made at `place` where it was a new
 /// workspace. Each is kept apart: a tab never takes the place away.
 pub fn note(root: &str, profile: Option<&str>, place: Option<&str>) -> Result<(), String> {
-    let path = path().ok_or("Moonship cannot keep what was started on this computer.")?;
-    let mut all = load();
-    let last = all.projects.entry(root.to_owned()).or_default();
-    if let Some(profile) = profile {
-        last.profile = Some(profile.to_owned());
-        if !profile.is_empty() {
-            all.computer = Some(profile.to_owned());
+    change(None, |all| {
+        let last = all.projects.entry(root.to_owned()).or_default();
+        if let Some(profile) = profile {
+            last.profile = Some(profile.to_owned());
+            if !profile.is_empty() {
+                all.computer = Some(profile.to_owned());
+            }
         }
-    }
-    if let Some(place) = place {
-        last.place = Some(place.to_owned());
-    }
-    crate::restore::write(&path, all.text().as_bytes()).map_err(|_| "Moonship could not keep what was started.".to_owned())
+        if let Some(place) = place {
+            last.place = Some(place.to_owned());
+        }
+    })
 }
 
 /// Has the project at `root` always start with `value` as `key` says:
@@ -95,12 +96,11 @@ pub fn always(root: &str, key: &str, value: &str) -> Result<(), String> {
         "profile" | "place" => {}
         _ => return Err(format!("a project always starts with a profile or a place, not {key:?}")),
     }
-    let path = path().ok_or("Moonship cannot keep what was started on this computer.")?;
-    let mut all = load();
-    let last = all.projects.entry(root.to_owned()).or_default();
     let said = (!value.is_empty()).then(|| value.to_owned());
-    if key == "profile" { last.always = said } else { last.always_place = said }
-    crate::restore::write(&path, all.text().as_bytes()).map_err(|_| "Moonship could not keep what the project starts with.".to_owned())
+    change(None, |all| {
+        let last = all.projects.entry(root.to_owned()).or_default();
+        if key == "profile" { last.always.clone_from(&said) } else { last.always_place.clone_from(&said) }
+    })
 }
 
 /// What the projects on this computer always start with, as JSON: each
@@ -163,9 +163,9 @@ impl Last {
 }
 
 impl Started {
-    fn read(bytes: &[u8]) -> Self {
+    fn read(text: &str) -> Self {
         let mut out = Self::default();
-        let Some(value) = std::str::from_utf8(bytes).ok().and_then(json::parse) else { return out };
+        let Some(value) = json::parse(text) else { return out };
         out.computer = value.get("computer").and_then(Value::as_str).map(str::to_owned);
         if let Some(Value { kind: Kind::Object(members), .. }) = value.get("projects") {
             for member in members {
@@ -242,7 +242,7 @@ mod tests {
         all.projects.insert("/work/orbit".into(), Last { profile: Some("claude@work".into()), place: Some(BRANCH.into()), ..Last::default() });
         all.projects.insert("/work/atlas \"x\"".into(), Last { profile: Some(String::new()), ..Last::default() });
         all.computer = Some("claude@work".into());
-        assert_eq!(Started::read(all.text().as_bytes()), all);
+        assert_eq!(Started::read(&all.text()), all);
         assert_eq!(all.row("/work/orbit"), r#","lastStart":{"profile":"claude@work","place":"branch"}"#);
         assert_eq!(all.row("/work/atlas \"x\""), r#","lastStart":{"profile":""}"#);
         assert_eq!(all.row("/work/other"), "");
@@ -253,7 +253,7 @@ mod tests {
         assert_eq!(all.computer(&set("folder"), "codex".into()), all.computer(&set(""), "codex".into()));
         assert_eq!(Started::default().computer(&set("branch"), String::new()), r#","lastStart":{"place":"branch","always":""}"#);
         // A place that is not one of the two is none.
-        let odd = Started::read(br#"{"version":1,"projects":{"/a":{"place":"elsewhere","profile":"pi"}}}"#);
+        let odd = Started::read(r#"{"version":1,"projects":{"/a":{"place":"elsewhere","profile":"pi"}}}"#);
         assert_eq!(odd.projects["/a"], Last { profile: Some("pi".into()), ..Last::default() });
     }
 
@@ -273,7 +273,7 @@ mod tests {
         all.projects.insert("/work/orbit".into(), Last { profile: Some("claude".into()), place: Some(BRANCH.into()), always: Some("claude@work".into()), always_place: Some(FOLDER.into()) });
         all.projects.insert("/work/atlas".into(), Last { always_place: Some(BRANCH.into()), ..Last::default() });
         // Kept as it is, with the last start beside it.
-        assert_eq!(Started::read(all.text().as_bytes()), all);
+        assert_eq!(Started::read(&all.text()), all);
         // An earlier window or phone reads what the next start opens on.
         assert_eq!(all.row("/work/orbit"), r#","lastStart":{"profile":"claude@work","place":"folder","always":"claude@work","alwaysPlace":"folder"}"#);
         assert_eq!(all.row("/work/atlas"), r#","lastStart":{"place":"branch","alwaysPlace":"branch"}"#);

@@ -46,6 +46,7 @@ pub(crate) mod progress;
 pub(crate) mod reads_back;
 pub(crate) mod repositories;
 pub(crate) mod settings;
+mod small;
 pub(crate) mod tools;
 pub(crate) mod turn;
 pub(crate) mod turning;

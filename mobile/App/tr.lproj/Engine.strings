@@ -1389,6 +1389,9 @@
 "The file that it could not read is kept as %@." = "Okuyamadığı dosya %@ adıyla saklanıyor.";
 "Your projects were read again just now." = "Projeleriniz az önce yeniden okundu.";
 "Try that once more." = "Bunu bir kez daha deneyin.";
+"Cannot read %@: a newer Moonship wrote it." = "%@ okunamıyor: onu daha yeni bir Moonship yazmış.";
+"Cannot read %@: it is not what Moonship writes there." = "%@ okunamıyor: içindekiler Moonship’in oraya yazdıkları değil.";
+"Cannot read %@: it belongs to another account." = "%@ okunamıyor: dosya başka bir hesaba ait.";
 "This workspace is no longer saved. Refresh Projects." = "Bu çalışma alanı artık kayıtlı değil. Projeler’i yenileyin.";
 "Choose an existing folder on this computer." = "Bu bilgisayarda var olan bir klasör seçin.";
 "This workspace is being deleted." = "Bu çalışma alanı siliniyor.";
@@ -1555,6 +1558,7 @@
 "Moonship could not read the projects’ settings in %@: it is larger than the 4 MB Moonship keeps. It changes none of them until that file reads again." = "Moonship projelerin ayarlarını okuyamadı (%@): dosya Moonship’in sakladığı 4 MB’tan büyük. O dosya yeniden okunana kadar hiçbirini değiştirmez.";
 "Moonship could not read the projects’ settings in %@: it could not be read. It changes none of them until that file reads again." = "Moonship projelerin ayarlarını okuyamadı (%@): dosya okunamadı. O dosya yeniden okunana kadar hiçbirini değiştirmez.";
 "Moonship could not read the projects’ settings in %@: it is not the settings Moonship writes. It changes none of them until that file reads again." = "Moonship projelerin ayarlarını okuyamadı (%@): içindekiler Moonship’in yazdığı ayarlar değil. O dosya yeniden okunana kadar hiçbirini değiştirmez.";
+"Moonship could not read the projects’ settings in %@: a newer Moonship wrote it. It changes none of them until that file reads again." = "Moonship projelerin ayarlarını okuyamadı (%@): onu daha yeni bir Moonship yazmış. O dosya yeniden okunana kadar hiçbirini değiştirmez.";
 "Moonship cannot keep settings on this computer." = "Moonship bu bilgisayarda ayar saklayamıyor.";
 "That would make the projects’ settings larger than the 4 MB Moonship keeps. Keep a value this long in a file, and name the file here." = "Bununla projelerin ayarları, Moonship’in sakladığı 4 MB’tan büyük olurdu. Bu kadar uzun bir değeri bir dosyada tutun ve buraya dosyanın adını yazın.";
 "Moonship could not save the setting." = "Moonship ayarı kaydedemedi.";

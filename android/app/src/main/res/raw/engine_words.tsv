@@ -1383,6 +1383,9 @@ Moonship goes on with your projects, and without the names that work in them had
 The file that it could not read is kept as %s.	Okuyamadığı dosya %s adıyla saklanıyor.
 Your projects were read again just now.	Projeleriniz az önce yeniden okundu.
 Try that once more.	Bunu bir kez daha deneyin.
+Cannot read %s: a newer Moonship wrote it.	%s okunamıyor: onu daha yeni bir Moonship yazmış.
+Cannot read %s: it is not what Moonship writes there.	%s okunamıyor: içindekiler Moonship’in oraya yazdıkları değil.
+Cannot read %s: it belongs to another account.	%s okunamıyor: dosya başka bir hesaba ait.
 This workspace is no longer saved. Refresh Projects.	Bu çalışma alanı artık kayıtlı değil. Projeler’i yenileyin.
 Choose an existing folder on this computer.	Bu bilgisayarda var olan bir klasör seçin.
 This workspace is being deleted.	Bu çalışma alanı siliniyor.
@@ -1549,6 +1552,7 @@ Moonship could not read the projects’ settings in %1$s: others may read it, an
 Moonship could not read the projects’ settings in %s: it is larger than the 4 MB Moonship keeps. It changes none of them until that file reads again.	Moonship projelerin ayarlarını okuyamadı (%s): dosya Moonship’in sakladığı 4 MB’tan büyük. O dosya yeniden okunana kadar hiçbirini değiştirmez.
 Moonship could not read the projects’ settings in %s: it could not be read. It changes none of them until that file reads again.	Moonship projelerin ayarlarını okuyamadı (%s): dosya okunamadı. O dosya yeniden okunana kadar hiçbirini değiştirmez.
 Moonship could not read the projects’ settings in %s: it is not the settings Moonship writes. It changes none of them until that file reads again.	Moonship projelerin ayarlarını okuyamadı (%s): içindekiler Moonship’in yazdığı ayarlar değil. O dosya yeniden okunana kadar hiçbirini değiştirmez.
+Moonship could not read the projects’ settings in %s: a newer Moonship wrote it. It changes none of them until that file reads again.	Moonship projelerin ayarlarını okuyamadı (%s): onu daha yeni bir Moonship yazmış. O dosya yeniden okunana kadar hiçbirini değiştirmez.
 Moonship cannot keep settings on this computer.	Moonship bu bilgisayarda ayar saklayamıyor.
 That would make the projects’ settings larger than the 4 MB Moonship keeps. Keep a value this long in a file, and name the file here.	Bununla projelerin ayarları, Moonship’in sakladığı 4 MB’tan büyük olurdu. Bu kadar uzun bir değeri bir dosyada tutun ve buraya dosyanın adını yazın.
 Moonship could not save the setting.	Moonship ayarı kaydedemedi.
