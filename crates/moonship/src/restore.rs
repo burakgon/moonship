@@ -160,9 +160,14 @@ pub fn read(path: &Path) -> Option<Saved> {
 /// of a later version is not read, and no older one in its place, which has
 /// what was closed since.
 pub fn look(path: &Path) -> Found {
-    let flushed = || held(&beside(path, FLUSHED)).ok().flatten().as_deref().and_then(decode);
+    // It can be all there is: while the system does not hand that out, nothing
+    // else here says that there is none.
+    let flushed = || match held(&beside(path, FLUSHED)) {
+        Err(e) if e.kind() != io::ErrorKind::InvalidData => Err(crate::store::whose::why(&beside(path, FLUSHED), &e)),
+        bytes => Ok(bytes.ok().flatten().as_deref().and_then(decode)),
+    };
     let here = match held(path) {
-        Ok(None) => return flushed().filter(|saved| !saved.layout.terminals().is_empty()).map_or(Found::Nothing, |saved| Found::Saved(Box::new(saved))),
+        Ok(None) => return flushed().map_or_else(Found::Unread, |saved| saved.filter(|saved| !saved.layout.terminals().is_empty()).map_or(Found::Nothing, |saved| Found::Saved(Box::new(saved)))),
         Ok(Some(bytes)) => Ok(bytes),
         // None that Moonship wrote.
         Err(e) if e.kind() == io::ErrorKind::InvalidData => Ok(vec![u8::MAX]),
@@ -179,12 +184,13 @@ pub fn look(path: &Path) -> Found {
     // What is damaged before its first tab says nothing of how many there were.
     // And what was flushed last can be of the Keeper before, which waits for
     // itself: it goes before no tab of this one.
-    let says = read.into_iter().chain(flushed()).filter(|saved| saved.whole || !saved.layout.terminals().is_empty());
-    match (says.reduce(|a, b| if a.owner == b.owner && tabs(&b) > tabs(&a) { b } else { a }), here) {
-        (Some(saved), _) => Found::Saved(Box::new(saved)),
-        (None, Ok(bytes)) if bytes.iter().all(|byte| *byte == 0) => Found::Nothing,
-        (None, Ok(_)) => Found::Damaged,
-        (None, Err(why)) => Found::Unread(why),
+    let (last, shut) = flushed().map_or_else(|why| (None, Some(why)), |saved| (saved, None));
+    let says = read.into_iter().chain(last).filter(|saved| saved.whole || !saved.layout.terminals().is_empty());
+    match (says.reduce(|a, b| if a.owner == b.owner && tabs(&b) > tabs(&a) { b } else { a }), here, shut) {
+        (Some(saved), ..) => Found::Saved(Box::new(saved)),
+        (None, Err(why), _) | (None, Ok(_), Some(why)) => Found::Unread(why),
+        (None, Ok(bytes), None) if bytes.iter().all(|byte| *byte == 0) => Found::Nothing,
+        (None, Ok(_), None) => Found::Damaged,
     }
 }
 

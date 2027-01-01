@@ -492,6 +492,35 @@ mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    /// A power cut left the file with nothing in it, or none, and what was flushed
+    /// last, which has all of it, is not to be read for a moment.
+    #[test]
+    fn what_was_flushed_last_and_does_not_read_now_is_not_taken_for_nothing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = lab("last");
+        let mode = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        for left in [Some(&[0; 90][..]), None] {
+            write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
+            flush(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            left.into_iter().for_each(|left| std::fs::write(&path, left).unwrap());
+            let flushed = beside(&path, FLUSHED);
+            mode(&flushed, 0o000);
+            let now = waits(&path, MINE, &Took::new());
+            assert_eq!((now.sessions.len(), now.unread.len()), (0, 1), "{left:?}");
+            super::write(&path, MINE, &path, &tabs(MINE, &[1], &[])).unwrap();
+            flush(&path).unwrap();
+            clear(&path);
+            for folder in folders(&path).unwrap() {
+                let _ = std::fs::set_permissions(folder.join("restore.flushed"), std::fs::Permissions::from_mode(0o600));
+            }
+            assert_eq!(told(&path), [(50, vec![1, 2, 3])], "{left:?}");
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     /// The power goes as the next Keeper has written its first file, and nothing
     /// of that is on the disk but its name.
     #[test]
