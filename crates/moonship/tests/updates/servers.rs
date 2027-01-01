@@ -208,6 +208,17 @@ fn a_server_whose_handoff_was_refused_once_takes_the_update_on_with_the_next_pre
     assert!(server.runs_it(), "the Terminals stay on the old version.\nThe press said {second}\nThe command said {said:?}");
 }
 
+/// It could not start here, and does not come by itself any more. Whoever asks
+/// for all there is has it all the same.
+#[test]
+fn a_version_that_fell_comes_with_a_press_that_brings_everything() {
+    let server = Server::new("99.0.0");
+    server.opens();
+    std::fs::write(server.ms.dir.join("state/fell"), "99.0.0\n").unwrap();
+    let (ok, said) = server.run(&["updates", "all"]);
+    assert!(ok && server.version() == "99.0.0" && server.runs_it(), "{said}");
+}
+
 /// The computer loses its power, or the command is ended, at any step of an
 /// update: a Moonship is there that runs, and the next try comes to its end
 /// with the one before beside it.
