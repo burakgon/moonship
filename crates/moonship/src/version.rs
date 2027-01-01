@@ -5,6 +5,6 @@
 //! (1 January 2027). `tools/version.py` writes it here and in the workspace's Cargo.toml.
 macro_rules! version {
     () => {
-        "0.61.0" // version
+        "0.61.1" // version
     };
 }

@@ -7,7 +7,7 @@ members = ["crates/vt", "crates/macos", "crates/desktop", "crates/moonship", "mo
 # No package has it: cargo compiles one with another number from nothing, and
 # all that stands on it.
 [workspace.metadata]
-version = "0.61.0"
+version = "0.61.1"
 
 [workspace.package]
 edition = "2024"

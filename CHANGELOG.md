@@ -1,5 +1,23 @@
 # Moonship release notes
 
+## 0.61.1 · 2027-01-01
+
+### Your projects after a restart
+
+- After the computer was restarted, or Moonship was updated, it could come up without any of your projects and say “Cannot read Projects. Check this file and your Moonship’s version.” It happened where new work in a project was given the name of work that had been closed there, and every version from 0.50.2 on can have left such a list behind. Nothing was deleted. With this version your projects, workspaces and names are there again as soon as it starts, and the closed one of the two has a number behind its name.
+- One entry of that list that cannot be read no longer takes the others with it, whatever is wrong with it and whatever wrote it. What can be read goes on, with what the last good copy says besides, and the files as they were are kept.
+- Each change to the list is read back before it is written. What the next start would not read is not written any more.
+- A list that cannot be read for now no longer takes your tabs out of their workspaces, and nothing of it is forgotten meanwhile.
+
+### Also
+
+- VoiceOver and Orca read an answer that came while the one before it was still being spoken as soon as that one is through. It could wait for up to a minute.
+- A start that you stopped, or that came to nothing, leaves no empty conversation in the list.
+- Changes looks again when a tab comes in sight for the first time. The panel could stand there as it was before.
+- The button of a pull request in a chat can be pressed again once its step is done, and a page that an agent had not written yet when you pressed it opens as soon as it is there. Both waited until something else moved in the window.
+- Going back in a chat leaves alone what another agent did in another repository of the project at the same time.
+- On a Mac each look at a repository is quicker: Moonship begins Git itself, and no longer Apple's stand-in, which looks up the developer tools each time.
+
 ## 0.61.0 · 2026-12-31
 
 ### Simulators and emulators
