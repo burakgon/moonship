@@ -205,6 +205,9 @@ struct Shown {
     /// The main window's, and when it wakes for what waits to be told.
     waker: Option<Waker>,
     wakes: Option<Instant>,
+    /// Moonship quits, and each Core heard so: none is connected with again.
+    /// What is due in the windows is still handled until the App has ended.
+    left: bool,
 }
 
 thread_local! {
@@ -412,6 +415,7 @@ pub fn leaves() {
     lines.extend(before);
     let stands: Vec<Arc<AtomicU8>> = lines.iter().filter(|line| line.stands() == KNOWN).map(|line| line.stands.clone()).collect();
     lines.iter().for_each(|line| line.say(&["leaves"], Vec::new()));
+    with(|shown| shown.left = true);
     // Each says that it heard it. Until then its connection stays: the link to
     // another computer would end with this App before the word is over it.
     let until = Instant::now() + Duration::from_millis(300);
@@ -422,6 +426,9 @@ pub fn leaves() {
 
 impl Shown {
     fn tend(&mut self, ways: &[(Connection, Option<Version>)]) {
+        if self.left {
+            return;
+        }
         let now = Instant::now();
         self.lines.retain(|_, line| ways.iter().any(|(way, _)| way.same(&line.route)));
         for (computer, line) in &mut self.lines {
@@ -749,5 +756,21 @@ mod tests {
         assert_eq!(shown.takes_in("studio", Word::Taken(5)), Some(Word::Taken(5)));
         shown.takes_in("studio", Word::Others(vec![there(50), there(51)]));
         assert_eq!(numbers(&shown), [50, 51]);
+    }
+
+    /// A wake that was due with the order to quit comes after it, and on Linux
+    /// Chromium's loop hands on more of them until its pages have closed. A
+    /// Core that one of them connected with anew lost this window once more,
+    /// and without a word: it took it for one that is away, for a day.
+    #[test]
+    fn a_core_that_this_app_left_is_not_connected_with_once_more() {
+        crate::alone::alone(|_| {
+            let tends = || tend(&[(Connection::default(), None)], Waker::default());
+            tends();
+            assert_eq!(with(|shown| shown.lines.len()), 1);
+            leaves();
+            tends();
+            assert_eq!(with(|shown| shown.lines.len()), 0);
+        });
     }
 }
