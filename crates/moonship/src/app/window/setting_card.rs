@@ -317,7 +317,7 @@ impl Viewer {
             return self.voice_named_model(view, name, value);
         }
         let written = match settings::path() {
-            Some(path) => settings::write_setting(&path, name, value).map_err(|problem| problem.briefly()),
+            Some(path) => settings::write_setting(&path, name, value),
             None => Err("there is no home folder to keep a settings file in".into()),
         };
         match written {
@@ -345,7 +345,7 @@ impl Viewer {
         let Some(path) = settings::path() else { return };
         if let Err(reason) = settings::make(&path, &self.settings) {
             if let Some(card) = &mut self.screen {
-                card.refuse("", reason.briefly());
+                card.refuse("", reason);
             }
             return;
         }

@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::app::theme::{self, Theme};
+use crate::store::{New, Store, bytes_of, lines_of, text_of};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// When the computer is kept from idle sleep (0.31: Always).
@@ -942,10 +943,15 @@ pub fn typed(name: &str, text: &str) -> Result<String, String> {
 }
 
 /// The settings the file says now, each line not understood leaving its
-/// setting as by default; the defaults if there is none, or it cannot be
-/// read.
+/// setting as by default; the defaults if there is none. While it cannot be
+/// read, as it told them last here.
 pub fn current() -> Settings {
-    path().and_then(|path| read(&path, &Settings::default()).ok().flatten()).map_or_else(Settings::default, |(settings, _)| settings)
+    static LAST: std::sync::Mutex<Option<Settings>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match path().map_or(Ok(None), |path| read(&path, &Settings::default())) {
+        Ok(read) => last.insert(read.map(|(settings, _)| settings).unwrap_or_default()).clone(),
+        Err(_) => last.clone().unwrap_or_default(),
+    }
 }
 
 /// Where the settings are: `MOONSHIP_SETTINGS`, as tests say, or
@@ -1112,62 +1118,59 @@ pub fn run() -> Result<bool, String> {
     Ok(problems.is_empty())
 }
 
-/// Why the settings file could not be written: what could not be done,
-/// and why, as the system tells it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unwritten {
-    pub what: String,
-    pub why: String,
+/// What a line says of the setting `name`, if it is one of its own.
+fn said<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let line = line.split_once('#').map_or(line, |(line, _)| line);
+    line.split_once('=').filter(|(n, _)| n.trim() == name).map(|(_, value)| value.trim())
 }
 
-impl Unwritten {
-    fn new(what: String, why: &std::io::Error) -> Unwritten {
-        Unwritten { what, why: why.to_string() }
-    }
-
-    /// Why first, without the system's number for it, then what could not
-    /// be done: for where there is room for few words, as on the settings
-    /// screen, and a path may take them all.
-    pub fn briefly(&self) -> String {
-        let why = self.why.split(" (os error").next().unwrap_or(&self.why);
-        format!("{why}: {}", self.what)
-    }
+/// What a file says of the setting `name`: each line of it, in their order.
+fn says<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
+    lines_of(text).into_iter().filter_map(|line| said(line, name)).collect()
 }
 
-impl std::fmt::Display for Unwritten {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.what, self.why)
-    }
+/// Changes the lines of the settings file as `make` does, and gives its text
+/// then. One that Moonship makes begins with a word on what it is. Nothing is
+/// written of which `name` would not be read as `meant`; why it was not is told
+/// in a sentence.
+fn change(path: &Path, name: &str, meant: impl Fn(&[&str]) -> bool, make: impl Fn(Vec<&str>) -> Vec<String>) -> Result<String, String> {
+    Store::new(path).change(
+        |new| meant(&says(&text_of(Some(new)), name)),
+        |held| {
+            let old = if held.is_some() { text_of(held) } else { HEADER.to_owned() };
+            let new = make(lines_of(&old)).join("\n") + "\n";
+            Ok((New::Bytes(bytes_of(&new, held)), new))
+        },
+    )
 }
 
 /// Writes one setting into the settings file as a person would: on the
 /// last line that has it, its comment kept, or else on a new line at the
 /// end; every other line as it was; nothing after the `=` of a value that
-/// is nothing. Makes the file, and its folder, if need be, and replaces
-/// it whole, renaming a new one over it in the folder of the file a link
-/// points to, if it is one. Returns the new text.
-pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, Unwritten> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => HEADER.to_owned(),
-        Err(e) => return Err(Unwritten::new(format!("cannot read {}", path.display()), &e)),
-    };
-    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    // What a line says of this setting, if it is one of its own.
-    let said = |line: &str| line.split_once('#').map_or(line, |(line, _)| line).split_once('=').filter(|(n, _)| n.trim() == name).map(|(_, value)| value.trim().to_owned());
+/// is nothing. Makes the file, and its folder, if need be. Returns the new
+/// text.
+pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, String> {
+    let listed = LISTED.contains(&name);
+    // A line for each, of a list.
+    let values: Vec<&str> = if listed && !value.is_empty() { value.lines().map(str::trim).collect() } else { vec![value.trim()] };
+    let meant = |says: &[&str]| if listed { says == values } else { says.last() == values.last() };
+    change(path, name, meant, |lines| written(lines, name, &values, listed))
+}
+
+fn written(lines: Vec<&str>, name: &str, values: &[&str], listed: bool) -> Vec<String> {
+    let mut lines: Vec<String> = lines.into_iter().map(str::to_owned).collect();
     // The line with another value, its indent and its comment kept.
     let with = |old: &str, value: &str| {
         let indent = &old[..old.len() - old.trim_start().len()];
         let comment = old.find('#').map_or("", |at| &old[old[..at].trim_end().len()..]);
         format!("{indent}{}{comment}", format!("{name} = {value}").trim_end())
     };
-    if LISTED.contains(&name) {
-        // A line for each, where the first of them stood: one that says the
-        // same stays as it was written.
-        let values: Vec<&str> = if value.is_empty() { vec![""] } else { value.lines().collect() };
-        let old: Vec<(String, String)> = lines.iter().filter_map(|line| Some((said(line)?, line.clone()))).collect();
-        let at = lines.iter().position(|line| said(line).is_some()).unwrap_or(lines.len());
-        lines.retain(|line| said(line).is_none());
+    if listed {
+        // Where the first of them stood: one that says the same stays as it
+        // was written.
+        let old: Vec<(String, String)> = lines.iter().filter_map(|line| Some((said(line, name)?.to_owned(), line.clone()))).collect();
+        let at = lines.iter().position(|line| said(line, name).is_some()).unwrap_or(lines.len());
+        lines.retain(|line| said(line, name).is_none());
         let new = values.iter().enumerate().map(|(i, value)| match (old.iter().find(|(said, _)| said == value), old.get(i)) {
             (Some((_, line)), _) => line.clone(),
             (None, Some((said, line))) if !values.contains(&said.as_str()) => with(line, value),
@@ -1175,63 +1178,29 @@ pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, Unw
         });
         lines.splice(at..at, new.collect::<Vec<String>>());
     } else {
-        match lines.iter().rposition(|line| said(line).is_some()) {
-            Some(i) => lines[i] = with(&lines[i], value),
-            None => lines.push(with("", value)),
+        match lines.iter().rposition(|line| said(line, name).is_some()) {
+            Some(i) => lines[i] = with(&lines[i], values[0]),
+            None => lines.push(with("", values[0])),
         }
     }
-    let mut text = lines.join("\n");
-    text.push('\n');
-    write_whole(path, &text)?;
-    Ok(text)
+    lines
 }
 
 /// Takes out of the settings file the lines of setting `name` whose value
 /// `gone` says, and adds a line for each of `added` at its end, every other
 /// line as it was: for settings a file has many lines of, as `keybind`.
 /// Makes the file if need be. Returns the new text.
-pub fn rewrite_lines(path: &Path, name: &str, gone: impl Fn(&str) -> bool, added: &[String]) -> Result<String, Unwritten> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => HEADER.to_owned(),
-        Err(e) => return Err(Unwritten::new(format!("cannot read {}", path.display()), &e)),
-    };
-    let mut lines: Vec<String> = text
-        .lines()
-        .filter(|line| {
-            let setting = line.split_once('#').map_or(*line, |(line, _)| line);
-            !setting.split_once('=').is_some_and(|(n, value)| n.trim() == name && gone(value.trim()))
-        })
-        .map(str::to_owned)
-        .collect();
-    lines.extend(added.iter().map(|value| format!("{name} = {value}")));
-    let mut text = lines.join("\n");
-    text.push('\n');
-    write_whole(path, &text)?;
-    Ok(text)
-}
-
-/// Writes a file whole, as a new file renamed over it, so that nothing
-/// ever reads it half written, nor finds it empty after a power cut. It is
-/// written at a press, now and then: that waits for the disk.
-fn write_whole(path: &Path, text: &str) -> Result<(), Unwritten> {
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let folder = target.parent().ok_or_else(|| Unwritten { what: format!("cannot write {}", target.display()), why: "it has no folder".into() })?;
-    std::fs::create_dir_all(folder).map_err(|e| Unwritten::new(format!("cannot make {}", folder.display()), &e))?;
-    let new = folder.join(format!(".settings.{}", std::process::id()));
-    std::fs::write(&new, text).and_then(|()| crate::restore::place(&new, &target)).map_err(|e| {
-        let _ = std::fs::remove_file(&new);
-        Unwritten::new(format!("cannot write {}", target.display()), &e)
+pub fn rewrite_lines(path: &Path, name: &str, gone: impl Fn(&str) -> bool, added: &[String]) -> Result<String, String> {
+    change(path, name, |says| says.ends_with(&added.iter().map(|value| value.trim()).collect::<Vec<_>>()), |lines| {
+        let stay = lines.into_iter().filter(|line| !said(line, name).is_some_and(&gone)).map(str::to_owned);
+        stay.chain(added.iter().map(|value| format!("{name} = {value}"))).collect()
     })
 }
 
 /// Makes the settings file, if there is none, with every setting as it is
 /// now, so that it shows them all.
-pub fn make(path: &Path, settings: &Settings) -> Result<(), Unwritten> {
-    if path.exists() {
-        return Ok(());
-    }
-    write_whole(path, &format!("{HEADER}{settings}"))
+pub fn make(path: &Path, settings: &Settings) -> Result<(), String> {
+    Store::new(path).change(|_| true, |held| Ok((if held.is_none() { New::Bytes(format!("{HEADER}{settings}").into()) } else { New::Same }, ())))
 }
 
 #[cfg(test)]
@@ -1242,18 +1211,17 @@ mod tests {
     /// Also through a link, whose file is the one that is written.
     #[test]
     fn a_setting_is_on_the_disk_before_the_file_has_its_name() {
-        let dir = std::env::temp_dir().join(format!("moonship-settings-flushed-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("own")).unwrap();
-        let (link, file) = (dir.join("settings"), dir.join("own/mine"));
-        std::fs::write(&file, "sounds = on\n").unwrap();
-        std::os::unix::fs::symlink(&file, &link).unwrap();
-        crate::restore::steps::taken();
-        write_setting(&link, "sounds", "off").unwrap();
-        assert_eq!(crate::restore::steps::taken(), [format!("flush .settings.{}", std::process::id()), "rename mine".into(), "flush own".into()]);
-        assert!(link.is_symlink() && std::fs::read_to_string(&file).unwrap() == "sounds = off\n");
-        assert_eq!(std::fs::read_dir(dir.join("own")).unwrap().count(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
+        crate::alone::alone(|dir| {
+            std::fs::create_dir_all(dir.join("own")).unwrap();
+            let (link, file) = (dir.join("settings"), dir.join("own/mine"));
+            std::fs::write(&file, "sounds = on\n").unwrap();
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            crate::restore::steps::taken();
+            write_setting(&link, "sounds", "off").unwrap();
+            assert_eq!(crate::restore::steps::taken(), ["flush .mine.partial", "rename mine", "flush own"]);
+            assert!(link.is_symlink() && std::fs::read_to_string(&file).unwrap() == "sounds = off\n");
+            assert_eq!(std::fs::read_dir(dir.join("own")).unwrap().count(), 1);
+        });
     }
 
     #[test]
@@ -1550,15 +1518,14 @@ mod tests {
 
     #[test]
     fn a_setting_written_with_no_value_ends_at_its_equals_sign_and_keeps_its_comment() {
-        let dir = std::env::temp_dir().join(format!("moonship-settings-empty-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("settings");
-        std::fs::write(&path, "sounds = off\ncommand = fish   # mine\n").unwrap();
-        assert_eq!(write_setting(&path, "command", "").unwrap(), "sounds = off\ncommand =   # mine\n");
-        assert_eq!(write_setting(&path, "folder", "").unwrap(), "sounds = off\ncommand =   # mine\nfolder =\n");
-        assert_eq!(write_setting(&path, "command", "tmux new").unwrap(), "sounds = off\ncommand = tmux new   # mine\nfolder =\n");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\ncommand = tmux new   # mine\nfolder =\n");
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::alone::alone(|dir| {
+            let path = dir.join("settings");
+            std::fs::write(&path, "sounds = off\ncommand = fish   # mine\n").unwrap();
+            assert_eq!(write_setting(&path, "command", "").unwrap(), "sounds = off\ncommand =   # mine\n");
+            assert_eq!(write_setting(&path, "folder", "").unwrap(), "sounds = off\ncommand =   # mine\nfolder =\n");
+            assert_eq!(write_setting(&path, "command", "tmux new").unwrap(), "sounds = off\ncommand = tmux new   # mine\nfolder =\n");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\ncommand = tmux new   # mine\nfolder =\n");
+        });
     }
 
     /// One's own words are a list: a line of the file for each, as many as
@@ -1570,17 +1537,16 @@ mod tests {
         assert_eq!(settings.voice.words, "Moonship, GitHub\nIşık = ışık\nhava-durumu = hava durumu");
         assert_eq!(Settings::parse(&settings.to_string(), &Settings::default()), (settings, Vec::new()), "and it is written as it is read");
 
-        let dir = std::env::temp_dir().join(format!("moonship-settings-list-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("settings");
-        std::fs::write(&path, "voice = on\nvoice-words = Moonship, GitHub  # ours\nsounds = off\n  voice-words = Işık = ışık   # a name\n").unwrap();
-        let value = typed("voice-words", "Moonship = mun şip, moon ship\n\n  Işık = ışık \nGitHub\n").unwrap();
-        assert_eq!(value, "Moonship = mun şip, moon ship\nIşık = ışık\nGitHub");
-        assert_eq!(write_setting(&path, "voice-words", &value).unwrap(), "voice = on\nvoice-words = Moonship = mun şip, moon ship  # ours\n  voice-words = Işık = ışık   # a name\nvoice-words = GitHub\nsounds = off\n");
-        assert_eq!(write_setting(&path, "voice-words", "GitHub\nIşık = ışık").unwrap(), "voice = on\nvoice-words = GitHub\n  voice-words = Işık = ışık   # a name\nsounds = off\n");
-        assert_eq!(write_setting(&path, "voice-words", "").unwrap(), "voice = on\nvoice-words =\nsounds = off\n");
-        assert_eq!(write_setting(&path, "voice-words", "Moonship").unwrap(), "voice = on\nvoice-words = Moonship\nsounds = off\n");
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::alone::alone(|dir| {
+            let path = dir.join("settings");
+            std::fs::write(&path, "voice = on\nvoice-words = Moonship, GitHub  # ours\nsounds = off\n  voice-words = Işık = ışık   # a name\n").unwrap();
+            let value = typed("voice-words", "Moonship = mun şip, moon ship\n\n  Işık = ışık \nGitHub\n").unwrap();
+            assert_eq!(value, "Moonship = mun şip, moon ship\nIşık = ışık\nGitHub");
+            assert_eq!(write_setting(&path, "voice-words", &value).unwrap(), "voice = on\nvoice-words = Moonship = mun şip, moon ship  # ours\n  voice-words = Işık = ışık   # a name\nvoice-words = GitHub\nsounds = off\n");
+            assert_eq!(write_setting(&path, "voice-words", "GitHub\nIşık = ışık").unwrap(), "voice = on\nvoice-words = GitHub\n  voice-words = Işık = ışık   # a name\nsounds = off\n");
+            assert_eq!(write_setting(&path, "voice-words", "").unwrap(), "voice = on\nvoice-words =\nsounds = off\n");
+            assert_eq!(write_setting(&path, "voice-words", "Moonship").unwrap(), "voice = on\nvoice-words = Moonship\nsounds = off\n");
+        });
 
         // What the file would not take is told of what was written.
         for (text, problem) in [("C# = see sharp", "a # begins a comment"), ("Moonship\n= mun şip", "voice-words "), (&(0..101).map(|n| format!("word{n}")).collect::<Vec<_>>().join("\n"), "room for 100 words")] {
@@ -1591,35 +1557,31 @@ mod tests {
 
     #[test]
     fn a_settings_file_that_cannot_be_written_tells_what_could_not_be_done_and_why() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("moonship-settings-unwritten-{}", std::process::id()));
-        let folder = dir.join("config");
-        std::fs::create_dir_all(&folder).unwrap();
-        let folder = std::fs::canonicalize(&folder).unwrap();
-        let path = folder.join("settings");
-        std::fs::write(&path, "sounds = off\n").unwrap();
-        // Its folder takes no new file, and the file is replaced whole by
-        // one made beside it: nothing is written, and nothing left behind.
-        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
-        let problem = write_setting(&path, "command", "cat");
-        let made = make(&folder.join("other"), &Settings::default());
-        let under = write_setting(&folder.join("under").join("settings"), "command", "cat");
-        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let problem = problem.unwrap_err();
-        assert_eq!(problem, Unwritten { what: format!("cannot write {}", path.display()), why: "Permission denied (os error 13)".into() });
-        assert_eq!(made.unwrap_err().what, format!("cannot write {}", folder.join("other").display()));
-        // Nor is a folder made for a file that had none.
-        assert_eq!(under.unwrap_err().what, format!("cannot make {}", folder.join("under").display()));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\n");
-        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "a new file was left beside it");
-        // As a line of a terminal tells it, and as the settings screen
-        // does, in few words: why first, without the system's number.
-        assert_eq!(problem.to_string(), format!("cannot write {}: Permission denied (os error 13)", path.display()));
-        assert_eq!(problem.briefly(), format!("Permission denied: cannot write {}", path.display()));
-        // What is in the file's place and cannot be read is told too.
-        let problem = write_setting(&folder, "command", "cat").unwrap_err();
-        assert_eq!((problem.what.as_str(), problem.briefly().starts_with("Is a directory: cannot read ")), (format!("cannot read {}", folder.display()).as_str(), true), "{problem}");
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::alone::alone(|dir| {
+            use std::os::unix::fs::PermissionsExt;
+            let folder = dir.join("config");
+            std::fs::create_dir_all(&folder).unwrap();
+            let folder = std::fs::canonicalize(&folder).unwrap();
+            let path = folder.join("settings");
+            std::fs::write(&path, "sounds = off\n").unwrap();
+            // Its folder takes no new file, and the file is replaced whole by
+            // one made beside it: nothing is written, and nothing left behind.
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let problem = write_setting(&path, "command", "cat");
+            let made = make(&folder.join("other"), &Settings::default());
+            let under = write_setting(&folder.join("under").join("settings"), "command", "cat");
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let unwritten = |file: &Path| format!("Cannot write {}: Permission denied. Nothing was changed.", crate::projects::tools::tilde(file));
+            assert_eq!(problem.unwrap_err(), unwritten(&path));
+            assert_eq!(made.unwrap_err(), unwritten(&folder.join("other")));
+            // Nor is a folder made for a file that had none.
+            assert_eq!(under.unwrap_err(), unwritten(&folder.join("under/settings")));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\n");
+            assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "a new file was left beside it");
+            // What is in the file's place and cannot be read is told too.
+            let problem = write_setting(&folder, "command", "cat").unwrap_err();
+            assert!(problem.starts_with("Cannot read ") && problem.ends_with(". Nothing was changed."), "{problem}");
+        });
     }
 
     #[test]
@@ -1825,3 +1787,5 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod kept;

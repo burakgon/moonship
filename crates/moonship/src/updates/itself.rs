@@ -86,7 +86,7 @@ pub fn set(what: &str, how: &str) -> Result<(), String> {
         _ => return Err(unknown()),
     };
     let path = settings::path().ok_or("There is no home folder to keep the settings in.")?;
-    settings::write_setting(&path, name, value).map(drop).map_err(|unwritten| unwritten.to_string())
+    settings::write_setting(&path, name, value).map(drop)
 }
 
 /// `moonship agents update --due`, which the Core of this computer runs:

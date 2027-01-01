@@ -8914,7 +8914,7 @@ fn the_settings_card_says_why_a_change_was_not_kept_and_a_click_counts_where_it_
     folder.set(false);
     let unwritten = |said: Option<String>| {
         let said = said.unwrap();
-        assert!(said.starts_with("Permission denied: cannot write /") && said.replace(' ', "").ends_with("/config/settings"), "{said}");
+        assert!(said.starts_with("Cannot write ") && said.ends_with("/config/settings: Permission denied. Nothing was changed."), "{said}");
     };
     app.click_at(shown.center("setting", "command"));
     settings_field_until(&mut app, Some(("command", false, "")));

@@ -925,8 +925,8 @@ fn awake_request(change: &[&str]) -> Result<String, String> {
             return Err("The screen sleeps or stays on: sleep or on.".into());
         }
         let path = crate::settings::path().ok_or("This computer has no settings file.")?;
-        crate::settings::write_setting(&path, "awake", mode.word()).map_err(|e| e.to_string())?;
-        crate::settings::write_setting(&path, "awake-screen", screen).map_err(|e| e.to_string())?;
+        crate::settings::write_setting(&path, "awake", mode.word())?;
+        crate::settings::write_setting(&path, "awake-screen", screen)?;
     } else if !change.is_empty() {
         return Err("Use awake, or awake set agents|always|off sleep|on.".into());
     }

@@ -236,9 +236,9 @@ impl Viewer {
     /// Writes what a change of the page makes of the settings file, and
     /// applies what the file says then. Why it could not is said on the
     /// page.
-    fn write_keys(&mut self, view: View, change: Option<Change>, write: impl FnOnce(&Path) -> Result<String, settings::Unwritten>) {
+    fn write_keys(&mut self, view: View, change: Option<Change>, write: impl FnOnce(&Path) -> Result<String, String>) {
         let written = match settings::path() {
-            Some(path) => write(&path).map_err(|problem| problem.briefly()),
+            Some(path) => write(&path),
             None => Err("there is no home folder to keep a settings file in".into()),
         };
         match written {
