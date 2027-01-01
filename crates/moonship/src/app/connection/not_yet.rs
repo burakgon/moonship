@@ -135,7 +135,9 @@ struct State {
 #[derive(Default)]
 pub struct NotYet {
     /// Whether anything of this is to go with an answer. Every answer asks,
-    /// also the one to each key that is typed.
+    /// also the one to each key that is typed. It changes under the lock of
+    /// what it is about alone: else what comes in between would stay said, and
+    /// no answer would take it away.
     minds: AtomicBool,
     state: Mutex<State>,
     changed: Condvar,
@@ -156,12 +158,18 @@ impl NotYet {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// The same, where something is noted that the next answer takes away.
+    fn minding(&self) -> MutexGuard<'_, State> {
+        let state = self.state();
+        self.minds.store(true, Ordering::Release);
+        state
+    }
+
     /// What is in the way, and since when somebody waits. That stays as long
     /// as nothing is answered, whatever it turns out to be. Whether it is
     /// something else than before.
     fn trouble(&self, why: Why, since: Instant) -> bool {
-        self.minds.store(true, Ordering::Release);
-        let mut state = self.state();
+        let mut state = self.minding();
         let since = state.trouble.as_ref().map_or(since, |(_, before)| since.min(*before));
         let changed = state.trouble.as_ref().is_none_or(|(before, _)| *before != why);
         state.trouble = Some((why, since));
@@ -186,10 +194,11 @@ impl NotYet {
 
     /// Something was answered: nothing is in the way. Whether that was said.
     fn answered(&self) -> bool {
-        if !self.minds.load(Ordering::Acquire) || !self.minds.swap(false, Ordering::AcqRel) {
+        if !self.minds.load(Ordering::Acquire) {
             return false;
         }
         let mut state = self.state();
+        self.minds.store(false, Ordering::Release);
         let (said, had) = (state.said(), state.trouble.take().is_some());
         (state.asked, state.calm_until, state.pressed) = (None, None, false);
         state.cores = Cores { last: state.cores.last, ..Cores::default() };
@@ -253,8 +262,7 @@ impl NotYet {
             let core = named.filter(core).or_else(|| sys::children(keeper).into_iter().find(core))?;
             Some((core, sys::process(core)?.started))
         });
-        self.minds.store(true, Ordering::Release);
-        let mut state = self.state();
+        let mut state = self.minding();
         let cores = &mut state.cores;
         match now {
             Some(_) => {
@@ -409,8 +417,7 @@ impl Connection {
     /// Whether that stays without an answer for long as well.
     fn leaves_open(&self, since: Instant) -> bool {
         let yet = &self.0.not_yet;
-        yet.minds.store(true, Ordering::Release);
-        let mut state = yet.state();
+        let mut state = yet.minding();
         if state.calm_until.is_some_and(|until| Instant::now() < until) {
             return false;
         }
@@ -829,6 +836,50 @@ mod tests {
         let folder = Unusable { dir: "/run/moonship".into(), why: "it is not a folder".into() };
         assert_eq!(Why::of(&io::Error::new(PermissionDenied, folder.clone())), Why::Folder(folder));
         assert_eq!(Why::of(&io::Error::other(cli::LOGIN_ENDED)), Why::Start(cli::LOGIN_ENDED.into()));
+    }
+
+    /// One waits in vain at the very moment in which another one is answered,
+    /// as where a Core ends and the next is there at once: whichever of the two
+    /// comes first, the next answer takes away what was said.
+    #[test]
+    fn nothing_stays_said_that_no_answer_takes_away() {
+        use std::sync::atomic::AtomicU32;
+        let yet = Arc::new(NotYet::default());
+        let (round, done) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
+        // Each takes a moment, and on a computer with no room for both at once
+        // as long as the system lets one of them go on alone.
+        const ROUNDS: u32 = 200_000;
+        let most = Instant::now() + Duration::from_secs(3);
+        let answers = std::thread::spawn({
+            let (yet, round, done) = (yet.clone(), round.clone(), done.clone());
+            move || {
+                for n in 1..=ROUNDS {
+                    while round.load(Ordering::Acquire) < n {
+                        std::hint::spin_loop();
+                    }
+                    if round.load(Ordering::Acquire) == u32::MAX {
+                        return;
+                    }
+                    yet.answered();
+                    done.store(n, Ordering::Release);
+                }
+            }
+        });
+        let mut stays = 0;
+        for n in (1..=ROUNDS).take_while(|_| Instant::now() < most) {
+            // Something was in the way before.
+            yet.trouble(Why::Silent, Instant::now());
+            round.store(n, Ordering::Release);
+            yet.trouble(Why::Ends, Instant::now());
+            while done.load(Ordering::Acquire) != n {
+                std::hint::spin_loop();
+            }
+            yet.answered();
+            stays += u32::from(yet.state().trouble.take().is_some());
+        }
+        round.store(u32::MAX, Ordering::Release);
+        answers.join().unwrap();
+        assert_eq!(stays, 0, "so often it stays said");
     }
 
     #[test]
