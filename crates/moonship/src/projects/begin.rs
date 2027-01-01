@@ -26,7 +26,7 @@ use super::{checkout, cloning, creation, exchange, settings};
 use crate::chat::journal;
 use crate::chat::js::J;
 pub(super) use clone::ready_for;
-pub(super) use coming::{abandoned, in_tabs, kept_for, starts};
+pub(super) use coming::{abandoned, in_tabs, starts, stays};
 use order::{Kind, Order};
 #[cfg(test)]
 pub(crate) use order::{Awaited, Behind};

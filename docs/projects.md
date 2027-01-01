@@ -469,6 +469,9 @@ work waits for it. No program of the repository runs while it is cloned.
   only you can read the copy, no file that is there is replaced, and Git is told
   to leave it out. Where Git would commit it all the same, it is not copied, and
   you are told before anything goes. A clone that a program began offers none.
+- **Quit Moonship meanwhile,** and the clone goes on: its tab is there again the
+  next time, with all you wrote. Closing that tab ends the clone, and so does a
+  restart of the computer.
 - **Stop, and a clone that fails,** give back all you wrote. **New Work** comes
   back with the address and every word, also those that had not gone yet, and
   says why, such as “Couldn’t clone it: github.com did not answer.”, with what
@@ -1515,8 +1518,8 @@ moonship projects remove FOLDER [--look | KEY]
   program’s order is carried out without its `from`.
 - KEY is 32 hexadecimal digits that whoever asks makes up for the press. The same
   key answers what became of that order and does nothing twice, for a day, and for
-  as long as its start waits for its person, 30 days at most, also after a
-  restart. The answer is
+  as long as its start waits for its person, also after a restart: 30 days, and
+  on for as long as it has its tab. The answer is
   `{"version":1,"key","id","folder","state","terminal","git","commit","warning"}`:
   `state` is `there` where all is done, the start with it, or `coming` where a
   clone goes on. `terminal` is its chat or its tab, `git` and `commit` say for a
@@ -1532,9 +1535,10 @@ moonship projects remove FOLDER [--look | KEY]
   `workspaces`: `{"id","key","folder","title","address","terminal","state","words",
   "since"}`. `id` is the one the project will have. `state` is `cloning`, `trust`
   while the question about its folder waits, `stopping` or `failed`, and a failed
-  one has `why`, with what Git said in `detail`, or `"stopped":true`. `words` says
-  that something is written for it. A clone of `clone` stands there too, without a
-  `key`. A window or a phone of before 0.50 passes `coming` by.
+  one has `why`, with what Git said in `detail`, or `"stopped":true`. `terminal` is
+  left out while its tab is not back after a restart. `words` says that something
+  is written for it. A clone of `clone` stands there too, without a `key`. A window
+  or a phone of before 0.50 passes `coming` by.
 - `coming ID` says how far one is: `percent`, one number for the whole, `waits`,
   the server’s name, where nothing comes from it, and `order`, `said` and
   `attached`: what was ordered, every message written for it in its order, the

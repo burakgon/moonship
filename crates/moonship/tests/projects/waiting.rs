@@ -350,8 +350,13 @@ fn a_start_that_waits_goes_on_after_the_core_began_anew() {
     }
     host.ok(&["handoff"]);
     assert!(state(&shown(&host, terminal)).contains(r#""held":"clone""#));
-    // Its program ends with the Core, and the clone goes on.
+    // Its program ends with the Core, and the clone goes on, though nobody has
+    // what waits for it meanwhile: it looks for that once a second.
     host.ok(&["shutdown"]);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    // Until its tab is back its number is that of any other.
+    let comes = coming(&host);
+    assert!(comes.contains(r#""state":"cloning""#) && !comes.contains(r#""terminal""#), "{comes}");
     opens(&host, "gate");
     host.ok(&["restore"]);
     let terminal = the_chat(&host);
@@ -362,6 +367,20 @@ fn a_start_that_waits_goes_on_after_the_core_began_anew() {
     assert!(read.contains(r"You said: Read the README\n\nThen run the tests"), "{read}");
     assert!(host.ok(&["projects", "list"]).contains(&format!(r#""id":"{id}""#)));
     assert_eq!(said_by_git(&folder, &["branch", "--show-current"]), "trunk");
+}
+
+/// Nobody has what it would be for.
+#[test]
+fn a_clone_stops_once_the_tab_of_its_start_is_closed() {
+    let host = at_the_gate();
+    let folder = host.0.join("gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
+    let (id, terminal) = (field(&said, "id").to_owned(), integer(&said, "terminal"));
+    assert!(state(&shown(&host, terminal)).contains(r#""held":"clone""#));
+    host.ok(&["close", &terminal.to_string()]);
+    let over = becomes(&host, &id, "failed");
+    assert_eq!(field(&over, "why"), "Its tab was closed.", "{over}");
+    assert!(over.contains("Read the README") && !folder.exists(), "{over}");
 }
 
 /// A program that was ended has its conversation until it is gone, and where
@@ -456,10 +475,9 @@ fn a_message_after_a_no_brings_along_what_that_kept_from_an_agent_in_its_termina
     assert!(args.ends_with("--\0Read the README\n\nThen run the tests\0"), "{args:?}");
 }
 
-/// Moonship is away for longer than a clone goes on without anybody who waits
-/// for it.
+/// The computer itself is started again, and the clone ends with all that ran.
 #[test]
-fn what_was_written_comes_back_also_where_moonship_ended_while_it_waited() {
+fn what_was_written_comes_back_also_where_the_clone_ended_with_the_computer() {
     let host = at_the_gate();
     let folder = host.0.join("Developer/gum");
     let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
@@ -468,9 +486,13 @@ fn what_was_written_comes_back_also_where_moonship_ended_while_it_waited() {
         let (mut mac, _) = Talker::at(&host, terminal, "This Mac");
         mac.sends("Then run the tests");
     }
+    let job = host.0.join("state/restore.projects.clones").join(&id);
+    let number = |of: &str| integer(&fs::read_to_string(&job).unwrap(), of);
+    until(|| number("pid") > 1 && number("group") > 1);
     host.ok(&["shutdown"]);
-    until(|| fs::read_to_string(host.0.join("state/restore.projects.clones").join(&id)).is_ok_and(|job| job.contains(r#""state":"stopped""#)));
-    assert!(!host.0.join("Developer").exists());
+    for process in [number("pid").to_string(), format!("-{}", number("group"))] {
+        assert!(Command::new("kill").args(["-9", "--", &process]).status().unwrap().success(), "{process}");
+    }
     host.ok(&["restore"]);
     // No conversation comes back that would wait for ever, and all of it is
     // in the list.
@@ -841,13 +863,27 @@ fn a_start_that_waits_for_days_is_not_forgotten_when_something_else_begins() {
     runs(&host, terminal);
     assert_eq!(fs::read_to_string(host.0.join(format!("{terminal}.args"))).unwrap(), format!("--\0Look at this\n\n[Attached file: {}]\0", photo.display()));
     // It is as any other then, and one that waits still goes with its words.
-    begins(&host, integer(&new(4, &waits), "terminal"));
+    let terminal = integer(&new(4, &waits), "terminal");
+    begins(&host, terminal);
     passes(&host, 2);
     new(5, "");
     assert_eq!([kept(1), kept(4)], [false, true]);
+    // For as long as its tab is there, or comes back, and no longer.
     passes(&host, 31);
     new(6, "");
-    assert!(!kept(4));
+    assert!(kept(4));
+    host.ok(&["shutdown"]);
+    new(7, "");
+    assert!(kept(4));
+    host.ok(&["restore"]);
+    host.ok(&["close", &the_chat(&host).to_string()]);
+    let mut n = 7;
+    until(|| {
+        n += 1;
+        passes(&host, 31);
+        new(n, "");
+        !kept(4)
+    });
 }
 
 /// By a phone that is not updated yet, or from the command line: the others
@@ -941,6 +977,41 @@ fn a_terminal_alone_is_a_shell_in_the_folder_once_that_is_there() {
     // The first agent there asks whether the folder is trusted.
     let first = host.ok(&["projects", "share", field(&said, "id"), "", "--agent", "codex", "--task", "Go"]);
     assert!(asks(&host, integer(&first, "terminal")).2.contains("Do you trust this folder?"));
+}
+
+/// No agent is named in what waits there, and its program goes on with it all
+/// the same: where the clone still goes, and where it ended while nobody was
+/// there.
+#[test]
+fn a_terminal_alone_waits_on_for_its_folder_after_a_restart() {
+    for ended_before in [false, true] {
+        let host = at_the_gate();
+        let folder = host.0.join("gum");
+        let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, r#","start":{"agent":""}"#)]);
+        let id = field(&said, "id").to_owned();
+        until(|| fs::read(host.0.join("state/restore")).is_ok_and(|tabs| tabs.windows(6).any(|word| word == b"--open")));
+        host.ok(&["shutdown"]);
+        if ended_before {
+            opens(&host, "gate");
+            let job = host.0.join("state/restore.projects.clones").join(&id);
+            until(|| fs::read_to_string(&job).is_ok_and(|job| job.contains(r#""state":"done""#)));
+        }
+        host.ok(&["restore"]);
+        let tab = || host.ok(&["layout"]).lines().find_map(|line| line.strip_prefix("tab ").map(str::to_owned));
+        if !ended_before {
+            until(|| coming(&host).contains(r#""terminal""#));
+            opens(&host, "gate");
+        }
+        let shell = format!("in {}.", folder.display());
+        let there = comes(|| {
+            let Some(terminal) = tab() else { return false };
+            host.ok(&["write", &terminal, "echo \"in $PWD.\"\r"]);
+            host.ok(&["read", &terminal]).contains(&shell)
+        });
+        assert!(there, "no shell in it: {:?} {}", tab().map(|terminal| host.ok(&["read", &terminal])), coming(&host));
+        let list = host.ok(&["projects", "list"]);
+        assert!(list.contains(&format!(r#""id":"{id}""#)) && coming(&host).is_empty(), "{list}");
+    }
 }
 
 #[test]

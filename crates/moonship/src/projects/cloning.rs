@@ -362,8 +362,8 @@ pub(super) fn sweep() {
     let (now, named) = (now(), begin::in_tabs());
     for job in list_jobs().into_iter().filter(|job| job.state != "running") {
         let Ok(key) = known_key(&job.id) else { continue };
-        let over = now.saturating_sub(job.started) > key.as_ref().map_or(86_400, |key| begin::kept_for(key));
-        if over && !key.is_some_and(|key| named(&key)) {
+        let age = now.saturating_sub(job.started);
+        if !key.map_or(age <= 86_400, |key| begin::stays(&key, age, &named)) {
             forget(&job.id);
         }
     }

@@ -68,6 +68,31 @@ fn a_start_that_waits_outlives_a_moment_in_which_its_file_could_not_be_read() {
     });
 }
 
+/// Writes what comes back after a restart with one tab alone, which has the chat
+/// `chat`: whole by the length it begins with, as each such file is.
+fn a_tab_of(lab: &Path, chat: &str) -> PathBuf {
+    let waits = lab.join("state/restore.waits/1/restore");
+    std::fs::create_dir_all(waits.parent().unwrap()).unwrap();
+    let said = format!("moonship chat --open {chat}");
+    crate::restore::write(&waits, &[&(said.len() as u32).to_le_bytes()[..], said.as_bytes()].concat()).unwrap();
+    waits
+}
+
+/// While Moonship is closed no program has the conversation of a start that
+/// waits for its clone, which goes on all the same. It was stopped a second
+/// later, and what it had brought was taken away.
+#[test]
+fn nothing_was_left_whose_tab_may_come_back() {
+    apart(module_path!(), "nothing_was_left_whose_tab_may_come_back", |lab| {
+        let (key, _) = waits_for_a_clone(lab);
+        let waits = a_tab_of(lab, &"e".repeat(32));
+        assert!(!abandoned(&key));
+        assert!(!unread_for_a_moment(&waits, || abandoned(&key)), "nobody knows which tabs come back");
+        std::fs::remove_dir_all(lab.join("state/restore.waits")).unwrap();
+        assert!(abandoned(&key));
+    });
+}
+
 /// Two starts wait for their clones, and nobody came back to them for a month.
 /// The tab of one is among those that come back after a restart.
 #[test]
@@ -75,20 +100,16 @@ fn what_a_tab_waits_for_is_there_for_as_long_as_that_may_come_back() {
     apart(module_path!(), "what_a_tab_waits_for_is_there_for_as_long_as_that_may_come_back", |lab| {
         let month = 31 * 86_400;
         let (named, other) = ("d".repeat(32), "e".repeat(32));
-        for (id, key) in [("a".repeat(32), &named), ("b".repeat(32), &other)] {
+        for (id, key, chat) in [("a".repeat(32), &named, "1".repeat(32)), ("b".repeat(32), &other, "2".repeat(32))] {
             let mut record = Record::new(key, r#"{"kind":"clone","folder":"/work/gum","address":"charmbracelet/gum","start":{"agent":"chat:claude","words":"Fix the login"}}"#);
             record.set("step", step::COMING);
-            record.set("chat", "c".repeat(32));
+            record.set("chat", chat);
             record.write().unwrap();
             let file = std::fs::File::options().append(true).open(lab.join("state/restore.projects.begun").join(key)).unwrap();
             file.set_modified(std::time::SystemTime::now() - Duration::from_secs(month)).unwrap();
             assert!(Job { id: id.clone(), folder: "/work/gum".into(), state: "failed".into(), started: now_ns() / 1_000_000_000 - month, ..Job::default() }.save() && cloning::belongs(&id, key));
         }
-        let waits = lab.join("state/restore.waits/1/restore");
-        std::fs::create_dir_all(waits.parent().unwrap()).unwrap();
-        // Whole by the length it begins with, as each of them is.
-        let said = format!("chat --begin {named}");
-        crate::restore::write(&waits, &[&(said.len() as u32).to_le_bytes()[..], said.as_bytes()].concat()).unwrap();
+        let waits = a_tab_of(lab, &"1".repeat(32));
         let sweep = || {
             cloning::sweep();
             Record::sweep(&[]);

@@ -163,14 +163,15 @@ impl Record {
         }
     }
 
-    /// Whether something waits in it: for its person, or for a file.
-    fn waits(&self) -> bool {
-        self.step() == step::COMING && !self.str("chat").is_empty()
+    /// Whether something waits in it still, `age` seconds after it was written:
+    /// for its person, or for a file. That is kept as long as words are, and as
+    /// its tab is (`named`, of [`super::in_tabs`]).
+    pub fn waits(&self, age: u64, named: &dyn Fn(&str) -> bool) -> bool {
+        self.step() == step::COMING && !self.str("chat").is_empty() && (age <= super::coming::WORDS || named(self.str("chat")))
     }
 
-    /// Lets go of those older than a day, but for the ones in `held`, and for
-    /// one that waits or that cannot be read now, which are kept as long as
-    /// words are, and as a tab is that may come back to it.
+    /// Lets go of those older than a day, but for the ones in `held`, for one
+    /// that waits, and for one that cannot be read now, which may be such a one.
     pub fn sweep(held: &[String]) {
         let Some(entries) = all().and_then(|all| std::fs::read_dir(all).ok()) else { return };
         let (now, named) = (SystemTime::now(), super::in_tabs());
@@ -180,8 +181,8 @@ impl Record {
             // As old as what it says: what lies beside it is written once.
             let said = Self::path(key).and_then(|path| path.metadata().ok()).or_else(|| entry.metadata().ok());
             let age = said.and_then(|meta| now.duration_since(meta.modified().ok()?).ok()).map_or(0, |age| age.as_secs());
-            let old = age > KEPT && (age > super::coming::WORDS || Self::known(key).is_ok_and(|record| !record.is_some_and(|record| record.waits())));
-            if old && !held.iter().any(|kept| kept == key) && !named(key) {
+            let over = || Self::known(key).is_ok_and(|record| !record.is_some_and(|record| record.waits(age, &named)));
+            if age > KEPT && !held.iter().any(|kept| kept == key) && over() {
                 Self::forget(key);
             }
         }

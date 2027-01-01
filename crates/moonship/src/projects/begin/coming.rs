@@ -7,7 +7,7 @@ use super::super::address::{self, place};
 use super::super::cloning::{self, Job};
 use super::super::making;
 use super::order::Order;
-use super::record::{Record, now_ns, step};
+use super::record::{Record, beside, now_ns, step};
 use super::{add_as, named};
 use crate::chat::journal;
 use crate::chat::js::J;
@@ -42,19 +42,22 @@ pub(in crate::projects) fn abandoned(key: &str) -> bool {
 
 /// Looked at for a moment before it is believed, and then noted: a program
 /// that takes up an update of Moonship lets go of its conversation and has it
-/// again at once.
+/// again at once. One that ended with Moonship has it again once its tab is
+/// back, however long that takes. That is asked first: who lists them waits.
 fn left(record: &Record) -> bool {
     let chat = record.str("chat");
     if chat.is_empty() || record.step() != step::COMING {
         return false;
     }
-    let young = || now_ns().saturating_sub(record.num("opened")) < BEGINS && !journal::exists(chat);
+    if journal::held(chat) || in_tabs()(chat) {
+        return false;
+    }
     let looks = if record.flag("alone") { 1 } else { LOOKS };
     for look in 0..looks {
         if look > 0 {
             std::thread::sleep(Duration::from_millis(100));
         }
-        if journal::held(chat) || young() {
+        if journal::held(chat) || begins(record) {
             return false;
         }
     }
@@ -64,24 +67,37 @@ fn left(record: &Record) -> bool {
     true
 }
 
-/// So long the clone of the order `key` is kept once it is over, in seconds.
-pub(in crate::projects) fn kept_for(key: &str) -> u64 {
+/// Whether its program is only being begun, and has no conversation yet.
+fn begins(record: &Record) -> bool {
+    now_ns().saturating_sub(record.num("opened")) < BEGINS && !journal::exists(record.str("chat"))
+}
+
+/// The Terminal that it waits in, while its program is there: after a restart
+/// that number is another's until its own tab is back.
+fn waits_in(record: &Record) -> Option<u64> {
+    Some(record.num("terminal")).filter(|terminal| *terminal > 0 && (journal::held(record.str("chat")) || begins(record)))
+}
+
+/// Whether the clone of the order `key` is kept, which is over and began `age`
+/// seconds ago. `named` is [`in_tabs`].
+pub(in crate::projects) fn stays(key: &str, age: u64, named: &dyn Fn(&str) -> bool) -> bool {
     match Record::known(key) {
-        Ok(Some(record)) if record.step() == step::COMING && !record.str("chat").is_empty() => WORDS,
+        Ok(Some(record)) if record.waits(age, named) => true,
         // Until somebody starts something in it, it is known where it came
         // from, and what stayed behind there.
-        Ok(Some(record)) if record.flag("asks") => WORDS,
-        Ok(_) => REST,
+        Ok(Some(record)) if record.flag("asks") => age <= WORDS,
+        Ok(_) => age <= REST,
         // It may be one of those.
-        Err(_) => WORDS,
+        Err(_) => true,
     }
 }
 
-/// Tells of a word, as the key of what a tab waits for, whether one has it that
-/// may come back after a restart: then it is not over, however long ago it was.
-/// Each is one of these where the tabs cannot be told now.
+/// Tells of a word whether a tab has it that is open or may come back after a
+/// restart: then what goes by it is not over, however long ago it was. A tab
+/// has the name of its chat and the id of its workspace. Each is one of these
+/// where the tabs cannot be told now.
 pub(in crate::projects) fn in_tabs() -> impl Fn(&str) -> bool {
-    let said = std::cell::LazyCell::new(|| crate::restore::path().map_or_else(|| Some(Vec::new()), |path| crate::restore::waits::all_said(&path)));
+    let said = std::cell::LazyCell::new(|| beside("").map_or_else(|| Some(Vec::new()), |path| crate::restore::waits::all_said(&path)));
     move |word| said.as_ref().is_none_or(|said| said.windows(word.len()).any(|at| at == word.as_bytes()))
 }
 
@@ -150,7 +166,7 @@ pub(in crate::projects) fn entries(there: &dyn Fn(&str) -> bool) -> Vec<J> {
             one.set("key", key.as_str());
         }
         one = one.with("folder", job.folder.as_str()).with("title", named(&job.folder)).with("address", called(&job));
-        if let Some(terminal) = record.as_ref().map(|record| record.num("terminal")).filter(|terminal| *terminal > 0 && state != "failed") {
+        if let Some(terminal) = record.as_ref().filter(|_| state != "failed").and_then(waits_in) {
             one.set("terminal", terminal);
         }
         one.set("state", state);
@@ -202,8 +218,8 @@ fn told(job: &Job) -> Result<String, String> {
         _ => {}
     }
     let Some(record) = record else { return Ok(told.text()) };
-    if record.num("terminal") > 0 && state != "failed" {
-        told.set("terminal", record.num("terminal"));
+    if let Some(terminal) = waits_in(&record).filter(|_| state != "failed") {
+        told.set("terminal", terminal);
     }
     let order = J::parse(record.str("order")).unwrap_or_else(J::obj);
     let (mut said, mut files) = (Vec::new(), Vec::new());

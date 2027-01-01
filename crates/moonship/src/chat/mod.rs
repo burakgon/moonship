@@ -620,6 +620,10 @@ fn goes_on(head: &J) -> Result<(), String> {
     match head.str("agent") {
         Some("claude" | "codex" | "pi") => Ok(()),
         _ if head.flag("play") => Ok(()),
+        // What waits for its folder goes on before there is an agent, and in a
+        // Terminal alone there will be none.
+        Some(_) if head.str("begin").filter(|key| !key.is_empty()).and_then(place::waiting).is_some() => Ok(()),
+        Some("") => Err("That start is not there any more.".into()),
         Some(agent) if drive::acp::Acp::agent(agent).is_some() => Ok(()),
         Some(agent) => Err(format!("Moonship {} cannot go on with a chat with {agent}", version!())),
         None => Err("The first line of this conversation is damaged, so its agent is not known. Nothing in it was changed.".into()),

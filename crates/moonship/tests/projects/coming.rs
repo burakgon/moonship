@@ -307,7 +307,7 @@ fn a_clone_goes_on_without_the_core_and_one_whose_own_process_ended_says_so_and_
 
 #[test]
 fn a_clone_that_ends_after_moonship_was_shut_down_begins_none_for_the_news() {
-    // One whose start ended with Moonship, and one that nothing waits for and
+    // One whose tab nothing is kept of, and one that nothing waits for and
     // whose server is away.
     for (start, state) in [(r#","start":{"agent":"","name":"Look"}"#, "stopped"), ("", "failed")] {
         let host = gated();
@@ -319,6 +319,10 @@ fn a_clone_that_ends_after_moonship_was_shut_down_begins_none_for_the_news() {
         if start.is_empty() {
             fs::rename(host.0.join("srv"), host.0.join("away")).unwrap();
             opens(&host, "gate");
+        } else {
+            for tabs in ["restore", "restore.flushed"] {
+                let _ = fs::remove_file(host.0.join("state").join(tabs));
+            }
         }
         let job = || fs::read_to_string(host.0.join("state/restore.projects.clones").join(&id)).unwrap_or_default();
         assert!(comes(|| job().contains(&format!(r#""state":"{state}""#))), "{}", job());

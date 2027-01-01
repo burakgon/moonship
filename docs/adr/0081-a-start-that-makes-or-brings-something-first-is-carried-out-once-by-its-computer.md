@@ -27,5 +27,6 @@ Trust is asked once for the folder itself, by its disk, its number and its birth
 - A client that asks for a start makes a key, keeps it until it has an answer, and asks with it again rather than pressing a second time.
 - The program that waits is a chat to every window and phone. It says of itself that it stands in for a Terminal where it does, and ends there without a trace once the agent's own begins.
 - A project that is on its way is told as `coming` and is none of the list yet: nothing else can begin in it before it is there.
+- A clone goes on while Moonship is closed, and its start is there again with its tab. Up to 0.61 it stopped a second later, as if that tab had been closed. It stops once that is.
 - A folder that is replaced by another at the same path is asked about again.
 - `clone` and `new` on the command line stand on the same machinery, and an earlier window or phone goes on using them.
