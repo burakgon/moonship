@@ -68,6 +68,15 @@ impl Given {
     }
 }
 
+/// A folder that may have been given by way of a link, as its computer names
+/// it: one's home as that tells it, and any other as the disk does, as the
+/// projects are kept.
+fn named(folder: &str, home: Option<String>) -> String {
+    let disk = |path: &str| Path::new(path).canonicalize().unwrap_or_else(|_| path.into());
+    let there = disk(folder);
+    home.filter(|home| disk(home) == there).unwrap_or_else(|| there.to_string_lossy().into_owned())
+}
+
 impl Viewer {
     /// The page for a folder given from outside, or for the folder of a file
     /// given: one of this computer, which comes in front for it where
@@ -108,7 +117,8 @@ impl Viewer {
     /// Adds a folder that another one was given right behind.
     fn add_given(&mut self, view: View, folder: String) {
         // One's home is no project.
-        if self.world().find("local").and_then(|here| here.home()).as_deref() == Some(folder.trim_end_matches('/')) {
+        let home = self.world().find("local").and_then(|here| here.home());
+        if home.is_some() && home == Some(named(&folder, home.clone())) {
             return;
         }
         let here = Some(&self.connection).filter(|front| !front.remote()).cloned();
@@ -161,11 +171,12 @@ impl Viewer {
             return;
         };
         let Some(page) = &self.given.page else { return };
-        let row = match here.taken(&page.folder) {
+        let folder = named(&page.folder, here.home());
+        let row = match here.taken(&folder) {
             Some(Spot::Project(root)) => here.bar.projects.main(&root).map(|ws| (ws.id.clone(), root)),
             _ => None,
         };
-        let Some(Page { folder, held, .. }) = self.given.page.take() else { return };
+        let Some(Page { held, .. }) = self.given.page.take() else { return };
         // A project with a window of its own has its page there.
         if let Some((id, root)) = row
             && let Some(there) = self.window_of_page(&id)
@@ -198,5 +209,33 @@ impl Viewer {
         for event in held {
             self.starting_input(view, &event);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A project is known by way of a link to it, and so is one's home, which
+    /// is none, whichever of the two is the link.
+    #[test]
+    fn a_folder_given_by_way_of_a_link_is_the_one_that_its_computer_knows() {
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("moonship-given-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("disk/ada/orbit")).unwrap();
+        std::os::unix::fs::symlink(dir.join("disk/ada"), dir.join("ada")).unwrap();
+        std::os::unix::fs::symlink(dir.join("disk/ada/orbit"), dir.join("orbit")).unwrap();
+        let at = |path: &str| dir.join(path).to_str().unwrap().to_owned();
+        for home in ["ada", "disk/ada"] {
+            for folder in ["orbit", "ada/orbit", "disk/ada/orbit"] {
+                assert_eq!(named(&at(folder), Some(at(home))), at("disk/ada/orbit"), "{folder}");
+            }
+            for folder in ["ada", "disk/ada", "ada/"] {
+                assert_eq!(named(&at(folder), Some(at(home))), at(home), "{folder}");
+            }
+        }
+        // One that is not there any more, and no home told.
+        assert_eq!((named(&at("gone"), Some(at("ada"))), named(&at("orbit"), None)), (at("gone"), at("disk/ada/orbit")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
