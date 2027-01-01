@@ -7,8 +7,10 @@
 
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+
+use crate::network::me::hex;
 
 /// One that may stand there.
 pub struct Helper {
@@ -75,12 +77,20 @@ impl Within {
         whole.ok_or_else(|| io::Error::other(format!("{} is not whole", own.display())))
     }
 
+    /// Whether the helper lies at `place` as it is to be and can be started. A
+    /// settings folder that is copied or brought back may lose what says that a
+    /// file is a program, and a disk may damage one.
+    fn lies_at(&self, place: &Path) -> bool {
+        let starts = |there: fs::Metadata| there.is_file() && there.len() == self.whole && there.permissions().mode() & 0o100 != 0;
+        fs::metadata(place).is_ok_and(starts) && fs::read(place).is_ok_and(|there| hex(&crate::sys::sha256(&there)) == self.sum)
+    }
+
     /// Puts the helper `name` into `folder`, where it does not lie there yet:
     /// another one of it lies under another name, so that the one that runs is
     /// never written over.
     fn put(&self, name: &str, own: &Path, folder: &Path) -> io::Result<PathBuf> {
         let place = folder.join(format!("{name}-{}", &self.sum[..16]));
-        if fs::metadata(&place).is_ok_and(|there| there.is_file() && there.len() == self.whole) {
+        if self.lies_at(&place) {
             return Ok(place);
         }
         let whole = self.unpacked(own)?;
@@ -119,14 +129,13 @@ impl Helper {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     /// What tools/stamp.py makes of the words "a helper" and writes behind a program.
     const PACKED: &[u8] = b"\x78\xda\x4b\x54\xc8\x48\xcd\x29\x48\x2d\x02\x00\x0c\x95\x03\x02";
 
     fn told(name: &str, at: usize) -> Vec<u8> {
         let mut room = room(name).to_vec();
-        let said = format!("{at} {} 8 {}\n", PACKED.len(), "c".repeat(64));
+        let said = format!("{at} {} 8 {}\n", PACKED.len(), hex(&crate::sys::sha256(b"a helper")));
         room[name.len() + MARK.len()..][..said.len()].copy_from_slice(said.as_bytes());
         room
     }
@@ -143,19 +152,39 @@ mod tests {
         fs::write(link.join("key"), "a key").unwrap();
         let within = Within::read("moonship-link", &told("moonship-link", 9)).unwrap();
         let place = within.put("moonship-link", &own, &link).unwrap();
-        assert_eq!((fs::read(&place).unwrap().as_slice(), place.file_name().unwrap().to_str().unwrap()), (b"a helper".as_slice(), "moonship-link-cccccccccccccccc"));
+        assert_eq!((fs::read(&place).unwrap().as_slice(), place.file_name().unwrap().to_str().unwrap()), (b"a helper".as_slice(), "moonship-link-ac1015b24c4fce8d"));
         assert_eq!(fs::metadata(&place).unwrap().permissions().mode() & 0o777, 0o700);
         let names = || {
             let mut names: Vec<String> = fs::read_dir(&link).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
             names.sort();
             names
         };
-        assert_eq!(names(), ["key", "moonship-link-cccccccccccccccc"]);
+        assert_eq!(names(), ["key", "moonship-link-ac1015b24c4fce8d"]);
         // From then on it lies there, whatever is behind the program.
         fs::write(&own, "another program").unwrap();
         assert_eq!(within.put("moonship-link", &own, &link).unwrap(), place);
         fs::remove_file(&place).unwrap();
         assert!(within.put("moonship-link", &own, &link).is_err() && !place.exists(), "it made something of a file that is not whole");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// As a settings folder that came back without the modes of its files has it,
+    /// and as a damaged disk does.
+    #[test]
+    fn a_helper_that_cannot_be_started_as_it_lies_there_is_put_there_anew() {
+        let folder = std::env::temp_dir().join(format!("moonship-within-runs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        crate::road::private(&folder).unwrap();
+        let own = folder.join("moonship");
+        fs::write(&own, PACKED).unwrap();
+        let within = Within::read("moonship-link", &told("moonship-link", 0)).unwrap();
+        let put = || within.put("moonship-link", &own, &folder).unwrap();
+        let place = put();
+        for spoils in [|place: &Path| fs::set_permissions(place, fs::Permissions::from_mode(0o600)), |place: &Path| fs::write(place, "A HELPER")] {
+            spoils(&place).unwrap();
+            assert_eq!(put(), place);
+            assert_eq!((fs::read(&place).unwrap().as_slice(), fs::metadata(&place).unwrap().permissions().mode() & 0o777), (b"a helper".as_slice(), 0o700));
+        }
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -173,7 +202,7 @@ mod tests {
         });
         // Neither is taken for an older one of the other.
         assert!(places.iter().all(|place| fs::read(place).unwrap() == b"a helper"), "{places:?}");
-        assert_eq!(places.map(|place| place.file_name().unwrap().to_str().unwrap().to_owned()), ["moonship-link-cccccccccccccccc", "moonship-simulator-cccccccccccccccc"]);
+        assert_eq!(places.map(|place| place.file_name().unwrap().to_str().unwrap().to_owned()), ["moonship-link-ac1015b24c4fce8d", "moonship-simulator-ac1015b24c4fce8d"]);
         fs::remove_dir_all(folder).unwrap();
     }
 
