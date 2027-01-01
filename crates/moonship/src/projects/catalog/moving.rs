@@ -99,7 +99,8 @@ impl Catalog {
             }
         };
         restore::keep(&file(&list), format!("{from}\0{to}").as_bytes()).map_err(|_| STORAGE)?;
-        self.moving = Some(way);
+        // What does not go along at once is tried again from a second on.
+        (self.moving, self.since) = (Some(way), std::time::Instant::now());
         // What of it is on the disk after all the next Core finds.
         self.save(data).inspect_err(|_| self.moving = None)?;
         self.meant(&row)?;
@@ -348,9 +349,11 @@ mod tests {
             },
             |home| {
                 let (mut catalog, was) = (opened(home), held(home.join("was")));
+                // A Core that has run for a while.
+                catalog.since = catalog.since.checked_sub(std::time::Duration::from_secs(30)).unwrap();
                 let moved = catalog.relocate("/w/orbit", "/disk/orbit").is_ok();
                 // As it is asked for the list, or looks by itself a moment later.
-                assert!(catalog.moving.is_none() || catalog.looks_in().is_some());
+                assert!(catalog.moving.is_none() || catalog.looks_in().is_some_and(|wait| wait.as_secs() < 30));
                 catalog.look_again();
                 assert_eq!(says(&catalog), if moved { went(&was) } else { was });
                 std::fs::write(home.join("is"), says(&catalog)).unwrap();
