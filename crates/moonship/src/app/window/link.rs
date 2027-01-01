@@ -1,11 +1,13 @@
 //! While the computer in front does not answer: its Terminals stay as they
 //! were last seen, faded, and a word says what goes on and leads back: at the
 //! foot of the work, or over the field of a chat, whose own buttons it would
-//! lie over there.
+//! lie over there. It says so too where nothing was seen of it yet, as the App
+//! opens (ADR-0094).
 use super::*;
 use crate::app::{
     card::{self, Paint},
     computers::TRY_AGAIN,
+    connection::{Said, Why},
     icons::Icon,
     look,
     renderer::Align,
@@ -21,15 +23,47 @@ const FADE: u8 = 0x8c;
 /// points, and the most it has.
 pub(super) const LINE: f64 = 18.;
 const LINES: usize = 4;
+/// What the person gives to somebody who can help, and how long it is said
+/// that they have it.
+const COPY_DETAILS: &str = "Copy Details";
+const COPIED: &str = "Copied";
+const COPIED_FOR: Duration = Duration::from_millis(1600);
 
 struct Word {
     card: Rect,
-    /// Connects again, or begins what ended.
-    button: Option<Rect>,
+    button: Option<(Rect, Leads)>,
     label: &'static str,
     says: String,
     lines: Vec<String>,
 }
+
+/// What its button does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leads {
+    /// Connects again, or begins what ended.
+    Back,
+    /// Asks for the tabs again now.
+    Tabs,
+    /// Copies what was tried, and what came of it.
+    Details,
+}
+
+/// What the window said last of the computer in front not being there yet,
+/// and when it has something else to say.
+#[derive(Default)]
+pub(super) struct Unreached {
+    said: Option<(Said, bool)>,
+    wakes: Option<Instant>,
+    details: Option<mpsc::Receiver<String>>,
+    copied: Option<Instant>,
+    /// What the Core says of itself that came after others that kept ending.
+    runs: Option<mpsc::Receiver<String>>,
+    /// Its card has a mark that turns, as it was drawn last.
+    turns: std::cell::Cell<bool>,
+}
+
+/// Begins what ended.
+const START_AGAIN: &str = "Start Again";
 
 /// What is said of a computer that Moonship reaches again by itself, and the
 /// button for one who will not wait.
@@ -53,6 +87,84 @@ impl Viewer {
         } else {
             view.request_frame();
         }
+        self.tend_unreached(view);
+    }
+
+    /// Follows what is said of a computer that is not there yet.
+    fn tend_unreached(&mut self, view: View) {
+        let (said, (lasts, next)) = (self.connection.not_yet(), self.connection.not_yet_lasts());
+        let said = said.map(|said| (said, lasts));
+        if self.unreached.said != said {
+            let kept_ending = matches!(self.unreached.said, Some((Said::Why(Why::Ends), _)));
+            self.unreached.said = said;
+            view.request_frame();
+            if kept_ending && !matches!(self.unreached.said, Some((Said::Why(_), _))) {
+                self.ask_what_runs(view);
+            }
+        }
+        if let Some(why) = self.unreached.runs.as_ref().and_then(|runs| runs.try_recv().ok()) {
+            self.unreached.runs = None;
+            self.toast(view, None, why, None);
+        }
+        let now = Instant::now();
+        if let Some(left) = next
+            && self.unreached.wakes.is_none_or(|at| at <= now || at > now + left)
+        {
+            let left = left + Duration::from_millis(1);
+            self.unreached.wakes = Some(now + left);
+            view.waker().wake_after(left);
+        }
+        if let Some(details) = self.unreached.details.as_ref().and_then(|details| details.try_recv().ok()) {
+            self.unreached.details = None;
+            if view.set_pasteboard_text(&details).is_ok() {
+                self.unreached.copied = Some(now);
+                view.waker().wake_after(COPIED_FOR + Duration::from_millis(1));
+                view.request_frame();
+            }
+        }
+        if self.unreached.copied.take_if(|at| at.elapsed() >= COPIED_FOR).is_some() {
+            view.request_frame();
+        }
+    }
+
+    /// A press on what needs the computer in front: where something is in the
+    /// way that is said at once. Whether nothing can come of it now.
+    pub(super) fn pressed_unreached(&mut self, view: View) -> bool {
+        let said = self.connection.not_yet_for_a_press();
+        if said.is_some() {
+            self.tend_unreached(view);
+        }
+        matches!(said, Some(Said::Why(_)))
+    }
+
+    /// One came up after all. Where that is another than the one that kept
+    /// ending it says so (ADR-0092), and whoever read of that reads this.
+    fn ask_what_runs(&mut self, view: View) {
+        let (tx, rx) = mpsc::channel();
+        let (route, waker) = (self.connection.clone(), view.waker());
+        self.unreached.runs = Some(rx);
+        std::thread::spawn(move || {
+            if let Some(why) = route.what_runs() {
+                let _ = tx.send(why);
+                waker.wake();
+            }
+        });
+    }
+
+    /// What was tried is gathered beside the window: files are read for it.
+    fn copy_details(&mut self, view: View) {
+        let (tx, rx) = mpsc::channel();
+        let (route, waker) = (self.connection.clone(), view.waker());
+        self.unreached.details = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(route.details());
+            waker.wake();
+        });
+    }
+
+    /// Whether its mark turns, for as long as the card is in sight.
+    pub(super) fn link_turns(&self) -> bool {
+        self.unreached.turns.get()
     }
 
     pub(super) fn is_lost(&self) -> bool {
@@ -71,13 +183,32 @@ impl Viewer {
     /// What is said of the computer in front while it does not answer, and
     /// the button that leads back to it, at once where that goes on by itself.
     pub(super) fn lost_word(&self) -> Option<(String, Option<&'static str>)> {
-        if !self.is_lost() {
-            return None;
+        self.says_lost().map(|(says, button)| (says, button.map(|(label, _)| label)))
+    }
+
+    fn says_lost(&self) -> Option<(String, Option<(&'static str, Leads)>)> {
+        let back = |(says, label): (String, Option<&'static str>)| (says, label.map(|label| (label, Leads::Back)));
+        let unreached = self.unreached.said.as_ref().filter(|_| self.connection.identity_notice().is_none());
+        if self.is_lost() {
+            match self.connection.host() {
+                Some(host) if self.link_waits() => return Some((format!("{} is not connected", host.name), Some(("Connect", Leads::Back)))),
+                Some(host) => return Some(back(retrying(&host.name))),
+                None => match (self.ended_word(), unreached) {
+                    // It does not begin: why not, where that is known.
+                    (Some((_, true)), Some((said @ Said::Why(_), _))) => return Some((said.to_string(), Some((START_AGAIN, Leads::Back)))),
+                    (Some((says, button)), _) => return Some((says.to_owned(), button.then_some((START_AGAIN, Leads::Back)))),
+                    (None, _) => {}
+                },
+            }
         }
-        Some(match self.connection.host() {
-            Some(host) if self.link_waits() => (format!("{} is not connected", host.name), Some("Connect")),
-            Some(host) => retrying(&host.name),
-            None => self.ended_word().map(|(says, button)| (says.to_owned(), button.then_some("Start Again")))?,
+        let (said, lasts) = unreached?;
+        Some(match (self.connection.host(), said) {
+            (Some(host), Said::Why(_)) => back(retrying(&host.name)),
+            (_, Said::Refused(_)) => (said.to_string(), Some((TRY_AGAIN, Leads::Tabs))),
+            _ => {
+                let label = if self.unreached.copied.is_some() { COPIED } else { COPY_DETAILS };
+                (said.to_string(), lasts.then_some((label, Leads::Details)))
+            }
         })
     }
 
@@ -126,12 +257,14 @@ impl Viewer {
         if self.opening_told() || self.computers.is_some() || told {
             return None;
         }
-        let (says, label) = self.lost_word()?;
-        let (away, label) = (label.is_some(), label.unwrap_or_default());
+        let (says, leads) = self.says_lost()?;
+        let label = leads.map_or("", |(label, _)| label);
         let px = |n: f64| (self.glyphs.scale * n).round() as i32;
-        let button = if away { look::button_wide(label, false, self.glyphs.scale).max(px(75.)) + px(5.) } else { 0 };
+        // It stays as wide while it says that the person has the details.
+        let wide = |label: &str| look::button_wide(label, false, self.glyphs.scale).max(px(75.)) + px(5.);
+        let button = leads.map_or(0, |(label, leads)| wide(if leads == Leads::Details { COPY_DETAILS } else { label }));
         let (card, lines) = self.said_at_foot(&says, px(48.) + button, 38.);
-        let button = away.then(|| Rect { x: card.x + card.width - button, y: card.y + (card.height - px(28.)) / 2, width: button - px(5.), height: px(28.) });
+        let button = leads.map(|(_, leads)| (Rect { x: card.x + card.width - button, y: card.y + (card.height - px(28.)) / 2, width: button - px(5.), height: px(28.) }, leads));
         Some(Word { card, button, label, says, lines })
     }
 
@@ -139,15 +272,21 @@ impl Viewer {
     pub(super) fn link_input(&mut self, view: View, event: &Event) -> bool {
         let Event::Mouse(m) = event else { return false };
         let Some(word) = self.link_word().filter(|word| word.card.contains(m.x, m.y)) else { return false };
-        if m.kind == MouseKind::Down && word.button.is_some_and(|button| button.contains(m.x, m.y)) {
+        if m.kind == MouseKind::Down && word.button.is_some_and(|(button, _)| button.contains(m.x, m.y)) {
             self.reach_again(view);
         }
         true
     }
 
     /// Connects to the computer in front again, or begins what ended there:
-    /// the main window does, which looks after them.
+    /// the main window does, which looks after them. Or what the button beside
+    /// what is said of it does else.
     pub(super) fn reach_again(&mut self, view: View) {
+        match self.says_lost().and_then(|(_, button)| button) {
+            Some((_, Leads::Tabs)) => return self.connection.hurry_tabs(),
+            Some((_, Leads::Details)) => return self.copy_details(view),
+            _ => {}
+        }
         let name = self.connection.name().to_owned();
         match self.main() {
             true => self.connect(view, name, None),
@@ -158,28 +297,37 @@ impl Viewer {
     pub(super) fn describe_link(&self, rows: &mut String) {
         let Some(word) = self.link_word() else { return };
         rows.push_str(&format!("link {} {}\n", word.card, word.says));
-        if let Some(button) = word.button {
-            rows.push_str(&format!("button {} {button}\n", if self.connection.remote() { "connect" } else { "begin" }));
+        if let Some((button, leads)) = word.button {
+            let named = match leads {
+                Leads::Back if self.connection.remote() => "connect",
+                Leads::Back => "begin",
+                Leads::Tabs => "tabs-again",
+                Leads::Details => "copy-details",
+            };
+            rows.push_str(&format!("button {named} {button}\n"));
         }
     }
 
     pub(super) fn draw_link(&self, marks: &mut Vec<Mark<'_>>) {
         let (c, scale) = (self.theme.chrome, self.glyphs.scale);
-        let Some(word) = self.link_word() else { return };
+        let word = self.link_word();
+        let goes_on = word.as_ref().is_some_and(|word| word.label == TRY_AGAIN || word.button.is_none_or(|(_, leads)| leads != Leads::Back));
+        self.unreached.turns.set(goes_on);
+        let Some(word) = word else { return };
         card::small(word.card, 11., scale, &self.theme, marks);
         let mut p = Paint { marks, scale };
         let area = Rect { height: p.px(38.), ..word.card };
-        let (icon, ink) = match word.button {
-            Some(_) if word.label != TRY_AGAIN => (Icon::Computers, c.secondary),
-            _ => (Icon::Spinner(self.bar.as_ref().map_or(0, Bar::step)), self.theme.accent()),
+        let (icon, ink) = match goes_on {
+            false => (Icon::Computers, c.secondary),
+            true => (Icon::Spinner(self.bar.as_ref().map_or(0, Bar::step)), self.theme.accent()),
         };
         p.sized(Rect { x: area.x + p.px(13.), width: p.px(15.), ..area }, icon, 15., ink);
         let x = area.x + p.px(36.);
-        let end = word.button.map_or(area.x + area.width - p.px(12.), |button| button.x - p.px(8.));
+        let end = word.button.map_or(area.x + area.width - p.px(12.), |(button, _)| button.x - p.px(8.));
         for (n, line) in word.lines.iter().enumerate() {
             p.text(Rect { x, y: area.y + p.px(LINE) * n as i32, width: end - x, ..area }, line, Style::Tab, Align::Start, c.label);
         }
-        if let Some(button) = word.button {
+        if let Some((button, _)) = word.button {
             p.fill(button, 7., card::tint(c.label, 255));
             p.text(button, word.label, Style::Heading, Align::Center, self.theme.background);
         }

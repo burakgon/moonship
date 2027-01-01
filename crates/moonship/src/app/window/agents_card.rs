@@ -510,7 +510,7 @@ impl Viewer {
     pub(super) fn show_kept(&mut self, view: View, id: u32) -> bool {
         self.set_aside();
         let request = Request::Updates(vec!["show".into(), id.to_string()]);
-        let answer = self.begin_opening(view, "the update".into(), false);
+        let Some(answer) = self.press_opens(view, "the update".into(), false) else { return false };
         self.opening_for(&request);
         let asked = self.requests.send((request, Some(Asker::Opened(answer)))).is_ok();
         if !asked {
@@ -670,7 +670,7 @@ impl Viewer {
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         self.page_gives_way(view);
         let updates = label.strip_prefix("Update ").unwrap_or_default().to_owned();
-        let answer = self.begin_opening_update(view, label, updates);
+        let Some(answer) = self.press_opens_update(view, label, updates) else { return };
         self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");

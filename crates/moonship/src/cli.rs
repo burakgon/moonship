@@ -191,27 +191,71 @@ pub fn ask_running(request: &Request) -> io::Result<Option<Reply>> {
     }
 }
 
+/// The same of this computer's Core, which has `most` to answer.
+pub fn ask_running_within(request: &Request, most: Duration) -> io::Result<Option<Reply>> {
+    let Some(mut core) = local_connection(false)? else { return Ok(None) };
+    core.set_read_timeout(Some(most))?;
+    core.set_write_timeout(Some(most))?;
+    exchange(&mut core, request).map(Some)
+}
+
+/// What came of asking for the tabs that wait to be brought back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tabs {
+    /// They are back, or there were none.
+    Back,
+    /// The Core says why they are not.
+    Refused(String),
+}
+
+/// Has a Core bring back the tabs that wait to be, a shell where nothing else
+/// is known of one. It may be asked any number of times: what is back stays as
+/// it is (ADR-0093).
+pub fn ask_for_tabs(core: &mut (impl io::Read + io::Write), (argv, cwd, env): (Vec<String>, String, Vec<String>)) -> io::Result<Tabs> {
+    Ok(match exchange(core, &Request::Restore { argv, cwd, env })? {
+        // One that does not know the request has none that wait.
+        Reply::Failed { reason } if reason != "malformed request" => Tabs::Refused(reason),
+        _ => Tabs::Back,
+    })
+}
+
 /// Starts this computer's Moonship where none runs, and has it bring back the
-/// tabs that wait to be, as the App does when it opens.
-pub fn bring_back() -> io::Result<()> {
-    let (argv, cwd, env) = local_shell(&crate::settings::current());
-    let restore = Request::Restore { argv, cwd, env };
+/// tabs that wait to be, as the App does when it opens: asked until it is
+/// answered, for as long as somebody waits for it.
+pub fn bring_back() -> io::Result<Tabs> {
     let until = Instant::now() + BRINGS;
     loop {
         let core = local_connection(true).and_then(|core| core.ok_or_else(|| io::ErrorKind::NotConnected.into()));
-        match core.and_then(|mut core| exchange(&mut core, &restore)) {
-            Ok(Reply::Failed { reason }) => return Err(io::Error::other(reason)),
-            Ok(_) => return Ok(()),
+        let tabs = core.and_then(|mut core| {
+            core.set_read_timeout(Some(BACK_WITHIN))?;
+            core.set_write_timeout(Some(BACK_WITHIN))?;
+            ask_for_tabs(&mut core, local_shell(&crate::settings::current()))
+        });
+        match tabs {
+            Ok(tabs) => return Ok(tabs),
+            // Nothing came, for as long as it may take.
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return Err(io::Error::new(e.kind(), "it does not answer")),
             // The Core of a Keeper that was just killed takes connections
-            // for a moment still, and answers none.
-            Err(e) if Instant::now() > until => return Err(e),
+            // for a moment still, and answers none. What else there is, as a
+            // folder that cannot be used, does not pass in a moment.
+            Err(e) if Instant::now() > until || !broke_off(&e) => return Err(e),
             Err(_) => std::thread::sleep(RECONNECT_PAUSE),
         }
     }
 }
 
-/// How long that may take.
+/// Whether there was no line, or one that ended before its answer.
+fn broke_off(e: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    matches!(e.kind(), NotFound | ConnectionRefused | ConnectionReset | NotConnected | BrokenPipe | UnexpectedEof)
+}
+
+/// How long one that cannot be reached is tried again there.
 const BRINGS: Duration = Duration::from_secs(10);
+
+/// How long a Core may take until the tabs are back: forty of them take half a
+/// second. What is asked for longer is asked for anew.
+pub const BACK_WITHIN: Duration = Duration::from_secs(30);
 
 /// Ends this computer's Keeper and its Core, and every program in a Terminal
 /// with them, and returns once both are gone, so that the next start is of a
@@ -246,7 +290,7 @@ pub fn stop(answers: Option<Duration>, ends: Duration) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn exchange(stream: &mut UnixStream, request: &Request) -> io::Result<Reply> {
+pub(crate) fn exchange(stream: &mut (impl io::Read + io::Write), request: &Request) -> io::Result<Reply> {
     wire::send(stream, &request.encode())?;
     let message = wire::receive(stream, wire::MAX_FRAME)?;
     Reply::decode(&message).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "malformed reply"))
@@ -311,6 +355,10 @@ pub fn local_connection(start: bool) -> io::Result<Option<UnixStream>> {
     }
 }
 
+/// What is said where nothing can be begun for good in the login of whoever
+/// asks.
+pub const LOGIN_ENDED: &str = "this login has ended: open Moonship again";
+
 /// Starts a Keeper, which starts a Core, in a session of its own, so that
 /// both outlive this command, the terminal it was typed in and a window that
 /// is forced to quit.
@@ -322,7 +370,7 @@ fn start_keeper(runtime: &Runtime) -> io::Result<()> {
     // One begun here would have no account, and what runs in its Terminals
     // neither: the next of a login that goes on starts one there.
     if crate::login::ended() {
-        return Err(io::Error::other("this login has ended: open Moonship again"));
+        return Err(io::Error::other(LOGIN_ENDED));
     }
     let exe = crate::beside::own()?;
     if crate::apart::begin(runtime, exe, &["keeper"], &runtime.log()) {

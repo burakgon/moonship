@@ -25,6 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod not_yet;
+pub use not_yet::{Said, Why};
+
 /// How often it is looked whether a full disk has room.
 const ROOM: Duration = Duration::from_secs(1);
 
@@ -84,12 +87,15 @@ struct Inner {
     versions: Mutex<HashMap<String, Versioned>>,
     /// The windows that hear its Sidebar.
     lines: Mutex<Vec<Hearing>>,
-    /// How many ever did: none has the number of one that ended, whose
-    /// thread may still be on its way to the computer.
-    begun: AtomicU64,
     /// Since when its Sidebar has been lost, after it was heard once.
     lost: Mutex<Option<Instant>>,
+    /// What keeps its Core from this way to it, and what came of that.
+    not_yet: Arc<not_yet::NotYet>,
 }
+
+/// How many windows ever heard a Sidebar: none has the number of one that
+/// ended, whose thread may still be on its way to the computer.
+static BEGUN: AtomicU64 = AtomicU64::new(0);
 
 /// How one window hears the Sidebar of a computer.
 struct Hearing {
@@ -149,6 +155,7 @@ struct Versioned {
 impl Connection {
     pub fn new(host: Option<bridge::Destination>, single: bool) -> Self {
         let this = Self(Arc::new(Inner {
+            not_yet: not_yet::of(host.as_ref()),
             host,
             single,
             ..Default::default()
@@ -208,7 +215,7 @@ impl Connection {
         if self.ended() {
             return Err(io::Error::other("the Keeper has ended"));
         }
-        let stream = cli::local_connection(start)?.ok_or_else(|| io::Error::other("no Core is running"))?;
+        let stream = cli::local_connection(start)?.ok_or_else(no_core)?;
         let keeper = match bridge::Keeper::current() {
             Ok(keeper) => keeper,
             Err(e) => {
@@ -231,7 +238,10 @@ impl Connection {
     // Keep temporary verification failures out of persistent operation
     // errors. The window displays one live explanation for this route.
     pub fn unreachable(&self) -> String {
-        if self.identity_notice().is_some() { String::new() } else { "Cannot reach this computer.".into() }
+        if self.identity_notice().is_some() {
+            return String::new();
+        }
+        self.says_why_not().unwrap_or_else(|| if self.remote() { "Cannot reach this computer.".into() } else { Said::Why(Why::Silent).to_string() })
     }
 
     /// The Keeper that its Terminals have their numbers from. Under another
@@ -280,60 +290,67 @@ impl Connection {
             || self.0.keeper.get().is_some_and(|k| bridge::Keeper::current().is_ok_and(|now| now != *k))
             || self.host().is_some_and(|host| host.state() == "restarted")
     }
-    /// The disk had no room for a Keeper as the App opened. The window says
-    /// so, and `reconnect` begins one as soon as there is.
-    pub fn wait_for_room(&self) {
+    /// The disk has no room for a Keeper as the App opens. The window says so,
+    /// and one is begun as soon as there is.
+    fn wait_for_room(&self) {
         self.0.no_room.store(true, Ordering::Release);
-        *self.0.identity_lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+        self.0.identity_lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(Instant::now);
+    }
+    /// There is, and a Keeper: what waited for that begins too.
+    fn has_room(&self) {
+        if self.0.no_room.swap(false, Ordering::AcqRel) {
+            bridge::renew();
+        }
     }
     pub fn no_room(&self) -> bool {
         self.0.no_room.load(Ordering::Acquire)
     }
+    /// The next line to its Core, as often as it takes: no computer is given
+    /// up because it was away for long. None once nobody wants it, or where
+    /// its Keeper ended.
     pub fn reconnect(&self, wanted: impl Fn() -> bool) -> Option<UnixStream> {
-        let mut delay = Duration::from_millis(50);
-        let mut attempts = 0;
-        while wanted() && !self.0.retired.load(Ordering::Acquire) {
-            if self.no_room() {
-                // The tabs that wait come back with it, as when the App opens.
-                if Runtime::locate().is_full() || cli::bring_back().is_err() {
-                    std::thread::sleep(ROOM);
-                    continue;
-                }
-                bridge::renew();
-                self.0.no_room.store(false, Ordering::Release);
+        let (since, mut delay) = (Instant::now(), Duration::from_millis(50));
+        while wanted() && !self.retired() {
+            // The App opens still, and no list is shown without the tabs.
+            if self.awaits_tabs() {
+                continue;
+            }
+            let since = self.lost_since().unwrap_or(since);
+            // Its Keeper is given a while in there to make its place again,
+            // and whoever waits is to read of it meanwhile.
+            if !self.remote() && !Runtime::locate().socket().exists() {
+                self.missed(&no_core(), since);
             }
             let mut unverified = false;
-            if let Ok(stream) = self.try_stream(false, || unverified = true) {
-                return Some(stream);
-            }
+            let missing = match self.try_stream(false, || unverified = true) {
+                Ok(stream) => return Some(stream),
+                Err(e) => e,
+            };
             // A connected socket with an unreadable identity is not a new
             // generation. Send nothing and keep the original pin for retry.
             if unverified {
-                attempts = 0;
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
             }
-            attempts += 1;
-            // A window with a list lets go of it itself, once what was
-            // written there is put aside.
-            if self.ended() && !self.0.single {
+            if self.ended() {
+                // A window with a list lets go of it itself, once what was
+                // written there is put aside.
+                if self.0.single {
+                    self.retire();
+                }
                 return None;
             }
-            if !self.remote() && attempts >= 40 {
-                self.retire();
-                return None;
-            }
+            self.missed(&missing, since);
             std::thread::sleep(delay);
-            if self.remote() {
-                delay = (2 * delay).min(Duration::from_millis(500));
-            }
+            delay = (2 * delay).min(Duration::from_millis(if self.remote() { 500 } else { 1000 }));
         }
         None
     }
     /// Another window hears its Sidebar from now on: `waker` is that one's.
     pub fn line(&self, waker: &Waker) -> Line {
-        let number = self.0.begun.fetch_add(1, Ordering::AcqRel);
+        let number = BEGUN.fetch_add(1, Ordering::AcqRel);
         self.lines().push(Hearing { line: number, waker: waker.clone(), reader: None, heard: false });
+        self.0.not_yet.told_to(number, waker);
         Line { route: self.clone(), number, waker: waker.clone() }
     }
     fn lines(&self) -> MutexGuard<'_, Vec<Hearing>> {
@@ -370,6 +387,9 @@ impl Connection {
             self.0.synced.store(true, Ordering::Release);
         }
         self.0.ready.store(now, Ordering::Release);
+        if now {
+            self.answers();
+        }
         if broke {
             self.0.interruptions.fetch_add(1, Ordering::AcqRel);
         }
@@ -378,6 +398,13 @@ impl Connection {
         if self.0.single && self.remote() {
             self.follow(ready);
         }
+    }
+    fn lost_since(&self) -> Option<Instant> {
+        *self.0.lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    /// Whether its list is heard, or was not lost as far as is known.
+    pub fn hears(&self) -> bool {
+        self.0.ready.load(Ordering::Acquire)
     }
     /// Stale, and for longer than `grace` since its Sidebar was lost: a
     /// reconnect that takes less is not worth telling.
@@ -877,6 +904,7 @@ impl Line {
     /// Its window closes. That is no interruption: what goes on over the way
     /// to the computer does.
     pub fn end(&self) {
+        self.route.0.not_yet.told_no_more(self.number);
         let mut lines = self.route.lines();
         let gone: Vec<Hearing> = lines.extract_if(.., |line| line.line == self.number).collect();
         for line in gone {
@@ -888,6 +916,11 @@ impl Line {
             }
         }
     }
+}
+
+/// What is said of this computer where nothing listens.
+fn no_core() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "no Core is running")
 }
 
 #[cfg(test)]

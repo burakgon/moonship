@@ -30,9 +30,10 @@ pub fn elsewhere() -> Option<Keeper> {
 
 /// Ends a Keeper of another login that holds no Terminal: nothing runs in it,
 /// so there is nothing to ask, and the next, in this login, takes up the tabs
-/// that wait to be brought back. Whether it did.
+/// that wait to be brought back. Whether it did: not where it does not say in
+/// time what it holds.
 pub fn end_empty() -> bool {
-    let holds_none = || matches!(cli::ask_running(&Request::Layout), Ok(Some(Reply::Sidebar(sidebar))) if sidebar.rows.is_empty());
+    let holds_none = || matches!(cli::ask_running_within(&Request::Layout, ANSWERS), Ok(Some(Reply::Sidebar(sidebar))) if sidebar.rows.is_empty());
     // Once its Core has answered, a Keeper is sure to be the one its file
     // names.
     let Some(keeper) = elsewhere().filter(|_| holds_none()).and_then(|_| elsewhere()) else { return false };

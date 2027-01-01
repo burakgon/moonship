@@ -62,12 +62,7 @@ impl Viewer {
         let (waker, replies) = (view.own_waker(), view.own_waker());
         // What is typed goes there on a way of its own: the window's leads
         // to the computer in front.
-        std::thread::spawn(move || {
-            let goes = || connection.reconnect(|| true);
-            if let Some(writer) = connection.stream(false).ok().or_else(goes) {
-                write(writer, &queue, connection.remote(), goes, || replies.wake());
-            }
-        });
+        std::thread::spawn(move || write_to(&connection, None, &queue, || replies.wake()));
         std::thread::spawn(move || pane::read(stream, id, &live, &waker));
         Some(SignIn { computer, way, pane })
     }

@@ -37,7 +37,7 @@ impl Viewer {
         }
         let route = self.connection.clone();
         let (title, argv) = start.map_or_else(|| ("terminal".to_owned(), vec![]), |start| (start.title, start.argv));
-        let tx = self.begin_opening(view, title, false);
+        let Some(tx) = self.press_opens(view, title, false) else { return };
         self.opening_chat(argv.first().is_some_and(|word| word.starts_with("chat:")));
         let waker = view.waker();
         let asked = std::thread::Builder::new().name("open-loose".into()).spawn(move || {

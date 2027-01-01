@@ -318,7 +318,7 @@ impl Viewer {
         let (_, _, env) = self.connection.shell(&self.settings);
         let request = Request::WorkspaceProgram { workspace: ws.id.clone(), argv: vec![action.word()], cwd: ws.folder.clone(), env };
         self.set_aside();
-        let answer = self.begin_opening(view, action.name.clone(), false);
+        let Some(answer) = self.press_opens(view, action.name.clone(), false) else { return };
         self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");

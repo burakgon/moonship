@@ -45,7 +45,8 @@ pub enum Forward {
 /// which can.
 /// Never another computer's: only the socket of this one's runtime, and no
 /// Core started where none runs, as one the App starts is of its version.
-pub fn at_start() -> Forward {
+/// `heard` is told what it says of its version.
+pub fn at_start(heard: impl FnOnce(&str)) -> Forward {
     static ASKED: AtomicBool = AtomicBool::new(false);
     if ASKED.swap(true, Ordering::AcqRel) {
         return Forward::Current;
@@ -54,6 +55,9 @@ pub fn at_start() -> Forward {
     let _ = core.set_read_timeout(Some(TOLD));
     let _ = core.set_write_timeout(Some(TOLD));
     let Ok(told) = crate::cli::exchange(&mut core, &Request::CoreVersion) else { return Forward::Current };
+    if let Reply::Text { text } = &told {
+        heard(text);
+    }
     let runtime = Runtime::locate();
     let moved = || Some(&told).filter(|told| is_current(told)).and_then(|_| left_behind(&runtime));
     let Some(was) = older(&told).or_else(moved) else { return Forward::Current };

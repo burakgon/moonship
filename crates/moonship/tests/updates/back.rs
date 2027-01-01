@@ -7,6 +7,9 @@ const NEXT: &str = "99.0.0";
 /// How long this lab's Moonship waits for a version to come up, in
 /// milliseconds, in place of a minute.
 const MINUTE: &str = "4000";
+/// The same where its window says first what is the matter, which it does not
+/// in the first seconds.
+const LONGER: &str = "20000";
 
 /// The App of a person, whose version before is set aside beside it as an
 /// update leaves it. What opens it is the test's own program.
@@ -14,6 +17,9 @@ struct Home {
     ms: Moonship,
     place: PathBuf,
     aside: PathBuf,
+    minute: &'static str,
+    /// Where the App looks for its Core, if that is another folder than its own.
+    run: Option<PathBuf>,
 }
 
 const PROGRAM: &str = if cfg!(target_os = "macos") { "Contents/MacOS/moonship" } else { "bin/moonship" };
@@ -39,7 +45,7 @@ impl Home {
         let ms = Moonship::new();
         let folder = ms.dir.canonicalize().unwrap().join("programs");
         let (name, aside) = if cfg!(target_os = "macos") { ("Moonship.app", format!("Moonship {before} (before the update).bundle")) } else { ("moonship", format!("moonship-{before}")) };
-        let home = Home { ms, place: folder.join(name), aside: folder.join(aside) };
+        let home = Home { ms, place: folder.join(name), aside: folder.join(aside), minute: MINUTE, run: None };
         home.notes(version, before);
         home
     }
@@ -60,7 +66,8 @@ impl Home {
 
     fn command(&self, tree: &Path, args: &[&str]) -> Command {
         let mut command = self.ms.command_from(&tree.join(PROGRAM), args);
-        command.env("MOONSHIP_TEST_MINUTE", MINUTE).env("MOONSHIP_TEST_OPEN", self.ms.dir.join("opens"));
+        command.env("MOONSHIP_TEST_MINUTE", self.minute).env("MOONSHIP_TEST_OPEN", self.ms.dir.join("opens"));
+        command.envs(self.run.iter().map(|run| ("MOONSHIP_RUNTIME_DIR", run)));
         command
     }
 
@@ -69,6 +76,22 @@ impl Home {
     fn opens(&self, does: &str) {
         let noted = self.ms.dir.join("opened");
         write_program(&self.ms.dir.join("opens"), format!("#!/bin/sh\n\"$1/{PROGRAM}\" --version >> '{}'\n{does}\n", noted.display()).as_bytes());
+    }
+
+    /// The App, in a window that is driven by nobody, and quits once the test is
+    /// through or its folder is gone.
+    fn opens_a_window(&self) {
+        let here = self.ms.dir.display();
+        self.opens(&format!("mkfifo '{here}/driven'; (while [ -d '{here}/home' ] && [ ! -e '{here}/through' ]; do sleep 0.1; done) > '{here}/driven' 2> /dev/null &\necho $$ > '{here}/window'; exec \"$1/{PROGRAM}\" app --control < '{here}/driven' > /dev/null 2>&1"));
+    }
+
+    fn window_quits(&self) {
+        std::fs::write(self.ms.dir.join("through"), "").unwrap();
+        let (window, deadline) = (std::fs::read_to_string(self.ms.dir.join("window")).unwrap(), patience());
+        while still_running(window.trim()) {
+            assert!(Instant::now() < deadline, "its window does not quit");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     fn opened(&self) -> Vec<String> {
@@ -143,10 +166,7 @@ fn a_version_that_comes_up_keeps_its_place_and_the_one_before_goes_once_its_core
     // The one before, which could open it: the program under test by another
     // name, as it is its own helper here.
     app(&home.aside, 1);
-    // Its window is driven by nobody, and quits once the test is through or its
-    // folder is gone.
-    let here = home.ms.dir.display();
-    home.opens(&format!("mkfifo '{here}/driven'; (while [ -d '{here}/home' ] && [ ! -e '{here}/through' ]; do sleep 0.1; done) > '{here}/driven' 2> /dev/null &\necho $$ > '{here}/window'; exec \"$1/{PROGRAM}\" app --control < '{here}/driven' > /dev/null 2>&1"));
+    home.opens_a_window();
     let (went, said) = home.replaced_opens_the_new_one();
     assert!(went && !said.contains("did not come up"), "{said}");
     assert_eq!((home.stands(), home.opened(), home.fell()), (this(), vec![this()], String::new()), "{said}");
@@ -156,12 +176,48 @@ fn a_version_that_comes_up_keeps_its_place_and_the_one_before_goes_once_its_core
         assert!(Instant::now() < deadline, "what was set aside stays: {}", home.noted());
         std::thread::sleep(Duration::from_millis(50));
     }
-    std::fs::write(home.ms.dir.join("through"), "").unwrap();
-    let window = std::fs::read_to_string(home.ms.dir.join("window")).unwrap();
-    while still_running(window.trim()) {
-        assert!(Instant::now() < deadline, "its window does not quit");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    home.window_quits();
+}
+
+/// Its window stands and says why there is no Core (ADR-0094). The version
+/// before could begin none either.
+#[test]
+fn a_version_keeps_its_place_where_its_folder_cannot_be_used() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut home = Home::new(version!(), "0.1.0");
+    home.minute = LONGER;
+    app(&home.place, 0);
+    app(&home.aside, 1);
+    let run = home.ms.dir.join("run");
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o777)).unwrap();
+    home.opens_a_window();
+    let (went, said) = home.replaced_opens_the_new_one();
+    assert!(went && !said.contains("did not come up"), "{said}");
+    assert_eq!((home.stands(), home.opened(), home.fell()), (this(), vec![this()], String::new()), "{said}");
+    // Nobody knows yet whether it comes up.
+    assert!(home.aside.exists() && home.noted().contains(r#""stage":"left""#), "{}", home.noted());
+    home.window_quits();
+}
+
+/// The list waits for them, and its Core answers what is asked beside them.
+#[test]
+fn a_version_keeps_its_place_while_its_tabs_are_long_in_coming() {
+    use crate::window::front::{Front, Rule, restore};
+    let mut home = Home::new(version!(), "0.1.0");
+    home.minute = LONGER;
+    app(&home.place, 0);
+    app(&home.aside, 1);
+    home.ms.open(&["cat"]);
+    let front = Front::new(&home.ms, Rule::Holds(restore));
+    home.run = Some(front.run.clone());
+    home.opens_a_window();
+    let (went, said) = home.replaced_opens_the_new_one();
+    assert!(went && !said.contains("did not come up"), "{said}");
+    assert_eq!((home.stands(), home.opened(), home.fell()), (this(), vec![this()], String::new()), "{said}");
+    assert!(home.noted().contains(r#""stage":"up""#), "{}", home.noted());
+    front.is(Rule::Passes);
+    home.window_quits();
 }
 
 #[test]

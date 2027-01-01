@@ -1,8 +1,10 @@
 //! The Keeper of this computer ended under an open window, and every program
 //! in the Terminals with it (ADR-0061). One that was killed gives way to
 //! another by itself: the tabs come back as after a restart, the window goes
-//! over to them, and says once what happened. After `moonship shutdown`, or
-//! where the next one ended at once too, a button begins it.
+//! over to them, and says once what happened. After `moonship shutdown` a
+//! button begins it. What stands in the way of the next one may pass: it is
+//! tried again by itself, ever more slowly, and the button does it at once
+//! (ADR-0094).
 use super::computers::{Doing, Then};
 use super::*;
 use crate::app::pull_page::PullPage;
@@ -12,8 +14,12 @@ use crate::bridge::Keeper;
 /// How long the window waits before it begins another: a computer that shuts
 /// down ends the window too within that, and what ended has gone.
 const REST: Duration = Duration::from_millis(1500);
-/// One that ends again within this is not begun over and over.
+/// One that ends again within this is not begun over and over, but after
+/// another minute.
 const SOON: Duration = Duration::from_secs(60);
+/// The pause after one that could not be begun, and the longest.
+const PAUSE: Duration = Duration::from_secs(1);
+const LONGEST: Duration = Duration::from_secs(30);
 const BRINGS_BACK: &str = "Moonship’s background program ended. Bringing your tabs back…";
 
 #[derive(Default)]
@@ -34,6 +40,12 @@ struct Seen {
     shells: usize,
     /// Nobody meant it to end.
     killed: bool,
+    /// When the next one is begun without a press, where it waits for one; and
+    /// the pause after that.
+    again: Option<Instant>,
+    pause: Duration,
+    /// It was said why the next one does not begin.
+    told: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,7 +70,7 @@ impl Viewer {
     /// one that ended.
     pub(super) fn tend_ended(&mut self, view: View) {
         if self.ended.seen.is_none() {
-            let Some(route) = self.local_route().filter(|route| route.disconnected() && route.ended()).cloned() else { return };
+            let Some(route) = self.local_route().filter(|route| !route.hears() && route.ended()).cloned() else { return };
             self.keeper_ended(view, route);
         }
         let front = !self.connection.remote();
@@ -71,7 +83,7 @@ impl Viewer {
         if there && (front || seen.step == Step::Returns) && next.is_some_and(|route| !route.same(&seen.route)) {
             return self.keeper_back(view);
         }
-        let (step, since) = (seen.step, seen.since);
+        let (step, since, again) = (seen.step, seen.since, seen.again);
         match step {
             Step::Rests => match REST.checked_sub(since.elapsed()) {
                 Some(left) => view.waker().wake_after(left + Duration::from_millis(1)),
@@ -80,8 +92,9 @@ impl Viewer {
                     self.begin_keeper(view);
                 }
             },
-            // Begun by another program meanwhile, as by a command.
-            Step::Waits if Keeper::current().is_ok() => self.begin_keeper(view),
+            // Begun by another program meanwhile, as by a command. Or it is
+            // time to try once more.
+            Step::Waits if again.map_or_else(|| Keeper::current().is_ok(), |at| at <= Instant::now()) => self.begin_keeper(view),
             // A card in front holds the way over up.
             Step::Returns if front && self.free_to_go(view, "local") => self.fleet.visit(view, "local", Then::Show),
             _ => {}
@@ -98,7 +111,11 @@ impl Viewer {
         let step = if killed && self.ended.began.is_none_or(|at| at.elapsed() > SOON) { Step::Rests } else { Step::Waits };
         eprintln!("moonship: the Keeper of this computer ended, {}", if killed { "killed" } else { "shut down" });
         self.terminals_ended(view, &route);
-        self.ended.seen = Some(Seen { route, since: Instant::now(), step, held: held.len(), shells, killed });
+        let again = (killed && step == Step::Waits).then(|| Instant::now() + SOON);
+        if again.is_some() {
+            view.waker().wake_after(SOON + Duration::from_millis(1));
+        }
+        self.ended.seen = Some(Seen { route, since: Instant::now(), step, held: held.len(), shells, killed, again, pause: PAUSE, told: false });
         view.request_frame();
     }
 
@@ -114,7 +131,8 @@ impl Viewer {
 
     /// A person has another begun, where that waits for them.
     pub(super) fn start_keeper(&mut self, view: View) {
-        if self.ended.seen.as_ref().is_some_and(|seen| seen.step == Step::Waits) {
+        if let Some(seen) = self.ended.seen.as_mut().filter(|seen| seen.step == Step::Waits) {
+            seen.told = false;
             self.begin_keeper(view);
         }
     }
@@ -133,7 +151,13 @@ impl Viewer {
         let Some(seen) = self.ended.seen.as_mut().filter(|seen| seen.step == Step::Begins) else { return };
         seen.step = if begun.is_ok() { Step::Returns } else { Step::Waits };
         if let Err(why) = begun {
-            self.failed_where_asked(view, asked, format!("Moonship’s background program does not start: {why}"));
+            seen.again = Some(Instant::now() + seen.pause);
+            view.waker().wake_after(seen.pause + Duration::from_millis(1));
+            seen.pause = (2 * seen.pause).min(LONGEST);
+            // The word at the window's bottom goes on to say it.
+            if !std::mem::replace(&mut seen.told, true) {
+                self.failed_where_asked(view, asked, format!("Moonship’s background program does not start: {why}"));
+            }
         }
         self.tend_ended(view);
     }

@@ -365,8 +365,15 @@ impl Viewer {
         } else if let Some(reason) = bar.projects.error.clone() {
             self.opening_failed(view, &reason);
         } else {
-            self.starting.early = Some((Instant::now(), Early::Front));
+            self.too_early(view, Early::Front);
         }
+    }
+
+    /// The projects are not there yet: it is done as they come. What keeps
+    /// them away is said at once.
+    fn too_early(&mut self, view: View, what: Early) {
+        self.starting.early = Some((Instant::now(), what));
+        self.pressed_unreached(view);
     }
 
     /// From a row: a checkout of its own goes on from its branch. The
@@ -417,8 +424,7 @@ impl Viewer {
             return self.go_to_computer(view, computer.to_owned(), computers::Then::Loose(folder.map(str::to_owned)));
         }
         if front && self.bar.as_ref().is_some_and(|bar| !bar.projects.ready && bar.projects.error.is_none()) && !self.connection.disconnected() {
-            self.starting.early = Some((Instant::now(), Early::Loose(folder.map(str::to_owned))));
-            return;
+            return self.too_early(view, Early::Loose(folder.map(str::to_owned)));
         }
         let there = folder.map(str::to_owned).or_else(|| self.starting.drafts.loose_left(computer)).unwrap_or_default();
         let home = self.world().find(computer).and_then(|there| there.home());
@@ -502,7 +508,8 @@ impl Viewer {
                 self.compose_project(view, source, to);
             }
             None if projects.error.is_none() && (!projects.ready || projects.busy() && !self.connection.stale()) => {
-                self.starting.early = Some((Instant::now(), Early::Of(folder.to_owned(), to)));
+                let folder = folder.to_owned();
+                self.too_early(view, Early::Of(folder, to));
             }
             // Not known any more: the card asks for the project itself.
             None => self.new_selected_workspace(view),
@@ -526,13 +533,15 @@ impl Viewer {
         }
         let front = aim.at == self.connection.name();
         if front && !bar.projects.ready && self.connection.disconnected() {
-            let reason = format!("{} is not connected.", self.connection.name());
+            if self.pressed_unreached(view) {
+                return;
+            }
+            let reason = format!("{} is not connected.", if self.connection.remote() { self.connection.name() } else { "This computer" });
             return self.opening_failed(view, &reason);
         }
         let waits = self.connection.stale() && !self.connection.disconnected();
         if front && (waits || !bar.projects.ready) {
-            self.starting.early = Some((Instant::now(), source.map_or(Early::Front, |source| Early::Of(source.folder, to))));
-            return;
+            return self.too_early(view, source.map_or(Early::Front, |source| Early::Of(source.folder, to)));
         }
         // What is on a page that is there stays its project's.
         let there = self.starting.set_down();
@@ -1417,7 +1426,9 @@ impl Viewer {
             && !self.has_dialog()
             && !self.connection.retired()
             && !self.connection.disconnected()
-            && !self.connection.stale();
+            && !self.connection.stale()
+            // The tabs that were open are on their way.
+            && !self.connection.tabs_to_come();
         if !calm {
             return;
         }

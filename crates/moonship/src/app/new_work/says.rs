@@ -147,6 +147,11 @@ impl Aim {
         if self.trying && there.is_none_or(|there| there.link != Link::There) {
             return Says::plain("Connecting… Nothing is sent yet.").next("Connecting…", Do::Wait);
         }
+        // It is known why nothing begins there, and that goes on by itself.
+        // What is written stays.
+        if chosen && let Some(why) = there.and_then(|there| there.route.says_why_not()) {
+            return Says::bad(why).next("Waiting…", Do::Wait);
+        }
         if chosen && there.is_none_or(Computer::off) {
             if let On::Lost(lost) = &self.on
                 && self.kind == Kind::Existing

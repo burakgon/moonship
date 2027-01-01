@@ -688,6 +688,26 @@ fn a_press_before_the_list_tells_that_the_way_broke_connects_the_computer_again(
     works_in(&mut app, &pair, "studio.Orbit", "1", "goes on");
 }
 
+/// Its link is whole, and only its Core says nothing: that looked as if
+/// nothing were the matter.
+#[test]
+fn a_computer_whose_core_hangs_is_said_not_to_answer_and_what_was_typed_there_arrives_once() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.back_to("studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "before");
+    let core = std::fs::read_to_string(pair.there.0.join("r/core.pid")).unwrap();
+    let kill = |signal: &str| assert!(std::process::Command::new("kill").args([signal, core.trim()]).status().unwrap().success());
+    kill("-STOP");
+    app.ask("commit typed-meanwhile");
+    see(&mut app, " studio does not answer. Retrying…\n");
+    kill("-CONT");
+    until(|| !app.scene().contains("\nlink ") && pair.there.ok(&["read", "1"]).contains("typed-meanwhile"));
+    works_in(&mut app, &pair, "studio.Orbit", "1", "goes on");
+    let text = pair.there.ok(&["read", "1"]);
+    assert_eq!(text.matches("typed-meanwhile").count(), 1, "{text}");
+}
+
 /// Who lets go of the computer after such a press waits for it no more: the
 /// next look at the list would have connected it again.
 #[test]

@@ -197,10 +197,10 @@ impl Parked {
         }
         let connection = line.route.clone();
         bar.away = connection.remote();
-        std::thread::spawn(move || sidebar::follow(&told, &line, false));
+        std::thread::spawn(move || sidebar::follow(&told, &line));
         let route = connection.clone();
         let replies = view.waker();
-        std::thread::spawn(move || write(writer, &queue, route.remote(), || route.reconnect(|| true), || replies.wake()));
+        std::thread::spawn(move || write_to(&route, Some(writer), &queue, || replies.wake()));
         Self {
             connection,
             bar,
@@ -610,8 +610,20 @@ impl Fleet {
                 }
             };
             let result = match doing {
-                // Its tabs come back as when the App opens on it.
-                Doing::Connect if name == "local" => cli::bring_back().map_err(|e| Trouble::said(e.to_string())),
+                // Its tabs come back as when the App opens on it. Where they
+                // do not yet, all else is there, and they are asked for again
+                // beside it.
+                Doing::Connect if name == "local" => match cli::bring_back() {
+                    Ok(cli::Tabs::Back) => Ok(()),
+                    Ok(cli::Tabs::Refused(why)) => {
+                        Connection::asks_again_for_tabs(why);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        Connection::does_not_begin(&e);
+                        Err(Trouble::said(crate::store::words(&e)))
+                    }
+                },
                 Doing::Connect => follow(Next::Connect),
                 Doing::Install => follow(Next::Install),
                 Doing::Disconnect => change("disconnect", ""),

@@ -141,7 +141,7 @@ impl Viewer {
         bar.groups_changed(route.name(), vec![group(&route)]);
         bar.take_shape(stands.shape);
         let mode = if self.control { Mode::Control } else { Mode::Normal };
-        let (window, _, waker, _) = open(mode, *size, Role::Own, writer, route.clone(), Some(bar), |_, _, _| Vec::new())?;
+        let (window, _, waker, _) = open(mode, *size, Role::Own, Some(writer), route.clone(), Some(bar), |_, _, _| Vec::new())?;
         if desktop::browser::available() {
             window.view().browser("bind")?;
         }
@@ -152,7 +152,7 @@ impl Viewer {
         }
         let (own, line) = (window.view(), route.line(&waker));
         let number = windows::add(window, line.clone(), stands.clone(), *behind);
-        std::thread::spawn(move || sidebar::follow(&told, &line, false));
+        std::thread::spawn(move || sidebar::follow(&told, &line));
         if *numbered {
             reply_text(&number.to_string());
         }

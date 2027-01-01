@@ -66,6 +66,10 @@ const THEIRS: &[(&str, usize)] = &[
     ("tests/usage/mod.rs", 1),
     ("tests/versions/mod.rs", 1),
     ("tests/who/mod.rs", 2),
+    // How long a Core that is only slow, and one that ended once, are not to
+    // be called more than that.
+    ("tests/window/starts.rs", 1),
+    ("tests/window/stays.rs", 1),
 ];
 
 fn sources(folder: &Path, found: &mut Vec<PathBuf>) {

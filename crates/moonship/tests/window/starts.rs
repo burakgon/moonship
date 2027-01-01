@@ -1,0 +1,231 @@
+//! The App opens, and something is wrong with what it is a window of.
+use super::front::{Front, REFUSED, Rule, restore};
+use super::*;
+use std::os::unix::net::UnixListener;
+
+fn private(ms: &Moonship) -> PathBuf {
+    let run = ms.dir.join("run");
+    fs::create_dir_all(&run).unwrap();
+    mode(&run, 0o700);
+    run
+}
+
+/// A shell that waits to be brought back, as after the computer was started
+/// again.
+fn waits_to_be_back(ms: &Moonship) -> String {
+    let id = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.reboot();
+    id
+}
+
+/// The one tab there is.
+#[track_caller]
+fn its_tab(ms: &Moonship) -> String {
+    let layout = ms.ok(&["layout"]);
+    assert_eq!(layout.lines().count(), 1, "{layout}");
+    layout.trim().strip_prefix("tab ").unwrap().to_owned()
+}
+
+#[test]
+fn a_start_has_the_tabs_of_before_and_shows_nothing_else_first() {
+    let ms = Moonship::new();
+    waits_to_be_back(&ms);
+    let mut app = AppWindow::open_app(&ms);
+    let mut seen = Vec::new();
+    assert!(comes(|| {
+        seen.push(described_text(&mut app));
+        seen.last().unwrap().contains("\npane ")
+    }));
+    let other = seen.iter().find(|view| ["new-work", "button start", "link "].iter().any(|kind| view.lines().any(|line| line.starts_with(kind))));
+    assert!(other.is_none(), "{}", other.unwrap());
+    is_as_it_was(&ms, &mut app, &its_tab(&ms));
+}
+
+#[test]
+fn a_start_on_a_core_that_keeps_ending_says_so_and_has_its_tabs_once_it_can_begin() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let broken = Broken::new(&ms);
+    let mut app = opens(&mut super::app(&ms));
+    says(&mut app, ENDS);
+    broken.mended();
+    is_as_it_was(&ms, &mut app, &id);
+}
+
+/// A new user has no list yet and no tab.
+#[test]
+fn the_first_window_of_all_opens_too_where_no_core_gets_to_work() {
+    let ms = Moonship::new();
+    let mut app = opens(super::app(&ms).env("MOONSHIP_CRASH", "core"));
+    says(&mut app, ENDS);
+}
+
+#[test]
+fn a_start_on_a_core_that_hangs_says_so_and_has_its_tabs_once_it_answers() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let core = ms.core_pid();
+    kill(&core, "-STOP");
+    let mut app = opens(&mut super::app(&ms));
+    says(&mut app, SILENT);
+    kill(&core, "-CONT");
+    is_as_it_was(&ms, &mut app, &id);
+}
+
+/// The Core is at work with them, and answers what it is asked beside that.
+#[test]
+fn tabs_that_are_long_in_coming_are_said_to_be_on_their_way_and_their_core_is_not_called_silent() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let front = Front::new(&ms, Rule::Holds(restore));
+    let mut app = opens(&mut front.app(&ms));
+    says(&mut app, "Bringing your tabs back…");
+    // For longer than one that answers nothing would take to be found out.
+    let until = Instant::now() + Duration::from_secs(13);
+    while Instant::now() < until {
+        assert_eq!(said(&mut app), "Bringing your tabs back…");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let view = described_text(&mut app);
+    assert!(!view.lines().any(|line| line.starts_with("pane ") || line.starts_with("new-work")), "{view}");
+    front.is(Rule::Passes);
+    is_as_it_was(&ms, &mut app, &id);
+    assert_eq!(front.met(), 1);
+}
+
+#[test]
+fn tabs_that_their_core_refuses_are_asked_for_until_they_are_back_and_at_once_by_the_button() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let front = Front::new(&ms, Rule::Answers(restore, REFUSED, "the list of them cannot be read.".into()));
+    let mut app = opens(&mut front.app(&ms));
+    let why = "Your tabs are not back yet: the list of them cannot be read. Trying again…";
+    says(&mut app, why);
+    // All else that it tells is there, and no new work begins in their place.
+    assert!(comes(|| described_text(&mut app).contains("projects-ready")));
+    assert!(!described_text(&mut app).lines().any(|line| line.starts_with("new-work")), "{}", described_text(&mut app));
+    assert!(comes(|| front.met() > 2), "asked for {} times", front.met());
+    let button = app.describe().center("button", "tabs-again");
+    app.click_at(button);
+    // It is seen that the press did something, and then the same answer.
+    says(&mut app, "Bringing your tabs back…");
+    says(&mut app, why);
+    front.is(Rule::Passes);
+    is_as_it_was(&ms, &mut app, &id);
+}
+
+/// As one that came back from a copy of another computer may be.
+#[test]
+fn a_start_on_a_state_folder_that_takes_nothing_has_its_tabs_once_it_does() {
+    let ms = Moonship::new();
+    waits_to_be_back(&ms);
+    let state = ms.dir.join("state");
+    mode(&state, 0o500);
+    let mut app = opens(&mut super::app(&ms));
+    std::thread::sleep(Duration::from_secs(3));
+    mode(&state, 0o700);
+    assert!(comes(|| described_text(&mut app).contains("\npane ")), "{}", described_text(&mut app));
+    is_as_it_was(&ms, &mut app, &its_tab(&ms));
+}
+
+#[test]
+fn a_socket_that_nobody_listens_on_is_made_anew() {
+    let ms = Moonship::new();
+    drop(UnixListener::bind(private(&ms).join("core.sock")).unwrap());
+    let mut app = opens(&mut super::app(&ms));
+    assert!(comes(|| described_text(&mut app).contains("projects-ready")));
+    assert_eq!(said(&mut app), "");
+}
+
+#[test]
+fn a_start_under_a_lock_that_something_else_holds_says_so_and_goes_on_once_it_is_free() {
+    let ms = Moonship::new();
+    let run = private(&ms);
+    let lock = fs::File::create(run.join("core.lock")).unwrap();
+    lock.try_lock().unwrap();
+    drop(UnixListener::bind(run.join("core.sock")).unwrap());
+    let mut app = opens(&mut super::app(&ms));
+    says(&mut app, SILENT);
+    drop(lock);
+    assert!(comes(|| described_text(&mut app).contains("projects-ready") && said(&mut app).is_empty()), "{}", described_text(&mut app));
+}
+
+/// A clean-up of the temporary folder takes either, as no file is read there.
+/// The window opens meanwhile, and no second Keeper is begun beside the first.
+#[test]
+fn a_start_without_the_socket_or_the_folder_of_a_keeper_that_runs_has_its_tabs_once_it_is_made_again() {
+    for gone in ["run/core.sock", "run"] {
+        let ms = Moonship::new();
+        let (id, before, gone) = (ms.open(&["cat"]), keeper(&ms), ms.dir.join(gone));
+        let stopped = Stopped::keeper_of(&ms);
+        if gone.is_dir() { fs::remove_dir_all(&gone) } else { fs::remove_file(&gone) }.unwrap();
+        let mut app = opens(&mut super::app(&ms));
+        drop(stopped);
+        is_as_it_was(&ms, &mut app, &id);
+        assert_eq!(keeper(&ms), before, "{}", gone.display());
+    }
+}
+
+#[test]
+fn a_folder_of_ones_own_that_others_cannot_write_in_is_taken_back_without_a_word() {
+    for was in [0o755, 0o500] {
+        let ms = Moonship::new();
+        let id = ms.open(&["cat"]);
+        let run = ms.dir.join("run");
+        mode(&run, was);
+        let mut app = opens(&mut super::app(&ms));
+        app.describe_until(|d| d.find("pane", &id).is_some());
+        is_as_it_was(&ms, &mut app, &id);
+        assert_eq!(fs::metadata(&run).unwrap().permissions().mode() & 0o7777, 0o700, "{was:o}");
+    }
+}
+
+/// What answers in it may be somebody else's. A link stands for a folder that
+/// belongs to another user, which a test cannot make.
+#[test]
+fn a_folder_that_is_not_ones_own_alone_is_named_and_used_once_it_is() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let (run, away) = (ms.dir.join("run"), ms.dir.join("away"));
+    let named = |why: &str| format!("Moonship cannot use its folder {}: {why}. Trying again…", run.display());
+    mode(&run, 0o777);
+    let mut first = opens(&mut app(&ms));
+    says(&mut first, &named("other users can write in it"));
+    mode(&run, 0o700);
+    is_as_it_was(&ms, &mut first, &id);
+    drop(first);
+    fs::rename(&run, &away).unwrap();
+    std::os::unix::fs::symlink(&away, &run).unwrap();
+    let mut second = opens(&mut app(&ms));
+    says(&mut second, &named("it is a link to another place"));
+    fs::remove_file(&run).unwrap();
+    fs::rename(&away, &run).unwrap();
+    is_as_it_was(&ms, &mut second, &id);
+}
+
+#[test]
+fn a_start_in_a_login_that_has_ended_opens_too_and_says_what_to_do() {
+    let ms = Moonship::new();
+    let mut app = opens(super::app(&ms).env("MOONSHIP_TEST_LOGIN", "7 ended"));
+    says(&mut app, "Moonship’s background program does not start: this login has ended: open Moonship again. Trying again…");
+}
+
+#[test]
+fn forty_tabs_return_where_the_font_and_the_theme_are_gone() {
+    let ms = Moonship::new();
+    ms.ok(&["restore"]);
+    for _ in 0..40 {
+        ms.open(&["sh", "-i"]);
+    }
+    assert_eq!(ms.ok(&["layout"]).lines().count(), 40);
+    ms.reboot();
+    fs::create_dir_all(ms.dir.join("config")).unwrap();
+    fs::write(ms.dir.join("config/settings"), "font = NoSuchFont\ntheme = NoSuchTheme\n").unwrap();
+    let mut app = AppWindow::open_app(&ms);
+    assert!(comes(|| described_text(&mut app).contains("projects-ready")));
+    assert_eq!(ms.ok(&["layout"]).lines().count(), 40);
+    app.hears_of_all();
+    assert_eq!(app.ask("settings appearance"), "ok");
+    assert!(described_text(&mut app).contains("setting card"));
+}

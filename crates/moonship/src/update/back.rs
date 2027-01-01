@@ -698,10 +698,10 @@ pub fn turned() {
     seen(TURNED);
 }
 
-/// It has drawn. With `no_room` on the disk no Core begins, whatever the
-/// version: nothing can be told by this start then.
-pub fn drew(no_room: bool) {
-    if no_room && RISES.get().is_some() && SEEN.fetch_or(LEFT, Ordering::AcqRel) & LEFT == 0 {
+/// It has drawn. Where `none_begins`, as on a full disk, there is no Core
+/// whatever the version: nothing can be told by this start then.
+pub fn drew(none_begins: bool) {
+    if none_begins && RISES.get().is_some() && SEEN.fetch_or(LEFT, Ordering::AcqRel) & LEFT == 0 {
         leaves();
     }
     seen(DREW);

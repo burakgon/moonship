@@ -576,14 +576,21 @@ impl Viewer {
         tx
     }
 
+    /// The same for a press that opens one. Where its computer is not there
+    /// the window says why, and nothing is asked of it: what was said not to
+    /// be done does not come later after all.
+    pub(in super::super) fn press_opens(&mut self, view: View, label: String, selects: bool) -> Option<mpsc::Sender<Result<u32, String>>> {
+        (!self.pressed_unreached(view)).then(|| self.begin_opening(view, label, selects))
+    }
+
     /// The same for a Terminal that updates agents, which the window
     /// follows by its number once its computer opened it.
-    pub(in super::super) fn begin_opening_update(&mut self, view: View, label: String, updates: String) -> mpsc::Sender<Result<u32, String>> {
-        let tx = self.begin_opening(view, label, false);
+    pub(in super::super) fn press_opens_update(&mut self, view: View, label: String, updates: String) -> Option<mpsc::Sender<Result<u32, String>>> {
+        let tx = self.press_opens(view, label, false)?;
         if let Some(job) = &mut self.project_actions.opening {
             job.update = Some(updates);
         }
-        tx
+        Some(tx)
     }
 
     pub(in super::super) fn start_terminal(&mut self, view: View, request: Request, name: Option<&'static str>) {
@@ -593,7 +600,7 @@ impl Viewer {
             _ => "terminal",
         });
         let selects = matches!(request, Request::Beside { .. } | Request::Helper { focus: true, .. });
-        let answer = self.begin_opening(view, label.into(), selects);
+        let Some(answer) = self.press_opens(view, label.into(), selects) else { return };
         self.opening_for(&request);
         if self
             .requests
@@ -760,7 +767,7 @@ impl Viewer {
                 }
             })
             .unwrap_or_else(|| "terminal".into());
-        let tx = self.begin_opening(view, label, false);
+        let Some(tx) = self.press_opens(view, label, false) else { return };
         self.opening_in(Some(id.clone()));
         let waker = view.waker();
         if std::thread::Builder::new()
@@ -1178,11 +1185,21 @@ impl Viewer {
             self.project_actions.opening = Some(job);
             return;
         }
-        if job.route.retired() || job.route.stale() || job.interruptions != job.route.interruptions() {
+        let here = !job.route.remote();
+        if job.route.retired() || job.route.stale() || job.interruptions != job.route.interruptions() || here && job.route.says_why_not().is_some() {
             let (nothing, waits) = (job.loses_nothing(), job.for_sleeper());
             self.aside(view, job);
-            if !nothing || !waits {
-                self.opening_failed(view, if nothing { "Disconnected" } else { "Disconnected · input discarded" });
+            match (nothing, waits) {
+                (true, true) => {}
+                // What is the matter is said where this was, or the tab is in
+                // the list in a moment.
+                (true, false) if here => {
+                    if !self.pressed_unreached(view) {
+                        self.toast_failed(view, UNCONFIRMED.to_owned());
+                    }
+                }
+                (true, false) => self.opening_failed(view, "Disconnected"),
+                (false, _) => self.opening_failed(view, "Disconnected · input discarded"),
             }
             return;
         }

@@ -66,6 +66,23 @@ When Moonship updates itself, the version before stays beside the new one until 
 
 An agent you [put to sleep](agents.md#put-to-sleep) sleeps on through all of these, and there the text is not gone: its last screen stands in its Terminal as before, with its history, and Return wakes it in its conversation. Both are kept on the disk while it sleeps. On a full disk an agent is not put to sleep, and Moonship says why.
 
+## When something is wrong behind the window
+
+Moonship’s window opens whatever is wrong behind it, shows what it can and goes on trying. What lasts longer than two seconds stands at the foot of the work in one sentence, and the sentence goes by itself once the cause is gone. Your tabs are there again then, without a press.
+
+| It says | What it is |
+|---|---|
+| Bringing your tabs back… | They are on their way, and take longer than usual. |
+| Your tabs are not back yet: … | Moonship could not bring them back, and says why. It asks again by itself, and at once with **Try Again**. Everything else can be used meanwhile. |
+| Moonship’s background program does not answer. | It hangs, or nothing is there that could answer. |
+| Moonship’s background program keeps ending. | It is started again each time. |
+| Moonship cannot use its folder … | It says which folder and why. In one where others can write, somebody else could answer in Moonship’s place, so it is not used until it is yours alone: `chmod 700` and the path does that. One that others could only look into is set right without a word. |
+| Moonship’s background program does not start: … | It says why. |
+
+What you type meanwhile is kept and arrives once, in its order. What cannot wait, as **New Work**, says the same sentence. Where a connection broke just as a tab was asked for, nobody can know whether it opened: Moonship says so and opens no second one.
+
+After ten seconds **Copy Details** copies what somebody who helps you will ask for: the versions, what was tried and what came of it, and the end of Moonship’s log. It goes to your clipboard and nowhere else.
+
 ## What is imitated
 
 - **Restarts**: a computer of the test's own, which qemu plays with the kernel and the files of the Linux computer it runs on, ends every program and starts again. No Mac was restarted. Where there is no such computer, the test ends every program and starts Moonship again, and the script says so.

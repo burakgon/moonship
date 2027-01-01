@@ -347,7 +347,7 @@ impl Viewer {
         self.close_agent_picker(view);
         self.page_gives_way(view);
         self.set_aside();
-        let answer = self.begin_opening(view, start.title, false);
+        let Some(answer) = self.press_opens(view, start.title, false) else { return };
         self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");

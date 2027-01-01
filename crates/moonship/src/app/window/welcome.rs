@@ -576,7 +576,7 @@ impl Viewer {
         let (_, start, env) = self.connection.shell(&self.settings);
         let argv = vec![format!("{}{}", catalogue::INSTALL, agent.name())];
         let Some(request) = self.agent_request(None, argv, start, env) else { return false };
-        let answer = self.begin_opening(view, format!("Install {}", agent.title()), false);
+        let Some(answer) = self.press_opens(view, format!("Install {}", agent.title()), false) else { return false };
         self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");

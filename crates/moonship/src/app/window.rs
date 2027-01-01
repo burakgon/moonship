@@ -363,6 +363,10 @@ pub enum Mode {
     WindowInput,
 }
 
+/// How long the App waits with its window for the tabs: a person who sees
+/// nothing for longer presses again.
+const FIRST_PICTURE: Duration = Duration::from_millis(1500);
+
 /// The App: the Sidebar and the Main area, until the window is closed.
 pub fn run_app(mode: Mode) -> Result<(), String> {
     let control = mode != Mode::Normal;
@@ -378,27 +382,16 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     welcome::first_start(super::welcome::state::at_start(control, remote));
     super::releases::begin();
     // Opening the App starts Moonship, if it is not running, and brings back
-    // the Terminals of before a reboot, if they wait to be. A Core of another
-    // login that holds none gives way to one of this.
-    let mut writer = match cli::connect() {
-        // A full disk that holds the files of the login too, as a Mac's does,
-        // takes no Keeper: the window opens without one, and says why.
-        Err(e) if !remote && crate::sys::is_full(&e) => {
-            connection.wait_for_room();
-            UnixStream::pair().map(|(ours, _)| ours)
-        }
-        writer => writer,
-    }
-    .map_err(|e| e.to_string())?;
-    if !remote && !connection.no_room() && crate::again::end_empty() {
-        writer = cli::connect().map_err(|e| e.to_string())?;
-    }
-    if !remote {
-        crate::codex::login::watch(crate::again::elsewhere().is_none());
-    }
+    // the Terminals of before a reboot, if they wait to be: beside the window,
+    // which opens whatever is the matter with either (ADR-0094). As a rule
+    // both are done before its first picture, which has the tabs then.
+    connection.brings_tabs_back();
+    let (opens, opened) = mpsc::channel();
+    let route = connection.clone();
+    std::thread::spawn(move || route.begins(|core| drop(opens.send(core))));
+    let writer = opened.recv_timeout(FIRST_PICTURE).ok().flatten();
+    // On a full disk the other computers wait for room too.
     if !remote && !connection.no_room() {
-        let (argv, cwd, env) = cli::new_shell(&settings::current());
-        let _ = cli::ask(&Request::Restore { argv, cwd, env });
         crate::bridge::renew();
     }
     let told = sidebar::Shared::default();
@@ -425,14 +418,17 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     }
     let (window, app, waker, controls) = open(mode, APP_SIZE, Role::Main, writer, connection.clone(), Some(bar), |_, _, _| Vec::new())?;
     // The Dock's menu, and folders given to the App from outside it; the
-    // App comes forward for them, unless a test drives it.
-    window.view().serve(&menus::DOCK, !control)?;
+    // App comes forward for them, unless a test drives it. Without either, or
+    // without the browser, there is a window still.
+    let lacks = |what: &str, done: Result<(), String>| done.unwrap_or_else(|reason| eprintln!("moonship: {what}: {reason}"));
+    lacks("the Dock has no menu, and folders do not open in the App", window.view().serve(&menus::DOCK, !control));
     if desktop::browser::available() {
-        window.view().browser(match mode {
+        let bind = match mode {
             Mode::Normal => "bind",
             Mode::Control => "bind-test",
             Mode::WindowInput => "bind-window-test",
-        })?;
+        };
+        lacks("the window has no browser", window.view().browser(bind).map(drop));
         let (light, dark) = windows::settings().theme;
         let _ = window.view().browser(&pages::paints(if app.dark().unwrap_or(true) { &dark } else { &light }));
         #[cfg(target_os = "linux")]
@@ -450,7 +446,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     }
     windows::come_back(connection.name());
     let line = connection.line(&waker);
-    std::thread::spawn(move || sidebar::follow(&told, &line, true));
+    std::thread::spawn(move || sidebar::follow(&told, &line));
     if control {
         if mode == Mode::WindowInput {
             window.show();
@@ -459,7 +455,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     } else {
         // Where it was left, as Ghostty's and Rex's open; never in a test,
         // which must leave the user's defaults alone.
-        window.remember_frame(&apart::frame_name("local", &sidebar::Holds::Everything))?;
+        lacks("the window does not stand where it was left", window.remember_frame(&apart::frame_name("local", &sidebar::Holds::Everything)).map(drop));
         window.show();
         #[cfg(target_os = "macos")]
         if !remote && notify::is_app_bundle(BUNDLE_ID)
@@ -497,9 +493,9 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     let reading = live.clone();
     let panes = |requests: mpsc::Sender<Ask>, cell, scale| vec![Pane::new(id, live, requests, cell, scale)];
     let mode = if control { Mode::Control } else { Mode::Normal };
-    let (window, app, waker, controls) = open(mode, size, Role::One, writer, connection, None, panes)?;
+    let (window, app, waker, controls) = open(mode, size, Role::One, Some(writer), connection, None, panes)?;
     let reader = waker.clone();
-    std::thread::spawn(move || pane::read(stream, id, &reading, &reader));
+    std::thread::spawn(move || pane::read(Some(stream), id, &reading, &reader));
     if control {
         std::thread::spawn(move || read_controls(&controls, &waker));
     } else {
@@ -511,14 +507,14 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
 }
 
 /// Opens the window, `size` points, and starts the thread that asks the
-/// Core what it is asked to on `writer`; the window does not show yet. What
-/// there is once in the program begins with its first window: one of its own
-/// has that from there.
+/// Core what it is asked to on `writer`, or on the next line there is; the
+/// window does not show yet. What there is once in the program begins with its
+/// first window: one of its own has that from there.
 fn open(
     mode: Mode,
     size: (f64, f64),
     role: Role,
-    writer: UnixStream,
+    writer: Option<UnixStream>,
     connection: Connection,
     bar: Option<Bar>,
     panes: impl FnOnce(mpsc::Sender<Ask>, (usize, usize), f64) -> Vec<Pane>,
@@ -605,6 +601,7 @@ fn open(
     let viewer = Viewer {
         fleet: Default::default(),
         lost: None,
+        unreached: Default::default(),
         connection: connection.clone(),
         panes: panes(requests.clone(), glyphs.cell, glyphs.scale),
         zoomed: 0.0,
@@ -835,12 +832,15 @@ fn open(
     // computer's Core still runs the version before: the App asks it again
     // as it starts, off the window's thread (0.29).
     if role == Role::Main && !connection.remote() {
-        let woken = waker.clone();
-        let _ = std::thread::Builder::new().name("core-forward".into()).spawn(move || forward::ask(&forwarded, &woken));
+        let (woken, route) = (waker.clone(), connection.clone());
+        let _ = std::thread::Builder::new().name("core-forward".into()).spawn(move || {
+            route.wait_for_tabs();
+            forward::ask(&forwarded, &route, &woken);
+        });
     }
     // An answer can be for what goes on in another window by then.
     let replies = window.view().waker();
-    std::thread::spawn(move || write(writer, &queue, connection.remote(), || connection.reconnect(|| true), || replies.wake()));
+    std::thread::spawn(move || write_to(&connection, writer, &queue, || replies.wake()));
     if let Some((path, seen)) = watched {
         let saved = waker.clone();
         std::thread::spawn(move || {
@@ -864,15 +864,71 @@ fn fixed(settings: &Settings) -> Option<bool> {
     (light.is_dark() == dark.is_dark()).then(|| dark.is_dark())
 }
 
+/// `write` to the Core of a computer, on `writer` or else on the next line
+/// there is, for as long as there is a way to it.
+fn write_to(connection: &Connection, writer: Option<UnixStream>, queue: &mpsc::Receiver<Ask>, wake: impl Fn()) {
+    let next = || connection.reconnect(|| true).map(|line| connection.patient(line));
+    if let Some(first) = writer.map(|line| connection.patient(line)).or_else(next) {
+        write(first, queue, connection.remote(), next, wake);
+    }
+}
+
+/// Whether a Core may be told this once more, where its answer was lost and
+/// nobody knows whether it was done: what asks, and what leaves everything as
+/// the first time did. Typed twice, or opened twice, is never what a person
+/// wanted.
+fn told_twice(request: &Request) -> bool {
+    match request {
+        // A notice would come twice, and all else there says how it is to be.
+        Request::List(words) => words.first().is_none_or(|first| first != "notify"),
+        _ => matches!(
+            request,
+            Request::Resize { .. }
+                | Request::Present { .. }
+                | Request::Focus { .. }
+                | Request::Focused { .. }
+                | Request::Pin { .. }
+                | Request::Rename { .. }
+                | Request::Close { .. }
+                | Request::CloseWith { .. }
+                | Request::Tab { .. }
+                | Request::Move { .. }
+                | Request::Join { .. }
+                | Request::Divide { .. }
+                | Request::Balance { .. }
+                | Request::Scrollback { .. }
+                | Request::Find { .. }
+                | Request::CopyMove { .. }
+                | Request::CopyFind { .. }
+                | Request::CopyText { .. }
+                | Request::Text { .. }
+                | Request::Foreground { .. }
+        ),
+    }
+}
+
+/// How often a request may break the line that it was sent on: with one that
+/// always does a Core would end for as long as somebody asks it again.
+const BREAKS: u32 = 3;
+
+/// A tab was asked for, and nobody knows whether it opened.
+pub(super) const UNCONFIRMED: &str = "Could not confirm the new tab. If it opened, it is in the list.";
+
+/// Reads the answers to what was typed. Whether all of them came.
+fn drained(stream: &mut impl io::Read, outstanding: &mut u32) -> bool {
+    (0..std::mem::take(outstanding)).all(|_| wire::receive(stream, 4096).is_ok())
+}
+
 /// Sends requests to the Core in order, each after the last is answered,
 /// and passes on what the Core answers to the Pane that asked. When the
-/// Core crashes, asks the one the Keeper starts next; but what was typed
-/// and may have reached the Core that crashed is never typed twice.
-fn write(
-    mut stream: UnixStream,
+/// Core crashes, asks the one the Keeper starts next, as often as it takes;
+/// but what was typed and may have reached the Core that crashed is never
+/// typed twice, and nothing else is done twice that one of them may have done.
+fn write<Line: io::Read + io::Write>(
+    mut stream: Line,
     queue: &mpsc::Receiver<Ask>,
     remote: bool,
-    mut reconnect: impl FnMut() -> Option<UnixStream>,
+    mut reconnect: impl FnMut() -> Option<Line>,
     wake: impl Fn(),
 ) {
     let mut waiting: VecDeque<Ask> = VecDeque::new();
@@ -882,9 +938,23 @@ fn write(
     let mut supports_present = None;
     'requests: loop {
         if waiting.is_empty() {
-            match queue.recv() {
+            let ask = match outstanding {
+                0 => queue.recv().map_err(mpsc::RecvTimeoutError::from),
+                // A key is not kept waiting by the answer to the one before.
+                // Once nobody types these are waited for too: where none
+                // comes, the window tells it.
+                _ => queue.recv_timeout(Duration::from_secs(1)),
+            };
+            match ask {
                 Ok(ask) => waiting.push_back(ask),
-                Err(_) => return,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if !drained(&mut stream, &mut outstanding) {
+                        let Some(next) = reconnect() else { return };
+                        stream = next;
+                    }
+                    continue;
+                }
             }
         }
         waiting.extend(queue.try_iter());
@@ -913,13 +983,9 @@ fn write(
         if typing && !still_current() {
             continue;
         }
-        if outstanding > 0 && (!typing || outstanding >= 64) {
-            let drained = (0..outstanding).all(|_| wire::receive(&mut stream, 4096).is_ok());
-            outstanding = 0;
-            if !drained {
-                let Some(next) = reconnect() else { return };
-                stream = next;
-            }
+        if (!typing || outstanding >= 64) && !drained(&mut stream, &mut outstanding) {
+            let Some(next) = reconnect() else { return };
+            stream = next;
         }
         if typing {
             if !still_current() {
@@ -940,20 +1006,17 @@ fn write(
         }
         // The replacement stream can disappear too, for example while
         // sending the first resize after a route change. Keep the writer
-        // alive across successive cuts. Once a complete frame was sent
-        // only repeat queries and the idempotent resize.
-        let mut retried = false;
+        // alive across successive cuts, however many. Once a complete frame
+        // was sent, only what may be told twice is.
+        let (mut broke, mut pause) = (0, Duration::ZERO);
         let reply = loop {
             let sent = match exchange(&mut stream, &frame) {
                 Ok(reply) => break reply,
                 Err(sent) => sent,
             };
-            if retried {
-                if !remote {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            broke += u32::from(sent);
+            std::thread::sleep(pause);
+            pause = (2 * pause).clamp(Duration::from_millis(20), Duration::from_secs(1));
             let Some(next) = reconnect() else { return };
             stream = next;
             if sent
@@ -965,25 +1028,13 @@ fn write(
                 waiting.push_front((request, asker));
                 continue 'requests;
             }
-            if sent
-                && (matches!(request, Request::Write { .. })
-                    || remote
-                        && !matches!(
-                            request,
-                            Request::Resize { .. }
-                                | Request::Present { .. }
-                                | Request::Scrollback { .. }
-                                | Request::Find { .. }
-                                | Request::CopyMove { .. }
-                                | Request::CopyFind { .. }
-                                | Request::CopyText { .. }
-                                | Request::Text { .. }
-                                | Request::Foreground { .. }
-                        ))
-            {
+            if sent && (!told_twice(&request) || broke == BREAKS) {
+                if let Some(Asker::Opened(answer)) = asker {
+                    let _ = answer.send(Err(UNCONFIRMED.to_owned()));
+                }
+                wake();
                 continue 'requests;
             }
-            retried = true;
         };
         if let Some(Asker::Reply(answer)) = asker {
             if let Some(reply) = Reply::decode(&reply) {
@@ -1055,7 +1106,7 @@ fn write(
                 let result = match Reply::decode(&reply) {
                     Some(Reply::Opened { id }) => Ok(id),
                     Some(Reply::Failed { reason }) => Err(reason),
-                    _ => Err("Could not confirm the new terminal.".into()),
+                    _ => Err(UNCONFIRMED.into()),
                 };
                 let _ = answer.send(result);
                 wake();
@@ -1103,7 +1154,7 @@ fn a_second_cut_during_resize_cannot_silence_the_window_or_repeat_a_command() {
         let first = if resize {
             Request::Resize { id: 1, cols: 80, rows: 24, cell: None, colors: None }
         } else {
-            Request::Close { id: 1, helpers: false }
+            Request::Open { argv: vec!["sh".into()], cwd: "/orbit".into(), env: vec![] }
         };
         let original = first.encode();
         let (tx, queue) = mpsc::channel();
@@ -1119,6 +1170,106 @@ fn a_second_cut_during_resize_cannot_silence_the_window_or_repeat_a_command() {
         }
         assert_eq!(wire::receive(&mut live, 1024).expect("writer terminated"), Request::Focus { id: 2 }.encode()[4..]);
     }
+}
+
+/// A Core that takes one frame and ends without an answer, as many of them as
+/// are asked for, and then one that answers everything. What each was sent.
+#[cfg(test)]
+fn written_over(breaks: usize, requests: Vec<(Request, Option<Asker>)>, remote: bool) -> Vec<Vec<Vec<u8>>> {
+    use std::net::Shutdown;
+    let (mut ours, mut theirs): (Vec<_>, Vec<_>) = (0..=breaks).map(|_| UnixStream::pair().unwrap()).unzip();
+    for (at, core) in theirs.iter_mut().enumerate() {
+        if at == breaks {
+            requests.iter().for_each(|_| wire::send(core, &Reply::Done.encode()).unwrap());
+        } else {
+            core.shutdown(Shutdown::Write).unwrap();
+        }
+    }
+    let (tx, queue) = mpsc::channel();
+    requests.into_iter().for_each(|request| tx.send(request).unwrap());
+    drop(tx);
+    let first = ours.remove(0);
+    let mut next = ours.into_iter();
+    write(first, &queue, remote, || next.next(), || {});
+    drop(next);
+    theirs.iter_mut().map(|core| std::iter::from_fn(|| wire::receive(core, 1 << 20).ok()).collect()).collect()
+}
+
+#[test]
+fn a_line_that_breaks_twice_costs_no_request_after_it() {
+    let resize = || Request::Resize { id: 1, cols: 80, rows: 24, cell: None, colors: None };
+    let of = |request: Request| request.encode()[4..].to_vec();
+    for remote in [false, true] {
+        let sent = written_over(2, vec![(resize(), None), (Request::Focus { id: 2 }, None)], remote);
+        assert_eq!(sent, [vec![of(resize())], vec![of(resize())], vec![of(resize()), of(Request::Focus { id: 2 })]], "remote: {remote}");
+    }
+}
+
+#[test]
+fn what_opens_or_types_is_told_once_and_whoever_waits_hears_that_nobody_knows() {
+    let once: [fn() -> Request; 3] = [
+        || Request::Open { argv: vec!["sh".into()], cwd: "/orbit".into(), env: vec![] },
+        || Request::Write { id: 1, bytes: b"make clean\n".to_vec() },
+        || Request::Clear { id: 1 },
+    ];
+    let of = |request: Request| request.encode()[4..].to_vec();
+    for request in once {
+        // What is typed at another computer has an asker of its own.
+        for remote in [false, true].into_iter().filter(|remote| !remote || !matches!(request(), Request::Write { .. })) {
+            let (answer, answers) = mpsc::channel();
+            let sent = written_over(1, vec![(request(), Some(Asker::Opened(answer))), (Request::Focus { id: 2 }, None)], remote);
+            assert_eq!(sent, [vec![of(request())], vec![of(Request::Focus { id: 2 })]], "{:?}, remote: {remote}", request());
+            assert_eq!(answers.recv().unwrap(), Err(UNCONFIRMED.to_owned()), "{:?}, remote: {remote}", request());
+        }
+    }
+}
+
+#[test]
+fn a_key_typed_at_another_computer_waits_for_no_answer_and_all_are_waited_for_once_nobody_types() {
+    /// A line that tells when somebody waits for what comes on it.
+    struct Heard(UnixStream, mpsc::Sender<()>);
+    impl io::Read for Heard {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let _ = self.1.send(());
+            self.0.read(buf)
+        }
+    }
+    impl io::Write for Heard {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    let mut answers = theirs.try_clone().unwrap();
+    let (live, typed) = pane::there(&ours, Connection::new(None, true));
+    let key = |byte: u8| (Request::Write { id: 1, bytes: vec![byte] }, Some(Asker::Input(live.clone(), typed)));
+    let ((waits, waited), (tx, queue)) = (mpsc::channel(), mpsc::channel());
+    let writer = std::thread::spawn(move || write(Heard(ours, waits), &queue, true, || None, || {}));
+    let mut arrives = |byte: u8| {
+        tx.send(key(byte)).unwrap();
+        assert_eq!(wire::receive(&mut theirs, 1024).unwrap(), key(byte).0.encode()[4..]);
+    };
+    arrives(b'l');
+    arrives(b's');
+    assert!(waited.try_recv().is_err());
+    waited.recv_timeout(Duration::from_secs(60)).unwrap();
+    (0..2).for_each(|_| wire::send(&mut answers, &Reply::Done.encode()).unwrap());
+    arrives(b'\n');
+    drop(tx);
+    writer.join().unwrap();
+}
+
+/// A request that ends every Core it reaches: asked for ever, none would live
+/// again.
+#[test]
+fn a_request_that_breaks_every_line_is_given_up_and_the_next_one_is_told() {
+    let close = || Request::Close { id: 1, helpers: false };
+    let of = |request: Request| request.encode()[4..].to_vec();
+    let sent = written_over(BREAKS as usize, vec![(close(), None), (Request::Focus { id: 2 }, None)], false);
+    assert_eq!(sent, [vec![vec![of(close())]; BREAKS as usize], vec![vec![of(Request::Focus { id: 2 })]]].concat());
 }
 
 /// A path as a shell reads it, one word, as Ghostty writes a file dropped
@@ -1200,7 +1351,7 @@ fn copy_mode_needs_only_the_last_page_asked_for_while_output_runs_ahead() {
 
 /// Sends a request and receives its reply; on failure, whether the request
 /// was sent.
-fn exchange(stream: &mut UnixStream, frame: &[u8]) -> Result<Vec<u8>, bool> {
+fn exchange(stream: &mut (impl io::Read + io::Write), frame: &[u8]) -> Result<Vec<u8>, bool> {
     wire::send(stream, frame).map_err(|_| false)?;
     wire::receive(stream, wire::MAX_FRAME).map_err(|_| true)
 }
@@ -1307,6 +1458,8 @@ struct Delivered {
 pub(super) struct Viewer {
     fleet: computers::Fleet,
     connection: Connection,
+    /// What is said of it while it is not there yet.
+    unreached: link::Unreached,
     /// Since when the computer in front has not answered.
     lost: Option<Instant>,
     /// The Terminals shown, in the order they are drawn.
@@ -2561,8 +2714,16 @@ impl Viewer {
             // A lost connection must not keep the user here: Search and the
             // keys for the list's rows lead to other computers.
             match &event {
-                Event::Command(n) if !Command::numbered(*n).is_some_and(Command::without_computer) => return,
+                // What cannot be done without it says so where it is read.
+                Event::Command(n) if !Command::numbered(*n).is_some_and(Command::without_computer) => {
+                    self.pressed_unreached(view);
+                    return;
+                }
                 _ if self.screen.is_some() => {},
+                // The programs of this computer go on without its Core: what is
+                // typed waits for the next one, as it does for one that hangs.
+                // On another computer they may be elsewhere by then.
+                Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Drop { .. } if !self.connection.remote() && !self.connection.ended() => {}
                 Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Marked { .. } | Event::Drop { .. } => return,
                 Event::Scroll(s) if !self.bar.as_ref().is_some_and(|b|b.owns(s.x)) => return,
                 Event::Mouse(_) => return,
@@ -4087,7 +4248,7 @@ impl Viewer {
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         self.page_gives_way(view);
         self.set_aside();
-        let answer = self.begin_opening(view, profile.title.clone(), false);
+        let Some(answer) = self.press_opens(view, profile.title.clone(), false) else { return };
         self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");
@@ -4381,7 +4542,8 @@ impl Viewer {
     fn describe(&self) -> String {
         // As the next frame will have it: a card may have closed since the last.
         if let Some(bar) = &self.bar {
-            bar.covered.set(self.starting.in_front() || self.connection.identity_notice().is_some());
+            // Nothing is known to be open before the computer said so.
+            bar.covered.set(!self.told || self.starting.in_front() || self.connection.identity_notice().is_some());
             bar.lit.set(self.agent_picker_lit());
         }
         self.tell_chat_lines(false);
@@ -4756,7 +4918,8 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             bar.spin(step);
             bar.measure(&mut self.glyphs);
-            bar.covered.set(self.starting.in_front() || self.connection.identity_notice().is_some());
+            // Nothing is known to be open before the computer said so.
+            bar.covered.set(!self.told || self.starting.in_front() || self.connection.identity_notice().is_some());
             bar.lit.set(lit);
             bar.named.open = super::sidebar::named::open_page(self.pulls_page.is_some(), self.tasks_page.is_some());
         }
@@ -5025,7 +5188,7 @@ impl Viewer {
         let copy = self.capture.is_some().then(|| drawable.copy(frame));
         drawable.present(frame);
         frame.commit();
-        crate::update::back::drew(self.connection.no_room());
+        crate::update::back::drew(self.connection.none_begins());
         if self.control {
             let stats = &mut self.stats;
             stats.first.get_or_insert_with(SystemTime::now);
@@ -5073,7 +5236,7 @@ impl Viewer {
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
         let chats = self.talks.turns();
-        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || !self.commit_writing.is_empty() || self.mcp_page.turns() || self.updates_turn() || self.agents_card.as_ref().is_some_and(|page| page.turns()) || self.setting_up.as_ref().is_some_and(SettingUp::turns) || self.welcome_turns() || self.sleeping_turns() || self.devices_area().is_some() && self.devices.turns()) {
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || !self.commit_writing.is_empty() || self.mcp_page.turns() || self.updates_turn() || self.agents_card.as_ref().is_some_and(|page| page.turns()) || self.setting_up.as_ref().is_some_and(SettingUp::turns) || self.welcome_turns() || self.sleeping_turns() || self.link_turns() || self.devices_area().is_some() && self.devices.turns()) {
             return;
         }
         let step = icons::STEP.as_micros();

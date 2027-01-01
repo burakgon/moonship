@@ -475,8 +475,9 @@ impl AppWindow {
         Described(
             text.lines()
                 // What a question says has no place of its own, nor have the
-                // rows of the list in the order of their numbers.
-                .filter(|line| !line.is_empty() && !line.starts_with("numbered ") && !line.split(' ').next().unwrap().ends_with("-says"))
+                // rows of the list in the order of their numbers, and what is
+                // said of its computer has no name (`described_text` has it).
+                .filter(|line| !line.is_empty() && !line.starts_with("numbered ") && !line.starts_with("link ") && !line.split(' ').next().unwrap().ends_with("-says"))
                 .filter_map(|line| {
                     let words: Vec<&str> = line.split(' ').collect();
                     // A line with no rectangle, such as `files tree-hidden`,
@@ -17811,6 +17812,7 @@ mod updates;
 mod usage;
 mod versions;
 mod who;
+mod window;
 
 #[cfg(target_os = "linux")]
 fn usage(pid: u32) -> (u64, u64) {

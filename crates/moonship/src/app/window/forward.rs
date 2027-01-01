@@ -7,12 +7,13 @@ use crate::forward::Forward;
 
 /// Asks, and tells the window once the Core was handed off. A Core left as
 /// it was says why in the log alone.
-pub(super) fn ask(forwarded: &AtomicBool, waker: &Waker) {
-    match crate::forward::at_start() {
+pub(super) fn ask(forwarded: &AtomicBool, route: &Connection, waker: &Waker) {
+    match crate::forward::at_start(|version| route.runs(version)) {
         Forward::Current => {}
         Forward::Left(said) => eprintln!("{said}"),
         Forward::Done(said) => {
             eprintln!("{said}");
+            route.runs(&crate::update::Version::current().to_string());
             forwarded.store(true, Ordering::Release);
             waker.wake();
         }

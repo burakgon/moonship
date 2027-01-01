@@ -477,7 +477,7 @@ pub fn add(computer: &Connection, path: &str) -> Result<Workspace, String> {
 /// have another way, as the panel has for its changes.
 pub fn request(computer: &Connection, args: &[&str]) -> Result<String, String> {
     if computer.stale() || computer.retired() {
-        return Err("Reconnect to this computer.".into());
+        return Err(computer.says_why_not().unwrap_or_else(|| "Reconnect to this computer.".into()));
     }
     let stream = computer.stream(false).map_err(|_| computer.unreachable())?;
     crate::projects::run(stream, computer.remote(), args)

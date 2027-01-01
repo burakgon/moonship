@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::io::Read;
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -18,6 +19,7 @@ use super::renderer;
 use super::sidebar::Rect;
 use super::text_field::TextField;
 use crate::cli;
+use crate::sys;
 use crate::wire::{self, Queue, Reply, Request};
 
 /// The times the Panes' threads took in what the Core sent, for the control
@@ -150,8 +152,9 @@ impl Live {
         self.subscription().filter(|_| !self.blank())
     }
 
-    /// Whether the way to it is interrupted: what is typed is for nobody
-    /// until its screen is back.
+    /// Whether the way to it is interrupted: what is typed waits for the next
+    /// Core of this computer, and is for nobody on another one until its
+    /// screen is back.
     pub fn away(&self) -> bool {
         self.subscription().is_none() && !self.done && !self.ended && !self.detached
     }
@@ -169,8 +172,7 @@ impl Live {
         self.ended
     }
 
-    /// Whether its connection broke and its screen is not whole again: what is
-    /// typed until then is for nobody.
+    /// Whether its connection broke and its screen is not whole again.
     pub fn comes_back(&self) -> bool {
         (self.stream.is_none() || self.recovering) && !self.done && !self.ended
     }
@@ -638,31 +640,71 @@ pub struct Typed {
     since: Instant,
 }
 
+/// How long a Core may take for the first screen of a Terminal that opens a
+/// window of its own, which is made as large as that is.
+const ATTACHES: Duration = Duration::from_secs(10);
+/// How long the window waits for a tab that is pressed, for its line and its
+/// screen: as a rule they are there at once, and nothing else is seen before.
+const COMES_AT_ONCE: Duration = Duration::from_millis(250);
+
 /// Attaches to Terminal `id`: the stream its changes come on, and the
 /// screen they come to.
 pub fn attach(id: u32, connection: &super::connection::Connection) -> Result<(UnixStream, Shared), String> {
-    let mut stream = connection.stream(false).map_err(|e| e.to_string())?;
-    cli::for_output(&stream);
-    wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
-    let first = wire::receive(&mut stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
-    let (cols, rows, owed) = match Reply::decode(&first) {
-        Some(Reply::Attached { cols, rows, len }) => (cols, rows, len),
-        Some(Reply::Failed { reason }) => return Err(reason),
-        other => return Err(format!("unexpected reply: {other:?}")),
-    };
-    Ok(subscribed(stream, cols, rows, owed, connection.clone()))
+    match attaching(id, connection.stream(false), ATTACHES).map_err(|e| e.to_string())? {
+        (stream, Some(first)) => attached(stream, &first, connection),
+        (_, None) => Err("Moonship’s background program does not answer".into()),
+    }
 }
 
-/// A remote split starts all its subscriptions in the same round trip.
-/// The reader installs the initial Attached frame, just as on reconnect.
-pub fn subscribe(id: u32, connection: &super::connection::Connection) -> Result<(UnixStream, Shared), String> {
-    if !connection.remote() {
-        return attach(id, connection);
-    }
-    let mut stream = connection.stream(false).map_err(|e| e.to_string())?;
+/// Asks for it on a line of its own. Its answer, where that comes `within`.
+fn attaching(id: u32, line: std::io::Result<UnixStream>, within: Duration) -> std::io::Result<(UnixStream, Option<Vec<u8>>)> {
+    let mut stream = line?;
     cli::for_output(&stream);
-    wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
-    Ok(subscribed(stream, 80, 24, u64::MAX, connection.clone()))
+    wire::send(&mut stream, &Request::Attach { id }.encode())?;
+    let mut comes = [sys::PollFd { fd: stream.as_raw_fd(), events: sys::POLLIN, revents: 0 }];
+    let first = match sys::poll(&mut comes, within)? {
+        0 => None,
+        _ => Some(wire::receive(&mut stream, wire::MAX_FRAME)?),
+    };
+    Ok((stream, first))
+}
+
+fn attached(stream: UnixStream, first: &[u8], connection: &super::connection::Connection) -> Result<(UnixStream, Shared), String> {
+    match Reply::decode(first) {
+        Some(Reply::Attached { cols, rows, len }) => {
+            let live = subscribed(Some(&stream), cols, rows, len, connection.clone());
+            Ok((stream, live))
+        }
+        Some(Reply::Failed { reason }) => Err(reason),
+        other => Err(format!("unexpected reply: {other:?}")),
+    }
+}
+
+/// A line for a tab that comes in front, where one is to be had at once. It is
+/// made beside the window, which would stand still for as long as its Core is
+/// looked for otherwise, or lets nobody in.
+fn line_at_once(connection: &super::connection::Connection) -> std::io::Result<UnixStream> {
+    let (made, comes) = mpsc::channel();
+    let connection = connection.clone();
+    std::thread::spawn(move || made.send(connection.stream(false)));
+    comes.recv_timeout(COMES_AT_ONCE).unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+}
+
+/// What a tab shows that comes in front. Nobody waits here for its Core: where
+/// that does not answer at once, or there is no line, the reader goes on for
+/// it, and installs the first screen as it does after a break. A remote split
+/// starts all its subscriptions in the same round trip.
+pub fn subscribe(id: u32, connection: &super::connection::Connection) -> Result<(Option<UnixStream>, Shared), String> {
+    let (began, line) = (Instant::now(), line_at_once(connection));
+    let within = if connection.remote() { Duration::ZERO } else { COMES_AT_ONCE.saturating_sub(began.elapsed()) };
+    match attaching(id, line, within) {
+        Ok((stream, Some(first))) => attached(stream, &first, connection).map(|(stream, live)| (Some(stream), live)),
+        Ok((stream, None)) => {
+            let live = subscribed(Some(&stream), 80, 24, u64::MAX, connection.clone());
+            Ok((Some(stream), live))
+        }
+        Err(_) => Ok((None, subscribed(None, 80, 24, u64::MAX, connection.clone()))),
+    }
 }
 
 fn next_connection() -> u64 {
@@ -671,7 +713,7 @@ fn next_connection() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: super::connection::Connection) -> (UnixStream, Shared) {
+fn subscribed(stream: Option<&UnixStream>, cols: u16, rows: u16, owed: u64, connection: super::connection::Connection) -> Shared {
     let connections = next_connection();
     let live = Live {
         connection,
@@ -687,7 +729,7 @@ fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: s
         stands: false,
         coming: None,
         detached: false,
-        stream: stream.try_clone().ok(),
+        stream: stream.and_then(|stream| stream.try_clone().ok()),
         first: 0,
         kept: 0,
         viewport: None,
@@ -696,19 +738,27 @@ fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: s
         screens: 0,
         version: 0,
     };
-    (stream, Arc::new(Mutex::new(live)))
+    Arc::new(Mutex::new(live))
+}
+
+/// What a test types into: a Terminal whose screen is there.
+#[cfg(test)]
+pub fn there(stream: &UnixStream, connection: super::connection::Connection) -> (Shared, Subscription) {
+    let live = subscribed(Some(stream), 80, 24, 0, connection);
+    let typed = lock(&live).subscription().unwrap();
+    (live, typed)
 }
 
 /// Takes in the screen's changes until the Terminal is gone. When the Core
-/// crashes, attaches to the one the Keeper starts next, which sends the
-/// screen afresh.
-pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
+/// crashes, or there was no line to it, attaches to the one the Keeper starts
+/// next, which sends the screen afresh.
+pub fn read(mut stream: Option<UnixStream>, id: u32, live: &Shared, waker: &Waker) {
     let connection = lock(live).connection.clone();
     let mut inbox = Queue::default();
     let mut buf = vec![0; 64 * 1024];
     loop {
-        let n = match stream.read(&mut buf) {
-            Ok(n @ 1..) => n,
+        let n = match stream.as_mut().map(|stream| stream.read(&mut buf)) {
+            Some(Ok(n @ 1..)) => n,
             _ => {
                 {
                     let mut shared = lock(live);
@@ -728,9 +778,6 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                     if wire::send(&mut next, &Request::Attach { id }.encode()).is_ok() {
                         break Some(next);
                     }
-                    if !connection.remote() {
-                        break None;
-                    }
                     std::thread::sleep(std::time::Duration::from_millis(20));
                 };
                 match attached {
@@ -746,7 +793,7 @@ pub fn read(mut stream: UnixStream, id: u32, live: &Shared, waker: &Waker) {
                             shared.recovering = true;
                         }
                         drop(shared);
-                        stream = next;
+                        stream = Some(next);
                         continue;
                     }
                     None => break,
@@ -2189,10 +2236,21 @@ impl Pane {
     // Unless the program asked for bracketed paste, even a trailing newline
     // could act as Return. Decide and encode with the same snapshot of modes.
     pub(super) fn paste_batch(&mut self, inputs: Vec<Input>, approved: Option<Subscription>) -> PasteResult {
-        let (subscription, modes, ready) = {
+        let (subscription, modes, ready, away) = {
             let live = lock(&self.live);
-            let Some(key) = live.subscription() else { return PasteResult::Gone };
-            (key, live.screen.modes(), !live.blank())
+            (live.subscription(), live.screen.modes(), !live.blank(), live.away())
+        };
+        let Some(subscription) = subscription else {
+            // The programs of this computer go on without its Core: what needs
+            // no question waits for the next one, as what is typed does.
+            if self.remote || !away || approved.is_some() || !ready || !modes.bracketed_paste {
+                return PasteResult::Gone;
+            }
+            self.drain(None, modes);
+            for input in inputs {
+                self.deliver(input, modes, None);
+            }
+            return PasteResult::Sent;
         };
         if approved.is_none() && (!ready || !modes.bracketed_paste) {
             return PasteResult::Review(subscription, inputs);
@@ -2446,6 +2504,34 @@ mod tests {
         pane.send(b"live".to_vec());
         assert_eq!(rx.try_recv().unwrap().0, Request::Write { id: 42, bytes: b"live".to_vec() });
         assert!(rx.try_recv().is_err());
+    }
+
+    /// The programs of this computer go on while its Core is away. What would
+    /// run line by line is asked about first, and that needs the Terminal.
+    #[test]
+    fn what_is_typed_or_pasted_while_this_computers_core_is_away_waits_for_the_next_one() {
+        let (mut pane, sent) = attaching();
+        pane.remote = false;
+        let paste = || vec![Input::Paste("a\nb".into())];
+        {
+            let mut live = lock(&pane.live);
+            (live.owed, live.stream) = (0, None);
+            live.screen.feed(b"\x1b[?2004h");
+        }
+        pane.send(b"typed".to_vec());
+        assert!(matches!(pane.paste_batch(paste(), None), PasteResult::Sent));
+        for bytes in [&b"typed"[..], b"\x1b[200~a\nb\x1b[201~"] {
+            let (request, origin) = sent.try_recv().unwrap();
+            assert_eq!(request, Request::Write { id: 42, bytes: bytes.to_vec() });
+            assert!(origin.is_none());
+        }
+        lock(&pane.live).screen.feed(b"\x1b[?2004l");
+        assert!(matches!(pane.paste_batch(paste(), None), PasteResult::Gone));
+        // Its program is over, and another has its number next.
+        lock(&pane.live).screen.feed(b"\x1b[?2004h");
+        lock(&pane.live).done = true;
+        assert!(matches!(pane.paste_batch(paste(), None), PasteResult::Gone));
+        assert!(sent.try_recv().is_err());
     }
 
     /// What is typed right before its Terminal goes out of sight is for the

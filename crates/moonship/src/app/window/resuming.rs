@@ -83,7 +83,7 @@ impl Viewer {
     /// Asks its computer to go on with a conversation as `args` say, and goes
     /// there: whether it was asked.
     pub(super) fn resume_by(&mut self, view: View, route: Connection, args: Vec<String>, title: String, chat: bool) -> bool {
-        let tx = self.begin_opening(view, title, false);
+        let Some(tx) = self.press_opens(view, title, false) else { return false };
         self.opening_chat(chat);
         let waker = view.waker();
         let resuming = std::thread::Builder::new().name("resume".into()).spawn(move || {
