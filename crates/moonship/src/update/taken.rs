@@ -80,6 +80,10 @@ pub fn take_on(held: Option<Lock>, program: &Path, version: Version) -> Taken {
 
 fn asked(held: Option<Lock>, program: &Path, version: Version) -> Result<Taken, String> {
     let runtime = Runtime::locate();
+    // Before the first word to it: whoever asks names the program it runs itself
+    // (`cli::local_connection`), and that of an installer is in the folder that
+    // was unpacked, which goes.
+    crate::program::offer(&runtime, program);
     let mut core = match core(program)? {
         Core::None => return Ok(Taken::Nobody),
         Core::Another(file, runs) => return Ok(Taken::Another(file, runs)),
@@ -88,7 +92,6 @@ fn asked(held: Option<Lock>, program: &Path, version: Version) -> Result<Taken, 
         Core::Ours(_, Some(runs)) if runs == version && crate::program::of_keeper(&runtime).is_some() => return Ok(Taken::Already),
         Core::Ours(core, _) => core,
     };
-    crate::program::offer(&runtime, program);
     let _ = core.set_read_timeout(Some(HANDED));
     let broke = match cli::exchange(&mut core, &Request::Handoff) {
         Ok(Reply::Done) => None,
