@@ -1393,6 +1393,8 @@ impl Core {
             self.keep_memory();
             if self.restore_changed {
                 self.keep_restorable();
+                // What the file says by now the Keeper need not.
+                self.keep_memory();
             }
             let inbox_timeout = self.deliver_inboxes();
             self.publish();

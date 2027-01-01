@@ -342,6 +342,74 @@ fn downgrade(handoff: bool) {
     assert!(facts_line(&ms, &b).starts_with(&format!("terminal {b}\tsecond\t")));
 }
 
+/// Three tabs of before, two of them in a Split, of which Moonship gave the last
+/// one up, as its Core ended twice as it opened that.
+fn one_given_up() -> Moonship {
+    let ms = saved_pair();
+    ms.ok(&["restore"]);
+    let last = ms.open(&["cat"]);
+    ms.ok(&["rename", &last, "the last one"]);
+    ms.ok(&["layout"]);
+    ms.reboot();
+    let fall = ms.dir.join("fall");
+    for _ in 0..2 {
+        // Once what it puts on the disk as it begins is there, its next steps
+        // are one for each tab that it opens.
+        ms.ok(&["layout"]);
+        std::thread::sleep(Duration::from_millis(2500));
+        fs::write(&fall, "core 3 end").unwrap();
+        ms.run(&["restore"]);
+        assert!(comes(|| !fall.exists()));
+    }
+    let said = || fs::read_to_string(ms.dir.join("run/core.log")).unwrap_or_default();
+    assert_eq!(said().matches("ended by a test before it could try the next one").count(), 2, "{}", said());
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2, "{}", said());
+    ms
+}
+
+/// What one Core gave up no later one tries again, whichever way it comes. After
+/// the next restart it is there as if nothing had been.
+#[test]
+fn a_tab_that_was_given_up_is_tried_once_more_after_the_next_restart_alone() {
+    let ms = one_given_up();
+    for handoff in [false, true] {
+        if handoff { ms.ok(&["handoff"]); } else { ms.crash_core(); }
+        assert_eq!(ms.ok(&["restore"]), "", "by a handoff {handoff}");
+    }
+    ms.reboot();
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 3);
+}
+
+/// How the tabs stand, and what each is called.
+fn with_names(ms: &Moonship) -> String {
+    let layout = ms.ok(&["layout"]);
+    // `split row(1:2,2:1)` has the share of each behind its number.
+    let ids = layout.split(|c: char| !c.is_ascii_digit() && c != ':').filter_map(|each| each.split(':').next()).filter(|id| !id.is_empty());
+    let named: Vec<String> = ids.map(|id| facts_line(ms, id).split('\t').nth(1).unwrap_or_default().to_owned()).collect();
+    format!("{layout}{named:?}")
+}
+
+/// A person whose Moonship ended as it opened a tab goes back to the version
+/// before.
+#[test]
+#[ignore = "builds an older release from local history"]
+fn a_version_of_before_has_the_tabs_as_they_were_though_one_was_given_up() {
+    let older = fs::read(version_at("v0.61.1")).unwrap();
+    let mut wrong = Vec::new();
+    for handoff in [true, false] {
+        let ms = one_given_up();
+        let before = with_names(&ms);
+        std::thread::sleep(Duration::from_millis(2500));
+        ms.install(&older);
+        if handoff { ms.ok(&["handoff"]); } else { ms.crash_core(); }
+        let back = with_names(&ms);
+        if back != before {
+            wrong.push(format!("gone back, by a handoff {handoff}: {before} is {back}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn a_state_disk_that_appears_after_startup_still_owns_its_tabs() {
     let ms = saved_pair();

@@ -55,13 +55,14 @@ pub(super) struct Unkept {
 pub(super) struct Back {
     /// Which of their Terminals are this Keeper's by now.
     took: Took,
-    /// The file does not say so yet, as on a full disk.
+    /// The file does not say so yet, or not which were tried in vain, as on a
+    /// full disk.
     unsaid: bool,
     /// Those that are on their way, each with its number here: until all that
     /// was theirs is written under that, they wait where they were.
-    plan: BTreeMap<Was, u32>,
+    plan: restore::Each,
     /// How often one was tried to be brought back and was not.
-    tried: BTreeMap<Was, u32>,
+    tried: restore::Each,
     /// Since when some are on their way.
     since: Option<Instant>,
     /// The layout with which Cores ended one after the other, as it was handed
@@ -82,8 +83,9 @@ pub(super) struct Returned {
 }
 
 /// The tag of what stands behind a layout for the next Core. A layout says how
-/// long it is. What is not in a file yet is there alone, as a Core of before
-/// 0.62 reads no layout with anything behind it, but for [`TAKEN`].
+/// long it is. Only what is not in a file yet is there, as a Core of before 0.62
+/// reads no layout with anything behind it, but for [`TAKEN`]: its tabs would
+/// have neither names nor Splits.
 const BEHIND: u8 = 1;
 
 /// What a Core of before put there, where it had brought back all that waited
@@ -92,18 +94,14 @@ const TAKEN: &[u8] = b"taken";
 
 impl Back {
     fn behind(&self) -> Vec<u8> {
-        if !self.unsaid && self.plan.is_empty() && self.tried.is_empty() {
+        if !self.unsaid && self.plan.is_empty() {
             return Vec::new();
         }
         let mut w = wire::Writer::default();
         w.tag(BEHIND);
         restore::write_took(&mut w, &self.took);
-        for map in [&self.plan, &self.tried] {
-            w.u32(map.len() as u32);
-            for (((pid, started), old), n) in map {
-                w.u32(*pid).u64(*started).u32(*old).u32(*n);
-            }
-        }
+        restore::write_each(&mut w, &self.plan);
+        restore::write_each(&mut w, &self.tried);
         w.finish()
     }
 
@@ -113,8 +111,7 @@ impl Back {
             return None;
         }
         let took = restore::read_took(&mut r)?;
-        let mut map = || (0..r.count(20)?).map(|_| Some((((r.u32()?, r.u64()?), r.u32()?), r.u32()?))).collect::<Option<BTreeMap<Was, u32>>>();
-        Some(Back { took, unsaid: true, plan: map()?, tried: map()?, ..Back::default() })
+        Some(Back { took, unsaid: true, plan: restore::read_each(&mut r)?, tried: restore::read_each(&mut r)?, ..Back::default() })
     }
 
     fn takes(&mut self, was: impl IntoIterator<Item = Was>) {
@@ -228,7 +225,7 @@ impl Core {
         // Where the file itself has less than that, or is gone, it is written
         // once more: no file says what these bytes do.
         let held = |own: &restore::Saved| {
-            let bytes = restore::encode(own.owner, &own.layout, &own.temps, &own.took);
+            let bytes = restore::encode(own.owner, &own.layout, &own.temps, &own.took, &own.tried);
             let there = self.restore_path.as_deref().and_then(|path| std::fs::read(path).ok());
             if there.is_some_and(|there| there == bytes) { bytes } else { vec![0] }
         };
@@ -243,6 +240,11 @@ impl Core {
         if let Some(own) = own {
             for (owner, ids) in own.took {
                 self.back.took.entry(owner).or_default().extend(ids);
+            }
+            // The Keeper knows of one more where the last one ended at it.
+            for (was, n) in own.tried {
+                let tried = self.back.tried.entry(was).or_default();
+                *tried = n.max(*tried);
             }
             // What came back and told nothing yet comes back once more.
             for id in own.layout.terminals().into_iter().filter(|id| ids.contains(id)) {
@@ -449,10 +451,11 @@ impl Core {
             return;
         }
         let Some(path) = &self.restore_path else { return };
-        let bytes = restore::encode(self.owner, &saved, &self.projects.temps_of(&temps), &self.back.took);
+        let bytes = restore::encode(self.owner, &saved, &self.projects.temps_of(&temps), &self.back.took, &self.back.tried);
         // Nothing of what waits is moved for a file that would say nothing.
         let nothing = self.kept.is_empty() && self.back.took.is_empty() && saved.terminals().is_empty();
         if bytes == self.kept || nothing {
+            self.memory_changed |= !nothing && std::mem::take(&mut self.back.unsaid);
             return self.kept_again();
         }
         match waits::write(path, self.owner, path, &bytes) {
@@ -587,6 +590,7 @@ impl Core {
                 }
                 // A Core that ends with this one leaves it at that.
                 *tried += 1;
+                (self.back.unsaid, self.restore_changed) = (true, true);
                 if self.keeper_current {
                     self.send_keeper(&ToKeeper::Layout { bytes: [before.clone(), self.back.behind()].concat() });
                     self.reach_keeper();
@@ -834,4 +838,29 @@ pub(super) const FALLS: u32 = 3;
 /// How many did, as the Keeper tells.
 pub(super) fn falls() -> u32 {
     std::env::var(link::FALLS).ok().and_then(|falls| falls.parse().ok()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Core of before 0.62 reads no layout that has anything behind it, and
+    /// begins with bare tabs. So what the file says is nowhere else.
+    #[test]
+    fn what_the_file_says_stands_behind_no_layout() {
+        const BEFORE: Owner = (50, 500);
+        let mut back = Back { tried: BTreeMap::from([((BEFORE, 3), TRIES), ((BEFORE, 4), 1)]), ..Back::default() };
+        for took in [&[][..], &[(BEFORE, 1)]] {
+            back.takes(took.iter().copied());
+            back.unsaid = true;
+            assert_eq!(Back::read(&back.behind()).unwrap(), back);
+            let file = restore::decode(&restore::encode((70, 900), &Layout::default(), &[], &back.took, &back.tried)).unwrap();
+            assert_eq!((&file.took, &file.tried, file.whole), (&back.took, &back.tried, true));
+            back.unsaid = false;
+            assert_eq!(back.behind(), b"");
+        }
+        // While some are on their way it is told all the same.
+        back.plan.insert((BEFORE, 2), 9);
+        assert_eq!(Back::read(&back.behind()).unwrap(), Back { unsaid: true, ..back });
+    }
 }

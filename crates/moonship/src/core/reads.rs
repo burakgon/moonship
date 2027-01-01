@@ -138,7 +138,7 @@ mod tests {
         let files = files().unwrap();
         let reads = |name: &str| &files.iter().find(|kept| kept.path.file_name().is_some_and(|file| file == name)).unwrap_or_else(|| panic!("{name}")).reads;
         let whole: [(&str, Vec<u8>); 3] = [
-            ("restore", restore::encode(owner, &Layout::default(), &[], &restore::Took::new())),
+            ("restore", restore::encode(owner, &Layout::default(), &[], &restore::Took::new(), &restore::Each::new())),
             ("list", Rows::new(owner).encode()),
             ("notifications", Notices::default().encode(owner)),
         ];

@@ -11,7 +11,7 @@ fn round_trip(layout: &Layout, rows: &Rows, step: u64) {
     let live = layout.encode();
     let next = Layout::decode(&live).unwrap_or_else(|| panic!("Keeper at {step}"));
     assert_eq!(next.encode(), live, "Keeper at {step}");
-    let saved = encode(OWNER, &layout.restorable(), &[], &Took::new());
+    let saved = encode(OWNER, &layout.restorable(), &[], &Took::new(), &Each::new());
     let back = decode(&saved).unwrap_or_else(|| panic!("restore at {step}"));
     assert_eq!(back.layout, layout.restorable(), "restore at {step}");
     let mut sidebar = layout.sidebar();
@@ -99,7 +99,7 @@ fn a_thousand_tabs_with_legal_names_fit_the_file_the_core_reads() {
         layout.rename(id, &"🌒".repeat(NAME_MAX)).unwrap();
         if matches!(id, 100 | 1000) {
             round_trip(&layout, &rows, id as u64);
-            let bytes = encode(OWNER, &layout.restorable(), &[], &Took::new());
+            let bytes = encode(OWNER, &layout.restorable(), &[], &Took::new(), &Each::new());
             write(&path, &bytes).unwrap();
             flush(&path).unwrap();
             let restored = read(&path).map(|saved| saved.layout.terminals().len());
@@ -118,10 +118,10 @@ fn a_failed_flush_is_tried_again_even_when_the_tabs_stay_put() {
     let path = dir.join("restore");
     let mut layout = Layout::default();
     layout.add(1);
-    write(&path, &encode(OWNER, &layout, &[], &Took::new())).unwrap();
+    write(&path, &encode(OWNER, &layout, &[], &Took::new(), &Each::new())).unwrap();
     flush(&path).unwrap();
     layout.add(2);
-    let latest = encode(OWNER, &layout, &[], &Took::new());
+    let latest = encode(OWNER, &layout, &[], &Took::new(), &Each::new());
     write(&path, &latest).unwrap();
 
     // The rename succeeded. The new link for the background flush cannot.
@@ -186,7 +186,7 @@ fn a_split_of_025_reads_as_deep_as_it_could_be_made() {
         let saved = decode(&file).unwrap();
         assert_eq!((saved.owner, saved.whole, saved.layout.name(1)), ((42, 123), true, "Saved name"));
         assert_eq!(saved.layout.terminals(), (1..=id).collect::<Vec<_>>());
-        assert_eq!(decode(&encode((42, 123), &layout, &[], &Took::new())).unwrap().layout, saved.layout);
+        assert_eq!(decode(&encode((42, 123), &layout, &[], &Took::new(), &Each::new())).unwrap().layout, saved.layout);
     }
 }
 

@@ -1094,7 +1094,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("moonship-turned-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let (restore, path) = (folder.join("restore"), folder.join("restore.turned"));
-        let tabs = |owner| restore::write(&restore, &restore::encode(owner, &Layout::default(), &[], &BTreeMap::new())).unwrap();
+        let tabs = |owner| restore::write(&restore, &restore::encode(owner, &Layout::default(), &[], &BTreeMap::new(), &BTreeMap::new())).unwrap();
         tabs((41, 1000));
         let mut turns = Turns { beside: Some(restore.clone()), went: vec![went(), Went { terminal: 8, ..went() }], ..Turns::default() };
         turns.made.insert(9, There { of: "one".into(), folders: vec![Made::of("/home/dev/notes")] });

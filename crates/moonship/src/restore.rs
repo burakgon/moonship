@@ -34,6 +34,9 @@ pub type Owner = (u32, u64);
 /// had there: none of them is brought back again.
 pub type Took = BTreeMap<Owner, BTreeSet<u32>>;
 
+/// A number for each of some Terminals of Keepers before.
+pub type Each = BTreeMap<(Owner, u32), u32>;
+
 /// What a file tells.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Saved {
@@ -43,6 +46,8 @@ pub struct Saved {
     /// the catalog of projects keeps it (0.50): nothing where none are.
     pub temps: Vec<u8>,
     pub took: Took,
+    /// Those at which Moonship ended as it brought them back.
+    pub tried: Each,
     /// Whether nothing is missing in it, and nothing was left out.
     pub whole: bool,
 }
@@ -94,14 +99,19 @@ pub(crate) fn account_path_of(home: Option<&OsStr>, account: Option<&Path>, stat
     Some(state.join("moonship").join("restore"))
 }
 
-pub fn encode(owner: Owner, layout: &Layout, temps: &[u8], took: &Took) -> Vec<u8> {
+pub fn encode(owner: Owner, layout: &Layout, temps: &[u8], took: &Took, tried: &Each) -> Vec<u8> {
     let mut w = Writer::default();
     w.tag(VERSION).u32(owner.0).u64(owner.1).bytes(&layout.encode());
-    if !temps.is_empty() || !took.is_empty() {
+    // What has nothing behind it is there only if it says something.
+    let more = !took.is_empty() || !tried.is_empty();
+    if !temps.is_empty() || more {
         w.bytes(temps);
     }
-    if !took.is_empty() {
+    if more {
         write_took(&mut w, took);
+    }
+    if !tried.is_empty() {
+        write_each(&mut w, tried);
     }
     w.finish()
 }
@@ -126,6 +136,17 @@ pub(crate) fn read_took(r: &mut Reader) -> Option<Took> {
     Some(took)
 }
 
+pub(crate) fn write_each(w: &mut Writer, each: &Each) {
+    w.u32(each.len() as u32);
+    for (((pid, started), old), n) in each {
+        w.u32(*pid).u64(*started).u32(*old).u32(*n);
+    }
+}
+
+pub(crate) fn read_each(r: &mut Reader) -> Option<Each> {
+    (0..r.count(20)?).map(|_| Some((((r.u32()?, r.u64()?), r.u32()?), r.u32()?))).collect()
+}
+
 /// What a file tells, as far as it reads: as anything may have written it, one
 /// that says no Keeper is none. What a later version adds at its end is left
 /// unread.
@@ -144,7 +165,8 @@ pub fn decode(bytes: &[u8]) -> Option<Saved> {
     };
     let temps = r.bytes().unwrap_or_default().to_vec();
     let took = read_took(&mut r).unwrap_or_default();
-    Some(Saved { owner, layout, temps, took, whole: whole && len == body.len() })
+    let tried = read_each(&mut r).unwrap_or_default();
+    Some(Saved { owner, layout, temps, took, tried, whole: whole && len == body.len() })
 }
 
 /// What the file at `path` tells, if anything.
@@ -536,7 +558,7 @@ mod tests {
     fn tabs(ids: &[u32]) -> Vec<u8> {
         let mut layout = Layout::default();
         layout.reconcile(ids);
-        encode(OWNER, &layout, &[], &Took::new())
+        encode(OWNER, &layout, &[], &Took::new(), &Each::new())
     }
 
     fn told(path: &Path) -> Option<Vec<u32>> {
@@ -614,8 +636,8 @@ mod tests {
             w.tag(VERSION).u32(OWNER.0).u64(OWNER.1).bytes(&layout.encode());
             w.finish()
         };
-        assert_eq!(encode(OWNER, &layout, &[], &Took::new()), of_before);
-        let with = encode(OWNER, &layout, b"three rows", &Took::new());
+        assert_eq!(encode(OWNER, &layout, &[], &Took::new(), &Each::new()), of_before);
+        let with = encode(OWNER, &layout, b"three rows", &Took::new(), &Each::new());
         assert_eq!(with[4..of_before.len()], of_before[4..]);
         for (file, temps) in [(&of_before, &b""[..]), (&with, b"three rows")] {
             let saved = decode(file).unwrap();

@@ -336,7 +336,7 @@ pub(super) fn clear(path: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{encode, flush, write};
+    use super::super::{Each, encode, flush, write};
     use super::*;
     use crate::layout::Layout;
 
@@ -357,7 +357,7 @@ mod tests {
         let mut layout = Layout::default();
         layout.reconcile(ids);
         ids.iter().for_each(|id| layout.rename(*id, &format!("{id} of {}", owner.0)).unwrap());
-        encode(owner, &layout, &[], &took.iter().map(|(owner, ids)| (*owner, ids.iter().copied().collect())).collect())
+        encode(owner, &layout, &[], &took.iter().map(|(owner, ids)| (*owner, ids.iter().copied().collect())).collect(), &Each::new())
     }
 
     /// Each session that waits with its Terminals.
