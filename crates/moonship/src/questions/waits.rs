@@ -45,7 +45,11 @@ impl Says {
 
     pub(super) fn read(r: &mut Reader<'_>) -> Option<Says> {
         let says = Says { id: r.str()?, says: r.str()?, url: r.str()?, since: r.u64()? };
-        (valid(&says.id) && !says.says.is_empty() && says.says.chars().count() <= WORDS && says.url.len() <= LINK).then_some(says)
+        says.fits().then_some(says)
+    }
+
+    fn fits(&self) -> bool {
+        valid(&self.id) && !self.says.is_empty() && self.says.chars().count() <= WORDS && self.url.len() <= LINK
     }
 
     /// The same signal in other words: whether they are others.
@@ -170,10 +174,16 @@ impl Open {
     pub fn read_words(&mut self, r: &mut Reader<'_>) -> Option<()> {
         for _ in 0..r.u32()? {
             let id = r.u32()?;
-            let source = Source { pid: r.u32()? as sys::Pid, started: r.u64()?, provider: Provider::read(r)?, thread: r.bytes()?.try_into().ok()? };
-            let says = Says::read(r)?;
-            let p = self.active.get_mut(&id).filter(|p| p.groups.contains_key(&source))?;
-            p.says.insert(source, says);
+            let (pid, started, provider, thread) = (r.u32()? as sys::Pid, r.u64()?, Provider::read(r), r.bytes()?);
+            let says = Says { id: r.text()?, says: r.text()?, url: r.text()?, since: r.u64()? };
+            // One that nothing open is of says nothing.
+            if let (Some(provider), Ok(thread)) = (provider, thread.try_into())
+                && let source = (Source { pid, started, provider, thread })
+                && let Some(p) = self.active.get_mut(&id).filter(|p| p.groups.contains_key(&source))
+                && says.fits()
+            {
+                p.says.insert(source, says);
+            }
         }
         for _ in 0..r.u32()? {
             let id = r.u32()?;

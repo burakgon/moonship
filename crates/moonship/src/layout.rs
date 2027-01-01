@@ -215,7 +215,9 @@ impl Helpers {
         }
     }
 
-    fn read(r: &mut Reader, rows: &mut Vec<Node>) -> Option<Self> {
+    /// Who opened whom. One that cannot have been is left out, which `whole`
+    /// tells, and its Terminal stays the row it is given.
+    fn read(r: &mut Reader, rows: &mut Vec<Node>, whole: &mut bool) -> Option<Self> {
         let mut helpers = Self::default();
         let n = r.u32()?;
         if n == 0 {
@@ -223,23 +225,20 @@ impl Helpers {
         }
         let mut ids = Vec::new();
         rows.iter().for_each(|row| row.terminals(&mut ids));
-        let count = ids.len();
         let ids: BTreeSet<_> = ids.into_iter().collect();
-        if ids.len() != count {
-            return None;
-        }
         for _ in 0..n {
             let (id, parent) = (r.u32()?, r.u32()?);
             // The opener always came first, including on Restore. This
             // rules out cycles even in a file written by someone else.
             if id <= parent || !ids.contains(&parent) || !ids.contains(&id) || helpers.parent(id).is_some() {
-                return None;
+                *whole = false;
+                continue;
             }
             helpers.add(id, parent);
         }
         let before = rows.len();
         rows.retain(|row| !matches!(row, Node::Terminal(id) if helpers.parent(*id).is_some()));
-        if before - rows.len() == n as usize {
+        if before - rows.len() == helpers.parents.len() {
             return Some(helpers);
         }
         // Older versions also put Helpers inside Splits. Remove them in
@@ -409,11 +408,16 @@ impl Layout {
         }
         // An explicit Split takes both participants out of their
         // openers' branches. Their own Helpers follow them.
-        if self.helpers.parent(target).is_some() {
-            self.tab(target, None)?;
+        let mut joined = self.clone();
+        if joined.helpers.parent(target).is_some() {
+            joined.tab(target, None)?;
         }
-        self.detach(id);
-        self.insert(id, target, side);
+        joined.detach(id);
+        joined.insert(id, target, side);
+        if joined.rows[joined.row_of(target)].depth() > DEEPEST {
+            return Err("there are too many Splits inside one another here".into());
+        }
+        *self = joined;
         Ok(())
     }
 
@@ -1434,23 +1438,38 @@ impl Layout {
         w.finish()
     }
 
-    /// A layout from its bytes; `None` if they are not one this version
-    /// reads, which a Core takes for no layout at all.
+    /// A layout from its bytes, as far as they read; `None` if they are none.
     pub fn decode(bytes: &[u8]) -> Option<Layout> {
+        Some(Layout::read(bytes)?.0)
+    }
+
+    /// The same, and whether nothing was left out. These bytes are all there is
+    /// of a person's tabs, so nothing in them costs more than itself (ADR-0091):
+    /// what one part says and cannot be is left out alone, bytes that end too
+    /// early are read up to there, and what a later version has behind is passed
+    /// by.
+    pub fn read(bytes: &[u8]) -> Option<(Layout, bool)> {
         let len = u32::from_le_bytes(*bytes.first_chunk::<4>()?) as usize;
-        let mut r = Reader(&bytes[4..]);
-        if len != r.0.len() {
-            return None;
-        }
-        let version = r.u8()?;
-        if !(1..=VERSION).contains(&version) {
-            return None;
-        }
-        let mut layout = Layout::default();
+        let body = &bytes[4..];
+        let mut r = Reader(&body[..len.min(body.len())]);
+        let version = r.u8().filter(|&version| version > 0)?;
+        let (mut layout, mut whole) = (Layout::default(), len == body.len());
+        let ended = layout.take_in(&mut r, version.min(VERSION), &mut whole);
+        whole &= ended.is_some() && (version > VERSION || r.0.is_empty());
+        // Each Terminal sits in one place.
+        whole &= layout.each_once();
+        Some((layout, whole))
+    }
+
+    /// Reads one part after the other into this layout, which is as far as they
+    /// read where the bytes end too early: none then. What is left out is told
+    /// in `whole`.
+    fn take_in(&mut self, r: &mut Reader, version: u8, whole: &mut bool) -> Option<()> {
         let mut budget = r.0.len();
         for _ in 0..r.u32()? {
-            layout.rows.push(Node::decode(&mut r, 0, &mut budget)?);
+            self.rows.push(Node::decode(r, 0, &mut budget)?);
         }
+        *whole &= self.each_once();
         let ids = |r: &mut Reader| -> Option<BTreeSet<u32>> {
             let n = r.u32()? as usize;
             if n > r.0.len() / 4 {
@@ -1458,116 +1477,126 @@ impl Layout {
             }
             (0..n).map(|_| r.u32()).collect()
         };
-        layout.pinned = ids(&mut r)?;
-        layout.unseen = ids(&mut r)?;
-        layout.helpers = Helpers::read(&mut r, &mut layout.rows)?;
+        self.pinned = ids(r)?;
+        self.unseen = ids(r)?;
+        self.helpers = Helpers::read(r, &mut self.rows, whole)?;
         for _ in 0..r.u32()? {
-            let (id, status) = (r.u32()?, r.u32()?);
-            layout.judged.insert(id, status_from(status)?);
+            let (id, status) = (r.u32()?, status_from(r.u32()?));
+            *whole &= status.is_some();
+            self.judged.extend(status.map(|status| (id, status)));
         }
-        layout.focus = r.u32()?.checked_sub(1);
+        self.focus = r.u32()?.checked_sub(1);
         if version >= 2 {
             for _ in 0..r.u32()? {
-                layout.marks.insert(r.u32()?, r.u64()?);
+                self.marks.insert(r.u32()?, r.u64()?);
             }
         }
         if version >= 3 {
             for _ in 0..r.u32()? {
-                layout.programs.insert(r.u32()?, r.str()?);
+                self.programs.insert(r.u32()?, r.text()?);
             }
         }
         if version >= 4 {
             for _ in 0..r.u32()? {
-                let (id, status) = (r.u32()?, status_from(r.u32()?)?);
-                layout.inferred.insert(id, (status, r.str()?));
+                let (id, status, asked) = (r.u32()?, status_from(r.u32()?), r.text()?);
+                *whole &= status.is_some();
+                self.inferred.extend(status.map(|status| (id, (status, asked))));
             }
         }
         if version >= 5 {
             for _ in 0..r.u32()? {
-                layout.fronts.insert(r.u32()?, r.u32()? as i32);
+                self.fronts.insert(r.u32()?, r.u32()? as i32);
             }
-            layout.gone = ids(&mut r)?;
+            self.gone = ids(r)?;
         }
         if version >= 6 {
             for _ in 0..r.u32()? {
-                let (id, folder) = (r.u32()?, r.str()?);
-                if !folder.starts_with('/') {
-                    return None;
+                let (id, folder) = (r.u32()?, r.text()?);
+                if folder.starts_with('/') {
+                    self.folders.insert(id, folder);
+                } else {
+                    *whole = false;
                 }
-                layout.folders.insert(id, folder);
             }
         }
         if version >= 7 {
             for _ in 0..r.u32()? {
                 let id = r.u32()?;
-                layout.tokens.insert(id, Secret(r.str()?));
+                self.tokens.insert(id, Secret(r.text()?));
             }
             for _ in 0..r.u32()? {
-                let id = r.u32()?;
-                let mut by = BTreeMap::new();
-                for _ in 0..r.u32()? {
+                let (id, n) = (r.u32()?, r.u32()?);
+                for _ in 0..n {
                     let pid = r.u32()? as i32;
                     let (started, depth, uid, time) = (r.u64()?, r.u32()?, r.u32()?, r.u64()?);
-                    let resume = Resume { started, depth, uid, time, argv: r.strs()?, cwd: r.str()?, folder: r.str()? };
-                    by.insert(pid, resume);
+                    let resume = Resume { started, depth, uid, time, argv: r.texts()?, cwd: r.text()?, folder: r.text()? };
+                    self.resumes.entry(id).or_default().insert(pid, resume);
                 }
-                layout.resumes.insert(id, by);
             }
         }
         if version >= 8 {
             for _ in 0..r.u32()? {
-                let (id, name) = (r.u32()?, r.str()?);
-                if name.is_empty() || name.trim() != name || name.chars().any(char::is_control) || name.chars().count() > NAME_MAX {
-                    return None;
-                }
-                // A window before 0.23 named the agents it opened as a person
-                // does a Terminal. Their conversations name them now.
-                let opened = layout.programs.get(&id).map_or("", String::as_str);
-                if !crate::agents::OFFERED.iter().any(|agent| name == agent.title() && [agent.name(), "moonship"].contains(&opened)) {
-                    layout.names.insert(id, name);
+                let (id, said) = (r.u32()?, r.text()?);
+                // As one is given: a line, and no longer than any.
+                let name: String = said.trim().chars().filter(|c| !c.is_control()).take(NAME_MAX).collect();
+                let name = name.trim();
+                *whole &= name == said && !name.is_empty();
+                if !name.is_empty() {
+                    self.names.insert(id, name.to_owned());
                 }
             }
         }
         if version >= 9 {
-            layout.consultations = crate::consult::Book::read(&mut r)?;
+            self.consultations = crate::consult::Book::read(r)?;
         }
         if version >= 10 {
-            layout.questions = crate::questions::Open::read(&mut r, version >= 11)?;
+            self.questions = crate::questions::Open::read(r, version >= 11)?;
         }
         if version >= 12 {
-            layout.launches = crate::launch::Recent::read(&mut r)?;
+            self.launches = crate::launch::Recent::read(r)?;
         }
         if version >= 13 {
             for _ in 0..r.u32()? {
-                let (id, workspace) = (r.u32()?, r.str()?);
-                if workspace.len() != 32 || !workspace.bytes().all(|c| c.is_ascii_hexdigit()) {
-                    return None;
+                let (id, workspace) = (r.u32()?, r.text()?);
+                if workspace.len() == 32 && workspace.bytes().all(|c| c.is_ascii_hexdigit()) {
+                    self.workspaces.insert(id, workspace);
+                } else {
+                    *whole = false;
                 }
-                layout.workspaces.insert(id, workspace);
             }
         }
         if version >= 14 {
             for _ in 0..r.u32()? {
                 let (id, phase, since) = (r.u32()?, r.u32()?, r.u64()?);
-                layout.since.insert(id, (*PHASES.get(phase as usize)?, since));
+                let phase = PHASES.get(phase as usize);
+                *whole &= phase.is_some();
+                self.since.extend(phase.map(|&phase| (id, (phase, since))));
             }
         }
         if version >= 15 {
             for _ in 0..r.u32()? {
-                let (id, profile, extras) = (r.u32()?, r.str()?, r.str()?);
-                layout.set_profile(id, profile, extras);
+                let (id, profile, extras) = (r.u32()?, r.text()?, r.text()?);
+                self.set_profile(id, profile, extras);
             }
         }
         if version >= 16 {
-            layout.questions.read_words(&mut r)?;
+            self.questions.read_words(r)?;
         }
-        // Each Terminal sits in one place.
-        let mut all = layout.terminals();
-        all.sort_unstable();
-        if all.windows(2).any(|pair| pair[0] == pair[1]) {
-            return None;
+        Some(())
+    }
+
+    /// Leaves each Terminal in the first place it has: whether none had two.
+    fn each_once(&mut self) -> bool {
+        let mut all = Vec::new();
+        self.rows.iter().for_each(|row| row.terminals(&mut all));
+        let (had, mut seen) = (all.len(), BTreeSet::new());
+        if all.into_iter().all(|id| seen.insert(id)) {
+            debug_assert_eq!(had, seen.len());
+            return true;
         }
-        r.end(layout)
+        let seen = std::cell::RefCell::new(BTreeSet::new());
+        self.rows = std::mem::take(&mut self.rows).into_iter().filter_map(|row| row.without_where(&|id| !seen.borrow_mut().insert(id))).collect();
+        false
     }
 
     /// What goes on in the agent of Terminal `id`, and since which second:
@@ -1587,8 +1616,9 @@ impl Layout {
     }
 }
 
-/// Bumped whenever the encoding changes. A Core reads the layouts older
-/// versions wrote, and takes any other for none. Version 2 adds the marks,
+/// Bumped whenever something is added to the encoding, which is only ever
+/// done at its end: a Core reads the layouts older versions wrote, and of a
+/// later one's what it knows. Version 2 adds the marks,
 /// 3 the programs, 4 the guesses, 5 what runs in front of shells, 6 the
 /// folders, 7 the secrets and how programs may be resumed, 8 the names,
 /// 9 live consultations, 10 active questions and 11 recently closed item
@@ -1599,9 +1629,13 @@ impl Layout {
 /// present.
 const VERSION: u8 = 16;
 
-/// The deepest Split a layout's bytes may describe: far more than any
-/// window shows, and a bound on the decoder's recursion.
+/// The deepest Split there can be: far more than any window shows, and what
+/// every window and phone follows.
 const DEEPEST: usize = 64;
+
+/// The deepest one that is read: up to 0.61 a command could make them deeper
+/// than any reader followed. A bound on the decoder's recursion.
+const READABLE: usize = 512;
 
 fn status_from(code: u32) -> Option<vt::Status> {
     use vt::Status::*;
@@ -1620,6 +1654,14 @@ impl Node {
         match self {
             Node::Terminal(t) => all.push(*t),
             Node::Row(parts) | Node::Column(parts) => parts.iter().for_each(|(part, _)| part.terminals(all)),
+        }
+    }
+
+    /// How many Splits are inside one another here.
+    fn depth(&self) -> usize {
+        match self {
+            Node::Terminal(_) => 0,
+            Node::Row(parts) | Node::Column(parts) => 1 + parts.iter().map(|(part, _)| part.depth()).max().unwrap_or(0),
         }
     }
 
@@ -1752,14 +1794,14 @@ impl Node {
         }
     }
 
-    /// Reads a node no deeper than `DEEPEST`, spending at least eight bytes
+    /// Reads a node no deeper than `READABLE`, spending at least eight bytes
     /// of `budget` on each, so that no count can make it allocate more than
     /// the bytes could describe.
     fn decode(r: &mut Reader, depth: usize, budget: &mut usize) -> Option<Node> {
         *budget = budget.checked_sub(8)?;
         match r.u32()? {
             0 => Some(Node::Terminal(r.u32()?)),
-            kind @ (1 | 2) if depth < DEEPEST => {
+            kind @ (1 | 2) if depth < READABLE => {
                 let n = r.u32()? as usize;
                 if n < 2 || n > r.0.len() / 16 {
                     return None;
@@ -2053,7 +2095,7 @@ impl Sidebar {
             (0..n).map(|_| r.u32()).collect()
         };
         let (pinned, unseen) = (ids()?, ids()?);
-        let helpers = Helpers::read(r, &mut rows)?;
+        let helpers = Helpers::read(r, &mut rows, &mut true)?;
         let focus = r.u32()?.checked_sub(1);
         let inbox_revision = if r.0.is_empty() { 0 } else { r.u64()? };
         let projects_revision = if r.0.len() >= 8 { r.u64()? } else { 0 };
@@ -2292,7 +2334,7 @@ mod tests {
         let mut rows = (0..n).map(|_| Node::decode(&mut r, 0, &mut budget)).collect::<Option<_>>()?;
         let mut ids = || -> Option<Vec<u32>> { (0..r.u32()?).map(|_| r.u32()).collect() };
         let (pinned, unseen) = (ids()?, ids()?);
-        let helpers = Helpers::read(&mut r, &mut rows)?;
+        let helpers = Helpers::read(&mut r, &mut rows, &mut true)?;
         let focus = r.u32()?.checked_sub(1);
         let inbox_revision = if r.0.is_empty() { 0 } else { r.u64()? };
         let projects_revision = if r.0.len() >= 8 { r.u64()? } else { 0 };
@@ -2919,19 +2961,150 @@ mod tests {
         assert!(layout.talks().is_empty());
     }
 
-    /// Up to 0.22 a window named the agents it opened, as a person does: the
-    /// tab said "Codex" whatever was said there. A person's names stay.
-    #[test]
-    fn the_names_windows_gave_agents_are_dropped_and_a_persons_kept() {
+    /// One that has something in every part.
+    fn full() -> Layout {
         let mut layout = Layout::default();
-        let opened = [("claude", "Claude Code"), ("codex", "Codex"), ("moonship", "Antigravity"), ("codex", "The login page"), ("zsh", "Codex"), ("claude", "Codex")];
-        for (id, (program, name)) in (1..).zip(opened) {
+        (1..=7).for_each(|id| layout.add(id));
+        layout.join(2, 1, Side::Right).unwrap();
+        layout.join(3, 2, Side::Down).unwrap();
+        layout.add_helper(8, 5);
+        layout.pin(4, true).unwrap();
+        for id in 1..=8 {
+            layout.set_program(id, if id % 2 == 0 { "claude" } else { "zsh" }.into());
+            layout.set_folder(id, format!("/home/ada/work {id}"));
+            layout.workspaces.insert(id, format!("{id:032x}"));
+            layout.set_token(id, format!("secret {id}"));
+            layout.rename(id, &format!("The {id}th tab")).unwrap();
+            layout.stamp(id, Some(Phase::Works), 1000 + u64::from(id));
+        }
+        let argv = |id: u32| ["claude".to_owned(), "--resume".into(), format!("8f0c1d2e-0000-4000-8000-{id:012}")].to_vec();
+        for id in [2, 4, 6] {
+            layout.set_resume(id, 100 + id as i32, Resume { started: 7, depth: 1, uid: 501, time: 9, argv: argv(id), cwd: "/home/ada".into(), folder: "/home/ada".into() });
+            layout.set_profile(id, "claude@work".into(), "--model opus".into());
+        }
+        layout.judge(2, Some(vt::Status::Working));
+        layout.judge(4, Some(vt::Status::Blocked));
+        layout.infer_waiting(6, "It asks".into());
+        layout.focus = Some(3);
+        layout
+    }
+
+    /// These bytes are all there is of a person's tabs: none of them may cost
+    /// them more than the one part it is of, whatever it is changed to.
+    #[test]
+    fn no_byte_of_a_layout_costs_a_tab_that_it_is_not_of() {
+        let layout = full();
+        let bytes = layout.encode();
+        assert_eq!(Layout::read(&bytes), Some((layout.clone(), true)));
+        let mut all = layout.terminals();
+        all.sort_unstable();
+        // The rows come first, and with them which Terminals there are.
+        let rows = {
+            let mut w = Writer::default();
+            w.tag(8);
+            layout.helpers.write_rows(&layout.rows, &mut w);
+            w.finish().len()
+        };
+        for at in 5..bytes.len() {
+            for with in [0, 1, b'\n', 0x7f, 0x80, 0xff, bytes[at].wrapping_add(1), bytes[at] ^ 0x20] {
+                let mut odd = bytes.clone();
+                odd[at] = with;
+                let (read, whole) = Layout::read(&odd).unwrap_or_else(|| panic!("byte {at} as {with}"));
+                let mut there = read.terminals();
+                there.sort_unstable();
+                assert!(there.windows(2).all(|pair| pair[0] < pair[1]), "byte {at} as {with}");
+                assert!(at < rows || there == all, "byte {at} as {with}: {there:?}");
+                // What is said to be whole is what would be written of it.
+                assert!(!whole || Layout::read(&read.encode()) == Some((read.clone(), true)), "byte {at} as {with}");
+            }
+        }
+        for end in 5..bytes.len() {
+            let (read, whole) = Layout::read(&bytes[..end]).unwrap();
+            assert!(!whole && (end < rows || read.terminals().len() == all.len()), "cut at {end}");
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_is_left_out_alone() {
+        let layout = full();
+        let odd = |from: &str, to: &str| {
+            let (mut bytes, from) = (layout.encode(), from.as_bytes());
+            let at = bytes.windows(from.len()).position(|there| there == from).unwrap();
+            bytes[at..at + from.len()].copy_from_slice(to.as_bytes());
+            let (read, whole) = Layout::read(&bytes).unwrap();
+            assert!(!whole, "{to:?}");
+            read
+        };
+        let read = odd("The 3th tab", "\nhe 3th\ttab");
+        assert_eq!((read.name(3), read.name(4)), ("he 3thtab", "The 4th tab"));
+        assert_eq!(Layout { names: layout.names.clone(), ..read }, layout);
+        let mut read = odd("/home/ada/work 5", "home//ada/work 5");
+        assert_eq!((read.folder(5), read.folder(6)), (None, Some("/home/ada/work 6")));
+        read.set_folder(5, "/home/ada/work 5".into());
+        assert_eq!(read, layout);
+        let mut read = odd("00000000000000000000000000000004", "0000000000000000000000000000000g");
+        assert_eq!(read.workspaces.insert(4, format!("{:032x}", 4)), None);
+        assert_eq!(read, layout);
+        // A letter that is none, as a file system can leave one.
+        let (mut bytes, name) = (layout.encode(), b"The 7th tab");
+        let at = bytes.windows(name.len()).position(|there| there == name).unwrap();
+        bytes[at] = 0xff;
+        assert_eq!(Layout::decode(&bytes).unwrap().name(7), "\u{fffd}he 7th tab");
+    }
+
+    /// What is added is added at the end, so that going back to the version
+    /// before costs nobody their tabs.
+    #[test]
+    fn of_a_later_version_what_is_known_is_read() {
+        let layout = full();
+        let mut bytes = layout.encode();
+        (bytes[4], bytes[0]) = (VERSION + 1, bytes[0].wrapping_add(4));
+        bytes.extend_from_slice(b"more");
+        let len = (bytes.len() - 4) as u32;
+        bytes[..4].copy_from_slice(&len.to_le_bytes());
+        let (read, whole) = Layout::read(&bytes).unwrap();
+        // No part is missing in what this version writes: it has none of a
+        // signal's words here.
+        assert_eq!((read.terminals(), read.name(8), read.profile(6)), (layout.terminals(), "The 8th tab", "claude@work"));
+        assert!(!whole || read == layout);
+    }
+
+    #[test]
+    fn splits_go_no_deeper_than_everybody_follows_and_deeper_ones_are_read() {
+        let mut layout = Layout::default();
+        layout.add(1);
+        let side = |id: u32| if id.is_multiple_of(2) { Side::Right } else { Side::Down };
+        let deep = (2..).find(|&id| {
             layout.add(id);
-            layout.programs.insert(id, program.to_owned());
+            let before = layout.clone();
+            let joined = layout.join(id, id - 1, side(id));
+            assert!(joined.is_ok() || layout == before);
+            joined.is_err()
+        });
+        assert_eq!(deep, Some(DEEPEST as u32 + 2));
+        assert_eq!(Layout::read(&layout.encode()), Some((layout.clone(), true)));
+        // As 0.61 let a command make them.
+        for id in DEEPEST as u32 + 2..=300 {
+            if id > DEEPEST as u32 + 2 {
+                layout.add(id);
+            }
+            layout.detach(id);
+            layout.insert(id, id - 1, side(id));
+        }
+        assert_eq!(Layout::read(&layout.encode()), Some((layout.clone(), true)));
+    }
+
+    /// Up to 0.22 a window named the agents it opened, and for long such a name
+    /// was taken for one of those. A person can choose it too.
+    #[test]
+    fn a_name_that_is_an_agents_too_stays() {
+        let mut layout = Layout::default();
+        for (id, (program, name)) in (1..).zip([("claude", "Claude Code"), ("codex", "Codex"), ("moonship", "Antigravity"), ("zsh", "Codex")]) {
+            layout.add(id);
+            layout.set_program(id, program.to_owned());
             layout.rename(id, name).unwrap();
         }
-        let layout = Layout::decode(&layout.encode()).unwrap();
-        assert_eq!((1..=6).map(|id| layout.name(id)).collect::<Vec<_>>(), ["", "", "", "The login page", "Codex", "Codex"]);
+        assert_eq!(Layout::decode(&layout.encode()), Some(layout));
     }
 
     #[test]
@@ -2942,8 +3115,11 @@ mod tests {
             for &(id, parent) in pairs {
                 w.u32(id).u32(parent);
             }
-            let mut rows = vec![Node::Terminal(1), Node::Terminal(2)];
-            assert!(Helpers::read(&mut Reader(&w.finish()[5..]), &mut rows).is_none(), "{pairs:?}");
+            let (mut rows, mut whole) = (vec![Node::Terminal(1), Node::Terminal(2)], true);
+            let helpers = Helpers::read(&mut Reader(&w.finish()[5..]), &mut rows, &mut whole).unwrap();
+            // What one of them says and can be stays, as 2 opened by 1 twice.
+            let fits = usize::from(pairs.contains(&(2, 1)));
+            assert_eq!((helpers.parents.len(), rows.len(), whole), (fits, 2 - fits, false), "{pairs:?}");
         }
     }
 }

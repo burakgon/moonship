@@ -105,20 +105,17 @@ impl Recent {
     }
 
     pub fn read(r: &mut Reader<'_>) -> Option<Self> {
-        let count = r.u32()? as usize;
-        if count > LIMIT {
-            return None;
-        }
+        let count = r.count(12)?;
         let mut seen = Self::default();
         for _ in 0..count {
-            let key = r.str()?;
-            let digest = r.bytes()?.try_into().ok()?;
-            let id = r.u32()?;
-            if !valid(&key) || id == 0 || seen.0.iter().any(|(old, _, _)| old == &key) {
-                return None;
+            let (key, digest, id) = (r.text()?, r.bytes()?, r.u32()?);
+            // One that cannot be costs no other.
+            let Ok(digest) = digest.try_into() else { continue };
+            if valid(&key) && id != 0 && !seen.0.iter().any(|(old, _, _)| old == &key) {
+                seen.0.push_back((key, digest, id));
             }
-            seen.0.push_back((key, digest, id));
         }
+        seen.0.drain(..seen.0.len().saturating_sub(LIMIT));
         Some(seen)
     }
 }

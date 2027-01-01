@@ -422,54 +422,37 @@ impl Open {
             }
         }
     }
+    /// What is open, and what was closed a moment ago. A program whose items
+    /// cannot be is left out alone.
     pub fn read(r: &mut Reader<'_>, with_receipts: bool) -> Option<Self> {
+        let keys = |r: &mut Reader<'_>, n: usize| (0..n).map(|_| r.bytes().map(|key| Key::try_from(key).ok())).collect::<Option<Option<Vec<Key>>>>();
         let mut out = Self::default();
         for _ in 0..r.u32()? {
-            let (id, revision, n) = (r.u32()?, r.u64()?, r.u32()? as usize);
-            if id == 0 || revision == 0 || !(1..=MAX_ITEMS).contains(&n) {
-                return None;
-            }
+            let (id, revision, n) = (r.u32()?, r.u64()?, r.count(28)?);
             let mut groups = BTreeMap::new();
             let mut remaining = MAX_ITEMS;
             for _ in 0..n {
-                let key = Source {
-                    pid: r.u32()? as Pid,
-                    started: r.u64()?,
-                    provider: Provider::read(r)?,
-                    thread: r.bytes()?.try_into().ok()?,
-                };
-                let count = r.u32()? as usize;
-                if key.pid <= 1 || count == 0 {
-                    return None;
-                }
-                remaining = remaining.checked_sub(count)?;
-                let items = (0..count)
-                    .map(|_| r.bytes()?.try_into().ok())
-                    .collect::<Option<BTreeSet<Key>>>()?;
-                if items.len() != count || groups.insert(key, items).is_some() {
-                    return None;
+                let (pid, started, provider) = (r.u32()? as Pid, r.u64()?, Provider::read(r));
+                let (thread, count) = (r.bytes()?, r.count(4)?);
+                let items = keys(r, count)?;
+                let (Some(provider), Ok(thread), Some(items)) = (provider, thread.try_into(), items) else { continue };
+                let items: BTreeSet<Key> = items.into_iter().collect();
+                if pid > 1 && !items.is_empty() && items.len() <= remaining {
+                    remaining -= items.len();
+                    groups.insert(Source { pid, started, provider, thread }, items);
                 }
             }
-            let pending = Pending {
-                revision,
-                groups,
-                says: waits::Words::new(),
-            };
-            if out.active.insert(id, pending).is_some() {
-                return None;
+            if id != 0 && revision != 0 && !groups.is_empty() {
+                out.active.insert(id, Pending { revision, groups, says: waits::Words::new() });
             }
         }
         if with_receipts {
             for _ in 0..r.u32()? {
-                let (id, n) = (r.u32()?, r.u32()? as usize);
-                if id == 0 || !(1..=RECENT).contains(&n) {
-                    return None;
-                }
-                let recent = (0..n)
-                    .map(|_| r.bytes()?.try_into().ok())
-                    .collect::<Option<VecDeque<Key>>>()?;
-                if out.closed.insert(id, recent).is_some() {
-                    return None;
+                let (id, n) = (r.u32()?, r.count(4)?);
+                let Some(mut recent) = keys(r, n)? else { continue };
+                recent.drain(..recent.len().saturating_sub(RECENT));
+                if id != 0 && !recent.is_empty() {
+                    out.closed.insert(id, recent.into());
                 }
             }
         }

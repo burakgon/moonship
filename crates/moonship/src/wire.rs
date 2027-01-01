@@ -1359,14 +1359,21 @@ impl<'a> Reader<'a> {
     pub fn str(&mut self) -> Option<String> {
         String::from_utf8(self.bytes()?.to_vec()).ok()
     }
+    /// A text that is kept for a person: one letter that is none costs itself.
+    pub fn text(&mut self) -> Option<String> {
+        Some(String::from_utf8_lossy(self.bytes()?).into_owned())
+    }
     pub fn strs(&mut self) -> Option<Vec<String>> {
-        let n = self.u32()? as usize;
-        // Never trust a count to size an allocation: each string costs at
-        // least four bytes, so a count beyond that is a lie.
-        if n > self.0.len() / 4 {
-            return None;
-        }
-        (0..n).map(|_| self.str()).collect()
+        (0..self.count(4)?).map(|_| self.str()).collect()
+    }
+    /// Many of [`Reader::text`].
+    pub fn texts(&mut self) -> Option<Vec<String>> {
+        (0..self.count(4)?).map(|_| self.text()).collect()
+    }
+    /// How many follow that take `least` bytes each. Never trust a count to
+    /// size an allocation: one beyond what is left is a lie.
+    pub fn count(&mut self, least: usize) -> Option<usize> {
+        Some(self.u32()? as usize).filter(|&n| n <= self.0.len() / least)
     }
     /// The message must have been read to its last byte.
     pub fn end<T>(self, value: T) -> Option<T> {

@@ -12,6 +12,10 @@ use crate::wire::{Reader, Writer};
 pub const QUESTION: usize = 16 << 10;
 pub const ANSWER: usize = 64 << 10;
 const RETAIN: usize = 64;
+
+/// The bytes that one of them takes at least: its numbers, and the lengths of
+/// its words.
+const LEAST: usize = 56;
 pub const ACTIVE: usize = 12;
 pub const DEPTH: u32 = 4;
 /// The agent of a conversation that is a Helper's, whichever agent it runs.
@@ -201,10 +205,7 @@ impl Turn {
     }
 
     pub fn read_all(r: &mut Reader) -> Option<Vec<Self>> {
-        let n = r.u32()? as usize;
-        if n > RETAIN {
-            return None;
-        }
+        let n = r.count(LEAST)?;
         let mut turns = Vec::new();
         for _ in 0..n {
             let (id, terminal, number, depth, flags) = (r.str()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?);
@@ -221,11 +222,13 @@ impl Turn {
                 6 => State::Paused,
                 7 => State::Clarified,
                 8 => State::Stopping,
-                _ => return None,
+                // One of a later version: what became of it is not known here.
+                _ => State::Failed,
             };
             let answer = r.str()?;
             turns.push(Self { id, terminal, number, depth, user, unread, ran, history_shortened, answers, question, state, answer });
         }
+        turns.drain(..turns.len().saturating_sub(RETAIN));
         Some(turns)
     }
 
