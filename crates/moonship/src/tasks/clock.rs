@@ -226,6 +226,11 @@ impl Clock {
 
     fn look(&mut self, now: i64) {
         let book = store::read();
+        // No task is told then, which is not that none is there: what runs goes
+        // on, and nothing is due. It is asked again at the next look.
+        if book.unread().is_some() {
+            return;
+        }
         let running: BTreeSet<String> = book.tasks.iter().filter(|t| super::run::running(&t.id)).map(|t| t.id.clone()).collect();
         // A run that ended without saying so: its process is gone.
         let ended: Vec<String> = if self.swept { self.running.difference(&running).cloned().collect() } else { book.tasks.iter().filter(|t| !running.contains(&t.id)).map(|t| t.id.clone()).collect() };
@@ -352,15 +357,22 @@ fn fold(task: &str, slot: i64, now: i64, end: End, why: &str, count: u32) {
     let _ = store::note(task, &run);
 }
 
-/// A run still said to go whose process is gone: ended by a restart of the
-/// computer, or by something that ended its process.
-/// False where it began too short a time ago to be settled yet: it is
-/// looked at again.
+/// Ends each run still said to go of a task of which none runs: a restart of
+/// the computer, or something else, ended its process. Another that was due
+/// meanwhile may stand behind it, as skipped for it.
+/// False where one began too short a time ago to be settled yet, or where they
+/// cannot be read now: they are looked at again.
 fn settle_lost(task: &str, now: i64) -> bool {
-    let Some(mut run) = store::history(task).pop() else { return true };
-    if !run.end.open() {
-        return true;
+    let Some(runs) = store::runs(task) else { return false };
+    let mut all = true;
+    for run in runs.into_iter().filter(|run| run.end.open()) {
+        all &= settle(task, run, now);
     }
+    all
+}
+
+/// The same of one of them.
+fn settle(task: &str, mut run: Run, now: i64) -> bool {
     if now - run.began < 60 {
         return false;
     }
@@ -705,3 +717,6 @@ mod tests {
         assert!(due(&mut once, &Utc, nine + DAY, false).is_empty());
     }
 }
+
+#[cfg(test)]
+mod reads_back;

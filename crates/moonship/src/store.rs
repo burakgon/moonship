@@ -17,7 +17,7 @@ use crate::restore::{self, beside};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, FileExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -284,6 +284,27 @@ impl Store {
         Err(Trouble::new(&self.path, Why::Busy).into())
     }
 
+    /// Puts `line` behind what it holds, without reading that or waiting for the
+    /// disk: for a history, each line of which says something by itself. What was
+    /// cut short before, as on a full disk, costs this one nothing, and where
+    /// this one does not fit nothing of it stays.
+    pub fn add_line(&self, line: &str) -> Result<(), String> {
+        let path = self.itself()?;
+        let _turn = self.take_turn(&path)?;
+        let failed = |e: io::Error| String::from(Trouble::new(&self.path, Why::Unwritten(words(&e))));
+        made_folder_of(&path).map_err(failed)?;
+        let mut file = File::options().read(true).append(true).create(true).mode(0o600).open(&path).map_err(failed)?;
+        let (before, mut last) = (file.metadata().map_err(failed)?.len(), *b"\n");
+        if before > 0 {
+            file.read_exact_at(&mut last, before - 1).map_err(failed)?;
+        }
+        let cut = if last == *b"\n" { "" } else { "\n" };
+        fall::step("add to", &path).and_then(|()| file.write_all(format!("{cut}{line}\n").as_bytes())).map_err(|e| {
+            let _ = file.set_len(before);
+            failed(e)
+        })
+    }
+
     /// Gives what it holds another name beside its own, which is told: for what
     /// reads as nothing, before it is begun anew.
     pub fn aside(&self) -> Result<PathBuf, Trouble> {
@@ -335,9 +356,7 @@ impl Store {
             path.ancestors().skip(1).find_map(|folder| File::open(folder).ok()).ok_or_else(|| trouble(Why::Away))?
         } else {
             let turn = turn_of(path, restore::path().as_deref().and_then(Path::parent));
-            if let Some(folder) = turn.parent() {
-                std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(failed)?;
-            }
+            made_folder_of(&turn).map_err(failed)?;
             File::options().read(true).write(true).create(true).truncate(false).mode(0o600).open(&turn).map_err(failed)?
         };
         let until = Instant::now() + TURN;
@@ -418,6 +437,11 @@ impl Store {
             let _ = restore::flush_folder(path);
         }
     }
+}
+
+/// The folder of `path` is there from then on, for the person alone.
+fn made_folder_of(path: &Path) -> io::Result<()> {
+    path.parent().map_or(Ok(()), |folder| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder))
 }
 
 /// What is written before it gets the name of `path`: beside it, out of sight
@@ -665,6 +689,32 @@ mod tests {
             were.push(this());
         }
         assert!(were[0] != were[1] && were[1] == were[2], "{were:?}");
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    #[test]
+    fn a_line_that_was_cut_short_costs_the_next_one_nothing() {
+        let lab = lab("lines");
+        let store = Store::new(lab.join("new/history"));
+        store.add_line("one").unwrap();
+        store.add_line("two").unwrap();
+        assert_eq!(holds(&store), "one\ntwo\n");
+        std::fs::write(store.path(), "one\ntw").unwrap();
+        store.add_line("three").unwrap();
+        assert_eq!(holds(&store), "one\ntw\nthree\n");
+        mode(store.path(), 0o400);
+        assert!(store.add_line("four").unwrap_err().contains("Cannot write"));
+        // As many at once as there are processes, with one that writes all of
+        // it anew between them.
+        mode(store.path(), 0o600);
+        std::thread::scope(|scope| {
+            for thread in 0..6 {
+                let store = &store;
+                scope.spawn(move || (0..20).for_each(|n| store.add_line(&format!("{thread}-{n}")).unwrap()));
+            }
+            (0..10).for_each(|_| store.change(|_| true, |held| Ok((New::Bytes([held.unwrap(), b"and\n"].concat()), ()))).unwrap());
+        });
+        assert_eq!(holds(&store).lines().filter(|line| line.contains('-')).count(), 120);
         std::fs::remove_dir_all(lab).unwrap();
     }
 

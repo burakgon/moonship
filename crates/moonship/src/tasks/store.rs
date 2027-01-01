@@ -9,8 +9,8 @@
 //! task of a kind it cannot read) is kept as it was and written back.
 use super::schedule::{Local, When};
 use crate::chat::js::J;
+use crate::store::{New, Store};
 use std::fs;
-use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -440,16 +440,16 @@ pub fn lock() -> Result<Locked, String> {
 }
 
 impl Locked {
-    /// Writes the book in the file's place: whole or not at all.
+    /// Writes the book in the file's place: whole or not at all, and on the
+    /// disk before anyone is told that it is kept.
     pub fn save(&self) -> Result<(), String> {
         let folder = folder().ok_or("Neither HOME nor MOONSHIP_RESTORE is set.")?;
         if self.book.unreadable {
             return Err(format!("The tasks file of this computer could not be read, so it is kept as it is: {}. Move it away to make tasks here again.", folder.join("tasks.json").display()));
         }
-        let part = folder.join("tasks.json.part");
-        let mut file = fs::OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(&part).map_err(|e| e.to_string())?;
-        file.write_all(self.book.text().as_bytes()).and_then(|()| file.sync_all()).map_err(|e| format!("Could not save the tasks: {e}"))?;
-        fs::rename(&part, folder.join("tasks.json")).map_err(|e| format!("Could not save the tasks: {e}"))
+        let text = self.book.text();
+        let reads = |bytes: &[u8]| std::str::from_utf8(bytes).is_ok_and(|text| !Book::parse(text).unreadable);
+        Store::new(folder.join("tasks.json")).change(reads, |_| Ok((New::Bytes(text.clone().into_bytes()), ())))
     }
 }
 
@@ -675,50 +675,49 @@ pub fn made(runs: &[Run]) -> Vec<&str> {
     were_in(runs).into_iter().filter(|workspace| !theirs.contains(workspace)).collect()
 }
 
-fn history_path(task: &str) -> Option<PathBuf> {
+/// The history of a task, one line for each time something was noted of a run.
+/// The clock and the run write it, in two processes.
+fn history_of(task: &str) -> Option<Store> {
     crate::projects::valid_id(task).then_some(())?;
-    Some(folder()?.join(task).join("history"))
+    Some(Store::new(folder()?.join(task).join("history")))
 }
 
 /// Notes a run as it stands now: a later line of the same run replaces an
 /// earlier one when read. The file is cut back to the newest runs now and
-/// then.
+/// then, where it reads: all runs of before are in it.
 pub fn note(task: &str, run: &Run) -> Result<(), String> {
-    let path = history_path(task).ok_or("This task has no place for its history.")?;
-    if let Some(parent) = path.parent() {
-        private_folder(parent)?;
-    }
-    let mut file = fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&path).map_err(|e| e.to_string())?;
-    file.write_all(format!("{}\n", run.json().text()).as_bytes()).map_err(|e| e.to_string())?;
-    drop(file);
-    if fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 512 << 10 {
-        let runs = history(task);
-        let keep: String = runs.iter().rev().take(RUNS).rev().map(|r| r.json().text() + "\n").collect();
-        cut_back(&path, &keep).map_err(|e| e.to_string())?;
+    let history = history_of(task).ok_or("This task has no place for its history.")?;
+    history.add_line(&run.json().text())?;
+    if fs::metadata(history.path()).is_ok_and(|meta| meta.len() > 512 << 10) {
+        history.change(
+            |bytes| !runs_in(bytes).is_empty(),
+            |held| {
+                let lines: String = runs_in(held.unwrap_or_default()).iter().map(|run| run.json().text() + "\n").collect();
+                Ok((New::Bytes(lines.into_bytes()), ()))
+            },
+        )?;
     }
     Ok(())
 }
 
-/// Puts `keep` in the place of a history: on the disk first, as all runs of
-/// before are in the file it replaces. A run that is only added leaves those
-/// where they are, and is not waited for.
-fn cut_back(path: &std::path::Path, keep: &str) -> std::io::Result<()> {
-    let part = path.with_extension("part");
-    fs::write(&part, keep).and_then(|()| crate::restore::place(&part, path))
-}
-
 /// A task's runs, oldest first, each as its last line says.
 pub fn history(task: &str) -> Vec<Run> {
-    let Some(text) = history_path(task).and_then(|path| fs::read_to_string(path).ok()) else { return Vec::new() };
+    runs(task).unwrap_or_default()
+}
+
+/// The same, and none where there are some that cannot be read now.
+pub fn runs(task: &str) -> Option<Vec<Run>> {
+    Some(runs_in(&history_of(task)?.read().ok()?.unwrap_or_default()))
+}
+
+/// The newest runs that these lines tell of. Each line is read by itself: one
+/// that a full disk cut, inside a letter too, costs no other.
+fn runs_in(bytes: &[u8]) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
-    for line in text.lines() {
-        let Some(run) = J::parse(line).as_ref().and_then(Run::read) else { continue };
-        match runs.iter().position(|r| r.id == run.id) {
-            Some(at) => {
-                if let Some(slot) = runs.get_mut(at) {
-                    *slot = run;
-                }
-            }
+    for line in bytes.split(|byte| *byte == b'\n') {
+        let Some(run) = J::parse(&String::from_utf8_lossy(line)).as_ref().and_then(Run::read) else { continue };
+        match runs.iter_mut().find(|known| known.id == run.id) {
+            Some(known) => *known = run,
             None => runs.push(run),
         }
     }
@@ -813,21 +812,6 @@ mod tests {
         // One that waits in a conversation's queue has met nothing yet.
         let waits = Run { waits: true, ..run("nightly", "") };
         assert_eq!(made(&[run("nightly", ""), run("nightly-2", ""), waits]), ["nightly-2"]);
-    }
-
-    #[test]
-    fn a_history_cut_back_is_on_the_disk_before_it_replaces_the_long_one() {
-        let dir = std::env::temp_dir().join(format!("moonship-history-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("history");
-        fs::write(&path, "one\ntwo\nthree\n").unwrap();
-        crate::restore::steps::taken();
-        cut_back(&path, "three\n").unwrap();
-        let folder = format!("flush {}", dir.file_name().unwrap().to_str().unwrap());
-        assert_eq!(crate::restore::steps::taken(), ["flush history.part", "rename history", &folder]);
-        assert_eq!((fs::read_to_string(&path).unwrap().as_str(), fs::read_dir(&dir).unwrap().count()), ("three\n", 1));
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

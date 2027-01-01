@@ -42,6 +42,8 @@ mod order;
 mod places;
 pub(crate) mod ports;
 pub(crate) mod progress;
+#[cfg(test)]
+pub(crate) mod reads_back;
 pub(crate) mod repositories;
 pub(crate) mod settings;
 pub(crate) mod tools;
