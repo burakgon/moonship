@@ -1,11 +1,20 @@
 # How cargo-nextest runs the tests: each is a program of its own, and many
-# wait for a clock, so twice as many at once as there are processors do no
-# harm. One that waits a real minute begins first; one that stands still for
-# four minutes is ended.
+# wait for a clock, so more at once than there are processors do no harm
+# (`-j 60` on 22 of them). The windows are drawn by the processors: 36 at once
+# keep those busy from the first minute to the last, and what waits for a
+# clock goes on beside them (1 January 2027). One that waits a real minute
+# begins first; one that stands still for four minutes is ended.
+[test-groups]
+windows = { max-threads = 36 }
+
 [profile.default]
 fail-fast = false
 slow-timeout = { period = "60s", terminate-after = 4 }
 
 [[profile.default.overrides]]
-filter = 'test(/a_page_that_is_not_there_yet_opens_once_it_is|a_follower_whose_words_wait_for_|the_words_of_a_run_that_ended_unseen_never_go_by_themselves/)'
+filter = 'test(/a_page_that_is_not_there_yet_opens_once_it_is|a_follower_whose_words_wait_for_|the_words_of_a_run_that_ended_unseen_never_go_by_themselves|the_repositorys_own_proxy_is_asked_for|what_was_said_in_a_closed_conversation_is_read_by_its_name|every_beginning_of_a_text_reads|what_ran_in_a_turn_of_a_chat_is_told_as_it_ends/)'
 priority = 100
+
+[[profile.default.overrides]]
+filter = 'binary(bridges)'
+test-group = 'windows'

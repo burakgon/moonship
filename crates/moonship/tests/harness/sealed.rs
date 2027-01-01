@@ -44,6 +44,10 @@ pub fn sealed(own: &Path, home: &Path) -> Vec<(&'static str, PathBuf)> {
             ("XDG_STATE_HOME", home.join(".local/state")),
             ("XDG_DATA_HOME", home.join(".local/share")),
             ("XDG_CACHE_HOME", home.join(".cache")),
+            // Where the processors draw the windows, each draws by itself:
+            // Mesa gives a window as many threads as there are processors,
+            // and with dozens of windows they only wait for each other.
+            ("LP_NUM_THREADS", "0".into()),
         ]);
     }
     all
