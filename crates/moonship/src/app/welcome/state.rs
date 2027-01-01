@@ -1,7 +1,8 @@
 //! What the Welcome page keeps of itself: whether it was closed, and the
 //! steps a person finished on it by a choice. One small file beside the
-//! window's restore file, written whole; a line it does not read is left
-//! out, never a reason to show the page again.
+//! window's restore file, written whole; a line it does not read stays in it
+//! and is no reason to show the page again, nor is a file that cannot be read.
+use crate::app::kept;
 use std::path::{Path, PathBuf};
 
 /// The steps, in their order on the page.
@@ -83,14 +84,14 @@ impl State {
         state
     }
 
-    pub fn text(&self) -> String {
+    /// The words of its two lines.
+    fn says(&self) -> (&'static str, String) {
         let shown = match self.shown {
             Shown::Never => "never",
             Shown::Open => "open",
             Shown::Closed => "closed",
         };
-        let chose: Vec<&str> = self.chose.iter().map(|step| step.word()).collect();
-        format!("# What Moonship's Welcome page keeps of itself.\nshown = {shown}\nchose = {}\n", chose.join(" "))
+        (shown, self.chose.iter().map(|step| step.word()).collect::<Vec<_>>().join(" "))
     }
 
     pub fn choose(&mut self, step: Step) -> bool {
@@ -105,16 +106,18 @@ impl State {
 
 /// The file: beside the window's restore file.
 pub fn path() -> Option<PathBuf> {
-    Some(crate::restore::path()?.with_file_name("welcome"))
+    kept::place("welcome")
 }
 
-pub fn read(path: &Path) -> State {
-    std::fs::read_to_string(path).map(|text| State::parse(&text)).unwrap_or_default()
+/// An error where there is one that cannot be read.
+pub fn read(path: &Path) -> Result<State, String> {
+    Ok(State::parse(&String::from_utf8_lossy(&kept::read(path)?.unwrap_or_default())))
 }
 
 /// Writes it whole: a new file renamed over the old one.
 pub fn write(path: &Path, state: &State) -> Result<(), String> {
-    crate::restore::write(path, state.text().as_bytes()).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    let (shown, chose) = state.says();
+    kept::set(path, "# What Moonship's Welcome page keeps of itself.", &[("shown", shown), ("chose", &chose)])
 }
 
 /// What a start finds of earlier ones, beside the page's own file.
@@ -149,11 +152,13 @@ pub fn shows_at_start(shown: Shown, before: Before, control: bool, remote: bool)
 /// where it shows.
 pub fn at_start(control: bool, remote: bool) -> bool {
     let (Some(path), Some(restore)) = (path(), crate::restore::path()) else { return false };
-    let mut state = read(&path);
+    let Ok(mut state) = read(&path) else { return false };
+    // What cannot be looked at now is not for that a new person's.
+    let there = |path: &Path| !path.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
     let before = Before {
-        release_read: restore.with_file_name("release-read").exists(),
-        restore: restore.exists() || restore.with_file_name("restore.projects").exists(),
-        settings: crate::settings::path().is_some_and(|settings| settings.exists()),
+        release_read: there(&restore.with_file_name("release-read")),
+        restore: there(&restore) || there(&restore.with_file_name("restore.projects")),
+        settings: crate::settings::path().is_some_and(|settings| there(&settings)),
     };
     let shows = shows_at_start(state.shown, before, control, remote);
     if shows && state.shown == Shown::Never {
@@ -183,9 +188,29 @@ mod tests {
     }
 
     #[test]
-    fn a_file_reads_back_as_written_and_what_it_does_not_know_is_left_out() {
+    fn the_page_is_open_or_closed_wherever_the_writing_of_that_ends() {
+        let closed = State { shown: Shown::Closed, chose: vec![Step::Look] };
+        kept::before_or_after(|| path().unwrap(), "shown = open\nalso = later\n", "shown = closed\nalso = later\nchose = look\n", || {
+            let _ = write(&path().unwrap(), &closed);
+        });
+    }
+
+    #[test]
+    fn a_file_reads_back_as_written_and_a_line_that_it_does_not_know_stays() {
         let state = State { shown: Shown::Closed, chose: vec![Step::OpenAs, Step::Look] };
-        assert_eq!(State::parse(&state.text()), state);
+        let path = std::env::temp_dir().join(format!("ms-welcome-{}", std::process::id()));
+        write(&path, &state).unwrap();
+        assert_eq!(read(&path), Ok(state.clone()));
+        // A line of a later version stays, and the words of this one beside it.
+        std::fs::write(&path, "shown = open\nalso = later\n").unwrap();
+        write(&path, &state).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "shown = closed\nalso = later\nchose = open-as look\n");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(read(&path).is_err() && write(&path, &state).is_err() && path.is_dir());
+        std::fs::remove_dir(&path).unwrap();
+        assert_eq!(read(&path), Ok(State::default()));
+        let _ = std::fs::remove_file(path.with_file_name(format!("ms-welcome-{}.lock", std::process::id())));
         let odd = "shown = closed\nchose = look bogus look agents\nshown\n= open\n\u{0}\nchose";
         assert_eq!(State::parse(odd), State { shown: Shown::Closed, chose: vec![Step::Agents, Step::Look] });
         assert_eq!(State::parse(""), State::default());

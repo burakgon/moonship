@@ -9,6 +9,7 @@
 use super::list::Action;
 use super::*;
 use crate::app::menus::Command;
+use crate::store::New;
 
 /// The height of a named row, of the foot's line, and the air between the
 /// first of them and the list, in points.
@@ -143,42 +144,33 @@ impl Rows {
 /// Where the pages used are kept, beside what else the list keeps: a line
 /// for each, by its word.
 fn used_path() -> Option<std::path::PathBuf> {
-    crate::restore::path().map(|path| path.with_file_name("pages-used"))
+    crate::app::kept::place("pages-used")
 }
 
-fn used_in(kept: &str) -> [bool; 2] {
-    Page::ALL.map(|page| kept.lines().any(|line| line.trim() == page.word()))
+fn used_in(kept: &[u8]) -> [bool; 2] {
+    Page::ALL.map(|page| kept.split(|byte| *byte == b'\n').any(|line| line.trim_ascii() == page.word().as_bytes()))
 }
 
 /// What is kept once `page` was used too: a line more, and every other as
 /// it was, also one of a page this version has not; none where it is there.
-fn used_with(kept: &str, page: Page) -> Option<String> {
-    let lines = kept.lines().map(str::trim).filter(|line| !line.is_empty());
-    (!used_in(kept)[page as usize]).then(|| lines.chain([page.word()]).map(|line| format!("{line}\n")).collect())
-}
-
-fn kept_used() -> String {
-    let kept = used_path().and_then(|path| crate::notifications::read_limited(&path, 4096)).unwrap_or_default();
-    String::from_utf8_lossy(&kept).into_owned()
+fn used_with(kept: &[u8], page: Page) -> Option<Vec<u8>> {
+    let end: &[u8] = if kept.is_empty() || kept.ends_with(b"\n") { b"" } else { b"\n" };
+    (!used_in(kept)[page as usize]).then(|| [kept, end, page.word().as_bytes(), b"\n"].concat())
 }
 
 /// The pages used before, in `Page::ALL`'s order. The tests never read the
 /// person's own.
 pub fn used() -> [bool; 2] {
-    if cfg!(test) { [false; 2] } else { used_in(&kept_used()) }
+    used_in(&used_path().and_then(|path| crate::app::kept::get(&path)).unwrap_or_default())
 }
 
 /// Keeps for good that a page was used: nothing takes it back. Another
 /// window of this computer may have kept the other meanwhile.
 pub fn keep_used(page: Page) {
-    if cfg!(test) {
-        return;
-    }
-    if let Some(path) = used_path()
-        && let Some(lines) = used_with(&kept_used(), page)
-        && let Err(reason) = crate::restore::write(&path, lines.as_bytes())
-    {
-        eprintln!("moonship: {}: {reason}", path.display());
+    let Some(path) = used_path() else { return };
+    let kept = crate::app::kept::store(path).change(|_| true, |held| Ok((used_with(held.unwrap_or_default(), page).map_or(New::Same, New::Bytes), ())));
+    if let Err(reason) = kept {
+        eprintln!("moonship: {reason}");
     }
 }
 
@@ -454,12 +446,17 @@ mod tests {
     #[test]
     fn a_page_used_is_kept_once_beside_every_line_that_is_there() {
         for (kept, used) in [("", [false, false]), ("tasks\n", [false, true]), ("pull-requests\ntasks\n", [true, true]), ("pull\nTasks \u{fffd}\n", [false, false])] {
-            assert_eq!(used_in(kept), used, "{kept:?}");
+            assert_eq!(used_in(kept.as_bytes()), used, "{kept:?}");
         }
-        assert_eq!(used_with("", Page::Tasks).as_deref(), Some("tasks\n"));
+        assert_eq!(used_with(b"", Page::Tasks).as_deref(), Some(&b"tasks\n"[..]));
         // A line of a page this version has not stays.
-        assert_eq!(used_with("tasks\nboards", Page::PullRequests).as_deref(), Some("tasks\nboards\npull-requests\n"));
-        assert_eq!(used_with("tasks\nboards\n", Page::Tasks), None);
+        assert_eq!(used_with(b"tasks\nboards\xff", Page::PullRequests).as_deref(), Some(&b"tasks\nboards\xff\npull-requests\n"[..]));
+        assert_eq!(used_with(b"tasks\nboards\n", Page::Tasks), None);
+    }
+
+    #[test]
+    fn a_page_more_costs_none_wherever_its_writing_ends() {
+        crate::app::kept::before_or_after(|| used_path().unwrap(), "pull-requests\nboards\n", "pull-requests\nboards\ntasks\n", || keep_used(Page::Tasks));
     }
 
     #[test]

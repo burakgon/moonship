@@ -3,6 +3,7 @@
 //! together stand, and what the Sidebar says of both.
 use super::*;
 use crate::app::computers::{Others, behind};
+use crate::store::New;
 use std::path::PathBuf;
 
 /// How long the connected computers with an older Moonship stay the same
@@ -56,7 +57,16 @@ impl Updates {
 
 /// Where the version is kept that the person wants no more offers of.
 fn put_away() -> Option<PathBuf> {
-    Some(crate::restore::path()?.with_file_name("computers-put-away"))
+    crate::app::kept::place("computers-put-away")
+}
+
+/// Keeps that it is this one.
+fn keep_away() {
+    if let Some(path) = put_away()
+        && let Err(reason) = crate::app::kept::store(path).change(|_| true, |_| Ok((New::Bytes(version!().into()), ())))
+    {
+        eprintln!("moonship: {reason}");
+    }
 }
 
 impl Fleet {
@@ -96,7 +106,7 @@ impl Fleet {
         if !updated.is_empty() && self.updates.over.is_some_and(|over| now.saturating_duration_since(over) < TOLD) {
             return Some(Others::Updated(updated));
         }
-        let away = *self.updates.away.get_or_insert_with(|| put_away().and_then(|path| std::fs::read_to_string(path).ok()).is_some_and(|version| version == version!()));
+        let away = *self.updates.away.get_or_insert_with(|| put_away().and_then(|path| crate::app::kept::get(&path)).is_some_and(|version| version == version!().as_bytes()));
         let left: Vec<String> = self.updates.offered.iter().filter(|name| !itself.contains(name)).cloned().collect();
         (!waits && !away && !left.is_empty()).then_some(Others::Behind(left))
     }
@@ -173,11 +183,7 @@ impl Viewer {
             _ => {
                 self.fleet.updates.round.clear();
                 self.fleet.updates.away = Some(true);
-                if let Some(path) = put_away()
-                    && let Err(e) = crate::restore::write(&path, version!().as_bytes())
-                {
-                    eprintln!("moonship: {}: {e}", path.display());
-                }
+                keep_away();
             }
         }
         // The pointer is on it: nobody is about to press a row.
@@ -208,6 +214,11 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_version_that_is_offered_no_more_is_this_one_or_the_last_wherever_its_writing_ends() {
+        crate::app::kept::before_or_after(|| put_away().unwrap(), "0.1.0", version!(), keep_away);
+    }
 
     #[test]
     fn that_one_is_updated_is_not_told_again_as_another_gets_its_first_moonship() {

@@ -52,7 +52,7 @@ pub(super) fn at_first_start() -> Option<WelcomeCard> {
 
 impl WelcomeCard {
     pub(super) fn new(step: Step) -> WelcomeCard {
-        let saved = state::path().map(|path| state::read(&path)).unwrap_or_default();
+        let saved = state::path().and_then(|path| state::read(&path).ok()).unwrap_or_default();
         WelcomeCard { page: Welcome::new(step, saved.clone()), saved, started: false, conversations: None, adding: None, installing: Vec::new(), begun: None, aside: false, pending: None, asked: Vec::new(), alerts: None, fonts: None }
     }
 }
@@ -128,10 +128,10 @@ impl Viewer {
         if card.page.state == card.saved {
             return;
         }
-        if let Some(path) = state::path()
-            && state::write(&path, &card.page.state).is_ok()
-        {
-            card.saved = card.page.state.clone();
+        match state::path().map(|path| state::write(&path, &card.page.state)) {
+            Some(Ok(())) => card.saved = card.page.state.clone(),
+            Some(Err(reason)) => eprintln!("moonship: {reason}"),
+            None => {}
         }
     }
 

@@ -65,16 +65,13 @@ pub struct Seeing {
 
 impl Seeing {
     fn path() -> Option<std::path::PathBuf> {
-        crate::restore::path().map(|path| path.with_file_name("list-view"))
+        crate::app::kept::place("list-view")
     }
 
     /// What the window before chose; all, where nothing was. The tests
     /// never read the person's own.
     pub fn load() -> Seeing {
-        if cfg!(test) {
-            return Seeing::default();
-        }
-        let text = Seeing::path().and_then(|path| crate::notifications::read_limited(&path, 4096)).unwrap_or_default();
+        let text = Seeing::path().and_then(|path| crate::app::kept::get(&path)).unwrap_or_default();
         Seeing::read(&String::from_utf8_lossy(&text))
     }
 
@@ -91,19 +88,13 @@ impl Seeing {
         seeing
     }
 
-    fn text(&self) -> String {
-        let on = |on: bool| if on { "on" } else { "off" };
-        format!("filter = {}\nhide-done = {}\nhide-empty = {}\n", self.filter.word(), on(self.hide_done), on(self.hide_empty))
-    }
-
     pub fn keep(&self) {
-        if cfg!(test) {
-            return;
-        }
+        let on = |on: bool| if on { "on" } else { "off" };
+        let says = [("filter", self.filter.word()), ("hide-done", on(self.hide_done)), ("hide-empty", on(self.hide_empty))];
         if let Some(path) = Seeing::path()
-            && let Err(reason) = crate::restore::write(&path, self.text().as_bytes())
+            && let Err(reason) = crate::app::kept::set(&path, "", &says)
         {
-            eprintln!("moonship: {}: {reason}", path.display());
+            eprintln!("moonship: {reason}");
         }
     }
 
@@ -818,5 +809,16 @@ impl Bar {
             Action::Put { how: How::Back, .. } => hint(NOT_DONE, Command::MarkDone),
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_list_shows_is_as_it_was_or_as_it_was_chosen_wherever_its_writing_ends() {
+        let chosen = || Seeing { hide_done: true, ..Seeing::load() }.keep();
+        crate::app::kept::before_or_after(|| Seeing::path().unwrap(), "filter = all\nlater = thing\n", "filter = all\nlater = thing\nhide-done = on\nhide-empty = off\n", chosen);
     }
 }

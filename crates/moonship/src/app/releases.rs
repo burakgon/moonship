@@ -1,5 +1,6 @@
 //! The same small Markdown subset backs the offline history and one
 //! release's preview. Remote text never supplies actions or destinations.
+use crate::store::New;
 use crate::{restore, update::Version};
 use std::sync::Arc;
 
@@ -127,37 +128,50 @@ pub(super) fn preview(version: Version, bytes: Option<Vec<u8>>) -> Preview {
 /// Whether this version came since the user was last told what is new. To
 /// whoever opens Moonship for the first time everything is.
 pub(super) fn unread() -> bool {
-    last_read().is_some_and(|version| version != version!())
+    last_read().is_some_and(|version| version.is_some_and(|version| version != version!().as_bytes()))
 }
 
-fn last_read() -> Option<String> {
-    std::fs::read_to_string(restore::path()?.with_file_name("release-read")).ok()
+/// Where the version is kept of which the user was told last what is new.
+fn path() -> Option<std::path::PathBuf> {
+    super::kept::place("release-read")
+}
+
+/// Which that is, if they were told. None where that cannot be read now.
+fn last_read() -> Option<Option<Vec<u8>>> {
+    path().and_then(|path| super::kept::read(&path).ok())
+}
+
+fn keep_read(version: &str) {
+    let Some(path) = path() else { return };
+    if let Err(reason) = super::kept::store(path).change(|_| true, |_| Ok((New::Bytes(version.into()), ()))) {
+        eprintln!("moonship: {reason}");
+    }
 }
 
 /// Remembers the version someone begins with. Up to 0.16 that was kept only
 /// once the notes had been read: whoever has Terminals or projects of such a
 /// version, but no word of it, has something to catch up on.
 pub(super) fn begin() {
-    let Some(path) = restore::path().filter(|_| last_read().is_none()) else { return };
+    let Some(path) = restore::path().filter(|_| last_read() == Some(None)) else { return };
     if path.exists() || path.with_file_name("restore.projects").exists() {
-        let _ = restore::write(&path.with_file_name("release-read"), b"before 0.17");
+        keep_read("before 0.17");
     } else {
         mark_read();
     }
 }
 
 pub(super) fn mark_read() {
-    if let Some(path) = restore::path() {
-        let _ = restore::write(
-            &path.with_file_name("release-read"),
-            version!().as_bytes(),
-        );
-    }
+    keep_read(version!());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_version_that_was_read_about_is_this_one_or_the_last_wherever_its_writing_ends() {
+        crate::app::kept::before_or_after(|| path().unwrap(), "0.1.0", version!(), mark_read);
+    }
 
     #[test]
     fn shipped_history_begins_with_this_build_and_round_trips_as_an_asset() {
