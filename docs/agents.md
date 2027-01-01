@@ -300,6 +300,8 @@ name = Work
 home = ~/.config/moonship/homes/claude-work
 ```
 
+Nothing starts as another account than the one you chose. Where a line that says whose it is does not read (`program`, `home`, `arguments` or `environment`), that profile starts nothing, and says which line of the file it is, until you correct it. The others go on. Where the whole file cannot be read, no agent starts until it can be, and nothing is written over it. A profile you removed is gone for the tabs and chats it had as well: a chat of it can still be read, and sends nothing.
+
 | To | Run |
 |---|---|
 | See what each plan has left | `moonship usage` |

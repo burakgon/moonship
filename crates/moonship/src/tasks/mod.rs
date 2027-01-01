@@ -493,7 +493,10 @@ pub fn barred(profile: &str, may: May) -> Option<String> {
         return None;
     }
     let profiles = crate::profiles::read();
-    let found = profiles.list.iter().find(|p| p.id() == profile)?;
+    let found = profiles.of(profile)?;
+    if let Err(why) = found.reads() {
+        return Some(why);
+    }
     let variables = crate::settings::words(&found.environment).unwrap_or_default();
     let names: Vec<&str> = variables.iter().filter_map(|w| w.split_once('=').map(|(name, _)| name)).collect();
     barred_by(found.agent, &found.arguments, &names, may)

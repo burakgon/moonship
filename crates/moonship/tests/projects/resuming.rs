@@ -859,3 +859,38 @@ fn a_chat_that_cannot_be_opened_is_left_as_it_is() {
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
     }
 }
+
+#[test]
+fn a_chat_whose_profile_starts_nothing_is_read_and_says_nothing_to_another_account() {
+    let host = Host::new();
+    let orbit = host.0.join("Orbit");
+    fs::create_dir(&orbit).unwrap();
+    let orbit = orbit.canonicalize().unwrap();
+    let orbit = orbit.to_str().unwrap();
+    let ran = host.0.join("ran");
+    host.install("bin/gemini", &format!("#!/bin/sh\necho \"$WHOSE\" >> '{}'\nexec /bin/sleep 600\n", ran.display()));
+    assert_eq!(host.ok(&["profiles", "add", "gemini", "Work"]), "gemini@work");
+    host.ok(&["profiles", "set", "gemini@work", "variable", "WHOSE=work"]);
+    let file = host.ok(&["profiles"]).lines().next().unwrap().trim_start_matches("# ").to_owned();
+    let whole = fs::read_to_string(&file).unwrap();
+    chat_journal(&host.0, orbit, GEMINI, "gemini", "g-1", &[(true, "Theirs"), (false, "An answer")], 1_797_000_500_000, r#","through":"gemini@work""#);
+    fs::write(host.0.join("state/trusted"), format!("{orbit}\n")).unwrap();
+    let at = format!("line {} of ", whole.lines().count());
+    for (text, why) in [(whole.replace("WHOSE=work", "1A=x"), at.as_str()), (String::new(), "Its profile gemini@work was removed.")] {
+        fs::write(&file, text).unwrap();
+        let terminal = integer(&host.ok(&["projects", "resume", "gemini", GEMINI]), "terminal").to_string();
+        let read = || String::from_utf8_lossy(&host.run(&["chat", "read", &terminal, "--json"]).stdout).into_owned();
+        until(|| read().contains("An answer"));
+        let sent = host.run(&["chat", "send", &terminal, "More"]);
+        let said = || format!("{sent:?}{}", read());
+        until(|| said().contains(why));
+        assert!(!ran.exists(), "{}", said());
+        host.ok(&["close", &terminal]);
+        until(|| !host.ok(&["projects", "conversations"]).contains(r#""running":true"#));
+    }
+    // And through it again once it reads.
+    fs::write(&file, &whole).unwrap();
+    let terminal = integer(&host.ok(&["projects", "resume", "gemini", GEMINI]), "terminal").to_string();
+    host.ok(&["chat", "send", &terminal, "More"]);
+    until(|| fs::read_to_string(&ran).is_ok_and(|ran| ran == "work\n"));
+}

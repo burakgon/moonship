@@ -1170,7 +1170,7 @@ fn no_other_account_is_ever_taken() {
     claude.falls_asleep();
     std::fs::write(ms.dir.join("config/profiles"), "").unwrap();
     ms.ok(&["wake", &claude.id]);
-    claude.tells("error", "It did not wake: Its profile was removed.", 4, "Its profile was removed.");
+    claude.tells("error", "It did not wake: Its profile claude@work was removed.", 4, "Its profile claude@work was removed.");
     assert_eq!(starts(&ms).len(), 2);
     works_at(&ms, "homes/work");
     claude.wakes(3);

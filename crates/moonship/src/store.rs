@@ -123,6 +123,45 @@ impl From<Trouble> for String {
     }
 }
 
+/// Whether nothing is at `path`. An error where that cannot be told, as where
+/// what leads there is a link to a disk that is away.
+pub fn absent(path: &Path) -> Result<bool, Why> {
+    for part in path.ancestors() {
+        match part.symlink_metadata() {
+            Ok(meta) if meta.is_symlink() && part.metadata().is_err() => return Err(Why::Away),
+            Ok(_) => return Ok(part != path),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(Why::Unread(words(&e))),
+        }
+    }
+    Ok(true)
+}
+
+/// What a file of lines holds, as text: a byte that is none stands as one
+/// letter, which no line of Moonship's has.
+pub fn text_of(held: Option<&[u8]>) -> String {
+    String::from_utf8_lossy(held.unwrap_or_default()).into_owned()
+}
+
+/// The lines of `text`, each as it is, also where it ends as on Windows.
+pub fn lines_of(text: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    lines.pop_if(|last| last.is_empty());
+    lines
+}
+
+/// `text` as it is to be written over `held`: a line in which a byte is no text
+/// keeps that byte where nobody changed the line.
+pub fn bytes_of(text: &str, held: Option<&[u8]>) -> Vec<u8> {
+    let held = held.unwrap_or_default();
+    let mut odd: Vec<&[u8]> = held.split(|byte| *byte == b'\n').filter(|line| std::str::from_utf8(line).is_err()).collect();
+    let lines: Vec<&[u8]> = text.split('\n').map(|line| match odd.iter().position(|odd| String::from_utf8_lossy(odd) == line) {
+        Some(at) => odd.remove(at),
+        None => line.as_bytes(),
+    }).collect();
+    lines.join(&b'\n')
+}
+
 /// The system's own words, without the number it gives them.
 pub fn words(e: &io::Error) -> String {
     let said = e.to_string();
@@ -218,22 +257,12 @@ impl Store {
     /// keeps such files in a folder of their own, and a link that is written
     /// over is one they have no more.
     fn itself(&self) -> Result<PathBuf, Trouble> {
-        let trouble = |why| Err(Trouble::new(&self.path, why));
         match self.path.canonicalize() {
             Ok(path) => return Ok(path),
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return trouble(Why::Unread(words(&e))),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(Trouble::new(&self.path, Why::Unread(words(&e)))),
             Err(_) => {}
         }
-        // There is none, unless what is nearest to it on the way is a link that
-        // leads nowhere now.
-        for part in self.path.ancestors() {
-            match part.symlink_metadata() {
-                Ok(meta) if meta.is_symlink() && part.metadata().is_err() => return trouble(Why::Away),
-                Ok(_) => break,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return trouble(Why::Unread(words(&e))),
-            }
-        }
+        absent(&self.path).map_err(|why| Trouble::new(&self.path, why))?;
         let (folder, name) = (self.path.parent(), self.path.file_name());
         let folder = folder.and_then(|folder| folder.canonicalize().ok());
         Ok(folder.zip(name).map_or_else(|| self.path.clone(), |(folder, name)| folder.join(name)))

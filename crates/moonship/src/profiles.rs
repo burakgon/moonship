@@ -18,12 +18,20 @@
 //! started where its plan is used up (`fallback`), whether pickers leave it
 //! out (`hidden`), and the colour it is marked with wherever it is named.
 //! None of these changes what a start runs.
+//!
+//! Nothing is ever started as another account than the one that was meant.
+//! Where a line that says whose it is does not read, its profile is there and
+//! starts nothing, and says which line; where the whole file does not, none
+//! does. A profile that is not there any more is not its agent as installed.
 
 use crate::agents::{Agent, OFFERED};
+use crate::store::{New, Store, Trouble, bytes_of, lines_of, text_of};
 use std::path::{Path, PathBuf};
 
 pub mod access;
 pub mod elsewhere;
+#[cfg(test)]
+mod kept;
 
 /// What a profile may say, in the order the file is written in.
 pub const KEYS: [&str; 10] = ["name", "program", "home", "arguments", "environment", "model", "effort", "fallback", "hidden", "colour"];
@@ -72,15 +80,26 @@ pub struct Profile {
     pub hidden: String,
     /// The colour it is marked with, one of `COLOURS`; none for no mark.
     pub colour: String,
+    /// The first of its lines that says as whom its agent starts (`WHOSE`) and
+    /// does not read. It starts nothing until that line does.
+    pub unread: Option<Problem>,
 }
 
-/// A line of the file not understood: its number, and why.
+/// What says as whom an agent starts, and with what.
+const WHOSE: [&str; 5] = ["program", "home", "arguments", "environment", "secret"];
+
+/// A line of the file not understood: its number, and why. The number is none
+/// (0) where it is the whole file, which could not be read.
 pub type Problem = (usize, String);
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Profiles {
     pub list: Vec<Profile>,
     pub problems: Vec<Problem>,
+    /// Why the file could not be read, where that is so. Nobody knows what it
+    /// says then: each agent is there by itself and starts nothing, and that is
+    /// what any profile named is ([`Profiles::find`]).
+    pub unread: Option<String>,
 }
 
 /// What a start through a profile runs. Its program and the words it adds
@@ -146,7 +165,7 @@ pub fn told(agent: Agent) -> Told {
 /// through starts with, where that says one.
 pub fn effort(agent: Agent) -> Option<String> {
     let (id, all) = (told(agent).profile, read());
-    let profile = if id.is_empty() { all.alone(agent, "") } else { all.of(&id) };
+    let profile = if id.is_empty() { all.alone(agent, "").ok().flatten() } else { all.of(&id) };
     profile.map(|profile| profile.effort.clone()).filter(|effort| !effort.is_empty())
 }
 
@@ -162,7 +181,14 @@ pub fn needed(agent: Agent) -> Result<PathBuf, String> {
     if let Some(away) = away(agent) {
         return Err(away.why);
     }
-    told(agent).program.or_else(|| agent.program()).ok_or_else(|| format!("{} is not installed on this computer.", agent.title()))
+    let told = told(agent);
+    // A chat that was opened to be read has the name alone ([`Profiles::gives`]),
+    // and begins anew with all of it once that is there again.
+    if !told.profile.is_empty() && std::env::var_os(KEEP).is_none() {
+        let title = read().known(&told.profile).map_or(told.profile, |profile| profile.title());
+        return Err(format!("{title} can start again now: close this conversation and open it again."));
+    }
+    told.program.or_else(|| agent.program()).ok_or_else(|| format!("{} is not installed on this computer.", agent.title()))
 }
 
 /// A profile that nothing goes through now, and why, in a person's words.
@@ -172,16 +198,11 @@ pub struct Away {
     pub why: String,
 }
 
-/// The profile of `agent` that this program's Terminal goes through, where that
-/// was removed or cannot be read: asked anew each time, as it may be there
-/// again.
+/// The profile of `agent` that this program's Terminal goes through, where
+/// nothing does now: asked anew each time, as it may be there again.
 pub fn away(agent: Agent) -> Option<Away> {
-    let id = Some(told(agent).profile).filter(|id| id.contains('@'))?;
-    let why = match path().map(|path| crate::store::Store::new(path).read()) {
-        Some(Err(trouble)) => format!("Its profile {id} cannot be read now: {}.", trouble.reason()),
-        Some(Ok(Some(text))) if Profiles::parse(&String::from_utf8_lossy(&text)).of(&id).is_some() => return None,
-        _ => was_removed(&id),
-    };
+    let id = told(agent).profile;
+    let why = read().away(&id)?;
     Some(Away { id, why })
 }
 
@@ -257,6 +278,7 @@ impl Profile {
             fallback: String::new(),
             hidden: String::new(),
             colour: String::new(),
+            unread: None,
         }
     }
 
@@ -298,7 +320,7 @@ impl Profile {
 
     /// Whether it starts the agent just as it is installed.
     pub fn plain(&self) -> bool {
-        [&self.program, &self.home, &self.arguments, &self.environment, &self.secret, &self.model, &self.effort].iter().all(|said| said.is_empty())
+        self.unread.is_none() && [&self.program, &self.home, &self.arguments, &self.environment, &self.secret, &self.model, &self.effort].iter().all(|said| said.is_empty())
     }
 
     /// The program it runs in place of the one found.
@@ -332,9 +354,23 @@ impl Profile {
         names
     }
 
-    /// Why its agent does not start: without the values of `unkept` it
-    /// would sign in as another.
+    /// Why nobody knows as whom its agent starts: a line that says so does not
+    /// read, or the whole file.
+    pub fn reads(&self) -> Result<(), String> {
+        match &self.unread {
+            None => Ok(()),
+            Some((0, why)) => Err(why.clone()),
+            Some((line, why)) => {
+                let file = path().map(|path| crate::projects::tools::tilde(&path)).unwrap_or_default();
+                Err(format!("{} starts nothing: line {line} of {file} does not read ({why}). Correct it there or on the Agents page.", self.title()))
+            }
+        }
+    }
+
+    /// Why its agent does not start: a line of it does not read, or without
+    /// the values of `unkept` it would sign in as another.
     pub fn whole(&self) -> Result<(), String> {
+        self.reads()?;
         let unkept = self.unkept();
         let (has, them) = match unkept.len() {
             0 => return Ok(()),
@@ -475,7 +511,8 @@ pub fn slug_for(name: &str, taken: &[&str]) -> String {
 
 /// Why `value` cannot be what `key` says of a profile of `agent`.
 pub fn check(agent: Agent, key: &str, value: &str) -> Result<(), String> {
-    if value.chars().any(char::is_control) {
+    // A byte that is no text was read as the last of these.
+    if value.chars().any(|c| c.is_control() || c == '\u{fffd}') {
         return Err(format!("{key} is one line of plain text"));
     }
     match key {
@@ -510,6 +547,21 @@ pub fn check(agent: Agent, key: &str, value: &str) -> Result<(), String> {
         _ if KEYS.contains(&key) => Ok(()),
         _ => Err(no_key(key)),
     }
+}
+
+/// What is said of a profile that is not there.
+fn gone(id: &str) -> String {
+    format!("There is no profile called {id} on this computer.")
+}
+
+/// The id in a heading. None as well where that is not closed: it begins a
+/// profile all the same, so that what follows it is not the one's before it.
+fn heading(line: &str) -> Option<&str> {
+    line.trim().strip_prefix('[')?.strip_suffix(']').map(str::trim)
+}
+
+fn begins(line: &str) -> bool {
+    line.trim_start().starts_with('[')
 }
 
 /// What a request reads that names `key`, which no profile has.
@@ -607,6 +659,12 @@ pub fn named(id: &str) -> Option<(Agent, &str)> {
 }
 
 impl Profiles {
+    /// Those of a file that could not be read, and why.
+    fn none_reads(why: String) -> Profiles {
+        let list = OFFERED.map(|agent| Profile { unread: Some((0, why.clone())), ..Profile::new(agent, "") }).into();
+        Profiles { list, problems: Vec::new(), unread: Some(why) }
+    }
+
     /// The profiles a file's text gives. A line that is not understood is a
     /// problem, told with its number, and the rest still counts.
     pub fn parse(text: &str) -> Profiles {
@@ -619,10 +677,12 @@ impl Profiles {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let problem = if let Some(id) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            let problem = if begins(line) {
                 began = true;
                 at = None;
-                match named(id.trim()) {
+                let id = heading(line).unwrap_or(line);
+                match named(id) {
+                    None if heading(line).is_none() => format!("a heading ends with a bracket, as [claude@work]: {line:?}"),
                     None => format!("not a profile: {id:?}; one is an agent ({}), alone or with @ and a name of small letters and digits", OFFERED.map(Agent::name).join(", ")),
                     Some((agent, slug)) if profiles.find(agent, slug).is_some() => format!("{id} is there twice"),
                     Some((agent, slug)) => {
@@ -634,15 +694,19 @@ impl Profiles {
             } else if !began {
                 "a profile begins with its heading, as [claude] or [claude@work]".to_owned()
             } else {
-                match (line.split_once('='), at) {
-                    // Under a heading that was not understood: told once, there.
-                    (_, None) => continue,
-                    (None, _) => format!("not a line of a profile: {line:?}; one is a name, =, and a value"),
-                    (Some((key, value)), Some(at)) => match profiles.list[at].set(key.trim(), value.trim()) {
-                        Ok(()) => continue,
-                        Err(problem) => problem,
-                    },
+                // Under a heading that was not understood: told once, there.
+                let Some(profile) = at.and_then(|at| profiles.list.get_mut(at)) else { continue };
+                // A key that a later Moonship writes is no reason to start
+                // nothing; what says nothing at all may be of any.
+                let (whose, read) = match line.split_once('=') {
+                    Some((key, value)) => (WHOSE.contains(&key.trim()), profile.set(key.trim(), value.trim())),
+                    None => (true, Err(format!("not a line of a profile: {line:?}; one is a name, =, and a value"))),
+                };
+                let Err(problem) = read else { continue };
+                if whose {
+                    profile.unread.get_or_insert_with(|| (number + 1, problem.clone()));
                 }
+                problem
             };
             profiles.problems.push((number + 1, problem));
         }
@@ -650,7 +714,14 @@ impl Profiles {
     }
 
     fn find(&self, agent: Agent, slug: &str) -> Option<&Profile> {
-        self.list.iter().find(|profile| profile.agent == agent && profile.slug == slug)
+        self.list.iter().find(|profile| profile.agent == agent && (profile.slug == slug || self.unread.is_some()))
+    }
+
+    /// That every folder a profile has `agent` keep its own in is known, or
+    /// why not. Nothing is taken out of a folder before that because no
+    /// profile seems to have it.
+    pub fn sure(&self, agent: Agent) -> Result<(), String> {
+        self.list.iter().filter(|profile| profile.agent == agent).try_for_each(Profile::reads)
     }
 
     /// The profile an id names.
@@ -667,8 +738,10 @@ impl Profiles {
 
     /// Whose sign-in each of `offered` uses: the first of them whose agent
     /// keeps its own in the same folder, the agent's usual one included.
+    /// Of one that does not read, that is nobody's.
     fn signs_in<'a>(offered: &'a [Profile], profile: &'a Profile) -> &'a Profile {
-        offered.iter().find(|first| first.agent == profile.agent && first.keeps() == profile.keeps()).unwrap_or(profile)
+        let same = |first: &&Profile| first.agent == profile.agent && first.keeps() == profile.keeps() && [*first, profile].iter().all(|one| one.unread.is_none());
+        offered.iter().find(same).unwrap_or(profile)
     }
 
     /// Which of `offered` a profile is one reading of its plan with: the
@@ -676,7 +749,7 @@ impl Profiles {
     /// signed in aside, which follows from the rest.
     fn reads_as<'a>(offered: &'a [Profile], profile: &'a Profile) -> &'a Profile {
         let kept = |profile: &Profile| crate::usage::kept_as(profile.agent, &profile.variables(), "");
-        offered.iter().find(|first| first.agent == profile.agent && kept(first) == kept(profile)).unwrap_or(profile)
+        offered.iter().find(|first| first.agent == profile.agent && kept(first) == kept(profile) && [*first, profile].iter().all(|one| one.unread.is_none())).unwrap_or(profile)
     }
 
     /// Every profile of the agents in `installed`, in the agents' order and
@@ -703,19 +776,22 @@ impl Profiles {
         homes
     }
 
-    /// Whether `id` is a profile a person made that is not there any more.
-    pub fn gone(&self, id: &str) -> bool {
-        id.contains('@') && self.of(id).is_none()
+    /// Why nothing goes through the profile `id` now, in a person's words: it was
+    /// removed, or what says as whom its agent starts does not read.
+    pub fn away(&self, id: &str) -> Option<String> {
+        if id.is_empty() {
+            return None;
+        }
+        self.known(id).map_or_else(|| Some(was_removed(id)), |profile| profile.whole().err())
     }
 
     /// What a chat gets that is opened again through the profile `id`: all that
-    /// this says, or its name alone where it is gone, which starts nothing
-    /// ([`needed`]).
+    /// this says, or its name alone where it starts nothing ([`needed`]).
     pub fn gives(&self, id: &str) -> Vec<(String, String)> {
         match self.of(id) {
-            Some(profile) => profile.environment(),
+            Some(profile) if profile.whole().is_ok() => profile.environment(),
             None if !id.contains('@') => Vec::new(),
-            None => vec![(VARIABLE.to_owned(), id.to_owned())],
+            _ => vec![(VARIABLE.to_owned(), id.to_owned())],
         }
     }
 
@@ -733,7 +809,8 @@ impl Profiles {
     /// the agent, its program (empty where it is not installed), the model
     /// the profile starts with, then each variable its environment adds.
     pub fn runs(&self, id: &str) -> Result<String, String> {
-        let profile = self.offered(&OFFERED).into_iter().find(|profile| profile.id() == id).ok_or_else(|| format!("There is no profile called {id} on this computer."))?;
+        let profile = self.known(id).ok_or_else(|| gone(id))?;
+        profile.reads()?;
         let program = profile.runs().or_else(|| profile.agent.program()).map(|program| program.to_string_lossy().into_owned()).unwrap_or_default();
         let variables = profile.variables().into_iter().map(|(name, value)| format!("{name}={value}"));
         Ok([profile.agent.name().to_owned(), program, profile.model.clone()].into_iter().chain(variables).map(|line| line + "\n").collect())
@@ -741,10 +818,15 @@ impl Profiles {
 
     /// The profile `agent` goes through where it is named alone: that of
     /// the Terminal that opens it where it is one of the same agent's, else
-    /// its own where the file changes how it starts.
-    pub fn alone(&self, agent: Agent, opener: &str) -> Option<&Profile> {
+    /// its own where the file changes how it starts. An error where that
+    /// Terminal's is not there any more: the agent's own is another account.
+    pub fn alone(&self, agent: Agent, opener: &str) -> Result<Option<&Profile>, String> {
+        let opens = self.of(opener).filter(|profile| profile.agent == agent);
+        if opens.is_none() && named(opener).is_some_and(|(of, slug)| of == agent && !slug.is_empty()) {
+            return Err(gone(opener));
+        }
         let own = || self.find(agent, "").filter(|profile| !profile.plain());
-        self.of(opener).filter(|profile| profile.agent == agent && !(profile.slug.is_empty() && profile.plain())).or_else(own)
+        Ok(opens.filter(|profile| !(profile.slug.is_empty() && profile.plain())).or_else(own))
     }
 
     /// The profile a start of `argv` goes through, and what it runs then.
@@ -764,14 +846,15 @@ impl Profiles {
             Ok(Start { id: profile.id(), extras: extras.to_owned(), argv, env: profile.environment_with(extras), home: profile.lives(), keeps: profile.keeps() })
         };
         if let Some(through) = through {
-            if self.gone(through.profile) {
-                // Never in another account. A chat that is there is opened all
-                // the same, to be read.
-                let opens = argv.windows(2).any(|words| words[0] == "chat" && matches!(words[1].as_str(), "--open" | "--begin"));
-                let alone = || Start { id: through.profile.to_owned(), extras: through.extras.to_owned(), argv: argv.to_vec(), env: self.gives(through.profile), home: None, keeps: None };
-                return if opens { Ok(Some(alone())) } else { Err(was_removed(through.profile)) };
-            }
-            return self.kept(through).map(|profile| started(&profile, argv.to_vec(), through.extras)).transpose();
+            let start = match self.kept(through) {
+                None if through.profile.contains('@') => Err(was_removed(through.profile)),
+                profile => profile.map(|profile| started(&profile, argv.to_vec(), through.extras)).transpose(),
+            };
+            // Never in another account. A chat that is there is opened all the
+            // same, to be read.
+            let opens = argv.windows(2).any(|words| words[0] == "chat" && matches!(words[1].as_str(), "--open" | "--begin"));
+            let alone = || Start { id: through.profile.to_owned(), extras: through.extras.to_owned(), argv: argv.to_vec(), env: self.gives(through.profile), home: None, keeps: None };
+            return start.or_else(|why| if opens { Ok(Some(alone())) } else { Err(why) });
         }
         let Some(first) = argv.first() else { return Ok(None) };
         // `agent:` says that the words after it are Moonship's, as a chat's are.
@@ -787,8 +870,8 @@ impl Profiles {
             return if form == Form::Agent { Err(format!("{word} is no agent: one is {}.", OFFERED.map(Agent::name).join(", "))) } else { Ok(None) };
         };
         let found = match slug {
-            Some(slug) => Some(self.find(agent, slug).filter(|_| !slug.is_empty()).ok_or_else(|| format!("There is no profile called {word} on this computer."))?),
-            None => self.alone(agent, opener),
+            Some(slug) => Some(self.find(agent, slug).filter(|_| !slug.is_empty()).ok_or_else(|| gone(word))?),
+            None => self.alone(agent, opener)?,
         };
         let rest = &argv[1..];
         if form == Form::Plain {
@@ -975,34 +1058,62 @@ impl Profile {
     }
 }
 
+
+/// Where the heading of the profile `id` stands in `lines`, and the one of the
+/// next, or the end.
+fn section(lines: &[&str], id: &str) -> Option<(usize, usize)> {
+    let at = lines.iter().position(|line| heading(line) == Some(id))?;
+    let next = lines[at + 1..].iter().position(|line| begins(line));
+    Some((at, next.map_or(lines.len(), |next| at + 1 + next)))
+}
+
+/// Whether `line` says `key`.
+fn says(line: &str, key: &str) -> bool {
+    !line.trim_start().starts_with('#') && line.split_once('=').is_some_and(|(name, _)| name.trim() == key)
+}
+
+/// What the profile `id` of `text` says of `key`, for who changes a part of
+/// that. An error where the line does not read: the rest of it would be lost.
+fn said(text: &str, id: &str, key: &str) -> Result<String, String> {
+    let (agent, _) = named(id).ok_or_else(|| format!("not a profile: {id:?}"))?;
+    let lines = lines_of(text);
+    let line = section(&lines, id).and_then(|(at, end)| lines[at + 1..end].iter().rfind(|line| says(line, key)));
+    let value = line.and_then(|line| line.split_once('=')).map_or("", |(_, value)| value.trim());
+    check(agent, key, value).map(|()| value.to_owned())
+}
+
 /// `text` with `key` of the profile `id` saying `value`; an empty value
-/// takes the line away. Every other line stays as the person wrote it.
+/// takes the line away. Where a person wrote several, the last is the one that
+/// counts: that is changed, and the others go. Every other line stays as it is.
 pub fn with(text: &str, id: &str, key: &str, value: &str) -> Result<String, String> {
     let (agent, _) = named(id).ok_or_else(|| format!("not a profile: {id:?}"))?;
     check(agent, key, value)?;
-    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let heading = |line: &str| line.trim().strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).map(|id| id.trim().to_owned());
-    let line = format!("{key} = {value}");
-    match lines.iter().position(|line| heading(line).as_deref() == Some(id)) {
+    let (title, line) = (format!("[{id}]"), format!("{key} = {value}"));
+    let mut lines = lines_of(text);
+    match section(&lines, id) {
         None if value.is_empty() => {}
         None => {
             if lines.last().is_some_and(|last| !last.trim().is_empty()) {
-                lines.push(String::new());
+                lines.push("");
             }
-            lines.extend([format!("[{id}]"), line]);
+            lines.extend([title.as_str(), line.as_str()]);
         }
-        Some(at) => {
-            let end = lines[at + 1..].iter().position(|line| heading(line).is_some()).map_or(lines.len(), |next| at + 1 + next);
-            let says = |line: &String| line.split_once('=').is_some_and(|(name, _)| name.trim() == key) && !line.trim_start().starts_with('#');
-            match (lines[at + 1..end].iter().position(says).map(|found| at + 1 + found), value.is_empty()) {
-                (Some(found), true) => drop(lines.remove(found)),
-                (Some(found), false) => lines[found] = line,
-                (None, true) => {}
-                // After the profile's last line that says something.
-                (None, false) => {
-                    let last = lines[at..end].iter().rposition(|line| !line.trim().is_empty()).map_or(at, |last| at + last);
-                    lines.insert(last + 1, line);
+        Some((at, end)) => {
+            let mut all: Vec<usize> = (at + 1..end).filter(|n| says(lines[*n], key)).collect();
+            match all.last().copied() {
+                _ if value.is_empty() => {}
+                Some(last) => {
+                    lines[last] = &line;
+                    all.pop();
                 }
+                // After the profile's last line that says something.
+                None => {
+                    let last = lines[at..end].iter().rposition(|line| !line.trim().is_empty()).map_or(at, |last| at + last);
+                    lines.insert(last + 1, &line);
+                }
+            }
+            for other in all.into_iter().rev() {
+                lines.remove(other);
             }
         }
     }
@@ -1011,12 +1122,11 @@ pub fn with(text: &str, id: &str, key: &str, value: &str) -> Result<String, Stri
 
 /// `text` without the profile `id` and its lines.
 pub fn without(text: &str, id: &str) -> String {
-    let heading = |line: &str| line.trim().strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).map(|id| id.trim().to_owned());
     let mut kept = Vec::new();
     let mut inside = false;
-    for line in text.lines() {
-        if let Some(found) = heading(line) {
-            inside = found == id;
+    for line in lines_of(text) {
+        if begins(line) {
+            inside = heading(line) == Some(id);
         }
         if !inside {
             kept.push(line);
@@ -1036,33 +1146,74 @@ pub fn path() -> Option<PathBuf> {
     Some(crate::settings::path()?.with_file_name("profiles"))
 }
 
-/// What tells one state of the file from another, for who watches it.
+/// What tells one state of the file from another, for who watches it: also
+/// where it only became one that can be read.
 pub fn stamp() -> Option<(std::time::SystemTime, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
     let file = std::fs::metadata(path()?).ok()?;
-    Some((file.modified().ok()?, file.len()))
+    let changed = std::time::Duration::new(file.ctime().try_into().ok()?, file.ctime_nsec().try_into().ok()?);
+    Some((std::time::UNIX_EPOCH + changed, file.len()))
 }
 
-/// The file's text: empty where there is none.
-pub fn text() -> String {
-    path().and_then(|path| std::fs::read(path).ok()).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default()
+
+/// What a person reads while the file cannot be read.
+fn unread(trouble: &Trouble) -> String {
+    let trouble = trouble.to_string();
+    format!("{} It says which accounts are yours, and no agent starts without it.", trouble.trim_end_matches(" Nothing was changed."))
+}
+
+/// The file's text: empty only where there is none.
+fn text() -> Result<String, String> {
+    let held = path().map(|path| Store::new(path).read()).transpose().map_err(|trouble| unread(&trouble))?;
+    Ok(text_of(held.flatten().as_deref()))
 }
 
 /// The profiles of this computer.
 pub fn read() -> Profiles {
-    Profiles::parse(&text())
+    text().map_or_else(Profiles::none_reads, |text| Profiles::parse(&text))
 }
 
-/// Puts `text` in the file's place, for its owner alone: a value may be a
-/// key. A file that would say nothing goes.
-pub fn write(text: &str) -> Result<(), String> {
-    let path = path().ok_or("There is no home folder to keep the profiles in.")?;
-    if text.trim().is_empty() {
-        return if path.exists() { crate::hooks::write(&path, None, true) } else { Ok(()) };
-    }
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    }
-    crate::hooks::write(&path, Some(text.to_owned()), true)
+/// The same for whoever takes something away that none of them has: an error
+/// where the file or a line that says so does not read.
+pub fn certain() -> Result<Profiles, String> {
+    let profiles = read();
+    OFFERED.into_iter().try_for_each(|agent| profiles.sure(agent)).map(|()| profiles)
+}
+
+/// Changes the file to what `make` makes of its text, with what else came of
+/// that; nobody else changes it meanwhile. It is for its owner alone, as a value
+/// may be a key. One that Moonship makes begins with a word on what it is, and
+/// one that would say nothing goes, unless it is kept elsewhere.
+fn change<T>(make: impl Fn(&str) -> Result<(String, T), String>) -> Result<T, String> {
+    let store = Store::new(path().ok_or("There is no home folder to keep the profiles in.")?);
+    let before = std::cell::Cell::new(0);
+    let problems = |text: &str| Profiles::parse(text).problems.len();
+    let (old, new, came) = store.change(
+        |new| problems(&text_of(Some(new))) <= before.get(),
+        |held| {
+            let old = text_of(held);
+            before.set(problems(&old));
+            let (mut new, came) = make(&old)?;
+            let empty = new.trim().is_empty();
+            if old.is_empty() && !empty {
+                new = format!("{HEADER}\n{new}");
+            }
+            let bytes = match held {
+                None if empty => New::Same,
+                Some(_) if empty && !store.path().is_symlink() => New::Gone,
+                _ => New::Bytes(bytes_of(&new, held)),
+            };
+            Ok((bytes, (old, new, came)))
+        },
+    )?;
+    left(&old, &new);
+    Ok(came)
+}
+
+/// Makes the file at `path` where there is none, for whoever opens it to write
+/// in it.
+pub fn begin(path: &Path) -> Result<(), String> {
+    Store::new(path).change(|_| true, |held| Ok((if held.is_none() { New::Bytes(HEADER.into()) } else { New::Same }, ())))
 }
 
 /// `text` with what `key` of the profile `id` says changed to `value`, as
@@ -1073,16 +1224,13 @@ pub fn changed(text: &str, id: &str, key: &str, value: &str) -> Result<String, S
     match key {
         "program" => runnable(value)?,
         "fallback" if value == id => return Err("fallback is another profile: a plan used up is not taken up again by itself".into()),
-        "fallback" if !value.is_empty() && named(value).is_some() && Profiles::parse(text).known(value).is_none() => {
-            return Err(format!("There is no profile called {value} on this computer."));
-        }
+        "fallback" if !value.is_empty() && named(value).is_some() && Profiles::parse(text).known(value).is_none() => return Err(gone(value)),
         // Shown is said by no line at all.
         "hidden" if value == "no" => return with(text, id, key, ""),
         // Read where a test build wrote it, and no word to say one by.
         "secret" => return Err(no_key(key)),
         "variable" => {
-            let environment = Profiles::parse(text).of(id).map(|profile| profile.environment.clone()).unwrap_or_default();
-            let new = with(text, id, "environment", &varied(&environment, value)?)?;
+            let new = with(text, id, "environment", &varied(&said(text, id, "environment")?, value)?)?;
             // Given again, or taken away: no longer one without a value.
             let name = value.split_once('=').map_or(value, |(name, _)| name);
             let unkept = Profiles::parse(&new).of(id).map(Profile::unkept).unwrap_or_default();
@@ -1092,16 +1240,32 @@ pub fn changed(text: &str, id: &str, key: &str, value: &str) -> Result<String, S
             let rest: Vec<String> = unkept.into_iter().filter(|known| known != name).collect();
             return with(&new, id, "secret", &join(&rest));
         }
-        "sign-in" => return with(text, id, "home", &sign_in(text, id, value)?),
+        "home" => return signs_in_at(text, id, value),
+        "sign-in" => return sign_in(text, id, value)?.map_or_else(|| Ok(text.to_owned()), |home| signs_in_at(text, id, &home)),
         // What it may do unasked stands in its arguments.
         "access" => {
             let (agent, _) = named(id).ok_or_else(|| format!("not a profile: {id:?}"))?;
-            let arguments = Profiles::parse(text).of(id).map(|profile| profile.arguments.clone()).unwrap_or_default();
-            return with(text, id, "arguments", &access::written(agent, &arguments, value)?);
+            return with(text, id, "arguments", &access::written(agent, &said(text, id, "arguments")?, value)?);
         }
         _ => {}
     }
     with(text, id, key, value)
+}
+
+/// `text` with the profile `id` signing in at `home`. What its environment said
+/// of that goes, as it is the last word there and would have it stay as it was.
+fn signs_in_at(text: &str, id: &str, home: &str) -> Result<String, String> {
+    let (agent, _) = named(id).ok_or_else(|| format!("not a profile: {id:?}"))?;
+    let mut new = with(text, id, "home", home)?;
+    let Some(variable) = home_variable(agent) else { return Ok(new) };
+    let stays = |text: &str| Profiles::parse(text).of(id).and_then(Profile::keeps) != folder(home.trim());
+    if stays(&new) {
+        new = with(&new, id, "environment", &varied(&said(&new, id, "environment")?, variable)?)?;
+    }
+    if stays(&new) {
+        return Err("HOME in its environment says where it signs in: take that variable away first".into());
+    }
+    Ok(new)
 }
 
 /// The folder Moonship gives the profile `id` for a sign-in of its own,
@@ -1115,60 +1279,67 @@ pub fn moonships_home(home: &Path) -> bool {
     folder("~/.config/moonship/homes").is_some_and(|homes| home.parent() == Some(&homes))
 }
 
-/// Which of `folders` is the first that is not on the disk yet, looked at
-/// apart and waited for no longer than a look at a program, so that a disk
-/// that does not answer holds nobody who asked, the Core among them.
 #[cfg(not(test))]
-fn first_absent(folders: Vec<PathBuf>) -> Result<Option<usize>, String> {
+use crate::store::absent;
+
+/// No unit test looks into the folders of the person who runs it, but only one
+/// that has a home of its own.
+#[cfg(test)]
+fn absent(path: &Path) -> Result<bool, crate::store::Why> {
+    if crate::alone::apart() { crate::store::absent(path) } else { Ok(true) }
+}
+
+/// The first of the homes `given`, `given-2` and so on that none of `others` is
+/// and that is not on the disk. Looked at apart and waited for no longer than a
+/// look at a program, so that a disk that does not answer holds nobody who
+/// asked, the Core among them.
+fn first_free(given: String, others: Vec<PathBuf>) -> Result<String, String> {
     let (tell, told) = std::sync::mpsc::channel();
     let apart = move || {
-        let _ = tell.send(folders.iter().position(|folder| !folder.exists()));
+        let free = (1u64..).map(|n| if n == 1 { given.clone() } else { format!("{given}-{n}") }).find_map(|home| {
+            let Some(at) = folder(&home) else { return Some(Ok(home)) };
+            match absent(&at) {
+                _ if others.contains(&at) => None,
+                Ok(free) => free.then_some(Ok(home)),
+                // Whoever was signed in there may still be.
+                Err(why) => Some(Err(Trouble { path: at, why }.to_string())),
+            }
+        });
+        let _ = tell.send(free);
     };
     if std::thread::Builder::new().name("profile-home".into()).spawn(apart).is_err() {
         return Err("The homes of profiles could not be looked at.".into());
     }
-    told.recv_timeout(LOOK).map_err(|_| "The folder of the homes of profiles did not answer in time: is its disk there?".to_owned())
-}
-
-/// The same in a unit test, by what the test says is there, as no test
-/// reads a person's folders.
-#[cfg(test)]
-fn first_absent(folders: Vec<PathBuf>) -> Result<Option<usize>, String> {
-    Ok(folders.iter().position(|folder| !tests::THERE.with(|there| there.borrow().iter().any(|known| known == folder))))
+    told.recv_timeout(LOOK).ok().flatten().unwrap_or_else(|| Err("The folder of the homes of profiles did not answer in time: is its disk there?".into()))
 }
 
 /// The home that has the profile `id` of `text` sign in as `who` says:
-/// none for the agent's usual sign-in; `own` for a folder of its own, the
-/// one it has where that is no other's, else one Moonship gives it that no
-/// other profile has and that is not on the disk already: a folder a
-/// profile removed has left may still be signed in, as someone else.
-fn sign_in(text: &str, id: &str, who: &str) -> Result<String, String> {
+/// none for the agent's usual sign-in; `own` for a folder of its own, which is
+/// one that no other profile has and that is not on the disk already: a folder
+/// that a profile removed has left may still be signed in, as someone else. No
+/// answer where it has one of its own by now, and nothing is to change.
+fn sign_in(text: &str, id: &str, who: &str) -> Result<Option<String>, String> {
     let (agent, _) = named(id).ok_or_else(|| format!("not a profile: {id:?}"))?;
     let profiles = Profiles::parse(text);
-    let others: Vec<PathBuf> = profiles.list.iter().filter(|profile| profile.agent == agent && profile.id() != id).filter_map(Profile::keeps).collect();
     match who {
-        "" => Ok(String::new()),
+        "" => Ok(Some(String::new())),
         "own" => {
-            let this = profiles.known(id).unwrap_or_else(|| Profile::new(agent, ""));
-            if this.keeps().is_some_and(|folder| !others.contains(&folder)) {
-                return Ok(this.home);
+            let others: Vec<PathBuf> = profiles.list.iter().filter(|profile| profile.agent == agent && profile.id() != id).filter_map(Profile::keeps).collect();
+            let reads = ["home", "environment"].iter().all(|key| said(text, id, key).is_ok());
+            if reads && profiles.of(id).and_then(Profile::keeps).is_some_and(|folder| !others.contains(&folder)) {
+                return Ok(None);
             }
-            let given = own_home(id);
-            // Of those no other profile has, the first not on the disk.
-            let free: Vec<(String, PathBuf)> = (1..=64)
-                .map(|n| if n == 1 { given.clone() } else { format!("{given}-{n}") })
-                .filter_map(|home| folder(&home).filter(|folder| !others.contains(folder)).map(|folder| (home, folder)))
-                .collect();
-            let first = first_absent(free.iter().map(|(_, folder)| folder.clone()).collect())?;
-            Ok(first.and_then(|at| free.get(at)).map_or(given, |(home, _)| home.clone()))
+            first_free(own_home(id), others).map(Some)
         }
         owner => {
-            let theirs = profiles.known(owner).ok_or_else(|| format!("There is no profile called {owner} on this computer."))?;
+            let theirs = profiles.known(owner).ok_or_else(|| gone(owner))?;
             if theirs.agent != agent {
                 return Err(format!("{owner} is a profile of {}, not of {}", theirs.agent.title(), agent.title()));
             }
-            // Said as that one says it, where its home says it.
-            Ok(if theirs.home.is_empty() { theirs.keeps().map(|folder| folder.to_string_lossy().into_owned()).unwrap_or_default() } else { theirs.home })
+            theirs.reads()?;
+            // Said as that one says it, where its home is what counts there.
+            let keeps = theirs.keeps();
+            Ok(Some(if theirs.lives() == keeps { theirs.home } else { keeps.map(|folder| folder.to_string_lossy().into_owned()).unwrap_or_default() }))
         }
     }
 }
@@ -1254,7 +1425,7 @@ pub fn renamed(text: &str, id: &str, old: &str, new: &str) -> Result<String, Str
         return Err("A variable needs a name, as HTTPS_PROXY.".into());
     }
     variable_name(new)?;
-    let environment = Profiles::parse(text).of(id).map(|profile| profile.environment.clone()).unwrap_or_default();
+    let environment = said(text, id, "environment")?;
     let words = crate::settings::words(&environment).unwrap_or_default();
     let name_of = |word: &String| word.split_once('=').map_or(word.as_str(), |(name, _)| name).to_owned();
     if !words.iter().any(|word| name_of(word) == old) {
@@ -1275,8 +1446,7 @@ pub fn renamed(text: &str, id: &str, old: &str, new: &str) -> Result<String, Str
 
 /// Calls the variable `old` of the profile `id` `new` in the file.
 pub fn rename(id: &str, old: &str, new: &str) -> Result<(), String> {
-    let text = text();
-    put(&text, &renamed(&text, id, old, new)?)
+    change(|text| Ok((renamed(text, id, old, new)?, ())))
 }
 
 /// Why a profile cannot be set to run `value` on this computer: no file
@@ -1311,19 +1481,9 @@ fn looked(value: &str, limit: std::time::Duration, look: impl FnOnce() -> bool +
     }
 }
 
-/// Changes one line of one profile in the file, which begins with a word on
-/// what it is where Moonship makes it.
+/// Changes one line of one profile in the file.
 pub fn set(id: &str, key: &str, value: &str) -> Result<(), String> {
-    let old = text();
-    put(&old, &changed(&old, id, key, value)?)
-}
-
-/// Writes `new` in place of `old`, with the word Moonship begins the file
-/// with where it makes it.
-fn put(old: &str, new: &str) -> Result<(), String> {
-    write(&if old.is_empty() && !new.trim().is_empty() { format!("{HEADER}\n{new}") } else { new.to_owned() })?;
-    left(old, new);
-    Ok(())
+    change(|text| Ok((changed(text, id, key, value)?, ())))
 }
 
 /// A refusal of what `key` said, beginning with that key, so that whoever
@@ -1348,10 +1508,11 @@ pub fn made(text: &str, agent: &str, name: &str, said: &[(&str, &str)]) -> Resul
     let id = format!("{}@{}", agent.name(), slug_for(name, &taken));
     let mut new = changed(text, &id, "name", name).map_err(|why| about("name", &why))?;
     for (key, value) in said.iter().filter(|(key, _)| *key == "like").take(1) {
-        let like = profiles.known(value).ok_or_else(|| about(key, &format!("There is no profile called {value} on this computer.")))?;
+        let like = profiles.known(value).ok_or_else(|| about(key, &gone(value)))?;
         if like.agent != agent {
             return Err(about(key, &format!("{value} is a profile of {}, not of {}", like.agent.title(), agent.title())));
         }
+        like.reads().map_err(|why| about(key, &why))?;
         // As it is: a program that has gone since is the request's to
         // change, and only one the request says is looked for.
         // What goes on in its place too, but not its colour, nor whether
@@ -1372,14 +1533,10 @@ pub fn made(text: &str, agent: &str, name: &str, said: &[(&str, &str)]) -> Resul
 
 /// Takes a profile out of the file.
 pub fn remove(id: &str) -> Result<(), String> {
-    let old = text();
-    if Profiles::parse(&old).of(id).is_none() {
-        return Err(format!("There is no profile called {id} on this computer."));
-    }
-    let new = unfallen(&without(&old, id), id);
-    write(&new)?;
-    left(&old, &new);
-    Ok(())
+    change(|text| match Profiles::parse(text).of(id) {
+        Some(_) => Ok((unfallen(&without(text, id), id), ())),
+        None => Err(gone(id)),
+    })
 }
 
 /// `text` with no profile falling back on `id`, which is gone: each such
@@ -1398,9 +1555,10 @@ fn unfallen(text: &str, id: &str) -> String {
 /// keep their own in and those of `new` have none in: nothing of it stays
 /// where it starts an agent no longer.
 fn left(old: &str, new: &str) {
-    let kept = Profiles::parse(new).homes();
+    let now = Profiles::parse(new);
+    let kept = now.homes();
     for (_, agent, folder) in Profiles::parse(old).homes() {
-        if !kept.iter().any(|(_, known, still)| *known == agent && *still == folder) {
+        if now.sure(agent).is_ok() && !kept.iter().any(|(_, known, still)| *known == agent && *still == folder) {
             crate::agents::leave(agent, &folder);
         }
     }
@@ -1506,7 +1664,8 @@ impl Profiles {
                 quoted(&profile.arguments), names.join(","), quoted(&profile.model), quoted(&profile.effort), quoted(&Self::signs_in(&offered, profile).id()), quoted(&Self::reads_as(&offered, profile).id())
             )
         }).collect();
-        let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
+        let file = self.unread.iter().map(|why| format!(r#"{{"problem":{}}}"#, quoted(why)));
+        let problems: Vec<String> = file.chain(self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem)))).collect();
         let Can { updates, signs, moonship, itself } = can;
         let itself = itself.map_or_else(String::new, |itself| itself.json());
         format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true,"{SIGN_IN}":{signs},"{}":{updates},"{}":{moonship},{itself}"{}":true}}"#, profiles.join(","), problems.join(","), crate::updates::FLAG, crate::updates::MOONSHIP, crate::mcp_list::asked::HERE)
@@ -1522,9 +1681,7 @@ pub fn add(agent: &str, name: &str, said: &[String]) -> Result<String, String> {
         return Err("After its name a profile is said by a key and its value each, as program ~/bin/claude or like claude@work.".into());
     }
     let said: Vec<(&str, &str)> = said.chunks(2).map(|pair| (pair[0].as_str(), pair[1].as_str())).collect();
-    let old = text();
-    let (id, new) = made(&old, agent, name, &said)?;
-    put(&old, &new).map(|()| id)
+    change(|text| made(text, agent, name, &said).map(|(id, new)| (new, id)))
 }
 
 /// What a window or a phone asks of this computer's profiles, in the words
@@ -1542,8 +1699,8 @@ pub fn asked(words: &[String]) -> Result<String, String> {
         // Since 0.28, for a window that shows the profile: what its
         // variables hold, one by one where a name looks like a key's, and a
         // variable called anew. An earlier Moonship refuses these words.
-        ["values", id] => return values(&text(), id),
-        ["value", id, name] => return value(&text(), id, name),
+        ["values", id] => return values(&text()?, id),
+        ["value", id, name] => return value(&text()?, id, name),
         ["rename", id, old, new] => rename(id, old, new).map(|()| None)?,
         // Since 0.29: what a project always starts with, told or set. An
         // earlier Moonship refuses these words.
@@ -1728,8 +1885,9 @@ fn here(args: &[&str], path: Option<PathBuf>) -> Result<bool, String> {
     match args {
         [] => {
             let path = path.ok_or("no profiles file: neither MOONSHIP_SETTINGS nor HOME is set")?;
-            let profiles = Profiles::parse(&std::fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default());
-            println!("# {}{}", path.display(), if path.exists() { "" } else { " (there is none: every agent as it is installed)" });
+            let held = Store::new(&path).read().map_err(|trouble| unread(&trouble))?;
+            let profiles = Profiles::parse(&text_of(held.as_deref()));
+            println!("# {}{}", path.display(), if held.is_some() { "" } else { " (there is none: every agent as it is installed)" });
             for profile in profiles.offered(&installed()) {
                 println!("\n[{}]", profile.id());
                 for key in KEYS {
@@ -1762,11 +1920,6 @@ fn here(args: &[&str], path: Option<PathBuf>) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    thread_local! {
-        /// The folders a test says are on the disk already.
-        pub static THERE: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
 
     fn argv(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_owned()).collect()
@@ -1805,9 +1958,104 @@ mod tests {
         // Codex's -c is a setting of its own, and a home may be any variable.
         assert_eq!(check(Agent::Codex, "arguments", "-c model=\"o\" --yolo"), Ok(()));
         assert_eq!(check(Agent::Antigravity, "environment", "HOME=/homes/other GEMINI_API_KEY=k"), Ok(()));
-        // What was understood still counts.
+        // What was understood still counts, and each is there; but what does
+        // not say whose it is starts nothing, by the first line that should.
         assert_eq!(odd.list.iter().map(Profile::id).collect::<Vec<_>>(), ["claude", "pi@a"]);
-        assert!(odd.list[0].plain());
+        assert_eq!(odd.list.iter().map(|profile| profile.unread.as_ref().unwrap().0).collect::<Vec<_>>(), [6, 14]);
+        assert!(!odd.list[0].plain());
+    }
+
+    #[test]
+    fn a_profile_whose_line_does_not_read_starts_nothing_and_says_which_line() {
+        let refused = |all: &Profiles, through: Option<Through>, words: &[&str], opener: &str| all.start(&argv(words), through, opener).unwrap_err();
+        for line in ["home = work", "program = claude-next", "arguments = 'open", "environment = 1A=b", "environment = A=\u{fffd}", "home /homes/work", "[claude@other", "[claude@other\nhome = /homes/other"] {
+            let text = format!("[claude@work]\nname = Work\n{line}\n\n[claude@home]\nhome = /homes/home\n");
+            let all = Profiles::parse(&text);
+            assert_eq!(all.problems.len(), 1, "{line}: {:?}", all.problems);
+            if line.starts_with('[') {
+                // It begins another, whose home is not that of the one before it.
+                assert_eq!(all.start(&argv(&["claude@work"]), None, "").unwrap().unwrap().keeps, None, "{line}");
+                continue;
+            }
+            // By its word, as its chat, for what stands in for its Terminal,
+            // and as a Helper in it.
+            let why = refused(&all, None, &["claude@work"], "");
+            assert!(why.starts_with("Claude Code · Work starts nothing: line 3 of ") && why.ends_with("Correct it there or on the Agents page."), "{line}: {why}");
+            for (through, words, opener) in [(None, &["chat:claude@work"][..], ""), (Some(Through::plain("claude@work")), &["/bin/sh"], ""), (None, &["claude"], "claude@work"), (None, &["/usr/bin/claude"], "claude@work")] {
+                assert_eq!(refused(&all, through, words, opener), why, "{words:?}");
+            }
+            assert_eq!(all.runs("claude@work").unwrap_err(), why);
+            assert_eq!(changed(&text, "claude@home", "sign-in", "claude@work").unwrap_err(), why);
+            assert_eq!(made(&text, "claude", "New", &[("like", "claude@work")]).unwrap_err(), format!("like: {why}"));
+            assert!(all.sure(Agent::Claude).is_err() && all.sure(Agent::Codex).is_ok());
+            // The others start, and it does too once that line is said anew.
+            assert!(all.start(&argv(&["claude@home"]), None, "").unwrap().is_some());
+            if let Some((key, _)) = line.split_once(" = ") {
+                let mended = changed(&text, "claude@work", key, "").unwrap();
+                assert!(Profiles::parse(&mended).start(&argv(&["claude@work"]), None, "").unwrap().is_some(), "{mended}");
+            }
+        }
+        // What says nothing of whose it is holds up no start, as a later
+        // Moonship may write more than this one knows.
+        for line in ["speed = fast", "model = two words", "colour = mauve", "hidden = perhaps", "fallback = work"] {
+            let all = Profiles::parse(&format!("[claude@work]\n{line}\nhome = /homes/work\n"));
+            let start = all.start(&argv(&["claude@work"]), None, "").unwrap().unwrap();
+            assert_eq!((all.problems.len(), start.keeps.as_deref()), (1, Some(Path::new("/homes/work"))), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_line_that_does_not_read_is_not_changed() {
+        let text = "[claude@work]\nenvironment = KEY=1 '\narguments = --chrome '\n";
+        assert!(changed(text, "claude@work", "variable", "NOTE=x").is_err());
+        assert!(renamed(text, "claude@work", "KEY", "TOKEN").is_err());
+        assert!(changed(text, "claude@work", "access", "full").is_err());
+        // The whole of it may be said anew.
+        let anew = changed(text, "claude@work", "environment", "KEY=2").unwrap();
+        assert_eq!(anew, text.replace("KEY=1 '", "KEY=2"));
+    }
+
+    #[test]
+    fn a_line_said_twice_is_changed_where_it_counts() {
+        let text = "[codex@work]\nhome = /old\nmodel = a\nhome = /current\n# home = /note\n\n[codex]\nhome = /other\n";
+        let home = |text: &str| Profiles::parse(text).of("codex@work").unwrap().home.clone();
+        assert_eq!(home(text), "/current");
+        let new = changed(text, "codex@work", "home", "/new").unwrap();
+        assert_eq!((home(&new).as_str(), new), ("/new", text.replace("home = /old\n", "").replace("/current", "/new")));
+        let none = changed(text, "codex@work", "sign-in", "").unwrap();
+        assert_eq!((home(&none).as_str(), none), ("", text.replace("home = /old\n", "").replace("home = /current\n", "")));
+    }
+
+    #[test]
+    fn a_sign_in_that_is_chosen_is_the_one_it_has_whatever_its_environment_said() {
+        let text = "[codex@studio]\nhome = /studio\n\n[codex@copy]\nhome = /studio\nenvironment = CODEX_HOME=/studio KEY=1\n\n[codex@lab]\nenvironment = HOME=/lab\n";
+        let keeps = |who: &str, key: &str, value: &str| changed(text, who, key, value).map(|text| Profiles::parse(&text).of(who).unwrap().keeps().map(|folder| folder.to_string_lossy().into_owned()));
+        let own = keeps("codex@copy", "sign-in", "own").unwrap().unwrap();
+        assert!(own.ends_with("/.config/moonship/homes/codex-copy"), "{own}");
+        assert_eq!(keeps("codex@copy", "sign-in", "codex").unwrap(), None);
+        assert_eq!(keeps("codex@copy", "sign-in", "codex@lab").unwrap().as_deref(), Some("/lab/.codex"));
+        assert_eq!(keeps("codex@copy", "home", "/mine").unwrap().as_deref(), Some("/mine"));
+        // Its other variables stay, and one that is not Moonship's to take is named.
+        assert!(changed(text, "codex@copy", "sign-in", "own").unwrap().contains("environment = KEY=1\n"));
+        assert_eq!(keeps("codex@lab", "sign-in", "codex").unwrap_err(), "HOME in its environment says where it signs in: take that variable away first");
+        assert_eq!(keeps("codex@lab", "sign-in", "codex@studio").unwrap().as_deref(), Some("/studio"));
+    }
+
+    #[test]
+    fn a_profile_that_is_gone_is_never_its_agent_as_installed() {
+        let all = Profiles::parse(FILE);
+        let gone = "There is no profile called claude@gone on this computer.";
+        assert_eq!(all.start(&argv(&["claude"]), None, "claude@gone").unwrap_err(), gone);
+        assert_eq!(all.alone(Agent::Claude, "claude@gone").unwrap_err(), gone);
+        // Another agent's is nothing to it.
+        assert_eq!(all.start(&argv(&["claude"]), None, "codex@gone").unwrap().unwrap().id, "claude");
+        // Its chat is opened to be read, and hears whose it was alone.
+        for words in [&["/app/moonship", "chat", "--open", "0123"][..], &["/bin/sh", "-c", "…", "/bin/zsh", "/app/moonship", "chat", "--open", "0123"]] {
+            let chat = all.start(&argv(words), Some(Through::plain("claude@gone")), "").unwrap().unwrap();
+            assert_eq!((chat.id.as_str(), chat.argv, chat.env, chat.keeps), ("claude@gone", argv(words), vec![(VARIABLE.to_owned(), "claude@gone".to_owned())], None));
+        }
+        assert_eq!(all.gives("codex"), []);
+        assert_eq!(all.gives("claude@work"), all.of("claude@work").unwrap().environment());
     }
 
     #[test]
@@ -2012,12 +2260,13 @@ mod tests {
         assert_eq!(effort.start(&argv(&["chat:claude"]), None, "").unwrap().unwrap().argv, ["chat:claude"]);
         assert_eq!(effort.start(&argv(&["claude"]), None, "").unwrap().unwrap().argv, ["claude", "--effort", "high"]);
         // An agent's own profile, of which the file says nothing, keeps the
-        // arguments its start was given as any other does; with none the
+        // arguments its start was given as any other does; with none, the
         // agent is as it is installed.
         let again = none.start(&argv(&["/bin/sh", "-c", "…"]), Some(Through { profile: "claude", extras: "--add-dir /x" }), "").unwrap().unwrap();
         assert_eq!((again.id.as_str(), again.extras.as_str()), ("claude", "--add-dir /x"));
         assert!(again.env.contains(&(ARGUMENTS.to_owned(), "--add-dir /x".to_owned())), "{:?}", again.env);
         assert_eq!(none.start(&argv(&["/bin/sh"]), Some(Through::plain("claude")), ""), Ok(None));
+        assert!(none.start(&argv(&["/bin/sh"]), Some(Through { profile: "claude@gone", extras: "--add-dir /x" }), "").is_err());
         // What stands in for a Terminal gets that Terminal's arguments again.
         let again = profiles.start(&argv(&["/bin/sh", "-c", "…"]), Some(Through { profile: "claude@work", extras: "--add-dir '/a b'" }), "").unwrap().unwrap();
         assert!(again.env.contains(&(ARGUMENTS.to_owned(), "--chrome --add-dir '/a b'".to_owned())), "{:?}", again.env);
@@ -2364,11 +2613,7 @@ mod tests {
         assert_eq!(set("claude@same", "own").unwrap(), "~/.config/moonship/homes/claude-same");
         let taken = format!("{text}\n[claude@other]\nhome = ~/.config/moonship/homes/claude-plain\n\n[claude@third]\nhome = ~/.config/moonship/homes/claude-plain-2\n");
         assert_eq!(changed(&taken, "claude@plain", "sign-in", "own").map(|text| Profiles::parse(&text).of("claude@plain").unwrap().home.clone()).unwrap(), "~/.config/moonship/homes/claude-plain-3");
-        // Nor one on the disk already, which a profile removed left signed
-        // in, perhaps as someone else.
-        THERE.with(|there| there.borrow_mut().extend([folder("~/.config/moonship/homes/claude-plain").unwrap(), folder("~/.config/moonship/homes/claude-plain-2").unwrap()]));
-        assert_eq!(set("claude@plain", "own").unwrap(), "~/.config/moonship/homes/claude-plain-3");
-        THERE.with(|there| there.borrow_mut().clear());
+
         // Never another agent's, nor one that is not there; and only Claude
         // Code and Codex have a folder of their own.
         assert_eq!(set("claude@work", "codex@x"), Err("codex@x is a profile of Codex, not of Claude Code".into()));

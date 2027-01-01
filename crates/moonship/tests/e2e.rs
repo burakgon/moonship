@@ -11081,7 +11081,7 @@ fn an_agent_whose_profile_was_removed_starts_in_no_other_account_after_a_reboot(
     let back = ms.ok(&["restore"]);
     let back = back.trim();
     let status = ms.ok(&["status"]);
-    assert!(status.lines().any(|line| line.starts_with(&format!("{back}\tasleep\t")) && line.ends_with("\tIt did not wake: Its profile was removed.")), "{status}");
+    assert!(status.lines().any(|line| line.starts_with(&format!("{back}\tasleep\t")) && line.ends_with("\tIt did not wake: Its profile claude@work was removed.")), "{status}");
     assert_eq!(ran(), before);
 }
 

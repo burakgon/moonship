@@ -641,8 +641,8 @@ impl Core {
         }
         let (named, extras) = (self.layout.profile(id).to_owned(), self.layout.extras(id).to_owned());
         let profiles = crate::profiles::read();
-        if named.contains('@') && profiles.of(&named).is_none() {
-            return Err(asleep::PROFILE_GONE.into());
+        if let Some(why) = profiles.away(&named) {
+            return Err(why);
         }
         let through = Some(crate::profiles::Through { profile: &named, extras: &extras }).filter(|through| !through.profile.is_empty());
         let profile = match through {

@@ -623,7 +623,7 @@ impl Core {
                 }
                 return Came::As(id);
             }
-            Err(why) => return Came::Waits(why.to_owned()),
+            Err(why) => return Came::Waits(why),
         }
         let Some(talk) = talk else {
             // A shell alone has nothing to come back for in a folder that is
@@ -640,9 +640,9 @@ impl Core {
         let theirs: Vec<String> = profile.iter().flat_map(|profile| profile.environment_with(through.extras)).map(|(name, _)| name).collect();
         let Some(program) = self.resumed(talk.command, with.argv, with.env, &theirs) else { return Came::Waits("Cannot start the shell. Check the settings on this computer.".into()) };
         let (Ok(folder) | Err(folder)) = talk.place;
-        // A chat whose profile was removed is told its name: it is there to be
-        // read, and starts nothing.
-        let through = (profile.is_some() || with.profiles.gone(through.profile)).then_some(through);
+        // A chat whose profile is away is told its name: it is there to be read,
+        // and starts nothing.
+        let through = (profile.is_some() || with.profiles.away(through.profile).is_some()).then_some(through);
         match self.open_in(&program, &folder, with.env, None, workspace.as_deref(), through) {
             Ok(id) => {
                 self.returns(id, Some(talk.resume));
@@ -656,26 +656,24 @@ impl Core {
     /// started, if it is one: it slept, or what it needs is not there now, and
     /// it says so. It goes on in its conversation once a person wakes it. An
     /// error is why it is to wait.
-    fn lies(&self, with: &mut With, was: Was, saved: &Layout, talk: Option<&Talk>) -> Result<Option<sleeper::Sleeper>, &'static str> {
+    fn lies(&self, with: &mut With, was: Was, saved: &Layout, talk: Option<&Talk>) -> Result<Option<sleeper::Sleeper>, String> {
         if let Some(sleeper) = with.takes_asleep(was, talk) {
             return Ok(Some(sleeper));
         }
         let Some(talk) = talk.filter(|talk| !talk.is_chat()) else { return Ok(None) };
         // Never through another account than its own.
-        let through = crate::profiles::Through { profile: saved.profile(was.1), extras: saved.extras(was.1) };
-        let gone = with.profiles.gone(through.profile);
-        let why = if gone { Some(asleep::PROFILE_GONE) } else { talk.place.is_err().then_some(asleep::FOLDER_GONE) };
+        let why = with.profiles.away(saved.profile(was.1)).or_else(|| talk.place.is_err().then(|| asleep::FOLDER_GONE.to_owned()));
         if !talk.slept && why.is_none() {
             return Ok(None);
         }
         if talk.slept && with.unread {
-            return Err("What was kept of the agent that sleeps there cannot be read now.");
+            return Err("What was kept of the agent that sleeps there cannot be read now.".into());
         }
         let (Ok(folder) | Err(folder)) = &talk.place;
-        let state = why.map_or(sleeper::State::Asleep, |why| sleeper::State::NotWoken(why.to_owned()));
+        let state = why.clone().map_or(sleeper::State::Asleep, sleeper::State::NotWoken);
         match sleep::laid(talk.command.clone(), folder.clone(), self.owner) {
             Some(sleeper) => Ok(Some(sleeper::Sleeper { state, ..sleeper })),
-            None => Err(why.unwrap_or(asleep::NO_WAY_BACK)),
+            None => Err(why.unwrap_or_else(|| asleep::NO_WAY_BACK.to_owned())),
         }
     }
 

@@ -588,7 +588,7 @@ impl Core {
         let of = crate::agents::Agent::offered(agent);
         let profile = match through {
             Some(named) => Some(profiles.known(named).filter(|profile| Some(profile.agent) == of).ok_or_else(|| format!("There is no profile called {named} on this computer."))?),
-            None => of.and_then(|agent| profiles.alone(agent, "")).filter(|profile| profile.keeps().is_none()).cloned(),
+            None => of.map(|agent| profiles.alone(agent, "")).transpose()?.flatten().filter(|profile| profile.keeps().is_none()).cloned(),
         };
         let theirs: Vec<String> = profile.iter().filter(|_| !chat).flat_map(crate::profiles::Profile::environment).map(|(name, _)| name).collect();
         let argv = match chat {

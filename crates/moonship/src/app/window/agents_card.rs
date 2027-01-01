@@ -697,9 +697,14 @@ impl Viewer {
     pub(super) fn agent_change(&mut self, view: View, section: usize, id: String, change: Change) {
         let Some(card) = &mut self.agents_card else { return };
         if change == Change::File {
-            if let Some(file) = card.sections.get(section).map(|section| section.file.clone()).filter(|file| !file.is_empty()) {
-                self.open_profiles_file(view, file);
+            let Some(section) = card.sections.get_mut(section).filter(|section| !section.file.is_empty()) else { return };
+            let file = PathBuf::from(&section.file);
+            // Made first, as its Core would.
+            match if file.exists() { Ok(()) } else { crate::profiles::begin(&file) } {
+                Ok(()) => self.open_profiles_file(file),
+                Err(why) => section.problems = vec![why],
             }
+            view.request_frame();
             return;
         }
         card.change(section, &id, change, &view.waker());
@@ -749,17 +754,8 @@ impl Viewer {
     }
 
     /// Opens this computer's file of profiles in the editor the system has
-    /// for text, making it first as its Core would.
-    fn open_profiles_file(&mut self, view: View, path: String) {
-        let path = PathBuf::from(path);
-        if !path.exists() {
-            if let Some(folder) = path.parent() {
-                let _ = std::fs::create_dir_all(folder);
-            }
-            if crate::hooks::write(&path, Some(crate::profiles::HEADER.to_owned()), true).is_err() {
-                return;
-            }
-        }
+    /// for text.
+    fn open_profiles_file(&mut self, path: PathBuf) {
         if self.control {
             self.opened = Some(path);
             return;
@@ -773,7 +769,6 @@ impl Viewer {
         if let Ok(mut open) = editor.arg(&path).spawn() {
             drop(std::thread::spawn(move || open.wait()));
         }
-        view.request_frame();
     }
 
     pub(super) fn draw_agents_card(&self, view: View, over: &mut Vec<Mark<'_>>) {

@@ -844,7 +844,7 @@ fn open() -> Result<(std::fs::File, Setup), String> {
     let here = Here::now()?;
     let lock = note::lock(&here.state, PATIENCE)?;
     let agents = here.agents();
-    Ok((lock, Setup::look(here, agents, &crate::profiles::read())))
+    Ok((lock, Setup::look(here, agents, &crate::profiles::certain()?)))
 }
 
 /// Looks at all of it, and does what the person's yes holds for.

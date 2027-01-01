@@ -151,7 +151,7 @@ pub fn carry_out(named: &[Agent], setup: bool, dry: bool, force: bool) -> Result
     } else {
         SETS_UP.to_vec()
     };
-    let mut all = Setup::look(here, agents, &crate::profiles::read());
+    let mut all = Setup::look(here, agents, &crate::profiles::certain()?);
     let report = all.carry_out(named.is_empty(), setup, dry, force);
     if !dry {
         all.keep()?;
@@ -259,9 +259,9 @@ pub fn status(args: &[&str]) -> Result<(), String> {
     let here = Here::now()?;
     let found = here.agents();
     if options.json {
-        println!("{}", Setup::look(here, found, &crate::profiles::read()).answer(&[]).text());
+        println!("{}", Setup::look(here, found, &crate::profiles::certain()?).answer(&[]).text());
     } else {
-        print!("{}", Setup::look(here, SETS_UP.to_vec(), &crate::profiles::read()).status(&found));
+        print!("{}", Setup::look(here, SETS_UP.to_vec(), &crate::profiles::certain()?).status(&found));
     }
     Ok(())
 }

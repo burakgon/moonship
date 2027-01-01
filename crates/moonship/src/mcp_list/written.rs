@@ -144,8 +144,10 @@ pub fn places(installed: &[Agent], profiles: &Profiles, list: &List) -> Vec<Plac
         let own = profiles.list.iter().filter(|profile| profile.agent == agent).filter_map(|profile| Some((profile.keeps().filter(|home| home.is_dir())?, profile.runs().unwrap_or_else(|| program.clone()), false)));
         let usual = usual_home(agent).map(|home| (home, program.clone(), false));
         // While no login shell answers, the usual one may be another than
-        // this process takes for it: none is left then.
-        let left = list.written.iter().filter(|entry| entry.agent == agent.name() && environment::login_path().is_some()).map(|entry| (PathBuf::from(&entry.home), program.clone(), true));
+        // this process takes for it, and while a profile does not read it may
+        // be that one's: none is left then.
+        let known = profiles.sure(agent).is_ok() && environment::login_path().is_some();
+        let left = list.written.iter().filter(|entry| known && entry.agent == agent.name()).map(|entry| (PathBuf::from(&entry.home), program.clone(), true));
         for (home, program, left) in usual.into_iter().chain(own).chain(left) {
             if !places.iter().any(|known| known.is(agent.name(), &home)) {
                 places.push(Place { agent, home, program, left });

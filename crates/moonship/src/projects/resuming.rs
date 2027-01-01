@@ -126,6 +126,7 @@ impl<'a> Account<'a> {
         }
         let known = crate::profiles::read().known(profile).filter(|known| known.agent.chat_name() == agent);
         let known = known.ok_or_else(|| format!("There is no profile called {profile} on this computer."))?;
+        known.reads()?;
         Ok(Some(Account { profile, folder: known.keeps() }))
     }
 }

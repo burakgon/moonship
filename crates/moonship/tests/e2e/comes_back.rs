@@ -297,7 +297,7 @@ fn a_conversation_whose_profile_is_gone_goes_on_in_no_other_account() {
     // It sleeps in its place and says why, and Return starts it through none
     // but its own profile.
     let stands = || asleep::state(&ms, id.trim());
-    let gone = || { let [status, _, says] = stands(); status == "asleep" && says == "It did not wake: Its profile was removed." };
+    let gone = || { let [status, _, says] = stands(); status == "asleep" && says == "It did not wake: Its profile claude@other was removed." };
     assert!(comes(gone), "{:?}", stands());
     ms.ok(&["wake", id.trim()]);
     assert!(comes(gone), "{:?}", stands());

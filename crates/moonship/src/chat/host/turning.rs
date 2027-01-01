@@ -516,9 +516,7 @@ fn begins(talk: &Talk, changes: &J) -> Result<Option<Box<dyn Driver>>, String> {
     let word = |key: &str| head.str(key).filter(|word| !word.is_empty()).map(str::to_owned);
     let (agent, folder) = (head.str("agent").unwrap_or_default(), head.str("folder").unwrap_or_default());
     let known = Agent::offered(agent).or_else(|| crate::chat::drive::acp::Acp::agent(agent));
-    if let Some(known) = known.filter(|known| crate::profiles::program(*known).is_none()) {
-        return Err(format!("{} is not installed on this computer.", known.title()));
-    }
+    known.map(crate::profiles::needed).transpose()?;
     Ok(match agent {
         "claude" if changes.get("fork").is_some() => {
             // Under an id that nobody else will have: Claude Code keeps

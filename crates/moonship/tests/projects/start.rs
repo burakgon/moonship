@@ -199,8 +199,13 @@ fn a_new_workspace_starts_a_profile_with_the_model_and_effort_of_that_start_alon
     assert_eq!(fs::read_to_string(&file).unwrap(), with_its_own);
     // The first words are not kept for a restore.
     host.ok(&["shutdown"]);
-    for entry in fs::read_dir(host.0.join("state")).unwrap().flatten() {
-        assert!(!fs::read(entry.path()).unwrap().windows(9).any(|w| w == b"fix the b"), "{entry:?}");
+    let mut left = vec![host.0.join("state")];
+    while let Some(at) = left.pop() {
+        if at.is_dir() {
+            left.extend(fs::read_dir(&at).unwrap().flatten().map(|entry| entry.path()));
+        } else {
+            assert!(!fs::read(&at).unwrap().windows(9).any(|w| w == b"fix the b"), "{at:?}");
+        }
     }
 }
 

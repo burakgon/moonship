@@ -39,7 +39,7 @@ impl Core {
         // workspace even when another card uses the same working directory.
         let workspace = self.layout.workspaces.get(&tab.parent).cloned();
         // As a Helper: in its opener's home where that is the same agent's.
-        let through = crate::profiles::read().alone(agent, self.layout.profile(tab.parent)).map(crate::profiles::Profile::id);
+        let through = crate::profiles::read().alone(agent, self.layout.profile(tab.parent))?.map(crate::profiles::Profile::id);
         let id = self
             .open_in(&args, &tab.folder, &env, None, workspace.as_deref(), through.as_deref().map(crate::profiles::Through::plain))
             .map_err(|e| e.to_string())?;

@@ -379,8 +379,8 @@ fn hold(whole: &Whole) {
 /// Lets go of the pages of conversations that are kept nowhere any more, by
 /// their agent or here: a month after the last was written or looked at.
 pub fn sweep() {
-    let homes = crate::profiles::homes();
-    let others: Vec<_> = homes.into_iter().map(|(profile, agent, folder)| crate::conversations::Elsewhere { profile, agent: agent.chat_name().to_owned(), folder }).collect();
+    let Ok(profiles) = crate::profiles::certain() else { return };
+    let others: Vec<_> = profiles.homes().into_iter().map(|(profile, agent, folder)| crate::conversations::Elsewhere { profile, agent: agent.chat_name().to_owned(), folder }).collect();
     // While one of them cannot be looked into, nobody knows what it keeps.
     if others.iter().any(|other| !other.folder.is_dir()) {
         return;

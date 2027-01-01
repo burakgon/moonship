@@ -135,7 +135,7 @@ impl Ending {
 impl Servers {
     fn look(&mut self) {
         let mut seen = HashSet::new();
-        for profile in profiles::read().offered(&[Agent::Codex]) {
+        for profile in profiles::read().offered(&[Agent::Codex]).into_iter().filter(|profile| profile.reads().is_ok()) {
             let Some(program) = profile.runs().or_else(|| Agent::Codex.program()) else { continue };
             // Whose it is, and where it keeps its own, nobody knows then.
             let Ok(mut codex) = usage::command(&program, &profile.variables()) else { return };

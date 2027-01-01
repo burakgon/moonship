@@ -454,6 +454,11 @@
 "A chat with %@ takes no arguments: open it in a Terminal to use them." = "%@ ile sohbet argüman almaz: kullanmak için Terminal’de açın.";
 "A chat is told an effort only with a model: choose a model too." = "Sohbete çaba yalnızca modelle birlikte söylenir: bir model de seçin.";
 "There is no profile called %@ on this computer." = "Bu bilgisayarda %@ adında bir profil yok.";
+"%1$@ starts nothing: line %2$@ of %3$@ does not read (%4$@). Correct it there or on the Agents page." = "%1$@ hiçbir şey başlatmıyor: %3$@ dosyasının %2$@. satırı okunamıyor (%4$@). Orada ya da Ajanlar sayfasında düzeltin.";
+"%@ can start again now: close this conversation and open it again." = "%@ artık yeniden başlayabilir: bu konuşmayı kapatıp yeniden açın.";
+"Cannot read %1$@: %2$@. It says which accounts are yours, and no agent starts without it." = "%1$@ okunamıyor: %2$@. Hesaplarınız orada yazar ve o olmadan hiçbir ajan başlamaz.";
+"%@ leads to a file that is not there now. It says which accounts are yours, and no agent starts without it." = "%@ şu anda orada olmayan bir dosyaya götürüyor. Hesaplarınız orada yazar ve o olmadan hiçbir ajan başlamaz.";
+"%@ would be too large to be read again. It says which accounts are yours, and no agent starts without it." = "%@ yeniden okunamayacak kadar büyük. Hesaplarınız orada yazar ve o olmadan hiçbir ajan başlamaz.";
 "%@ reached its 5-hour limit" = "%@ 5 saatlik sınırına ulaştı";
 "%@ reached its weekly limit" = "%@ haftalık sınırına ulaştı";
 "%@ reached its weekly Opus limit" = "%@ haftalık Opus sınırına ulaştı";
@@ -2227,7 +2232,6 @@
 "Shown as a chat, it rests by itself." = "Sohbet olarak gösteriliyor; kendiliğinden dinlenir.";
 "Its conversation is gone." = "Konuşması artık yok.";
 "%@ is not installed any more." = "%@ artık kurulu değil.";
-"Its profile was removed." = "Profili kaldırılmış.";
 "Its profile %@ was removed." = "%@ profili kaldırılmış.";
 "Its profile %1$@ cannot be read now: %2$@." = "%1$@ profili şu an okunamıyor: %2$@.";
 "Nothing is sent until it is there again, or until you continue with another agent." = "Profil yeniden eklenene ya da başka bir ajanla devam edene kadar hiçbir şey gönderilmez.";
@@ -2249,7 +2253,6 @@
 "%1$@ did not wake: %2$@" = "%1$@ uyanmadı: %2$@";
 "%@ did not wake: Its conversation is gone." = "%@ uyanmadı: Konuşması artık yok.";
 "%1$@ did not wake: %2$@ is not installed any more." = "%1$@ uyanmadı: %2$@ artık kurulu değil.";
-"%@ did not wake: Its profile was removed." = "%@ uyanmadı: Profili kaldırılmış.";
 "%@ did not wake: Its folder is no longer there." = "%@ uyanmadı: Klasörü artık yok.";
 "%@ did not wake: It said nothing for a minute." = "%@ uyanmadı: Bir dakika boyunca hiçbir şey söylemedi.";
 "%@ did not wake: It ended without a word." = "%@ uyanmadı: Hiçbir şey söylemeden kapandı.";

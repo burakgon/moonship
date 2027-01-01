@@ -379,7 +379,11 @@ fn fallen(task: &Task, said: &mut String) -> Option<Task> {
     // It is held to all the task's own account is.
     let to = known.known(&fall.to)?;
     let chats = crate::chat::agents().contains(&to.agent.name());
-    let refused = if chats { untrusted(to.agent, folder, &to.variables()).or_else(|| super::barred(&fall.to, task.may)) } else { Some(super::no_chat(&fall.to)) };
+    let refused = match to.whole() {
+        Ok(()) if chats => untrusted(to.agent, folder, &to.variables()).or_else(|| super::barred(&fall.to, task.may)),
+        Ok(()) => Some(super::no_chat(&fall.to)),
+        Err(why) => Some(why),
+    };
     if let Some(why) = refused {
         *said = fall.stayed(&listed, now, &why);
         return None;
@@ -409,6 +413,7 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
         let Some(known) = crate::profiles::read().known(&profile) else {
             return Err(format!("There is no profile called {profile} on this computer."));
         };
+        known.whole()?;
         // Where that is, its login shell says: nothing is known of it before.
         crate::agents::environment::answers()?;
         if let Some(why) = untrusted(agent, &folder, &known.variables()) {

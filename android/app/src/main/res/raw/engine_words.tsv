@@ -453,6 +453,11 @@ arguments are options, as --chrome: %s would be said to the agent on every start
 A chat with %s takes no arguments: open it in a Terminal to use them.	%s ile sohbet argüman almaz: kullanmak için Terminal’de açın.
 A chat is told an effort only with a model: choose a model too.	Sohbete çaba yalnızca modelle birlikte söylenir: bir model de seçin.
 There is no profile called %s on this computer.	Bu bilgisayarda %s adında bir profil yok.
+%1$s starts nothing: line %2$s of %3$s does not read (%4$s). Correct it there or on the Agents page.	%1$s hiçbir şey başlatmıyor: %3$s dosyasının %2$s. satırı okunamıyor (%4$s). Orada ya da Ajanlar sayfasında düzeltin.
+%s can start again now: close this conversation and open it again.	%s artık yeniden başlayabilir: bu konuşmayı kapatıp yeniden açın.
+Cannot read %1$s: %2$s. It says which accounts are yours, and no agent starts without it.	%1$s okunamıyor: %2$s. Hesaplarınız orada yazar ve o olmadan hiçbir ajan başlamaz.
+%s leads to a file that is not there now. It says which accounts are yours, and no agent starts without it.	%s şu anda orada olmayan bir dosyaya götürüyor. Hesaplarınız orada yazar ve o olmadan hiçbir ajan başlamaz.
+%s would be too large to be read again. It says which accounts are yours, and no agent starts without it.	%s yeniden okunamayacak kadar büyük. Hesaplarınız orada yazar ve o olmadan hiçbir ajan başlamaz.
 %s reached its 5-hour limit	%s 5 saatlik sınırına ulaştı
 %s reached its weekly limit	%s haftalık sınırına ulaştı
 %s reached its weekly Opus limit	%s haftalık Opus sınırına ulaştı
@@ -2226,7 +2231,6 @@ Its folder is no longer there.	Klasörü artık yok.
 Shown as a chat, it rests by itself.	Sohbet olarak gösteriliyor; kendiliğinden dinlenir.
 Its conversation is gone.	Konuşması artık yok.
 %s is not installed any more.	%s artık kurulu değil.
-Its profile was removed.	Profili kaldırılmış.
 Its profile %s was removed.	%s profili kaldırılmış.
 Its profile %1$s cannot be read now: %2$s.	%1$s profili şu an okunamıyor: %2$s.
 Nothing is sent until it is there again, or until you continue with another agent.	Profil yeniden eklenene ya da başka bir ajanla devam edene kadar hiçbir şey gönderilmez.
@@ -2248,7 +2252,6 @@ Waking %s…	%s uyandırılıyor…
 %1$s did not wake: %2$s	%1$s uyanmadı: %2$s
 %s did not wake: Its conversation is gone.	%s uyanmadı: Konuşması artık yok.
 %1$s did not wake: %2$s is not installed any more.	%1$s uyanmadı: %2$s artık kurulu değil.
-%s did not wake: Its profile was removed.	%s uyanmadı: Profili kaldırılmış.
 %s did not wake: Its folder is no longer there.	%s uyanmadı: Klasörü artık yok.
 %s did not wake: It said nothing for a minute.	%s uyanmadı: Bir dakika boyunca hiçbir şey söylemedi.
 %s did not wake: It ended without a word.	%s uyanmadı: Hiçbir şey söylemeden kapandı.

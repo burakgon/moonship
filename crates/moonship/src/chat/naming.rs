@@ -135,14 +135,19 @@ impl By {
         }
         let through = std::env::var(crate::profiles::VARIABLE).unwrap_or_default();
         let agent = super::agent_of(&self.agent).filter(|agent| writer::writes(*agent));
-        let own = agent.and_then(|agent| match &self.home {
+        let own = match (agent, &self.home) {
+            (None, _) => None,
             // Followed in its Terminal, through whatever that was begun.
-            Some(home) if agent.home().as_ref() != Some(home) => {
+            (Some(agent), Some(home)) if agent.home().as_ref() != Some(home) => {
+                profiles.sure(agent)?;
                 let kept = profiles.homes().into_iter().find(|(_, of, folder)| *of == agent && folder == home).and_then(|(id, ..)| profiles.known(&id));
                 kept.or_else(|| Some(Profile { home: home.to_string_lossy().into_owned(), ..profiles.known(agent.name())? }))
             }
-            _ => profiles.known(&through).filter(|profile| profile.agent == agent).or_else(|| profiles.known(agent.name())),
-        });
+            (Some(agent), _) => match profiles.alone(agent, &through)? {
+                Some(profile) => Some(profile.clone()),
+                None => profiles.known(agent.name()),
+            },
+        };
         let other = || profiles.offered(&crate::profiles::installed()).into_iter().find(|profile| writer::writes(profile.agent));
         own.or_else(other).ok_or_else(|| "No agent on this computer can write a name. Write one yourself.".to_owned())
     }

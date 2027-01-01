@@ -382,6 +382,7 @@ impl Core {
             let (agent, _) = crate::profiles::named(id).ok_or("choose an agent from moonship agents")?;
             let profiles = crate::profiles::read();
             let profile = profiles.of(id).ok_or_else(|| format!("There is no profile called {id} on this computer."))?;
+            profile.whole()?;
             if profile.runs().or_else(|| agent.program()).is_none() {
                 return Err(format!("{} is not installed on this computer.", agent.title()));
             }
@@ -462,9 +463,10 @@ impl Core {
             // Asked through a profile, it answers from that one's home.
             // Else an agent asked by one of its own kind answers from the
             // same home; any other from its own, as it was set up.
-            let through = named.or_else(|| {
-                Agent::offered(&question.agent).and_then(|agent| crate::profiles::read().alone(agent, self.layout.profile(parent)).map(crate::profiles::Profile::id))
-            });
+            let through = match named.is_none().then(|| Agent::offered(&question.agent)).flatten() {
+                Some(agent) => crate::profiles::read().alone(agent, self.layout.profile(parent))?.map(crate::profiles::Profile::id),
+                None => named,
+            };
             self.open_in(&argv, &question.cwd, &env, (!tab).then_some(parent), workspace.as_deref(), through.as_deref().map(crate::profiles::Through::plain)).map_err(|e| e.to_string())?;
         }
         let turn = Turn {

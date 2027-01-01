@@ -102,7 +102,6 @@ pub const NO_TIME: &str = "There was no time left for it. It stays awake.";
 /// Why one did not wake, beside `FOLDER_GONE` and what it said itself as it
 /// ended.
 pub const CONVERSATION_GONE: &str = "Its conversation is gone.";
-pub const PROFILE_GONE: &str = "Its profile was removed.";
 pub const SILENT: &str = "It said nothing for a minute.";
 /// The same, where the person's login shell did not answer, which says in
 /// which account it wakes.
