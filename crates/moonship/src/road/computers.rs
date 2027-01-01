@@ -180,12 +180,16 @@ pub fn left() {
     let _ = change(&key, |before| before.map(|before| Computer { seen: before.seen.max(records::now()), ..before.clone() }));
 }
 
-/// It does not come in any more, and is put out within a second.
+/// It does not come in any more, and is put out within a second. It goes in its
+/// turn: a visit that is just being written down would let it in again. One that
+/// does not read, or may not be written, goes all the same.
 pub fn remove(key: &str) -> io::Result<()> {
     let store = store(key)?;
-    match crate::fall::step("remove", store.path()).and_then(|()| fs::remove_file(store.path())) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
+    if store.change(|_| true, |_| Ok((New::Gone, ()))).is_err() {
+        match crate::fall::step("remove", store.path()).and_then(|()| fs::remove_file(store.path())) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
     }
     super::guests::write()?;
     crate::network::revision::rises();
@@ -251,6 +255,29 @@ mod tests {
             assert_eq!(one(&key).unwrap().moonship, "0.62.0");
             remove(&key).unwrap();
             assert!(!came(&key, "build", "0.62.0", 7) && one(&key).is_none());
+        });
+    }
+
+    /// The security kind: that it is here is just being written down as a person
+    /// takes it away.
+    #[test]
+    fn one_that_is_taken_away_while_it_comes_in_is_not_let_in_by_that() {
+        alone(|_| {
+            let (key, visit) = (key(), store(&key()).unwrap());
+            meets(&key, "build", "", 5).unwrap();
+            std::thread::scope(|both| {
+                let written = visit.change(
+                    |_| true,
+                    |held| {
+                        both.spawn(|| remove(&key).unwrap());
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        assert!(visit.path().exists(), "it did not wait until that was written");
+                        Ok((New::Bytes(store::text_of(held).replace("build", "studio").into_bytes()), ()))
+                    },
+                );
+                written.unwrap();
+            });
+            assert!(one(&key).is_none() && !fs::read_to_string(crate::road::folder().unwrap().join("in")).unwrap().contains(&key));
         });
     }
 
