@@ -316,19 +316,11 @@ pub fn iterm_plan(bytes: &[u8], families: &[String]) -> Result<Plan, String> {
 pub fn take(plan: &Plan, themes_dir: &Path) -> Result<Vec<(&'static str, String)>, String> {
     let mut names = Vec::new();
     for theme in &plan.themes {
-        let kept = match &theme.colors {
-            Colors::File(path) => {
-                let source = path.to_str().ok_or("A theme's file has a name Moonship cannot read.")?;
-                crate::app::theme::import_into(themes_dir, &[], source, Some(&theme.name))?
-            }
-            Colors::Palette(palette) => {
-                std::fs::create_dir_all(themes_dir).map_err(|e| format!("Cannot make {}: {e}.", themes_dir.display()))?;
-                let file = themes_dir.join(&theme.name);
-                crate::restore::write(&file, palette.to_ghostty().as_bytes()).map_err(|e| format!("Cannot write {}: {e}.", file.display()))?;
-                theme.name.clone()
-            }
+        let palette = match &theme.colors {
+            Colors::File(path) => crate::app::theme::palette_of(path)?,
+            Colors::Palette(palette) => palette.clone(),
         };
-        names.push(kept);
+        names.push(crate::app::theme::add_to(themes_dir, &theme.name, &palette)?);
     }
     let mut writes: Vec<(&'static str, String)> = Vec::new();
     if !names.is_empty() {
@@ -385,5 +377,30 @@ mod tests {
         assert_eq!(family("SFMono-Regular", &families).as_deref(), Some("SF Mono"));
         assert_eq!(family("jetbrains mono", &families).as_deref(), Some("JetBrains Mono"));
         assert_eq!(family("Courier", &families), None);
+    }
+
+    /// Brought over once more it is the one that is there.
+    #[test]
+    fn colours_that_are_brought_over_leave_a_persons_theme_of_that_name_alone() {
+        let dir = std::env::temp_dir().join(format!("ms-existing-theme-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let themes = dir.join("themes");
+        std::fs::create_dir_all(&themes).unwrap();
+        let mine = "# mine\nbackground = #192939\n";
+        for name in ["ghostty", "Rose Pine"] {
+            std::fs::write(themes.join(name), mine).unwrap();
+        }
+        std::fs::write(dir.join("Rose Pine"), "background = #191724\n").unwrap();
+        for (text, name) in [("background = #142434\n", "Ghostty 2"), ("background = #152535\n", "Ghostty 3"), ("theme = Rose Pine\n", "Rose Pine 2")] {
+            for _ in 0..2 {
+                let plan = ghostty_plan(text, &dir.join("config"), std::slice::from_ref(&dir), &[]).unwrap();
+                assert_eq!(take(&plan, &themes).unwrap(), [("theme", name.to_owned())]);
+            }
+        }
+        let mut names: Vec<_> = std::fs::read_dir(&themes).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["Ghostty 2", "Ghostty 3", "Rose Pine", "Rose Pine 2", "ghostty"]);
+        assert!(["ghostty", "Rose Pine"].iter().all(|name| std::fs::read_to_string(themes.join(name)).unwrap() == mine));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

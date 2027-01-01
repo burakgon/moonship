@@ -2,6 +2,7 @@
 //! folder Moonship's Linux package and its install on another computer
 //! put it in, to the program that runs now; and the line a shell needs to
 //! look in that folder, where its PATH does not.
+use crate::store::{New, Store};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -123,12 +124,13 @@ fn read_setup(file: &Path) -> Result<Option<String>, String> {
     if meta.len() > MOST {
         return Err(format!("{shown} is larger than 1 MB, so Moonship leaves it to you: add the line yourself."));
     }
-    let mut text = String::new();
-    std::fs::File::open(file).and_then(|opened| opened.take(MOST + 1).read_to_string(&mut text)).map_err(|e| format!("Cannot read {shown}: {e}."))?;
-    if text.len() as u64 > MOST {
+    let mut bytes = Vec::new();
+    std::fs::File::open(file).and_then(|opened| opened.take(MOST + 1).read_to_end(&mut bytes)).map_err(|e| format!("Cannot read {shown}: {e}."))?;
+    if bytes.len() as u64 > MOST {
         return Err(format!("{shown} is larger than 1 MB, so Moonship leaves it to you: add the line yourself."));
     }
-    Ok(Some(text))
+    // A comment in other letters than UTF-8 is none of this.
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 /// Puts the link in the folder, making the folder; never over a file of
@@ -158,22 +160,22 @@ pub fn install(exe: &Path, folder: &Path) -> Result<PathBuf, String> {
 }
 
 /// Adds the line at the end of the shell's file, once, after a comment that
-/// says who put it there; every line that was there stays as it was.
+/// says who put it there; every line that was there stays as it was. It is
+/// there whole or not at all: a part of it, as of a full disk, would be an
+/// error in each login shell. A file that a link points to, as dotfiles kept
+/// elsewhere are, stays where it is.
 pub fn add_line(rc: &Path, line: &str) -> Result<(), String> {
-    use std::io::Write;
-    let text = read_setup(rc)?.unwrap_or_default();
-    if text.lines().any(|known| known.trim() == line) {
-        return Ok(());
-    }
-    if let Some(folder) = rc.parent() {
-        std::fs::create_dir_all(folder).map_err(|e| format!("Cannot make {}: {e}.", folder.display()))?;
-    }
-    let gap = if text.is_empty() || text.ends_with("\n\n") { "" } else if text.ends_with('\n') { "\n" } else { "\n\n" };
-    let added = format!("{gap}# The moonship command, as Moonship's Welcome page added it.\n{line}\n");
-    // Added at its end, as a person would: a file a link points to, as
-    // dotfiles kept elsewhere are, stays where it is.
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(rc).map_err(|e| format!("Cannot write {}: {e}.", rc.display()))?;
-    file.write_all(added.as_bytes()).map_err(|e| format!("Cannot write {}: {e}.", rc.display()))
+    read_setup(rc)?;
+    let has = |bytes: &[u8]| bytes.split(|byte| *byte == b'\n').any(|known| known.trim_ascii() == line.as_bytes());
+    Store::new(rc).at_most(MOST).theirs().change(has, |held| {
+        let held = held.unwrap_or_default();
+        if has(held) {
+            return Ok((New::Same, ()));
+        }
+        let gap = if held.is_empty() || held.ends_with(b"\n\n") { "" } else if held.ends_with(b"\n") { "\n" } else { "\n\n" };
+        let added = format!("{gap}# The moonship command, as Moonship's Welcome page added it.\n{line}\n");
+        Ok((New::Bytes([held, added.as_bytes()].concat()), ()))
+    })
 }
 
 #[cfg(test)]
@@ -269,4 +271,30 @@ mod tests {
         assert_eq!(file("/bin/tcsh"), None);
         let _ = std::fs::remove_dir_all(&home);
     }
+}
+
+/// Bash itself is asked whether it reads what is left.
+#[test]
+fn a_line_that_the_disk_has_no_room_for_breaks_no_login_shell() {
+    let mine = format!("#{}\n", "a".repeat(947));
+    let bash = |dir: &Path| {
+        let out = std::process::Command::new("/bin/bash").args(["--noprofile", "--norc", "-n"]).arg(dir.join(".bash_profile")).env_remove("BASH_ENV").output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    let adds = |dir: &Path| {
+        let (rc, line) = setup(dir, "/bin/bash", &|_| None).unwrap();
+        add_line(&rc, &line).map(|()| line)
+    };
+    crate::alone::at_every_step(
+        |dir| std::fs::write(dir.join(".bash_profile"), &mine).unwrap(),
+        |dir| drop(adds(dir)),
+        |dir, how| {
+            let held = || std::fs::read_to_string(dir.join(".bash_profile")).unwrap();
+            bash(dir);
+            assert!(held().starts_with(&mine), "{how}");
+            let line = adds(dir).unwrap();
+            bash(dir);
+            assert_eq!(held().matches(&line).count(), 1, "{how}: {}", held());
+        },
+    );
 }

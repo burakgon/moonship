@@ -464,18 +464,7 @@ pub(crate) fn import_into(themes_dir: &Path, ghostty_dirs: &[PathBuf], source: &
             "{target_name:?} cannot name a theme: a name is 1 to 64 bytes, without / or #, control characters, a leading dot, or spaces at either end; give it another, as `moonship theme import <file> <name>`"
         ));
     }
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let palette = if desktop::plist::parse(&bytes).is_ok() {
-        Palette::from_iterm(&bytes).map_err(|reason| format!("{}: {reason}", path.display()))?
-    } else {
-        let text = std::str::from_utf8(&bytes).map_err(|_| format!("{}: not valid UTF-8", path.display()))?;
-        Palette::from_ghostty(text)
-            .map_err(|problems| problems.iter().map(|problem| crate::settings::told(&path, problem)).collect::<Vec<_>>().join("\nmoonship: "))?
-    };
-    // A file with no colors, as an app's Info.plist, is not a theme.
-    if palette == Palette::default() {
-        return Err(format!("{}: no colors in it", path.display()));
-    }
+    let palette = palette_of(&path)?;
     // On a Mac's disk, names that differ in case alone are one file, which a
     // rename over it leaves its old name: it takes the new one first.
     if let Some(old) = std::fs::read_dir(themes_dir).into_iter().flatten().flatten().map(|entry| entry.file_name()).find(|old| {
@@ -485,6 +474,53 @@ pub(crate) fn import_into(themes_dir: &Path, ghostty_dirs: &[PathBuf], source: &
     }
     write_whole(&themes_dir.join(target_name), &palette.to_ghostty())?;
     Ok(target_name.to_owned())
+}
+
+/// The colors of a Ghostty or iTerm2 theme's file.
+pub(crate) fn palette_of(path: &Path) -> Result<Palette, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let palette = if desktop::plist::parse(&bytes).is_ok() {
+        Palette::from_iterm(&bytes).map_err(|reason| format!("{}: {reason}", path.display()))?
+    } else {
+        let text = std::str::from_utf8(&bytes).map_err(|_| format!("{}: not valid UTF-8", path.display()))?;
+        Palette::from_ghostty(text)
+            .map_err(|problems| problems.iter().map(|problem| crate::settings::told(path, problem)).collect::<Vec<_>>().join("\nmoonship: "))?
+    };
+    // A file with no colors, as an app's Info.plist, is not a theme.
+    if palette == Palette::default() { Err(format!("{}: no colors in it", path.display())) } else { Ok(palette) }
+}
+
+/// Keeps a theme in `themes_dir` that nobody gave a name, and tells the one it
+/// has there: `name`, or the next free one where that is another theme's, as
+/// it may be one that the person wrote.
+pub(crate) fn add_to(themes_dir: &Path, name: &str, palette: &Palette) -> Result<String, String> {
+    let text = palette.to_ghostty();
+    let known = match std::fs::read_dir(themes_dir) {
+        Ok(entries) => entries.filter_map(|entry| entry.map(|entry| entry.file_name().into_string().ok()).transpose()).collect::<Result<Vec<_>, _>>(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    };
+    let known = known.map_err(|e| format!("Cannot read {}: {}.", themes_dir.display(), crate::store::words(&e)))?;
+    for n in 1u32.. {
+        let base = &name[..name.floor_char_boundary(58)];
+        let name = if n == 1 { name.to_owned() } else { format!("{} {n}", base.trim_end()) };
+        if !is_valid_name(&name) {
+            return Err(format!("{name:?} cannot name a theme."));
+        }
+        // On a Mac's disk two that differ in case alone are one file.
+        match known.iter().find(|known| known.to_lowercase() == name.to_lowercase()) {
+            Some(same) if std::fs::read(themes_dir.join(same)).is_ok_and(|held| held == text.as_bytes()) => return Ok(same.clone()),
+            Some(_) => {}
+            None => {
+                let file = crate::store::Store::new(themes_dir.join(&name));
+                return file.change(|_| true, |held| match held {
+                    None => Ok((crate::store::New::Bytes(text.clone().into_bytes()), name.clone())),
+                    Some(_) => Err(format!("Another program just made {}. Try again.", file.path().display())),
+                });
+            }
+        }
+    }
+    unreachable!("there is a free number")
 }
 
 /// Resolves an import argument: a path if it contains `/` or names an existing
