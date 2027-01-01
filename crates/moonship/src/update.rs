@@ -7,10 +7,9 @@
 
 mod delta;
 
-use crate::cli;
 use crate::download::{Ended, QUIET, Wanted};
 use crate::sys;
-use crate::wire::{Reply, Request};
+use crate::wire::Reply;
 use std::fs;
 #[cfg(target_os = "macos")]
 use std::os::macos::fs::MetadataExt;
@@ -495,7 +494,7 @@ pub fn install(source: &Source, app: &Path, bundle: &Path, expected: Version) ->
     if !refreshed.is_ok_and(|status| status.success()) {
         eprintln!("moonship: could not refresh skills, will retry on next launch");
     }
-    match cli::ask_running(&Request::Handoff) {
+    match crate::program::take_on(&bundle.join("Contents/MacOS/moonship")) {
         Ok(None | Some(Reply::Done)) => Ok(version),
         Ok(Some(Reply::Failed { reason })) => Err(format!("Moonship {version} is installed, but the Terminals stay on this version until Moonship starts again: {reason}")),
         Ok(Some(_)) => Err(format!("Moonship {version} is installed, but the Core answered the Handoff oddly")),

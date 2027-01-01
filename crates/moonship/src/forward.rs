@@ -3,13 +3,16 @@
 //! where that Handoff failed, the Core goes on with the version before, and
 //! nothing but `moonship handoff` asked again: quitting the App leaves the
 //! Core running. So the App, as it starts, asks the Core which version it
-//! runs and, where that is older than its own and the file the Core would
+//! runs and, where that is older than its own and the program the Core would
 //! run is the very file the App runs from, asks the Handoff once, off the
-//! window's thread and showing nothing. The Core's own check
-//! (`handoff::check`) still refuses what cannot take it over; a refusal, or
-//! anything else gone wrong, leaves everything as it was, and is one line in
-//! the log.
+//! window's thread and showing nothing. So it does for a Core of its own
+//! version whose file somebody moved since: what that begins by its path does
+//! not begin any more. The Core's own check (`handoff::check`) still refuses
+//! what cannot take it over; a refusal, or anything else gone wrong, leaves
+//! everything as it was, and is one line in the log.
 
+use crate::before;
+use crate::program;
 use crate::runtime::Runtime;
 use crate::sys::{self, Pid};
 use crate::update::Version;
@@ -37,7 +40,9 @@ pub enum Forward {
 }
 
 /// Asks this computer's Core, once in this process's life, which version it
-/// runs, and the Handoff where it is older and would run this App's file.
+/// runs, and the Handoff where it is older, or its file was moved, and it would
+/// run this App's. Never where this version has fallen here: that one runs
+/// which can.
 /// Never another computer's: only the socket of this one's runtime, and no
 /// Core started where none runs, as one the App starts is of its version.
 pub fn at_start() -> Forward {
@@ -48,18 +53,24 @@ pub fn at_start() -> Forward {
     let Ok(Some(mut core)) = crate::cli::local_connection(false) else { return Forward::Current };
     let _ = core.set_read_timeout(Some(TOLD));
     let _ = core.set_write_timeout(Some(TOLD));
-    let Some(was) = older(crate::cli::exchange(&mut core, &Request::CoreVersion).ok()) else { return Forward::Current };
-    let left = |why: &str| Forward::Left(format!("moonship: the Terminals of this computer stay on {was}: {why}"));
+    let Ok(told) = crate::cli::exchange(&mut core, &Request::CoreVersion) else { return Forward::Current };
     let runtime = Runtime::locate();
-    let pid = std::fs::read_to_string(runtime.pid_file()).ok().and_then(|text| text.trim().parse::<Pid>().ok());
-    let ours = std::env::current_exe().and_then(|exe| exe.canonicalize());
-    let Some(pid) = pid else { return left("its Core tells no process") };
-    let ours = match ours {
+    let moved = || Some(&told).filter(|told| is_current(told)).and_then(|_| left_behind(&runtime));
+    let Some(was) = older(&told).or_else(moved) else { return Forward::Current };
+    let left = |why: &str| Forward::Left(format!("moonship: the Terminals of this computer stay on {was}: {why}"));
+    // On Linux the App's own file is read through `/proc/self/exe`, which names
+    // the file it runs: once that was replaced, none is at that path.
+    let ours = match std::env::current_exe().and_then(|exe| exe.canonicalize()) {
         Ok(ours) => ours,
         Err(e) => return left(&format!("this App cannot tell its own file: {e}")),
     };
-    if let Err(why) = runs(&sys::arguments(pid), &ours) {
-        return left(&why);
+    // So a development build, which runs from a folder of its own, changes
+    // nothing beside an installed Moonship.
+    if let Some(theirs) = program::another(&runtime, &ours) {
+        return left(&format!("it goes on from {}, and this App is {}", theirs.display(), ours.display()));
+    }
+    if !before::may_come(Version::current()) {
+        return left("this version could not start here");
     }
     let _ = core.set_read_timeout(Some(HANDED));
     match crate::cli::exchange(&mut core, &Request::Handoff) {
@@ -70,34 +81,25 @@ pub fn at_start() -> Forward {
     }
 }
 
+fn is_current(told: &Reply) -> bool {
+    matches!(told, Reply::Text { text } if before::said(text) == Some(Version::current()))
+}
+
 /// The version the Core told, as the log names it, where it is older than
 /// this one. A Core of before 0.29 does not know the request, and is.
-fn older(told: Option<Reply>) -> Option<String> {
-    match told? {
-        Reply::Text { text } => crate::before::said(&text).filter(|version| *version < Version::current()).map(|version| format!("Moonship {version}")),
+fn older(told: &Reply) -> Option<String> {
+    match told {
+        Reply::Text { text } => before::said(text).filter(|version| *version < Version::current()).map(|version| format!("Moonship {version}")),
         Reply::Failed { reason } if reason == "malformed request" => Some("a Moonship before 0.29".into()),
         _ => None,
     }
 }
 
-/// Whether a Core started as `arguments` would hand off to `ours`, this
-/// App's own file with its links followed. The Keeper starts a Core as
-/// `[file, "core"]`, and each Handoff runs it so again, so that its first
-/// argument is the file it hands off to: the same, its links followed, as
-/// this App's. A development build, which runs from a folder of its own,
-/// so changes nothing beside an installed Core; and on Linux the App's own
-/// file is read through `/proc/self/exe`, which names the file it runs,
-/// so that once that file was replaced it is none at that path.
-fn runs(arguments: &[String], ours: &Path) -> Result<(), String> {
-    let [file, role] = arguments else { return Err("its Core cannot be read as one".into()) };
-    if role != "core" {
-        return Err("the process its Core tells is not one".into());
-    }
-    let theirs = Path::new(file).canonicalize().map_err(|e| format!("the file its Core runs is not there: {e}"))?;
-    if theirs != ours {
-        return Err(format!("its Core runs {}, and this App {}", theirs.display(), ours.display()));
-    }
-    Ok(())
+/// What the Core of `runtime` was begun from, where nothing is there any more.
+fn left_behind(runtime: &Runtime) -> Option<String> {
+    let core: Pid = std::fs::read_to_string(runtime.pid_file()).ok()?.trim().parse().ok()?;
+    let begun = sys::arguments(core).into_iter().next()?;
+    (!Path::new(&begun).exists()).then(|| format!("the Moonship that was at {begun}"))
 }
 
 #[cfg(test)]
@@ -106,40 +108,36 @@ mod tests {
 
     #[test]
     fn a_core_is_older_by_the_version_it_tells_or_by_not_knowing_the_question() {
-        let text = |text: &str| Some(Reply::Text { text: text.into() });
-        assert_eq!(older(text("0.0.1")), Some("Moonship 0.0.1".into()));
-        assert_eq!(older(text("0.1.0\n")), Some("Moonship 0.1.0".into()));
-        assert_eq!(older(Some(Reply::Failed { reason: "malformed request".into() })), Some("a Moonship before 0.29".into()));
+        let text = |text: &str| Reply::Text { text: text.into() };
+        assert_eq!(older(&text("0.0.1")), Some("Moonship 0.0.1".into()));
+        assert_eq!(older(&text("0.1.0\n")), Some("Moonship 0.1.0".into()));
+        assert_eq!(older(&text("0.1.0\nMoonship 0.2.0 could not start.")), Some("Moonship 0.1.0".into()));
+        assert_eq!(older(&Reply::Failed { reason: "malformed request".into() }), Some("a Moonship before 0.29".into()));
         // The same version, a newer one, one that does not read, another
-        // refusal, an answer of another kind or none: nothing is handed off.
+        // refusal or an answer of another kind: nothing is handed off.
         let current = Version::current().to_string();
-        for told in [text(&current), text("99.0.0"), text("0.28"), text(""), Some(Reply::Failed { reason: "no".into() }), Some(Reply::Done), None] {
-            let said = format!("{told:?}");
-            assert_eq!(older(told), None, "{said}");
+        for told in [text(&current), text("99.0.0"), text("0.28"), text(""), Reply::Failed { reason: "no".into() }, Reply::Done] {
+            assert_eq!(older(&told), None, "{told:?}");
+            assert_eq!(is_current(&told), told == text(&current), "{told:?}");
         }
     }
 
     #[test]
-    fn a_core_hands_off_only_to_the_file_this_app_runs_from() {
-        let dir = std::env::temp_dir().join(format!("moonship-forward-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("installed")).unwrap();
-        std::fs::create_dir_all(dir.join("build")).unwrap();
-        let (installed, build) = (dir.join("installed/moonship"), dir.join("build/moonship"));
-        std::fs::write(&installed, b"").unwrap();
-        std::fs::write(&build, b"").unwrap();
-        std::os::unix::fs::symlink(&installed, dir.join("link")).unwrap();
-        let ours = installed.canonicalize().unwrap();
-        let core = |file: &Path| vec![file.display().to_string(), "core".to_owned()];
-        assert_eq!(runs(&core(&installed), &ours), Ok(()));
-        // Started through a link to the same file.
-        assert_eq!(runs(&core(&dir.join("link")), &ours), Ok(()));
-        // A development build beside an installed Core, a file gone, and
-        // what is no Core: each stays as it is.
-        assert!(runs(&core(&installed), &build.canonicalize().unwrap()).unwrap_err().contains("this App"));
-        assert!(runs(&core(&dir.join("gone")), &ours).is_err());
-        assert!(runs(&[installed.display().to_string(), "keeper".into()], &ours).is_err());
-        assert!(runs(&[installed.display().to_string()], &ours).is_err());
-        assert!(runs(&[], &ours).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
+    fn a_core_whose_file_was_moved_is_left_behind() {
+        use std::os::unix::process::CommandExt;
+        let runtime = Runtime { dir: std::env::temp_dir().join(format!("moonship-forward-{}", std::process::id())) };
+        runtime.ensure_private().unwrap();
+        // None runs here.
+        assert_eq!(left_behind(&runtime), None);
+        let begun = runtime.dir.join("moonship");
+        std::fs::write(&begun, b"").unwrap();
+        let mut core = std::process::Command::new("/bin/sleep").arg0(&begun).arg("60").spawn().unwrap();
+        std::fs::write(runtime.pid_file(), core.id().to_string()).unwrap();
+        assert_eq!(left_behind(&runtime), None);
+        std::fs::rename(&begun, runtime.dir.join("moved")).unwrap();
+        assert_eq!(left_behind(&runtime), Some(format!("the Moonship that was at {}", begun.display())));
+        core.kill().unwrap();
+        core.wait().unwrap();
+        std::fs::remove_dir_all(&runtime.dir).unwrap();
     }
 }

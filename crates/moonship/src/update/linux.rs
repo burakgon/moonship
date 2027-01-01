@@ -8,10 +8,9 @@ pub use own::{Own, run_command};
 pub use shared::{Lock, Version, aloud};
 
 use crate::{
-    cli,
     download::{QUIET, Wanted},
     sys,
-    wire::{Reply, Request},
+    wire::Reply,
 };
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::{
@@ -339,7 +338,7 @@ pub fn install(_: &Source, dir: &Path, bundle: &Path, expected: Version) -> Resu
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .status();
-    match cli::ask_running(&Request::Handoff) {
+    match crate::program::take_on(&bundle.join("bin/moonship")) {
         Ok(None | Some(Reply::Done)) => Ok(expected),
         other => Err(format!(
             "Moonship {expected} installed. Terminal handoff failed: {other:?}"
@@ -525,7 +524,7 @@ pub fn install_package() -> Result<(), String> {
     );
     fs::write(stage.0.join("app"), desktop).map_err(fail)?;
     fs::rename(stage.0.join("app"), launcher).map_err(fail)?;
-    if !matches!(cli::ask_running(&Request::Handoff), Ok(None | Some(Reply::Done))) {
+    if !matches!(crate::program::take_on(&exe), Ok(None | Some(Reply::Done))) {
         return Err("Moonship installed but the running Core could not hand off".into());
     }
     println!("Installed Moonship {version} at {}", command.display());

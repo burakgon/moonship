@@ -97,25 +97,31 @@ fn what_runs(ms: &Moonship) -> Vec<String> {
 }
 
 /// Installs a next version, 99.0.0, that falls as often as it begins as the
-/// Core from the handoff on. It can begin as the Keeper.
+/// Core. It can begin as the Keeper.
 fn next_falls(ms: &Moonship) {
     next_falls_after(ms, ":");
 }
 
-/// The same, which runs `first`, a line of sh, before it falls the first time.
+/// The same, which runs `first`, a line of sh, each time before it falls.
 fn next_falls_after(ms: &Moonship, first: &str) {
-    let (broken, falls) = (ms.dir.join("broken"), ms.dir.join("falls"));
-    write_program(
-        &broken,
-        format!("#!/bin/sh\n[ \"$1\" = --version ] && exec echo 'moonship 99.0.0'\necho \"$MOONSHIP_CORE_FALLS\" >> '{}'\nexit 1\n", falls.display()).as_bytes(),
+    next(
+        ms,
+        &format!(
+            "case $1 in --version) echo 'moonship 99.0.0'; exit;; core) {first}; echo \"$MOONSHIP_CORE_FALLS\" >> '{}'; exit 1;; esac",
+            ms.dir.join("falls").display()
+        ),
     );
-    // The next Keeper goes on from the program itself, and that is this one
-    // from then on.
-    next(ms, &format!("if [ \"$1\" = core ]; then {first}; mv '{}' '{}'; exit 1; fi", broken.display(), real(ms).display()));
+}
+
+/// Puts the program itself in the place of what is installed.
+fn repaired(ms: &Moonship) {
+    let next = ms.dir.join("repaired");
+    program::place(&next, 2);
+    std::fs::rename(&next, ms.dir.join("moonship")).unwrap();
 }
 
 /// Of each of those Cores how many it was told that fell before it, if that.
-/// The first one fell in the handoff itself, and is not among them.
+/// The first one fell in the handoff itself.
 fn falls(ms: &Moonship) -> Vec<String> {
     std::fs::read_to_string(ms.dir.join("falls")).unwrap_or_default().lines().map(str::to_owned).collect()
 }
@@ -200,7 +206,7 @@ fn a_next_version_whose_core_falls_at_every_start_is_followed_by_the_version_bef
     assert!(comes(|| answers(&ms, built)), "the program runs on, and nobody reaches it: {:?}", falls(&ms));
     assert!(still_running(&pid));
     // Each way three times at the most.
-    assert_eq!(falls(&ms), ["", "", "3", "4", "5"]);
+    assert_eq!(falls(&ms), ["", "", "", "3", "4", "5"]);
 
     // Whoever asks is told why it is not the one that was installed, and the
     // person is without asking. What brings new ones by itself reads it.
@@ -211,9 +217,7 @@ fn a_next_version_whose_core_falls_at_every_start_is_followed_by_the_version_bef
 
     // And it goes on as the next one that comes, which takes the place of the
     // one that fell and not its own.
-    let next = ms.dir.join("repaired");
-    program::place(&next, 2);
-    std::fs::rename(&next, real(&ms)).unwrap();
+    repaired(&ms);
     let core = ms.core_pid();
     let out = ms.build_command(&["handoff"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -241,7 +245,7 @@ fn a_version_before_that_did_not_answer_is_asked_again_before_the_next_start() {
     let answer = ms.run(&["handoff"]);
     assert!(comes(|| answers(&ms, env!("CARGO_BIN_EXE_moonship").as_ref())), "nobody reaches the program that runs on: {:?}, {answer:?}", falls(&ms));
     assert!(ms.dir.join("busy.once").exists(), "it answered at once");
-    assert_eq!(falls(&ms), ["", "", "3", "4", "5"]);
+    assert_eq!(falls(&ms), ["", "", "", "3", "4", "5"]);
     assert_eq!(what_runs(&ms).len(), 2, "{:?}", what_runs(&ms));
     let out = ms.build_command(&["write", &id, "still here\r"]).output().unwrap();
     assert!(out.status.success() && still_running(&pid), "{out:?}");
@@ -255,15 +259,13 @@ fn where_no_way_helps_the_program_is_begun_again_now_and_then() {
     let (_, pid) = job(&ms);
     next_falls(&ms);
     ms.run(&["handoff"]);
-    assert!(comes(|| falls(&ms).len() >= 7), "{:?}", falls(&ms));
-    assert_eq!(falls(&ms)[..7], ["", "", "3", "4", "5", "6", "7"]);
+    assert!(comes(|| falls(&ms).len() >= 8), "{:?}", falls(&ms));
+    assert_eq!(falls(&ms)[..8], ["", "", "", "3", "4", "5", "6", "7"]);
     let (so_far, since) = (falls(&ms).len(), Instant::now());
     std::thread::sleep(Duration::from_millis(2_500));
     assert!(falls(&ms).len() - so_far <= since.elapsed().as_secs() as usize + 1, "it is begun in a loop");
     // Another one in its place is begun as if nothing had been.
-    let next = ms.dir.join("repaired");
-    program::place(&next, 2);
-    std::fs::rename(&next, real(&ms)).unwrap();
+    repaired(&ms);
     assert!(comes(|| answers(&ms, env!("CARGO_BIN_EXE_moonship").as_ref())));
     assert_eq!(what_runs(&ms).first().map(String::as_str), Some(version!()));
     assert!(still_running(&pid));
@@ -400,4 +402,317 @@ fn a_version_that_fell_does_not_come_again_by_itself_and_another_does() {
             });
         }
     });
+}
+
+/// Opened once from where it was downloaded to: the program there, and the
+/// process of what runs in its Terminal.
+fn opened_from_downloads(ms: &Moonship) -> (PathBuf, String) {
+    let downloads = ms.dir.join("downloads/moonship");
+    std::fs::create_dir_all(downloads.parent().unwrap()).unwrap();
+    program::place(&downloads, 1);
+    let out = ms.command_from(&downloads, &["open", "--", "sh", "-c", "echo $$ > \"$HOME/job\"; echo ready; exec cat"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    ms.wait_for_screen(String::from_utf8(out.stdout).unwrap().trim(), |rows| rows.contains(&"ready"));
+    (downloads, std::fs::read_to_string(ms.dir.join("home/job")).unwrap().trim().to_owned())
+}
+
+/// The same, and then moved to where it belongs, as everybody does on the first
+/// day.
+fn moved(ms: &Moonship) -> String {
+    let (downloads, pid) = opened_from_downloads(ms);
+    std::fs::rename(downloads, ms.dir.join("moonship")).unwrap();
+    pid
+}
+
+/// Whether the Keeper says that it goes on from `program`, and with None that
+/// it has none to go on from.
+fn goes_on_from(ms: &Moonship, program: Option<&Path>) -> bool {
+    let Ok(said) = std::fs::read_to_string(ms.dir.join("run/program")) else { return false };
+    program.map_or(said.is_empty(), |program| Path::new(&said).canonicalize().ok() == program.canonicalize().ok())
+}
+
+/// Ends the Core, and waits until its Keeper has seen that: who asks it in its
+/// last moment hears that the line is lost, as at any crash. One of which a
+/// thread still ends is as good as gone to `ps`, and has its socket.
+fn kill_core(ms: &Moonship) {
+    let core = ms.core_pid();
+    let kill = |how: &str| Command::new("kill").args([how, core.trim()]).stderr(Stdio::null()).status().unwrap().success();
+    assert!(kill("-9"));
+    assert!(comes(|| !kill("-0")));
+}
+
+#[test]
+fn a_moonship_moved_since_its_start_has_a_core_again_after_a_crash() {
+    let ms = Moonship::new();
+    let pid = moved(&ms);
+    kill_core(&ms);
+    let answered = answers(&ms, &ms.dir.join("moonship"));
+    assert!(still_running(&pid));
+    assert!(answered, "the program runs on, and no Core can be started for it");
+}
+
+/// Installs a next version and has it taken on by whoever asks `from` there:
+/// it is what the Keeper and the Core of before become.
+fn takes_on_the_next(ms: &Moonship, from: &Path) {
+    let before = (keeper(ms), ms.core_pid());
+    next(ms, "case $1 in core|keeper) echo \"$1\" >> \"$HOME/next\";; esac");
+    let out = ms.command_from(from, &["handoff"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    // Tried, begun, and then the Core.
+    assert_eq!(std::fs::read_to_string(ms.dir.join("home/next")).unwrap_or_default(), "keeper\nkeeper\ncore\n");
+    assert_eq!((keeper(ms), ms.core_pid()), before);
+}
+
+#[test]
+fn a_moonship_moved_since_its_start_takes_an_update_on() {
+    let ms = Moonship::new();
+    let pid = moved(&ms);
+    let installed = ms.dir.join("moonship");
+    assert!(comes(|| goes_on_from(&ms, Some(&installed))));
+    takes_on_the_next(&ms, &installed);
+    assert!(still_running(&pid));
+}
+
+/// The one of before stays beside the new one until that has come up, and is
+/// the file that this Keeper runs.
+#[test]
+fn a_moonship_moved_since_its_start_takes_on_the_update_and_not_the_one_kept_beside_it() {
+    let ms = Moonship::new();
+    let pid = moved(&ms);
+    let installed = ms.dir.join("moonship");
+    assert!(comes(|| goes_on_from(&ms, Some(&installed))));
+    std::fs::rename(&installed, ms.dir.join("moonship-before")).unwrap();
+    takes_on_the_next(&ms, &installed);
+    assert!(still_running(&pid));
+}
+
+/// Its folder was deleted since, and another copy of it is opened.
+#[test]
+fn a_moonship_whose_program_is_gone_goes_on_from_the_one_that_asks() {
+    let ms = Moonship::new();
+    let (downloads, pid) = opened_from_downloads(&ms);
+    let (installed, before) = (ms.dir.join("moonship"), keeper(&ms));
+    std::fs::remove_file(downloads).unwrap();
+    kill_core(&ms);
+    // While nobody asks there is none to go on from, and nothing ends.
+    assert!(comes(|| goes_on_from(&ms, None)));
+    assert!(goes_on(&pid));
+    assert!(answers(&ms, &installed), "nobody reaches the program that runs on");
+    assert!(goes_on_from(&ms, Some(&installed)));
+    // From then on that is its own: its updates, and its next Core.
+    takes_on_the_next(&ms, &installed);
+    kill_core(&ms);
+    assert!(answers(&ms, &installed));
+    assert!(still_running(&pid));
+    assert_eq!(keeper(&ms), before);
+}
+
+/// Whoever installs one takes a while for it, and another copy asks something
+/// meanwhile: what is at its own path again is still its own.
+#[test]
+fn a_moonship_whose_program_is_there_again_goes_on_from_that() {
+    let ms = Moonship::new();
+    let (downloads, pid) = opened_from_downloads(&ms);
+    let installed = ms.dir.join("moonship");
+    std::fs::remove_file(&downloads).unwrap();
+    assert!(comes(|| answers(&ms, &installed) && goes_on_from(&ms, Some(&installed))));
+    program::place(&downloads, 2);
+    assert!(comes(|| goes_on_from(&ms, Some(&downloads))), "it stays with the copy that asked");
+    kill_core(&ms);
+    assert!(answers(&ms, &installed) && goes_on_from(&ms, Some(&downloads)) && still_running(&pid));
+}
+
+/// One that cannot go on from here is not asked again at once, and whoever
+/// comes next is.
+#[test]
+fn a_moonship_whose_program_is_gone_goes_on_from_none_that_cannot() {
+    let ms = Moonship::new();
+    let (downloads, pid) = opened_from_downloads(&ms);
+    std::fs::remove_file(downloads).unwrap();
+    kill_core(&ms);
+    assert!(comes(|| goes_on_from(&ms, None)));
+    let (other, asked) = (ms.dir.join("other"), ms.dir.join("asked"));
+    write_program(&other, format!("#!/bin/sh\necho >> '{}'\nexit 1\n", asked.display()).as_bytes());
+    let offered = ms.dir.join("run/program-offered");
+    for _ in 0..2 {
+        std::fs::write(&offered, other.to_str().unwrap()).unwrap();
+        assert!(comes(|| !offered.exists()));
+    }
+    assert_eq!(std::fs::read_to_string(asked).unwrap(), "\n");
+    assert!(answers(&ms, &ms.dir.join("moonship")));
+    assert!(still_running(&pid));
+}
+
+/// The computer was too busy to have it answer within five seconds.
+#[test]
+fn a_program_that_gave_no_answer_is_asked_again_once_it_is_named_a_while_later() {
+    let ms = Moonship::new();
+    times(&ms, 60_000, 60_000, 1_000);
+    let (downloads, pid) = opened_from_downloads(&ms);
+    std::fs::remove_file(downloads).unwrap();
+    kill_core(&ms);
+    assert!(comes(|| goes_on_from(&ms, None)));
+    let (other, once) = (ms.dir.join("other"), ms.dir.join("once"));
+    write_program(&other, format!("#!/bin/sh\nif mkdir '{}' 2> /dev/null; then exec sleep 60; fi\nexec '{}' \"$@\"\n", once.display(), ms.dir.join("moonship").display()).as_bytes());
+    let named = || std::fs::write(ms.dir.join("run/program-offered"), other.to_str().unwrap()).is_ok();
+    assert!(comes(|| named() && goes_on_from(&ms, Some(&other))), "it is refused for good");
+    assert!(once.exists() && answers(&ms, &ms.dir.join("moonship")) && still_running(&pid));
+}
+
+/// A Moonship that is unpacked and told to install itself.
+#[cfg(target_os = "linux")]
+fn installs(ms: &Moonship) -> Output {
+    let folder = ms.dir.join("unpacked/moonship");
+    for dir in ["bin", "lib/moonship", "share"] {
+        std::fs::create_dir_all(folder.join(dir)).unwrap();
+    }
+    std::fs::write(folder.join("VERSION"), version!()).unwrap();
+    std::fs::write(folder.join("lib/moonship/browser.so"), "").unwrap();
+    std::fs::write(folder.join("share/moonship.svg"), "").unwrap();
+    let exe = folder.join("bin/moonship");
+    program::place(&exe, 3);
+    let out = ms.command_from(&exe, &["install"]).env("XDG_CACHE_HOME", ms.dir.join("cache")).output().unwrap();
+    assert!(ms.dir.join("home/.local/lib/moonship/bin/moonship").is_file(), "{out:?}");
+    out
+}
+
+/// The one that runs was replaced too, as by a package manager, which is not
+/// for the other copy to put at work.
+#[cfg(target_os = "linux")]
+#[test]
+fn installing_one_copy_leaves_the_terminals_of_another_alone() {
+    let ms = Moonship::new();
+    let (_, pid) = job(&ms);
+    next(&ms, "echo activated > \"$HOME/other\"");
+    let out = installs(&ms);
+    assert!(out.status.success(), "{out:?}");
+    assert!(still_running(&pid));
+    assert!(!ms.dir.join("home/other").exists(), "the other copy's next version was put at work: {out:?}");
+}
+
+/// Unpacked, opened from there, and deleted once it is installed.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_installed_moonship_takes_on_the_terminals_of_one_whose_program_is_gone() {
+    let ms = Moonship::new();
+    let (downloads, pid) = opened_from_downloads(&ms);
+    std::fs::remove_file(downloads).unwrap();
+    let out = installs(&ms);
+    assert!(out.status.success(), "{out:?}");
+    assert!(goes_on_from(&ms, Some(&ms.dir.join("home/.local/lib/moonship/bin/moonship"))));
+    assert!(still_running(&pid));
+}
+
+/// `moonship rename ID NAME`, as a window asks it that is connected already.
+fn rename(window: &mut UnixStream, id: &str, name: &str) {
+    let asked = [&[29u8][..], &id.parse::<u32>().unwrap().to_le_bytes(), &(name.len() as u32).to_le_bytes(), name.as_bytes()].concat();
+    window.write_all(&[&(asked.len() as u32).to_le_bytes()[..], &asked].concat()).unwrap();
+    assert_eq!(read_frame(window).0, 3);
+}
+
+/// `moonship shutdown`, asked the same way.
+fn shut_down(window: &mut UnixStream) {
+    window.write_all(&[1, 0, 0, 0, 3]).unwrap();
+    assert_eq!(read_frame(window).0, 3);
+}
+
+/// Whatever clears temporary folders, or a person, takes the runtime folder
+/// away under a Moonship that runs, and Linux does once the last login of an
+/// account has ended.
+#[test]
+fn a_cleared_runtime_folder_is_made_again_by_the_keeper_it_belongs_to() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let mut window = connected(&ms);
+    let before = keeper(&ms);
+    let path = ms.dir.join("state/restore");
+    std::fs::remove_dir_all(ms.dir.join("run")).unwrap();
+    ms.ok(&["restore"]);
+    assert_eq!(keeper(&ms), before, "a second Keeper was begun beside the one that holds every program");
+    let new = ms.open(&["cat"]);
+    ms.ok(&["rename", &new, "opened later"]);
+    ms.ok(&["layout"]);
+    let kept = |words: &str| std::fs::read(&path).is_ok_and(|bytes| bytes.windows(words.len()).any(|at| at == words.as_bytes()));
+    assert!(comes(|| kept("opened later")));
+    // The window that was connected all along.
+    rename(&mut window, &id, "old window");
+    assert!(comes(|| kept("old window")));
+    assert!(kept("opened later"), "two wrote one layout");
+    shut_down(&mut window);
+    assert!(comes(|| !still_running(before.trim())));
+    assert_eq!(std::fs::read_dir(ms.dir.join("run")).unwrap().filter(|file| ["core.sock", "keeper.pid", "program"].iter().any(|name| file.as_ref().unwrap().file_name() == *name)).count(), 0);
+    let _ = std::fs::remove_dir_all(ms.dir.join("run"));
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
+}
+
+#[test]
+fn a_lost_socket_comes_back_and_leads_to_the_same_keeper() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let mut window = connected(&ms);
+    let before = (keeper(&ms), ms.core_pid());
+    std::fs::remove_file(ms.dir.join("run/core.sock")).unwrap();
+    let layout = ms.run(&["layout"]);
+    assert!(layout.status.success(), "{}", String::from_utf8_lossy(&layout.stderr));
+    assert!(String::from_utf8_lossy(&layout.stdout).contains("tab "), "{layout:?}");
+    assert_eq!((keeper(&ms), ms.core_pid()), before);
+    rename(&mut window, &id, "reachable");
+    shut_down(&mut window);
+}
+
+/// The one that its Core has made another for since: nobody listens there any
+/// more, and who comes to it is not to wait for ever.
+#[test]
+fn a_socket_of_before_that_comes_back_keeps_nobody_waiting() {
+    let ms = Moonship::new();
+    ms.open(&["cat"]);
+    let before = (keeper(&ms), ms.core_pid());
+    let (socket, away) = (ms.dir.join("run/core.sock"), ms.dir.join("run/away.sock"));
+    std::fs::rename(&socket, &away).unwrap();
+    assert!(ms.ok(&["layout"]).contains("tab "));
+    std::fs::rename(&away, &socket).unwrap();
+    assert!(answers(&ms, &ms.dir.join("moonship")));
+    assert_eq!((keeper(&ms), ms.core_pid()), before);
+}
+
+/// The socket is the Core's own then, which is nobody's once that has ended.
+#[test]
+fn a_core_that_follows_one_with_a_socket_of_its_own_is_found_too() {
+    let ms = Moonship::new();
+    let (id, pid) = job(&ms);
+    let before = keeper(&ms);
+    for hands_off in [false, true] {
+        std::fs::remove_dir_all(ms.dir.join("run")).unwrap();
+        assert!(ms.ok(&["layout"]).contains("tab "));
+        if hands_off {
+            let core = ms.core_pid();
+            ms.ok(&["handoff"]);
+            assert_eq!(ms.core_pid(), core);
+            assert!(ms.ok(&["layout"]).contains("tab "));
+        }
+        let core = ms.core_pid();
+        kill_core(&ms);
+        assert!(answers(&ms, &ms.dir.join("moonship")), "nobody finds it, after a handoff: {hands_off}");
+        assert_ne!(ms.core_pid(), core);
+    }
+    assert_eq!(keeper(&ms), before);
+    ms.ok(&["write", &id, "still here\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().filter(|row| **row == "still here").count() == 2);
+    assert!(still_running(&pid));
+}
+
+/// As one of before 0.61.1, which runs here where the next one cannot, and is
+/// told what it does not know.
+#[test]
+fn a_core_that_does_not_listen_anew_is_ended_and_another_is_found() {
+    let ms = Moonship::new();
+    times(&ms, 4_000, 60_000, 60_000);
+    let (_, pid) = job(&ms);
+    let (before, core) = (keeper(&ms), ms.core_pid());
+    assert!(Command::new("kill").args(["-STOP", core.trim()]).status().unwrap().success());
+    std::fs::remove_file(ms.dir.join("run/core.sock")).unwrap();
+    assert!(comes(|| answers(&ms, &ms.dir.join("moonship"))));
+    assert_ne!(ms.core_pid(), core);
+    assert_eq!(keeper(&ms), before);
+    assert!(still_running(&pid));
 }

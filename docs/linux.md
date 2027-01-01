@@ -147,7 +147,9 @@ Updates**, turned off, has it only tell you.
 Run `moonship update --check` to check the feed and `moonship update` to
 install a newer signed release. A download that broke off goes on from there
 the next time. Use `updates = off` in settings to stop automatic checks. A
-Handoff keeps existing programs running.
+Handoff keeps existing programs running. So does `moonship install` from an
+unpacked release: what runs goes on in the version it installs, unless it
+belongs to another copy of Moonship that is still there.
 
 ## A picture of a window
 

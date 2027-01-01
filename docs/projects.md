@@ -1358,7 +1358,8 @@ moonship projects remove FOLDER [--look | KEY]
   Core its version (`CoreVersion`, tag 69, answered `Text`, or by a Core
   of before 0.29 `Failed "malformed request"`), and where the Core is
   older and would run the App's own file, asks it the Handoff once
-  (ADR-0005). The version is the first line of that text. Since 0.61.1 a
+  (ADR-0005). So it does where the Core is of its own version and its file
+  was moved since. The version is the first line of that text. Since 0.61.1 a
   second one says why, where the Core is not the version that is installed
   or came up only after several had ended (ADR-0092). In those seconds a chat's program cannot ask its Core who
   its client is and judges it itself, as 0.28 did: the window, a phone
@@ -1644,7 +1645,13 @@ it is unknown, as an earlier Moonship tells them.
 `before` holds the version that ran here before the last update, and where
 its program stood then. `fell` holds the version whose Core ended again and
 again as it began: it is not brought again by itself, and the file goes once
-that version or a later one runs.
+that version or a later one runs. `keeper.lock` is held by what runs your
+Terminals for as long as it lives, and says which runtime folder is its own:
+while that folder is away nobody begins a second one beside it.
+In Moonship’s runtime folder, which the system empties when the computer
+starts, `program` holds the path of the program that Moonship goes on from,
+and nothing where that is gone. `program-offered` is the one that the
+Moonship you opened then named for it.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
 `restore` holds the tabs there are: their order, Splits, names and folders,

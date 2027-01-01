@@ -7,7 +7,6 @@
 //! again now and then, for as long as it takes.
 use super::*;
 use crate::before::{self, Before};
-use crate::core::INSTEAD_VAR;
 use crate::update::Version;
 
 /// How often a way is tried.
@@ -38,7 +37,7 @@ pub(super) struct Rise {
     /// How long it has to serve until it has come up.
     serves: Duration,
     /// How long the Keeper waits for each next one where nothing helps.
-    rests: Duration,
+    pub(super) rests: Duration,
     way: Way,
     /// How many fell in a row, and how many of those on this way.
     pub(super) falls: u32,
@@ -50,6 +49,8 @@ pub(super) struct Rise {
     pub(super) next: Option<Instant>,
     /// The file they were of: another one in its place begins anew.
     of: Option<handoff::Which>,
+    /// Whether it was said that there is no program to begin one from.
+    gone: bool,
 }
 
 impl Rise {
@@ -57,7 +58,7 @@ impl Rise {
         let told = std::env::var(TEST).ok().filter(|_| cfg!(debug_assertions)).unwrap_or_default();
         let mut told = told.split(' ').map(|ms| ms.parse().ok().map(Duration::from_millis));
         let mut time = |secs| told.next().flatten().unwrap_or(Duration::from_secs(secs));
-        Rise { within: time(60), serves: time(60), rests: time(30), way: Way::Whole, falls: 0, tries: 0, before_fell: false, next: None, of: None }
+        Rise { within: time(60), serves: time(60), rests: time(30), way: Way::Whole, falls: 0, tries: 0, before_fell: false, next: None, of: None, gone: false }
     }
 
     /// How long the next start waits: a Core that keeps falling as soon as it
@@ -87,6 +88,10 @@ pub(super) enum Stage {
 }
 
 impl CoreLink {
+    pub(super) fn serves(&self) -> bool {
+        matches!(self.stage, Stage::Serves | Stage::Up)
+    }
+
     /// Takes note of a message of the Core's: of how far it has come by it.
     pub(super) fn said(&mut self, message: &ToKeeper) {
         let serves = match self.stage {
@@ -114,19 +119,30 @@ impl Keeper {
         if self.core.is_some() {
             return; // the one that was handed over (`watch_all`)
         }
-        let of = handoff::which(&self.exe);
-        if self.rise.of.is_some() && self.rise.of != of {
-            // Another program stands there by now.
-            (self.rise.way, self.rise.falls, self.rise.tries, self.rise.before_fell) = (Way::Whole, 0, 0, false);
+        let installed = self.program();
+        if let Some(of) = installed.as_deref().and_then(handoff::which) {
+            if self.rise.of.is_some_and(|before| before != of) {
+                // Another program stands there by now.
+                (self.rise.way, self.rise.falls, self.rise.tries, self.rise.before_fell) = (Way::Whole, 0, 0, false);
+            }
+            self.rise.of = Some(of);
         }
-        self.rise.of = of;
-        self.ask_the_version_before_again();
-        let (program, told) = match &self.rise.way {
-            Way::Whole => (self.exe.clone(), None),
-            Way::Told | Way::Last => (self.exe.clone(), Some((link::FALLS, self.rise.falls.to_string().into()))),
-            Way::Before(program) => (program.clone(), Some((INSTEAD_VAR, self.exe.clone().into_os_string()))),
+        self.ask_the_version_before_again(installed.as_deref());
+        let (program, fell) = match &self.rise.way {
+            Way::Whole => (installed, None),
+            Way::Told | Way::Last => (installed, Some(self.rise.falls)),
+            Way::Before(program) => (Some(program.clone()), None),
         };
-        let Err(e) = self.try_start_core(&program, told) else { return };
+        let gone = std::mem::replace(&mut self.rise.gone, program.is_none());
+        let Some(program) = program else {
+            // Nothing fell. It is looked for until there is one again.
+            if !gone {
+                eprintln!("moonship keeper: its program is not at {} any more, and there is none to start a Core from", self.exe.display());
+            }
+            self.rise.next = Some(Instant::now() + Duration::from_secs(1));
+            return;
+        };
+        let Err(e) = self.try_start_core(&program, fell) else { return };
         eprintln!("moonship keeper: could not start a Core: {e}");
         if passes(&e) {
             self.rise.next = Some(Instant::now() + Duration::from_secs(1));
@@ -185,8 +201,9 @@ impl Keeper {
             Way::Told => {
                 // Whoever brings new versions by itself is not to bring this
                 // one again.
-                before::keep_fell(&handoff::version_of(&self.exe).unwrap_or_else(|| version!().to_owned()));
-                match self.version_before() {
+                let installed = self.program();
+                before::keep_fell(&installed.as_deref().and_then(handoff::version_of).unwrap_or_else(|| version!().to_owned()));
+                match self.version_before(installed.as_deref()) {
                     Ok(before) => (Way::Before(before.program), format!("is Moonship {}, the version before", before.version)),
                     Err(why) => (Way::Last, format!("is begun after a rest: there is no version before, as {why}")),
                 }
@@ -203,21 +220,21 @@ impl Keeper {
 
     /// That it could not be begun may have been the computer's doing, which was
     /// too busy for an answer, and then it is the one way that leads on.
-    fn ask_the_version_before_again(&mut self) {
+    fn ask_the_version_before_again(&mut self, installed: Option<&Path>) {
         if self.rise.way != Way::Last || self.rise.before_fell {
             return;
         }
-        if let Ok(before) = self.version_before() {
+        if let Ok(before) = self.version_before(installed) {
             eprintln!("moonship keeper: the next Core is Moonship {}, the version before, which can be begun by now", before.version);
             (self.rise.way, self.rise.tries) = (Way::Before(before.program), 0);
         }
     }
 
-    /// The version before, where its program still stands and can go on with
-    /// what is here.
-    fn version_before(&self) -> Result<Before, String> {
+    /// The version before the one that is `installed`, where its program still
+    /// stands and can go on with what is here.
+    fn version_before(&self, installed: Option<&Path>) -> Result<Before, String> {
         let before = before::read().ok_or("none is noted")?;
-        if before::file(&before.program) == before::file(&self.exe) {
+        if before::file(&before.program) == installed.and_then(before::file) {
             return Err("the one noted is this one".into());
         }
         self.agrees(&before.program).map(|()| before)
@@ -225,23 +242,23 @@ impl Keeper {
 
     /// Whether `program` would be a Core for what is here, asked as before a
     /// handoff.
-    fn agrees(&self, program: &std::path::Path) -> Result<(), String> {
-        let state = handoff::State { next_id: self.next_id, listener: self.listener.as_raw_fd(), layout: self.layout.clone(), ..handoff::State::default() };
+    pub(super) fn agrees(&self, program: &Path) -> Result<(), String> {
+        let state = handoff::State { next_id: self.next_id, layout: self.layout.clone(), ..handoff::State::default() };
         handoff::check(&self.runtime, program, "core", &state.encode())
     }
 
-    /// Once a second: ends a Core that does not come to serve, or that is on
-    /// its way out for as long, and counts from nothing again once one has
-    /// come up.
+    /// Once a second: ends a Core that does not do what it owes, as to come to
+    /// serve, and counts from nothing again once one has come up.
     pub(super) fn look_after_core(&mut self) {
         let Some(core) = &self.core else { return };
         // Its end is told, but where it could not be watched.
         if sys::collected(core.pid) {
             return self.core_died();
         }
-        let hangs = matches!(core.stage, Stage::Begun | Stage::Follows) && core.since.elapsed() >= self.rise.within;
-        if hangs || core.closed.is_some_and(|at| at.elapsed() >= self.rise.within) {
-            eprintln!("moonship keeper: the Core {} for {:?}, and is ended", if hangs { "does not serve" } else { "does not end" }, self.rise.within);
+        // One of before 0.61.1 does not know how to listen anew.
+        let hangs = [((!core.serves()).then_some(core.since), "serve"), (core.closed, "end"), (core.asked, "listen anew")];
+        if let Some((_, what)) = hangs.iter().find(|(since, _)| since.is_some_and(|at| at.elapsed() >= self.rise.within)) {
+            eprintln!("moonship keeper: the Core does not {what} for {:?}, and is ended", self.rise.within);
             let _ = sys::signal_process(core.pid, sys::SIGKILL);
             // Whatever it waits for, the next one does not wait for it. It is
             // collected once it is gone, as the program of a closed Terminal.
@@ -264,7 +281,7 @@ impl Keeper {
         }
         (self.rise.way, self.rise.before_fell) = (Way::Whole, false);
         if let Ok(Some(fell)) = before::fell()
-            && handoff::version_of(&self.exe).as_deref().and_then(Version::parse).is_some_and(|version| fell <= version)
+            && self.program().as_deref().and_then(handoff::version_of).as_deref().and_then(Version::parse).is_some_and(|version| fell <= version)
         {
             before::forget_fell();
         }

@@ -581,7 +581,7 @@ The background program that runs every Terminal: it keeps their screens, history
 _Avoid_: server, daemon, mux, backend
 
 **Keeper**:
-The smallest background program: it holds every Terminal open so that programs keep running even when the Core crashes. It parses nothing.
+The smallest background program: it holds every Terminal open so that programs keep running even when the Core crashes, and has a Core come up again, as the version before where the next one does not (ADR-0092). It parses nothing.
 _Avoid_: holder, supervisor, watchdog
 
 **Gate** (of a Terminal):
@@ -597,7 +597,7 @@ Who a request came from, as the **Core** tells it: the user in the **App**, on a
 _Avoid_: human, user (for the asker), trusted caller
 
 **Handoff**:
-The moment a running Core or Keeper passes every Terminal, intact, to a process running its next version: screen, scrollback and output produced during the switch included.
+The moment a running Core or Keeper passes every Terminal, intact, to a process running its next version: screen, scrollback and output produced during the switch included. The next version shows first that it can begin; where it cannot, nothing changes (ADR-0092).
 _Avoid_: restart, reload, migration
 
 **Update**:

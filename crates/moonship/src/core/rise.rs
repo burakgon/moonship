@@ -4,9 +4,8 @@
 use super::*;
 use crate::before;
 use crate::notifications::{Kind, New};
-
-/// The program that fell, for the version before, which runs in its place.
-pub const INSTEAD_VAR: &str = "MOONSHIP_CORE_INSTEAD_OF";
+use crate::program;
+use crate::runtime::Made;
 
 impl Core {
     /// From here on whoever connects is answered. Its Keeper is told so, and
@@ -37,11 +36,36 @@ impl Core {
         self.send_keeper(&ToKeeper::Serves);
     }
 
+    /// The socket by which it is found is gone, with what cleared its folder,
+    /// and its Keeper says to make another there. Whoever is connected stays so.
+    pub(super) fn listen_anew(&mut self) {
+        // Who came to the one of before and waits still is answered too.
+        let _ = self.accept();
+        let made = self.listen().inspect_err(|e| eprintln!("moonship: nobody but who is connected finds it: {e}")).ok();
+        self.send_keeper(&ToKeeper::Listens { made });
+    }
+
+    fn listen(&mut self) -> io::Result<Made> {
+        let (next, made) = self.runtime.listen()?;
+        self.watch(next.as_raw_fd(), Source::Listener)?;
+        let before = std::mem::replace(&mut self.listener, next);
+        let _ = self.kq.change(before.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
+        self.sources.remove(&before.as_raw_fd());
+        Ok(made)
+    }
+
     /// The program that is installed: the one this Core and its Keeper hand
-    /// off to, and that brings the next one. It is the one this Core was begun
-    /// from, but where that stands in for one that fell.
+    /// off to, and that brings the next one. Its Keeper tells which that is: this
+    /// Core may stand in for one that fell, and the program may have been moved
+    /// since it was begun. Where that has none, it is the one that was named for
+    /// it (`program`).
     pub(super) fn installed(&self) -> PathBuf {
-        std::env::var_os(INSTEAD_VAR).map_or_else(|| self.exe.clone(), PathBuf::from)
+        let begun = || Some(self.exe.clone()).filter(|exe| exe.is_file());
+        program::of_keeper(&self.runtime)
+            .or_else(|| program::offered(&self.runtime))
+            .or_else(begun)
+            .or_else(program::now_at)
+            .unwrap_or_else(|| self.exe.clone())
     }
 
     /// What runs here, for whoever asks: its version, and in a line of its own

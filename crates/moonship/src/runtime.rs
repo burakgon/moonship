@@ -11,6 +11,15 @@ pub struct Runtime {
     pub dir: PathBuf,
 }
 
+/// A socket's file, by what it is: as long as somebody listens there, no other
+/// file is the same.
+pub type Made = (u64, u64);
+
+fn made(path: &Path) -> Option<Made> {
+    use std::os::unix::fs::MetadataExt;
+    path.symlink_metadata().ok().map(|file| (file.dev(), file.ino()))
+}
+
 impl Runtime {
     pub fn locate() -> Self {
         let dir = std::env::var_os("MOONSHIP_RUNTIME_DIR")
@@ -39,6 +48,25 @@ impl Runtime {
         self.dir.join("core.sock")
     }
 
+    /// Listens there, in the place of whatever was left, and tells what it
+    /// made. For who holds the lock, and for its Core where that says so.
+    pub fn listen(&self) -> std::io::Result<(UnixListener, Made)> {
+        let gone = |path: &Path| std::fs::remove_file(path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) });
+        // No longer than the name it gets: how long a socket's path may be is little.
+        let next = self.dir.join("new.sock");
+        gone(&next)?;
+        let listener = UnixListener::bind(&next)?;
+        listener.set_nonblocking(true)?;
+        let made = made(&next).ok_or(std::io::ErrorKind::NotFound)?;
+        std::fs::rename(&next, self.socket())?;
+        Ok((listener, made))
+    }
+
+    /// What is at its path by now.
+    pub fn socket_made(&self) -> Option<Made> {
+        made(&self.socket())
+    }
+
     pub fn lock(&self) -> PathBuf {
         self.dir.join("core.lock")
     }
@@ -49,6 +77,35 @@ impl Runtime {
 
     pub fn keeper_pid_file(&self) -> PathBuf {
         self.dir.join("keeper.pid")
+    }
+
+    /// The program that the Keeper goes on from, by its path, and nothing where
+    /// it has none any more; and the one that somebody named for it then. See
+    /// `program`.
+    pub fn program_file(&self) -> PathBuf {
+        self.dir.join("program")
+    }
+
+    pub fn offered_file(&self) -> PathBuf {
+        self.dir.join("program-offered")
+    }
+
+    /// Puts `bytes` at `path`, in this folder, where that is still right once
+    /// they are written. Nobody reads half of them, and no link that somebody
+    /// left there is followed.
+    pub fn put(&self, path: &Path, bytes: &[u8], still: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut nonce = [0; 8];
+        crate::sys::random(&mut nonce)?;
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let partial = self.dir.join(format!(".{name}-{:x}.tmp", u64::from_ne_bytes(nonce)));
+        let mut file = std::fs::File::options().write(true).create_new(true).mode(0o600).open(&partial)?;
+        let put = file.write_all(bytes).and_then(|()| still()).and_then(|()| std::fs::rename(&partial, path));
+        if put.is_err() {
+            let _ = std::fs::remove_file(partial);
+        }
+        put
     }
 
     pub fn log(&self) -> PathBuf {

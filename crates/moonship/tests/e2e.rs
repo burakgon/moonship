@@ -4856,7 +4856,8 @@ fn a_keeper_reads_the_state_every_earlier_version_hands_down() {
     let n = |v: u32| v.to_le_bytes().to_vec();
     // No Core; one Terminal, its program exited, nothing in its buffers.
     let terminal = [n(1), n(123), n(7), n(80 << 16 | 24), n(1), n(0), n(0), 0u64.to_le_bytes().to_vec(), n(0), n(0)].concat();
-    let head = |version: u32| [b"K".to_vec(), n(version), n(5), n(3), n(4), n(0), n(0), n(0), n(1), terminal.clone()].concat();
+    let told = |version: u32, listener: u32| [b"K".to_vec(), n(version), n(5), n(3), n(listener), n(0), n(0), n(0), n(1), terminal.clone()].concat();
+    let head = |version: u32| told(version, 4);
     // Version 2 adds the closed Terminals' programs still to collect, and
     // the layout.
     let since_2 = [n(1), n(456), n(2), n(3), b"abc".to_vec()].concat();
@@ -4869,7 +4870,9 @@ fn a_keeper_reads_the_state_every_earlier_version_hands_down() {
     assert!(!check(head(2)));
     assert!(!check([head(1), since_2.clone()].concat()));
     assert!(!check([head(3), since_2.clone()].concat()));
-    assert!(!check([head(4), since_2.clone(), since_3.clone()].concat()));
+    // Version 4 hands on no socket: its Core has made one of its own since.
+    assert!(check([told(4, u32::MAX), since_2.clone(), since_3.clone()].concat()));
+    assert!(!check([head(5), since_2.clone(), since_3.clone()].concat()));
     assert!(!check([head(2), since_2.clone(), vec![0]].concat()));
     assert!(!check([head(3), since_2, since_3, vec![0]].concat()));
 }
@@ -18052,8 +18055,11 @@ fn keeper_identity_in_a_replaced_runtime_is_left_alone_even_on_shutdown() {
     let run = ms.dir.join("run");
     let path = run.join("keeper.pid");
     let pid = std::fs::read_to_string(&path).unwrap();
-    std::fs::rename(run.join("core.lock"), run.join("previous.lock")).unwrap();
-    std::fs::write(run.join("core.lock"), []).unwrap();
+    // Another Keeper holds the one that is there now. One that nobody holds the
+    // first one takes, and has its place again.
+    let lock = std::fs::File::create(run.join("next.lock")).unwrap();
+    lock.try_lock().unwrap();
+    std::fs::rename(run.join("next.lock"), run.join("core.lock")).unwrap();
     std::fs::write(&path, "replacement").unwrap();
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "replacement");

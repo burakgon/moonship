@@ -48,6 +48,10 @@ Moonship runs as you alone. Started with `sudo` in your home it refuses: what it
 
 Where its engine does not come up, as after an update that does not run on this computer, Moonship goes another way by itself. After three times it leaves what it can begin without, and after three more it goes on as the version before, where that still stands beside the new one. A notification says so, and the version that could not start does not come again by itself. Where nothing helps, it is tried every half a minute. Your programs run on all the while.
 
+Moonship may be moved while it runs, as from Downloads into Applications. What it starts next comes from its new place, and so does what an update puts there; once you open it there, all of it goes on from there. Where it was deleted, your programs run on, and the next Moonship that you open takes them over. Of two copies on one computer each has its own updates: installing one leaves the terminals of the other alone.
+
+A Mac clears its temporary files now and then, and Linux does once you have logged out everywhere. Where that takes the folder by which Moonship is found, Moonship makes it again within a second or two, and what you open then finds everything that runs. What is open all the while stays connected.
+
 What an agent had at work in the background, its sub-agents and commands, ends with its program, whatever ends that. The chat of Claude Code names each of them, says whether the computer restarted or its Terminal was closed, and **Continue** has it go on with them.
 
 Those that were at work then go on with one press: **Continue 6 Cut-Off Chats** at the foot of the list, of all connected computers together, and in Search. Under it stands what cut them off, and on which computer: *Cut off by a restart on studio*. Each is told to go on where it left off, as **Continue** in its chat does it; where a message of yours waited, that goes. Before that press nothing does. The × leaves them as they are, each with its own Continue, and one that cannot go on says why.

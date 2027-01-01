@@ -2,16 +2,18 @@
 //! whatever happens to the Core, and starts a new Core whenever one dies.
 //! It parses nothing; it moves bytes and remembers them (ADR-0005).
 
+mod place;
+mod program;
 mod rise;
 
 use crate::handoff;
 use crate::link::{self, Held, ToCore, ToKeeper};
-use crate::runtime::Runtime;
+use crate::runtime::{Made, Runtime};
 use crate::sys::{self, Kevent, Kqueue, Pid};
 use crate::wire::{Queue, Reader, Writer};
 use rise::{Rise, Stage};
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::{CString, OsString};
+use std::ffi::CString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
@@ -107,14 +109,19 @@ pub fn run() -> io::Result<()> {
 /// begun, and no lock let go, so that one loses nothing as this ends.
 fn tried(runtime: Runtime, state: RawFd) -> io::Result<()> {
     let (mut keeper, core, lost) = Keeper::adopt(runtime, state, Kqueue::new)?;
-    let cannot = |id: u32, e: io::Error| io::Error::new(e.kind(), format!("terminal {id}: {e}"));
-    if let Some((id, e)) = lost.into_iter().next() {
-        return Err(cannot(id, e));
+    let cannot = |what: Option<u32>, e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", named(what)));
+    if let Some((what, e)) = lost.into_iter().next() {
+        return Err(cannot(what, e));
     }
     for (&id, t) in keeper.terminals.iter().filter(|(_, t)| !t.ended) {
-        keeper.kq.change(t.master.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD | sys::EV_ONESHOT, 0).map_err(|e| cannot(id, e))?;
+        keeper.kq.change(t.master.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD | sys::EV_ONESHOT, 0).map_err(|e| cannot(Some(id), e))?;
     }
     core.map_or(Ok(()), |core| keeper.adopt_core(core))
+}
+
+/// What of a handoff's state could not be had, for whoever reads of it.
+fn named(what: Option<u32>) -> String {
+    what.map_or_else(|| "its lock or its socket".to_owned(), |id| format!("terminal {id}"))
 }
 
 /// A queue of events, asked for until the system has one: without it nothing
@@ -215,6 +222,8 @@ struct CoreLink {
     since: Instant,
     /// When it closed its end, as one does that is about to end.
     closed: Option<Instant>,
+    /// Since when it is asked to listen anew, where it has not yet.
+    asked: Option<Instant>,
     /// The Core sent what is no message: nothing more it sends is read,
     /// until it is gone.
     broken: bool,
@@ -222,7 +231,7 @@ struct CoreLink {
 
 impl CoreLink {
     fn new(pid: Pid, stream: UnixStream, stage: Stage) -> Self {
-        CoreLink { pid, stream, inbox: Queue::default(), outbox: Queue::default(), stage, since: Instant::now(), closed: None, broken: false }
+        CoreLink { pid, stream, inbox: Queue::default(), outbox: Queue::default(), stage, since: Instant::now(), closed: None, asked: None, broken: false }
     }
 }
 
@@ -234,11 +243,23 @@ enum Source {
 
 struct Keeper {
     runtime: Runtime,
+    /// The program, where this Keeper was begun from, and which one it goes on
+    /// from while none is there; and one that could not go on from here, and
+    /// when it was asked.
     exe: PathBuf,
-    /// Held for as long as this Keeper lives, across every Handoff.
-    lock: File,
+    moved: Option<PathBuf>,
+    refused: Option<(handoff::Which, Instant)>,
+    /// Held for as long as this Keeper lives, across every Handoff. None only
+    /// until it has one again.
+    lock: Option<File>,
+    /// The same beside the layout, where it is to be had (`crate::lives`).
+    lives: Option<File>,
     kq: Kqueue,
-    listener: UnixListener,
+    /// Given to each Core that is begun. None until there is one, and where the
+    /// Core has made one of its own since.
+    listener: Option<UnixListener>,
+    /// Which socket was made last, by this Keeper or by its Core.
+    socket: Option<Made>,
     core: Option<CoreLink>,
     terminals: BTreeMap<u32, Terminal>,
     sources: HashMap<RawFd, Source>,
@@ -307,21 +328,18 @@ impl Keeper {
         if !sys::try_lock(&lock)? {
             return Ok(None);
         }
-        // Holding the lock, any socket left behind belongs to a dead Keeper.
-        match std::fs::remove_file(runtime.socket()) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
         #[cfg(target_os = "linux")]
         sys::keep_boot(|| None);
-        let listener = UnixListener::bind(runtime.socket())?;
-        listener.set_nonblocking(true)?;
         let mut keeper = Keeper {
             runtime,
             exe: own_program(),
-            lock,
+            moved: None,
+            refused: None,
+            lock: Some(lock),
+            lives: None,
             kq: Kqueue::new()?,
-            listener,
+            listener: None,
+            socket: None,
             core: None,
             terminals: BTreeMap::new(),
             sources: HashMap::new(),
@@ -334,6 +352,7 @@ impl Keeper {
             hung_up: Vec::new(),
             buffer: vec![0; OUTPUT_BUFFER].into_boxed_slice(),
         };
+        keeper.listen()?;
         // A full disk takes not even that. It is written once there is room
         // (`serve`), and a window says what it waits for.
         if let Err(e) = keeper.publish_identity() {
@@ -346,44 +365,6 @@ impl Keeper {
         Ok(Some(keeper))
     }
 
-    // A runtime directory can be moved or recreated while we still have
-    // its old descriptors. A lock on the old inode gives no authority over
-    // the new directory. flock on our own open description survives exec.
-    fn check_lock(&self) -> io::Result<()> {
-        use std::os::unix::fs::MetadataExt;
-        let held = self.lock.metadata()?;
-        let named = self.runtime.lock().symlink_metadata()?;
-        if !named.is_file() || (held.dev(), held.ino()) != (named.dev(), named.ino()) || !sys::try_lock(&self.lock)? {
-            return Err(io::Error::other("Keeper no longer owns this runtime"));
-        }
-        Ok(())
-    }
-
-    fn publish_identity(&self) -> io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
-        self.check_lock()?;
-        let path = self.runtime.keeper_pid_file();
-        let pid = std::process::id().to_string();
-        if path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == pid.len() as u64)
-            && std::fs::read(&path).is_ok_and(|bytes| bytes == pid.as_bytes())
-        {
-            return Ok(());
-        }
-        // Readers must never see a truncated pid. Never follow an existing
-        // link when writing either the temporary file or the final name.
-        let mut nonce = [0; 8];
-        sys::random(&mut nonce)?;
-        let tmp = self.runtime.dir.join(format!(".keeper-{:x}.tmp", u64::from_ne_bytes(nonce)));
-        let mut file = File::options().write(true).create_new(true).mode(0o600).open(&tmp)?;
-        let result = file.write_all(pid.as_bytes())
-            .and_then(|()| self.check_lock())
-            .and_then(|()| std::fs::rename(&tmp, path));
-        if result.is_err() {
-            let _ = std::fs::remove_file(tmp);
-        }
-        result
-    }
-
     fn serve(mut self) -> io::Result<()> {
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
         let mut verify = Instant::now();
@@ -391,9 +372,9 @@ impl Keeper {
         while !self.stopping {
             if Instant::now() >= verify {
                 self.look_after_core();
-                match self.publish_identity() {
+                match self.look_after_place() {
                     Err(e) if !warned => {
-                        eprintln!("moonship keeper: cannot publish keeper.pid: {e}");
+                        eprintln!("moonship keeper: it is not all there by which it is found: {e}");
                         warned = true;
                     }
                     Ok(()) => warned = false,
@@ -483,9 +464,15 @@ impl Keeper {
         }
     }
 
-    /// Starts a Core of `program`, and has it know by a variable what it is to
-    /// know of those that fell before it.
-    fn try_start_core(&mut self, program: &Path, told: Option<(&str, OsString)>) -> io::Result<()> {
+    /// Starts a Core of `program`, and has it know how many `fell` before it
+    /// where that is to be known.
+    fn try_start_core(&mut self, program: &Path, fell: Option<u32>) -> io::Result<()> {
+        // Where it cannot have one that is found, it has one that nobody comes
+        // to: what the programs say needs a Core all the same.
+        if let Err(e) = self.listen() {
+            eprintln!("moonship keeper: the next Core is not to be found: {e}");
+        }
+        let Some(listener) = self.listener.as_ref().map(UnixListener::as_raw_fd) else { return Err(io::Error::new(io::ErrorKind::WouldBlock, "there is no socket for it yet")) };
         let (ours, theirs) = UnixStream::pair()?;
         for end in [&ours, &theirs] {
             let _ = sys::socket_buffers(end.as_raw_fd());
@@ -495,14 +482,12 @@ impl Keeper {
         ours.set_nonblocking(true)?;
         let fd = ours.as_raw_fd();
         self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
-        let listener = self.listener.as_raw_fd();
         sys::set_cloexec(theirs.as_raw_fd(), false)?;
         sys::set_cloexec(listener, false)?;
         let spawned = Command::new(program)
             .arg("core")
             .env_remove(link::FALLS)
-            .env_remove(crate::core::INSTEAD_VAR)
-            .envs(told)
+            .envs(fell.map(|fell| (link::FALLS, fell.to_string())))
             .env(KEEPER_FD_VAR, theirs.as_raw_fd().to_string())
             .env(LISTENER_FD_VAR, listener.to_string())
             .env(link::VERSION_VAR, link::VERSION.to_string())
@@ -728,6 +713,7 @@ impl Keeper {
             ToKeeper::Resume { id } => self.set_paused(id, false),
             ToKeeper::Shutdown => self.stopping = true,
             ToKeeper::Serves => {} // noted as it came (`CoreLink::said`)
+            ToKeeper::Listens { made } => self.core_listens(made),
             // A Core queues a screen's pieces and the message completing them
             // at once, so none is half sent when it asks for a Handoff: the
             // next version needs no pieces.
@@ -739,24 +725,36 @@ impl Keeper {
         }
     }
 
-    /// Hands everything to the binary now at `self.exe`, in this same
+    /// Hands everything to the program that is installed now, in this same
     /// process, so that every program stays its child and every exit is
     /// still collected. Returns only if that did not happen, with the reason.
     fn hand_over(&mut self) -> String {
         if let Err(e) = self.check_lock() {
             return e.to_string();
         }
-        let state = self.state();
-        let mut inherited = vec![self.lock.as_raw_fd(), self.listener.as_raw_fd()];
+        let Some(program) = self.own() else { return format!("the program of Moonship is not at {} any more", self.exe.display()) };
+        // The Core follows to the same one.
+        if let Err(e) = self.publish_program(Some(&program)) {
+            return format!("cannot tell which program it goes on from: {e}");
+        }
+        let Some(lock) = self.lock.as_ref().map(AsRawFd::as_raw_fd) else { return "it has no lock".into() };
+        // One that nobody finds is not worth to be handed on.
+        let listener = self.listener.as_ref().filter(|_| self.socket_is_there()).map(AsRawFd::as_raw_fd);
+        let state = self.state(lock, listener);
+        let mut inherited = vec![lock];
+        inherited.extend(listener);
         inherited.extend(self.core.as_ref().map(|c| c.stream.as_raw_fd()));
         inherited.extend(self.terminals.values().map(|t| t.master.as_raw_fd()));
-        handoff::hand_over(&self.runtime, &self.exe, "keeper", HANDOFF_VAR, Some(TRIAL_VAR), &state, &inherited)
+        handoff::hand_over(&self.runtime, &program, "keeper", HANDOFF_VAR, Some(TRIAL_VAR), &state, &inherited)
     }
 
-    fn state(&self) -> Vec<u8> {
+    fn state(&self, lock: RawFd, listener: Option<RawFd>) -> Vec<u8> {
         let mut w = Writer::default();
-        w.tag(STATE_TAG).u32(STATE_VERSION).u32(self.next_id);
-        w.u32(self.lock.as_raw_fd() as u32).u32(self.listener.as_raw_fd() as u32);
+        // One of before 0.61.1 has none to give to its next Core then, and is
+        // not to read this.
+        let version = if listener.is_some() { 3 } else { STATE_VERSION };
+        w.tag(STATE_TAG).u32(version).u32(self.next_id);
+        w.u32(lock as u32).u32(listener.unwrap_or(-1) as u32);
         w.u32(self.rise.falls).u32(u32::from(self.throttled));
         match &self.core {
             Some(c) => {
@@ -812,9 +810,11 @@ impl Keeper {
                 }
             }
         }
-        for (id, e) in lost {
-            eprintln!("moonship keeper: terminal {id} is lost in the handoff: {e}");
-            keeper.send_core(&ToCore::Ended { id });
+        for (what, e) in lost {
+            eprintln!("moonship keeper: {} is lost in the handoff: {e}", named(what));
+            if let Some(id) = what {
+                keeper.send_core(&ToCore::Ended { id });
+            }
         }
         keeper.watch_all();
         keeper.obey_inbox();
@@ -828,19 +828,30 @@ impl Keeper {
     fn adopt(runtime: Runtime, fd: RawFd, queue: impl FnOnce() -> io::Result<Kqueue>) -> io::Result<(Self, Option<LinkState>, Lost)> {
         let bytes = handoff::read_state(fd)?;
         let state = State::decode(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        let mut keep = vec![state.lock, state.listener];
+        let mut keep = vec![state.lock];
+        keep.extend(state.listener);
         keep.extend(state.core.as_ref().map(|c| c.fd));
         keep.extend(state.terminals.iter().map(|t| t.master));
         if let Err(e) = sys::close_inherited(&keep) {
             eprintln!("moonship keeper: what else was open stays so: {e}");
         }
 
+        let mut lost = Vec::new();
+        // Whichever of the two is not to be had is made anew (`place`).
+        let [lock, listener] = [Some(state.lock), state.listener].map(|fd| sys::adopt(fd?).map_err(|e| lost.push((None, e))).ok());
+        let socket = listener.as_ref().and_then(|_| runtime.socket_made());
         let mut keeper = Keeper {
-            runtime,
-            exe: own_program(),
-            lock: File::from(sys::adopt(state.lock)?),
+            // The Keeper before wrote down from where it goes on. That can lead
+            // to this file by another one, which an update replaces.
+            exe: crate::program::of_keeper(&runtime).unwrap_or_else(own_program),
+            moved: None,
+            refused: None,
+            lock: lock.map(File::from),
+            lives: None,
             kq: queue()?,
-            listener: UnixListener::from(sys::adopt(state.listener)?),
+            listener: listener.map(UnixListener::from),
+            socket,
+            runtime,
             core: None,
             terminals: BTreeMap::new(),
             sources: HashMap::new(),
@@ -855,7 +866,6 @@ impl Keeper {
             buffer: vec![0; OUTPUT_BUFFER].into_boxed_slice(),
         };
         keeper.by_pid.extend(state.closed);
-        let mut lost = Vec::new();
         for t in state.terminals {
             if t.exit_status.is_none() {
                 keeper.by_pid.insert(t.pid, t.id);
@@ -864,7 +874,7 @@ impl Keeper {
                 Ok(master) => (File::from(master), t.ended),
                 // It stays as it was last, as one that nothing holds open.
                 Err(e) => {
-                    lost.push((t.id, e));
+                    lost.push((Some(t.id), e));
                     let Ok(nothing) = File::open("/dev/null") else { continue };
                     (nothing, true)
                 }
@@ -1157,6 +1167,8 @@ impl Keeper {
         for id in ids {
             self.close(id);
         }
+        // Nobody is to wait for it any more.
+        self.lives = None;
         while !self.hung_up.is_empty() {
             // None of it left to signal, but a program to collect, is gone:
             // kill then fails.
@@ -1164,28 +1176,22 @@ impl Keeper {
             self.kill_left();
             std::thread::sleep(Duration::from_millis(10));
         }
-        if self.check_lock().is_ok() {
-            let _ = std::fs::remove_file(self.runtime.socket());
-            let path = self.runtime.keeper_pid_file();
-            if path.symlink_metadata().is_ok_and(|m| m.is_file())
-                && std::fs::read(&path).is_ok_and(|bytes| bytes == std::process::id().to_string().as_bytes())
-            {
-                let _ = std::fs::remove_file(path);
-            }
-        }
+        self.leave_place();
     }
 }
 
 /// Bumped whenever the Keeper's encoding changes; see `handoff`. A version
 /// reads every encoding the version before it wrote.
-const STATE_VERSION: u32 = 3;
+const STATE_VERSION: u32 = 4;
 const STATE_TAG: u8 = b'K';
 
 /// What a Keeper hands to its next version, as read back.
 struct State {
     next_id: u32,
     lock: RawFd,
-    listener: RawFd,
+    /// None since version 4, which is written only then: the Core has made the
+    /// one that is found (`place`).
+    listener: Option<RawFd>,
     throttled: bool,
     core: Option<LinkState>,
     terminals: Vec<TerminalState>,
@@ -1199,8 +1205,9 @@ struct State {
     hung_up: Vec<(Pid, Duration)>,
 }
 
-/// The Terminals that could not be had from it, each with why.
-type Lost = Vec<(u32, io::Error)>;
+/// What of it could not be had, each with why: Terminals, and what it is found
+/// by (`named`).
+type Lost = Vec<(Option<u32>, io::Error)>;
 
 struct LinkState {
     pid: Pid,
@@ -1291,6 +1298,7 @@ impl State {
                 hung_up.push((r.u32()? as Pid, Duration::from_millis(u64::from(r.u32()?))));
             }
         }
+        let listener = (listener >= 0).then_some(listener);
         Some(State { next_id, lock, listener, throttled, core, terminals, closed, layout, hung_up })
     }
 }

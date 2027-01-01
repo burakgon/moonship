@@ -7,10 +7,9 @@
 //! in what they have.
 
 use super::{Lock, Version, cache, own::Brought, shared};
-use crate::cli;
 use crate::download::{QUIET, Wanted};
 use crate::signature;
-use crate::wire::{Reply, Request};
+use crate::wire::Reply;
 use std::fs::{self, File};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -151,7 +150,7 @@ impl Source {
         if !refreshed.is_ok_and(|status| status.success()) {
             eprintln!("moonship: could not refresh skills, will retry on next launch");
         }
-        match cli::ask_running(&Request::Handoff) {
+        match crate::program::take_on(&self.program) {
             Ok(None | Some(Reply::Done)) => Ok(()),
             Ok(Some(Reply::Failed { reason })) => Err(format!("Moonship {version} is installed, but the Terminals stay on this version until Moonship starts again: {reason}")),
             Ok(Some(_)) => Err(format!("Moonship {version} is installed, but the Core answered the Handoff oddly")),

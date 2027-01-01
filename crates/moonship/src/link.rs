@@ -1,6 +1,7 @@
 //! What the Keeper and the Core say to each other over their socket pair,
 //! framed like everything else (see `wire`).
 
+use crate::runtime::Made;
 use crate::wire::{Reader, Writer};
 
 /// The largest message on the link. A screen can be far larger, at a
@@ -15,8 +16,9 @@ pub const PIECE: usize = 1 << 20;
 /// The version of this link a Keeper speaks, which it tells every Core it
 /// starts in `VERSION_VAR`: from 1 it takes screens in pieces, from 2 the
 /// size of a Terminal's cells in pixels with a resize, from 3 a request
-/// to redraw a shell prompt, from 4 that a Core serves. A Core that hands off
-/// follows a Keeper that has, which speaks its own.
+/// to redraw a shell prompt, from 4 that a Core serves, and that it listens
+/// anew where the Keeper says so. A Core that hands off follows a Keeper that
+/// has, which speaks its own.
 pub const VERSION: u32 = 4;
 pub const VERSION_VAR: &str = "MOONSHIP_LINK";
 
@@ -70,6 +72,8 @@ pub enum ToKeeper {
     /// as it was where it could not follow its Keeper. The Keeper ends one that
     /// does not get there, and begins another.
     Serves,
+    /// The answer to `Listen`: the socket it made, or none where it could not.
+    Listens { made: Option<Made> },
 }
 
 /// A Terminal as the Keeper holds it, sent to every Core that starts.
@@ -111,6 +115,10 @@ pub enum ToCore {
     HandedOff,
     /// The Keeper did not hand over, for this reason, and runs on as it was.
     HandoffFailed { reason: String },
+    /// The socket by which the Core is found is gone: it is to make another
+    /// there. One of before 0.61.1 does not know this, and is ended after a
+    /// while.
+    Listen,
 }
 
 impl ToKeeper {
@@ -138,6 +146,13 @@ impl ToKeeper {
             ToKeeper::Piece { id, bytes } => w.tag(11).u32(*id).bytes(bytes),
             ToKeeper::Redraw { id } => w.tag(12).u32(*id),
             ToKeeper::Serves => w.tag(13),
+            ToKeeper::Listens { made } => {
+                w.tag(14);
+                if let Some((device, number)) = made {
+                    w.u64(*device).u64(*number);
+                }
+                &mut w
+            }
         };
         w.finish()
     }
@@ -167,6 +182,7 @@ impl ToKeeper {
             11 => ToKeeper::Piece { id: r.u32()?, bytes: r.bytes()?.to_vec() },
             12 => ToKeeper::Redraw { id: r.u32()? },
             13 => ToKeeper::Serves,
+            14 => ToKeeper::Listens { made: r.u64().zip(r.u64()) },
             _ => return None,
         };
         r.end(m)
@@ -198,6 +214,7 @@ impl ToCore {
             ToCore::HandedOff => w.tag(7),
             ToCore::HandoffFailed { reason } => w.tag(8).str(reason),
             ToCore::Piece { id, bytes } => w.tag(10).u32(*id).bytes(bytes),
+            ToCore::Listen => w.tag(11),
         };
         w.finish()
     }
@@ -237,6 +254,7 @@ impl ToCore {
             7 => ToCore::HandedOff,
             8 => ToCore::HandoffFailed { reason: r.str()? },
             10 => ToCore::Piece { id: r.u32()?, bytes: r.bytes()?.to_vec() },
+            11 => ToCore::Listen,
             _ => return None,
         };
         r.end(m)

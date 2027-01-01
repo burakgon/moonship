@@ -109,7 +109,6 @@ const FIND_SLICE: Duration = Duration::from_millis(1);
 /// The variable through which a Core finds the state its previous version
 /// handed down.
 pub const HANDOFF_VAR: &str = "MOONSHIP_HANDOFF";
-pub use rise::INSTEAD_VAR;
 
 pub fn run() -> io::Result<()> {
     let runtime = Runtime::locate();
@@ -2472,6 +2471,7 @@ impl Core {
             }
             ToCore::HandedOff => self.follow_keeper(),
             ToCore::HandoffFailed { reason } => self.handoff_failed(reason),
+            ToCore::Listen => self.listen_anew(),
             ToCore::Hello { .. } | ToCore::Piece { .. } | ToCore::Held(_) => {} // only ever the first messages
         }
     }

@@ -477,17 +477,21 @@ fn kept_boot() -> Option<u64> {
 /// nothing may have told when this process started, as `recorded` has it:
 /// the boot is then the one that keeps this true.
 pub fn keep_boot(recorded: impl FnOnce() -> Option<u64>) {
-    let (Some(file), Some(id), None) = (BOOT_FILE.get(), boot_id(), kept_boot()) else { return };
-    let by_record = recorded()
-        .zip(since_boot(std::process::id() as Pid))
-        .and_then(|(started, this)| started.checked_sub(this.started))
-        .filter(|boot| boot % 1_000_000 == 0)
-        .map(|boot| boot / 1_000_000);
-    let Some(boot) = by_record.or_else(told_boot) else { return };
-    let partial = file.with_extension("partial");
-    if std::fs::write(&partial, format!("{id} {boot}\n")).is_ok() {
-        let _ = std::fs::rename(&partial, file);
+    let (Some(file), Some(id)) = (BOOT_FILE.get(), boot_id()) else { return };
+    if kept_boot().is_none() {
+        let by_record = recorded()
+            .zip(since_boot(std::process::id() as Pid))
+            .and_then(|(started, this)| started.checked_sub(this.started))
+            .filter(|boot| boot % 1_000_000 == 0)
+            .map(|boot| boot / 1_000_000);
+        let Some(boot) = by_record.or_else(told_boot) else { return };
+        let partial = file.with_extension("partial");
+        if std::fs::write(&partial, format!("{id} {boot}\n")).is_ok() {
+            let _ = std::fs::rename(&partial, file);
+        }
     }
+    // This process goes by it from now on, also once the file is gone.
+    booted();
 }
 
 const INPUT: u32 = 1;

@@ -196,7 +196,7 @@ fn exec_as(exe: &Path, role: &str, var: &str, state: RawFd) -> io::Error {
 /// others that fell is not for the next version.
 pub fn environment_with(var: &str, number: u32) -> Vec<CString> {
     let mut envp: Vec<CString> = std::env::vars_os()
-        .filter(|(key, _)| key != var && key != crate::link::FALLS && key != crate::core::INSTEAD_VAR)
+        .filter(|(key, _)| key != var && key != crate::link::FALLS)
         .filter_map(|(key, value)| {
             let mut entry = key.into_vec();
             entry.push(b'=');

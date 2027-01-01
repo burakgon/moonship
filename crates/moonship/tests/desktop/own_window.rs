@@ -975,6 +975,12 @@ fn one_window_of_an_installed_moonship_looks_for_updates() {
 pub(super) fn core_of_before(host: &Client) -> std::sync::Arc<AtomicUsize> {
     use std::io::{Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
+    // It has the lock too, as another Moonship would: the Keeper here leaves it
+    // the place then, and has no socket of its own made there again.
+    let (next, lock) = (host.0.join("r/next.lock"), host.0.join("r/core.lock"));
+    let held = std::fs::File::create(&next).unwrap();
+    held.lock().unwrap();
+    std::fs::rename(next, lock).unwrap();
     let (socket, behind) = (host.0.join("r/core.sock"), host.0.join("r/was.sock"));
     std::fs::rename(&socket, &behind).unwrap();
     let listener = UnixListener::bind(&socket).unwrap();
@@ -983,6 +989,7 @@ pub(super) fn core_of_before(host: &Client) -> std::sync::Arc<AtomicUsize> {
     let framed = |words: &[u8]| [&u32::try_from(words.len()).unwrap().to_le_bytes()[..], words].concat();
     let refusal = move |why: &str| framed(&[&[4][..], &u32::try_from(why.len()).unwrap().to_le_bytes(), why.as_bytes()].concat());
     std::thread::spawn(move || {
+        let _held = held;
         for mut window in listener.incoming().map_while(Result::ok) {
             let mut core = UnixStream::connect(&behind).unwrap();
             let (mut told, mut to) = (core.try_clone().unwrap(), window.try_clone().unwrap());

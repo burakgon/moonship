@@ -278,12 +278,25 @@ pub fn local_connection(start: bool) -> io::Result<Option<UnixStream>> {
     }
     if runtime.dir.exists() {
         runtime.ensure_private()?;
+        // For a Keeper whose own program is gone. Where it has no Core either
+        // it takes the connection all the same, and a Core that it can begin
+        // then answers.
+        if let Ok(own) = crate::beside::own() {
+            crate::program::offer(&runtime, own);
+        }
     }
     match UnixStream::connect(runtime.socket()) {
         Ok(stream) => return Ok(Some(stream)),
         Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => return Err(e),
-        Err(_) if !start => return Ok(None),
         Err(_) => {}
+    }
+    // One that runs and lost what it is found by has that again in a moment. A
+    // second one beside it would have none of its Terminals.
+    if let Some(stream) = crate::lives::found_again(&runtime) {
+        return Ok(Some(stream));
+    }
+    if !start {
+        return Ok(None);
     }
     start_keeper(&runtime)?;
     let deadline = Instant::now() + Duration::from_secs(5);
