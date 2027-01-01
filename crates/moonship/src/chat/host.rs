@@ -420,6 +420,9 @@ impl Host {
             let ran = self.talk.ran_owed().then(|| Instant::now() + Duration::from_millis(500));
             let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("stops", self.taking.stops.as_ref().map(stops::Stops::wake)), ("turning", self.turning.wake()), ("carrying", self.carrying.wake()), ("switching", self.switching.wake()), ("crossing", self.crossing.wake()), ("soon", soon), ("later", later), ("ran", ran), ("weighs", self.weighs.wake(self.clients.len())), ("place", self.place.wake(self.clients.len()))];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
+            // A message that may go went in the round that let it go, or is
+            // looked at again: with nothing else to come it would stay.
+            debug_assert!(self.talk.gate || !self.talk.next_goes(self.driver.as_ref()) || wake.is_some_and(|at| at <= Instant::now() + Duration::from_secs(1)), "a message may go, and nothing wakes its chat");
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let passed = timeout.is_some_and(|t| t.is_zero());
             if self.idle >= IDLE_MAX {
@@ -812,15 +815,21 @@ impl Host {
         // The turns that began and ended in what it told go to the
         // checkpoints' thread first, each with what was kept for it.
         self.checkpoints();
-        self.goes_back_stopped();
-        // One that the turn's end let go goes once its files are kept, as
-        // one sent while nothing ran (0.29): kept after what came before.
-        if !self.driver.blocked() {
-            self.ahead_of_next();
-            self.talk.send_next(self.driver.as_mut());
+        loop {
+            self.goes_back_stopped();
+            // One that the turn's end let go goes once its files are kept, as
+            // one sent while nothing ran (0.29): kept after what came before.
+            if !self.driver.blocked() {
+                self.ahead_of_next();
+                self.talk.send_next(self.driver.as_mut());
+            }
+            self.talk.rouse(self.driver.as_mut());
+            // Files that are back only now let go what waited for them, and
+            // nothing else need come that would wake this chat for it.
+            if !self.checkpoints() {
+                break;
+            }
         }
-        self.talk.rouse(self.driver.as_mut());
-        self.checkpoints();
         self.finds_made();
         self.is_listed();
         // A message that waited, and whose files are kept, may find that a

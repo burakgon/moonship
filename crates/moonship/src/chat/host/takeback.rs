@@ -398,7 +398,10 @@ impl Host {
 
     /// Turns that began or ended go to the checkpoints' thread; what it did
     /// comes into the turns' items, or answers the request that waited.
-    pub(super) fn checkpoints(&mut self) {
+    /// Whether files were taken back meanwhile, or could not be: what waited
+    /// for that may go.
+    pub(super) fn checkpoints(&mut self) -> bool {
+        let waited = self.taking.busy();
         let marks = self.talk.take_marks();
         self.files_there();
         self.marked(marks);
@@ -412,6 +415,7 @@ impl Host {
             self.taking.gate = None;
             self.talk.open_gate(self.driver.as_mut());
         }
+        waited && !self.taking.busy()
     }
 
     fn marked(&mut self, marks: Vec<Mark>) {
@@ -824,6 +828,9 @@ mod tests {
         works: bool,
         /// It knows nothing of the message it is to go back to.
         lost: bool,
+        /// A file and its words: the chat has looked what came of the files,
+        /// and is not done, until it reads so.
+        until: Option<(std::path::PathBuf, &'static str)>,
     }
 
     #[derive(Debug, Clone, Default)]
@@ -843,6 +850,17 @@ mod tests {
     impl Driver for Own {
         fn busy(&self) -> bool {
             self.0.borrow().works
+        }
+        // Told between the two looks at the files that each round has.
+        fn minds(&mut self, _at_work: bool) {
+            let Some((file, words)) = self.0.borrow_mut().until.take() else { return };
+            let late = crate::patience::patience();
+            while std::fs::read_to_string(&file).ok().as_deref() != Some(words) {
+                assert!(Instant::now() < late, "the files are never taken back");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            // And what came of it told.
+            std::thread::sleep(Duration::from_millis(200));
         }
         fn can_go_back(&self) -> bool {
             true
@@ -1083,6 +1101,18 @@ mod tests {
         chat.files_done();
         assert_eq!(chat.had(), ["Change it", WENT, "and the docs"]);
         assert_eq!((chat.answer(&key).unwrap().str("error"), lab.read("src/a.rs").as_deref()), (None, Some(BEFORE)));
+    }
+
+    /// It goes too where they are back just as the chat looked for them, with
+    /// nothing else to come that would wake it.
+    #[test]
+    fn a_message_about_to_go_by_itself_goes_where_the_files_are_back_between_two_looks() {
+        let lab = Lab::new("own-between");
+        let (mut chat, first, waits) = turned(&lab, "done");
+        chat.there.0.borrow_mut().until = Some((lab.dir.join("src/a.rs"), BEFORE));
+        chat.ask(rewind(&first).with("files", true));
+        chat.files_done();
+        assert_eq!((chat.had(), chat.state_of(&waits).0.as_str()), (["Change it", WENT, "and the docs"].map(str::to_owned).to_vec(), "sent"));
     }
 
     /// The same as they come again with Undo.
