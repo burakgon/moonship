@@ -19,7 +19,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -30,30 +30,47 @@ pub const VERSION: u32 = 9;
 const TAG: u8 = b'H';
 
 /// Hands this process over to `exe`, running as `role` (`core` or
-/// `keeper`), with `state` and the descriptors in `inherited`. Returns only
-/// if the Handoff did not happen, with the reason; the running version then
-/// simply carries on, exactly as it was.
-pub fn hand_over(runtime: &Runtime, exe: &Path, role: &str, var: &str, state: &[u8], inherited: &[RawFd]) -> String {
+/// `keeper`), with `state` and the descriptors in `inherited`. Where `trial`
+/// names a variable, the next version first begins with all of that in a
+/// process of its own, which it is told by it. Returns only if the Handoff
+/// did not happen, with the reason; the running version then simply carries
+/// on, exactly as it was.
+pub fn hand_over(runtime: &Runtime, exe: &Path, role: &str, var: &str, trial: Option<&str>, state: &[u8], inherited: &[RawFd]) -> String {
     let mut file = match state_file(runtime, state) {
         Ok(file) => file,
         Err(e) => return format!("could not write the handoff state: {e}"),
     };
+    let asked = which(exe);
     if let Err(reason) = check_next_version(exe, role, &file) {
         return reason;
-    }
-    // The check read the file through a duplicate, which shares its offset.
-    if let Err(e) = file.rewind() {
-        return format!("could not rewind the handoff state: {e}");
     }
     let fds: Vec<RawFd> = inherited.iter().copied().chain([file.as_raw_fd()]).collect();
     for &fd in &fds {
         let _ = sys::set_cloexec(fd, false);
     }
-    let error = exec_as(exe, role, var, file.as_raw_fd());
+    let shown = trial.map_or(Ok(()), |trial| try_next_version(exe, role, var, trial, &mut file));
+    let reason = match shown.and_then(|()| rewind(&mut file)) {
+        Err(reason) => reason,
+        // Of another file nothing is known.
+        Ok(()) if which(exe).is_some_and(|now| Some(now) != asked) => "the new version was replaced while it was asked".into(),
+        Ok(()) => format!("could not start the new version: {}", exec_as(exe, role, var, file.as_raw_fd())),
+    };
     for &fd in &fds {
         let _ = sys::set_cloexec(fd, true);
     }
-    format!("could not start the new version: {error}")
+    reason
+}
+
+/// Which file stands at `exe`: another one, or one written anew, is another.
+fn which(exe: &Path) -> Option<(u64, u64, u64, i64, i64)> {
+    let file = std::fs::metadata(exe).ok()?;
+    Some((file.dev(), file.ino(), file.len(), file.mtime(), file.mtime_nsec()))
+}
+
+/// What read the file before did so through a duplicate, which shares its
+/// offset.
+fn rewind(file: &mut File) -> Result<(), String> {
+    file.rewind().map_err(|e| format!("could not rewind the handoff state: {e}"))
 }
 
 /// Asks `exe` whether it could take `state` over as `role`, committing to
@@ -97,27 +114,45 @@ fn state_file(runtime: &Runtime, state: &[u8]) -> io::Result<File> {
     Ok(file)
 }
 
-/// Once exec succeeds there is nothing to fall back to, so this is the last
-/// moment a Handoff can still be refused safely.
+/// Once exec succeeds there is nothing to fall back to, so what is asked here
+/// and in `try_next_version` is the last that can refuse a Handoff safely.
 fn check_next_version(exe: &Path, role: &str, state: &File) -> Result<(), String> {
     let stdin = state.try_clone().map_err(|e| e.to_string())?;
-    let mut child = Command::new(exe)
-        .args([role, "--check-handoff"])
-        .stdin(stdin)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("could not run the new version: {e}"))?;
+    let mut command = Command::new(exe);
+    command.args([role, "--check-handoff"]).stdin(stdin);
+    agrees(&mut command, "could not run the new version", "the new version refused the handoff")
+}
+
+/// Begins `exe` as `role` as it is to be executed, but for the variable
+/// `trial` in place of `var`: in a process of its own, which has the
+/// descriptors as this one's next version is to have them, adopts them and
+/// ends. So whatever keeps it from beginning does so here, where this version
+/// is still there. One of before this was asked finds the Keeper's lock held,
+/// and ends as if it agreed.
+fn try_next_version(exe: &Path, role: &str, var: &str, trial: &str, state: &mut File) -> Result<(), String> {
+    rewind(state)?;
+    let mut command = Command::new(exe);
+    command.arg(role).env(trial, state.as_raw_fd().to_string()).env_remove(var).stdin(Stdio::null());
+    agrees(&mut command, "could not start the new version", "the new version cannot begin")
+}
+
+/// Whether `command` ends well, within five seconds: else why not, `unrun`
+/// where it could not be run, `refused` with its own words where it says no.
+fn agrees(command: &mut Command, unrun: &str, refused: &str) -> Result<(), String> {
+    let mut child = command.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{unrun}: {e}"))?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => return Ok(()),
             Ok(Some(_)) => {
-                let mut why = String::new();
+                let mut why = Vec::new();
                 if let Some(mut stderr) = child.stderr.take() {
-                    let _ = stderr.read_to_string(&mut why);
+                    // What it may have begun can hold the other end of it
+                    // for as long as it likes.
+                    let _ = sys::set_nonblocking(stderr.as_raw_fd());
+                    let _ = stderr.read_to_end(&mut why);
                 }
-                return Err(format!("the new version refused the handoff: {}", why.trim()));
+                return Err(format!("{refused}: {}", String::from_utf8_lossy(&why).trim()));
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
             _ => {

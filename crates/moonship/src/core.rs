@@ -3271,7 +3271,7 @@ impl Core {
         // The next Core has this one's number, which the hold follows: it
         // holds anew as it finds agents at work.
         self.keeping.end();
-        let reason = handoff::hand_over(&self.runtime, &self.exe, "core", HANDOFF_VAR, &state, &inherited);
+        let reason = handoff::hand_over(&self.runtime, &self.exe, "core", HANDOFF_VAR, None, &state, &inherited);
         drop(none_begins);
         // Still here: the hold is this Core's again.
         self.keeping.again();

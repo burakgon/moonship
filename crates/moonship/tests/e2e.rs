@@ -17692,6 +17692,7 @@ mod alerts;
 mod asleep;
 mod awake;
 mod hangup;
+mod keeper;
 mod chat;
 mod consultations;
 mod mcp_list;

@@ -23,6 +23,9 @@ pub const LISTENER_FD_VAR: &str = "MOONSHIP_LISTENER_FD";
 /// The variable through which a Keeper finds the state its previous version
 /// handed down.
 const HANDOFF_VAR: &str = "MOONSHIP_KEEPER_HANDOFF";
+/// The same for one that is only to show that it could go on with that, as a
+/// process of its own beside the Keeper that asks (`tried`).
+const TRIAL_VAR: &str = "MOONSHIP_KEEPER_TRIAL";
 
 /// Past this much output owed to the Core, the Keeper stops reading every
 /// PTY, so programs wait instead of the Keeper's memory growing.
@@ -56,9 +59,15 @@ const KILL: usize = 2;
 /// what is left of its process group is killed: as Rex lets it. Ghostty
 /// only hangs up; Herdr kills the program's whole session after 750 ms.
 const GRACE: Duration = Duration::from_secs(1);
+/// How a program ended whose end somebody else collected: with 127, as a shell
+/// says of one it does not know. It is not said to have gone well.
+const UNSEEN: i32 = 127 << 8;
 
 pub fn run() -> io::Result<()> {
     let runtime = Runtime::locate();
+    if let Ok(fd) = std::env::var(TRIAL_VAR) {
+        return tried(runtime, handoff::parse_fd(&fd)?);
+    }
     let keeper = match std::env::var(HANDOFF_VAR) {
         Ok(fd) => {
             // An earlier version did not see to that.
@@ -87,7 +96,45 @@ pub fn run() -> io::Result<()> {
     keeper.serve()
 }
 
-/// `moonship keeper --check-handoff`
+/// The Keeper before asks whether this version can go on with what it hands
+/// over, which this process has beside it: all of that is adopted here, and
+/// watched in a queue of its own. Nothing is read from a Terminal, told or
+/// begun, and no lock let go, so that one loses nothing as this ends.
+fn tried(runtime: Runtime, state: RawFd) -> io::Result<()> {
+    let (mut keeper, core, lost) = Keeper::adopt(runtime, state, Kqueue::new)?;
+    let cannot = |id: u32, e: io::Error| io::Error::new(e.kind(), format!("terminal {id}: {e}"));
+    if let Some((id, e)) = lost.into_iter().next() {
+        return Err(cannot(id, e));
+    }
+    for (&id, t) in keeper.terminals.iter().filter(|(_, t)| !t.ended) {
+        keeper.kq.change(t.master.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD | sys::EV_ONESHOT, 0).map_err(|e| cannot(id, e))?;
+    }
+    core.map_or(Ok(()), |core| keeper.adopt_core(core))
+}
+
+/// A queue of events, asked for until the system has one: without it nothing
+/// is heard, and to end for that would end every program.
+fn queue() -> Kqueue {
+    loop {
+        match Kqueue::new() {
+            Ok(queue) => return queue,
+            Err(e) => eprintln!("moonship keeper: the system has no queue of events: {e}"),
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The program of this process, by the path it was begun from: where the
+/// system does not tell it, whoever began this said it.
+fn own_program() -> PathBuf {
+    let said = |_| PathBuf::from(std::env::args_os().next().unwrap_or_default());
+    let exe = std::env::current_exe().unwrap_or_else(said);
+    match std::env::current_dir() {
+        Ok(at) if !exe.is_absolute() => at.join(exe),
+        _ => exe,
+    }
+}
+
 /// The screen a Checkpoint or Resize completes: the pieces sent before it,
 /// if any, and its own.
 fn completed(pending: &mut Vec<u8>, last: Vec<u8>) -> Vec<u8> {
@@ -98,6 +145,7 @@ fn completed(pending: &mut Vec<u8>, last: Vec<u8>) -> Vec<u8> {
     std::mem::take(pending)
 }
 
+/// `moonship keeper --check-handoff`
 pub fn check() -> Result<(), String> {
     handoff::check_stdin(|bytes| State::decode(bytes).map(drop))
 }
@@ -253,11 +301,9 @@ impl Keeper {
         sys::keep_boot(|| None);
         let listener = UnixListener::bind(runtime.socket())?;
         listener.set_nonblocking(true)?;
-        let exe = std::env::current_exe()?;
-        let exe = if exe.is_absolute() { exe } else { std::env::current_dir()?.join(exe) };
         let mut keeper = Keeper {
             runtime,
-            exe,
+            exe: own_program(),
             lock,
             kq: Kqueue::new()?,
             listener,
@@ -339,7 +385,17 @@ impl Keeper {
                 }
                 verify = Instant::now() + Duration::from_secs(1);
             }
-            let n = self.kq.wait(&mut events, Some(verify.saturating_duration_since(Instant::now())))?;
+            let n = match self.kq.wait(&mut events, Some(verify.saturating_duration_since(Instant::now()))) {
+                Ok(n) => n,
+                // The programs go on, and what they say is heard in another.
+                Err(e) => {
+                    eprintln!("moonship keeper: the queue of events failed, and is made anew: {e}");
+                    std::thread::sleep(Duration::from_millis(100));
+                    self.kq = queue();
+                    self.watch_all();
+                    continue;
+                }
+            };
             // A lone writer can fill the buffer. With other work
             // pending, share it between two writers. For larger batches
             // aim for at most two buffers in all, down to a read each.
@@ -423,8 +479,14 @@ impl Keeper {
 
     fn try_start_core(&mut self) -> io::Result<()> {
         let (ours, theirs) = UnixStream::pair()?;
-        sys::socket_buffers(ours.as_raw_fd())?;
-        sys::socket_buffers(theirs.as_raw_fd())?;
+        for end in [&ours, &theirs] {
+            let _ = sys::socket_buffers(end.as_raw_fd());
+        }
+        // All that can fail comes before there is a Core: one that runs and
+        // that nobody hears would hold the socket and serve no one.
+        ours.set_nonblocking(true)?;
+        let fd = ours.as_raw_fd();
+        self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         let listener = self.listener.as_raw_fd();
         sys::set_cloexec(theirs.as_raw_fd(), false)?;
         sys::set_cloexec(listener, false)?;
@@ -438,12 +500,9 @@ impl Keeper {
             .env_remove(crate::apart::ITSELF)
             .stdin(Stdio::null())
             .spawn();
-        sys::set_cloexec(listener, true)?;
+        let _ = sys::set_cloexec(listener, true);
         drop(theirs);
         let pid = spawned?.id() as Pid;
-        ours.set_nonblocking(true)?;
-        let fd = ours.as_raw_fd();
-        self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         self.sources.insert(fd, Source::Core);
         self.core = Some(CoreLink { pid, stream: ours, inbox: Queue::default(), outbox: Queue::default(), started: Instant::now(), broken: false });
         let layout = Some(self.layout.clone());
@@ -460,14 +519,13 @@ impl Keeper {
     /// Watches a child until it exits. One already on its way out cannot be
     /// watched (ESRCH) and often cannot be collected yet either (measured:
     /// every time, 36 of 36), so it is waited for: it is gone in microseconds.
+    /// One that somebody else collected has ended all the same: a script that
+    /// begins the next version does that, as its shell waits for whatever
+    /// ends. A Core that nobody starts again would be the least of it.
     fn watch_exit(&mut self, pid: Pid) {
         match self.kq.change(pid as usize, sys::EVFILT_PROC, sys::EV_ADD, sys::NOTE_EXIT | sys::NOTE_EXITSTATUS) {
             Ok(()) => {}
-            Err(e) if e.raw_os_error() == Some(sys::ESRCH) => {
-                if let Some(status) = sys::collect(pid) {
-                    self.exited(pid, status);
-                }
-            }
+            Err(e) if e.raw_os_error() == Some(sys::ESRCH) => self.exited(pid, sys::collect(pid).unwrap_or(UNSEEN)),
             Err(e) => eprintln!("moonship keeper: cannot watch process {pid} for its exit: {e}"),
         }
     }
@@ -714,7 +772,7 @@ impl Keeper {
         let mut inherited = vec![self.lock.as_raw_fd(), self.listener.as_raw_fd()];
         inherited.extend(self.core.as_ref().map(|c| c.stream.as_raw_fd()));
         inherited.extend(self.terminals.values().map(|t| t.master.as_raw_fd()));
-        handoff::hand_over(&self.runtime, &self.exe, "keeper", HANDOFF_VAR, &state, &inherited)
+        handoff::hand_over(&self.runtime, &self.exe, "keeper", HANDOFF_VAR, Some(TRIAL_VAR), &state, &inherited)
     }
 
     fn state(&self) -> Vec<u8> {
@@ -753,27 +811,57 @@ impl Keeper {
         w.finish()
     }
 
-    /// Starts this version from the state its previous version handed down
-    /// through `fd`, adopting every open file the state names.
+    /// Goes on from the state the version before handed down through `fd`.
+    /// That one is no more, and every program ends with this process: so what
+    /// cannot be had is said, and costs no more than itself.
     fn restore(runtime: Runtime, fd: RawFd) -> io::Result<Self> {
         #[cfg(target_os = "linux")]
         sys::keep_boot(|| {
             let (pid, started) = crate::restore::read(&crate::restore::path()?)?.owner;
             (pid == std::process::id()).then_some(started)
         });
+        let (mut keeper, core, lost) = Self::adopt(runtime, fd, || Ok(queue()))?;
+        if let Some(core) = core {
+            let pid = core.pid;
+            match keeper.adopt_core(core) {
+                // After everything the previous version still owed the Core.
+                Ok(()) => keeper.send_core(&ToCore::HandedOff),
+                // Nobody hears that one any more: another is begun.
+                Err(e) => {
+                    eprintln!("moonship keeper: the link to the Core is lost in the handoff: {e}");
+                    let _ = sys::signal_process(pid, sys::SIGKILL);
+                    keeper.watch_exit(pid);
+                }
+            }
+        }
+        for (id, e) in lost {
+            eprintln!("moonship keeper: terminal {id} is lost in the handoff: {e}");
+            keeper.send_core(&ToCore::Ended { id });
+        }
+        keeper.watch_all();
+        keeper.obey_inbox();
+        Ok(keeper)
+    }
+
+    /// A Keeper of this version with all that the state in `fd` names, but for
+    /// the Core that runs, which comes beside it, and the Terminals that are
+    /// lost, each with why. Nothing is told, read or begun yet: the version
+    /// before has this tried in a process of its own before it gives way.
+    fn adopt(runtime: Runtime, fd: RawFd, queue: impl FnOnce() -> io::Result<Kqueue>) -> io::Result<(Self, Option<LinkState>, Lost)> {
         let bytes = handoff::read_state(fd)?;
         let state = State::decode(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let mut keep = vec![state.lock, state.listener];
         keep.extend(state.core.as_ref().map(|c| c.fd));
         keep.extend(state.terminals.iter().map(|t| t.master));
-        sys::close_inherited(&keep)?;
+        if let Err(e) = sys::close_inherited(&keep) {
+            eprintln!("moonship keeper: what else was open stays so: {e}");
+        }
 
-        let exe = std::env::current_exe()?;
         let mut keeper = Keeper {
             runtime,
-            exe: if exe.is_absolute() { exe } else { std::env::current_dir()?.join(exe) },
+            exe: own_program(),
             lock: File::from(sys::adopt(state.lock)?),
-            kq: Kqueue::new()?,
+            kq: queue()?,
             listener: UnixListener::from(sys::adopt(state.listener)?),
             core: None,
             terminals: BTreeMap::new(),
@@ -788,18 +876,28 @@ impl Keeper {
             buffer: vec![0; OUTPUT_BUFFER].into_boxed_slice(),
         };
         keeper.by_pid.extend(state.closed);
+        let mut lost = Vec::new();
         for t in state.terminals {
-            keeper.sources.insert(t.master, Source::Terminal(t.id));
             if t.exit_status.is_none() {
                 keeper.by_pid.insert(t.pid, t.id);
             }
+            let (master, ended) = match sys::adopt(t.master) {
+                Ok(master) => (File::from(master), t.ended),
+                // It stays as it was last, as one that nothing holds open.
+                Err(e) => {
+                    lost.push((t.id, e));
+                    let Ok(nothing) = File::open("/dev/null") else { continue };
+                    (nothing, true)
+                }
+            };
+            keeper.sources.insert(master.as_raw_fd(), Source::Terminal(t.id));
             let terminal = Terminal {
                 pid: t.pid,
-                master: File::from(sys::adopt(t.master)?),
+                master,
                 cols: t.cols,
                 rows: t.rows,
                 exit_status: t.exit_status,
-                ended: t.ended,
+                ended,
                 paused: t.paused,
                 reading: false, // the kqueue is new
                 checkpoint: t.checkpoint,
@@ -811,38 +909,43 @@ impl Keeper {
             };
             keeper.terminals.insert(t.id, terminal);
         }
-        let core_pid = match state.core {
-            Some(c) => {
-                let stream = UnixStream::from(sys::adopt(c.fd)?);
-                // A Keeper of before made the socket with the system's 8 KiB.
-                sys::socket_buffers(c.fd)?;
-                keeper.kq.change(c.fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
-                keeper.sources.insert(c.fd, Source::Core);
-                let started = Instant::now().checked_sub(c.age).unwrap_or_else(Instant::now);
-                let mut outbox = Queue::from(c.outbox);
-                // After everything the previous version still owed the Core.
-                outbox.push(&ToCore::HandedOff.encode());
-                keeper.core = Some(CoreLink { pid: c.pid, stream, inbox: Queue::from(c.inbox), outbox, started, broken: false });
-                Some(c.pid)
-            }
-            None => None,
-        };
-        // Exits during the exec went to a kqueue that is gone: every live
-        // child is watched again, and one that left meanwhile is collected.
-        let live: Vec<Pid> = keeper.by_pid.keys().copied().collect();
-        for pid in live.into_iter().chain(core_pid) {
-            keeper.watch_exit(pid);
+        Ok((keeper, state.core, lost))
+    }
+
+    /// Takes the link to the Core over. That may end at any time, and of one
+    /// that has is heard as of any other.
+    fn adopt_core(&mut self, c: LinkState) -> io::Result<()> {
+        let stream = UnixStream::from(sys::adopt(c.fd)?);
+        // A Keeper of before made the socket with the system's 8 KiB. A Mac
+        // refuses this once the other end is gone.
+        let _ = sys::socket_buffers(c.fd);
+        self.kq.change(c.fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
+        self.sources.insert(c.fd, Source::Core);
+        let started = Instant::now().checked_sub(c.age).unwrap_or_else(Instant::now);
+        self.core = Some(CoreLink { pid: c.pid, stream, inbox: Queue::from(c.inbox), outbox: Queue::from(c.outbox), started, broken: false });
+        Ok(())
+    }
+
+    /// Has a new queue tell of all there is. Exits that came meanwhile went to
+    /// one that is gone: every live child is watched again, and one that left
+    /// is collected.
+    fn watch_all(&mut self) {
+        self.terminals.values_mut().for_each(|t| t.reading = false);
+        if let Some(core) = &self.core {
+            let _ = self.kq.change(core.stream.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD, 0);
         }
-        keeper.arm_kill();
-        keeper.start_core(); // only if there is none
-        keeper.refresh_all();
-        keeper.flush_core();
-        let ids: Vec<u32> = keeper.terminals.keys().copied().collect();
+        let live: Vec<Pid> = self.by_pid.keys().copied().chain(self.core.as_ref().map(|c| c.pid)).collect();
+        for pid in live {
+            self.watch_exit(pid);
+        }
+        self.arm_kill();
+        self.start_core(); // only if there is none
+        self.refresh_all();
+        self.flush_core();
+        let ids: Vec<u32> = self.terminals.keys().copied().collect();
         for id in ids {
-            keeper.flush_input(id);
+            self.flush_input(id);
         }
-        keeper.obey_inbox();
-        Ok(keeper)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1115,6 +1218,9 @@ struct State {
     /// is left of it is killed. Since version 3.
     hung_up: Vec<(Pid, Duration)>,
 }
+
+/// The Terminals that could not be had from it, each with why.
+type Lost = Vec<(u32, io::Error)>;
 
 struct LinkState {
     pid: Pid,
