@@ -614,6 +614,19 @@ fn as_it_is_now(env: &[std::ffi::CString]) -> Result<(), String> {
     Err(format!("This chat could not begin with its agent ({}).", crate::sys::exec(&program, &argv, env)))
 }
 
+/// The start that waits by the `key` of a chat, if one does. It is asked for
+/// again for a moment where that cannot be read: a program that ends takes its
+/// tab with it, and a clone goes on for one that is there.
+fn what_waits(key: Option<&str>) -> Result<Option<place::Waiting>, String> {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        match key.map_or(Ok(None), place::waiting) {
+            Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
+            told => return told,
+        }
+    }
+}
+
 /// Whether this version can go on with the chat of this head: asked before
 /// anything of it is settled, so that one which cannot is left as it is.
 fn goes_on(head: &J) -> Result<(), String> {
@@ -622,7 +635,7 @@ fn goes_on(head: &J) -> Result<(), String> {
         _ if head.flag("play") => Ok(()),
         // What waits for its folder goes on before there is an agent, and in a
         // Terminal alone there will be none.
-        Some(_) if head.str("begin").filter(|key| !key.is_empty()).and_then(place::waiting).is_some() => Ok(()),
+        Some(_) if what_waits(head.str("begin").filter(|key| !key.is_empty()))?.is_some() => Ok(()),
         Some("") => Err("That start is not there any more.".into()),
         Some(agent) if drive::acp::Acp::agent(agent).is_some() => Ok(()),
         Some(agent) => Err(format!("Moonship {} cannot go on with a chat with {agent}", version!())),
@@ -634,7 +647,7 @@ fn goes_on(head: &J) -> Result<(), String> {
 fn program(start: Start) -> Result<(), String> {
     drive::process::takes_over();
     let waits = match &start {
-        Start::Begin(key) => Some(place::waiting(key).ok_or("That start is not there any more.")?),
+        Start::Begin(key) => Some(what_waits(Some(key))?.ok_or("That start is not there any more.")?),
         _ => None,
     };
     // Its conversation is there where its program began before.
@@ -716,7 +729,7 @@ fn program(start: Start) -> Result<(), String> {
             })?;
             talk.says_its_profile();
             // What it waits for goes on without anybody, and so does it.
-            if let Some(waits) = talk.begins().and_then(place::waiting) {
+            if let Some(waits) = what_waits(talk.begins())? {
                 let (talk, coming) = drive::coming::Coming::again(waits, talk);
                 return shown(talk, Box::new(coming), None, false);
             }

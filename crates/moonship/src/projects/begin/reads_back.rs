@@ -68,6 +68,20 @@ fn a_start_that_waits_outlives_a_moment_in_which_its_file_could_not_be_read() {
     });
 }
 
+/// The program of a start begins again, as after a restart, and what is kept of
+/// the start cannot be read in that moment. Taken for one that is over, its agent
+/// would begin where the clone goes on still, in a folder nobody was asked about.
+#[test]
+fn a_start_whose_order_cannot_be_read_is_none_that_is_over() {
+    apart(module_path!(), "a_start_whose_order_cannot_be_read_is_none_that_is_over", |lab| {
+        let (key, [order, _]) = waits_for_a_clone(lab);
+        let told = || format!("{:?}", place::waiting(&key));
+        assert!(told().contains("Fix the login"), "{}", told());
+        let unread = unread_for_a_moment(&order, told);
+        assert!(unread.contains("Permission denied"), "{unread}");
+    });
+}
+
 /// The program of a start ended after its conversation was there and before that
 /// had what was ordered. Whoever has the start back has those words.
 #[test]

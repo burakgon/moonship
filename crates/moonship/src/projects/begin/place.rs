@@ -59,14 +59,17 @@ pub(crate) fn seat(key: &str) -> Option<Seat> {
     Some(Seat { row: record.str("id").to_owned(), folder: record.str("in").to_owned(), profile, terminal: record.num("terminal") as u32 })
 }
 
-/// What the program of the start `key` is told as it begins, or begins again.
-pub(crate) fn waiting(key: &str) -> Option<Waiting> {
-    let record = Record::read(key).filter(|record| record.step() == step::COMING && !record.str("chat").is_empty())?;
-    let order = Order::parse(record.str("order")).ok()?;
+/// What the program of the start `key` is told as it begins, or begins again:
+/// none where nothing waits there any more. An error where that cannot be read
+/// now: its agent would begin where a clone goes on, or unasked.
+pub(crate) fn waiting(key: &str) -> Result<Option<Waiting>, String> {
+    let Some(record) = Record::known(key)?.filter(|record| record.step() == step::COMING && !record.str("chat").is_empty()) else { return Ok(None) };
+    let Some(order) = Order::parse(record.str("order")).ok().filter(|order| order.start.is_some()) else { return Ok(None) };
     // What stayed behind is known by the order that cloned it.
-    let behind = || Order::parse(Record::read(record.str("asked"))?.str("order")).ok()?.from;
+    let asked = Record::known(record.str("asked"))?;
+    let behind = || Order::parse(asked?.str("order")).ok()?.from;
     let clone = record.flag("clone");
-    Some(Waiting {
+    Ok(Some(Waiting {
         key: key.to_owned(),
         chat: record.str("chat").to_owned(),
         at: record.str("in").to_owned(),
@@ -77,8 +80,8 @@ pub(crate) fn waiting(key: &str) -> Option<Waiting> {
         apart: order.apart,
         first: first::of(&record, &order),
         from: order.from.clone().or_else(behind),
-        start: order.start?,
-    })
+        start: order.start.unwrap_or_default(),
+    }))
 }
 
 /// Whether what an order starts reads what the folder says, or runs it: an
