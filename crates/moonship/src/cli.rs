@@ -171,6 +171,20 @@ pub fn terminal() -> Option<u32> {
     std::env::var("MOONSHIP_TERMINAL").ok()?.parse().ok()
 }
 
+/// The same for what is nothing without it. A chat says which conversation of
+/// Codex's it has as the first turn of that begins, and on a busy computer the
+/// agent may come first: so where none is known, it is asked for a while.
+pub fn terminal_it_needs() -> Option<u32> {
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        let found = terminal();
+        if found.is_some() || !borrowed() || Instant::now() > until {
+            return found;
+        }
+        std::thread::sleep(RECONNECT_PAUSE);
+    }
+}
+
 /// Asks the Core only if one is running.
 pub fn ask_running(request: &Request) -> io::Result<Option<Reply>> {
     let Some(mut stream) = connect_running()? else { return Ok(None) };

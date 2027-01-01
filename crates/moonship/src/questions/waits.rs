@@ -292,7 +292,7 @@ fn told_by(args: &[&str]) -> Result<(Event, Option<Event>), String> {
 }
 
 fn terminal() -> Result<u32, String> {
-    crate::cli::terminal().filter(|&id| id != 0).ok_or_else(|| "run signal from the agent in its own Moonship Terminal".into())
+    crate::cli::terminal_it_needs().filter(|&id| id != 0).ok_or_else(|| "run signal from the agent in its own Moonship Terminal".into())
 }
 
 /// How the signal `name` of Terminal `id` stands, as a word; none where no

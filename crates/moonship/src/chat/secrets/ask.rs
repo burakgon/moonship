@@ -247,7 +247,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         return Err("A key is kept on the computer where the agent runs: run this without --on.".into());
     }
     let (wish, json) = read(rest)?;
-    let terminal = crate::cli::terminal().ok_or("An agent asks for a key from its own Moonship Terminal.")?;
+    let terminal = crate::cli::terminal_it_needs().ok_or("An agent asks for a key from its own Moonship Terminal.")?;
     // Said first: an agent whose shell ends this reads no more than that.
     eprintln!("The person is asked on a card in this chat. If this command is ended before they answer, run it again with the same words to go on waiting.");
     let came = asks(terminal, &wish, None)?;

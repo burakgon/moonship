@@ -251,7 +251,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         return Err("A page is kept on the computer where the agent runs: run this without --on.".into());
     }
     let page = Page::read(file)?;
-    let taken = given(crate::cli::terminal().ok_or(NOWHERE)?, &page, title)?;
+    let taken = given(crate::cli::terminal_it_needs().ok_or(NOWHERE)?, &page, title)?;
     if json { println!("{}", taken.json().text()) } else { print!("{}", taken.words()) }
     Ok(())
 }
