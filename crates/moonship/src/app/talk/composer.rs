@@ -142,9 +142,9 @@ pub struct Composer {
     /// Something of an earlier window's is kept there and could not be read:
     /// when that is asked for again.
     pub(super) unread: Option<std::time::Instant>,
-    /// So is the draft itself, which gets another name before one of this field
-    /// takes its place.
-    shut_out: bool,
+    /// So is the draft itself, in this file, which gets another name before one
+    /// of this field takes its place.
+    shut_out: Option<PathBuf>,
     kept: String,
     /// When the field last changed here, in milliseconds since 1970; and
     /// the draft as the chat's program last had it, whoever wrote it.
@@ -326,9 +326,16 @@ impl Composer {
             Ok(Some(text)) => J::parse(&text).filter(|j| matches!(j, J::Obj(_))).map(Some).ok_or(()),
             other => other.map(|_| None),
         };
-        let shut_out = whole.is_err();
         let written = words_at.as_deref().and_then(written_at);
-        let words = match read_kept(words_at) {
+        let words = read_kept(words_at);
+        // Words alone are all there is of a draft of 0.28, and of one that the
+        // disk did not take whole.
+        let shut_out = match (&whole, &words) {
+            (Err(()), _) => disk.as_ref().map(|d| d.whole.clone()),
+            (Ok(None), Err(())) => disk.as_ref().map(|d| d.words.clone()),
+            _ => None,
+        };
+        let words = match words {
             Ok(Some(text)) if text.is_empty() => Err(()),
             other => other,
         };
@@ -627,16 +634,16 @@ impl Composer {
     /// What could not be read as the field opened is not written over: it has
     /// another name from now on, which the field says.
     fn puts_aside(&mut self) -> Result<(), String> {
-        let Some(disk) = self.disk.as_ref().filter(|_| self.shut_out) else { return Ok(()) };
-        let nothing = match disk.whole.metadata() {
+        let Some(file) = self.shut_out.clone() else { return Ok(()) };
+        let nothing = match file.metadata() {
             Ok(meta) => meta.len() == 0,
             Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         };
         if !nothing {
-            let aside = crate::store::Store::new(&disk.whole).aside().map_err(|trouble| trouble.reason())?;
+            let aside = crate::store::Store::new(&file).aside().map_err(|trouble| trouble.reason())?;
             self.say(format!("What stood here before could not be read. It is kept in {}.", crate::projects::tools::tilde(&aside)));
         }
-        self.shut_out = false;
+        self.shut_out = None;
         Ok(())
     }
 
@@ -708,7 +715,7 @@ impl Composer {
 
     fn moves(&mut self, disk: Option<DraftFiles>) -> bool {
         let there = Composer::with_disk(disk.clone());
-        if !there.empty() || there.editing.is_some() || !there.in_flight.is_empty() || there.shut_out || self.puts_aside().is_err() {
+        if !there.empty() || there.editing.is_some() || !there.in_flight.is_empty() || there.shut_out.is_some() || self.puts_aside().is_err() {
             return false;
         }
         let before = std::mem::replace(&mut self.disk, disk);
@@ -2037,6 +2044,33 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(&folder).unwrap().flatten().map(|entry| entry.file_name()).collect();
         let _ = std::fs::remove_dir_all(&folder);
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// As 0.25 to 0.28 kept a draft, and as it is where the disk took the words
+    /// and not the whole.
+    #[test]
+    fn words_alone_that_could_not_be_read_are_kept_by_another_name_too() {
+        let folder = std::env::temp_dir().join(format!("ms-words-alone-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (words, aside) = (folder.join("ab12.txt"), folder.join("ab12.txt.aside-1"));
+        let odd = b"Fix the scroll of the list, and then \xc5";
+        std::fs::write(&words, odd).unwrap();
+        let mut composer = Composer::kept_in(&folder, "ab12");
+        assert!(composer.empty());
+        composer.set("Something else");
+        assert_eq!(composer.keep(), Kept::Yes);
+        assert_eq!(std::fs::read(&aside).unwrap_or_default(), odd);
+        assert!(composer.warning.as_ref().is_some_and(|said| said.contains("ab12.txt.aside-1")), "{:?}", composer.warning);
+        assert_eq!(std::fs::read_to_string(&words).unwrap(), "Something else");
+        // Nothing is no draft, and is put nowhere.
+        for file in [&words, &aside, &folder.join("ab12.json")] {
+            std::fs::remove_file(file).unwrap();
+        }
+        std::fs::write(&words, "").unwrap();
+        let mut composer = Composer::kept_in(&folder, "ab12");
+        composer.set("Again");
+        assert_eq!((composer.keep(), aside.exists(), composer.warning), (Kept::Yes, false, None));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// Nothing that is typed takes the place of what could not be read, by a
