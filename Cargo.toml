@@ -32,6 +32,12 @@ strip = true
 # screen is rebuilt exactly (ADR-0005). Aborting keeps the binary smaller.
 panic = "abort"
 
+# A backtrace has its files and lines, and a debugger no variables: all that is
+# compiled anew takes 95 s in place of 115, and the program is 326 MB, not 810
+# (1 January 2027). CARGO_PROFILE_DEV_DEBUG=full brings them back for a build.
+[profile.dev]
+debug = "line-tables-only"
+
 # The terminal engine runs optimized in every build: tests feed it hundreds
 # of megabytes, and a debug App should keep up with what it shows. Its
 # debug assertions stay on.
