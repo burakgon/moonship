@@ -153,12 +153,12 @@ class World:
         self.next = f"{a}.{b}.{int(c) + 1}"
         self.asks()
 
-    def recall(self, version):
+    def recall(self, version, what="recall"):
         """What it says, and why it stops where it does."""
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
             try:
-                release.recall(self.conf, self.releases / version, version)
+                release.alone(self.conf, self.releases / version, version, what)
             except Stop as why:
                 print(f"STOPPED: {why}")
         return said.getvalue()
@@ -463,6 +463,22 @@ def it_is_taken_back(world):
     assert world.go() and world.last.left("update-mac") == f"from {good} to {world.next}", world.said
 
 
+def one_is_to_come_at_once(world):
+    """What repairs something bad waits for no hours: the file that computers ask for is there, for that version alone, and the next release goes its way."""
+    for _ in range(2):
+        assert world.go(), world.said
+        world.another()
+    before, last = world.before, world.version
+    assert f"STOPPED: what everybody gets is {last}" in world.recall(before, "hurry") and f"STOPPED: what everybody gets is {last}" in world.recall(world.next, "hurry")
+    world.set(slow=1)
+    for _ in range(2):
+        assert f"AT ONCE: {last}" in (said := world.recall(last, "hurry")), said
+    public = world.folder / "public/download"
+    assert (public / f"v{last}/at-once.txt").read_text() == f"{last}\n" and not (public / f"v{before}/at-once.txt").exists()
+    # It is taken back as any other.
+    assert f"RECALLED: {last}" in world.recall(last) and f"STOPPED: what everybody gets is {before}" in world.recall(last, "hurry")
+
+
 def something_is_missing(world):
     Quick.image, was = lambda self, hand: None, Quick.image
     try:
@@ -472,7 +488,7 @@ def something_is_missing(world):
 
 
 def main():
-    cases = [whole, a_proof_falls, what_an_old_version_had_is_lost, a_test_falls, known_from_below, a_longer_proof, main_moves_before, main_moves_after, ahead_of_main, ahead_of_another_main, two_linux_computers, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, no_disk_is_made, another_key, the_range_is_not_fit, something_is_missing, it_is_taken_back]
+    cases = [whole, a_proof_falls, what_an_old_version_had_is_lost, a_test_falls, known_from_below, a_longer_proof, main_moves_before, main_moves_after, ahead_of_main, ahead_of_another_main, two_linux_computers, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, no_disk_is_made, another_key, the_range_is_not_fit, something_is_missing, it_is_taken_back, one_is_to_come_at_once]
     named = [case for case in cases if case.__name__ in sys.argv[1:]] or cases
     for case in named:
         began = time.time()

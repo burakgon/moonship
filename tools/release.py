@@ -7,6 +7,7 @@
   tools/release.py again                  goes on where the last one stopped: what is done is not done again
   tools/release.py look                   where it stands, what each step took and what the whole waited for
   tools/release.py recall 0.41.2          takes back one that is out: everybody gets the one before it again
+  tools/release.py hurry 0.41.2           has one that is out come to every computer at its next look, and not once it has been out for twelve hours
 
   --until packages|proofs                 ends there: nothing of it is public
   --stands "TEST: why"                    a test that fell and may stand, in a person's words
@@ -835,22 +836,32 @@ class Release:
         there = self.there_now(hand, f"v{version}")
         return bool(there) and not there["isDraft"] and {*LISTS} <= {one["name"] for one in there["assets"] if one["state"].lower() == "uploaded"}
 
-    def gets(self, hand, version, name):
-        """Asks as computers do, without a login, until the newest that this list names is `version`; and that what it names can be fetched. GitHub may tell the one before for a while."""
-        address, until = self.conf.get("address", f"https://github.com/{REPO}/releases"), time.time() + self.conf.get("patience", 600)
+    def awaits(self, hand, file, wrong):
+        """What is at `file` of the releases, asked for as computers do, without a login, until nothing is `wrong` with it. GitHub may tell what was there before for a while."""
+        until = time.time() + self.conf.get("patience", 600)
         while True:
             try:
-                said = hand.run("/usr/bin/curl", "-fsSL", "--max-time", "30", f"{address}/latest/download/{name}", timeout=60)
-                first = re.match(LISTS[name], said)
-                if first and first[1] == version:
-                    break
-                why = f"it names {first[1] if first else 'no version'}"
+                said = hand.run("/usr/bin/curl", "-fsSL", "--max-time", "30", f"{self.address()}/{file}", timeout=60)
+                why = wrong(said)
+                if not why:
+                    return said
             except Stop as fell:
                 why = str(fell)
             if time.time() > until:
-                raise Stop(f"{name} does not lead to {version} yet, so computers may still get another: {why}. Say `release.py recall {self.version}` again in a while")
+                raise Stop(why)
             time.sleep(self.conf.get("patience", 600) / 120)
-        place = f"{address}/download/v{version}"
+
+    def address(self):
+        return self.conf.get("address", f"https://github.com/{REPO}/releases")
+
+    def gets(self, hand, version, name):
+        """Asks as computers do until the newest that this list names is `version`; and that what it names can be fetched."""
+        names = lambda said: (re.match(LISTS[name], said) or [None, "no version"])[1]
+        try:
+            said = self.awaits(hand, f"latest/download/{name}", lambda said: None if names(said) == version else f"it names {names(said)}")
+        except Stop as why:
+            raise Stop(f"{name} does not lead to {version} yet, so computers may still get another: {why}. Say `release.py recall {self.version}` again in a while")
+        first, place = re.match(LISTS[name], said), f"{self.address()}/download/v{version}"
         if name == "update.txt":
             files = {line.split()[-1]: int(line.split()[-3]) if line.startswith("xz ") else None for line in said.split("\n") if line.startswith(("url ", "xz "))}
         elif name == "servers.txt":
@@ -862,6 +873,24 @@ class Release:
             if not lies or size not in (None, int(lies[-1])):
                 raise Stop(f"{name} leads to {version}, but {file} is not there as it says")
         return f"{name}: {version}, and {len(files)} file{'s' if len(files) > 1 else ''} that it names"
+
+    def hurry(self):
+        """Has every computer bring this one at its next look, without the twelve hours in which one that is no good is found: for what repairs something worse. It can be said again."""
+        self.has_tree()
+        with (self.folder / "logs/hurry.txt").open("a") as log:
+            hand = Hand(self.road, Step("hurry", None), log)
+            self.fetch()
+            newest = next((version for version in self.out() if self.leads(hand, version)), None)
+            if newest != self.version:
+                raise Stop(f"what everybody gets is {newest}" if newest else "no release is out that a computer could go by")
+            says = self.folder / "at-once.txt"
+            says.write_text(f"{self.version}\n")
+            self.gh(hand, "release", "upload", self.tag, says, "--clobber")
+            try:
+                self.awaits(hand, f"download/{self.tag}/{says.name}", lambda said: None if said.strip() == self.version else "it says something else")
+            except Stop as why:
+                raise Stop(f"computers do not read yet that {self.version} is to come at once: {why}. Say `release.py hurry {self.version}` again in a while")
+            self.road.tell(f"AT ONCE: {self.version}. A computer brings it at its next look: with a window open that is within an hour, else within six.")
 
 
 # The command
@@ -890,13 +919,14 @@ def go(conf, folder):
         (folder / "ended").write_text("well" if there else "it fell")
 
 
-def recall(conf, folder, version):
+def alone(conf, folder, version, what):
+    """Does `what` with a release that is out, while none is made."""
     with open(folder.parent / "lock", "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Stop("a release is under way: `release.py look`")
-        Release(conf, folder, {"version": version, "notes": None, "trial": None, "until": "everywhere", "stands": {}, "base": None}).recall()
+        getattr(Release(conf, folder, {"version": version, "notes": None, "trial": None, "until": "everywhere", "stands": {}, "base": None}), what)()
 
 
 def begin(folder, words, env):
@@ -920,8 +950,8 @@ def follow(folder, pid):
 
 def main():
     asked = argparse.ArgumentParser(usage=__doc__)
-    asked.add_argument("what", metavar="VERSION|again|look|recall")
-    asked.add_argument("version", nargs="?", metavar="VERSION", help="which one is taken back")
+    asked.add_argument("what", metavar="VERSION|again|look|recall|hurry")
+    asked.add_argument("version", nargs="?", metavar="VERSION", help="which one is taken back, or is to come at once")
     asked.add_argument("--notes", type=lambda path: str(pathlib.Path(path).resolve()))
     asked.add_argument("--until")
     asked.add_argument("--stands", action="append", default=[], metavar="TEST: WHY")
@@ -939,10 +969,10 @@ def main():
     releases = pathlib.Path(conf["home"]) / "target/parity/releases"
     if asked.go:
         return go(conf, asked.go)
-    if (asked.what == "recall") != bool(asked.version) or asked.version and not re.fullmatch(r"\d+\.\d+\.\d+", asked.version):
-        raise Stop("one is taken back by its number: `release.py recall 0.41.2`")
-    if asked.what == "recall":
-        return recall(conf, releases / asked.version, asked.version)
+    if (asked.what in ("recall", "hurry")) != bool(asked.version) or asked.version and not re.fullmatch(r"\d+\.\d+\.\d+", asked.version):
+        raise Stop("one is taken back, or comes at once, by its number: `release.py recall 0.41.2`")
+    if asked.version:
+        return alone(conf, releases / asked.version, asked.version, asked.what)
     if asked.what in ("again", "look"):
         folder = releases / (asked.trial or (releases / "last").read_text())
         wanted = json.loads((folder / "asked.json").read_text())

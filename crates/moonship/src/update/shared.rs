@@ -176,13 +176,26 @@ pub(super) fn bring(wanted: &Wanted, part: &Path, right: impl Fn(&Path) -> Resul
 /// this computer first heard of it, which is no earlier.
 const PUBLIC: u64 = 12 * 60 * 60;
 
+/// Where whoever made a version can say that it waits for none of this.
+const AT_ONCE: &str = "https://github.com/burakgon/moonship/releases/download";
+
+/// Whether they say so of `version`, in the releases at `place`: it repairs
+/// what is worse than anything that may be wrong with it, as a start without a
+/// person's projects (`tools/release.py hurry`). What is installed then is
+/// signed as ever.
+fn hurries(place: &str, protocols: &str, version: Version) -> bool {
+    soon(&format!("{place}/v{version}/at-once.txt"), protocols).is_ok_and(|said| said.trim() == version.to_string())
+}
+
 /// Whether `version` may come now with nobody asking for it, or why not.
 pub fn comes_by_itself(version: Version) -> Result<(), String> {
     if !super::back::may_come(version) {
         return Err(format!("Moonship {version} could not start on this computer, and comes only where it is asked for"));
     }
     let wants = std::env::var("MOONSHIP_TEST_PUBLIC").ok().filter(|_| cfg!(debug_assertions)).and_then(|seconds| seconds.parse().ok()).unwrap_or(PUBLIC);
-    if heard(&super::cache(), version, now()) < wants {
+    // A test asks nobody but the folder that it says.
+    let (place, protocols) = if cfg!(debug_assertions) { (std::env::var("MOONSHIP_TEST_AT_ONCE").ok(), "=file") } else { (Some(AT_ONCE.to_owned()), "=https") };
+    if heard(&super::cache(), version, now()) < wants && !place.is_some_and(|place| hurries(&place, protocols, version)) {
         return Err(format!("Moonship {version} is new, and comes by itself once it has been out for some hours"));
     }
     Ok(())

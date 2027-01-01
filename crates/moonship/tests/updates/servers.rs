@@ -188,6 +188,27 @@ fn what_came_out_just_now_does_not_come_by_itself_yet_and_does_with_a_press() {
     assert!(server.version() == "99.0.0" && server.runs_it(), "{told}");
 }
 
+/// But one that repairs what is worse than anything that may be wrong with it:
+/// whoever made it says so, of that version alone.
+#[test]
+fn what_is_to_come_at_once_waits_for_no_hours() {
+    for (says, comes) in [("99.0.0\n", true), ("98.9.9\n", false)] {
+        let mut server = Server::new("99.0.0");
+        let releases = server.ms.dir.join("releases");
+        std::fs::create_dir_all(releases.join("v99.0.0")).unwrap();
+        std::fs::write(releases.join("v99.0.0/at-once.txt"), says).unwrap();
+        server.releases.push(("MOONSHIP_TEST_AT_ONCE", format!("file://{}", releases.display())));
+        std::fs::write(server.ms.dir.join("looks-after"), "100").unwrap();
+        server.opens();
+        let deadline = patience();
+        while !server.book().contains(if comes { r#""state":"done""# } else { r#""looked":"# }) {
+            assert!(Instant::now() < deadline, "it stayed as it was: {}", server.book());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(server.version() == "99.0.0" && server.book().contains(r#""by_itself":true"#), comes, "{}", server.book());
+    }
+}
+
 /// The runtime folder is full, or the computer too busy to answer within five
 /// seconds, as the new version is to take the Terminals over. It is asked for
 /// once more when that is over.

@@ -51,6 +51,12 @@ Who gets what then:
 
 The tag of the broken one stays, as what it names was public.
 
+## When one has to come at once
+
+    tools/release.py hurry 0.42.1
+
+What repairs something bad, as a start without a person's projects, is not to wait for twelve hours. Say this once it is out and has come up on computers of your own. It puts a small file with the number beside the files of that release. A computer that would let the version wait asks for that file first, and brings it at once where it is there: within an hour where a window is open, else within six. Only the last release can be hurried, and only a Moonship since 0.62 asks.
+
 ## Packages while the commit is tried
 
     tools/release.py 0.42.0 --of TREE
