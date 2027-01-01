@@ -509,7 +509,7 @@ impl Core {
         let Some(ToCore::Hello { next_id, terminals: count, layout }) = hello else {
             return Err(invalid("say hello"));
         };
-        let mut terminals = BTreeMap::new();
+        let (mut terminals, mut told) = (BTreeMap::new(), Vec::new());
         for _ in 0..count {
             // A large checkpoint comes in pieces before the rest.
             let mut pieces = Vec::new();
@@ -528,7 +528,10 @@ impl Core {
                     _ => return Err(invalid("hand over every Terminal")),
                 }
             };
-            terminals.insert(held.id, rebuild(held));
+            let id = held.id;
+            let (terminal, resumes) = rebuild(held);
+            terminals.insert(id, terminal);
+            told.extend(resumes.into_iter().map(|body| (id, body)));
         }
         keeper.set_nonblocking(true)?;
         one_at_a_time(&runtime);
@@ -545,6 +548,11 @@ impl Core {
         core.take_sleepers(false);
         core.take_layout(&layout.unwrap_or_default());
         core.take_turns();
+        // The Core before may have ended before it heard these, or before it
+        // said so. To hear one again changes nothing.
+        for (id, body) in told {
+            core.heard_resume(id, &body);
+        }
         // Not the first Core of its Keeper: a window may be there already.
         if !core.terminals.is_empty() {
             core.pages.begun_anew(Instant::now());
@@ -1341,10 +1349,7 @@ impl Core {
             self.keeping.works(self.layout.works() || self.terminals.iter().any(|(&id, t)| t.exit_status.is_none() && speaks(id, t, &self.layout).and_then(leaves).is_some()));
             // With "Always", a window or a phone that follows holds too.
             self.keeping.followed(!self.followers.is_empty());
-            // No follower needs to hear of it.
-            if std::mem::take(&mut self.memory_changed) && self.keeper_current {
-                self.send_keeper(&ToKeeper::Layout { bytes: self.layout_held() });
-            }
+            self.keep_memory();
             if self.restore_changed {
                 self.keep_restorable();
             }
@@ -2337,6 +2342,9 @@ impl Core {
     /// it: one larger than a piece goes in pieces before that message, all
     /// but its last, to a Keeper that takes pieces.
     fn send_keeper_screen(&mut self, id: u32, mut screen: Vec<u8>, complete: impl FnOnce(Vec<u8>) -> ToKeeper) {
+        // What was told in the output that this screen covers goes first: no
+        // later Core reads that output.
+        self.keep_memory();
         if self.keeper_link >= 1 && screen.len() > link::PIECE {
             let last = (screen.len() - 1) / link::PIECE * link::PIECE;
             // Room for it all at once, and each piece queued as it is.
@@ -3444,8 +3452,9 @@ fn checkpoint(screen: &vt::Screen, hint: usize) -> Vec<u8> {
 const IMAGES_KEPT: usize = 1 << 20;
 
 /// A Terminal's screen rebuilt exactly: the Keeper's checkpoint, then every
-/// byte of output since.
-fn rebuild(held: Held) -> Terminal {
+/// byte of output since. Beside it what its programs told since then of how
+/// they are resumed, in their order.
+fn rebuild(held: Held) -> (Terminal, Vec<Vec<u8>>) {
     let mut screen = vt::Screen::new(held.cols, held.rows);
     match held.checkpoint.split_first() {
         // Earlier versions kept the snapshot alone.
@@ -3459,12 +3468,12 @@ fn rebuild(held: Held) -> Terminal {
     screen.feed(&held.since);
     // The program got its answers, its bells rang: once, when the bytes
     // first came.
-    screen.take_events();
+    let told = screen.take_events().into_iter().filter_map(|event| if let vt::Event::Resume(body) = event { Some(body) } else { None }).collect();
     if held.exit_status.is_some() {
         screen.program_exited();
     }
     let received = held.upto + held.since.len() as u64;
-    Terminal {
+    let terminal = Terminal {
         pid: held.pid,
         cols: held.cols,
         rows: held.rows,
@@ -3488,7 +3497,8 @@ fn rebuild(held: Held) -> Terminal {
         rest: sleep::Rest::default(),
         left: None,
         opened: None,
-    }
+    };
+    (terminal, told)
 }
 
 /// The record that speaks for the Agent in a Terminal with these records,

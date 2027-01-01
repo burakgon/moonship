@@ -11313,6 +11313,27 @@ fn how_to_resume_a_program_outlives_crashes_and_handoffs_unless_it_ended_while_n
     assert_eq!(after_reboot(&ms), [resumed.clone(), resumed, "shell".to_owned(), "shell".to_owned()]);
 }
 
+/// What a program told while the Core was ending, the Keeper alone has heard.
+/// Nobody tells it twice, so that an agent which began then was none to Moonship
+/// any more, and a shell after the next restart of the computer.
+#[test]
+fn what_a_program_told_as_the_core_ended_the_next_one_hears() {
+    let ms = Moonship::with_agents();
+    let id = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["write", &id, "cd ~ && echo waits && until [ -e go ]; do sleep 0.02; done; claude\r"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"waits"));
+    let core = ms.core_pid();
+    assert!(Command::new("kill").args(["-STOP", core.trim()]).status().unwrap().success());
+    let home = std::fs::canonicalize(ms.dir.join("home")).unwrap();
+    std::fs::write(home.join("go"), "").unwrap();
+    // The Keeper reads on for a Core that hears nothing.
+    std::thread::sleep(Duration::from_millis(1500));
+    ms.crash_core();
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    assert_eq!(after_reboot(&ms), [format!("claude {CONVERSATION} in {}", home.display())]);
+}
+
 #[test]
 fn the_program_nearest_its_terminal_is_resumed_and_a_resume_that_fails_is_tried_again_after_the_next_restart() {
     let ms = Moonship::with_agents();

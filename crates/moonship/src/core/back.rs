@@ -346,6 +346,14 @@ impl Core {
         }
     }
 
+    /// Hands the layout to the Keeper where only what the next Core has to
+    /// know of it changed: no follower needs to hear of that.
+    pub(super) fn keep_memory(&mut self) {
+        if std::mem::take(&mut self.memory_changed) && self.keeper_current {
+            self.send_keeper(&ToKeeper::Layout { bytes: self.layout_held() });
+        }
+    }
+
     /// Hands the layout to the Keeper before going on, as far as its
     /// socket takes it: a client told of a change finds it after any crash.
     pub(super) fn keep_layout_now(&mut self) {

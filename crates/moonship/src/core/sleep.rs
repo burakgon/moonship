@@ -1151,7 +1151,7 @@ impl Sleeper {
     /// Its Terminal, as nothing else holds it: its last screen.
     fn laid(&self) -> Terminal {
         let (cols, rows) = self.size;
-        rebuild(Held { id: self.terminal, pid: 0, cols, rows, exit_status: Some(0), ended: true, checkpoint: self.screen(), upto: 0, since: Vec::new() })
+        rebuild(Held { id: self.terminal, pid: 0, cols, rows, exit_status: Some(0), ended: true, checkpoint: self.screen(), upto: 0, since: Vec::new() }).0
     }
 
     /// What goes on in it, as the list has it: what it came to before it fell
