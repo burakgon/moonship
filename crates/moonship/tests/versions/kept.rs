@@ -2,6 +2,28 @@ use super::*;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+#[test]
+fn unreadable_settings_do_not_enable_installers() {
+    let ms = updatables();
+    let settings = ms.dir.join("config/settings");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, "updates = off\nagent-updates = off\n").unwrap();
+    fs::write(ms.dir.join("looks-after"), "100").unwrap();
+    assert!(ok(&ms, &["updates", "by-itself"]).contains("not looked for"));
+    let log = ms.dir.join("home/versions.log");
+    let changed = || fs::read_to_string(&log).unwrap_or_default().lines()
+        .filter(|s| s.contains(" update ") || s.starts_with("npm install ")).map(str::to_owned).collect::<Vec<_>>();
+    assert!(changed().is_empty());
+    fs::set_permissions(&settings, fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(fs::read(&settings).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+    ms.crash_core();
+    // It looks a tenth of a second after it began: by then an installer would
+    // have run.
+    std::thread::sleep(Duration::from_secs(3));
+    fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(changed().is_empty(), "ran despite both switches being off: {:?}", changed());
+}
+
 /// What the file tells of the updates of this computer.
 fn book(ms: &Moonship) -> String {
     fs::read_to_string(ms.dir.join("state/updates")).unwrap_or_default()

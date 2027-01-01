@@ -37,6 +37,20 @@ impl Itself {
         Itself { moonship: settings.updates, agents: settings.agent_updates }
     }
 
+    /// As the settings of this computer have it now. Where nobody can read
+    /// them, or that line of them, nobody knows what the person chose, and
+    /// nothing is done by itself.
+    pub fn now() -> Itself {
+        let unknown = Settings { updates: Mode::Off, agent_updates: Mode::Off, ..Settings::default() };
+        match settings::path().map_or(Ok(None), |path| settings::read(&path, &unknown)) {
+            Ok(read) => Itself::of(&read.map_or_else(Settings::default, |(settings, _)| settings)),
+            Err(why) => {
+                eprintln!("moonship: nothing is brought by itself: {why}");
+                Itself::of(&unknown)
+            }
+        }
+    }
+
     /// Whether anything is brought by itself.
     pub fn brings(self) -> bool {
         self.moonship == Mode::Download || self.agents == Mode::Download
@@ -93,7 +107,7 @@ pub fn set(what: &str, how: &str) -> Result<(), String> {
 /// what there is to bring by itself just now, agents first and Moonship
 /// last, as it begins its own work anew with it. Blocks for seconds.
 pub fn due() -> Result<(), String> {
-    let by_itself = Itself::of(&settings::current());
+    let by_itself = Itself::now();
     let (mut due, mut missed) = (Vec::new(), false);
     if by_itself.agents == Mode::Download {
         let (known, _) = versions::profiles(false)?;

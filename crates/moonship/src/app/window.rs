@@ -581,7 +581,7 @@ fn open(
     // Tests see the first look at once.
     let first = if control { Duration::from_millis(300) } else { updater::FIRST };
     let (updater, worker) =
-        (role == Role::Main && crate::bridge::selected().is_none()).then(|| Updater::new(settings.updates, first)).flatten().unzip();
+        (role == Role::Main && crate::bridge::selected().is_none()).then(|| Updater::new(crate::updates::itself::Itself::now().moonship, first)).flatten().unzip();
     // Only what the App runs from as a bundle can be opened anew.
     let again = updater.as_ref().map(|_| again::Again::at_start()).unwrap_or_default();
     let came_back = !control && updater.is_some() && crate::crash::came_back();
@@ -3374,10 +3374,8 @@ impl Viewer {
             eprintln!("moonship: cannot set the window's appearance: {reason}");
         }
         self.remembered = SettingsScreen::remembered(&settings, self.remembered);
-        if let Some(updater) = &self.updater
-            && settings.updates != self.settings.updates
-        {
-            updater.set_mode(settings.updates);
+        if let Some(updater) = &self.updater {
+            updater.set_mode(crate::updates::itself::Itself::now().moonship);
         }
         if settings.option != self.settings.option {
             view.set_option(settings.option);

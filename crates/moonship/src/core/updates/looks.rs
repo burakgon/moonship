@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::app::updater::Mode;
-use crate::settings;
 use crate::updates::itself::{self, Itself};
 use std::process::{Child, Command, Stdio};
 
@@ -87,7 +86,7 @@ impl Core {
     /// is not to come by itself any more. Whether there is more to bring than
     /// before.
     fn itself_as_set(&mut self) -> bool {
-        let itself = Itself::of(&settings::current());
+        let itself = Itself::now();
         let was = std::mem::replace(&mut self.updates.looks.itself, itself);
         self.projects.itself_is(Some(itself));
         self.updates.book.entries.retain(|entry| !entry.by_itself || !entry.state.to_begin() || brings(itself, entry));
