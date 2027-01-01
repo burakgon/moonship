@@ -3,9 +3,11 @@
 use super::talking::{DONE, open, play};
 use super::*;
 
-/// An answer once the question of the script was answered.
+/// An answer in two parts once the question of the script was answered: the
+/// second waits until the first was spoken, and nothing moves in the window by
+/// then.
 const ASKS: &str = r#"{"after":0,"set":[{"id":"a1","kind":"ask","of":"allow","state":"open","title":"Allow this command?","code":"cargo clean","choices":[{"id":"yes","name":"Allow","main":true},{"id":"no","name":"Don’t Allow","no":true}]}],"hold":true}
-{"after":0,"set":[{"id":"i6","kind":"turn","began":0},{"id":"i7","kind":"step","turn":"i6","verb":"run","title":"Ran","what":"cargo clean","state":"done"},{"id":"i8","kind":"text","turn":"i6","text":"It is **clean** now."}]}
+{"after":0,"set":[{"id":"i6","kind":"turn","began":0},{"id":"i7","kind":"step","turn":"i6","verb":"run","title":"Ran","what":"cargo clean","state":"done"},{"id":"i8","kind":"text","turn":"i6","text":"The folder of the build is gone, with all that stood in it."},{"id":"i9","kind":"text","turn":"i6","text":"It is **clean** now."}]}
 {"after":0,"end":"done"}
 "#;
 
@@ -57,9 +59,10 @@ fn a_reader_is_told_what_a_chat_says_and_what_is_new_is_spoken_once_it_is_whole(
     std::thread::sleep(std::time::Duration::from_secs(1));
     app.ask("reader press Allow");
     let mut spoken = String::new();
-    until(|| {
+    let whole = comes(|| {
         spoken = app.ask("reader said");
         spoken.contains("Claude Code: It is clean now.")
     });
+    assert!(whole, "{spoken}");
     assert!(!spoken.contains("Idle frames") && !spoken.contains("Ran cargo clean"), "{spoken}");
 }

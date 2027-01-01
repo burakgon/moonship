@@ -1836,6 +1836,9 @@ impl Handler for Viewer {
         }
         if wake {
             self.updates_woken(view);
+            // What waits until the one before was spoken asked for this wake,
+            // and nothing may be drawn by then.
+            self.tend_reader(view);
         }
         if claim_after && !navigating {
             self.claim_size();
