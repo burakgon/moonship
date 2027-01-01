@@ -68,6 +68,30 @@ fn a_start_that_waits_outlives_a_moment_in_which_its_file_could_not_be_read() {
     });
 }
 
+/// The program of a start ended after its conversation was there and before that
+/// had what was ordered. Whoever has the start back has those words.
+#[test]
+fn what_was_ordered_is_given_back_where_its_conversation_does_not_have_it_yet() {
+    apart(module_path!(), "what_was_ordered_is_given_back_where_its_conversation_does_not_have_it_yet", |lab| {
+        let (_, [_, job]) = waits_for_a_clone(lab);
+        let id = job.file_name().unwrap().to_str().unwrap().to_owned();
+        assert!(Job { state: "failed".into(), ..Job::load(&id).unwrap() }.save());
+        let (mut core, _moonship) = UnixStream::pair().unwrap();
+        let mut said = |lines: &str| {
+            let conversation = journal::path(&"e".repeat(32)).unwrap();
+            std::fs::create_dir_all(conversation.parent().unwrap()).unwrap();
+            std::fs::write(conversation, lines).unwrap();
+            let told = J::parse(&coming::answer(&mut core, &id).unwrap()).unwrap();
+            told.arr("said").iter().map(|said| said.as_str().unwrap().to_owned()).collect::<Vec<_>>().join(" ")
+        };
+        let (head, asked) = (r#"{"agent":"claude"}"#, r#"{"id":"i1","kind":"user","at":1,"key":"k","text":"Fix it","state":"waiting"}"#);
+        assert_eq!(["".to_owned(), format!("{head}\n")].map(|lines| said(&lines)), ["Fix the login"; 2]);
+        // As it says it itself from then on, also where nothing is left of it.
+        assert_eq!(said(&format!("{head}\n{asked}\n")), "Fix it");
+        assert_eq!(said(&format!("{head}\n{asked}\n{{\"id\":\"i1\",\"kind\":\"gone\",\"at\":-1}}\n")), "");
+    });
+}
+
 /// As whoever has such a start back is told all of it, and has it put away after
 /// that, its conversation cannot be read, or what stood in its field.
 #[test]

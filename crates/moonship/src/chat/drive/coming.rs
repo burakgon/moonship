@@ -162,17 +162,19 @@ impl Coming {
         if let Some(through) = known.map(|known| crate::profiles::told(known).profile).filter(|through| !through.is_empty()) {
             head.set("through", through);
         }
-        let mut talk = Talk::create(&waits.chat, head)?;
-        if let Some(first) = waits.first.clone() {
-            talk.put(first);
-        }
-        talk.begins_with(&super::claude::uuid_of(&waits.key), &waits.start);
+        let talk = Talk::create(&waits.chat, head)?;
         Ok(Self::again(waits, talk))
     }
 
     /// The same, for a conversation `talk` that is there since a program
-    /// before this one.
+    /// before this one: that may have ended before it had those words.
     pub fn again(waits: Waiting, mut talk: Talk) -> (Talk, Coming) {
+        if let Ok(None) = journal::unsent(&waits.chat) {
+            if let Some(first) = waits.first.clone() {
+                talk.put(first);
+            }
+            talk.begins_with(&super::claude::uuid_of(&waits.key), &waits.start);
+        }
         talk.waits_on();
         place::takes(&waits.key);
         let agent = talk.head.str("agent").unwrap_or_default();
@@ -761,6 +763,34 @@ mod tests {
             assert!(!waits_on());
             let _ = std::fs::remove_dir_all(&folder);
         });
+    }
+
+    /// What a start was ordered with is in its order alone until its
+    /// conversation has it, and that begins in several steps.
+    #[test]
+    fn a_start_has_its_words_once_at_whichever_step_its_program_ends_or_the_disk_refuses() {
+        // As its program does (`chat::program`).
+        let begins = || {
+            let start = Start { agent: "chat:claude".into(), words: "Fix the login".into(), ..Start::default() };
+            let at = std::env::current_dir().unwrap().display().to_string();
+            let first = Some(note("made", "plain", "Made it"));
+            let waits = Waiting { key: "d".repeat(32), chat: "e".repeat(32), at: at.clone(), folder: at, address: String::new(), clone: false, asks: false, apart: false, start, from: None, first };
+            if !journal::exists(&waits.chat) {
+                return Coming::begin(waits);
+            }
+            Talk::open_then(&waits.chat, |_| ()).map(|talk| Coming::again(waits, talk))
+        };
+        crate::alone::at_every_step(
+            |_| {},
+            |_| drop(begins()),
+            |_, how| {
+                for _ in 0..2 {
+                    let (mut talk, _) = begins().unwrap_or_else(|why| panic!("{how}: {why}"));
+                    assert_eq!(talk.waiting_words(false), "Fix the login", "{how}");
+                    talk.kept();
+                }
+            },
+        );
     }
 
     #[test]

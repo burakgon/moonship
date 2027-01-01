@@ -201,7 +201,15 @@ pub fn repositories(path: &Path) -> Vec<PathBuf> {
 
 /// Whether chat `chat` has a conversation here.
 pub fn exists(chat: &str) -> bool {
-    valid(chat) && find(&folders(), chat).is_some()
+    valid(chat) && find(&folders(), chat).is_some_and(|path| !is_bare(&path))
+}
+
+/// Whether the journal at `path` has not even its first line: its program
+/// ended, or the disk was full, as that was written. Nothing was ever said in
+/// it. One that cannot be read now may have all of its lines.
+fn is_bare(path: &Path) -> bool {
+    let mut first = Vec::new();
+    File::open(path).and_then(|file| io::BufReader::new(file).read_until(b'\n', &mut first)).is_ok_and(|_| first.last() != Some(&b'\n'))
 }
 
 /// Whether a program has the conversation of `chat` open now.
@@ -235,15 +243,17 @@ pub fn let_go_within(path: &Path, most: std::time::Duration) -> bool {
 }
 
 /// What the person wrote in the chat `chat` that never went to its agent, in
-/// its order, each as the conversation has it. None where it has none here.
+/// its order, each as the conversation has it. None where nothing of theirs was
+/// ever in it: what it is to begin with is with its start alone then.
 pub fn unsent(chat: &str) -> io::Result<Option<Vec<J>>> {
     let Some(path) = Some(chat).filter(|chat| valid(chat)).and_then(|chat| find(&folders(), chat)) else { return Ok(None) };
-    let mut all: Vec<(f64, String, J)> = Vec::new();
+    let (mut all, mut wrote): (Vec<(f64, String, J)>, bool) = (Vec::new(), false);
     walk(&path, |line, text| {
         if let Line::Item { id, kind, at, .. } = line {
             // A damaged line takes nothing away from the one before it.
             let item = (kind == "user").then(|| J::parse(text));
             if item != Some(None) {
+                wrote |= item.is_some();
                 all.retain(|(_, known, _)| *known != id);
                 all.extend(item.flatten().map(|item| (at, id, item)));
             }
@@ -255,7 +265,7 @@ pub fn unsent(chat: &str) -> io::Result<Option<Vec<J>>> {
     // they were gone.
     let within = |id: &str, key: &str| all.iter().any(|(_, other, item)| other != id && item.arr("with").iter().any(|with| with.as_str() == Some(key)));
     let said = all.iter().filter(|(_, id, item)| matches!(item.str("state"), Some("waiting" | "failed")) && !item.str("key").is_some_and(|key| within(id, key)));
-    Ok(Some(said.map(|(.., item)| item.clone()).collect()))
+    Ok(wrote.then(|| said.map(|(.., item)| item.clone()).collect()))
 }
 
 /// What stood in the field of the chat `chat` and was not sent, as its program
@@ -478,8 +488,12 @@ impl Journal {
             use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
         }
-        let file = OpenOptions::new().create_new(true).read(true).append(true).mode(0o600).open(path)?;
+        let file = OpenOptions::new().create(true).read(true).append(true).mode(0o600).open(path)?;
         lock(&file)?;
+        if !is_bare(path) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        file.set_len(0)?;
         let mut journal = Journal { file, end: 0, nowhere, owed: Vec::new() };
         journal.append(&head.text(), true)?;
         Ok(journal)

@@ -235,7 +235,8 @@ fn told(job: &Job) -> Result<String, String> {
                 files.extend(item.arr("files").iter().filter(|file| file.str("path").is_some()).cloned());
             }
         }
-        // Its program had not begun: what was ordered is all there is.
+        // Its program had not begun, or not come further than that: what was
+        // ordered is all there is.
         None => {
             let start = order.get("start");
             said.extend(start.and_then(|start| start.str("words")).filter(|words| !words.trim().is_empty()).map(J::from));
