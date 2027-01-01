@@ -9,6 +9,7 @@
 //! well. A line of before has the path alone: it stands for the folder that is
 //! there the first time it is looked at after the update, and for none where
 //! there is none.
+use crate::store::{New, Store};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -78,8 +79,22 @@ impl Line {
     }
 }
 
+/// What of the record is whole. Behind the last end of a line stands one that
+/// was cut short, as by a full disk: it names a folder around the one that was
+/// meant, or another.
+fn whole(record: &[u8]) -> &[u8] {
+    &record[..record.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1)]
+}
+
+/// Its lines. One that is no text costs no other one.
+fn lines(record: &[u8]) -> Vec<Line> {
+    whole(record).split(|byte| *byte == b'\n').filter_map(|line| Line::parse(std::str::from_utf8(line).ok()?)).collect()
+}
+
+/// Those of the record in `file`. Where it cannot be read a person is asked
+/// again, and nothing of it is written over.
 fn read(file: &Path) -> Vec<Line> {
-    std::fs::read_to_string(file).unwrap_or_default().lines().filter_map(Line::parse).collect()
+    Store::new(file).read().ok().flatten().map(|record| lines(&record)).unwrap_or_default()
 }
 
 /// The folders of the record in `file` as they lie now, by the paths it names
@@ -119,27 +134,28 @@ fn found(file: &Path, about: &[&Path], made: bool, at: impl Fn(&Path) -> Option<
 /// those with none. Looked at by whoever comes first after the update; one
 /// that a chat of before adds later is given its own at the next look.
 fn settle(file: &Path) {
-    let Ok(held) = crate::projects::settings::hold(file, "") else { return };
-    let lines = read(file);
-    let settled = lines.into_iter().filter_map(|line| {
+    let settled = |line: Line| {
         let which = line.which.or_else(|| Which::at(&line.path))?;
         Some(Line { which: Some(which), ..line }.text())
+    };
+    // Where it cannot be written now the next one who looks does it.
+    let _ = Store::new(file).change(|_| true, |held| {
+        let Some(held) = held else { return Ok((New::Same, ())) };
+        Ok((New::Bytes(lines(held).into_iter().filter_map(settled).collect::<String>().into_bytes()), ()))
     });
-    let text: String = settled.collect();
-    let _ = crate::projects::tools::write_whole(file, text.as_bytes());
-    drop(held);
 }
 
 /// Adds `folder` as it is now to the record in `file`.
 pub fn add(file: &Path, folder: &Path, made: bool) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     if folder.to_str().is_none_or(|folder| folder.contains('\n')) {
         return Err(std::io::Error::other("a folder of one line"));
     }
     let line = Line { path: folder.to_owned(), which: Some(Which::at(folder).ok_or(std::io::ErrorKind::NotFound)?), made };
-    let _held = crate::projects::settings::hold(file, "").map_err(|_| std::io::ErrorKind::WouldBlock)?;
-    std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(file)?.write_all(line.text().as_bytes())
+    let added = Store::new(file).change(
+        |record| lines(record).last() == Some(&line),
+        |held| Ok((New::Bytes([whole(held.unwrap_or_default()), line.text().as_bytes()].concat()), ())),
+    );
+    added.map_err(std::io::Error::other)
 }
 
 #[cfg(test)]
@@ -170,6 +186,66 @@ mod tests {
         // Another in its place has none.
         std::fs::create_dir(&orbit).unwrap();
         assert!(of(&file, &[&orbit], true).is_empty());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// As a full disk leaves it: a line of which only a part was written, up
+    /// to the middle of a letter or to a folder around the one that was meant.
+    #[test]
+    fn a_line_that_was_cut_short_costs_no_other_yes_and_is_none_itself() {
+        let base = empty("torn");
+        let (file, orbit, notes) = (base.join("trusted"), base.join("orbit"), base.join("notes"));
+        for folder in [&orbit, &notes] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        add(&file, &orbit, false).unwrap();
+        let held = std::fs::read(&file).unwrap();
+        for torn in [b"/Users/ada/G\xc3".as_slice(), base.to_str().unwrap().as_bytes()] {
+            std::fs::write(&file, [&held[..], torn].concat()).unwrap();
+            assert_eq!(of(&file, &[&orbit], true), [orbit.as_path()]);
+            add(&file, &notes, false).unwrap();
+            assert_eq!(of(&file, &[&notes], true), [orbit.as_path(), notes.as_path()]);
+        }
+        // One of before, which was written behind such a one.
+        let noted = std::fs::read(&file).unwrap();
+        std::fs::write(&file, [b"/Users/ada/G\xc3\n".as_slice(), &noted].concat()).unwrap();
+        assert_eq!(of(&file, &[], true), [orbit.as_path(), notes.as_path()]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_yes_that_ends_at_any_step_costs_no_other_one() {
+        crate::alone::at_every_step(
+            |dir| {
+                let orbit = dir.join("orbit");
+                ["orbit", "notes", "state"].into_iter().for_each(|folder| std::fs::create_dir_all(dir.join(folder)).unwrap());
+                std::fs::write(dir.join("state/trusted"), format!("{}\t{}\n", orbit.display(), Which::at(&orbit).unwrap().word())).unwrap();
+            },
+            |dir| drop(add(&dir.join("state/trusted"), &dir.join("notes"), false)),
+            |dir, how| {
+                let (file, orbit, notes) = (dir.join("state/trusted"), dir.join("orbit"), dir.join("notes"));
+                let kept = of(&file, &[], true);
+                assert!(kept == [orbit.as_path()] || kept == [orbit.as_path(), notes.as_path()], "{how}: {kept:?}");
+                add(&file, &notes, false).unwrap();
+                assert!(of(&file, &[], true).starts_with(&[orbit, notes]), "{how}");
+            },
+        );
+    }
+
+    /// Nobody is trusted for it meanwhile, and no yes is lost.
+    #[test]
+    fn a_record_that_cannot_be_read_is_not_begun_anew() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = empty("shut");
+        let (file, orbit) = (base.join("trusted"), base.join("orbit"));
+        std::fs::create_dir(&orbit).unwrap();
+        add(&file, &orbit, false).unwrap();
+        let mode = |mode| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0);
+        assert!(of(&file, &[&orbit], true).is_empty() && add(&file, &orbit, false).is_err());
+        settle(&file);
+        mode(0o600);
+        assert_eq!(of(&file, &[&orbit], true), [orbit.as_path()]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 

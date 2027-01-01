@@ -446,7 +446,9 @@ words wait in the queue. The yes is kept in Moonship's record (never the agent's
 folder when the chat begins a conversation there, as it does for its own program) and the words go; the no is a note
 "Claude Code was not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent.";
 sending again asks once more. People answer it, as any approval. OpenCode and the agents over ACP but Antigravity have
-Moonship's record alone, and Pi's chat asks nothing.
+Moonship's record alone, and Pi's chat asks nothing. Since 0.62 a line of that record that does not read costs no other
+one, and the last one counts only with its end: what is left of one that was cut short may name a folder around the one
+that was meant.
 
 A start whose folder is not there yet (0.50, `projects begin`, [Make or clone the project
 first](projects.md#make-or-clone-the-project-first)) has its chat from the press on: `moonship chat --begin KEY`, in a
