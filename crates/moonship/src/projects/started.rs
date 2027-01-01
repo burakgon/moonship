@@ -12,6 +12,7 @@
 //! The computer says what every other project starts with: what Settings
 //! has for all projects, already worked out, so that a phone opens on what
 //! the window opens on and never on what was used last.
+use super::repositories::{follow, holds};
 use super::small;
 use crate::json::{self, Kind, Value, quoted};
 use std::collections::BTreeMap;
@@ -81,6 +82,22 @@ pub fn note(root: &str, profile: Option<&str>, place: Option<&str>) -> Result<()
         }
         if let Some(place) = place {
             last.place = Some(place.to_owned());
+        }
+    })
+}
+
+/// The folder of the project at `from` is at `to` now: what was said or
+/// started there since comes first.
+pub(super) fn moved(from: &str, to: &str) -> Result<(), String> {
+    change(Some((from, to)), |all| {
+        let (came, own): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut all.projects).into_iter().partition(|(root, _)| holds(from, root));
+        all.projects = own;
+        for (mut root, came) in came {
+            follow(&mut root, from, to);
+            let last = all.projects.entry(root).or_default();
+            for (own, came) in [(&mut last.profile, came.profile), (&mut last.place, came.place), (&mut last.always, came.always), (&mut last.always_place, came.always_place)] {
+                *own = own.take().or(came);
+            }
         }
     })
 }

@@ -12,6 +12,7 @@
 //! the SHA-256 of what the repository said, gone once it says otherwise,
 //! as a setup's is.
 
+use super::repositories::{follow, holds};
 use super::small;
 use crate::json::{self, Kind, Value, quoted};
 use std::collections::BTreeMap;
@@ -302,9 +303,45 @@ pub fn forget_programs(root: &str) -> Result<(), String> {
     })
 }
 
+/// The folder of the project at `from` is at `to` now, and so are those in
+/// it: what was said there since comes first. What a person allowed goes along
+/// only where that is `surely` the folder they allowed it for.
+pub(super) fn moved(from: &str, to: &str, surely: bool) -> Result<(), String> {
+    change_kept(Some((from, to)), |all| {
+        let (came, own): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(all).into_iter().partition(|(root, _)| holds(from, root));
+        *all = own;
+        for (mut root, kept) in came {
+            follow(&mut root, from, to);
+            all.entry(root).or_default().join(kept, surely);
+        }
+        Ok(())
+    })
+}
+
 /// Everything kept on this computer, by the project's root.
 pub fn load() -> BTreeMap<String, Kept> {
     decode(&small::load(KEPT))
+}
+
+impl Kept {
+    /// Takes in what was kept under another name of the same project.
+    fn join(&mut self, came: Kept, allowed: bool) {
+        let new = came.actions.into_iter().filter(|action| !self.actions.iter().any(|own| own.name.eq_ignore_ascii_case(&action.name))).collect::<Vec<_>>();
+        self.actions.extend(new);
+        self.actions.truncate(MOST);
+        if self.last.is_empty() {
+            self.last = came.last;
+        }
+        if allowed {
+            for (own, came) in [(&mut self.allowed, came.allowed), (&mut self.seen, came.seen)] {
+                let new = came.into_iter().filter(|hash| !own.contains(hash)).collect::<Vec<_>>();
+                own.extend(new);
+            }
+            let new = came.programs.into_iter().filter(|set| !self.programs.iter().any(|own| own.hash == set.hash)).collect::<Vec<_>>();
+            self.programs.extend(new);
+            self.programs.truncate(PROGRAMS_KEPT);
+        }
+    }
 }
 
 fn decode(body: &str) -> BTreeMap<String, Kept> {

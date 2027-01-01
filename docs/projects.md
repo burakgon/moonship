@@ -1562,10 +1562,16 @@ moonship projects remove FOLDER [--look | KEY]
   commit and the same origin (without an origin, the same branch tips, or
   Git's own folder that moved with it), never one that is a project or
   has settings already, and never by name alone. `relocate` moves the
-  project, its settings and its workspaces to the new folder and joins the
-  workspaces to it where Git can. It refuses a folder that is a project or
+  project, its settings, actions and setup, what it always starts with, the
+  tasks that run in it and its workspaces to the new folder and joins the
+  workspaces to it where Git can. The list changes at once and as a whole: the
+  project is where it was or where you said, whatever ends in between, and what
+  did not go along by then does as Moonship opens the next time. What you
+  allowed its repository to run goes along only where the folder surely holds
+  the same one: after `--anyway` it is asked for once more. It refuses a folder that is a project or
   has settings of its own, and one whose Git keeps a workspace of the same
-  name for another folder. Where the folder may hold another repository
+  name for another folder, and where the settings cannot be changed now nothing
+  moves. Where the folder may hold another repository
   (another origin, a copy, nothing noted to tell) it answers how it
   differs as `"differs"` and does nothing; `--anyway` goes on. In `list` the
   row of the new folder then says in `formerly` what the folder of the

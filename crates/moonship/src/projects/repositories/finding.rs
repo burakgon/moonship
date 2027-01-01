@@ -9,7 +9,7 @@ use super::super::tools::{expand, git_said};
 use super::super::{Route, UNKNOWN, asked, catalog, exchange, leaving, making, saved_folder, saved_place, settings, setup_root, valid_id};
 use super::{KeptRow, Of, named, now, path_ok};
 use crate::json::quoted;
-use crate::review::workspaces::home;
+use crate::review::workspaces::{destination_name, home};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -222,6 +222,38 @@ pub(in crate::projects) fn once() {
     let plain: BTreeSet<&str> = rows.iter().filter(|(_, (root, git))| root.is_some() && !git).map(|((_, folder), _)| folder.as_str()).collect();
     for folder in plain {
         look(&mut core, folder);
+    }
+    given_before(&mut core, &rows.iter().filter_map(|(_, (root, _))| root.as_deref()).collect());
+}
+
+/// What a person gave a project lies under the name that its folder had then. It
+/// is another one where they named a link to it, up to 0.36, or moved it, up to
+/// 0.61 or as something ended in between: then the project has none of it. Where
+/// the link leads to one of `projects`, or one of them says that it was called
+/// so, it goes there.
+fn given_before(core: &mut UnixStream, projects: &BTreeSet<&str>) {
+    let alone: Vec<String> = making::given().into_iter().filter(|folder| !projects.contains(folder.as_str()) && saved(folder).is_err()).collect();
+    let named = settings::told().formerly;
+    let now = |from: &str, leads: std::io::Result<std::path::PathBuf>| match leads {
+        Ok(folder) => folder.to_str().map(str::to_owned),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let was = destination_name(from);
+            named.iter().find(|(_, names)| names.contains(&was)).map(|(root, _)| root.clone())
+        }
+        Err(_) => None,
+    };
+    let mut any = false;
+    for (from, leads) in each(&alone, |folder| Path::new(folder).canonicalize()) {
+        if let Some(to) = now(&from, leads).filter(|to| *to != from && projects.contains(to.as_str())) {
+            // The link may lead elsewhere than when they allowed something.
+            any |= making::follows(&from, &to, false).is_ok();
+            if settings::load().came(&from, &to) {
+                let _ = settings::went(&from);
+            }
+        }
+    }
+    if any {
+        let _ = exchange(core, false, &["list-changed"]);
     }
 }
 

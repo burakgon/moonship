@@ -357,9 +357,10 @@ pub(super) fn find(core: &mut std::os::unix::net::UnixStream, root: &str, store:
     if known.first.is_empty() && led.is_none() {
         return Ok(Found::Nothing);
     }
-    let listed = listed(core, store)?;
+    let mut listed = listed(core, store)?;
+    listed.retain(|(folder, own)| *own || !store.came(root, folder));
     // Its own workspaces say already that it is there: Git goes by the link.
-    if let Some(now) = led.filter(|now| !store.says_of(now) && !listed.iter().any(|(kept, own)| *own && kept == now)) {
+    if let Some(now) = led.filter(|now| !store.keeps_another(root, now) && !listed.iter().any(|(kept, own)| *own && kept == now)) {
         return Ok(Found::One(now, true));
     }
     let listed: Vec<String> = listed.into_iter().map(|(folder, _)| folder).collect();
@@ -456,19 +457,33 @@ fn difference(known: &super::settings::Identity, to: &Path, led: bool) -> Option
 /// The workspaces Git keeps in `to` under the name of one in `linked`, but
 /// for another folder: joined, it would be that one's. The first such, by
 /// its folder.
-fn in_the_way(to: &Path, linked: &[String]) -> Option<String> {
+fn in_the_way(to: &Path, linked: &[String], root: &str) -> Option<String> {
     for folder in linked {
         let Ok(link) = fs::read_to_string(Path::new(folder).join(".git")) else { continue };
         let Some(id) = link.trim().strip_prefix("gitdir:").map(str::trim).and_then(|dir| Path::new(dir).file_name()).and_then(|id| id.to_str()) else { continue };
         let Ok(kept) = fs::read_to_string(to.join(".git/worktrees").join(id).join("gitdir")) else { continue };
         let kept = Path::new(kept.trim());
         let ours = Path::new(folder).join(".git");
-        let same = kept == ours || kept.canonicalize().ok().zip(ours.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+        // One inside the folder that moved went along with it.
+        let same = kept == ours || kept.starts_with(root) || kept.canonicalize().ok().zip(ours.canonicalize().ok()).is_some_and(|(a, b)| a == b);
         if !same {
             return Some(folder.clone());
         }
     }
     None
+}
+
+/// What a person gave the project at `from`, beside its settings, goes along
+/// to `to`. What they allowed in it does only where that is `surely` the same.
+pub(super) fn follows(from: &str, to: &str, surely: bool) -> Result<(), String> {
+    let all = [super::setup::moved(from, to), super::actions::moved(from, to, surely), super::started::moved(from, to), crate::tasks::store::moved(from, to)];
+    all.into_iter().collect()
+}
+
+/// The folders by which something of that is kept, and their settings.
+pub(super) fn given() -> std::collections::BTreeSet<String> {
+    let kept = super::setup::load().into_keys().chain(super::actions::load().into_keys()).chain(super::started::load().projects.into_keys());
+    kept.chain(crate::tasks::store::folders()).chain(super::settings::load().projects.into_keys()).collect()
 }
 
 /// The project's folder moved to `to`: its workspaces are joined to it
@@ -494,7 +509,7 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
     if !gone(root) {
         return Err("The project’s folder is still where it was.".into());
     }
-    if store.says_of(to) {
+    if store.keeps_another(root, to) {
         return Err(super::settings::TAKEN.into());
     }
     if !known.first.is_empty() && !may_be(&known, root, to_path) {
@@ -504,7 +519,6 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
     // in the repository it is of.
     let listing = super::exchange(core, false, &["list"])?;
     let mut linked: std::collections::BTreeMap<PathBuf, Vec<String>> = std::collections::BTreeMap::new();
-    let mut ids = Vec::new();
     let mut open = 0;
     let by_link = led(root).as_deref() == Some(to);
     if let Some(value) = crate::json::parse(&listing)
@@ -515,10 +529,9 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
             let folder = text(item, "folder");
             // Where a link in its old place leads there, its own workspaces say so.
             if folder == to || !by_link && text(item, "root") == to {
-                return Err("That folder is a project in Moonship already. Remove it from Moonship first, if it is the same.".into());
+                return Err(super::catalog::moving::THERE.into());
             }
             if folder == root {
-                ids.push(text(item, "id"));
                 if let Some(crate::json::Value { kind: crate::json::Kind::Array(terminals), .. }) = item.get("terminals") {
                     open += terminals.len();
                 }
@@ -528,8 +541,10 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
                 Some(crate::json::Value { kind: crate::json::Kind::Array(several), .. }) => several.iter().map(|one| (text(one, "source"), text(one, "folder"))).collect(),
                 _ => vec![(root.to_owned(), folder)],
             };
-            for (source, folder) in worktrees {
+            for (source, mut folder) in worktrees {
                 let Ok(way) = Path::new(&source).strip_prefix(root) else { continue };
+                // One inside the folder is where that is now.
+                super::repositories::follow(&mut folder, root, to);
                 let link = Path::new(&folder).join(".git");
                 if link.is_file() && fs::read_to_string(&link).is_ok_and(|link| link.contains(&format!("{source}/.git/worktrees/"))) {
                     let of = linked.entry(to_path.join(way)).or_default();
@@ -546,12 +561,13 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
         let gone: Vec<&str> = inside.iter().filter(|way| !has(way)).filter_map(|way| way.to_str()).collect();
         (!gone.is_empty()).then(|| format!("Not in that folder: {}.", gone.join(", ")))
     };
+    let surely = differs.is_none();
     if !anyway && let Some(differs) = differs {
         return Ok(format!(r#"{{"version":1,"differs":{}}}"#, quoted(&differs)));
     }
     // Never joined where that repository keeps a workspace of the same
     // name for another folder: its commits would go there.
-    if let Some(folder) = linked.iter().find_map(|(of, folders)| in_the_way(of, folders)) {
+    if let Some(folder) = linked.iter().find_map(|(of, folders)| in_the_way(of, folders, root)) {
         return Err(format!("The workspace at {} stands in the way: that folder’s Git keeps a workspace of the same name for another folder, so it is not the repository the project moved to.", tilde(Path::new(&folder))));
     }
     // Its Terminals run in the folder it moved to: they keep the row it has.
@@ -568,20 +584,16 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
             repaired &= says_where(Path::new(folder), &was, of);
         }
     }
-    let added = super::exchange(core, false, &["add", to])?;
-    let workspace = workspace_of(&added, to).unwrap_or_default();
-    // What is kept of it moves while its rows are still there: no list is
-    // told in which it is gone and nothing says where it is.
-    let kept = super::settings::moved(root, to);
-    // It keeps its place in the list and its group, which go with the last
-    // of its rows.
-    let _ = super::exchange(core, false, &["moved", root, to]);
+    // Its settings are there before the list says that it is, and what else
+    // is kept of it follows: where this ends in between, a Core that starts
+    // sees to that.
+    super::settings::goes(root, to)?;
+    let older = |why: String| if why == super::UNKNOWN { super::UPDATE.to_owned() } else { why };
+    let workspace = super::exchange(core, false, &["relocated", root, to]).map_err(older)?;
+    let kept = follows(root, to, surely).and(super::settings::went(root));
     // Those in it are where they were in it, and are noted there.
     for way in super::repositories::inside(to) {
         note(&to_path.join(way).to_string_lossy());
-    }
-    for id in ids {
-        let _ = super::exchange(core, false, &["forget", &id]);
     }
     let _ = super::exchange(core, false, &["list-changed"]);
     let mut note = if repaired { String::new() } else { "Git could not join every workspace to the new folder: run git worktree repair in it.".to_owned() };

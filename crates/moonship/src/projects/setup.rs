@@ -5,6 +5,7 @@
 //! beside the projects' own file. Only the saved text runs, never the file:
 //! when the file it came from says something else, the yes is gone.
 
+use super::repositories::{follow, holds};
 use super::small;
 use crate::json::{self, Kind, Value, quoted};
 use std::collections::BTreeMap;
@@ -334,6 +335,20 @@ fn encode(all: &BTreeMap<String, Saved>) -> String {
         .map(|(root, s)| format!(r#"{}:{{"command":{},"on":{},"from":{}}}"#, quoted(root), quoted(&s.command), s.on, quoted(&s.hash)))
         .collect();
     format!("{{\"version\":1,\"projects\":{{{}}}}}\n", rows.join(","))
+}
+
+/// The folder of the project at `from` is at `to` now, and so are those in
+/// it: what was said there since stays.
+pub(super) fn moved(from: &str, to: &str) -> Result<(), String> {
+    small::change(FILE, Some((from, to)), decode, encode, |all| {
+        let (came, own): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(all).into_iter().partition(|(root, _)| holds(from, root));
+        *all = own;
+        for (mut root, saved) in came {
+            follow(&mut root, from, to);
+            all.entry(root).or_insert(saved);
+        }
+        Ok(())
+    })
 }
 
 /// What the line of the project at `root` says: the saved command while

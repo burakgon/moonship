@@ -208,9 +208,9 @@ fn a_project_whose_folder_moved_keeps_its_place() {
     assert_eq!(list.matches(r#","formerly":["orbit-"#).count(), 1, "{list}");
 }
 
-/// A project on its way to another folder is in every list meanwhile: the row
-/// it had goes only once the other says where it was, however long another
-/// change of the settings takes.
+/// A project on its way to another folder is in every list meanwhile, and once:
+/// where it was until all that was set for it is ready to go along, however
+/// long another change of the settings takes, and then where it is.
 #[test]
 fn a_project_whose_folder_moved_is_never_out_of_the_list() {
     let host = Host::new();
@@ -220,13 +220,19 @@ fn a_project_whose_folder_moved_is_never_out_of_the_list() {
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(host.0.join("state/restore.projects.settings.lock")).unwrap();
     lock.lock().unwrap();
     let mut moves = host.command(&["projects", "relocate", repo.to_str().unwrap(), there.to_str().unwrap(), "--anyway"]).stdout(std::process::Stdio::null()).spawn().unwrap();
-    let has = |folder: &std::path::Path| host.ok(&["projects", "list"]).contains(&format!(r#""folder":"{}""#, folder.display()));
-    until(|| has(&there));
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(has(&repo), "{}", host.ok(&["projects", "list"]));
+    let is = || {
+        let list = host.ok(&["projects", "list"]);
+        [&repo, &there].map(|folder| list.contains(&format!(r#""folder":"{}""#, folder.display())))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(moves.try_wait().unwrap().is_none());
+    assert_eq!(is(), [true, false]);
     drop(lock);
+    while moves.try_wait().unwrap().is_none() {
+        assert!(matches!(is(), [true, false] | [false, true]), "{:?}", is());
+    }
     assert!(moves.wait().unwrap().success());
-    assert!(!has(&repo) && has(&there));
+    assert_eq!(is(), [false, true]);
 }
 
 #[test]
@@ -256,7 +262,7 @@ fn what_the_list_shows_of_a_project_is_told_to_every_window_once_it_is_changed()
 fn nobody_sends_what_a_worker_tells_its_own_core() {
     let host = Host::new();
     let [orbit, atlas] = projects(&host, ["Orbit", "Atlas"]);
-    for word in [&["list-changed"][..], &["moved", &orbit, &atlas]] {
+    for word in [&["list-changed"][..], &["moved", &orbit, &atlas], &["relocated", &orbit, &atlas]] {
         assert_eq!(host.fails(&[&["projects"], word].concat()).trim_end(), "moonship: Unknown Projects command.");
     }
 }

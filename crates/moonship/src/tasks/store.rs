@@ -454,6 +454,34 @@ impl Locked {
     }
 }
 
+/// The folders that tasks run in.
+pub fn folders() -> Vec<String> {
+    let of = |task: Task| match task.place {
+        Place::New { folder, .. } | Place::Conversation { folder, .. } => folder,
+    };
+    read().tasks.into_iter().map(of).collect()
+}
+
+/// The folder of a project, which was at `from`, is at `to` now: the tasks that
+/// run in it go along.
+pub fn moved(from: &str, to: &str) -> Result<(), String> {
+    let follow = |task: &mut Task| {
+        let (Place::New { folder, .. } | Place::Conversation { folder, .. }) = &mut task.place;
+        let was = folder.clone();
+        crate::projects::repositories::follow(folder, from, to);
+        *folder != was
+    };
+    let mut book = read();
+    if book.unread().is_none() && !book.tasks.iter_mut().any(follow) {
+        return Ok(());
+    }
+    let mut locked = lock()?;
+    for task in &mut locked.book.tasks {
+        follow(task);
+    }
+    locked.save()
+}
+
 /// How a run ended, or that it goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
@@ -789,6 +817,25 @@ mod tests {
         assert!(book.text().contains(r#""later":{"x":1}"#));
         assert!(book.text().contains("fortnightly"));
         assert_eq!(again.tasks, book.tasks);
+    }
+
+    #[test]
+    fn the_tasks_of_a_project_go_with_it_as_its_folder_moves() {
+        use crate::projects::reads_back::{apart, unread_for_a_moment};
+        apart(module_path!(), "the_tasks_of_a_project_go_with_it_as_its_folder_moves", |lab| {
+            moved("/w/orbit", "/disk/orbit").unwrap();
+            let file = lab.join("state/tasks/tasks.json");
+            assert!(!file.exists(), "there is nothing to write");
+            let one = |n: u32, folder: &str| format!(r#"{{"id":"{n:032x}","name":"T{n}","words":"x","place":{{"kind":"new","folder":"{folder}"}},"when":"daily 09:00","later":{n}}}"#);
+            let all = |folders: [&str; 3]| format!(r#"{{"version":1,"tasks":[{}]}}"#, folders.iter().zip(1..).map(|(folder, n)| one(n, folder)).collect::<Vec<_>>().join(","));
+            drop(lock().unwrap());
+            fs::write(&file, all(["/w/orbit", "/w/orbit-2", "/w/orbit/site"])).unwrap();
+            unread_for_a_moment(&file, || assert!(moved("/w/orbit", "/disk/orbit").is_err()));
+            moved("/w/orbit", "/disk/orbit").unwrap();
+            assert_eq!(folders(), ["/disk/orbit", "/w/orbit-2", "/disk/orbit/site"]);
+            let held = fs::read_to_string(&file).unwrap();
+            assert!((1..=3).all(|n| held.contains(&format!(r#""later":{n}"#))), "{held}");
+        });
     }
 
     #[test]

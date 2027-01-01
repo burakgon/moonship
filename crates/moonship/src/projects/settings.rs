@@ -3,6 +3,7 @@
 //! never in the repository and never told to a phone. A setting a project
 //! leaves alone follows the one for all projects, and that one Moonship's
 //! own; every answer says which a value comes from.
+use super::repositories::{follow, holds};
 use super::small;
 use super::tools::{expand, tilde};
 use crate::app::voice::misheard;
@@ -207,6 +208,47 @@ impl Store {
     /// Whether a person said anything of the project at `root`.
     pub fn says_of(&self, root: &str) -> bool {
         self.projects.get(root).is_some_and(|project| project.said() != Project::default())
+    }
+
+    /// Whether what is kept of `to` is that of the project at `from`, which
+    /// was on its way there as something ended.
+    pub fn came(&self, from: &str, to: &str) -> bool {
+        let before = crate::review::workspaces::destination_name(from);
+        self.projects.contains_key(from) && self.projects.get(to).is_some_and(|project| project.formerly.first() == Some(&before))
+    }
+
+    /// Whether a person said anything of `to` as of another project than the
+    /// one at `from`.
+    pub fn keeps_another(&self, from: &str, to: &str) -> bool {
+        self.says_of(to) && !self.came(from, to)
+    }
+
+    /// What is kept of the project at `from`, and of those in its folder, is
+    /// kept of where they are now as well: of the folder `to`, and in it.
+    fn go(&mut self, from: &str, to: &str) -> Result<(), String> {
+        // Never over another project's own.
+        if self.keeps_another(from, to) {
+            return Err(TAKEN.into());
+        }
+        let inside: Vec<String> = self.projects.keys().filter(|root| *root != from && holds(from, root)).cloned().collect();
+        for root in std::iter::once(from.to_owned()).chain(inside) {
+            let mut now = root.clone();
+            follow(&mut now, from, to);
+            if self.keeps_another(&root, &now) {
+                continue;
+            }
+            let mut project = self.projects.get(&root).cloned().unwrap_or_default();
+            let before = crate::review::workspaces::destination_name(&root);
+            project.formerly.retain(|name| *name != before);
+            project.formerly.insert(0, before);
+            project.formerly.truncate(8);
+            self.projects.insert(now, project);
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self, from: &str) {
+        self.projects.retain(|root, _| !holds(from, root));
     }
 
     /// What the file says; an unreadable file is none, and is never
@@ -823,17 +865,19 @@ pub fn says(name: &str, value: &str) -> bool {
 /// Moves what is kept of a project from one folder to another, as it was
 /// found again there.
 pub fn moved(from: &str, to: &str) -> Result<(), String> {
-    update_moved(Some((from, to)), |store| {
-        // Never over another project's own.
-        if store.says_of(to) {
-            return Err(TAKEN.into());
-        }
-        let mut project = store.projects.remove(from).unwrap_or_default();
-        let before = crate::review::workspaces::destination_name(from);
-        project.formerly.retain(|name| *name != before);
-        project.formerly.insert(0, before);
-        project.formerly.truncate(8);
-        store.projects.insert(to.to_owned(), project);
+    update_moved(Some((from, to)), |store| store.go(from, to).map(|()| store.leave(from)))
+}
+
+/// The same of a project in the list, before that says that it is at `to`:
+/// whichever of the two it says, the project has its name and all else. Once
+/// it does, what was kept of it at `from` goes ([`went`]).
+pub fn goes(from: &str, to: &str) -> Result<(), String> {
+    update_moved(Some((from, to)), |store| store.go(from, to))
+}
+
+pub fn went(from: &str) -> Result<(), String> {
+    update(|store| {
+        store.leave(from);
         Ok(())
     })
 }

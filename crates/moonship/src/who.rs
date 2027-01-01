@@ -334,6 +334,7 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["settings"], 3, Need::Person(SETTINGS)),
     line(Request::PROJECTS_TAG, &["value"], 3, Need::Person("read a project's variables")),
     line(Request::PROJECTS_TAG, &["relocate"], 3, Need::Person("move a project")),
+    line(Request::PROJECTS_TAG, &["relocated"], 1, Need::Person("move a project")),
     line(Request::PROJECTS_TAG, &["remove"], 2, Need::Person("remove a project")),
     // A list that does not read is the person's to put aside.
     line(Request::PROJECTS_TAG, &["recover"], 2, Need::Person("put the list of projects aside")),
@@ -1082,6 +1083,12 @@ mod tests {
             assert_eq!(need(&projects(hard)), Need::Person("end an agent at work"), "{hard:?}");
         }
         assert_eq!(need(&projects(&["settings", "/p", "set", "a", "b"])), Need::Person("change a project's settings or read its variables"));
+        // Also what the command that moves one asks of its Core.
+        for word in ["relocate", "relocated"] {
+            assert_eq!(need(&projects(&[word, "/p", "/q"])), Need::Person("move a project"));
+        }
+        // Anyone is told why the list does not read, and how to go on.
+        assert_eq!((need(&projects(&["recover", "new"])), need(&projects(&["recover"]))), (Need::Person("put the list of projects aside"), Need::Anyone));
         // The word a list is asked with stands before the request and is
         // none of it: what follows is judged as it is without the word.
         for with in ["with-titles", "with-tasks", "with-temps"] {

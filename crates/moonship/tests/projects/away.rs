@@ -203,3 +203,82 @@ fn work_whose_folder_was_deleted_by_hand_can_be_taken_out() {
         assert!(!host.ok(&["projects", "list"]).contains(&named), "{name}");
     }
 }
+
+/// A project's folder is renamed, and the person says where it is now. What
+/// they gave the project goes with it: its name, its actions, its setup, what
+/// it always starts with, and the tasks that run in it at their time.
+#[test]
+fn what_a_person_gave_a_project_goes_with_it_as_its_folder_moves() {
+    let host = Host::new();
+    host.install("bin/claude", "#!/bin/sh\nexit 0\n");
+    let (repo, _) = host.saved_repo();
+    std::fs::write(repo.join("package-lock.json"), "{}").unwrap();
+    let root = repo.to_str().unwrap();
+    host.ok(&["projects", "settings", root, "name", "Rocket"]);
+    host.ok(&["projects", "setup", root, "--on"]);
+    host.ok(&["projects", "actions", root, "add", "Dev", "npm run dev"]);
+    host.ok(&["profiles", "always", root, "place", "branch"]);
+    host.ok(&["tasks", "add", "Nightly", "--when", "daily 03:00", "--words", "Fix it", "--project", root]);
+    host.ok(&["projects", "about", root]);
+    let given = |root: &str| {
+        let settings = host.ok(&["projects", "settings", root]);
+        [
+            ("its name", settings.contains("Rocket")),
+            ("its setup", host.ok(&["projects", "setup", root]).contains(r#""on":true"#)),
+            ("its actions", host.ok(&["projects", "actions", root]).contains("npm run dev")),
+            ("what it always starts with", host.ok(&["profiles", "always", root]).contains("branch")),
+            ("its scheduled tasks", host.ok(&["tasks", "list"]).contains(&format!(r#""{root}""#))),
+        ]
+    };
+    let before = given(root);
+    assert!(before.iter().all(|(_, there)| *there), "{before:?}");
+    let now = host.0.join("Renamed");
+    std::fs::rename(&repo, &now).unwrap();
+    let now = now.to_str().unwrap();
+    let said = host.ok(&["projects", "relocate", root, now]);
+    assert!(!said.contains("differs"), "{said}");
+    let stayed: Vec<&str> = given(now).into_iter().filter_map(|(what, there)| (!there).then_some(what)).collect();
+    assert!(stayed.is_empty(), "stayed behind: {stayed:?}");
+}
+
+/// Up to 0.61 a project that moved left what it had been given, but for its
+/// settings, under the name of the folder it was in. And up to 0.36 a project
+/// was known by a link that somebody named: what they gave it then lies under
+/// that one. The next start brings both to where the project is. What was
+/// allowed in it is asked for again there: nobody knows that it is the same.
+#[test]
+fn what_a_person_gave_a_project_under_an_earlier_name_is_found_again() {
+    let host = Host::new();
+    let (repo, _) = host.saved_repo();
+    std::fs::write(repo.join("package-lock.json"), "{}").unwrap();
+    let root = repo.to_str().unwrap().to_owned();
+    host.ok(&["projects", "setup", &root, "--on"]);
+    host.ok(&["projects", "actions", &root, "add", "Dev", "npm run dev"]);
+    host.ok(&["profiles", "always", &root, "place", "branch"]);
+    let given = |root: &str| {
+        let has = |args: [&str; 3], said: &str| host.ok(&args).contains(said);
+        [has(["projects", "setup", root], r#""on":true"#), has(["projects", "actions", root], "npm run dev"), has(["profiles", "always", root], "branch")]
+    };
+    // Its page says what it is a repository of, which is noted then.
+    host.ok(&["projects", "about", &root]);
+    assert_eq!(given(&root), [true; 3]);
+    let now = host.0.join("Renamed");
+    std::fs::rename(&repo, &now).unwrap();
+    let now = now.to_str().unwrap();
+    let said = host.ok(&["projects", "relocate", &root, now]);
+    assert!(!said.contains("differs"), "{said}");
+    assert_eq!(given(now), [true; 3]);
+    let link = host.0.join("link");
+    std::os::unix::fs::symlink(now, &link).unwrap();
+    for name in [root.as_str(), link.to_str().unwrap()] {
+        host.ok(&["shutdown"]);
+        for file in ["setup", "actions", "started"] {
+            let file = host.0.join("state").join(format!("restore.{file}"));
+            let said = std::fs::read_to_string(&file).unwrap();
+            assert!(said.contains(now), "{said}");
+            std::fs::write(&file, said.replace(now, name)).unwrap();
+        }
+        // The Core that starts with the next word looks a second later.
+        until(|| given(now) == [true; 3]);
+    }
+}
