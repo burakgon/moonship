@@ -35,6 +35,9 @@ pub enum Mark {
     Ended { turn: String, checkpoint: J, began: f64 },
 }
 
+/// An item by its id, and where its line is in the journal.
+type Stands = (String, (u64, u32));
+
 /// How a repository's files go back.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Goes {
@@ -345,49 +348,101 @@ impl Talk {
     /// note says so with an undo. `files` is what taking the files back
     /// did, where it was asked. The message's words and files are the
     /// answer, for the field.
+    ///
+    /// One line of the journal says all of it: what went and where each of
+    /// those is, and with what its agent goes on. Whoever opens the
+    /// conversation does the rest where this program ends after that line
+    /// (`goes_back_whole`), and nothing happened where it ends before.
     pub fn go_back(&mut self, back: Back, files: Option<Files>, driver: &mut dyn Driver) -> Result<J, String> {
         let mut was = J::obj()
             .with("session", self.head.get("session").cloned().unwrap_or(J::Null))
             .with("begun", self.head.get("begun").cloned().unwrap_or(J::Null))
             .with("fork", self.head.get("fork").cloned().unwrap_or(J::Null))
             .with("before", self.head.get("before").cloned().unwrap_or(J::Null));
+        let gone = self.going(&back.gone);
+        let places = self.places_of(&gone)?;
         let kept = driver.go_back(&back)?;
         if kept != J::Null {
             was.set("kept", kept);
         }
-        // Where each is in the journal, for an undo: what is not written
-        // as it is now is written first.
-        self.flush_growth();
-        let mut places: Vec<(String, (u64, u32))> = Vec::new();
-        for id in &back.gone {
-            let Some(&index) = self.ids.get(id) else { continue };
-            let entry = &self.entries[index];
-            let place = match (&entry.item, entry.place) {
-                (Some(item), place) if entry.dirty || place.is_none() => self.journal.append(&item.text(), false).ok(),
-                (_, place) => place,
-            };
-            if let Some(place) = place {
-                places.push((id.clone(), place));
-            }
-        }
-        // What is known of its steps stays, for an undo.
-        self.take_out_of_it(&back.gone, false);
         let record = self
-            .back_note(&back.message, files.as_ref())
+            .back_record(&back.message, files.as_ref())
             .with("items", J::Arr(places.iter().map(|(id, (at, len))| J::Arr(vec![J::from(id.as_str()), J::from(*at as f64), J::from(f64::from(*len))])).collect()))
-            .with("was", was);
-        self.set_head("rewound", record);
+            .with("was", was.clone());
+        let (head, rest) = self.heads_of(driver.events());
+        let head = head.with("rewound", record.clone());
+        let lines: Vec<String> = std::iter::once(head.text()).chain(gone.iter().map(|id| gone_line(id))).collect();
+        if self.journal.append_all(&lines, true).is_err() {
+            if driver.undo_back(&was).is_ok() {
+                return Err(UNKEPT.into());
+            }
+            // Its agent has gone back, whatever the disk takes of that now.
+            self.journal.note(&lines, true);
+        }
+        self.takes_heads(&head);
+        // What is known of its steps stays, for an undo.
+        self.take_out_of_it(&gone, true);
+        self.put_back_note(&record);
         self.goes_first = true;
+        if head.get("session").is_some() && !driver.follows() {
+            self.take_unsent_anew();
+            self.let_go_unsent();
+        }
+        for event in rest {
+            self.apply(event, driver);
+        }
         Ok(J::obj().with("text", back.message.str("text").unwrap_or_default()).with("files", J::Arr(back.message.arr("files").to_vec())))
     }
 
-    /// Puts the note of a going back to before `message`, with Undo, and what
-    /// is kept of it for that.
-    pub(super) fn back_note(&mut self, message: &J, files: Option<&Files>) -> J {
-        let note = format!("back-{}", self.new_id());
+    /// Where each of these is in the journal, for an undo. What is not written
+    /// as it is now is written first, and all of them are on the disk.
+    fn places_of(&mut self, ids: &[String]) -> Result<Vec<Stands>, String> {
+        self.flush_growth();
+        let mut places = Vec::new();
+        for id in ids {
+            let Some(&index) = self.ids.get(id) else { continue };
+            let entry = &self.entries[index];
+            let place = match (&entry.item, entry.place) {
+                (Some(item), place) if entry.dirty || place.is_none() => Some(self.journal.append(&item.text(), false).map_err(|_| UNKEPT)?),
+                (_, place) => place,
+            };
+            places.extend(place.map(|place| (id.clone(), place)));
+        }
+        self.journal.flush().map_err(|_| UNKEPT)?;
+        Ok(places)
+    }
+
+    /// What these say of the head, as one change of it, and the others.
+    fn heads_of(&self, events: Vec<Event>) -> (J, Vec<Event>) {
+        let (mut head, mut rest) = (J::obj(), Vec::new());
+        for event in events {
+            match event {
+                Event::Session(session) => head.set("session", session),
+                Event::Chosen(id, value) => head.set(id, value),
+                Event::Head(change) => self.but_its_name(change).members().iter().for_each(|(key, value)| head.set(key, value.clone())),
+                event => rest.push(event),
+            }
+        }
+        (head, rest)
+    }
+
+    /// The head has these from now on, as the journal does.
+    fn takes_heads(&mut self, change: &J) {
+        change.members().iter().for_each(|(key, value)| self.head.set(key, value.clone()));
+    }
+
+    /// The note of the going back that `record` tells of, with Undo.
+    pub(super) fn put_back_note(&mut self, record: &J) {
+        let (Some(id), Some(text)) = (record.str("note"), record.str("text")) else { return };
         let undo = J::obj().with("id", "undo").with("name", "Undo");
-        self.put(J::obj().with("id", note.as_str()).with("kind", "note").with("tone", "plain").with("text", went_text(message, files)).with("action", undo));
-        let mut record = J::obj().with("message", message.str("id").unwrap_or_default()).with("note", note);
+        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text).with("action", undo));
+    }
+
+    /// What is kept of a going back to before `message` until the next one
+    /// goes: its note, by its id and its words, and what an undo needs.
+    pub(super) fn back_record(&mut self, message: &J, files: Option<&Files>) -> J {
+        let note = format!("back-{}", self.new_id());
+        let mut record = J::obj().with("message", message.str("id").unwrap_or_default()).with("note", note).with("text", went_text(message, files));
         let mut others = Vec::new();
         for (n, (place, one)) in files.iter().flat_map(|files| &files.backs.0).enumerate() {
             let mut told = place.as_ref().map_or_else(J::obj, Place::json).with("files", one.before.tree.as_str());
@@ -436,15 +491,6 @@ impl Talk {
             return Err("It works now: stop it first.".into());
         }
         let was = record.get("was").cloned().unwrap_or_default();
-        driver.undo_back(&was)?;
-        for key in ["session", "begun", "fork", "before"] {
-            if let Some(value) = was.get(key) {
-                self.set_head(key, value.clone());
-            }
-        }
-        if let Some(note) = record.str("note") {
-            self.remove(&[note.to_owned()]);
-        }
         let mut items: Vec<J> = record
             .arr("items")
             .iter()
@@ -455,14 +501,54 @@ impl Talk {
             })
             .collect();
         items.sort_by(|a, b| a.num("at").unwrap_or(0.0).total_cmp(&b.num("at").unwrap_or(0.0)));
+        // They are on the disk again before its agent hears of it, and until
+        // the last line it is gone back in (`goes_back_whole`).
+        let came: Vec<String> = items.iter().filter_map(|item| item.str("id").map(str::to_owned)).collect();
         self.takes_whole(|talk| {
             for item in items {
                 talk.put(item);
             }
         });
-        self.set_head("rewound", J::Null);
+        let undone = if self.is_written() { driver.undo_back(&was) } else { Err(UNKEPT.to_owned()) };
+        if let Err(why) = undone {
+            self.take_out_of_it(&came, false);
+            return Err(why);
+        }
+        if let Some(note) = record.str("note") {
+            self.remove(&[note.to_owned()]);
+        }
+        let (now, rest) = self.heads_of(driver.events());
+        let mut head = J::obj();
+        for key in ["session", "begun", "fork", "before"] {
+            if let Some(value) = was.get(key) {
+                head.set(key, value.clone());
+            }
+        }
+        now.members().iter().for_each(|(key, value)| head.set(key, value.clone()));
+        head.set("rewound", J::Null);
+        self.journal.note(&[head.text()], true);
+        self.takes_heads(&head);
         self.undone(files);
+        for event in rest {
+            self.apply(event, driver);
+        }
         Ok(())
+    }
+
+    /// A going back, or its undo, that was cut short as the program ended: it
+    /// is gone back in for as long as its line is there, with a note that has
+    /// Undo. One that a message followed is over.
+    pub(super) fn goes_back_whole(&mut self) {
+        let Some(record) = self.rewound().cloned() else { return };
+        let note = record.str("note").and_then(|id| self.item(id));
+        if self.followed() || note.as_ref().is_some_and(|note| note.get("action").is_none()) {
+            return self.settle_back();
+        }
+        let left: Vec<String> = record.arr("items").iter().filter_map(|item| item.as_arr().first()?.as_str()).filter(|id| self.ids.contains_key(*id)).map(str::to_owned).collect();
+        self.take_out_of_it(&left, false);
+        if note.is_none() {
+            self.put_back_note(&record);
+        }
     }
 
     /// Says what an undo left of the files as it is, if it left any.

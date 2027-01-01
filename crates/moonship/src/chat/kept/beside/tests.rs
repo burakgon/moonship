@@ -4,6 +4,10 @@ use crate::chat::checkpoint::tests::{Lab, READING};
 use crate::chat::kept::{HOLD_REST, Record, hold, hold_within, path};
 use crate::patience::{PATIENCE, comes};
 
+fn read(agent: &str, session: &str) -> Record {
+    crate::chat::kept::read(agent, session).unwrap()
+}
+
 /// A folder with agents at work in it, told as the Core tells of them.
 struct At {
     lab: Lab,
@@ -567,7 +571,7 @@ fn files_kept_for_another_message_are_not_taken_for_those_before_this_one() {
     let from = rested();
     let not = |at: &mut At, held: Held, begins: f64| {
         let tree = held.tree.clone();
-        change("codex", &at.session, |record| record.held = vec![held]).unwrap();
+        change("codex", &at.session, |record| record.held = vec![held.clone()]).unwrap();
         at.begins(3, begins);
         assert_ne!(at.last().before, Some(tree));
         at.folder.open.clear();

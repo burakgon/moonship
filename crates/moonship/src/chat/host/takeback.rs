@@ -527,29 +527,34 @@ impl Host {
             (Pending::Cut(went), result) => return self.put_right(&went, &result),
             (_, Err(why)) => Err(why.into()),
             (Pending::Back { back, first, stay }, Ok(backs)) => {
-                let again: Vec<Way> = backs.0.iter().map(|(place, one)| Way { place: place.clone(), to: one.before.tree.clone(), from: None, works: Vec::new() }).collect();
+                let again = as_they_were(&backs);
                 let files = Files { backs, stay, first };
                 if there {
                     return self.open_there(later.fd, &later.key, What::Back(back, Some(files)));
                 }
-                match (self.talk.go_back(back, Some(files), self.driver.as_mut()), self.taking.turns.as_mut()) {
-                    (Ok(answer), _) => Ok(answer),
-                    // The conversation could not go back: the files are put
-                    // back as they were, too, and the answer waits for that.
-                    (Err(why), Some(turns)) => {
-                        let mend = format!("{}-mend", later.key);
-                        turns.back(&mend, again, "files put back after a going back failed", None);
-                        self.taking.later = Some(Later { fd: later.fd, key: mend, what: Pending::Mend { key: later.key, why: why.into(), by: "going back" } });
-                        return;
-                    }
-                    (Err(why), None) => Err(format!("{why} The files stay as the going back left them.").into()),
+                match self.talk.go_back(back, Some(files), self.driver.as_mut()) {
+                    Ok(answer) => Ok(answer),
+                    Err(why) => return self.mend(later.fd, later.key, why, again, "going back"),
                 }
             }
             (Pending::Undo, Ok(backs)) if there => return self.open_there(later.fd, &later.key, What::Undo(Some(backs))),
-            (Pending::Undo, Ok(backs)) => self.talk.undo_back(self.driver.as_mut(), Some(&backs.joined(&[]))).map(|()| J::obj()).map_err(Refusal::from),
+            (Pending::Undo, Ok(backs)) => match self.talk.undo_back(self.driver.as_mut(), Some(&backs.joined(&[]))) {
+                Ok(()) => Ok(J::obj()),
+                Err(why) => return self.mend(later.fd, later.key, why, as_they_were(&backs), "undo"),
+            },
         };
         if answer.is_ok() { self.changed(Ok(())) } else { self.stayed() }
         self.answer_there(later.fd, &later.key, answer);
+    }
+
+    /// The conversation could not follow its files (`by`), for `why`: they are
+    /// put back as they were before, too, and the answer to request `key` waits
+    /// for that.
+    fn mend(&mut self, fd: RawFd, key: String, why: String, again: Vec<Way>, by: &'static str) {
+        let Some(turns) = self.taking.turns.as_mut() else { return };
+        let mend = format!("{key}-mend");
+        turns.back(&mend, again, &format!("files put back after the {by} failed"), None);
+        self.taking.later = Some(Later { fd, key: mend, what: Pending::Mend { key, why: why.into(), by } });
     }
 
     /// Sends the answers that waited for what they changed.
@@ -562,6 +567,11 @@ impl Host {
             self.flush(fd);
         }
     }
+}
+
+/// The ways to how the files were right before they went these.
+fn as_they_were(backs: &Backs) -> Vec<Way> {
+    backs.0.iter().map(|(place, one)| Way { place: place.clone(), to: one.before.tree.clone(), from: None, works: Vec::new() }).collect()
 }
 
 /// `why` the conversation did not follow the files, with how putting them
@@ -999,6 +1009,22 @@ mod tests {
         let why = chat.answer(&key).unwrap().str("error").unwrap().to_owned();
         assert!(why.starts_with("server could not be taken back: ") && why.ends_with(" Nothing was changed."), "{why}");
         assert_eq!((both(&web, &server), chat.had().len(), chat.undoes()), ([TURNED, TURNED].map(str::to_owned), 1, false));
+    }
+
+    /// Nor do the files come again where the conversation cannot: both stay as
+    /// the going back left them, and its undo is there still.
+    #[test]
+    fn files_come_again_with_their_conversation_alone() {
+        let (web, server) = (Lab::new("own-undo-web"), Lab::new("own-undo-server"));
+        let (mut chat, first) = turned_in_both(&web, &server);
+        chat.ask(rewind(&first).with("files", true).with("all", true));
+        chat.files_done();
+        for (lost, why, files) in [(true, Some("It has no record of that message. The files are put back as they were."), BEFORE), (false, None, TURNED)] {
+            chat.there.0.borrow_mut().lost = lost;
+            let key = chat.ask(undo());
+            chat.files_done();
+            assert_eq!((chat.answer(&key).unwrap().str("error"), both(&web, &server), chat.undoes()), (why, [files, files].map(str::to_owned), lost));
+        }
     }
 
     /// At work it is stopped first, and goes back once it rests: the files as

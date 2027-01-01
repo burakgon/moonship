@@ -406,8 +406,11 @@ read) with `"agent":"pi"` and `"agent":"opencode"` (`projects conversations`); `
 
 What the agents of that table keep themselves is not read. A chat had here with one of them is listed and searched by
 its journal for as long as that is kept, 30 days after its tab closed, with `"journal":true` and the chat's own id.
+Those begin with the last day that a tab had it, however long ago something was last said in it, and while Moonship
+cannot read which chats have a tab none goes (0.62).
 `projects resume gemini CHAT chat` opens it as `moonship chat --open CHAT` does, through the profile it was had with:
 its agent loads the conversation, and where it cannot, the chat is there to be read and says that this one begins anew.
+One whose first line is damaged, or whose agent this version does not know, is refused with nothing changed in it (0.62).
 Through a profile that was removed it is opened to be read, and nothing goes on in another account (0.62; `no-profile` below).
 Of the chats with an agent that lists its conversations itself, a journal adds only what that agent does not keep:
 Antigravity's answers, whose history has the person's words alone. No conversation is listed twice.
@@ -1951,7 +1954,8 @@ What it knows is a **stretch of work**, from an agent's first sign that it works
 asks in between: `<state>/chats/files/AGENT-SESSION.json`, `{"stretches":[…]}`, the newest 200, each with the Terminal,
 the folder, `from` and `to` in milliseconds, and `before`, `head`, `after`, `then`, `base`, `files`, `add`, `del`,
 `named` as a turn's `checkpoint` and counts have them. It goes 30 days after the last change, or with the workspace. Whoever reads the
-conversation finds the stretches of a turn by the times the agent's own record gives it.
+conversation finds the stretches of a turn by the times the agent's own record gives it. While it cannot be read nothing is
+written over it and it does not go: what an agent changes is tried again for a second, and files go back once it reads (0.62).
 
 In a project with several repositories the files are looked at in each of them, all at once, as the work begins and as it
 ends. `stretches` are those of the conversation's own (above them all, the project's first), and `"others":[…]` beside
@@ -2012,7 +2016,7 @@ policy or a style to it. Its page is the one in the folder of this conversation,
 that a step of it names: a conversation that went on as a copy shows the pages of the one it was. It is never read through a
 link. A folder of pages goes thirty days after somebody saw one of them last, once its conversation is kept nowhere any more:
 neither by its agent nor by a chat here, and no conversation that is kept names the folder, as a copy of it does. That is
-looked at once in thirty days.
+looked at once in thirty days, and anew the next day where one of these could not be read: a folder goes only once all were (0.62).
 
 `moonship chat show FILE [--title WORDS]` takes a page of any agent over into that folder, with the pictures beside it, and
 prints its line. It runs in a Terminal whose agent has a chat, or in a chat of Moonship's own. The name it gives comes from the
@@ -2663,7 +2667,12 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      below: what changed between them or since stays, and
                                                                      is named where a turn had changed it too. One in
                                                                      which none of them changed a file is let be. `undo`
-                                                                     brings back what went, and no more
+                                                                     brings back what went, and no more. Whatever ends the
+                                                                     program in between, the next one has all of the
+                                                                     conversation, or has gone back with an `undo` that
+                                                                     works, and its agent is where the conversation is
+                                                                     (0.62). Where the disk takes none of it, both stay as
+                                                                     they were: "Could not keep it on disk."
                                                                      A note `back-…` says what
                                                                      happened, with the action `undo`; refused while it
                                                                      works or asks, or a message is on its way. While
@@ -2853,9 +2862,13 @@ conversation…", and a panel asked for meanwhile waits for it.
                                                                      the file is a link out of the folder it is listed
                                                                      from, and this is where it leads ("" for nowhere): a
                                                                      client shows it as a link and does not open it on a
-                                                                     press
+                                                                     press. One that is `there` without `lines` is not
+                                                                     read here, and `about` says why (0.62): over 2 MB, or
+                                                                     it cannot be read now
     {"key","do":"remember","file","text"}                            → the memory files, with "added": a point added at the
-                                                                     end of `file`, which must be one of the targets
+                                                                     end of `file`, which must be one of the targets;
+                                                                     refused where that would make it too large to be read
+                                                                     here (0.62)
     {"key","do":"look","at":"rules"}                                 → {"re","rules":[{"rule","list":"allow|ask|deny|folder|
                                                                      unread","file","shown","where","fixed"?,"why"?}]}:
                                                                      `unread` with `why`, never changed: a settings file

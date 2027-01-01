@@ -20,6 +20,10 @@ fn told(turns: &[(f64, f64)]) -> Told {
     Told { turns, ..Told::default() }
 }
 
+fn read(agent: &str, session: &str) -> Record {
+    super::read(agent, session).unwrap()
+}
+
 /// The one repository there is, the folder a conversation is in.
 fn alone(folder: &str) -> Vec<Part> {
     vec![Part { place: None, folder: folder.to_owned() }]
@@ -439,4 +443,31 @@ fn a_copy_goes_on_with_what_the_turns_that_stay_changed() {
     for session in [&old, &new] {
         std::fs::remove_file(path("codex", session).unwrap()).unwrap();
     }
+}
+
+/// The record of its turns stays as it is where it cannot be read as the next
+/// message goes, and what that had kept is in it once it can be again.
+#[test]
+fn a_record_that_cannot_be_read_as_a_message_goes_keeps_the_turns_it_has() {
+    use std::os::unix::fs::PermissionsExt;
+    let session = "kept-unread";
+    let lab = crate::chat::checkpoint::tests::Lab::new("kept-unread");
+    let folder = lab.dir.to_str().unwrap().to_owned();
+    let previous = Stretch { folder: folder.clone(), ..stretch(10.0, 20.0, 'a', 'b') };
+    put("codex", session, vec![previous.clone()]);
+    let path = path("codex", session).unwrap();
+    std::fs::File::open(&path).unwrap().set_modified(std::time::SystemTime::now() - KEPT - Duration::from_secs(10)).unwrap();
+    let shut = |mode: u32| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    let message = || keep_ahead(vec![(folder.clone(), Repo::of(&lab.dir).unwrap())], "codex", session);
+    shut(0o000);
+    let why = super::read("codex", session).unwrap_err();
+    assert!(why.starts_with("What is known of the files of its turns cannot be read now: "), "{why}");
+    message();
+    // Nor does it go for its age as long as nobody can tell what it has.
+    let _ = std::fs::remove_file(path.with_file_name(".swept"));
+    sweep_in(path.parent().unwrap());
+    shut(0o600);
+    assert_eq!((read("codex", session).stretches, read("codex", session).held.len()), (vec![previous.clone()], 0));
+    message();
+    assert_eq!((read("codex", session).stretches, read("codex", session).held.len()), (vec![previous], 1));
 }

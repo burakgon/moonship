@@ -230,7 +230,7 @@ impl Beside {
             // At rest by the time it was looked at: work of it may have
             // begun before, and nobody heard its end.
             (None, false) if !told.fresh => {
-                for open in left_open(&told) {
+                for open in left_open(&told).unwrap_or_default() {
                     self.ask(&open.folder.clone(), Ask::Rests { terminal: told.terminal, at: told.at, agent: told.agent.clone(), session: told.session.clone(), open: Some(open) });
                 }
             }
@@ -250,7 +250,7 @@ impl Beside {
             self.ask(&folder, Ask::Shared { terminal });
         }
         if !work.told.agent.is_empty() {
-            let open = if work.told.fresh { Vec::new() } else { left_open(&work.told) };
+            let open = if work.told.fresh { Vec::new() } else { left_open(&work.told).unwrap_or_default() };
             let goes_on = open.iter().any(|open| open.folder == parts[0].folder);
             for (n, part) in parts.into_iter().enumerate() {
                 let which = if part.place.is_none() { Which::Alone } else if n == 0 { Which::Own } else { Which::Other };
@@ -311,9 +311,9 @@ impl Beside {
 }
 
 /// The stretch of the conversation told of that nobody saw the end of, in
-/// each repository it had.
-pub fn left_open(told: &Told) -> Vec<Stretch> {
-    if name(&told.agent, &told.session).is_none() { Vec::new() } else { read(&told.agent, &told.session).open(told.terminal) }
+/// each repository it had; or why that cannot be told now.
+pub fn left_open(told: &Told) -> Result<Vec<Stretch>, String> {
+    if name(&told.agent, &told.session).is_none() { Ok(Vec::new()) } else { read(&told.agent, &told.session).map(|record| record.open(told.terminal)) }
 }
 
 /// Which of its project's repositories a folder is to an agent.
@@ -590,7 +590,7 @@ impl Folder {
         if name(&told.agent, &told.session).is_none() {
             return false;
         }
-        let record = read(&told.agent, &told.session);
+        let Ok(record) = read(&told.agent, &told.session) else { return false };
         // This one may be kept already, by the thread of another folder.
         let last = record.stretches.iter().rev().find(|last| (last.terminal, last.from) != (told.terminal, told.at));
         let rested = last.map_or(0.0, |last| last.to.unwrap_or(last.from));

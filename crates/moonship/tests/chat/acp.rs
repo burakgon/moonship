@@ -273,14 +273,12 @@ fn a_chat_whose_profile_was_removed_can_be_read_and_sends_nothing_until_that_is_
     assert_eq!(prompts(), ["first work"]);
     // Once it is there again the chat goes on through it.
     work();
-    let gone = |first: &[String]| !first.iter().any(|line| line.contains("was removed"));
-    let mut client = None;
+    // It starts itself anew for that, which ends its connections.
     wait("the chat to have its profile again", || {
-        let (next, first) = Client::reach(&ms, &again);
-        client = gone(&first).then_some(next);
-        wanted(client.is_some(), || first.join("\n"))
+        let first = Client::greets(&ms, &again, r#"{"hello":1,"app":"test","last":40}"#).unwrap_or_default();
+        wanted(!first.is_empty() && !first.iter().any(|line| line.contains("was removed")), || first.join("\n"))
     });
-    let mut client = client.unwrap();
+    let (mut client, _) = Client::reach(&ms, &again);
     client.ask(r#"{"do":"go"}"#);
     client.until(|line| line.contains(r#""text":"You said: second""#));
     assert_eq!(prompts(), ["first work", "second work"]);

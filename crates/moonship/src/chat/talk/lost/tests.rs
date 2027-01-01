@@ -98,6 +98,37 @@ fn a_program_that_begins_again_says_what_worked_as_the_one_before_it_ended() {
     assert_eq!(talk.recent(20).iter().filter(|item| item.str("kind") == Some("note")).count(), 1);
 }
 
+/// The power goes at any line of what is written as a step begins to work in
+/// the background, and as the next program says that it ended: however often a
+/// program begins again after that, none of them works on in the chat.
+#[test]
+fn a_step_in_the_background_ends_wherever_what_is_written_of_it_was_cut_off() {
+    let step = r#"{"id":"s1","kind":"step","at":2,"verb":"agent","what":"Survey the parser","state":"doing","background":true,"stop":true,"began":1}"#;
+    let begun = |name: &str| {
+        let mut talk = talk(name);
+        talk.set_head("agent", "claude".into());
+        talk.put(request(r#"{"id":"t1","kind":"turn","began":1}"#));
+        talk
+    };
+    let read = |talk: &Tried| std::fs::read_to_string(talk.1.join("c.jsonl")).unwrap();
+    // As one of before had it: the step, and nothing of it in the head.
+    let mut before = begun("lost-before");
+    before.journal.append(step, true).unwrap();
+    assert_eq!(before.again().again().item("s1").unwrap().str("state"), Some("stopped"));
+    let mut whole = begun("lost-whole");
+    let first = read(&whole).lines().count();
+    whole.put(request(step));
+    let written = read(&whole.again());
+    let lines: Vec<&str> = written.lines().collect();
+    assert!(lines.len() > first + 3, "{written}");
+    for cut in first..=lines.len() {
+        let talk = begun(&format!("lost-cut-{cut}"));
+        std::fs::write(talk.1.join("c.jsonl"), lines[..cut].iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+        let talk = talk.again().again();
+        assert_ne!(talk.item("s1").and_then(|step| step.str("state").map(str::to_owned)).as_deref(), Some("doing"), "after {cut} of {written}");
+    }
+}
+
 #[test]
 fn a_turn_says_what_cut_it_off_where_that_is_known() {
     let cut = |closes: bool, began: f64| {

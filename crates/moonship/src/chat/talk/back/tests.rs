@@ -13,11 +13,14 @@ struct Back {
     /// It goes back to any message, and which of them it has to take out.
     midway: bool,
     said: Vec<String>,
+    /// It goes on in a copy of its conversation, as Claude Code does.
+    copies: bool,
+    events: Vec<Event>,
 }
 
 impl Driver for Back {
     fn events(&mut self) -> Vec<Event> {
-        Vec::new()
+        std::mem::take(&mut self.events)
     }
     fn send(&mut self, _message: &Message) -> Result<bool, String> {
         Ok(true)
@@ -43,6 +46,9 @@ impl Driver for Back {
     fn go_back(&mut self, back: &super::Back) -> Result<J, String> {
         self.went.push(format!("{} after {}", back.message.str("key").unwrap_or_default(), back.previous.as_deref().unwrap_or("nothing")));
         self.said = back.said.iter().filter_map(|said| said.str("id").map(str::to_owned)).collect();
+        if self.copies {
+            self.events = vec![Event::Session("s2".into()), Event::Chosen("begun", "no".into()), Event::Head(J::obj().with("fork", J::obj().with("from", "s1")))];
+        }
         Ok(J::obj().with("within", 7.0))
     }
     fn goes_into_turns(&self) -> bool {
@@ -335,7 +341,7 @@ fn a_going_back_in_several_repositories_says_in_which_and_its_undo_is_of_those()
     // One a program of before went back in, in the project's one repository.
     let back = talk.back_to("u3", &driver).unwrap();
     talk.go_back(back, Some(went_back()), &mut driver).unwrap();
-    assert_eq!(talk.rewound().unwrap().members().iter().map(|(key, _)| key.as_str()).filter(|key| !matches!(*key, "message" | "note" | "items" | "was")).collect::<Vec<_>>(), ["files", "to"]);
+    assert_eq!(talk.rewound().unwrap().members().iter().map(|(key, _)| key.as_str()).filter(|key| !matches!(*key, "message" | "note" | "text" | "items" | "was")).collect::<Vec<_>>(), ["files", "to"]);
     assert_eq!(talk.ways_again().unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -389,5 +395,86 @@ fn fork_and_side_stay_offered_after_a_going_back_while_its_copy_waits_for_the_ne
     // the one its copy comes from.
     talk.head.set("fork", J::obj().with("from", "thread-1").with("at", "turn-1"));
     assert_eq!(offered(&talk), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The program may end at any line that a going back or its undo writes: the
+/// next one has the whole conversation and its agent in it, or gone back, its
+/// agent too, with an undo that has all of it again.
+#[test]
+fn a_going_back_that_was_cut_short_left_all_of_it_or_an_undo_that_works() {
+    let (mut talk, dir) = lab("cut");
+    let (path, cut) = (dir.join("c.jsonl"), dir.join("cut.jsonl"));
+    let mut driver = Back { copies: true, ..Back::default() };
+    talk.set_head("begun", "yes".into());
+    let all = |talk: &Talk| {
+        let mut items: Vec<J> = talk.entries.iter().map(|entry| talk.item(&entry.id).unwrap()).collect();
+        // The note comes last, and has its number and its time by whichever
+        // program wrote it.
+        for note in items.iter_mut().filter(|item| item.str("kind") == Some("note")) {
+            note.remove("at");
+            note.remove("when");
+        }
+        items
+    };
+    let its = |talk: &Talk| (talk.head.str("session").unwrap().to_owned(), talk.head.str("begun").unwrap().to_owned(), talk.head.get("fork").is_some_and(|fork| *fork != J::Null));
+    let (before, whole) = (all(&talk), ("s1".to_owned(), "yes".to_owned(), false));
+    let from = std::fs::metadata(&path).unwrap().len() as usize;
+    let back = talk.back_to("u2", &driver).unwrap();
+    talk.go_back(back, None, &mut driver).unwrap();
+    let gone = all(&talk);
+    assert_eq!((gone.len(), its(&talk)), (4, ("s2".into(), "no".into(), true)));
+    talk.undo_back(&mut driver, None).unwrap();
+    assert_eq!((all(&talk), its(&talk)), (before.clone(), whole.clone()));
+    let (chat, lines) = (talk.chat.clone(), std::fs::read(&path).unwrap());
+    drop(talk);
+    let opened = || {
+        let (journal, head, seen) = Journal::open(&cut).unwrap();
+        let mut talk = Talk::with(&chat, head, journal, seen);
+        talk.settle_after_open();
+        talk
+    };
+    let ends: Vec<usize> = (from..lines.len()).filter(|&at| lines[at - 1] == b'\n').chain([lines.len()]).collect();
+    let mut went = 0;
+    for end in &ends {
+        std::fs::write(&cut, &lines[..*end]).unwrap();
+        let mut talk = opened();
+        if talk.rewound().is_some() {
+            went += 1;
+            assert_eq!((all(&talk), its(&talk)), (gone.clone(), ("s2".into(), "no".into(), true)), "at {end}");
+            drop(talk);
+            talk = opened();
+            assert_eq!(all(&talk), gone, "at {end}, opened again");
+            talk.undo_back(&mut driver, None).unwrap();
+        }
+        assert_eq!((all(&talk), its(&talk)), (before.clone(), whole.clone()), "at {end}");
+        assert_eq!(talk.undo_back(&mut driver, None).unwrap_err(), "There is nothing to undo: a message went since.");
+    }
+    // All but before its first line and after its last.
+    assert_eq!(went, ends.len() - 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Where the disk takes nothing the conversation stays as it is, and so does
+/// its agent, whichever way it was to go.
+#[test]
+fn nothing_goes_back_that_the_disk_does_not_keep() {
+    let (mut talk, dir) = lab("full");
+    let mut driver = Back { copies: true, ..Back::default() };
+    let (path, before) = (dir.join("c.jsonl"), ids(&talk));
+    let back = talk.back_to("u2", &driver).unwrap();
+    let takes = talk.journal.refuse_writes(&path);
+    assert_eq!(talk.go_back(back, None, &mut driver).unwrap_err(), UNKEPT);
+    assert_eq!((ids(&talk), talk.rewound().is_none(), talk.head.str("session"), driver.went.len()), (before.clone(), true, Some("s1"), driver.undone));
+    talk.journal.take_writes(takes);
+    let back = talk.back_to("u2", &driver).unwrap();
+    talk.go_back(back, None, &mut driver).unwrap();
+    let (gone, undone) = (ids(&talk), driver.undone);
+    let takes = talk.journal.refuse_writes(&path);
+    assert_eq!(talk.undo_back(&mut driver, None).unwrap_err(), UNKEPT);
+    assert_eq!((ids(&talk), talk.rewound().is_some(), driver.undone), (gone, true, undone));
+    talk.journal.take_writes(takes);
+    talk.undo_back(&mut driver, None).unwrap();
+    assert_eq!(ids(&talk), before);
     let _ = std::fs::remove_dir_all(&dir);
 }

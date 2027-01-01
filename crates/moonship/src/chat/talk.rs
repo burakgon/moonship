@@ -659,6 +659,7 @@ impl Talk {
             },
             _ => format!("no conversation {chat} here ({e})"),
         })?;
+        journal::in_a_tab(&path);
         let mut talk = Self::with(chat, head, journal, seen);
         first(&mut talk);
         talk.settle_after_open();
@@ -967,6 +968,7 @@ impl Talk {
     }
 
     fn settle_after_open(&mut self) {
+        self.goes_back_whole();
         self.find_carried();
         self.finish_one();
         let mut cut = None;
@@ -2404,8 +2406,7 @@ impl Talk {
     /// The same as a person asks for it, which is done once the disk has it:
     /// else they stay as they are, and whoever asked hears why.
     fn let_out(&mut self, ids: &[String]) -> Result<(), String> {
-        let goes = |entry: &&Entry| ids.contains(&entry.id) || entry.turn.as_ref().is_some_and(|turn| ids.contains(turn));
-        let gone: Vec<String> = self.entries.iter().filter(goes).map(|entry| entry.id.clone()).collect();
+        let gone = self.going(ids);
         if gone.is_empty() {
             return Ok(());
         }
@@ -2419,6 +2420,12 @@ impl Talk {
         }
         self.forget(ids, true);
         Ok(())
+    }
+
+    /// What goes with these: a turn with all that came in it.
+    fn going(&self, ids: &[String]) -> Vec<String> {
+        let goes = |entry: &&Entry| ids.contains(&entry.id) || entry.turn.as_ref().is_some_and(|turn| ids.contains(turn));
+        self.entries.iter().filter(goes).map(|entry| entry.id.clone()).collect()
     }
 
     fn forget(&mut self, ids: &[String], noted: bool) {

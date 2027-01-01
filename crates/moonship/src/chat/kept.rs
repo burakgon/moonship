@@ -25,16 +25,20 @@ use super::ran::Look;
 use super::several::{self, Place};
 use super::talk::NO_FILES;
 use super::turns::{CHANGED, NOT_YET, merge};
+use crate::store::{New, Store};
 use std::borrow::Borrow;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// No more stretches are kept of one conversation: the oldest go, whose
 /// checkpoints went before them.
 const MOST: usize = 200;
 /// How long they are kept after the last, as checkpoints are.
 const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// How long a change of them is tried again that did not go through.
+const AGAIN: Duration = Duration::from_secs(1);
 
 const NO_NAME: &str = "this conversation has no name to keep its files by";
 
@@ -330,28 +334,48 @@ pub fn path(agent: &str, session: &str) -> Option<PathBuf> {
     super::unsent::place("files", agent, session)
 }
 
-/// What is kept of `session` of `agent`: nothing where nothing is.
-pub fn read(agent: &str, session: &str) -> Record {
-    path(agent, session).and_then(|path| std::fs::read_to_string(path).ok()).map(|text| Record::parse(&text)).unwrap_or_default()
+/// What is kept of `session` of `agent`: nothing where nothing is. One that is
+/// there and cannot be read now says so, and nobody takes it for none.
+pub fn read(agent: &str, session: &str) -> Result<Record, String> {
+    let Some(path) = path(agent, session) else { return Ok(Record::default()) };
+    let held = Store::new(path).read().map_err(|trouble| format!("What is known of the files of its turns cannot be read now: {}.", trouble.reason()))?;
+    Ok(held.map(|text| Record::parse(&String::from_utf8_lossy(&text))).unwrap_or_default())
 }
 
-/// Changes what is kept of `session` of `agent`, one program at a time.
-fn change(agent: &str, session: &str, change: impl FnOnce(&mut Record)) -> Result<(), String> {
+/// Changes what is kept of `session` of `agent`, one program at a time. What
+/// cannot be read stays as it is, and is asked for again for a moment.
+fn change(agent: &str, session: &str, change: impl Fn(&mut Record)) -> Result<(), String> {
     let path = path(agent, session).ok_or(NO_NAME)?;
-    let _alone = alone(&path)?;
-    let mut record = std::fs::read_to_string(&path).map(|text| Record::parse(&text)).unwrap_or_default();
-    change(&mut record);
-    if record == Record::default() {
-        let _ = std::fs::remove_file(&path);
-        return Ok(());
+    let store = Store::new(&path);
+    let until = Instant::now() + AGAIN;
+    let once = || {
+        // Programs of before 0.62 hold all of them while they change one.
+        let _alone = alone(&path)?;
+        store.change(
+            |text| Record::parse(&String::from_utf8_lossy(text)) != Record::default(),
+            |held| {
+                let mut record = held.map(|text| Record::parse(&String::from_utf8_lossy(text))).unwrap_or_default();
+                change(&mut record);
+                Ok((if record == Record::default() { New::Gone } else { New::Bytes(record.text().into_bytes()) }, ()))
+            },
+        )
+    };
+    loop {
+        match once() {
+            Err(why) if Instant::now() >= until => {
+                eprintln!("moonship: what an agent in a Terminal changed is not noted: {why}");
+                return Err(why);
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            changed => return changed,
+        }
     }
-    super::unsent::place_whole(&path, &record.text())
 }
 
 /// What is kept of `session` of `agent` is `stretches`.
 #[cfg(test)]
 pub fn put(agent: &str, session: &str, stretches: Vec<Stretch>) {
-    change(agent, session, |record| (record.others, record.stretches) = stretches.into_iter().partition(|stretch| stretch.other)).unwrap();
+    change(agent, session, |record| (record.others, record.stretches) = stretches.iter().cloned().partition(|stretch| stretch.other)).unwrap();
 }
 
 /// Lets go of what is kept of conversations no agent worked in for thirty
@@ -373,12 +397,15 @@ fn sweep_in(folder: &Path) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()).filter(|name| !name.starts_with('.')) else { continue };
-        if age(&path).is_none_or(|age| age <= KEPT) {
+        // What is locked while one changes goes after that one.
+        if age(&path).is_none_or(|age| age <= KEPT) || name.strip_suffix(".lock").is_some_and(|of| folder.join(of).symlink_metadata().is_ok()) {
             continue;
         }
-        // Its checkpoints go with it, from the repositories of its folders.
+        // Its checkpoints go with it, from the repositories of its folders:
+        // another day, where it cannot be read now which those are.
         if let Some(name) = name.strip_suffix(".json") {
-            let record = std::fs::read_to_string(&path).map(|text| Record::parse(&text)).unwrap_or_default();
+            let Ok(Some(text)) = Store::new(&path).read() else { continue };
+            let record = Record::parse(&String::from_utf8_lossy(&text));
             for repo in record.folders().iter().filter_map(|folder| Repo::of(Path::new(folder))) {
                 let _ = repo.forget(name);
             }
@@ -393,9 +420,9 @@ fn alone(path: &Path) -> Result<std::fs::File, String> {
     let folder = path.parent().ok_or("no folder to keep it in")?;
     super::unsent::folder(folder)?;
     let lock = std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(folder.join(".lock")).map_err(|e| e.to_string())?;
-    let until = std::time::Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(5);
     while !crate::sys::try_lock(&lock).map_err(|e| e.to_string())? {
-        if std::time::Instant::now() > until {
+        if Instant::now() > until {
             return Err("another program holds them".into());
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -549,7 +576,7 @@ pub fn keep_ahead<R: Borrow<Repo> + Send>(repos: Vec<(String, R)>, agent: &str, 
     };
     let held: Vec<Held> = several::each(repos, keep).into_iter().flatten().collect();
     if !held.is_empty() {
-        let _ = change(agent, session, |record| record.held = held);
+        let _ = change(agent, session, |record| record.held.clone_from(&held));
     }
 }
 
@@ -564,7 +591,8 @@ pub fn hold(agent: &str, session: &str, folder: &Path) {
 /// Waits no longer than `most`, and once that was not enough no message
 /// waits for a while.
 fn hold_within(agent: &str, session: &str, folder: &Path, most: Duration) {
-    let record = read(agent, session);
+    // One that cannot be read now keeps no message from going.
+    let record = read(agent, session).unwrap_or_default();
     if name(agent, session).is_none() || record.rest > now_ms() || std::env::var_os("MOONSHIP_NO_CHECKPOINTS").is_some() {
         return;
     }
@@ -810,7 +838,7 @@ pub fn works(told: &Told, record: &Record, part: &Part, first: usize) -> Result<
 /// of it that has the turns of `stay` alone: what those changed. Nothing
 /// where that one keeps its own.
 pub fn hand_on(agent: &str, session: &str, to: &str, stay: &Told) -> Result<(), String> {
-    let kept = read(agent, session);
+    let kept = read(agent, session)?;
     let turns = Matched::new(stay, &kept.stretches, "").turns;
     let last = |turns: &[usize]| turns.last().map(|&turn| stay.turns[turn].ended.unwrap_or(f64::INFINITY));
     let ends: Vec<((u32, f64), f64)> = kept.stretches.iter().zip(&turns).filter_map(|(stretch, turns)| Some((stretch.at(), last(turns)?))).collect();
@@ -826,8 +854,8 @@ pub fn hand_on(agent: &str, session: &str, to: &str, stay: &Told) -> Result<(), 
     let Some(until) = stretches.last().map(|stretch| stretch.from) else { return Ok(()) };
     change(agent, to, |record| {
         if record.stretches.iter().all(|stretch| stretch.from > until) {
-            record.stretches.splice(0..0, stretches);
-            record.others.splice(0..0, others);
+            record.stretches.splice(0..0, stretches.iter().cloned());
+            record.others.splice(0..0, others.iter().cloned());
         }
     })
 }

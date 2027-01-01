@@ -147,14 +147,17 @@ pub fn waits(path: &Path, mine: Owner, took: &Took) -> Waits {
 }
 
 /// All that the files of those that wait say, and that of the one at `path`, as
-/// they have it: none while one of them does not read. Who would let go of
-/// something for that no tab names it looks for it in here.
+/// they have it: none while one of them does not read or is not whole. Who would
+/// let go of something for that no tab names it looks for it in here.
 pub fn all_said(path: &Path) -> Option<Vec<u8>> {
     let waits = folders(path).ok()?.into_iter().map(|folder| folder.join(RESTORE));
     let mut all = Vec::new();
     for file in waits.chain([path.to_owned()]) {
-        all.extend(super::held(&file).ok()?.unwrap_or_default());
-        all.extend(super::held(&beside(&file, FLUSHED)).ok()?.unwrap_or_default());
+        for file in [beside(&file, FLUSHED), file] {
+            if let Some(bytes) = super::held(&file).ok()? {
+                all.extend(Some(bytes).filter(|bytes| super::whole(bytes))?);
+            }
+        }
     }
     Some(all)
 }
@@ -584,6 +587,13 @@ mod tests {
         assert_eq!((has("2 of 50"), has("3 of 70"), has("3 of 50")), (Some(true), Some(true), Some(false)));
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
         assert_eq!(has("2 of 50"), None);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // As a power cut left it: what is missing may be what names it.
+        let all = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &all[..all.len() - 1]).unwrap();
+        assert_eq!(has("2 of 50"), None);
+        std::fs::write(&path, all).unwrap();
+        assert_eq!(has("2 of 50"), Some(true));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

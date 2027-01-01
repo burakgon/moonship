@@ -1155,7 +1155,7 @@ fn the_program_ends_only_once_files_that_go_back_are_as_they_were() {
         let old = name(&format!("ends-{begins}"));
         let mut read = with_files(&lab, &old);
         // They wait for those of the last turn, which are still being kept.
-        let kept = kept::read("codex", &old).stretches;
+        let kept = kept::read("codex", &old).unwrap().stretches;
         let mut open = kept.clone();
         open.last_mut().unwrap().to = None;
         kept::put("codex", &old, open);
@@ -1201,7 +1201,7 @@ fn the_copy_keeps_the_files_of_the_turns_it_has() {
     // Told all the while.
     assert_eq!(card(&first, "t-1"), Some(1.0));
     first.files_done();
-    assert_eq!((card(&first, "t-1"), kept::read("codex", &new).stretches.len()), (Some(1.0), 1));
+    assert_eq!((card(&first, "t-1"), kept::read("codex", &new).unwrap().stretches.len()), (Some(1.0), 1));
     // And gone back to with its files once the old one is forgotten.
     Repo::of(&lab.dir).unwrap().forget(&kept::name("codex", &old).unwrap()).unwrap();
     let mut next = read(&new, lab.dir.to_str().unwrap(), &SAID[..3]);
@@ -1220,7 +1220,7 @@ fn a_copy_of_all_of_it_has_the_files_of_its_turns_too() {
     let mut first = with_files(&lab, &here);
     first.host.files_go_to(&there);
     first.files_done();
-    let times = |session: &str| kept::read("codex", session).stretches.iter().map(|stretch| (stretch.from, stretch.to)).collect::<Vec<_>>();
+    let times = |session: &str| kept::read("codex", session).unwrap().stretches.iter().map(|stretch| (stretch.from, stretch.to)).collect::<Vec<_>>();
     assert_eq!((times(&here).len(), times(&there)), (3, times(&here)));
     drop(first);
     Repo::of(&lab.dir).unwrap().forget(&kept::name("codex", &here).unwrap()).unwrap();

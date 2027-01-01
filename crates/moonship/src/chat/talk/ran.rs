@@ -284,7 +284,12 @@ impl Talk {
         };
         let told = kept::Told { turns: self.entries.iter().filter(|entry| came.contains(&entry.id)).filter_map(ran).collect(), ..kept::Told::default() };
         let head = |key: &str| self.head.str(key).unwrap_or_default();
-        let (record, parts) = (kept::read(head("agent"), head("session")), kept::parts(head("folder")));
+        // Where that cannot be read now it is asked for with the next record.
+        let Ok(record) = kept::read(head("agent"), head("session")) else {
+            self.ran.came = came;
+            return None;
+        };
+        let parts = kept::parts(head("folder"));
         let late = kept::late(&told, &record, &parts).filter(|_| !record.stretches.is_empty());
         let files = kept::files_of(&told, &record, &parts);
         let looks = told.turns.into_iter().zip(files).filter_map(|(turn, files)| Some((turn.id, files?.look?)));

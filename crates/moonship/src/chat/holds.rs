@@ -60,6 +60,16 @@ fn read(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
+/// Why a file that is there is not read here: none for one that is not there.
+fn unread(path: &Path) -> Option<&'static str> {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(meta) if !meta.is_file() => None,
+        Ok(meta) if meta.len() > MOST => Some("It is too large to be read here."),
+        _ => Some("It cannot be read now."),
+    }
+}
+
 /// The repository `folder` is in: the nearest folder above with `.git`.
 fn repository(folder: &Path) -> Option<PathBuf> {
     folder.ancestors().find(|dir| dir.join(".git").symlink_metadata().is_ok()).map(Path::to_owned)
@@ -98,7 +108,8 @@ pub fn homely(path: &Path) -> String {
 
 fn file(path: &Path, folder: &Path, kind: &str, about: &str) -> J {
     let text = read(path);
-    let mut row = J::obj().with("path", path.display().to_string()).with("shown", shown(path, folder)).with("kind", kind).with("about", about).with("there", text.is_some());
+    let unread = if text.is_none() { unread(path) } else { None };
+    let mut row = J::obj().with("path", path.display().to_string()).with("shown", shown(path, folder)).with("kind", kind).with("about", unread.unwrap_or(about)).with("there", text.is_some() || unread.is_some());
     if let Some(text) = text {
         row.set("lines", text.lines().count());
     }
@@ -370,6 +381,9 @@ fn change_file(path: &Path, folder: &Path, homes: &Homes, listed: &[PathBuf], ch
         let before = now_in(&real)?;
         let text = std::str::from_utf8(before.as_deref().unwrap_or_default()).map_err(|_| format!("{} is not text, so it was not changed.", homely(&real)))?;
         let after = change(text)?;
+        if after.len() as u64 > MOST {
+            return Err(format!("{} would be too large to be read here again, so it was not changed.", homely(&real)));
+        }
         // A file of more than one name (CLAUDE.md and AGENTS.md as one) is
         // written where it is: one put in its place would part the names.
         if std::fs::metadata(&real).is_ok_and(|m| std::os::unix::fs::MetadataExt::nlink(&m) > 1) {
@@ -1113,5 +1127,31 @@ mod tests {
         write(own.join("config.toml"), "[plugins.\"tester@market\"]\nenabled = false\n");
         assert!(hooks("codex").is_empty());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A line is added to no file that could not be read here any more, and one
+    /// that is too large, or shut, is not told as one that is not made yet.
+    #[test]
+    fn what_it_should_remember_goes_into_a_file_that_is_read_again_alone() {
+        let folder = std::env::temp_dir().join(format!("ms-holds-large-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let homes = Homes { claude: None, codex: None, managed: folder.join("none") };
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("AGENTS.md");
+        let (place, name) = (folder.to_str().unwrap(), path.to_str().unwrap());
+        let told = || memory("codex", place, &homes).unwrap().arr("files")[0].clone();
+        let says = |told: &J| (told.flag("there"), told.str("about").unwrap().to_owned(), told.num("lines"));
+        assert_eq!(says(&told()), (false, "Shared with the project".into(), None));
+        let full = "x".repeat(MOST as usize - 15);
+        std::fs::write(&path, &full).unwrap();
+        remember("codex", place, &homes, name, "Test first").unwrap();
+        assert_eq!(says(&told()), (true, "Shared with the project".into(), Some(2.0)));
+        let held = std::fs::read(&path).unwrap();
+        let why = remember("codex", place, &homes, name, "Test first").unwrap_err();
+        assert!(why.ends_with("AGENTS.md would be too large to be read here again, so it was not changed."), "{why}");
+        assert!(std::fs::read(&path).unwrap() == held);
+        std::fs::write(&path, format!("{full}{full}")).unwrap();
+        assert_eq!(says(&told()), (true, "It is too large to be read here.".into(), None));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

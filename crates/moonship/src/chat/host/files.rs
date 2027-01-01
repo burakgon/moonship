@@ -177,7 +177,10 @@ impl There {
             return;
         }
         if written != self.written {
-            self.record = kept::read(&self.agent, session);
+            // What cannot be read now is looked for again, and what was known
+            // of it stays.
+            let Ok(record) = kept::read(&self.agent, session) else { return };
+            self.record = record;
         }
         (self.written, self.times) = (written, times);
         self.parts = kept::parts(&self.folder);
@@ -232,7 +235,7 @@ impl Files {
                     if let (Ok(old), Ok(new)) = (self.name(&from), self.name(&to)) {
                         // In one that joined since, or could not be kept,
                         // there is nothing to go on with.
-                        let folders: Vec<String> = kept::read(&self.agent, &from).folders().into_iter().collect();
+                        let folders: Vec<String> = kept::read(&self.agent, &from).unwrap_or_default().folders().into_iter().collect();
                         let goes_on = self.found(&folders).into_iter().flatten().filter(|repo| repo.share(&old, &new).is_ok()).count();
                         if goes_on > 0 {
                             let _ = kept::hand_on(&self.agent, &from, &to, &stay);
@@ -300,14 +303,11 @@ impl Files {
         let (name, parts) = (self.name(&session)?, self.parts(&ways));
         let until = Instant::now() + LAST_MOST;
         let record = loop {
-            let record = kept::read(&self.agent, &session);
-            if kept::whole(&told, &record, &parts) {
-                break record;
+            match kept::read(&self.agent, &session) {
+                Ok(record) if kept::whole(&told, &record, &parts) => break record,
+                read if Instant::now() > until => return Err(read.err().unwrap_or_else(|| LAST.to_owned())),
+                _ => std::thread::sleep(Duration::from_millis(50)),
             }
-            if Instant::now() > until {
-                return Err(LAST.to_owned());
-            }
-            std::thread::sleep(Duration::from_millis(50));
         };
         check.map_or(Ok(()), |check| (check.0)())?;
         let ready = |repo: &Repo, n: usize| repo.taking_back(&name, &kept::works(&told, &record, &parts[n], first)?, &what);

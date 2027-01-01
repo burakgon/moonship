@@ -386,9 +386,12 @@ pub fn sweep() {
         return;
     }
     // All that is kept is read only where its agent has one no longer.
-    let named = std::cell::LazyCell::new(|| named(&super::journal::folders(), &crate::conversations::records_of_claude(&others)));
+    let named = std::cell::LazyCell::new(|| named(&super::journal::folders(), &crate::conversations::records_of_claude(&others)?));
     for state in states() {
-        sweep_in(&state, |agent, session| crate::conversations::find(agent, session, &others).is_some() || named.contains(&format!("{agent}-{session}")));
+        sweep_in(&state, |agent, session| match crate::conversations::find(agent, session, &others) {
+            Some(_) => Some(true),
+            None => named.as_ref().map(|named| named.contains(&format!("{agent}-{session}"))),
+        });
     }
 }
 
@@ -396,38 +399,51 @@ pub fn sweep() {
 /// to do with, by their names: each chat's own, from the journals in `chats`,
 /// and all that these and the `records` of Claude Code name, as one that went
 /// on as a copy shows the pages of the one it was. An agent lets go of what it
-/// keeps by itself, and a tab that stays open has its journal for ever.
-fn named(chats: &[PathBuf], records: &[PathBuf]) -> HashSet<String> {
+/// keeps by itself, and a tab that stays open has its journal for ever. None
+/// where one of them cannot be read now: nobody knows then what it names.
+fn named(chats: &[PathBuf], records: &[PathBuf]) -> Option<HashSet<String>> {
     let mut all = HashSet::new();
     fn gather(text: &str, all: &mut HashSet<String>) {
         let mark = format!("/{FOLDER}/");
         let after = text.match_indices(&mark).filter_map(|(at, _)| text[at + mark.len()..].split_once('/'));
         all.extend(after.map(|(of, _)| of).filter(|of| plain(of)).map(str::to_owned));
     }
-    let journals = chats.iter().flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten()).map(|file| file.path());
-    for journal in journals.filter(|path| path.extension().is_some_and(|is| is == "jsonl")) {
+    /// What was read: nothing of what is not there, or went meanwhile.
+    fn there<T: Default>(read: std::io::Result<T>) -> Option<T> {
+        match read {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(T::default()),
+            read => read.ok(),
+        }
+    }
+    let mut journals: Vec<PathBuf> = Vec::new();
+    for folder in chats {
+        journals.extend(there(std::fs::read_dir(folder).and_then(|all| all.map(|file| Ok(file?.path())).collect::<std::io::Result<Vec<_>>>()))?);
+    }
+    for journal in journals.iter().filter(|path| path.extension().is_some_and(|is| is == "jsonl")) {
         let mut agent = String::new();
-        let _ = super::journal::walk(&journal, |line, text| {
+        there(super::journal::walk(journal, |line, text| {
             if let super::journal::Line::Head(head) = &line {
                 agent = head.str("agent").map_or(std::mem::take(&mut agent), str::to_owned);
                 all.extend(head.str("session").map(|session| format!("{agent}-{session}")));
             }
             gather(text, &mut all);
             true
-        });
+        }))?;
     }
     for record in records {
-        let Ok(record) = File::open(record) else { continue };
+        let Some(record) = there(File::open(record).map(Some))? else { continue };
         let (mut lines, mut line) = (std::io::BufReader::with_capacity(256 << 10, record), Vec::new());
-        while lines.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+        while lines.read_until(b'\n', &mut line).ok()? > 0 {
             gather(&String::from_utf8_lossy(&line), &mut all);
             line.clear();
         }
     }
-    all
+    Some(all)
 }
 
-fn sweep_in(state: &Path, kept: impl Fn(&str, &str) -> bool) {
+/// Goes through the folders nobody saw for long: one that is `kept` stays, and
+/// so does one of which that cannot be told today.
+fn sweep_in(state: &Path, kept: impl Fn(&str, &str) -> Option<bool>) {
     let all = state.join(FOLDER);
     let Some(entries) = own(&all).then(|| std::fs::read_dir(&all).ok()).flatten() else { return };
     for entry in entries.flatten() {
@@ -437,11 +453,11 @@ fn sweep_in(state: &Path, kept: impl Fn(&str, &str) -> bool) {
             continue;
         }
         let Some((agent, session)) = name.to_str().and_then(|name| super::known().find_map(|agent| Some((agent, name.strip_prefix(agent)?.strip_prefix('-')?)))) else { continue };
-        if kept(agent, session) {
+        match kept(agent, session) {
             // Asked again in a month.
-            let _ = File::open(entry.path()).and_then(|folder| folder.set_modified(SystemTime::now()));
-        } else {
-            let _ = std::fs::remove_dir_all(entry.path());
+            Some(true) => drop(File::open(entry.path()).and_then(|folder| folder.set_modified(SystemTime::now()))),
+            Some(false) => drop(std::fs::remove_dir_all(entry.path())),
+            None => {}
         }
     }
 }
@@ -480,6 +496,40 @@ mod tests {
     }
 
     const SESSION: &str = "0b9f7c1e-1111-4222-8333-444455556666";
+
+    /// The journal alone names it, and cannot be read for a while: nor can the
+    /// folder it is in, or a record of Claude Code's.
+    #[test]
+    fn a_page_stays_as_long_as_nobody_can_tell_whether_it_is_still_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let lab = lab("unread");
+        let folder = made(&lab.0, "claude", SESSION).unwrap();
+        let page = folder.join("map.html");
+        std::fs::write(&page, "map").unwrap();
+        let old = || File::open(&folder).unwrap().set_modified(SystemTime::now() - KEPT - Duration::from_secs(10)).unwrap();
+        let chats = [lab.0.join("chats"), lab.0.join("none")];
+        std::fs::create_dir_all(&chats[0]).unwrap();
+        let journal = chats[0].join("0123456789abcdef0123456789abcdef.jsonl");
+        std::fs::write(&journal, format!("{{\"agent\":\"claude\",\"session\":\"{SESSION}\"}}\n")).unwrap();
+        let record = lab.0.join("record.jsonl");
+        std::fs::write(&record, "{}\n").unwrap();
+        let swept = || {
+            old();
+            let named = named(&chats, &[record.clone(), lab.0.join("went.jsonl")]);
+            sweep_in(&lab.0, |agent, session| named.as_ref().map(|named| named.contains(&format!("{agent}-{session}"))));
+            named.is_some()
+        };
+        for shut in [&journal, &chats[0], &record] {
+            let mode = shut.metadata().unwrap().permissions();
+            std::fs::set_permissions(shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let told = swept();
+            std::fs::set_permissions(shut, mode).unwrap();
+            assert!(!told && page.exists(), "{}", shut.display());
+        }
+        assert!(swept() && page.exists());
+        std::fs::remove_file(&journal).unwrap();
+        assert!(swept() && !page.exists());
+    }
 
     #[test]
     fn a_conversation_has_a_folder_of_its_own_for_its_owner_alone() {
@@ -685,7 +735,7 @@ mod tests {
         std::fs::create_dir(lab.0.join("elsewhere")).unwrap();
         std::os::unix::fs::symlink(lab.0.join("elsewhere"), lab.0.join("visuals/claude-linked")).unwrap();
         let sweep = || {
-            sweep_in(&lab.0, |agent, session| (agent, session) == ("claude", "kept"));
+            sweep_in(&lab.0, |agent, session| Some((agent, session) == ("claude", "kept")));
             all.map(|(agent, session, _)| lab.0.join(format!("visuals/{agent}-{session}")).exists())
         };
         assert_eq!(sweep(), [true, false, true, false, true]);
@@ -714,7 +764,7 @@ mod tests {
         // One of Claude Code's own, begun as a copy of one it let go of.
         let record = theirs.join("copy.jsonl");
         std::fs::write(&record, "{\"input\":{\"file_path\":\"/home/ada/.local/state/moonship/visuals/claude-copied/map.html\"}}\n{\"text\":\"/visuals/../x and /visuals/claude-cut").unwrap();
-        let mut all: Vec<String> = named(&[chats, lab.0.join("nowhere")], &[record, theirs.join("gone.jsonl")]).into_iter().collect();
+        let mut all: Vec<String> = named(&[chats, lab.0.join("nowhere")], &[record, theirs.join("gone.jsonl")]).unwrap().into_iter().collect();
         all.sort();
         assert_eq!(all, ["claude-before", "claude-copied", "claude-first", "claude-second", "codex-first"]);
     }

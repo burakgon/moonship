@@ -440,7 +440,7 @@ fn a_chat_closed_in_a_turn_leaves_nothing_keeping_the_computer_awake() {
 
 /// A conversation is let go 30 days after its tab closed, with its files;
 /// never while a program has it, nor while the layout kept for a reboot
-/// names its tab (review F13).
+/// names its tab (review F13). Its folder has the time a tab had it last.
 #[test]
 fn a_conversation_goes_thirty_days_after_its_tab_closed_and_never_while_its_tab_stands() {
     let ms = Moonship::new();
@@ -464,8 +464,13 @@ fn a_conversation_goes_thirty_days_after_its_tab_closed_and_never_while_its_tab_
     let (_, recent_journal) = journal_of(&recent);
     ms.ok(&["close", &recent]);
     let month_ago = std::time::SystemTime::now() - Duration::from_secs(40 * 24 * 60 * 60);
+    let long_ago = |journal: &std::path::Path| {
+        for path in [journal.to_owned(), journal.with_extension("")].iter().filter(|path| path.exists()) {
+            std::fs::File::open(path).unwrap().set_modified(month_ago).unwrap();
+        }
+    };
     for journal in [&closed_journal, &standing_journal, &saved_journal] {
-        std::fs::File::options().append(true).open(journal).unwrap().set_modified(month_ago).unwrap();
+        long_ago(journal);
     }
     // The Core sweeps as it starts: the one with a program and the closed one,
     // then after a reboot the one the kept layout names.
@@ -478,7 +483,7 @@ fn a_conversation_goes_thirty_days_after_its_tab_closed_and_never_while_its_tab_
     assert!(!chats.join(&closed_chat).exists());
     assert!(standing_journal.exists() && recent_journal.exists());
     ms.reboot();
-    std::fs::File::options().append(true).open(&saved_journal).unwrap().set_modified(month_ago).unwrap();
+    long_ago(&saved_journal);
     ms.ok(&["layout"]);
     std::thread::sleep(Duration::from_millis(500));
     assert!(saved_journal.exists() && standing_journal.exists(), "a tab of the kept layout lost its conversation");

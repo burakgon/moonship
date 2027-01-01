@@ -95,7 +95,8 @@ impl Talk {
     /// The note of a going back to before `message` that Undo undoes, and
     /// what is kept of it until a message goes.
     pub fn note_of_back(&mut self, message: &J, files: Option<&Files>) {
-        let record = self.back_note(message, files);
+        let record = self.back_record(message, files);
+        self.put_back_note(&record);
         self.set_head("rewound", record);
     }
 

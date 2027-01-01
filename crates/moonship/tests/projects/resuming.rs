@@ -740,3 +740,27 @@ fn a_chat_had_through_a_profile_opens_again_through_it() {
     until(|| new().is_some_and(|head| head.contains(r#""agent":"gemini""#) && head.contains(r#""through":"gemini@work""#)));
     host.ok(&["close", &begun]);
 }
+
+/// What was left open in one that cannot go on is settled by the program that
+/// can: once its first line is mended, or by a later version.
+#[test]
+fn a_chat_that_cannot_be_opened_is_left_as_it_is() {
+    let host = Host::new();
+    let folder = host.0.join("state/chats");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("{HERE}.jsonl"));
+    let rest = concat!(
+        "{\"session\":\"s1\"}\n",
+        "{\"id\":\"i1\",\"kind\":\"user\",\"at\":1,\"key\":\"k1\",\"text\":\"Start\",\"state\":\"sending\"}\n",
+        "{\"id\":\"t1\",\"kind\":\"turn\",\"at\":2,\"began\":1}\n",
+        "{\"id\":\"a1\",\"kind\":\"ask\",\"at\":3,\"of\":\"allow\",\"state\":\"open\"}\n",
+        "{\"id\":\"a1\",\"kind\":\"ask\",\"at\":3,\"of\":\"al",
+    );
+    for (first, says) in [("{\"agent\":\"clau\0e\"}\n", "The first line of this conversation is damaged"), ("{\"agent\":\"later\"}\n", "cannot go on with a chat with later")] {
+        let original = format!("{first}{rest}");
+        fs::write(&path, &original).unwrap();
+        let why = host.fails(&["chat", "--open", HERE]);
+        assert!(why.contains(says), "{why}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+}

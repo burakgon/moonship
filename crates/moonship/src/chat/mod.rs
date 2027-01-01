@@ -614,6 +614,18 @@ fn as_it_is_now(env: &[std::ffi::CString]) -> Result<(), String> {
     Err(format!("This chat could not begin with its agent ({}).", crate::sys::exec(&program, &argv, env)))
 }
 
+/// Whether this version can go on with the chat of this head: asked before
+/// anything of it is settled, so that one which cannot is left as it is.
+fn goes_on(head: &J) -> Result<(), String> {
+    match head.str("agent") {
+        Some("claude" | "codex" | "pi") => Ok(()),
+        _ if head.flag("play") => Ok(()),
+        Some(agent) if drive::acp::Acp::agent(agent).is_some() => Ok(()),
+        Some(agent) => Err(format!("Moonship {} cannot go on with a chat with {agent}", version!())),
+        None => Err("The first line of this conversation is damaged, so its agent is not known. Nothing in it was changed.".into()),
+    }
+}
+
 /// The program of a chat's Terminal.
 fn program(start: Start) -> Result<(), String> {
     drive::process::takes_over();
@@ -664,8 +676,10 @@ fn program(start: Start) -> Result<(), String> {
             if !journal::valid(chat) {
                 return Err(format!("{chat} is no chat: one is 32 hexadecimal digits"));
             }
+            let head = journal::head_now(chat);
+            head.as_ref().map_or(Ok(()), goes_on)?;
             // Its agent is another than the one its Terminal was made for.
-            if let Some((folder, profile)) = journal::had_through(chat)
+            if let Some((folder, profile)) = head.as_ref().and_then(journal::had_through)
                 && let Some(env) = host::environment_of(&profile, &folder)
             {
                 as_it_is_now(&env)?;
@@ -779,8 +793,7 @@ fn program(start: Start) -> Result<(), String> {
                     }
                     Box::new(acp)
                 }
-                Some(agent) => return Err(format!("Moonship {} cannot go on with a chat with {agent}", version!())),
-                None => return Err("this conversation names no agent".into()),
+                _ => return Err(goes_on(&talk.head).err().unwrap_or_default()),
             };
             (talk, driver)
         }

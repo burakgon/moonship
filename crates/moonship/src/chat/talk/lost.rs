@@ -65,7 +65,8 @@ pub(super) fn restarted_since(began: f64) -> bool {
 
 impl Talk {
     /// Whether the journal has to have step `item` though it goes on: it
-    /// works in the background from now on.
+    /// works in the background from now on. Its head knows that first, as
+    /// nobody would end a step that the head does not name.
     pub(super) fn begins_to_work(&mut self, item: &J) -> bool {
         let id = item.str("id").unwrap_or_default();
         let works = item.str("kind") == Some("step") && item.str("state") == Some("doing") && item.flag("background") && item.get("in").is_none();
@@ -74,6 +75,7 @@ impl Talk {
         }
         self.lost.works.push(id.to_owned());
         self.lost.stale = true;
+        self.keep_works();
         true
     }
 
@@ -102,10 +104,15 @@ impl Talk {
     /// and what worked in its background then. The turn that was open began
     /// at `turn`.
     pub(super) fn find_lost(&mut self, turn: Option<f64>) {
-        // Those of the turn that the agent's own record told of, too.
+        // Those of the turn that the agent's own record told of, too, and those
+        // that a program of before wrote down and had not in its head yet.
         let mut ids: Vec<String> = self.head.arr(WORKS).iter().filter_map(J::as_str).map(str::to_owned).collect();
-        let more = std::mem::take(&mut self.lost.works).into_iter().filter(|id| !ids.contains(id)).collect::<Vec<_>>();
-        ids.extend(more);
+        let written = self.entries.iter().filter(|entry| entry.kind == "step" && entry.item.is_some()).map(|entry| entry.id.clone());
+        for id in std::mem::take(&mut self.lost.works).into_iter().chain(written) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
         let works: Vec<J> = ids.iter().filter_map(|id| self.item(id)).filter(|item| item.str("state") == Some("doing")).collect();
         let began = turn.or_else(|| works.iter().filter_map(|item| item.num("began")).reduce(f64::max));
         self.lost.cause = match began {
@@ -113,17 +120,18 @@ impl Talk {
             Some(began) if self.head.num(CLOSED).is_some_and(|at| at >= began) => Some(Cause::Closed),
             _ => None,
         };
-        for key in [WORKS, CLOSED] {
-            if self.head.get(key).is_some_and(|value| *value != J::Null) {
-                self.set_head(key, J::Null);
-            }
-        }
         let ids: Vec<String> = works.iter().filter_map(|item| item.str("id").map(str::to_owned)).collect();
         for mut item in works {
             item.remove("stop");
             self.put(item.with("state", "stopped"));
         }
         self.lose(&ids, turn.is_some());
+        // Only now: a program that ends before that leaves them to the next.
+        for key in [WORKS, CLOSED] {
+            if self.head.get(key).is_some_and(|value| *value != J::Null) {
+                self.set_head(key, J::Null);
+            }
+        }
     }
 
     /// The Terminal of this chat is closed now: whoever opens it again reads

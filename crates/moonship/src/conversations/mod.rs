@@ -443,9 +443,11 @@ fn find_in(agent: &'static Agent, home: &Path, profile: &str, id: &str) -> Optio
 }
 
 /// Every file Claude Code keeps a conversation in: in its usual folder, then
-/// in `others`.
-pub fn records_of_claude(others: &[Elsewhere]) -> Vec<PathBuf> {
-    places(others).into_iter().filter(|(of, ..)| of.name == "claude").filter_map(|(_, home, _)| home).flat_map(|home| claude::records(&home)).collect()
+/// in `others`. None where one of these cannot be looked into now.
+pub fn records_of_claude(others: &[Elsewhere]) -> Option<Vec<PathBuf>> {
+    let homes = places(others).into_iter().filter(|(of, ..)| of.name == "claude").filter_map(|(_, home, _)| home);
+    let all: Option<Vec<Vec<PathBuf>>> = homes.map(|home| claude::records(&home)).collect();
+    Some(all?.into_iter().flatten().collect())
 }
 
 /// Whether `agent` keeps the conversation `id` in its folder `home`, and then

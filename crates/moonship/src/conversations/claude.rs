@@ -8,6 +8,7 @@
 use super::{Conversation, Held, Memo, MOST, Told};
 use crate::chat::js::J;
 use std::collections::HashSet;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// How much of a file's beginning is looked through for its folder and the
@@ -49,10 +50,15 @@ pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conv
         .collect()
 }
 
-/// Every file it keeps a conversation in, whoever said something there.
-pub(super) fn records(home: &Path) -> Vec<PathBuf> {
-    let within = |folder: &Path| std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
-    within(&home.join("projects")).flat_map(|folder| within(&folder).collect::<Vec<_>>()).filter(|path| path.extension().is_some_and(|is| is == "jsonl")).collect()
+/// Every file it keeps a conversation in, whoever said something there: none
+/// where a folder of them cannot be read now.
+pub(super) fn records(home: &Path) -> Option<Vec<PathBuf>> {
+    let within = |folder: &Path| match std::fs::read_dir(folder).and_then(|all| all.map(|entry| Ok(entry?.path())).collect()) {
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Some(Vec::new()),
+        all => all.ok(),
+    };
+    let folders: Option<Vec<Vec<PathBuf>>> = within(&home.join("projects"))?.iter().map(|folder| within(folder)).collect();
+    Some(folders?.into_iter().flatten().filter(|path| path.extension().is_some_and(|is| is == "jsonl")).collect())
 }
 
 /// What it says of itself, if it is one to offer: a person said something in

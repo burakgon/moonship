@@ -10,7 +10,7 @@
 use super::js::J;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 /// Where conversations are kept: beside the restore file, which tests
@@ -79,48 +79,78 @@ const ENDS: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Lets go of conversations whose tab closed more than 30 days ago, with
 /// their files: never one a program holds (its lock), nor one `saved` names
-/// (the layout kept for a reboot, which may not be brought back yet). The
-/// last line written is when its tab last had it. Files that outlived theirs
-/// (`give_back`) go as long after it. A copy that was opened and shut again
-/// goes after a day.
+/// (`restore::waits::all_said`). Files that outlived theirs (`give_back`) go as
+/// long after it. A copy that was opened and shut again goes after a day.
 pub fn sweep(saved: &[u8]) {
     for folder in folders() {
         sweep_in(&folder, saved);
     }
 }
 
+/// The conversation at `path` is in a tab now, whether or not anything is
+/// written in it: its 30 days begin anew. The folder of its files has the time
+/// of that, as the lists tell by its own when something was last said in it.
+pub fn in_a_tab(path: &Path) {
+    let files = path.with_extension("");
+    let _ = super::unsent::folder(&files);
+    let _ = File::open(&files).and_then(|files| files.set_modified(std::time::SystemTime::now()));
+}
+
+/// How long ago the conversation at `path` was last of use: a line written in
+/// it, a draft or a file put beside it, or a tab that had it. None where that
+/// cannot be told.
+fn age(path: &Path) -> Option<std::time::Duration> {
+    let written = path.metadata().and_then(|meta| meta.modified()).ok()?;
+    let last = match path.with_extension("").metadata() {
+        Ok(files) => written.max(files.modified().ok()?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => written,
+        Err(_) => return None,
+    };
+    last.elapsed().ok()
+}
+
 /// Whether the journal at `path` is one of a copy in which nothing came about
-/// since it began, with nothing in its field either, which is kept `beside` it.
-fn unused(path: &Path, beside: &Path) -> bool {
+/// since it began, with nothing in its field either, which is kept beside it.
+fn unused(path: &Path) -> bool {
     let copy = |head: J| matches!(head.get("from"), Some(J::Obj(_))) && head.str("draft").is_none_or(str::is_empty);
-    head(path).is_some_and(copy) && !beside.join("draft.json").exists() && super::kin::unused(path)
+    head(path).is_some_and(copy) && gone(&path.with_extension("").join("draft.json")) && super::kin::unused(path)
+}
+
+/// Whether nothing is at `path`, for sure.
+fn gone(path: &Path) -> bool {
+    path.try_exists().is_ok_and(|there| !there)
 }
 
 fn sweep_in(folder: &Path, saved: &[u8]) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
-    let now = std::time::SystemTime::now();
     for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| now.duration_since(at).ok());
-        let old = age.is_some_and(|age| age > KEPT);
-        if old && valid(&name) && !folder.join(format!("{name}.jsonl")).exists() {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-        let Some(chat) = name.strip_suffix(".jsonl").filter(|c| valid(c)) else { continue };
-        let goes = old || age.is_some_and(|age| age > UNUSED) && unused(&entry.path(), &folder.join(chat));
-        if !goes || saved.windows(chat.len()).any(|w| w == chat.as_bytes()) {
+        let (name, path) = (entry.file_name().to_string_lossy().into_owned(), entry.path());
+        if valid(&name) {
+            let old = entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT));
+            if old && gone(&folder.join(format!("{name}.jsonl"))) {
+                let _ = std::fs::remove_dir_all(path);
+            }
             continue;
         }
-        // In use: a program has it open.
-        let Ok(file) = File::open(entry.path()) else { continue };
-        if !crate::sys::try_lock(&file).unwrap_or(false) {
+        let Some(chat) = name.strip_suffix(".jsonl").filter(|c| valid(c)) else { continue };
+        if saved.windows(chat.len()).any(|w| w == chat.as_bytes()) || held_at(&path) {
+            in_a_tab(&path);
+            continue;
+        }
+        let goes = || age(&path).is_some_and(|age| age > KEPT || age > UNUSED && unused(&path));
+        if !goes() {
+            continue;
+        }
+        // Nobody has it, nor had it since it was looked at.
+        let Ok(file) = File::open(&path) else { continue };
+        if !crate::sys::try_lock(&file).unwrap_or(false) || !goes() {
             continue;
         }
         // Its checkpoints go with it (0.29), from the repository of the
         // folder its head names and from each other its turns tell of.
-        forget_checkpoints(chat, &repositories(&entry.path()));
+        forget_checkpoints(chat, &repositories(&path));
         let _ = std::fs::remove_dir_all(folder.join(chat));
-        let _ = std::fs::remove_file(entry.path());
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -253,17 +283,24 @@ pub fn give_back(chat: &str) {
     }
 }
 
-/// The folder chat `chat` works in and the profile its agent is had through,
-/// where that is another than its agent's own or another agent went on in it.
-pub fn had_through(chat: &str) -> Option<(String, String)> {
+/// The head of chat `chat` with every later change to it, read beside its
+/// program and without changing anything: none where it cannot be read.
+pub fn head_now(chat: &str) -> Option<J> {
     let mut head = J::obj();
     walk(&find(&folders(), chat)?, |line, _| {
         if let Line::Head(change) = line {
-            change.members().iter().filter(|(key, _)| matches!(key.as_str(), "folder" | "as" | "through")).for_each(|(key, value)| head.set(key, value.clone()));
+            change.members().iter().for_each(|(key, value)| head.set(key, value.clone()));
         }
         true
     })
     .ok()?;
+    Some(head)
+}
+
+/// The folder the chat of this head works in and the profile its agent is had
+/// through, where that is another than its agent's own or another agent went on
+/// in it.
+pub fn had_through(head: &J) -> Option<(String, String)> {
     Some((head.str("folder")?.to_owned(), head.str("as").or(head.str("through"))?.to_owned()))
 }
 
@@ -434,6 +471,11 @@ impl Journal {
     pub fn open(path: &Path) -> io::Result<(Journal, J, Vec<Seen>)> {
         let mut file = OpenOptions::new().read(true).append(true).open(path)?;
         lock(&file)?;
+        // Whoever had it until now may have let go of it: what is written in a
+        // file without a name is found by nobody.
+        if file.metadata()?.ino() != path.metadata()?.ino() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         // A line the last program did not finish writing is no line.
@@ -735,6 +777,56 @@ mod tests {
         assert_eq!(there, [false, true, true]);
     }
 
+    /// Its last line may be much older than its tab, which closed a moment ago.
+    #[test]
+    fn a_conversation_goes_a_month_after_its_tab_closed_however_old_its_last_line_is() {
+        let folder = std::env::temp_dir().join(format!("ms-journal-idle-{}", new_id().unwrap()));
+        let ago = |days: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+        let aged = |path: &Path, days: u64| File::open(path).unwrap().set_modified(ago(days)).unwrap();
+        let [open, named, draft, left] = ["a", "b", "c", "d"].map(|letter| folder.join(format!("{}.jsonl", letter.repeat(32))));
+        let made = |path: &Path| {
+            let journal = Journal::create(path, &J::obj().with("agent", "antigravity")).unwrap();
+            aged(path, 40);
+            journal
+        };
+        let held = made(&open);
+        [&named, &draft, &left].into_iter().for_each(|path| drop(made(path)));
+        let there = || [&open, &named, &draft, &left].map(|path| path.exists());
+        // Words that were written today and sent to nobody.
+        std::fs::create_dir(draft.with_extension("")).unwrap();
+        std::fs::write(draft.with_extension("").join("draft.json"), r#"{"text":"written today"}"#).unwrap();
+        sweep_in(&folder, "b".repeat(32).as_bytes());
+        assert_eq!(there(), [true, true, true, false]);
+        // The lists tell when something was last said in it, as before.
+        assert!(open.metadata().unwrap().modified().unwrap() < ago(39));
+        drop(held);
+        assert!(let_go(&open));
+        sweep_in(&folder, b"");
+        assert_eq!(there(), [true, true, true, false]);
+        for path in [&open, &named, &draft] {
+            aged(&path.with_extension(""), 31);
+        }
+        sweep_in(&folder, b"");
+        assert_eq!((there(), std::fs::read_dir(&folder).unwrap().count()), ([false; 4], 0));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Whoever opens it as it goes reads that it is gone, and writes nothing
+    /// that nobody would find.
+    #[test]
+    fn a_conversation_that_goes_as_it_is_opened_is_not_there() {
+        let path = std::env::temp_dir().join(format!("ms-journal-goes-{}.jsonl", new_id().unwrap()));
+        let held = Journal::create(&path, &J::obj().with("agent", "claude")).unwrap();
+        let opens = std::thread::spawn({
+            let path = path.clone();
+            move || Journal::open(&path).map(|_| ())
+        });
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        std::fs::remove_file(&path).unwrap();
+        drop(held);
+        assert_eq!(opens.join().unwrap().unwrap_err().kind(), io::ErrorKind::NotFound);
+    }
+
     #[test]
     fn a_copy_that_was_opened_and_shut_again_goes_a_day_after_it() {
         const ABOVE: &str = "{\"id\":\"i1\",\"kind\":\"user\",\"at\":1,\"text\":\"Hi\"}\n";
@@ -926,6 +1018,8 @@ mod review_tests {
         let said = unsent(&chat).unwrap();
         assert_eq!(said.iter().map(|item| item.str("text").unwrap()).collect::<Vec<_>>(), ["one two", "failed", "kept"]);
         drop(j);
+        // A program that another test starts has it until it runs.
+        assert!(let_go(&folder.join(format!("{chat}.jsonl"))));
         forget(&chat);
         assert_eq!(unsent(&chat), None);
     }
