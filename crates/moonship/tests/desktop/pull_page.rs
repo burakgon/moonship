@@ -2301,3 +2301,74 @@ fn a_saved_view_renamed_and_then_cancelled_stays_as_it_was() {
     app.click("pulls button Cancel");
     until(|| views_are(&mut app, &["alex"]));
 }
+
+/// The Pull Requests page in a window opened anew, and the names of its views
+/// as their file has them.
+fn views_after_a_restart(host: &Client, app: App, size: &str) -> (String, String) {
+    drop(app);
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask(size);
+    app.ask("focus in");
+    until(|| app.scene().lines().any(|line| line == "projects-ready"));
+    app.ask("command 121");
+    see(&mut app, "\npulls row #128 ");
+    let shown: Vec<String> = app.scene().lines().filter(|line| line.starts_with("pulls view-")).map(str::to_owned).collect();
+    (shown.join("\n"), String::from_utf8_lossy(&std::fs::read(host.0.join("state/restore.pull-views")).unwrap_or_default()).into_owned())
+}
+
+/// The field takes a name of eighty letters. So does what reads it again, also
+/// where a letter is more than one byte.
+#[test]
+fn a_saved_view_with_a_cyrillic_name_is_there_after_a_restart() {
+    const NAME: &str = "Ждут моей проверки в проектах Орбита и Атлас";
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    app.click("pulls picker-author");
+    app.choose("sam");
+    save_view(&mut app, NAME);
+    until(|| app.scene().lines().any(|line| line.starts_with("pulls view-0 ") && line.ends_with(NAME)));
+    let (shown, kept) = views_after_a_restart(&host, app, "resize 1736 1133");
+    assert!(shown.contains(NAME), "{} letters, {} bytes. Shown after a restart: {shown:?}. Its file: {kept}", NAME.chars().count(), NAME.len());
+}
+
+/// One byte of the file of the saved views is no text. What it has is not
+/// written over by the next view that is saved.
+#[test]
+fn saved_views_that_cannot_be_read_are_not_written_over() {
+    let host = Client::new();
+    std::fs::create_dir_all(host.0.join("state")).unwrap();
+    let mut file = br#"{"version":1,"views":[{"name":"Waiting for me","filter":"review","search":"","project":null,"label":null,"author":null,"sort":"oldest"},{"name":"Sams","filter":"open","search":"renderer","project":null,"label":null,"author":"sam","sort":"ready"},{"name":"X","filter":"open","search":"","sort":"ready"}]}"#.to_vec();
+    let at = file.windows(4).position(|four| four == br#":"X""#).unwrap() + 2;
+    file[at] = 0xff;
+    std::fs::write(host.0.join("state/restore.pull-views"), file).unwrap();
+    let mut app = pulls_of_orbit(&host);
+    let before: Vec<String> = app.scene().lines().filter(|line| line.starts_with("pulls view-")).map(str::to_owned).collect();
+    app.click("pulls picker-author");
+    app.choose("sam");
+    save_view(&mut app, "New");
+    until(|| app.scene().lines().any(|line| line.starts_with("pulls view-") && line.ends_with(" New")));
+    let (shown, kept) = views_after_a_restart(&host, app, "resize 1736 1133");
+    assert!(kept.contains("Waiting for me") && kept.contains("Sams"), "shown with the bad byte: {before:?}; after one more was saved: {shown:?}; the file: {kept}");
+}
+
+/// The page takes one more view whatever their number. So does what reads
+/// them again.
+#[test]
+fn a_thirty_first_saved_view_is_there_after_a_restart() {
+    let host = Client::new();
+    std::fs::create_dir_all(host.0.join("state")).unwrap();
+    // Each has its tab in a window as wide as that.
+    const WIDE: &str = "resize 3800 1133";
+    let views: Vec<String> = (1..=30).map(|n| format!(r#"{{"name":"{n}","filter":"open","search":"w{n}","project":null,"label":null,"author":null,"sort":"ready"}}"#)).collect();
+    std::fs::write(host.0.join("state/restore.pull-views"), format!(r#"{{"version":1,"views":[{}]}}"#, views.join(","))).unwrap();
+    let mut app = pulls_of_orbit(&host);
+    app.ask(WIDE);
+    see(&mut app, "\npulls picker-author ");
+    app.click("pulls picker-author");
+    app.choose("sam");
+    save_view(&mut app, "One more");
+    until(|| String::from_utf8_lossy(&std::fs::read(host.0.join("state/restore.pull-views")).unwrap_or_default()).contains("One more"));
+    let here = app.scene().lines().filter(|line| line.starts_with("pulls view-")).count();
+    let (shown, kept) = views_after_a_restart(&host, app, WIDE);
+    assert!(shown.contains("One more"), "{here} views on the page before, {} after a restart, {} in the file", shown.lines().count(), kept.matches("\"name\"").count());
+}

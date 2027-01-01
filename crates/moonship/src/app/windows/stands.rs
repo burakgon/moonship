@@ -59,7 +59,7 @@ impl Stands {
     }
 
     /// What a later version adds at the end is left unread.
-    fn of_line(line: &str) -> Option<Stands> {
+    pub fn of_line(line: &str) -> Option<Stands> {
         let Kind::Array(words) = json::parse(line)?.kind else { return None };
         let words: Vec<&str> = words.iter().map(|word| word.as_str()).collect::<Option<_>>()?;
         let [computer, kind, of, list, width, panel, panel_width, front, name, keeper, workspace, tab, pane, ..] = words[..] else { return None };
@@ -90,7 +90,7 @@ pub fn text(windows: &[Stands]) -> String {
     }
 }
 
-/// What the text tells. A line that says nothing is left out.
+#[cfg(test)]
 pub fn read(text: &str) -> Vec<Stands> {
     text.lines().filter_map(Stands::of_line).collect()
 }

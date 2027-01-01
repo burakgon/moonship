@@ -731,10 +731,10 @@ pub struct List {
     drawers: Vec<Drawer>,
     /// The projects whose rows are in sight, by their places.
     opened: HashSet<(usize, usize)>,
-    /// When it was taken last, and what a hand did to the drawers as it was
-    /// kept last.
+    /// When it was taken last, and what the disk has of what a hand did to the
+    /// drawers.
     taken: u64,
-    kept: String,
+    kept: crate::app::kept::Lines,
     pub(super) places: Vec<Place>,
     scroll: f64,
     most: f64,
@@ -771,7 +771,7 @@ impl Default for List {
             drawers: Vec::new(),
             opened: HashSet::new(),
             taken: 0,
-            kept: String::new(),
+            kept: Default::default(),
             places: Vec::new(),
             scroll: 0.,
             most: 0.,

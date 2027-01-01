@@ -12,6 +12,7 @@ mod stands;
 pub use stands::{InFront, Stands};
 
 use super::connection::{Connection, Line};
+use super::kept::Lines;
 use super::question::Tone;
 use super::sidebar::{Holds, Open, Shape};
 use super::window::{Part, Viewer};
@@ -246,6 +247,7 @@ thread_local! {
 impl Register {
     fn add(&mut self, view: View, window: Option<(Window, Line)>, computer: &str, holds: Holds, behind: bool) -> u32 {
         self.came += 1;
+        super::kept::wakes(view.waker());
         let ready = window.is_none();
         self.open.push(Known {
             number: self.came,
@@ -779,18 +781,28 @@ pub fn unsaved_of(computer: &str, root: &str) -> usize {
 /// What the disk has of the windows.
 #[derive(Default)]
 struct OnDisk {
-    /// Where, and its lock: none where nothing is kept, as of a window onto
-    /// one Terminal, or by an App opened beside the one that has the lock.
-    place: Option<(PathBuf, File)>,
-    text: String,
+    /// None are kept of a window onto one Terminal, nor by an App opened
+    /// beside the one that has the lock.
+    lines: Lines,
+    _lock: Option<File>,
     /// Since when they stand otherwise.
     changed: Option<Instant>,
+    /// The person knows that they cannot be read.
+    said: bool,
 }
 
 /// They are kept so long after a change: several come together.
 const KEPT_AFTER: Duration = Duration::from_secs(1);
 
 impl Register {
+    /// Those that could not be read at the start come back once they can be,
+    /// but for what is in front: the person went on by then.
+    fn read_again(&mut self) {
+        let Some(all) = self.kept.lines.again(Stands::of_line) else { return };
+        let open = |stands: &Stands| stands.holds == Holds::Everything || self.open.iter().any(|known| known.window.is_some() && stands.is(&known.computer, &known.holds));
+        self.returning.extend(all.into_iter().filter(|stands| !open(stands)).map(|stands| (stands, false)));
+    }
+
     /// Also those that are still to come back: the computer of one may not
     /// answer for long.
     fn to_keep(&self) -> String {
@@ -805,7 +817,8 @@ impl Register {
 /// The main one does, at each wake.
 pub fn keep(view: View) {
     let since = REGISTER.with_borrow_mut(|register| {
-        if register.kept.place.is_none() || register.to_keep() == register.kept.text {
+        register.read_again();
+        if !register.kept.lines.lacks(&register.to_keep()) {
             register.kept.changed = None;
             return None;
         }
@@ -823,16 +836,21 @@ pub fn keep(view: View) {
 /// Keeps them as they stand now: a moment after a change, and as the program
 /// is about to end.
 pub fn keep_now() {
-    let kept = REGISTER.with_borrow_mut(|register| {
+    REGISTER.with_borrow_mut(|register| {
         register.kept.changed = None;
-        let text = register.to_keep();
-        let place = register.kept.place.as_ref().filter(|_| text != register.kept.text)?.0.clone();
-        register.kept.text.clone_from(&text);
-        Some((place, text))
+        let lines = register.to_keep();
+        register.kept.lines.keep(&lines);
     });
-    if let Some((place, text)) = kept {
-        super::kept::later(&place, text.into_bytes(), None);
-    }
+}
+
+/// What is said where the windows that were open cannot be read: once.
+pub fn unread() -> Option<String> {
+    REGISTER.with_borrow_mut(|register| {
+        let why = register.kept.lines.unread().filter(|_| !register.kept.said)?;
+        let words = format!("The windows that were open could not be read ({why}): none is kept until they can be.");
+        register.kept.said = true;
+        Some(words)
+    })
 }
 
 /// The windows that were open as Moonship was closed are to be there again:
@@ -840,12 +858,12 @@ pub fn keep_now() {
 /// none of them, and keeps none of its own.
 pub fn come_back(computer: &str) {
     let Some((place, lock)) = super::kept::path("windows", &[computer]).and_then(|place| super::kept::hold(&place).map(|lock| (place, lock))) else { return };
-    let text = super::kept::get(&place).and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
-    let (main, own): (Vec<Stands>, Vec<Stands>) = stands::read(&text).into_iter().partition(|stands| stands.holds == Holds::Everything);
+    let (lines, all) = Lines::at(Some(place), Stands::of_line);
     REGISTER.with_borrow_mut(|register| {
+        register.kept = OnDisk { lines, _lock: Some(lock), ..OnDisk::default() };
+        let (main, own): (Vec<Stands>, Vec<Stands>) = all.into_iter().partition(|stands| stands.holds == Holds::Everything);
         register.had_in_front = main.into_iter().find(|main| main.computer == computer).and_then(|main| main.front);
         register.returning = own.into_iter().map(|stands| (stands, false)).collect();
-        (register.kept.place, register.kept.text) = (Some((place, lock)), text);
     });
 }
 
@@ -1145,4 +1163,85 @@ pub fn describe() -> String {
         register.open.iter().map(line).collect()
     });
     known.into_iter().map(|(view, line)| format!("{line} title {}\n", view.window_title())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::kept;
+    use super::*;
+
+    const REPO: &str = r#"["local","project","/repo","list","246","panel","320","","Repo","","","",""]"#;
+    const SITE: &str = r#"["local","workspace","w-2","away","300","by width","280","","Site","","","",""]"#;
+
+    /// Moonship starts anew, and the windows that come back are told.
+    fn started() -> Vec<String> {
+        REGISTER.with_borrow_mut(|register| *register = Register::default());
+        come_back("local");
+        back()
+    }
+
+    fn back() -> Vec<String> {
+        returning().into_iter().map(|stands| stands.name).collect()
+    }
+
+    fn in_a_folder(name: &str, test: impl FnOnce(&std::path::Path)) {
+        let folder = std::env::temp_dir().join(format!("ms-windows-{name}-{}", std::process::id()));
+        kept::TESTS.with(|own| *own.borrow_mut() = Some(folder.clone()));
+        let place = kept::path("windows", &["local"]).unwrap();
+        std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+        test(&place);
+        REGISTER.with_borrow_mut(|register| *register = Register::default());
+        kept::TESTS.with(|own| *own.borrow_mut() = None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A name cut in the middle of a letter, and a kind of window that only a
+    /// later version has: no other window is lost to them, now or later.
+    #[test]
+    fn a_line_that_says_nothing_costs_no_other_window_and_stays() {
+        in_a_folder("odd", |place| {
+            let (later, cut) = (r#"["local","screen","s-1"]"#, b"[\"local\",\"project\",\"/Caf\xc3");
+            std::fs::write(place, [REPO.as_bytes(), b"\n", later.as_bytes(), b"\n", SITE.as_bytes(), b"\n", cut].concat()).unwrap();
+            assert_eq!(started(), ["Repo", "Site"]);
+            returns_no_more("local", &Holds::Workspace("w-2".into()));
+            keep_now();
+            kept::settle();
+            let held = std::fs::read(place).unwrap();
+            assert_eq!(held, [later.as_bytes(), b"\n", cut, b"\n", REPO.as_bytes(), b"\n"].concat(), "{}", String::from_utf8_lossy(&held));
+            assert_eq!(started(), ["Repo"]);
+        });
+    }
+
+    #[test]
+    fn the_windows_are_those_before_or_those_after_wherever_the_writing_of_them_ends() {
+        kept::before_or_after(|| kept::path("windows", &["local"]).unwrap(), &format!("{REPO}\n{SITE}\n"), &format!("{REPO}\n"), || {
+            started();
+            returns_no_more("local", &Holds::Workspace("w-2".into()));
+            keep_now();
+        });
+    }
+
+    #[test]
+    fn windows_that_cannot_be_read_are_said_once_and_come_back_as_soon_as_they_can_be() {
+        in_a_folder("unread", |place| {
+            std::fs::create_dir(place).unwrap();
+            assert!(started().is_empty());
+            let said = unread().unwrap();
+            assert!(said.starts_with("The windows that were open could not be read (") && unread().is_none(), "{said}");
+            // The quit of a Moonship that knows of none leaves what is there.
+            keep_now();
+            kept::settle();
+            assert!(place.is_dir());
+            std::fs::remove_dir(place).unwrap();
+            std::fs::write(place, format!("{REPO}\n")).unwrap();
+            REGISTER.with_borrow_mut(|register| {
+                register.kept.lines.ask_now();
+                register.read_again();
+            });
+            assert_eq!(back(), ["Repo"]);
+            keep_now();
+            kept::settle();
+            assert_eq!(std::fs::read_to_string(place).unwrap(), format!("{REPO}\n"));
+        });
+    }
 }

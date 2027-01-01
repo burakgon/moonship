@@ -26,6 +26,9 @@ pub struct Told {
     /// The same of what is open there and has no row: the shells in its own
     /// folder.
     pub shells: u64,
+    /// How far the same time can come out another way at the next start, as
+    /// the clocks of two computers are measured anew.
+    pub leeway: u64,
     pub rows: Vec<Line>,
 }
 
@@ -138,6 +141,13 @@ impl Order {
         self.hands.iter()
     }
 
+    /// The same read only later: what a hand did since stays.
+    pub fn had_hands(&mut self, before: impl IntoIterator<Item = (String, Hand)>) {
+        for (key, hand) in before {
+            self.hands.entry(key).or_insert(hand);
+        }
+    }
+
     /// The person uses the window: from now on no drawer shuts under their
     /// hands.
     pub fn touch(&mut self, now: u64) {
@@ -199,7 +209,7 @@ impl Order {
     /// a while.
     fn begin(&mut self, now: u64, told: &Told, rows: &[&Line]) -> Drawer {
         let open = match self.hands.get(&told.key) {
-            Some(Hand::Shut(at)) if told.wrote <= *at => false,
+            Some(Hand::Shut(at)) if told.wrote <= at.saturating_add(told.leeway) => false,
             Some(Hand::Opened(at)) if since(*at, now) => true,
             _ => {
                 self.hands.remove(&told.key);

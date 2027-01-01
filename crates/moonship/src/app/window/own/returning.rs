@@ -6,6 +6,9 @@ use super::*;
 impl Viewer {
     pub(super) fn tend_returning(&mut self, view: View) {
         self.look_where_one_was(view);
+        if let Some(words) = windows::unread() {
+            self.toast_failed(view, words);
+        }
         for mut stands in windows::returning() {
             let Some(bar) = self.list_there(&stands.computer) else { continue };
             if let Some(to) = bar.moved_to(&stands.holds) {

@@ -261,7 +261,7 @@ impl Viewer {
 
     pub(super) fn sync_document_tabs(&mut self, view: View) {
         self.settle_reviews();
-        self.bring_back_pull_tabs();
+        pull_tabs::bring_back();
         self.forget_pull_tabs();
         self.put_by_taken_out(view);
         let workspace_in_front = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone());
@@ -926,7 +926,7 @@ impl Viewer {
             {
                 self.share_pull_tab(key, share);
                 if m.kind == MouseKind::Up {
-                    self.keep_pull_tabs();
+                    pull_tabs::keep();
                 }
             }
             return true;

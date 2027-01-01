@@ -35,6 +35,7 @@ use super::text_keys;
 use super::theme::{Rgb, Theme, scale as the_scale};
 use crate::chat::js::J;
 use crate::letters;
+use crate::store::{New, Store};
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -305,29 +306,101 @@ impl Scope {
     }
 
     fn read(j: &J) -> Option<(String, Scope)> {
-        let name = j.str("name").filter(|n| !n.trim().is_empty() && n.len() <= 80)?.to_owned();
+        let name = j.str("name").filter(|n| !n.trim().is_empty())?.to_owned();
         let pick = |key: &str, from: &[(&'static str, &str)]| j.str(key).and_then(|v| from.iter().find(|(word, _)| *word == v)).map(|(word, _)| *word);
-        let text = |key: &str| j.str(key).map(|v| v.chars().take(200).collect::<String>());
+        let text = |key: &str| j.str(key).map(str::to_owned);
         Some((name, Scope { filter: pick("filter", &FILTERS).unwrap_or("open"), search: text("search").unwrap_or_default(), project: text("project"), label: text("label"), author: text("author"), sort: pick("sort", &SORTS).unwrap_or("ready") }))
     }
 }
 
-/// Where the saved views are kept: beside the restore file, the window's
-/// own, a person's names for their lists.
-fn views_file() -> Option<std::path::PathBuf> {
-    let restore = crate::restore::path()?;
-    Some(restore.with_file_name(format!("{}.pull-views", restore.file_name()?.to_string_lossy())))
+/// The saved views as their file has them, which is beside the restore file:
+/// a person's names for their lists. Each is as it was written, so that what a
+/// later version has more in one stays there.
+struct Saved {
+    file: J,
+    views: Vec<J>,
+    /// Nothing in it was passed over.
+    whole: bool,
 }
 
-fn read_views() -> Vec<(String, Scope)> {
-    let Some(text) = views_file().and_then(|path| std::fs::read_to_string(path).ok()) else { return Vec::new() };
-    J::parse(&text).map(|j| j.arr("views").iter().filter_map(Scope::read).take(30).collect()).unwrap_or_default()
+/// The version of the file that this one writes.
+const VIEWS: u64 = 1;
+
+impl Saved {
+    fn store() -> Option<Store> {
+        let restore = crate::restore::path()?;
+        super::kept::place(&format!("{}.pull-views", restore.file_name()?.to_string_lossy())).map(super::kept::store)
+    }
+
+    fn of(held: Option<&[u8]>) -> Saved {
+        let held = held.unwrap_or_default();
+        let text = String::from_utf8_lossy(held);
+        if let Some(mut file) = J::parse(&text)
+            && let Some(J::Arr(views)) = file.remove("views")
+        {
+            return Saved { file, views, whole: std::str::from_utf8(held).is_ok() };
+        }
+        // Each by itself: one in which something is missing costs no other.
+        let begins: Vec<usize> = text.match_indices(r#"{"name":"#).map(|(at, _)| at).chain([text.len()]).collect();
+        let one = |from: &str| from.match_indices('}').find_map(|(end, _)| J::parse(&from[..=end]));
+        let views = begins.windows(2).filter_map(|at| one(&text[at[0]..at[1]])).collect();
+        Saved { file: J::obj().with("version", VIEWS), views, whole: held.is_empty() }
+    }
+
+    fn all(&self) -> Vec<(String, Scope)> {
+        self.views.iter().filter_map(Scope::read).collect()
+    }
+
+    fn read() -> Result<Vec<(String, Scope)>, String> {
+        let Some(store) = Saved::store() else { return Ok(Vec::new()) };
+        match store.read() {
+            Ok(held) => Ok(Saved::of(held.as_deref()).all()),
+            Err(trouble) => Err(format!("The views saved here could not be read ({}): none is changed until they can be.", trouble.reason())),
+        }
+    }
+
+    /// Changes them as they are in the file now, where another window may have
+    /// saved one since, and gives all that are there then.
+    fn change(change: impl Fn(&mut Vec<J>) -> Result<(), String>) -> Result<Vec<(String, Scope)>, String> {
+        let store = Saved::store().ok_or("Moonship has no folder of its own here to keep views in.")?;
+        store.change(
+            |bytes| Saved::of(Some(bytes)).whole,
+            |held| {
+                let mut saved = Saved::of(held);
+                if saved.file.num("version").is_some_and(|version| version > VIEWS as f64) {
+                    return Err("A newer Moonship keeps the saved views: none is changed in this one.".into());
+                }
+                change(&mut saved.views)?;
+                if !saved.whole {
+                    store.aside()?;
+                }
+                let all = saved.all();
+                saved.file.set("views", J::Arr(saved.views));
+                Ok((New::Bytes(saved.file.text().into_bytes()), all))
+            },
+        )
+    }
+
+    /// Saves what the list shows as `name`, in the place of the view that was
+    /// named `before`, if one was.
+    fn save(name: &str, scope: &Scope, before: Option<&str>) -> Result<Vec<(String, Scope)>, String> {
+        Saved::change(|views| {
+            let at = |views: &[J], name: &str| views.iter().position(|view| view.str("name") == Some(name));
+            let mut view = before.and_then(|before| at(views, before)).map_or_else(J::obj, |at| views.remove(at));
+            if at(views, name).is_some() {
+                return Err(named_already(name));
+            }
+            if let J::Obj(members) = scope.json(name) {
+                members.into_iter().for_each(|(key, value)| view.set(&key, value));
+            }
+            views.push(view);
+            Ok(())
+        })
+    }
 }
 
-fn write_views(views: &[(String, Scope)]) -> Result<(), String> {
-    let path = views_file().ok_or("Moonship has no folder of its own here to keep views in.")?;
-    let text = J::obj().with("version", 1u64).with("views", J::Arr(views.iter().map(|(name, scope)| scope.json(name)).collect())).text();
-    crate::restore::write(&path, text.as_bytes()).map_err(|_| "The view could not be kept on this computer.".to_owned())
+fn named_already(name: &str) -> String {
+    format!("A view is named “{name}” already: give this one another name.")
 }
 
 fn now() -> i64 {
@@ -976,7 +1049,8 @@ pub struct PullsPage {
 
 impl PullsPage {
     pub fn new() -> PullsPage {
-        Self::with_views(read_views())
+        let (views, says) = Saved::read().map_or_else(|why| (Vec::new(), Some(why)), |views| (views, None));
+        PullsPage { says, ..Self::with_views(views) }
     }
 
     fn with_views(views: Vec<(String, Scope)>) -> PullsPage {
@@ -1842,13 +1916,12 @@ impl PullsPage {
         } else if let Some(n) = word.strip_prefix("view-delete:").and_then(|n| n.parse::<usize>().ok())
             && n < self.views.len()
         {
-            self.views.remove(n);
-            if let Some((at, _)) = &mut self.renamed
-                && n < *at
-            {
-                *at -= 1;
-            }
-            self.says = write_views(&self.kept_views()).err();
+            let name = self.views[n].0.clone();
+            let gone = Saved::change(|views| {
+                views.retain(|view| view.str("name") != Some(&name));
+                Ok(())
+            });
+            self.take_up(gone);
         } else if let Some(filter) = word.strip_prefix("filter:").and_then(|value| FILTERS.iter().find(|(w, _)| *w == value)).map(|(w, _)| *w) {
             self.set_filter(waker, list, filter);
         } else if let Some(n) = word.strip_prefix("view:").and_then(|n| n.parse::<usize>().ok()) {
@@ -1856,7 +1929,11 @@ impl PullsPage {
         } else {
             // What the head's "…" and "Filters" hold besides the selects.
             match word {
-                "refresh" => list.ask(waker),
+                "refresh" => {
+                    list.ask(waker);
+                    let kept = Saved::read();
+                    self.take_up(kept);
+                }
                 "search" => self.focus = Some(Spot::Search),
                 "save-view" => self.name_view(),
                 _ => {}
@@ -1884,13 +1961,19 @@ impl PullsPage {
         }
     }
 
-    /// The views as they are kept: one being renamed among them, as it was.
-    fn kept_views(&self) -> Vec<(String, Scope)> {
-        let mut views = self.views.clone();
-        if let Some((at, view)) = &self.renamed {
-            views.insert((*at).min(views.len()), view.clone());
+    /// Shows the views as they are kept now, or says why nothing was changed.
+    /// One being renamed stays out of the row.
+    fn take_up(&mut self, kept: Result<Vec<(String, Scope)>, String>) {
+        match kept {
+            Ok(views) => (self.views, self.says) = (views, None),
+            Err(why) => self.says = Some(why),
         }
-        views
+        if let Some((at, (name, _))) = &mut self.renamed
+            && let Some(now) = self.views.iter().position(|(view, _)| view == name)
+        {
+            self.views.remove(now);
+            *at = now;
+        }
     }
 
     /// Opens the field of a view's name, named after what narrows it.
@@ -2097,18 +2180,22 @@ impl PullsPage {
             Spot::ViewKeep => {
                 if let Some(field) = self.naming.take() {
                     let name: String = field.value.trim().chars().take(80).collect();
-                    let taken = self.views.iter().any(|(had, _)| *had == name);
-                    if name.is_empty() || taken {
-                        self.says = taken.then(|| format!("A view is named “{name}” already: give this one another name."));
-                        self.naming = Some(field);
-                        self.focus = Some(Spot::ViewName);
-                    } else {
-                        // Renamed: it is kept under its new name alone.
-                        self.renamed = None;
-                        self.scope.search = self.search.value.clone();
-                        self.views.push((name, self.scope.clone()));
-                        self.says = write_views(&self.views).err();
-                        self.focus = Some(Spot::Search);
+                    let scope = Scope { search: self.search.value.clone(), ..self.scope.clone() };
+                    // Renamed: it is kept under its new name alone.
+                    let before = self.renamed.as_ref().map(|(_, (before, _))| before.as_str());
+                    let kept = match &name {
+                        name if name.is_empty() => Err(None),
+                        name if self.views.iter().any(|(had, _)| had == name) => Err(Some(named_already(name))),
+                        name => Saved::save(name, &scope, before).map_err(Some),
+                    };
+                    match kept {
+                        Ok(views) => {
+                            (self.renamed, self.scope) = (None, scope);
+                            self.take_up(Ok(views));
+                            self.focus = Some(Spot::Search);
+                        }
+                        // What was typed stays to be tried again.
+                        Err(why) => (self.says, self.naming, self.focus) = (why, Some(field), Some(Spot::ViewName)),
                     }
                 }
             }
@@ -2798,6 +2885,87 @@ mod tests {
         let more = l.head.spots.rect(page::Part::More).unwrap();
         assert_eq!(page.at(&list, &l, center(more).0, center(more).1, SCALE), Some(Spot::PageMore));
         assert!(PullsPage::page_menu(&l).iter().flatten().any(|(words, _, word)| words == "Refresh" && word == "refresh"));
+    }
+
+    #[test]
+    fn what_is_saved_of_a_view_is_what_is_read_and_one_that_is_odd_costs_no_other() {
+        use crate::app::kept;
+        let folder = std::env::temp_dir().join(format!("ms-views-{}", std::process::id()));
+        kept::TESTS.with(|own| *own.borrow_mut() = Some(folder.clone()));
+        let path = Saved::store().unwrap().path().to_owned();
+        let names = |views: &[(String, Scope)]| views.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+        // A name of eighty letters, however many bytes those have; words of any
+        // length; and as many views as there are.
+        let long = Scope { search: "ж".repeat(900), label: Some("label".repeat(90)), author: Some("sam".into()), ..Scope::default() };
+        let all: Vec<String> = (0..60).map(|n| format!("{n:02}{}", "ж".repeat(78))).collect();
+        for name in &all {
+            Saved::save(name, &long, None).unwrap();
+        }
+        let read = Saved::read().unwrap();
+        assert!(names(&read) == all && read.iter().all(|(_, scope)| *scope == long));
+        assert_eq!(Saved::save(&all[3], &long, None).unwrap_err(), named_already(&all[3]));
+        // What a later version has more stays, also in one that is renamed.
+        let later = r#"{"version":1,"of":"later","views":[{"name":"One","filter":"stale","group":"day"},{"name":"Two","filter":"mine"},7]}"#;
+        std::fs::write(&path, later).unwrap();
+        assert_eq!(names(&Saved::save("Uno", &Scope::default(), Some("One")).unwrap()), ["Two", "Uno"]);
+        let held = std::fs::read_to_string(&path).unwrap();
+        assert!(held.contains(r#""of":"later""#) && held.contains(r#""group":"day""#) && held.contains(r#"{"name":"Two","filter":"mine"},7"#), "{held}");
+        std::fs::write(&path, later.replacen("1", "2", 1)).unwrap();
+        assert_eq!(names(&Saved::read().unwrap()), ["One", "Two"]);
+        assert!(Saved::save("Three", &long, None).unwrap_err().contains("newer Moonship") && std::fs::read_to_string(&path).unwrap() == later.replacen("1", "2", 1));
+        // Of a file that is damaged what is whole is there, and what it was is
+        // beside it before another is written.
+        let whole = J::obj().with("version", 1u64).with("views", J::Arr(["One", "Two", "Three"].map(|name| long.json(name)).to_vec())).text();
+        let cut = &whole.as_bytes()[..whole.len() - 20];
+        std::fs::write(&path, cut).unwrap();
+        assert_eq!(names(&Saved::read().unwrap()), ["One", "Two"]);
+        assert_eq!(names(&Saved::save("Four", &long, None).unwrap()), ["One", "Two", "Four"]);
+        assert!(std::fs::read(Saved::store().unwrap().aside().unwrap().with_extension("aside-1")).unwrap() == cut);
+        let odd = [whole.as_bytes().split_at(40).0, b"\xff", whole.as_bytes().split_at(41).1].concat();
+        std::fs::write(&path, odd).unwrap();
+        assert_eq!(Saved::read().unwrap().len(), 3);
+        // As long as it cannot be read the page says so, and what is typed
+        // stays typed.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(Saved::read().unwrap_err().contains("could not be read") && Saved::save("Five", &long, None).is_err() && path.is_dir());
+        kept::TESTS.with(|own| *own.borrow_mut() = None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_view_more_costs_none_that_is_there_wherever_its_writing_ends() {
+        one_more(0, &["One", "Two"]);
+    }
+
+    #[test]
+    fn damaged_views_are_put_aside_and_none_goes_wherever_that_ends() {
+        one_more(3, &["One"]);
+    }
+
+    /// A view more in a file from whose end `cut` bytes are gone, and in which
+    /// these are `whole`.
+    fn one_more(cut: usize, whole: &[&str]) {
+        let names = |views: &[(String, Scope)]| views.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+        let two = J::obj().with("version", 1u64).with("views", J::Arr(["One", "Two"].map(|name| Scope::default().json(name)).to_vec())).text();
+        let left = &two[..two.len() - cut];
+        crate::alone::at_every_step(
+            |dir| {
+                std::fs::create_dir(dir.join("state")).unwrap();
+                std::fs::write(dir.join("state/restore.pull-views"), left).unwrap();
+            },
+            |_| {
+                let saved = Saved::save("Three", &Scope::default(), None);
+                assert!(saved.is_err() || Saved::read().unwrap().len() > whole.len(), "{saved:?}");
+            },
+            |dir, how| {
+                let now = names(&Saved::read().unwrap());
+                assert!(now == [whole, &["Three"]].concat() || how != "count" && now == whole, "{how}: {now:?}");
+                let aside = std::fs::read_to_string(dir.join("state/restore.pull-views.aside-1")).is_ok_and(|text| text == left);
+                assert!(cut == 0 || now == whole || aside, "{how}: what was not read is gone");
+                assert_eq!(names(&Saved::save("Four", &Scope::default(), None).unwrap()), [&now[..], &["Four".to_owned()]].concat());
+            },
+        );
     }
 
     #[test]

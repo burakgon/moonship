@@ -6,13 +6,14 @@
 //! the person wrote there and of which repository each project is, no word
 //! that was said; and nobody but they can read the file.
 use super::*;
+use crate::app::kept::{self, ASKED_AGAIN, MOST};
 use std::cell::OnceCell;
+use std::cmp::Reverse;
+use std::time::Instant;
 
 /// The first line of the file: a version that writes another reads nothing
 /// here, and begins anew.
 const FIRST: &str = "moonship list 1";
-/// More than this no list is.
-const MOST: u64 = 8 << 20;
 /// How often it is written anew though nothing but the time is another, so
 /// that it says how old it is.
 const AGAIN: u64 = 600;
@@ -36,15 +37,38 @@ pub struct Kept {
     text: String,
     at: u64,
     path: Option<std::path::PathBuf>,
+    /// When what was told before could not be read last: until it can be, it
+    /// is not written over.
+    unread: Option<Instant>,
 }
 
 impl Kept {
     /// What the window before this one was told. The tests never read the
     /// person's own.
     pub fn load() -> Kept {
-        let path = crate::restore::path().map(|path| path.with_file_name("list-kept")).filter(|_| !cfg!(test));
-        let text = path.as_ref().and_then(|path| crate::notifications::read_limited(path, MOST)).unwrap_or_default();
-        Kept { all: read(&String::from_utf8_lossy(&text)), path, ..Kept::default() }
+        let mut kept = Kept { path: kept::place("list-kept"), ..Kept::default() };
+        kept.take_up();
+        kept
+    }
+
+    /// Takes in what the file has of computers that told nothing since.
+    fn take_up(&mut self) {
+        let Some(path) = &self.path else { return };
+        let held = match kept::read(path) {
+            Ok(held) => held.unwrap_or_default(),
+            // One that is too large stays so. All that is in it is told again.
+            Err(_) if std::fs::metadata(path).is_ok_and(|meta| meta.len() > MOST) => Vec::new(),
+            Err(why) => {
+                if self.unread.is_none() {
+                    eprintln!("moonship: cannot read {}: {why}", path.display());
+                }
+                self.unread = Some(Instant::now());
+                return;
+            }
+        };
+        self.unread = None;
+        let before = read(&String::from_utf8_lossy(&held));
+        self.all.extend(before.into_iter().filter(|told| !self.all.iter().any(|now| now.group.name == told.group.name)).collect::<Vec<_>>());
     }
 
     /// The computers the list has something of.
@@ -72,6 +96,9 @@ impl Kept {
     /// of theirs. This computer needs none of it.
     pub fn hear(&mut self, groups: &[Group], projects: impl Fn(&str) -> Option<String>) {
         let now = crate::core::seconds();
+        if self.unread.is_some_and(|tried| tried.elapsed() >= ASKED_AGAIN) {
+            self.take_up();
+        }
         let here = |name: &str| groups.iter().find(|group| group.name == name);
         self.all.retain(|told| here(&told.group.name).is_some_and(|group| group.status != "removed"));
         for told in &mut self.all {
@@ -86,13 +113,11 @@ impl Kept {
             }
         }
         let text = write(&self.all, false);
-        if text == self.text && now.saturating_sub(self.at) < AGAIN {
+        if self.unread.is_some() || text == self.text && now.saturating_sub(self.at) < AGAIN {
             return;
         }
-        if let Some(path) = &self.path
-            && let Err(reason) = crate::restore::write(path, write(&self.all, true).as_bytes())
-        {
-            eprintln!("moonship: {}: {reason}", path.display());
+        if let Some(path) = &self.path {
+            kept::later(path, write(&self.all, true).into_bytes(), None);
         }
         (self.text, self.at) = (text, now);
     }
@@ -225,24 +250,37 @@ impl Fields<'_> {
     }
 }
 
+/// All of them, or where that is more than is read again, those that told
+/// something last: each whole.
 fn write(all: &[Told], dated: bool) -> String {
-    let mut out = format!("{FIRST}\n");
-    for Told { group, let_go, projects, .. } in all {
-        Line::new("computer").text(&group.name).number(if dated { group.heard } else { 0 }).text(&group.keeper).flags(&[group.bare, *let_go]).end(&mut out);
-        Line::new("projects").text(projects).end(&mut out);
-        for entry in &group.rows {
-            let line = Line::new("row").text(&entry.workspace).text(&entry.root).text(&entry.project).text(&entry.name).text(&entry.aside).text(&entry.folder).text(&entry.issue).text(&entry.letters);
-            let line = line.number(entry.hue).number(entry.shared).maybe(entry.terminal).maybe(entry.last).times(entry.times).times(entry.whole).put(entry.put);
-            line.flags(&[entry.own, entry.temp, entry.apart, entry.archived, entry.pinned, entry.lifted, entry.muted]).number(entry.shells).text(&entry.on).end(&mut out);
-            let mut told = |line: Line, agent: &Agent| {
-                let line = line.number(agent.terminal).text(&agent.who).text(&agent.name).number(agent.shared).maybe(agent.hue).times(agent.times).put(agent.put);
-                // The first was whether its mark is told (0.50.0): it always is.
-                line.flags(&[true, agent.rings, agent.muted, agent.pinned]).end(&mut out);
-            };
-            entry.agents.iter().for_each(|agent| told(Line::new("agent"), agent));
-            // Told since 0.56: an older version passes over them.
-            entry.helpers.iter().for_each(|helper| told(Line::new("helper").maybe(helper.under), helper));
-        }
+    let each: Vec<String> = all.iter().map(|told| lines(told, dated)).collect();
+    let mut newest: Vec<usize> = (0..all.len()).collect();
+    newest.sort_by_key(|&at| Reverse(all[at].group.heard));
+    let (mut room, mut fits) = (MOST as usize - FIRST.len() - 1, vec![false; all.len()]);
+    for at in newest {
+        fits[at] = each[at].len() <= room;
+        room -= if fits[at] { each[at].len() } else { 0 };
+    }
+    let fitting = each.iter().zip(fits).filter(|(_, fits)| *fits).map(|(lines, _)| lines.as_str());
+    [FIRST, "\n"].into_iter().chain(fitting).collect()
+}
+
+fn lines(Told { group, let_go, projects, .. }: &Told, dated: bool) -> String {
+    let mut out = String::new();
+    Line::new("computer").text(&group.name).number(if dated { group.heard } else { 0 }).text(&group.keeper).flags(&[group.bare, *let_go]).end(&mut out);
+    Line::new("projects").text(projects).end(&mut out);
+    for entry in &group.rows {
+        let line = Line::new("row").text(&entry.workspace).text(&entry.root).text(&entry.project).text(&entry.name).text(&entry.aside).text(&entry.folder).text(&entry.issue).text(&entry.letters);
+        let line = line.number(entry.hue).number(entry.shared).maybe(entry.terminal).maybe(entry.last).times(entry.times).times(entry.whole).put(entry.put);
+        line.flags(&[entry.own, entry.temp, entry.apart, entry.archived, entry.pinned, entry.lifted, entry.muted]).number(entry.shells).text(&entry.on).end(&mut out);
+        let mut told = |line: Line, agent: &Agent| {
+            let line = line.number(agent.terminal).text(&agent.who).text(&agent.name).number(agent.shared).maybe(agent.hue).times(agent.times).put(agent.put);
+            // The first was whether its mark is told (0.50.0): it always is.
+            line.flags(&[true, agent.rings, agent.muted, agent.pinned]).end(&mut out);
+        };
+        entry.agents.iter().for_each(|agent| told(Line::new("agent"), agent));
+        // Told since 0.56: an older version passes over them.
+        entry.helpers.iter().for_each(|helper| told(Line::new("helper").maybe(helper.under), helper));
     }
     out
 }
@@ -408,6 +446,72 @@ mod tests {
     use super::super::tests::{agent, helps, listing, wrote};
     use super::*;
 
+    /// A computer with as many projects as it may have, in folders with long
+    /// names.
+    fn large() -> Bar {
+        let (mut bar, prefix) = (listing(&[]), "/long-parent".repeat(30));
+        for at in 0..1024 {
+            let name = format!("repo-{at}");
+            let mut row = listing(&[(&name, "", &name, "main", &[])]).projects.workspaces.pop().unwrap();
+            (row.root, row.folder, row.added) = (format!("{prefix}/{name}"), format!("{prefix}/{name}"), at);
+            bar.projects.workspaces.push(row);
+        }
+        bar.projects.index();
+        bar
+    }
+
+    /// More than is read again is not written: of many such computers those
+    /// that answered last are there at the next start. None was before.
+    #[test]
+    fn of_more_than_is_read_again_those_stay_that_told_something_last() {
+        let (bar, folder) = (large(), std::env::temp_dir().join(format!("ms-lists-{}", std::process::id())));
+        kept::TESTS.with(|own| *own.borrow_mut() = Some(folder.clone()));
+        let projects = bar.projects.to_keep();
+        let groups: Vec<_> = (0..8).map(|at| bar.group(&format!("desk-{at}"), "online", "Online")).collect();
+        let mut all = Kept::load();
+        all.hear(&groups, |_| Some(projects.clone()));
+        all.all.iter_mut().for_each(|told| told.group.heard += if told.group.name == "desk-6" { 60 } else { 0 });
+        all.text.clear();
+        // Those that answer no more stay as long as there is room for them.
+        let gone: Vec<_> = groups.iter().cloned().map(|group| Group { status: "retrying".into(), told: false, ..group }).collect();
+        all.hear(&gone, |_| None);
+        kept::settle();
+        let held = std::fs::read(kept::place("list-kept").unwrap()).unwrap();
+        let next = Kept::load();
+        assert!(held.len() as u64 <= MOST && next.names().count() > 1, "{} bytes, {:?}", held.len(), next.names().collect::<Vec<_>>());
+        assert!(next.names().any(|name| name == "desk-6") && next.list("desk-6").is_some_and(|bar| bar.projects.mains().count() == 1024));
+        kept::TESTS.with(|own| *own.borrow_mut() = None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_was_told_before_is_not_written_over_as_long_as_it_cannot_be_read() {
+        let folder = std::env::temp_dir().join(format!("ms-lists-unread-{}", std::process::id()));
+        kept::TESTS.with(|own| *own.borrow_mut() = Some(folder.clone()));
+        let (path, away) = (kept::place("list-kept").unwrap(), folder.join("away"));
+        let (told, projects) = workbench();
+        let other = Group { name: "attic".into(), ..told.clone() };
+        let mut before = Kept::load();
+        before.hear(&[told.clone(), other.clone()], |_| Some(projects.clone()));
+        kept::settle();
+        std::fs::rename(&path, &away).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        // One of them answers, the other one not yet.
+        let silent = Group { status: "connecting".into(), rows: vec![], told: false, ..other };
+        let mut next = Kept::load();
+        next.hear(&[told.clone(), silent.clone()], |_| Some(projects.clone()));
+        kept::settle();
+        assert!(path.is_dir() && next.names().eq(["workbench"]));
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&away, &path).unwrap();
+        next.unread = next.unread.map(|tried| tried - ASKED_AGAIN);
+        next.hear(&[told, silent], |_| Some(projects.clone()));
+        kept::settle();
+        assert!(next.names().eq(["workbench", "attic"]) && Kept::load().names().count() == 2);
+        kept::TESTS.with(|own| *own.borrow_mut() = None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// A computer with a project that has a piece of work with two agents,
     /// one of which asks and one has a Helper, a row put away, and one that is
     /// on its way.
@@ -427,6 +531,34 @@ mod tests {
         bar.projects.offers.arriving.push(coming);
         bar.projects.index();
         (bar.group("workbench", "online", "Online"), bar.projects.to_keep())
+    }
+
+    #[test]
+    fn a_computer_more_costs_no_other_its_list_wherever_the_writing_of_them_ends() {
+        let hears = |names: &[&str]| {
+            let (told, projects) = workbench();
+            let groups: Vec<_> = names.iter().map(|name| Group { name: (*name).into(), ..told.clone() }).collect();
+            Kept::load().hear(&groups, |_| Some(projects.clone()));
+            // What the disk did not take is tried once more.
+            kept::settle();
+            kept::settle();
+        };
+        let all = || {
+            let kept = Kept::load();
+            let mut names: Vec<String> = kept.names().filter(|name| kept.list(name).is_some()).map(str::to_owned).collect();
+            names.sort_unstable();
+            names
+        };
+        crate::alone::at_every_step(
+            |dir| kept::as_in(&dir.join("state"), || hears(&["workbench"])),
+            |_| hears(&["attic", "workbench"]),
+            |_, how| {
+                let now = all();
+                assert!(now == ["attic", "workbench"] || how != "count" && now == ["workbench"], "{how}: {now:?}");
+                hears(&["attic", "workbench"]);
+                assert_eq!(all(), ["attic", "workbench"], "{how}");
+            },
+        );
     }
 
     #[test]

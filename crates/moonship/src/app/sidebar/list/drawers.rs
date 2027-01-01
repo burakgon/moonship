@@ -3,7 +3,9 @@
 //! the computers tell. And what a hand did to a drawer, which is there again
 //! in the next window.
 use super::*;
+use crate::app::kept;
 use crate::app::sidebar::order::{self, Hand};
+use crate::json;
 
 /// When the person last wrote somewhere and last looked at it, by this
 /// computer's clock: 0 where they never did, or nobody knows. The list goes by
@@ -220,6 +222,9 @@ impl Bar {
     /// last written in on top, and which drawers are open.
     pub(super) fn take_order(&mut self) {
         let now = crate::core::seconds();
+        if let Some(before) = self.list.kept.again(hand_of) {
+            self.list.order.had_hands(before);
+        }
         let (mut told, mut found) = (Vec::new(), HashMap::new());
         for (at, group) in self.list.groups.iter().enumerate() {
             for first in group.projects() {
@@ -235,6 +240,7 @@ impl Bar {
                     pinned: entry.pinned,
                     wrote: entry.whole.wrote,
                     shells: group.block(first).iter().filter(|entry| entry.put.is_none()).map(|entry| entry.shells).max().unwrap_or(0),
+                    leeway: if group.name == "local" { 0 } else { MEASURED_ANEW },
                     rows: lines.into_iter().map(|(_, line)| line).collect(),
                 });
                 found.insert(key, (at, first, kinds));
@@ -347,64 +353,51 @@ impl Bar {
     /// What the window before this one had opened and shut by hand. The file of
     /// what was folded before 0.50 goes: it does not say when that was done.
     pub fn drawers_as_before(&mut self) {
-        let Some(path) = hands_path() else { return };
+        let Some(path) = kept::place("drawers") else { return };
         let _ = std::fs::remove_file(path.with_file_name("folded"));
-        let kept = crate::notifications::read_limited(&path, 1 << 20).unwrap_or_default();
-        self.list.kept = String::from_utf8_lossy(&kept).into_owned();
-        self.list.order = order::Order::with_hands(hands_from(&self.list.kept));
+        let (lines, hands) = kept::Lines::at(Some(path), hand_of);
+        (self.list.kept, self.list.order) = (lines, order::Order::with_hands(hands));
     }
 
     /// Keeps that for the next main window, whose list has all.
     fn keep_hands(&mut self) {
-        if cfg!(test) || self.holds != Holds::Everything {
-            return;
+        if self.holds == Holds::Everything {
+            self.list.kept.keep(&hand_lines(self.list.order.hands()));
         }
-        let lines = hand_lines(self.list.order.hands());
-        if lines == self.list.kept {
-            return;
-        }
-        if let Some(path) = hands_path()
-            && let Err(reason) = crate::restore::write(&path, lines.as_bytes())
-        {
-            eprintln!("moonship: {}: {reason}", path.display());
-        }
-        self.list.kept = lines;
     }
 }
 
-/// Where what a hand did to the drawers is kept: a line for each, its
-/// computer, its folder there, and what was done to it when.
-fn hands_path() -> Option<std::path::PathBuf> {
-    crate::restore::path().map(|path| path.with_file_name("drawers"))
-}
-
-/// The clocks of two computers were measured anew since: a drawer shut by
-/// hand stays shut for a word as old as the last.
+/// So far a word of another computer can be told later than it was the last
+/// time, as the two clocks were measured anew: a drawer shut by hand stays
+/// shut for it.
 const MEASURED_ANEW: u64 = 60;
 
-fn hands_from(lines: &str) -> Vec<(String, Hand)> {
-    let read = |line: &str| {
-        let mut parts = line.split('\t');
-        let (computer, root, did, at) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?.parse().ok()?);
-        let hand = match did {
-            "opened" => Hand::Opened(at),
-            "shut" if computer == "local" => Hand::Shut(at),
-            "shut" => Hand::Shut(at + MEASURED_ANEW),
-            _ => return None,
-        };
-        Some((key_of(computer, root), hand))
+/// What a hand did to a drawer, in a line of the file `drawers`: its computer,
+/// its folder there, and what was done to it when.
+fn hand_of(line: &str) -> Option<(String, Hand)> {
+    let mut parts = line.split('\t');
+    let (computer, root, did, at) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?.parse().ok()?);
+    let hand = match did {
+        "opened" => Hand::Opened(at),
+        "shut" => Hand::Shut(at),
+        _ => return None,
     };
-    lines.lines().filter_map(read).collect()
+    let quoted = if root.starts_with('"') { Some(json::parse(root)?.as_str()?.to_owned()) } else { None };
+    Some((key_of(computer, quoted.as_deref().unwrap_or(root)), hand))
 }
 
 fn hand_lines<'a>(hands: impl Iterator<Item = (&'a String, &'a Hand)>) -> String {
-    let mut lines: Vec<String> = hands
-        .filter(|(key, _)| !key.contains('\n'))
-        .map(|(key, hand)| match hand {
-            Hand::Opened(at) => format!("{key}\topened\t{at}\n"),
-            Hand::Shut(at) => format!("{key}\tshut\t{at}\n"),
-        })
-        .collect();
+    let line = |(key, hand): (&String, &Hand)| {
+        let (computer, root) = key.split_once('\t')?;
+        let (did, at) = match hand {
+            Hand::Opened(at) => ("opened", at),
+            Hand::Shut(at) => ("shut", at),
+        };
+        // A folder can have a line's end in its name; none begins with a quote.
+        let root = if root.contains(char::is_control) { json::quoted(root) } else { root.to_owned() };
+        Some(format!("{computer}\t{root}\t{did}\t{at}\n"))
+    };
+    let mut lines: Vec<String> = hands.filter_map(line).collect();
     lines.sort_unstable();
     lines.concat()
 }
@@ -498,11 +491,87 @@ mod tests {
         let hands = [("local\t/code/orbit", Hand::Opened(50)), ("workbench\t", Hand::Shut(70)), ("local\t/srv/shop floor", Hand::Shut(90))].map(|(key, hand)| (key.to_owned(), hand));
         let lines = hand_lines(hands.iter().map(|(key, hand)| (key, hand)));
         assert_eq!(lines, "local\t/code/orbit\topened\t50\nlocal\t/srv/shop floor\tshut\t90\nworkbench\t\tshut\t70\n");
-        // One of another computer stays shut for the same word, though the
-        // two clocks were measured anew.
-        assert_eq!(hands_from(&lines), [("local\t/code/orbit".to_owned(), Hand::Opened(50)), ("local\t/srv/shop floor".to_owned(), Hand::Shut(90)), ("workbench\t".to_owned(), Hand::Shut(130))]);
-        // What a later version or a broken disk wrote is passed over.
+        assert_eq!(hands_from(&lines), [("local\t/code/orbit".to_owned(), Hand::Opened(50)), ("local\t/srv/shop floor".to_owned(), Hand::Shut(90)), ("workbench\t".to_owned(), Hand::Shut(70))]);
+        // What a later version or a broken disk wrote says nothing here.
         assert_eq!(hands_from("local\t/code/orbit\nlocal\t/code/orbit\ttaken\t4\nlocal\t/code/orbit\tshut\tsoon\n\n"), []);
+        // A folder is called as its person likes.
+        let odd = ["local\t/code/a\nb", "desk\t/srv/\"c\"\td\\"].map(|key| (key.to_owned(), Hand::Shut(u64::MAX)));
+        let mut read = hands_from(&hand_lines(odd.iter().map(|(key, hand)| (key, hand))));
+        read.reverse();
+        assert_eq!(read, odd);
+    }
+
+    fn hands_from(lines: &str) -> Vec<(String, Hand)> {
+        lines.lines().filter_map(hand_of).collect()
+    }
+
+    /// The clocks of two computers are measured anew at each start: for the
+    /// same word a drawer stays shut however often that is, and opens for the
+    /// next one. Each start gave it another minute before.
+    #[test]
+    fn a_drawer_of_another_computer_opens_for_newer_work_after_any_number_of_starts() {
+        let (mut lines, mut project) = (String::from("desk\t/repo\tshut\t1000\n"), order::Told { key: key_of("desk", "/repo"), wrote: 1000, leeway: MEASURED_ANEW, ..Default::default() });
+        for measured in [1003, 998, 1060, 1000] {
+            let mut order = order::Order::with_hands(hands_from(&lines));
+            project.wrote = measured;
+            assert!(!order.take(1100, &[project.clone()])[0].open, "{measured}");
+            lines = hand_lines(order.hands());
+            assert_eq!(lines, "desk\t/repo\tshut\t1000\n");
+        }
+        project.wrote = 1090;
+        assert!(order::Order::with_hands(hands_from(&lines)).take(1100, &[project.clone()])[0].open);
+        // Of this computer there is one clock.
+        (project.wrote, project.leeway) = (1001, 0);
+        assert!(order::Order::with_hands(hands_from(&lines)).take(1100, &[project])[0].open);
+    }
+
+    #[test]
+    fn what_a_hand_did_stays_in_the_file_as_long_as_that_cannot_be_read() {
+        let folder = std::env::temp_dir().join(format!("ms-drawers-{}", std::process::id()));
+        kept::TESTS.with(|own| *own.borrow_mut() = Some(folder.clone()));
+        let path = kept::place("drawers").unwrap();
+        let reads = || std::fs::read_to_string(&path).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        // A line that a later version wrote, and one with a broken letter.
+        std::fs::write(&path, b"local\t/code/orbit\tshut\t9000000000\nlocal\t/code/orbit\ttaken\t4\nlocal\t/code/caf\xc3\n").unwrap();
+        let mut bar = two();
+        bar.drawers_as_before();
+        bar.lay_out(bar.size, bar.scale);
+        assert_eq!(bar.drawer_open("local", "/code/orbit"), Some(false));
+        bar.turn_drawer("local", "/code/atlas");
+        kept::settle();
+        let held = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+        assert!(held.starts_with("local\t/code/orbit\ttaken\t4\nlocal\t/code/caf\u{fffd}\nlocal\t/code/atlas\tshut\t") && held.ends_with("local\t/code/orbit\tshut\t9000000000\n"), "{held}");
+        std::fs::rename(&path, folder.join("away")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let mut bar = two();
+        bar.drawers_as_before();
+        bar.lay_out(bar.size, bar.scale);
+        bar.turn_drawer("local", "/code/atlas");
+        kept::settle();
+        assert!(path.is_dir() && bar.drawer_open("local", "/code/orbit") == Some(true));
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, "local\t/code/orbit\tshut\t9000000000\n").unwrap();
+        bar.list.kept.ask_now();
+        bar.list.order.touch(0);
+        bar.lay_out(bar.size, bar.scale);
+        assert_eq!((bar.drawer_open("local", "/code/orbit"), bar.drawer_open("local", "/code/atlas")), (Some(false), Some(false)));
+        kept::settle();
+        assert_eq!(reads().lines().count(), 2);
+        kept::TESTS.with(|own| *own.borrow_mut() = None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_a_hand_did_more_costs_nothing_that_it_did_before_wherever_its_writing_ends() {
+        let before = "local\t/code/orbit\tshut\t5\n";
+        let shuts = || {
+            let mut bar = two();
+            bar.drawers_as_before();
+            bar.list.order.had_hands([("local\t/code/atlas".to_owned(), Hand::Shut(7))]);
+            bar.keep_hands();
+        };
+        kept::before_or_after(|| kept::place("drawers").unwrap(), before, &format!("local\t/code/atlas\tshut\t7\n{before}"), shuts);
     }
 
     #[test]

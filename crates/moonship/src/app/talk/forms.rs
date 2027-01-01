@@ -4,7 +4,7 @@
 //! by its agent's session. A Helper's in a tab of its own is one from the
 //! start, until they choose its console.
 
-use crate::app::{connection::Connection, kept, sidebar::Bar};
+use crate::app::{connection::Connection, kept::{self, Lines}, sidebar::Bar};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -21,6 +21,9 @@ thread_local! {
     /// computer since the last did: what one chose holds in the others too,
     /// and none writes over it.
     static CHOSEN: RefCell<(u64, HashMap<String, Vec<String>>)> = RefCell::default();
+    /// The file of each computer, which they have together too. While one
+    /// cannot be read what is chosen holds as long as the program goes.
+    static FILES: RefCell<HashMap<String, Lines>> = RefCell::default();
 }
 
 /// Before the name of a Helper whose console was chosen. No session of an
@@ -28,6 +31,7 @@ thread_local! {
 const CONSOLE: &str = "-";
 
 /// Of one computer.
+#[derive(Default)]
 struct Held {
     /// The sessions shown as chats, and the Helpers shown in their consoles,
     /// the last chosen last.
@@ -39,31 +43,18 @@ struct Held {
     /// Those of Terminals whose program was had to show another one, and
     /// tells of none for a moment: each shows as it did until then.
     between: Vec<(u32, String)>,
-    /// Why their file could not be read, where it could not: it is never
-    /// written over, and what is chosen holds in this window alone.
-    unread: Option<String>,
+}
+
+/// The session in a line of the file, a Helper's console or not.
+fn session(line: &str) -> &str {
+    line.strip_prefix(CONSOLE).unwrap_or(line)
 }
 
 impl Held {
     fn of(computer: &str) -> Held {
-        Held::at(file(computer).as_deref())
-    }
-
-    /// Those kept at `path`. A file that is there and cannot be read is not
-    /// taken for none.
-    fn at(path: Option<&std::path::Path>) -> Held {
-        let read = path.map_or(Ok(None), kept::read);
-        let read = read.and_then(|bytes| bytes.map(|b| String::from_utf8(b).map_err(|_| "it is not text".to_owned())).transpose());
-        let (chats, unread) = match read {
-            Ok(text) => (text.unwrap_or_default().lines().map(str::to_owned).collect(), None),
-            Err(why) => {
-                // Nowhere in the window lists them: said where the window's
-                // words for what went wrong go.
-                eprintln!("moonship: which conversations show as chats could not be read ({why}): what is chosen now holds in this window alone");
-                (Vec::new(), Some(why))
-            }
-        };
-        Held { chats, had: vec![], keeper: String::new(), between: vec![], unread }
+        let (file, chats) = Lines::at(kept::path("forms", &[computer]), |line| Some(line.to_owned()));
+        FILES.with_borrow_mut(|files| files.insert(computer.to_owned(), file));
+        Held { chats, ..Held::default() }
     }
 
     /// How the conversation `session` was chosen to show: as a chat, or in
@@ -73,7 +64,7 @@ impl Held {
     }
 
     fn choose(&mut self, session: &str, chat: bool, helper: bool) {
-        self.chats.retain(|kept| kept != session && kept.strip_prefix(CONSOLE) != Some(session));
+        self.chats.retain(|kept| self::session(kept) != session);
         match (chat, helper) {
             (true, _) => self.chats.push(session.to_owned()),
             (false, true) => self.chats.push(format!("{CONSOLE}{session}")),
@@ -82,23 +73,13 @@ impl Held {
     }
 
     fn keep(&mut self, computer: &str) {
-        self.keep_at(file(computer).as_deref());
+        self.chats.drain(..self.chats.len().saturating_sub(MOST));
+        let lines: String = self.chats.iter().flat_map(|chat| [chat, "\n"]).collect();
+        FILES.with_borrow_mut(|files| files.get_mut(computer).into_iter().for_each(|file| file.keep(&lines)));
         CHOSEN.with_borrow_mut(|(times, chosen)| {
             *times += 1;
             chosen.insert(computer.to_owned(), self.chats.clone());
         });
-    }
-
-    fn keep_at(&mut self, path: Option<&std::path::Path>) {
-        self.chats.drain(..self.chats.len().saturating_sub(MOST));
-        if self.unread.is_some() {
-            return;
-        }
-        if let Some(path) = path
-            && let Err(e) = kept::put(path, self.chats.join("\n").as_bytes())
-        {
-            eprintln!("moonship: which conversations show as chats could not be kept: {e}");
-        }
     }
 
     /// Takes which session each Terminal has now; whether that changed one
@@ -121,13 +102,18 @@ impl Held {
     }
 }
 
-fn file(computer: &str) -> Option<std::path::PathBuf> {
-    kept::path("forms", &[computer])
-}
-
 impl Forms {
-    /// Takes in what the other windows chose since.
+    /// Takes in what the other windows chose since, and before that the file
+    /// that could not be read until now.
     fn catch_up(&mut self) {
+        for (computer, held) in &mut self.0 {
+            let read = FILES.with_borrow_mut(|files| files.get_mut(computer)?.again(|line| Some(line.to_owned())));
+            if let Some(mut before) = read {
+                before.retain(|one| held.chats.iter().all(|since| session(since) != session(one)));
+                held.chats.splice(0..0, before);
+                held.keep(computer);
+            }
+        }
         CHOSEN.with_borrow(|(times, chosen)| {
             if std::mem::replace(&mut self.1, *times) == *times {
                 return;
@@ -206,7 +192,7 @@ mod tests {
     #[test]
     fn a_conversation_begun_anew_in_its_terminal_shows_as_the_one_before() {
         let told = |of: &[(u32, &str)]| of.iter().map(|(id, session)| (*id, (*session).to_owned())).collect::<Vec<_>>();
-        let mut held = Held { chats: vec!["a".into(), "b".into()], had: vec![], keeper: String::new(), between: vec![], unread: None };
+        let mut held = Held { chats: vec!["a".into(), "b".into()], ..Held::default() };
         // After a restart the sessions are found where they are now.
         assert!(!held.told(&told(&[(3, "a"), (4, "c")])));
         assert!(held.told(&told(&[(3, "d"), (4, "e")])));
@@ -226,7 +212,7 @@ mod tests {
         let route = Connection::default();
         let name = route.name().to_owned();
         let mut forms = Forms::default();
-        let held = Held { chats: vec!["a".into()], had: vec![(3, "a".into())], keeper: String::new(), between: vec![], unread: None };
+        let held = Held { chats: vec!["a".into()], had: vec![(3, "a".into())], ..Held::default() };
         forms.0.insert(name.clone(), held);
         let bar = Bar::new(crate::app::sidebar::Shared::default());
         assert_eq!(forms.shows(&route, &bar, 3), None);
@@ -250,7 +236,7 @@ mod tests {
         let name = route.name().to_owned();
         let of = |first: u32| ["a", "b", "c"].iter().zip(first..).map(|(session, id)| (id, (*session).to_owned())).collect::<Vec<_>>();
         let mut forms = Forms::default();
-        let held = Held { chats: vec!["a".into(), "b".into(), "c".into()], had: of(6), keeper: "7 1766600000000001".into(), between: vec![], unread: None };
+        let held = Held { chats: vec!["a".into(), "b".into(), "c".into()], had: of(6), keeper: "7 1766600000000001".into(), ..Held::default() };
         forms.0.insert(name.clone(), held);
         let bar = Bar::new(crate::app::sidebar::Shared::default());
         forms.sync(&route, &bar, of(7));
@@ -272,20 +258,23 @@ mod tests {
         two.sync(&route, &bar, going());
         one.chosen(name, "a", true, false);
         two.chosen(name, "b", true, false);
-        let kept = || std::fs::read_to_string(file(name).unwrap()).unwrap_or_default();
-        assert_eq!(kept(), "a\nb");
+        let kept = || {
+            kept::settle();
+            std::fs::read_to_string(kept::path("forms", &[name]).unwrap()).unwrap_or_default()
+        };
+        assert_eq!(kept(), "a\nb\n");
         one.sync(&route, &bar, going());
         assert_eq!([3, 4].map(|id| (one.chat(&route, &bar, id), two.chat(&route, &bar, id))), [(true, true); 2]);
         one.chosen(name, "a", false, false);
         two.sync(&route, &bar, going());
-        assert_eq!((kept().as_str(), two.chat(&route, &bar, 3)), ("b", false));
+        assert_eq!((kept().as_str(), two.chat(&route, &bar, 3)), ("b\n", false));
         kept::TESTS.with(|own| own.replace(None));
         let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
     fn a_helper_chosen_to_show_its_console_does_until_chosen_again_and_an_agent_leaves_no_word() {
-        let mut held = Held { chats: vec!["a".into()], had: vec![], keeper: String::new(), between: vec![], unread: None };
+        let mut held = Held { chats: vec!["a".into()], ..Held::default() };
         assert_eq!((held.chosen("a"), held.chosen("h")), (Some(true), None));
         held.choose("h", false, true);
         held.choose("a", false, false);
@@ -295,27 +284,40 @@ mod tests {
     }
 
     #[test]
-    fn a_list_that_cannot_be_read_is_never_written_over() {
+    fn a_chat_more_costs_none_wherever_its_writing_ends() {
+        let route = Connection::default();
+        kept::before_or_after(|| kept::path("forms", &[route.name()]).unwrap(), "a\n", "a\nb\n", || {
+            let mut forms = Forms::default();
+            forms.sync(&route, &Bar::new(crate::app::sidebar::Shared::default()), vec![(3, "a".to_owned())]);
+            forms.chosen(route.name(), "b", true, false);
+        });
+    }
+
+    /// It is asked for again, and comes back under what was chosen meanwhile.
+    /// A line that is no text costs itself and stays.
+    #[test]
+    fn a_list_that_cannot_be_read_is_never_written_over_and_comes_back_once_it_can_be() {
         let folder = std::env::temp_dir().join(format!("ms-forms-unread-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("forms");
-        // More than is ever read back: not taken for none, and a choice
-        // made now holds here without writing over it.
-        let big = vec![b'a'; 5 << 20];
-        std::fs::write(&path, &big).unwrap();
-        let mut held = Held::at(Some(&path));
-        assert!(held.unread.is_some() && held.chats.is_empty());
-        held.chats.push("s1".into());
-        held.keep_at(Some(&path));
-        assert!(std::fs::read(&path).unwrap() == big, "the list was written over");
-        // None there: it is made.
-        std::fs::remove_file(&path).unwrap();
-        let mut held = Held::at(Some(&path));
-        assert!(held.unread.is_none());
-        held.chats.push("s1".into());
-        held.keep_at(Some(&path));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "s1");
+        kept::TESTS.with(|own| own.replace(Some(folder.clone())));
+        let (route, bar) = (Connection::default(), Bar::new(crate::app::sidebar::Shared::default()));
+        let (name, going) = (route.name(), || vec![(3, "a".to_owned()), (4, "b".to_owned()), (5, "c".to_owned())]);
+        let file = kept::path("forms", &[name]).unwrap();
+        std::fs::create_dir_all(&file).unwrap();
+        let mut forms = Forms::default();
+        forms.sync(&route, &bar, going());
+        forms.chosen(name, "b", false, true);
+        forms.chosen(name, "c", true, false);
+        kept::settle();
+        assert!(file.is_dir(), "it was written over");
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, b"a\nno \xff text\nb").unwrap();
+        FILES.with_borrow_mut(|files| files.get_mut(name).unwrap().ask_now());
+        forms.sync(&route, &bar, going());
+        assert_eq!([3, 4, 5].map(|id| forms.chat(&route, &bar, id)), [true, false, true]);
+        kept::settle();
+        assert_eq!(std::fs::read(&file).unwrap(), b"no \xff text\na\n-b\nc\n");
+        kept::TESTS.with(|own| own.replace(None));
         let _ = std::fs::remove_dir_all(&folder);
     }
 }
