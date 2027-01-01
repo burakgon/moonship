@@ -52,7 +52,7 @@ pub fn why(path: &Path, e: &io::Error) -> String {
 
 /// What the Core and its Keeper keep beside `restore`, by their names after it
 /// or beside it, and the folders there.
-const AFTER: [&str; 9] = ["", ".projects", ".projects.names", ".projects.order", ".projects.repositories", ".projects.ports", ".projects.settings", ".turned", ".started"];
+const AFTER: [&str; 12] = ["", ".projects", ".projects.names", ".projects.order", ".projects.repositories", ".projects.ports", ".projects.roots", ".projects.moving", ".projects.leaving", ".projects.settings", ".turned", ".started"];
 const BESIDE: [&str; 10] = ["list", "list-kept", "notifications", "alerts", "sign-ins", "updates", "exchanged", "before", "fell", "keeper.lock"];
 const FOLDERS: [&str; 5] = ["chats", "asleep", "turns", "temporary", "windows"];
 
@@ -60,7 +60,9 @@ const FOLDERS: [&str; 5] = ["chats", "asleep", "turns", "temporary", "windows"];
 /// `path` can be one, and each of the folders there. What is this person's and
 /// was shut is opened. What nobody can read or write in that place, as a folder
 /// where a file is to be, or a link that leads nowhere, is kept beside under
-/// another name: one such thing would keep all others from the disk.
+/// another name: one such thing would keep all others from the disk. But a link
+/// in the place of a folder is the person's own, to another disk mostly, which
+/// can come a moment after this: that one is waited for.
 pub fn ready(path: &Path) {
     let Some(folder) = path.parent() else { return };
     can_be(folder, true);
@@ -83,7 +85,7 @@ fn can_be(path: &Path, folder: bool) {
             }
         }
         // What that is is not known now.
-        Err(e) if e.kind() != io::ErrorKind::NotFound => {}
+        Err(e) if e.kind() != io::ErrorKind::NotFound || folder && here.is_symlink() => {}
         _ if here.is_dir() && std::fs::remove_dir(path).is_ok() => {}
         _ => {
             let to = free_aside(path);
@@ -140,6 +142,7 @@ mod tests {
         std::fs::create_dir(lab.join("restore.projects.flushed")).unwrap();
         std::os::unix::fs::symlink(lab.join("nowhere"), lab.join("restore.projects")).unwrap();
         std::fs::write(lab.join("chats"), "no folder").unwrap();
+        std::os::unix::fs::symlink(lab.join("disk/turns"), lab.join("turns")).unwrap();
         std::fs::create_dir(lab.join("asleep")).unwrap();
         mode(&path, 0);
         mode(&lab.join("list"), 0o640);
@@ -153,6 +156,11 @@ mod tests {
         assert_eq!(["notifications", "fell", "restore.projects", "restore.projects.flushed", "chats"].map(is), [None; 5]);
         assert!(lab.join("notifications.aside-1/with").is_dir() && lab.join("restore.projects.aside-1").is_symlink() && !lab.join("restore.projects.flushed.aside-1").exists());
         assert_eq!(std::fs::read_to_string(lab.join("chats.aside-1")).unwrap(), "no folder");
+        // The disk that a folder is on may come yet, and so for all of it.
+        let linked = lab.join("linked");
+        std::os::unix::fs::symlink(lab.join("disk"), &linked).unwrap();
+        ready(&linked.join("restore"));
+        assert!(lab.join("turns").is_symlink() && linked.is_symlink());
         // All is as it is to be: nothing more is done.
         let names = || {
             let mut names: Vec<_> = std::fs::read_dir(&lab).unwrap().map(|file| file.unwrap().file_name()).collect();

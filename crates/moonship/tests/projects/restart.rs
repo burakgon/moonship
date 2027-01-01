@@ -113,6 +113,31 @@ fn a_list_that_does_not_read_is_gone_on_without_as_a_person_says() {
     }
 }
 
+/// What Moonship keeps can be on another disk, by a link of the person's in the
+/// place of its folder. One that comes only after the start is waited for, and
+/// nothing is begun in its place.
+#[test]
+fn what_is_kept_on_a_disk_that_comes_late_is_there_once_that_is() {
+    let host = Host::new();
+    let (_, id) = host.saved_repo();
+    begin(&host, &id, "Review");
+    let known = || rows(&host).into_iter().map(|row| (row.0, row.1)).collect::<Vec<_>>();
+    let before = known();
+    host.ok(&["shutdown"]);
+    let (state, disk, away) = (host.0.join("state"), host.0.join("disk"), host.0.join("away"));
+    std::fs::rename(&state, &disk).unwrap();
+    std::os::unix::fs::symlink(&disk, &state).unwrap();
+    assert_eq!(known(), before, "by way of the link");
+    host.ok(&["shutdown"]);
+    std::fs::rename(&disk, &away).unwrap();
+    let said = host.fails(&["projects", "list"]);
+    assert!(said.contains("leads to a file that is not there now"), "{said}");
+    assert!(state.is_symlink() && !disk.exists());
+    std::fs::rename(&away, &disk).unwrap();
+    until(|| host.run(&["projects", "list"]).status.success());
+    assert_eq!(known(), before);
+}
+
 /// As much closed work in the folder `repo` of a project as the list takes
 /// beside that, as the Core writes it: `first`, by its id and its name, and
 /// "Work 1" and so on after it.
