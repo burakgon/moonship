@@ -105,7 +105,8 @@ pub fn keep(page: &str) -> Option<String> {
     }
     std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&folder).ok()?;
     let new = folder.join(format!("{name}.{}", std::process::id()));
-    std::fs::write(&new, page).and_then(|()| std::fs::rename(&new, &path)).ok()?;
+    // By its length alone it is taken for that page from then on.
+    std::fs::write(&new, page).and_then(|()| crate::restore::place(&new, &path)).ok()?;
     Some(name)
 }
 

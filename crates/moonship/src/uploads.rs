@@ -123,7 +123,8 @@ pub fn written(name: &str, text: &str) -> Result<PathBuf, String> {
     let all = folder()?;
     let own = all.join(begin_in(&all, name, &text.len().to_string())?);
     let (coming, done) = (own.join(format!("{name}{COMING}")), own.join(name));
-    fs::write(&coming, text).and_then(|()| fs::rename(&coming, &done)).map_err(io)?;
+    // What a person wrote: it is on the disk before its message names it.
+    fs::write(&coming, text).and_then(|()| crate::restore::place(&coming, &done)).map_err(io)?;
     Ok(done)
 }
 

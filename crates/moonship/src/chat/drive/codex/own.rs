@@ -233,8 +233,7 @@ fn access_path(session: &str) -> Option<PathBuf> {
 /// Keeps the access a person chose in conversation `session`.
 pub fn keep_access(session: &str, access: &str) {
     if let Some(path) = access_path(session) {
-        let _ = path.parent().map(std::fs::create_dir_all);
-        let _ = std::fs::write(path, access);
+        let _ = crate::restore::write(&path, access.as_bytes());
     }
 }
 

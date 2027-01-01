@@ -334,7 +334,7 @@ impl Store {
         let free = free_aside(&path);
         // Not every file system gives a file two names. Of a copy that found no
         // room nothing stays.
-        let copied = || std::fs::copy(&path, &free).map(drop).inspect_err(|_| drop(std::fs::remove_file(&free)));
+        let copied = || std::fs::copy(&path, &free).and_then(|_| restore::flush_file(&free)).inspect_err(|_| drop(std::fs::remove_file(&free)));
         let kept = fall::step("put aside", &path).and_then(|()| std::fs::hard_link(&path, &free).or_else(|_| copied()));
         kept.map(|()| free).map_err(|e| Trouble::new(&self.path, Why::Unwritten(words(&e))))
     }
@@ -490,10 +490,159 @@ fn turn_of(path: &Path, state: Option<&Path>) -> PathBuf {
     }
 }
 
+/// The files of the program below `folder` that write one in a way of their
+/// own, by the words by which that is done. What is there for tests alone is not
+/// among them, nor a file that is only locked.
+#[cfg(test)]
+pub(crate) fn writers(folder: &Path) -> Vec<String> {
+    const WAYS: [&str; 8] = ["restore::write(", "fs::write(", "fs::rename(", "fs::copy(", "File::create(", ".create(true)", ".create_new(true)", ".set_len("];
+    let (mut folders, mut found, mut tests) = (vec![folder.to_owned()], Vec::new(), Vec::new());
+    while let Some(next) = folders.pop() {
+        for path in std::fs::read_dir(next).unwrap().map(|entry| entry.unwrap().path()) {
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ending| ending != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            let mut own = vec![true; lines.len()];
+            let of_it = if path.ends_with("mod.rs") || path.ends_with("main.rs") { path.parent().unwrap().to_owned() } else { path.with_extension("") };
+            for at in (0..lines.len()).filter(|at| lines[*at] == "#[test]" || lines[*at].starts_with("#[cfg(") && lines[*at].contains("test")) {
+                let next = lines[at + 1..].iter().find(|line| !line.starts_with("#[") && !line.starts_with("//")).copied().unwrap_or_default();
+                let module = next.split_once("mod ").map(|(_, module)| module);
+                // In a file of its own, or in this one up to where it ends.
+                tests.extend(module.and_then(|module| module.strip_suffix(';').or(module.strip_suffix(" {"))).map(|module| of_it.join(module)));
+                if lines[at] == "#[test]" || module.is_some_and(|module| module.ends_with('{')) {
+                    let ends = lines[at..].iter().position(|line| *line == "}").map_or(lines.len(), |lines| at + lines);
+                    own[at..ends].fill(false);
+                }
+            }
+            let writes = |line: &str| WAYS.iter().any(|way| line.contains(way)) && !line.contains(".truncate(false)") && !line.trim_start().starts_with("//");
+            if lines.iter().zip(&own).any(|(line, own)| *own && writes(line)) {
+                found.push(path);
+            }
+        }
+    }
+    found.retain(|path| !tests.iter().any(|of| path.with_extension("").starts_with(of)));
+    let mut names: Vec<String> = found.iter().map(|path| path.strip_prefix(folder).unwrap().to_str().unwrap().to_owned()).collect();
+    names.sort_unstable();
+    names
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    /// Whoever writes a file in a way of their own does it for a reason that
+    /// stands here, and was looked at for what the next start finds where the
+    /// power goes in the middle of it, or the disk is full. What a window keeps
+    /// has such a list beside it (`app::kept`).
+    #[test]
+    fn whatever_writes_a_file_without_the_store_has_a_reason() {
+        const WHY: &[(&str, &[&str])] = &[
+            ("it is a way that others go", &["projects/tools.rs", "restore.rs", "restore/waits.rs", "road/mod.rs", "runtime.rs", "store.rs", "store/whose.rs"]),
+            (
+                "it is on the disk before it has its name, or before it is told as written",
+                &["chat/export.rs", "chat/holds.rs", "chat/journal.rs", "chat/talk.rs", "chat/talk/plan_file.rs", "chat/unsent.rs", "hear/mod.rs", "mcp_list/apps.rs", "projects/actions.rs", "tasks/store.rs", "uploads.rs"],
+            ),
+            ("it is flushed a moment later, on a thread of its own, with the layout", &["core/list.rs"]),
+            ("the files of a version stand beside those of the one before until it has come up, and are looked through before that", &["update.rs", "update/alone.rs", "update/back.rs", "update/delta.rs", "update/linux.rs"]),
+            ("which file is whose is told by its name alone: it has another one, or the one before is there as well", &["projects/begin/place.rs", "projects/catalog/mend.rs", "review/files/manage.rs", "review/workspaces/removal.rs"]),
+            (
+                "it is in the runtime folder, which begins anew with the computer",
+                &[
+                    "again.rs",
+                    "bridge/incoming.rs",
+                    "bridge/through.rs",
+                    "chat/host.rs",
+                    "chat/secrets.rs",
+                    "core.rs",
+                    "devices/android/emulator.rs",
+                    "devices/keep.rs",
+                    "handoff.rs",
+                    "launch.rs",
+                    "launchd.rs",
+                    "network/asks.rs",
+                    "network/connection.rs",
+                    "network/revision.rs",
+                    "review/ship/chosen.rs",
+                    "review/ship/refusal.rs",
+                    "review/workspaces/include.rs",
+                ],
+            ),
+            ("who this computer is, which is flushed, and how a link is at this moment", &["bridge/worker.rs"]),
+            (
+                "where it is gone or does not read it is asked for again, or made again",
+                &[
+                    "alerts.rs",
+                    "bridge/known.rs",
+                    "bridge/place.rs",
+                    "chat/pictures.rs",
+                    "claude/mods.rs",
+                    "download.rs",
+                    "projects/progress.rs",
+                    "projects/pull_facts.rs",
+                    "projects/shipping/merged.rs",
+                    "sys/linux.rs",
+                    "update/shared.rs",
+                    "usage.rs",
+                    "usage/alerts.rs",
+                    "usage/ends.rs",
+                    "versions.rs",
+                ],
+            ),
+            (
+                "it is a copy, and what it is of stays where it is",
+                &[
+                    "chat/carry/across.rs",
+                    "chat/carry/claude.rs",
+                    "chat/carry/parcel.rs",
+                    "chat/checkpoint.rs",
+                    "chat/drive/claude/cut.rs",
+                    "chat/drive/pi/copy.rs",
+                    "chat/visuals.rs",
+                    "cookies/storage.rs",
+                    "projects/across/comes.rs",
+                    "projects/catalog.rs",
+                    "projects/loose.rs",
+                ],
+            ),
+            (
+                "without it less is known, and the same is done",
+                &[
+                    "before.rs",
+                    "chat/drive/codex/own.rs",
+                    "chat/kept.rs",
+                    "conversations/moved.rs",
+                    "core/signing.rs",
+                    "core/sleeper.rs",
+                    "lives.rs",
+                    "projects/catalog/home.rs",
+                    "projects/catalog/temps.rs",
+                    "projects/cloning.rs",
+                    "projects/deletion.rs",
+                    "tasks/run.rs",
+                ],
+            ),
+            ("it is added to a list that a repository keeps of its own", &["projects/bring.rs", "review/ship/paused.rs"]),
+            ("a person said where it goes, or an agent did", &["browser.rs", "chat/mod.rs", "devices/act.rs", "devices/command.rs", "devices/mp4.rs"]),
+            ("another program reads it in the next moment, or it is begun from nothing for one", &["chat/holds/types.rs", "devices/android/create.rs", "devices/android/token.rs", "hearing/mod.rs"]),
+            ("it is a log, or a report", &["chat/drive/process.rs", "cli.rs", "crash.rs", "devices/mod.rs", "devices/tool.rs", "fall.rs", "road/helper.rs", "scope.rs"]),
+            ("it is written by what stands in for another program in a test", &["network/joining.rs"]),
+            ("it is only locked", &["network/direct.rs"]),
+        ];
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let found: Vec<String> = writers(&src).into_iter().filter(|name| !name.starts_with("app/")).collect();
+        let listed: Vec<&str> = WHY.iter().flat_map(|(_, files)| files.iter().copied()).collect();
+        let unlisted: Vec<&String> = found.iter().filter(|name| !listed.contains(&name.as_str())).collect();
+        assert!(unlisted.is_empty(), "these write files in a way of their own, and nobody says why: {unlisted:#?}");
+        let gone: Vec<&&str> = listed.iter().filter(|name| !found.iter().any(|found| found == **name)).collect();
+        assert!(gone.is_empty(), "these do not any more: {gone:?}");
+    }
 
     fn lab(name: &str) -> PathBuf {
         let lab = std::env::temp_dir().join(format!("moonship-store-{name}-{}", std::process::id()));

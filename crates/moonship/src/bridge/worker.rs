@@ -73,6 +73,8 @@ pub(super) fn device() -> io::Result<[u8; 16]> {
         {
             return Err(e);
         }
+        // The computers it has links to know it by this from then on.
+        let _ = crate::restore::flush_folder(&file);
     }
     fs::read(file)?
         .try_into()

@@ -757,6 +757,9 @@ mod tests {
             ("theme.rs", "a theme the person imports, by a command too"),
             ("welcome/command.rs", "the start files of the person's shell"),
             ("snap.rs", "a picture of a window, for the agent that asked"),
+            ("as_jpeg.rs", "the same, as a test has it"),
+            ("browser_elements.rs", "a picture of a part of a page, for the agent that gets it"),
+            ("window/pages.rs", "such a picture, as a test has it"),
             ("zipped.rs", "a file to attach"),
             ("talk/chips.rs", "a long paste, in a file which its draft names then"),
             ("talk/films.rs", "a film of another computer, which is read again there"),
@@ -773,27 +776,7 @@ mod tests {
             ("talk/answers.rs", "what is chosen in a question"),
             ("talk/composer.rs", "the field of a chat"),
         ];
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
-        let (mut folders, mut found) = (vec![folder.clone()], Vec::new());
-        while let Some(next) = folders.pop() {
-            for path in fs::read_dir(next).unwrap().map(|entry| entry.unwrap().path()) {
-                if path.is_dir() {
-                    folders.push(path);
-                    continue;
-                }
-                let name = path.strip_prefix(&folder).unwrap().to_str().unwrap().to_owned();
-                let text = fs::read_to_string(&path).unwrap();
-                let lines: Vec<&str> = text.lines().collect();
-                // From where the tests begin it is theirs.
-                let tests = |at: &usize| lines[*at].starts_with("#[cfg(") && lines[*at].contains("test") && lines.get(at + 1).is_some_and(|next| next.contains("mod ") && next.ends_with('{'));
-                let own = &lines[..(0..lines.len()).find(tests).unwrap_or(lines.len())];
-                let ways = ["restore::write(", "fs::write(", "fs::rename(", "File::create(", ".create(true)", ".create_new(true)"];
-                let theirs = ["tests.rs", "odd.rs", "low.rs", "dice.rs", "browser_profiles/kept.rs"].iter().any(|of| name.ends_with(of));
-                if !theirs && own.iter().any(|line| ways.iter().any(|way| line.contains(way))) && ELSEWHERE.iter().all(|(of, _)| *of != name) {
-                    found.push(name);
-                }
-            }
-        }
+        let found: Vec<String> = crate::store::writers(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app")).into_iter().filter(|name| ELSEWHERE.iter().all(|(of, _)| of != name)).collect();
         assert!(found.is_empty(), "these write files in a way of their own: {found:?}");
     }
 }

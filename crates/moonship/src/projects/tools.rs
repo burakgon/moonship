@@ -89,15 +89,22 @@ pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     own.push(name);
     own.push(format!(".{:016x}.partial", u64::from_le_bytes(seed)));
     let partial = folder.join(own);
-    let written = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&partial).and_then(|mut file| {
-        file.write_all(bytes)?;
-        file.sync_all()
-    });
-    let result = written.and_then(|()| std::fs::rename(&partial, path));
+    let written = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&partial).and_then(|mut file| file.write_all(bytes));
+    let result = written.and_then(|()| crate::restore::place(&partial, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
     result
+}
+
+/// The same for a file that a repository keeps of its own, such as its list of
+/// what Git leaves out: with the rights that it has, and where it is a link the
+/// one that this leads to.
+pub(crate) fn rewrite(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let file = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let mode = file.metadata().map_or(0o644, |meta| meta.permissions().mode() & 0o777);
+    crate::road::put_as(&file, bytes, mode)
 }
 
 /// What Git prints for `args` in `folder`, or none where it fails or takes

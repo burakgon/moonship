@@ -506,8 +506,7 @@ pub fn install_package() -> Result<(), String> {
     let desktop = format!(
         "[Desktop Entry]\nType=Application\nName=Moonship\nComment=Terminals and coding agents\nExec=\"{quoted}\" app %u\nIcon=moonship\nTerminal=false\nCategories=System;TerminalEmulator;Development;\nMimeType=x-scheme-handler/moonship;\nStartupWMClass=moonship\n"
     );
-    fs::write(stage.0.join("app"), desktop).map_err(fail)?;
-    fs::rename(stage.0.join("app"), launcher).map_err(fail)?;
+    crate::road::put_as(&launcher, desktop.as_bytes(), 0o644).map_err(fail)?;
     let taken = taken::take_on(Some(held), &exe, version);
     println!("Installed Moonship {version} at {}", command.display());
     match taken {

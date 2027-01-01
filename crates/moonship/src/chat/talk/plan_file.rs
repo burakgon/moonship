@@ -47,14 +47,15 @@ fn save(folder: &Path, text: &str, over: bool) -> std::io::Result<(String, bool)
     let path = folder.join(&name);
     if over {
         let beside = folder.join(format!(".{name}.{}", std::process::id()));
-        let written = std::fs::write(&beside, body).and_then(|()| std::fs::rename(&beside, &path));
+        let written = std::fs::write(&beside, body).and_then(|()| crate::restore::place(&beside, &path));
         if written.is_err() {
             let _ = std::fs::remove_file(&beside);
         }
         return written.map(|()| (name, true));
     }
     match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-        Ok(mut file) => file.write_all(body.as_bytes()).map(|()| (name, true)),
+        // A part of it would be taken for a plan of theirs the next time.
+        Ok(mut file) => file.write_all(body.as_bytes()).and_then(|()| file.sync_all()).inspect_err(|_| drop(std::fs::remove_file(&path))).map(|()| (name, true)),
         // The same plan saved twice is there.
         Err(why) if why.kind() == ErrorKind::AlreadyExists => {
             let same = std::fs::read(&path).is_ok_and(|there| there == body.as_bytes());

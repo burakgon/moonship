@@ -5,7 +5,7 @@
 //! (`.git/info/exclude`), and Git is asked again: a repository's own `!.env`
 //! is stronger than that list.
 use super::super::settings::shared_path;
-use super::super::tools::{git_command, git_said, run};
+use super::super::tools::{git_command, git_said, rewrite, run};
 use crate::sys::document::{self, Sibling};
 use std::fs;
 use std::io::Write;
@@ -30,7 +30,7 @@ pub(crate) fn put(folder: &Path, path: &str, bytes: &[u8]) -> Result<(), &'stati
     let listed = if left_out(folder, path)? { None } else { Some(leave_out(folder, path)?) };
     write(folder, path, bytes).inspect_err(|_| {
         if let Some((exclude, before)) = &listed {
-            let _ = fs::write(exclude, before);
+            let _ = rewrite(exclude, before.as_bytes());
         }
     })
 }
@@ -63,11 +63,11 @@ fn leave_out(folder: &Path, path: &str) -> Result<(PathBuf, String), &'static st
     if let Some(info) = exclude.parent() {
         let _ = fs::create_dir_all(info);
     }
-    fs::write(&exclude, after).map_err(|_| FAILED)?;
+    rewrite(&exclude, after.as_bytes()).map_err(|_| FAILED)?;
     match left_out(folder, path) {
         Ok(true) => Ok((exclude, before)),
         said => {
-            let _ = fs::write(&exclude, before);
+            let _ = rewrite(&exclude, before.as_bytes());
             Err(said.err().unwrap_or(COMMITS))
         }
     }

@@ -359,7 +359,8 @@ fn get(f: &Files, model: &Model) -> Result<(), String> {
         let _ = std::fs::remove_file(&f.part);
         return Err(format!("The file that came is not {}: it was thrown away. Download again.", model.name));
     }
-    std::fs::rename(&f.part, &f.done).map_err(|e| e.to_string())
+    // By its name alone it is taken for whole from then on.
+    crate::restore::place(&f.part, &f.done).map_err(|e| e.to_string())
 }
 
 /// Whether the file's SHA-256 is `want`, by the system's own program.

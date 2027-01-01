@@ -538,7 +538,7 @@ fn write_shared(root: &Path, body: Option<&str>, actions: &[Action]) -> Result<(
     };
     std::fs::create_dir_all(&folder).map_err(|e| format!("Could not make {}: {e}", folder.display()))?;
     let (partial, mut written) = partial(&folder).map_err(|e| format!("Could not write {FILE}: {e}"))?;
-    let wrote = std::io::Write::write_all(&mut written, text.as_bytes()).and_then(|()| std::fs::rename(&partial, &file));
+    let wrote = std::io::Write::write_all(&mut written, text.as_bytes()).and_then(|()| crate::restore::place(&partial, &file));
     wrote.map_err(|e| {
         let _ = std::fs::remove_file(&partial);
         format!("Could not write {FILE}: {e}")

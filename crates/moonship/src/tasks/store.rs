@@ -784,7 +784,14 @@ pub fn keep_file(task: &str, from: &std::path::Path) -> Result<String, String> {
     private_folder(&folder)?;
     let to = folder.join(&name);
     if to != from {
-        fs::copy(from, &to).map_err(|e| format!("Could not keep {name}: {e}"))?;
+        // One of that name that the task has stays whole until this one is.
+        let coming = folder.join(format!(".{name}.coming"));
+        let _ = fs::remove_file(&coming);
+        let kept = fs::copy(from, &coming).and_then(|_| crate::restore::place(&coming, &to));
+        kept.map_err(|e| {
+            let _ = fs::remove_file(&coming);
+            format!("Could not keep {name}: {e}")
+        })?;
     }
     Ok(name)
 }

@@ -256,7 +256,7 @@ fn twice(from: &Path, to: &Path) -> io::Result<()> {
     match std::fs::hard_link(from, to) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         // Not every file system gives a file two names.
-        Err(_) => std::fs::copy(from, to).map(drop),
+        Err(_) => std::fs::copy(from, to).and_then(|_| flush_file(to)),
         Ok(()) => Ok(()),
     }
 }

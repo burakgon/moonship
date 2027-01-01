@@ -194,8 +194,9 @@ pub fn place(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String>
         let failed = |e: std::io::Error| format!("{} could not be written ({e}).", path.display());
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
-                file.write_all(bytes).map_err(failed)?;
-                return Ok(path);
+                // A part of it would be taken for the whole.
+                let written = file.write_all(bytes).and_then(|()| file.sync_all());
+                return written.inspect_err(|_| drop(std::fs::remove_file(&path))).map_err(failed).map(|()| path.clone());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(failed(e)),

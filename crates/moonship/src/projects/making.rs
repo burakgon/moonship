@@ -68,7 +68,7 @@ pub(crate) fn with_git(folder: &Path, name: &str) -> Made {
         if !left_out.is_empty() && !left_out.ends_with('\n') {
             left_out.push('\n');
         }
-        let _ = fs::create_dir_all(&info).and_then(|()| fs::write(&exclude, left_out + LEFT_OUT));
+        let _ = fs::create_dir_all(&info).and_then(|()| super::tools::rewrite(&exclude, (left_out + LEFT_OUT).as_bytes()));
     }
     if git(folder, &["rev-parse", "--verify", "--quiet", "HEAD"], Duration::from_secs(5)).is_some() {
         return Made { git: true, commit: true, why: String::new() };
@@ -611,7 +611,7 @@ fn says_where(folder: &Path, was: &Path, is: &Path) -> bool {
     let link = folder.join(".git");
     let at = |of: &Path| format!("gitdir: {}/", of.join(".git/worktrees").display());
     let Ok(said) = fs::read_to_string(&link) else { return false };
-    said.strip_prefix(&at(was)).is_none_or(|name| fs::write(&link, at(is) + name).is_ok())
+    said.strip_prefix(&at(was)).is_none_or(|name| super::tools::rewrite(&link, (at(is) + name).as_bytes()).is_ok())
 }
 
 #[cfg(test)]
