@@ -1178,10 +1178,11 @@ impl Core {
             return Reply::Failed { reason: format!("no terminal {id}") };
         };
         if self.layout.chats().iter().any(|(chat, _)| *chat == id) {
-            return Reply::Failed { reason: "This Terminal holds a chat.".into() };
+            return Reply::Failed { reason: crate::chat::HOLDS.into() };
         }
         let Some(Conversation { agent: whose, pid, session, folder }) = self.layout.conversation(id) else {
-            return Reply::Failed { reason: "This Terminal tells of no conversation.".into() };
+            let begins = terminal.opened.is_some() && self.layout.program(id) == "moonship";
+            return Reply::Failed { reason: if begins { crate::chat::BEGINS } else { "This Terminal tells of no conversation." }.into() };
         };
         let agent = agent(id, terminal, &self.layout);
         let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();

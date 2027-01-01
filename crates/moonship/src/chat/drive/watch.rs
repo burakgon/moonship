@@ -220,6 +220,12 @@ fn ask(core: &mut UnixStream, terminal: u32) -> std::io::Result<Result<Told, Str
     }
 }
 
+/// Whether Terminal `terminal` has a chat of its own, or one that only begins:
+/// it may not listen yet.
+pub fn has_its_own(terminal: u32) -> bool {
+    core().is_some_and(|mut core| matches!(ask(&mut core, terminal), Ok(Err(why)) if [crate::chat::HOLDS, crate::chat::BEGINS].contains(&why.as_str())))
+}
+
 fn core() -> Option<UnixStream> {
     let core = crate::cli::connect_running().ok().flatten()?;
     let _ = core.set_read_timeout(Some(Duration::from_secs(2)));

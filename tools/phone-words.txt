@@ -140,6 +140,9 @@ Give the number of a Terminal, or an agent and the id of one of its conversation
 More than one account has this conversation.
 Say whose goes, after its id: %s.
 
+# What the Core tells the program beside it that looks for a chat.
+A chat begins in this Terminal.
+
 # Codex says it, and Moonship only reads it.
 Updated the following files
 

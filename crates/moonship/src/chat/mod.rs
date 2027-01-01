@@ -1465,11 +1465,34 @@ pub fn reach(terminal: u32) -> Result<UnixStream, String> {
         }
         std::thread::sleep(Duration::from_millis(10));
     };
+    let reached = reached.or_else(|none| its_own(terminal, &path).ok_or(none));
     // It is collected once it ends, here or with this process.
     if let Some(mut child) = child {
         let _ = std::thread::Builder::new().name("chat-follow".into()).spawn(move || child.wait());
     }
     reached
+}
+
+/// What the Core says of a Terminal that a follower asks about, where that is
+/// a chat itself, and where a chat begins in it that did not say yet which.
+pub const HOLDS: &str = "This Terminal holds a chat.";
+pub const BEGINS: &str = "A chat begins in this Terminal.";
+
+/// The chat that is Terminal `terminal`'s own program. It listens once it has
+/// begun and read what it holds, which takes seconds on a computer that is
+/// only starting, and nobody follows it: whoever comes in that time would be
+/// told that there is no chat.
+fn its_own(terminal: u32, path: &std::path::Path) -> Option<UnixStream> {
+    let until = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < until && drive::watch::has_its_own(terminal) {
+        for _ in 0..20 {
+            if let Ok(stream) = UnixStream::connect(path) {
+                return Some(stream);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    None
 }
 
 /// Whether `argv` is how a chat opens again: `moonship chat --open CHAT`,

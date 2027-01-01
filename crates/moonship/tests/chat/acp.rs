@@ -205,6 +205,23 @@ fn a_chat_whose_tab_is_gone_is_found_by_its_words_and_goes_on_where_it_was() {
     assert!(search().contains(r#""terminal":"#), "{}", search());
 }
 
+/// A computer that is only starting takes seconds for the program of a chat,
+/// which was open there or opens now. A phone that came in that time was told
+/// that there is no chat.
+#[test]
+fn a_chat_that_only_begins_is_waited_for_by_whoever_comes() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/gemini"), include_str!("acp.pl").as_bytes());
+    ms.ok(&["layout"]);
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_moonship"));
+    ms.install(format!("#!/bin/sh\nif [ \"$1\" = chat ]; then echo >> \"$HOME/begins\"; sleep 2; fi\nexec '{}' \"$@\"\n", built.display()).as_bytes());
+    let out = ms.build_command(&["open", "--", "chat:gemini"]).output().unwrap();
+    let id = String::from_utf8(out.stdout).unwrap();
+    let (_client, first) = Client::reach_from(&ms, built, id.trim());
+    assert!(first.iter().any(|line| line.contains(r#""agent":"gemini""#)), "{first:?}");
+    assert_eq!(std::fs::read_to_string(ms.dir.join("home/begins")).unwrap(), "\n");
+}
+
 /// A chat whose profile was removed is there to be read, says which one is gone
 /// and sends nothing to another account, also after a restart. What was
 /// written meanwhile goes once the profile is there again and a person says so,

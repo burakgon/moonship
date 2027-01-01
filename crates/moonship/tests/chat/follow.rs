@@ -47,7 +47,12 @@ impl Client {
     /// A client of Terminal `terminal`'s chat, which it reaches as a window
     /// does: started to follow the Terminal's conversation if need be.
     pub(super) fn reach(ms: &Moonship, terminal: &str) -> (Client, Vec<String>) {
-        let mut relay = ms.command(&["chat", "connect", terminal]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        Client::reach_from(ms, &ms.dir.join("moonship"), terminal)
+    }
+
+    /// The same by `binary`, whatever is installed.
+    pub(super) fn reach_from(ms: &Moonship, binary: &std::path::Path, terminal: &str) -> (Client, Vec<String>) {
+        let mut relay = ms.command_from(binary, &["chat", "connect", terminal]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let out = BufReader::new(relay.stdout.take().unwrap());
         let (tell, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tell.send(line)));
