@@ -1592,10 +1592,10 @@ impl Core {
                 }
             }
             Request::Helper { parent, argv, cwd, env, focus } => {
-                let Some(t) = self.terminals.get(&parent) else {
+                if !self.terminals.contains_key(&parent) {
                     return Reply::Failed { reason: format!("no terminal {parent}") };
-                };
-                let folder = (focus && !t.ended).then(|| sys::folder(t.pid)).flatten().unwrap_or(cwd);
+                }
+                let folder = focus.then(|| self.program_folder(parent)).flatten().unwrap_or(cwd);
                 self.open_at(&argv, &folder, &env, Some(parent), None, focus)
             }
             Request::Read { id, history } => match self.terminals.get(&id) {
@@ -1666,7 +1666,7 @@ impl Core {
                 let folder = match workspace.as_deref().map(|id| self.projects.folder(id)) {
                     Some(Ok(folder)) => folder,
                     Some(Err(reason)) => return Reply::Failed { reason },
-                    None => t.asleep().map(|sleeper| sleeper.folder.clone()).or_else(|| (!t.ended).then(|| sys::folder(t.pid)).flatten()).unwrap_or(cwd),
+                    None => t.asleep().map(|sleeper| sleeper.folder.clone()).or_else(|| self.program_folder(id)).unwrap_or(cwd),
                 };
                 match self.open_in(&argv, &folder, &env, None, workspace.as_deref(), None) {
                     Ok(new) => {
@@ -2759,10 +2759,17 @@ impl Core {
         }
     }
 
+    /// The folder in which the program works that Terminal `id` was opened
+    /// with. Until that runs, it is the one it was opened in: what is there
+    /// before is a copy of the Keeper, which stands where that does.
+    fn program_folder(&self, id: u32) -> Option<String> {
+        let t = self.terminals.get(&id).filter(|t| !t.ended && t.exit_status.is_none())?;
+        if t.pid == 0 || sys::only_made(t.pid) { self.layout.folder(id).map(str::to_owned) } else { sys::folder(t.pid) }
+    }
+
     /// Has Terminal `id` stand in the folder its program works in now.
     fn follow_folder(&mut self, id: u32) {
-        if let Some(t) = self.terminals.get(&id)
-            && let Some(folder) = sys::folder(t.pid)
+        if let Some(folder) = self.program_folder(id)
             && self.layout.set_folder(id, folder)
         {
             self.memory_changed = true;

@@ -104,7 +104,7 @@ impl Core {
             self.follow_folder(terminal);
         }
         let changed = "the project folder changed. Start the review again from the current project";
-        let folder = sys::folder(self.terminals[&terminal].pid).ok_or(changed)?;
+        let folder = self.program_folder(terminal).ok_or(changed)?;
         if !folder.starts_with('/') || folder.len() > 16_384 || folder.chars().any(char::is_control)
             || self.layout.folder(terminal) != Some(folder.as_str())
             || self.layout.consultations.current(terminal).is_some_and(|t| t.question.cwd != folder) {
@@ -188,7 +188,7 @@ impl Core {
                 if !self.live(question.parent) || !crate::directory::valid_name(&question.agent) {
                     return Err("choose a running Terminal in the App".into());
                 }
-                let current=sys::folder(self.terminals[&question.parent].pid);
+                let current=self.program_folder(question.parent);
                 if bound && current.as_deref()!=Some(&question.cwd) {
                     return Err("The project folder changed. Start a new task from the current folder.".into());
                 }
@@ -211,8 +211,7 @@ impl Core {
                     return Err("the opening Terminal is no longer running".into());
                 }
                 if question.cwd.is_empty() {
-                    question.cwd =
-                        sys::folder(self.terminals[&question.parent].pid).ok_or("cannot determine the opening Terminal's folder")?;
+                    question.cwd = self.program_folder(question.parent).ok_or("cannot determine the opening Terminal's folder")?;
                 }
                 self.begin_turn(question, env, false, None, tab)?
             }

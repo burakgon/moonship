@@ -1442,6 +1442,33 @@ mod tests {
     }
 
     #[test]
+    fn a_process_that_was_only_made_is_told_from_one_whose_program_runs() {
+        use std::io::{Read as _, Write as _};
+        use std::os::unix::process::CommandExt as _;
+        let ((mut hears, mut says), (mut held, mut goes_on)) = (io::pipe().unwrap(), io::pipe().unwrap());
+        let mut command = std::process::Command::new("cat");
+        command.stdin(std::process::Stdio::piped());
+        // SAFETY: it asks for its number, writes that and reads, and no more.
+        unsafe {
+            command.pre_exec(move || {
+                says.write_all(&std::process::id().to_ne_bytes())?;
+                held.read_exact(&mut [0])
+            });
+        }
+        let made = std::thread::spawn(move || command.spawn().unwrap());
+        let mut pid = [0; 4];
+        hears.read_exact(&mut pid).unwrap();
+        let pid = u32::from_ne_bytes(pid) as Pid;
+        assert!(only_made(pid));
+        goes_on.write_all(b".").unwrap();
+        let mut child = made.join().unwrap();
+        assert!(child.id() as Pid == pid && !only_made(pid));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!only_made(pid) && !only_made(Pid::MAX));
+    }
+
+    #[test]
     fn a_pseudo_terminal_that_is_refused_for_a_moment_is_asked_for_again() {
         let asks = |refused: &[c_int]| {
             let (mut refused, mut asked) = (refused.iter(), 0);

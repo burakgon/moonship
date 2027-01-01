@@ -837,8 +837,7 @@ impl Core {
         }
         let shown = self.layout.conversation(id).filter(|_| self.live(id));
         let agent = shown.and_then(|shown| sys::folder(shown.pid).or(shown.folder));
-        let top = || self.terminals.get(&id).filter(|t| t.pid > 0 && t.exit_status.is_none()).and_then(|t| sys::folder(t.pid));
-        agent.or_else(|| self.chat_program(id).and_then(sys::folder)).or_else(top).or_else(|| self.layout.folder(id).map(str::to_owned))
+        agent.or_else(|| self.chat_program(id).and_then(sys::folder)).or_else(|| self.program_folder(id)).or_else(|| self.layout.folder(id).map(str::to_owned))
     }
 
     /// Terminal `id` stands in `folder` from now on, unless a shell has it,

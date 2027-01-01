@@ -336,6 +336,16 @@ pub fn folder(pid: Pid) -> Option<String> {
         })
 }
 
+/// Whether `pid` was made and runs no program yet: for a moment it is a copy
+/// of its parent, in that one's folder.
+pub fn only_made(pid: Pid) -> bool {
+    // PF_FORKNOEXEC, in field 9. The name before it may hold anything.
+    let raw = std::fs::read(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let stat = String::from_utf8_lossy(&raw);
+    let flags = stat.rsplit_once(") ").and_then(|(_, fields)| fields.split_ascii_whitespace().nth(6)?.parse::<u64>().ok());
+    flags.is_some_and(|flags| flags & 0x40 != 0)
+}
+
 /// Only an explicit Clear asks about the shell's direct children. Do
 /// not walk all of /proc. Skip the redraw if the list is unavailable or
 /// unusually large. Background jobs with their own group are harmless.

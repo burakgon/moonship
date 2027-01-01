@@ -12,7 +12,7 @@ impl Core {
         }
         if !self.live(tab.parent)
             || self.layout.folder(tab.parent) != Some(tab.folder.as_str())
-            || sys::folder(self.terminals[&tab.parent].pid).as_deref() != Some(tab.folder.as_str())
+            || self.program_folder(tab.parent).as_deref() != Some(tab.folder.as_str())
         {
             return Err(
                 "The source terminal or its folder changed. Open New Agent Tab again.".into(),

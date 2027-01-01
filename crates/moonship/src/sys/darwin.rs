@@ -184,7 +184,7 @@ pub fn booted_at() -> Option<u64> {
 
 /// What the kernel tells of process `pid`, if it is still running: of one
 /// that has exited, still to be collected by its parent, it tells nothing.
-pub fn process(pid: Pid) -> Option<Process> {
+fn bsd_info(pid: Pid) -> Option<ProcBsdInfo> {
     let mut info = std::mem::MaybeUninit::<ProcBsdInfo>::zeroed();
     let size = std::mem::size_of::<ProcBsdInfo>() as c_int;
     // SAFETY: the buffer holds one `struct proc_bsdinfo`, as `size` says.
@@ -193,7 +193,20 @@ pub fn process(pid: Pid) -> Option<Process> {
         return None;
     }
     // SAFETY: the kernel filled all of it, and zeroed bytes were valid.
-    let info = unsafe { info.assume_init() };
+    Some(unsafe { info.assume_init() })
+}
+
+/// Whether `pid` was made and runs no program yet: for a moment it is a copy
+/// of its parent, in that one's folder.
+pub fn only_made(pid: Pid) -> bool {
+    /// `PROC_FLAG_EXEC`: it has called exec.
+    const EXEC: u32 = 0x4000;
+    bsd_info(pid).is_some_and(|info| info.flags & EXEC == 0)
+}
+
+/// The same of it, as the rest of Moonship reads it.
+pub fn process(pid: Pid) -> Option<Process> {
+    let info = bsd_info(pid)?;
     let text = |bytes: &[u8]| String::from_utf8_lossy(&bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())]).into_owned();
     // The longer name, when the process has one; else the command's.
     let name = Some(text(&info.name)).filter(|name| !name.is_empty()).unwrap_or_else(|| text(&info.comm));
