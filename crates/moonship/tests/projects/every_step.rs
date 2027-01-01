@@ -4,6 +4,7 @@
 //! set of it. What was told as done is done, and what was not is done by asking
 //! again (`fall.rs`, ADR-0091).
 use super::repositories::{add, repository, rows};
+use super::together::join_in;
 use super::*;
 use std::sync::Mutex;
 
@@ -35,7 +36,9 @@ fn stands(host: &Host, at_once: bool) -> Option<String> {
         let unseen = root == folder && text.contains(r#""terminals":[]"#) && text.contains(r#""deletable":true"#);
         let counts = if at_once { !unseen } else { of.is_empty() };
         if counts {
-            told.push(format!("{of}{} in {folder} of {root}", field(&text, "name")));
+            let of_several = text.split_once(r#""repositories":["#).map_or("", |(_, rest)| rest.split_once(']').unwrap().0);
+            let folders: Vec<&str> = of_several.split("},{").filter(|one| !one.is_empty()).map(|one| field(one, "folder")).collect();
+            told.push(format!("{of}{} in {folder} of {root} with {folders:?}", field(&text, "name")));
         }
     }
     told.sort();
@@ -309,6 +312,92 @@ fn work_that_is_closed_stays_what_it_was() {
             out
         },
         again: &[],
+    };
+    change.at_every_step();
+}
+
+/// The same project with a second repository beside its own, and work that has
+/// both, or its own alone.
+fn of_two(host: &Host, both: bool) -> [String; 4] {
+    let (orbit, id) = project(host);
+    let other = join_in(host, &orbit, &repository(host, "code/Server", "main"));
+    let which = if both { vec![] } else { vec!["--repositories", id.as_str()] };
+    host.ok(&[&["projects", "create", &id, "Feature"], &which[..]].concat());
+    let list = host.ok(&["projects", "list"]);
+    let feature = rows(&list).into_iter().find(|row| row.contains(r#""name":"Feature""#)).unwrap();
+    [orbit.to_str().unwrap().to_owned(), id, other, field(&feature, "id").to_owned()]
+}
+
+#[test]
+fn work_begins_in_each_of_its_repositories_or_it_does_not() {
+    let change = Change {
+        begins: |host| vec![of_two(host, true)[1].clone(), "Second".into()],
+        does: |host, words| run(host, &["projects", "create"], words),
+        // As with one.
+        again: &["refuse"],
+    };
+    change.at_every_step();
+}
+
+#[test]
+fn a_repository_joins_a_work_or_can_join_it_then() {
+    let change = Change {
+        begins: |host| {
+            let [_, _, other, feature] = of_two(host, false);
+            vec![feature, other]
+        },
+        does: |host, words| run(host, &["projects", "join"], words),
+        again: BOTH,
+    };
+    change.at_every_step();
+}
+
+#[test]
+fn work_in_several_is_deleted_with_all_of_its_folders_or_can_be_deleted_then() {
+    let change = Change { begins: |host| vec![of_two(host, true)[3].clone()], does: |host, words| looked(host, &["projects", "delete", &words[0]], &[]), again: BOTH };
+    change.at_every_step();
+}
+
+#[test]
+fn a_project_has_one_more_repository_or_it_has_not() {
+    let change = Change {
+        begins: |host| {
+            let [root, ..] = of_two(host, true);
+            vec![root, "add".into(), repository(host, "code/Docs", "main").to_str().unwrap().to_owned()]
+        },
+        does: |host, words| run(host, &["projects", "repositories"], words),
+        again: BOTH,
+    };
+    change.at_every_step();
+}
+
+#[test]
+fn a_project_of_several_whose_folder_moved_has_all_of_them_or_waits_for_it() {
+    let change = Change {
+        begins: |host| {
+            let [root, ..] = of_two(host, true);
+            host.ok(&["projects", "about", &root]);
+            let to = host.0.join("disk/Orbit");
+            std::fs::create_dir(host.0.join("disk")).unwrap();
+            std::fs::rename(&root, &to).unwrap();
+            vec![root, to.to_str().unwrap().to_owned()]
+        },
+        does: |host, words| run(host, &["projects", "relocate"], words),
+        again: BOTH,
+    };
+    change.at_every_step();
+}
+
+#[test]
+fn a_project_of_several_leaves_the_list_whole_or_not_at_all() {
+    let change = Change {
+        begins: |host| {
+            let [root, ..] = of_two(host, true);
+            add(host, &repository(host, "code/Atlas", "main"));
+            vec![root]
+        },
+        does: |host, words| looked(host, &["projects", "remove", &words[0]], &["--look"]),
+        again: BOTH,
     };
     change.at_every_step();
 }
