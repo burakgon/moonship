@@ -489,13 +489,17 @@ fn a_file_that_an_update_cannot_read_for_a_moment_costs_no_tab_that_waits() {
     let id = ms.open(&["sh", "-i"]);
     ms.wait_for_screen(&id, at_prompt);
     ms.ok(&["rename", &id, "waiting for restore"]);
+    // A name is written right after it was answered, and on a busy computer
+    // all had ended by then.
+    let named = |file: &std::path::Path| fs::read(file).is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains("waiting for restore"));
+    assert!(patience::comes(|| named(&ms.dir.join("state/restore"))), "the name was not saved");
     ms.reboot();
     let new = ms.open(&["sleep", "600"]);
     // The file of the Keeper before, once it is where it waits: in its first
     // place it would keep the next version from taking over (ADR-0092).
     let path = || {
         let mut waits = fs::read_dir(ms.dir.join("state/restore.waits")).ok()?.flatten().map(|folder| folder.path().join("restore"));
-        waits.find(|file| fs::read(file).is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains("waiting for restore")))
+        waits.find(|file| named(file))
     };
     let path = patience::found(path).unwrap();
     // Make the old file unreadable only while replacing the Core. Keep the
