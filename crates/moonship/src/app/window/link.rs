@@ -28,6 +28,8 @@ const LINES: usize = 4;
 const COPY_DETAILS: &str = "Copy Details";
 const COPIED: &str = "Copied";
 const COPIED_FOR: Duration = Duration::from_millis(1600);
+/// After how long a Core is asked again what it is.
+const ASKED_AGAIN: Duration = Duration::from_secs(1);
 
 struct Word {
     card: Rect,
@@ -56,10 +58,26 @@ pub(super) struct Unreached {
     wakes: Option<Instant>,
     details: Option<mpsc::Receiver<String>>,
     copied: Option<Instant>,
-    /// What the Core says of itself that came after others that kept ending.
-    runs: Option<mpsc::Receiver<String>>,
+    /// It said that the Core keeps ending, and the one that came up after all
+    /// did not say yet what it is.
+    kept_ending: bool,
+    /// Its answer to that.
+    runs: Option<mpsc::Receiver<Option<String>>>,
     /// Its card has a mark that turns, as it was drawn last.
     turns: std::cell::Cell<bool>,
+}
+
+impl Unreached {
+    fn says(&mut self, said: Option<(Said, bool)>) {
+        self.kept_ending |= matches!(said, Some((Said::Why(Why::Ends), _)));
+        self.said = said;
+    }
+
+    /// Whether the Core is to be asked what it is: one is there after others
+    /// that kept ending, whatever else was the matter in between.
+    fn asks(&self) -> bool {
+        self.kept_ending && self.runs.is_none() && !matches!(self.said, Some((Said::Why(_), _)))
+    }
 }
 
 /// Begins what ended.
@@ -94,17 +112,24 @@ impl Viewer {
     fn tend_unreached(&mut self, view: View) {
         let (said, (lasts, next)) = (self.connection.not_yet(), self.connection.not_yet_lasts());
         let said = said.map(|said| (said, lasts));
-        if self.unreached.said != said {
-            let kept_ending = matches!(self.unreached.said, Some((Said::Why(Why::Ends), _)));
-            self.unreached.said = said;
-            view.request_frame();
-            if kept_ending && !matches!(self.unreached.said, Some((Said::Why(_), _))) {
-                self.ask_what_runs(view);
+        match self.unreached.runs.as_ref().map(mpsc::Receiver::try_recv) {
+            None | Some(Err(mpsc::TryRecvError::Empty)) => {}
+            Some(told) => {
+                self.unreached.runs = None;
+                if let Ok(why) = told {
+                    self.unreached.kept_ending = false;
+                    if let Some(why) = why {
+                        self.toast(view, None, why, None);
+                    }
+                }
             }
         }
-        if let Some(why) = self.unreached.runs.as_ref().and_then(|runs| runs.try_recv().ok()) {
-            self.unreached.runs = None;
-            self.toast(view, None, why, None);
+        if self.unreached.said != said {
+            view.request_frame();
+            self.unreached.says(said);
+        }
+        if self.unreached.asks() {
+            self.ask_what_runs(view);
         }
         let now = Instant::now();
         if let Some(left) = next
@@ -144,10 +169,16 @@ impl Viewer {
         let (route, waker) = (self.connection.clone(), view.waker());
         self.unreached.runs = Some(rx);
         std::thread::spawn(move || {
-            if let Some(why) = route.what_runs() {
-                let _ = tx.send(why);
-                waker.wake();
+            match route.what_runs() {
+                Ok(why) => _ = tx.send(why),
+                // It is at work with what it begins with, or gone again: it is
+                // asked once more.
+                Err(_) => {
+                    std::thread::sleep(ASKED_AGAIN);
+                    drop(tx);
+                }
             }
+            waker.wake();
         });
     }
 
@@ -340,6 +371,37 @@ impl Viewer {
         for pane in self.panes.iter().filter(|pane| lost || pane.asleep && !pane.talk) {
             let room = Rect { x: pane.at.0 as i32, y: pane.at.1 as i32, width: pane.room.0 as i32, height: pane.room.1 as i32 };
             marks.push(card::filled(room, 0., self.glyphs.scale, card::tint(self.theme.background, FADE)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_core_that_came_after_others_that_kept_ending_is_asked_what_it_is_whatever_was_said_in_between() {
+        let why = |why: Why| Some((Said::Why(why), false));
+        let mut unreached = Unreached::default();
+        for said in [why(Why::Silent), None] {
+            unreached.says(said);
+            assert!(!unreached.asks());
+        }
+        for between in [None, why(Why::Silent)] {
+            for said in [why(Why::Ends), between] {
+                unreached.says(said);
+            }
+            let there = unreached.said.is_none();
+            assert_eq!(unreached.asks(), there);
+            // Its tabs are on their way, which it can say beside that.
+            unreached.says(Some((Said::Bringing, false)));
+            assert!(unreached.asks());
+            // While it is asked, and once it said so, it is not asked.
+            let (_tx, rx) = mpsc::channel();
+            unreached.runs = Some(rx);
+            assert!(!unreached.asks());
+            (unreached.runs, unreached.kept_ending) = (None, false);
+            assert!(!unreached.asks());
         }
     }
 }

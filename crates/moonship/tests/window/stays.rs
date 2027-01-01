@@ -43,17 +43,23 @@ fn a_core_that_keeps_ending_is_told_of_and_the_window_is_as_it_was_once_it_can_b
 }
 
 /// As the version before does where the next one does not come up (ADR-0092).
+/// Where it is too busy to say so as the window asks, that asks again.
 #[test]
 fn a_core_in_the_place_of_one_that_kept_ending_says_in_the_window_that_it_is() {
     let ms = Moonship::new();
     let id = ms.open(&["cat"]);
     let why = "Moonship 99.0.0 could not start on this computer, so Moonship 98.0.0 runs in its place.";
-    let front = Front::new(&ms, Rule::Answers(version, TEXT, format!("98.0.0\n{why}")));
+    let front = Front::new(&ms, Rule::Passes);
     let mut app = opens(&mut front.app(&ms));
     app.describe_until(|d| d.find("pane", &id).is_some());
     let broken = Broken::new(&ms);
     says(&mut app, ENDS);
+    front.is(Rule::Holds(version));
     broken.mended();
+    is_as_it_was(&ms, &mut app, &id);
+    // For longer than the window waits for that at a time.
+    std::thread::sleep(Duration::from_secs(6));
+    front.is(Rule::Answers(version, TEXT, format!("98.0.0\n{why}")));
     assert!(comes(|| described_text(&mut app).lines().any(|line| line.starts_with("toast ") && line.ends_with(why))), "{}", described_text(&mut app));
     is_as_it_was(&ms, &mut app, &id);
 }

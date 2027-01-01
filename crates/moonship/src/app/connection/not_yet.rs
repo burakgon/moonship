@@ -607,12 +607,13 @@ impl Connection {
     /// Asks the Core that runs which version it is, and returns what it says
     /// beside that, as where it runs in the place of another that could not.
     /// Never on the window's thread.
-    pub fn what_runs(&self) -> Option<String> {
-        let mut core = self.stream(false).ok()?;
-        core.set_read_timeout(Some(ANSWERS)).ok()?;
-        let Reply::Text { text } = cli::exchange(&mut core, &Request::CoreVersion).ok()? else { return None };
+    pub fn what_runs(&self) -> io::Result<Option<String>> {
+        let mut core = self.stream(false)?;
+        core.set_read_timeout(Some(ANSWERS))?;
+        // One of long ago does not know the question.
+        let Reply::Text { text } = cli::exchange(&mut core, &Request::CoreVersion)? else { return Ok(None) };
         self.runs(&text);
-        text.split_once('\n').map(|(_, why)| why.trim().to_owned()).filter(|why| !why.is_empty())
+        Ok(text.split_once('\n').map(|(_, why)| why.trim().to_owned()).filter(|why| !why.is_empty()))
     }
 
     /// What somebody who can help is to read: both programs, what was tried
