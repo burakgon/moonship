@@ -25,6 +25,11 @@ A test that fell is run again by itself. Where it is right each time it holds no
 
 One short run on this Mac: the tests that open no window, some three thousand, in a minute or two. Beside it the packages are made, so nobody waits for it. Then the last release takes this one on each system, with a Terminal at work that has to go on, which is a minute more.
 
+Beside that every version that was ever released hands over to this one (`tools/old-versions.py`). People come from any of them, and what the tests of this repository know of the old ones is what somebody wrote down. So the released server programs themselves, from 0.17.2 on, each lead a life on the Linux computer: projects and works, names, tabs, splits, tasks, an agent, a job, and a person's own settings, accounts and computers. The new program takes over, the computer restarts, and all of it is asked for again. The last versions are also gone back to, as where an update cannot start, and the later ones lead lives by chance, which is how a list that could not be read was found too late. It takes half a minute. What is lost is said with the version and the row, and with `--logs` stays all that was asked and answered:
+
+    tools/old-versions.py target/release/moonship            # every version, fetched where it is not there yet
+    tools/old-versions.py target/release/moonship 0.50.2     # one of them
+
 The result belongs to the content of the files it is made from, not to the commit. What passed when a branch was brought onto main (`tools/land.py`) is not run again, and neither is what passed on the commit under the version's own, as long as that changes nothing but numbers and notes.
 
 The tests that open windows and begin agents are for whoever changes what they are about: run those by their names, once, while you work on it (`cargo test -p moonship --test bridges desktop::opening`). Every test there is takes about three and a half minutes on a Linux computer with 24 processors, each as a program of its own: `cargo nextest run --workspace -j 60` ([cargo-nextest](https://nexte.st), `.config/nextest.toml`). No release and no landing waits for them, and nothing is tried on GitHub's machines. That keeps a version a matter of minutes, and a fault that slips through is mended by the next one, as quickly.
@@ -71,6 +76,7 @@ An Apple silicon Mac with the Developer ID in its keychain, `notarytool`'s login
 | `tests`, `again` | what runs those tests, and one of them five times by itself |
 | `range` | what looks over the version's commit before others see it |
 | `update-mac`, `update-linux`, `computers` | the proofs: the last release takes this one, and other computers take their program from it |
+| `old-versions` | what has every released version hand over to this one: it fetches those that are not there yet and runs `tools/old-versions.py` on an x86_64 Linux computer |
 | `long` | the longer proofs, such as two versions side by side: each with the paths it is about, and a release runs it only where it changes one of them |
 | `own-mac` | what updates your own Mac at the end |
 | `address`, `patience` | where what was taken back is asked for, and for how many seconds: GitHub and ten minutes where they are not given |

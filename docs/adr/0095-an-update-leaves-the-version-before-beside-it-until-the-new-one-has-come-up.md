@@ -31,7 +31,7 @@ So:
 ## Consequences
 
 - An update needs the room of a whole Moonship until the new one has come up. On a computer with the package where nobody ever opens the window, one version before stays for good, and never more than one.
-- The version before reads what the later one wrote until then. That it can is a rule (ADR-0091).
+- The version before reads what the later one wrote until then. That it can is a rule (ADR-0091), and `tools/old-versions.py` tries it before every release, together with the way forward from every version there ever was.
 - The first update from 0.61.1 or before has no way back. It is made by the updater of that version, which takes away what it replaced.
 - A computer with a Moonship of before that puts one on another still does it with its own line of shell: without the lock, and over a launcher.
 - A release reaches a computer whose person presses nothing half a day later than before. Where it mends something urgent, that is half a day.

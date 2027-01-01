@@ -137,7 +137,7 @@ class World:
         self.notes = folder / "notes.txt"
         self.notes.write_text("- It is here.\n")
         self.conf = {"home": str(self.home), "public": str(self.public), "build": str(folder / "build"), "place": str(folder / "place"), "gh": str(self.gh), "there": "/usr/bin/false", "here": str(folder / "here.json"),
-                     "range": ["/usr/bin/true"], "update-mac": ["/bin/echo", "from {old} to {new}, {how}"], "update-linux": ["/bin/echo", "well"], "computers": ["/bin/echo", "hello"], "own-mac": ["/bin/echo", "{how}: well"],
+                     "range": ["/usr/bin/true"], "update-mac": ["/bin/echo", "from {old} to {new}, {how}"], "update-linux": ["/bin/echo", "well"], "computers": ["/bin/echo", "hello"], "old-versions": ["/bin/echo", "all well, {old} too"], "own-mac": ["/bin/echo", "{how}: well"],
                      "tests": ["/bin/echo", "     Running a (b)\ntest result: ok. 5000 passed; 0 failed"],
                      "address": f"file://{folder}/public", "patience": 12}
         self.said, self.kind = [], Quick
@@ -263,6 +263,16 @@ def a_proof_falls(world):
     commit = world.last.commit
     world.conf["update-linux"] = ["/bin/echo", "well"]
     assert world.go() and world.tag == commit and "update-linux" in world.began() and not {"version", "tests", "list", "linux-package"} & set(world.began()), world.said
+
+
+def what_an_old_version_had_is_lost(world):
+    """The step is on the way of every release, and one that here.json says nothing of is found before anything is built."""
+    well = world.conf.pop("old-versions")
+    assert not world.go() and world.told("STOPPED: here.json has no command for old-versions") and not world.began(), world.said
+    world.conf["old-versions"] = ["/bin/sh", "-c", "echo '0.50.2, a life: the row is gone'; exit 1"]
+    assert not world.go() and world.told("FELL old-versions") and world.told("the row is gone") and nothing_public(world), world.said
+    world.conf["old-versions"] = well
+    assert world.go() and world.last.left("old-versions") == f"all well, {world.last.before()[0]} too", world.said
 
 
 def a_test_falls(world):
@@ -462,7 +472,7 @@ def something_is_missing(world):
 
 
 def main():
-    cases = [whole, a_proof_falls, a_test_falls, known_from_below, a_longer_proof, main_moves_before, main_moves_after, ahead_of_main, ahead_of_another_main, two_linux_computers, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, no_disk_is_made, another_key, the_range_is_not_fit, something_is_missing, it_is_taken_back]
+    cases = [whole, a_proof_falls, what_an_old_version_had_is_lost, a_test_falls, known_from_below, a_longer_proof, main_moves_before, main_moves_after, ahead_of_main, ahead_of_another_main, two_linux_computers, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, no_disk_is_made, another_key, the_range_is_not_fit, something_is_missing, it_is_taken_back]
     named = [case for case in cases if case.__name__ in sys.argv[1:]] or cases
     for case in named:
         began = time.time()

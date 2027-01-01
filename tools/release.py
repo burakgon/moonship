@@ -173,8 +173,10 @@ class Release:
             Step("update-mac", self.proof("update-mac", "local"), ("archives",), 40),
             Step("update-linux", self.proof("update-linux", ""), ("linux-package",), 75),
             Step("computers", self.proof("computers", ""), ("app",), 20),
+            # People come from any version there was, and what they have is there afterwards.
+            Step("old-versions", self.proof("old-versions", ""), ("linux-programs",), 40),
             *[Step(name, self.long(name), (one["after"],), one["may"]) for name, one in self.conf.get("long", {}).items()],
-            Step("proofs", lambda hand: None, ("packages", "update-mac", "update-linux", "computers", *self.conf.get("long", {}), "tests"), 1),
+            Step("proofs", lambda hand: None, ("packages", "update-mac", "update-linux", "computers", "old-versions", *self.conf.get("long", {}), "tests"), 1),
             # Nobody sees a draft: each file goes there the moment it is whole, and what is left for the end takes seconds.
             Step("range", self.range, ("landed",), 10),
             Step("main", self.to_main, ("range",), 10, line=True),
@@ -200,6 +202,7 @@ class Release:
         threading.Thread(target=self.watch, daemon=True).start()
         try:
             self.has_tree()
+            self.has_proofs()
             self.ask()
             self.asked["base"] = self.base()
             keep(self.folder, self.asked)
@@ -239,6 +242,12 @@ class Release:
                 raise Stop(f"{room} GB are free on this Mac, and 20 are wanted")
             hand.beside(lambda: self.may_sign(hand), lambda: self.makes_images(hand), lambda: self.apple_answers(hand), lambda: self.there(hand, "ready"), lambda: self.trial or self.may_publish(hand))
             hand.say(f"battery {said}, {room} GB free")
+
+    def has_proofs(self):
+        """That here.json says how each proof on the way is made: a new one that nobody put there would be found out once all is built, or never."""
+        none = [name for name in self.road.upto(self.asked["until"]) if name in ("tests", "update-mac", "update-linux", "computers", "old-versions", "own-mac") and not self.conf.get(name)]
+        if none:
+            raise Stop(f"here.json has no command for {' and '.join(none)}: docs/releasing.md says what each of them is")
 
     def may_sign(self, hand):
         with_name = self.lab / "tmp/echo"
