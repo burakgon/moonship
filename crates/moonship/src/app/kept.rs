@@ -2,6 +2,9 @@
 //! beside the restore file, for this user alone. What is kept as somebody
 //! types is written by a thread of its own (`later`): the window waits for no
 //! disk, and its end by force may cost the last second of it (ADR-0061).
+use crate::fall;
+use crate::store::{New, Store};
+use desktop::window::Waker;
 use std::{
     fs::{self, DirBuilder, OpenOptions},
     io::{self, Read, Write},
@@ -17,6 +20,8 @@ use std::{
 /// No more is ever written, nor read back: what is kept can always be
 /// read again.
 pub const MOST: u64 = 4 << 20;
+/// A write takes no minute: what is half written for longer was left so.
+const HALF_WRITTEN: Duration = Duration::from_secs(60);
 /// What nobody came back to for so long is taken away.
 const AGE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
@@ -24,6 +29,40 @@ const AGE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 #[cfg(test)]
 thread_local! {
     pub static TESTS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What `f` finds as a process would that has its state in `state`.
+#[cfg(test)]
+pub fn as_in<T>(state: &Path, f: impl FnOnce() -> T) -> T {
+    assert!(!crate::alone::apart(), "one of its own finds that by its environment");
+    let before = TESTS.with(|own| own.replace(Some(state.to_owned())));
+    let out = f();
+    TESTS.with(|own| own.replace(before));
+    out
+}
+
+/// A test that `writes` makes `after` of `before` in the file that `at` names,
+/// and leaves one of the two wherever the program ends in that or the disk
+/// refuses it; and that it goes on from there. One for each test.
+#[cfg(test)]
+pub fn before_or_after(at: impl Fn() -> PathBuf, before: &str, after: &str, writes: impl Fn()) {
+    let text = || fs::read_to_string(at()).unwrap_or_default();
+    // What the disk did not take is tried once more.
+    let all = || {
+        writes();
+        settle();
+        settle();
+    };
+    crate::alone::at_every_step(
+        |dir| as_in(&dir.join("state"), || put(&at(), before.as_bytes()).unwrap()),
+        |_| all(),
+        |_, how| {
+            let now = text();
+            assert!(now == after || how != "count" && now == before, "{how}: {now:?}");
+            all();
+            assert_eq!(text(), after, "{how}");
+        },
+    );
 }
 
 fn folder(kind: &str) -> Option<PathBuf> {
@@ -55,7 +94,7 @@ pub fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::FileTooLarge, "larger than 4 MB"));
     }
     if bytes.is_empty() {
-        return match fs::remove_file(path) {
+        return match fall::step("remove", path).and_then(|()| fs::remove_file(path)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         };
@@ -63,10 +102,13 @@ pub fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     let partial = path.with_extension(std::process::id().to_string());
     let _ = fs::remove_file(&partial);
+    fall::step("begin", &partial)?;
     let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&partial)?;
     // On the disk before it takes the name: a power cut leaves the old
     // file or the new one, never an empty one.
-    let written = file.write_all(bytes).and_then(|()| file.sync_data()).and_then(|()| fs::rename(&partial, path));
+    let written = fall::step("write", &partial).and_then(|()| file.write_all(bytes));
+    let written = written.and_then(|()| fall::step("flush", &partial)).and_then(|()| file.sync_data());
+    let written = written.and_then(|()| fall::step("rename", path)).and_then(|()| fs::rename(&partial, path));
     if written.is_err() {
         let _ = fs::remove_file(&partial);
     }
@@ -88,8 +130,8 @@ struct Waits {
     what: Arc<What>,
     /// The file that is on the disk first.
     after: Option<PathBuf>,
-    /// When the disk last did not take it.
-    failed: Option<Instant>,
+    /// When the disk last did not take it, and why.
+    failed: Option<(Instant, String)>,
 }
 
 /// What waits for the disk, the oldest first. One stands here until it is
@@ -99,6 +141,18 @@ static LINE: Mutex<Vec<Waits>> = Mutex::new(Vec::new());
 static COMES: Condvar = Condvar::new();
 /// What the disk did not take is tried again after so long.
 const AGAIN: Duration = Duration::from_millis(300);
+/// The windows: each says where somebody types that this is not kept, as soon
+/// as the disk does not take it and until it does.
+static WINDOWS: Mutex<Vec<Waker>> = Mutex::new(Vec::new());
+
+/// Has this window woken as the disk takes nothing, and as it does again.
+pub fn wakes(window: Waker) {
+    WINDOWS.lock().unwrap_or_else(PoisonError::into_inner).push(window);
+}
+
+fn wake() {
+    WINDOWS.lock().unwrap_or_else(PoisonError::into_inner).iter().for_each(Waker::wake);
+}
 
 fn line() -> MutexGuard<'static, Vec<Waits>> {
     LINE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -142,7 +196,7 @@ const WRITER: &str = "kept";
 fn writer() {
     let mut now = line();
     loop {
-        let due = now.iter().find(|w| w.failed.is_none_or(|at| at.elapsed() >= AGAIN) && !held_up(&now, w)).map(|w| w.number);
+        let due = now.iter().find(|w| w.failed.as_ref().is_none_or(|(at, _)| at.elapsed() >= AGAIN) && !held_up(&now, w)).map(|w| w.number);
         now = match due {
             Some(number) => {
                 drop(now);
@@ -175,12 +229,23 @@ fn write(number: u64) {
     };
     let mut line = line();
     let Some(at) = line.iter().position(|w| w.number == number) else { return };
-    let Err(e) = written else { return drop(line.remove(at)) };
-    let first = line[at].failed.replace(Instant::now()).is_none();
+    let Err(e) = written else {
+        let failed = line.remove(at).failed.is_some();
+        drop(line);
+        return if failed { wake() };
+    };
+    let first = line[at].failed.replace((Instant::now(), words(&e))).is_none();
     drop(line);
     if first && e.kind() != io::ErrorKind::WouldBlock {
         eprintln!("moonship: cannot write {}: {e}", path.display());
+        wake();
     }
+}
+
+/// The system's own words, without the number it gives them.
+fn words(e: &io::Error) -> String {
+    let said = e.to_string();
+    said.split(" (os error").next().unwrap_or_default().to_owned()
 }
 
 /// Comes back once what waits is on the disk, or the disk would not take
@@ -201,7 +266,12 @@ pub fn settle() {
 
 /// Whether the disk did not take what is to be written at `path`.
 pub fn failed(path: &Path) -> bool {
-    line().iter().any(|w| w.path == path && w.failed.is_some())
+    why_failed(path).is_some()
+}
+
+/// Why it did not, as long as that is so.
+pub fn why_failed(path: &Path) -> Option<String> {
+    line().iter().find(|w| w.path == path)?.failed.as_ref().map(|(_, why)| why.clone())
 }
 
 /// The files kept in the folder `place`, and when each was written: what
@@ -248,15 +318,150 @@ pub fn get(path: &Path) -> Option<Vec<u8>> {
     read(path).ok().flatten()
 }
 
+/// The file at `path`, for what changes it as it is now: no larger than one is
+/// read here.
+pub fn store(path: impl Into<PathBuf>) -> Store {
+    Store::new(path).at_most(MOST)
+}
+
+/// Puts `name = value` for each of these in the file at `path` as it is now:
+/// several windows may have one, and what else is in it stays as it is. One
+/// that is not there yet begins with the line `about`.
+pub fn set(path: &Path, about: &str, said: &[(&str, &str)]) -> Result<(), String> {
+    store(path).change(
+        |_| true,
+        |held| {
+            let held = held.filter(|held| !held.is_empty());
+            let mut lines: Vec<&[u8]> = held.map_or(about.as_bytes(), |held| held.strip_suffix(b"\n").unwrap_or(held)).split(|byte| *byte == b'\n').filter(|line| held.is_some() || !line.is_empty()).collect();
+            let says = |line: &[u8], name: &str| std::str::from_utf8(line).is_ok_and(|line| line.split_once('=').is_some_and(|(of, _)| of.trim() == name));
+            let new: Vec<(&str, String)> = said.iter().map(|(name, value)| (*name, format!("{name} = {value}"))).collect();
+            for (name, line) in &new {
+                // Of several the last one counts.
+                match lines.iter().rposition(|line| says(line, name)) {
+                    Some(at) => lines[at] = line.as_bytes(),
+                    None => lines.push(line.as_bytes()),
+                }
+            }
+            Ok((New::Bytes([&lines.join(&b'\n')[..], b"\n"].concat()), ()))
+        },
+    )
+}
+
+/// Lines that a window keeps in a file which no other one writes, each of them
+/// whole without the others. As long as they cannot be read they are not
+/// written over, and asked for again. A line that says nothing here stays: a
+/// later version may have written it.
+#[derive(Default)]
+pub struct Lines {
+    /// None where nothing is kept, as of a window onto one Terminal.
+    path: Option<PathBuf>,
+    /// What the file has, or is to have.
+    held: Vec<u8>,
+    /// Those of them that say nothing here.
+    rest: Vec<Vec<u8>>,
+    /// Why they cannot be read, and when that was tried last.
+    unread: Option<(String, Instant)>,
+}
+
+/// How long until what could not be read is asked for again.
+pub const ASKED_AGAIN: Duration = Duration::from_secs(3);
+
+impl Lines {
+    /// Those at `path`, and what `takes` makes of each.
+    pub fn at<T>(path: Option<PathBuf>, takes: impl Fn(&str) -> Option<T>) -> (Lines, Vec<T>) {
+        // What a run left that ended as it wrote them.
+        let left = |path: &Path| Some(fs::read_dir(path.parent()?).ok()?.flatten().map(|entry| entry.path()).filter(|one| one.file_stem() == path.file_name()).collect::<Vec<_>>());
+        for one in path.as_deref().and_then(left).unwrap_or_default() {
+            let by = one.extension().and_then(|by| by.to_str()).is_some_and(|by| by.bytes().all(|byte| byte.is_ascii_digit()));
+            if by && fs::metadata(&one).ok().and_then(|meta| meta.modified().ok()?.elapsed().ok()).is_some_and(|age| age > HALF_WRITTEN) {
+                let _ = fs::remove_file(one);
+            }
+        }
+        let mut lines = Lines { path, ..Lines::default() };
+        let read = lines.read(takes);
+        (lines, read)
+    }
+
+    fn read<T>(&mut self, takes: impl Fn(&str) -> Option<T>) -> Vec<T> {
+        let Some(path) = &self.path else { return Vec::new() };
+        match read(path) {
+            Ok(bytes) => (self.held, self.unread) = (bytes.unwrap_or_default(), None),
+            Err(why) => {
+                if self.unread.is_none() {
+                    eprintln!("moonship: cannot read {}: {why}", path.display());
+                }
+                self.unread = Some((why, Instant::now()));
+                return Vec::new();
+            }
+        }
+        let (mut all, mut rest) = (Vec::new(), Vec::new());
+        for line in self.held.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+            match std::str::from_utf8(line).ok().and_then(&takes) {
+                Some(one) => all.push(one),
+                None => rest.push(line.to_vec()),
+            }
+        }
+        self.rest = rest;
+        all
+    }
+
+    /// The same once they can be read, where they could not be before: what
+    /// the window has by then is put with them.
+    pub fn again<T>(&mut self, takes: impl Fn(&str) -> Option<T>) -> Option<Vec<T>> {
+        if self.unread.as_ref()?.1.elapsed() < ASKED_AGAIN {
+            return None;
+        }
+        let read = self.read(takes);
+        self.unread.is_none().then_some(read)
+    }
+
+    /// For the tests: as if the time had passed.
+    #[cfg(test)]
+    pub fn ask_now(&mut self) {
+        self.unread.as_mut().unwrap().1 -= ASKED_AGAIN;
+    }
+
+    /// Why they cannot be read, as long as that is so.
+    pub fn unread(&self) -> Option<&str> {
+        self.unread.as_ref().map(|(why, _)| why.as_str())
+    }
+
+    /// Whether the file is to be another for these to be in it.
+    pub fn lacks(&self, lines: &str) -> bool {
+        self.path.is_some() && self.unread.is_none() && self.with(lines) != self.held
+    }
+
+    /// Has the file hold these, as `later` does, and behind those that say
+    /// nothing here: where two speak of one thing, the last one counts.
+    pub fn keep(&mut self, lines: &str) {
+        if let Some(path) = self.path.as_ref().filter(|_| self.lacks(lines)) {
+            let all = self.with(lines);
+            later(path, all.clone(), None);
+            self.held = all;
+        }
+    }
+
+    fn with(&self, lines: &str) -> Vec<u8> {
+        let rest = self.rest.iter().flat_map(|line| [line.as_slice(), b"\n"]);
+        rest.chain([lines.as_bytes()]).collect::<Vec<_>>().concat()
+    }
+}
+
 /// Has what is kept at `path` for this program alone, for as long as the
-/// file given back is open: none where another has it.
+/// file given back is open: none where another has it. One that ends just now,
+/// or is starting another, may have it for a moment more.
 pub fn hold(path: &Path) -> Option<fs::File> {
     DirBuilder::new().recursive(true).mode(0o700).create(path.parent()?).ok()?;
     let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(path.with_extension("lock")).ok()?;
-    lock.try_lock().is_ok().then_some(lock)
+    let free = |turn| {
+        std::thread::sleep(Duration::from_millis(if turn == 0 { 0 } else { 20 }));
+        lock.try_lock().is_ok()
+    };
+    (0..10).any(free).then_some(lock)
 }
 
-/// The folder of what is kept of a kind.
+/// The folder of what is kept of a kind, or the file where that is a single
+/// one.
 pub fn place(kind: &str) -> Option<PathBuf> {
     folder(kind)
 }
@@ -284,10 +489,10 @@ pub fn partial(name: &std::ffi::OsStr) -> bool {
     name.as_encoded_bytes().contains(&b'.')
 }
 
-/// Whether one left half written by a run that ended is old enough to go:
-/// a write takes no minute.
+/// Whether one left half written by a run that ended is old enough to go.
+/// What was put aside is whole, and somebody's words.
 pub fn left_partial(entry: &fs::DirEntry) -> bool {
-    partial(&entry.file_name()) && entry.metadata().ok().and_then(|meta| meta.modified().ok()).and_then(|at| at.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(60))
+    partial(&entry.file_name()) && !entry.file_name().to_string_lossy().contains(".aside-") && entry.metadata().ok().and_then(|meta| meta.modified().ok()).and_then(|at| at.elapsed().ok()).is_some_and(|age| age > HALF_WRITTEN)
 }
 
 /// Whether the file at `path` in the folder `root` of this computer is
@@ -348,6 +553,7 @@ pub mod stands {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::alone::at_every_step;
 
     /// A folder of its own for a test. It goes as that ends.
     struct Own(PathBuf);
@@ -384,6 +590,110 @@ mod tests {
         assert_eq!(inside(&own.0).len(), 1);
     }
 
+    #[test]
+    fn what_is_set_leaves_every_other_line_as_it_is() {
+        let own = own("set");
+        let path = own.0.join("state/look");
+        let reads = || String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
+        set(&path, "# How it looks.", &[("one", "1"), ("two", "b")]).unwrap();
+        assert_eq!(reads(), "# How it looks.\none = 1\ntwo = b\n");
+        fs::write(&path, b"one=1\n\nthree = c\xff # later\n  one = 2\nones = 4").unwrap();
+        set(&path, "# How it looks.", &[("one", "3"), ("two", "")]).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"one=1\n\nthree = c\xff # later\none = 3\nones = 4\ntwo = \n");
+        fs::write(&path, "").unwrap();
+        set(&path, "", &[("one", "1")]).unwrap();
+        assert_eq!(reads(), "one = 1\n");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(set(&path, "", &[("one", "1")]).unwrap_err().contains("Cannot read") && path.is_dir());
+    }
+
+    #[test]
+    fn a_line_that_says_nothing_here_stays_and_costs_no_other() {
+        let own = own("lines");
+        let path = own.0.join("lines");
+        let takes = |line: &str| line.strip_prefix("row ").map(str::to_owned);
+        fs::write(&path, b"row one\nlater\tthing\nrow two\nrow caf\xc3").unwrap();
+        let (mut lines, read) = Lines::at(Some(path.clone()), takes);
+        assert_eq!(read, ["one", "two"]);
+        lines.keep("row two\n");
+        settle();
+        assert_eq!(fs::read(&path).unwrap(), b"later\tthing\nrow caf\xc3\nrow two\n");
+        // What is as it was is not written again, nor after another start.
+        assert!(!lines.lacks("row two\n"));
+        let (again, read) = Lines::at(Some(path), takes);
+        assert!(read == ["two"] && !again.lacks("row two\n") && again.lacks(""));
+        // And where nothing is kept nobody waits for it.
+        let (mut none, read) = Lines::at(None, takes);
+        none.keep("row\n");
+        assert!(read.is_empty() && !none.lacks("row\n") && none.unread().is_none());
+    }
+
+    #[test]
+    fn lines_that_cannot_be_read_are_not_written_over_and_asked_for_again() {
+        let own = own("unread");
+        let (path, away) = (own.0.join("lines"), own.0.join("away"));
+        fs::write(&away, "one\n").unwrap();
+        fs::create_dir(&path).unwrap();
+        let takes = |line: &str| Some(line.to_owned());
+        let (mut lines, read) = Lines::at(Some(path.clone()), takes);
+        assert!(read.is_empty() && lines.unread().is_some());
+        lines.keep("two\n");
+        settle();
+        assert!(path.is_dir() && !lines.lacks("two\n"));
+        fs::remove_dir(&path).unwrap();
+        fs::rename(&away, &path).unwrap();
+        assert!(lines.again(takes).is_none(), "not at every turn");
+        lines.ask_now();
+        assert_eq!(lines.again(takes), Some(vec!["one".to_owned()]));
+        assert!(lines.unread().is_none() && lines.again(takes).is_none());
+        lines.keep("one\ntwo\n");
+        settle();
+        assert_eq!(fs::read(&path).unwrap(), b"one\ntwo\n");
+    }
+
+    /// As Moonship is opened again while it still ends, its windows come back.
+    #[test]
+    fn what_another_has_for_a_moment_more_is_had_after_that() {
+        let own = own("hold");
+        let path = own.0.join("windows");
+        let first = hold(&path).unwrap();
+        assert!(hold(&path).is_none(), "as long as the other one goes on");
+        let ends = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(first);
+        });
+        assert!(hold(&path).is_some());
+        ends.join().unwrap();
+    }
+
+    /// Of all that goes through here: the program ends at each step of it, or
+    /// the disk refuses that.
+    #[test]
+    fn a_file_is_as_it_was_or_as_it_is_to_be_wherever_its_writing_ends() {
+        let (at, takes) = (|dir: &Path| dir.join("state/open"), |line: &str| Some(line.to_owned()));
+        let keeps = |dir: &Path, all: &str| {
+            let (mut lines, _) = Lines::at(Some(at(dir)), takes);
+            lines.keep(all);
+            // What the disk refused is tried again.
+            settle();
+            settle();
+        };
+        let text = |dir: &Path| fs::read_to_string(at(dir)).ok();
+        at_every_step(
+            |dir| fs::create_dir(dir.join("state")).unwrap(),
+            // There is none, then one, another in its place, and none again.
+            |dir| ["one\n", "one\ntwo\n", ""].iter().for_each(|all| keeps(dir, all)),
+            |dir, how| {
+                let left = text(dir);
+                assert!(matches!(left.as_deref(), None | Some("one\n" | "one\ntwo\n")), "{how}: {left:?}");
+                assert!(how.ends_with("end") || left.is_none(), "{how}: {left:?}");
+                keeps(dir, "three\n");
+                assert_eq!(text(dir).as_deref(), Some("three\n"), "{how}");
+            },
+        );
+    }
+
     /// The first file has the words until the disk has taken them in the
     /// second, however long that is; and where they go back, too.
     #[test]
@@ -410,5 +720,28 @@ mod tests {
         drop(disk);
         settle();
         assert!(there.exists() && !here.exists());
+    }
+
+    #[test]
+    fn words_that_go_from_one_file_to_another_are_in_one_wherever_that_ends() {
+        let files = |dir: &Path| [dir.join("state/here"), dir.join("state/there")];
+        at_every_step(
+            |dir| {
+                fs::create_dir(dir.join("state")).unwrap();
+                fs::write(&files(dir)[0], "Words").unwrap();
+            },
+            |dir| {
+                let [here, there] = files(dir);
+                later(&there, b"Words".to_vec(), None);
+                later(&here, Vec::new(), Some(&there));
+                settle();
+                settle();
+            },
+            |dir, how| {
+                let [here, there] = files(dir).map(|file| fs::read_to_string(file).ok());
+                assert!([&here, &there].iter().any(|one| one.as_deref() == Some("Words")), "{how}");
+                assert!(how.ends_with("end") || here.is_none() && there.is_some(), "{how}");
+            },
+        );
     }
 }

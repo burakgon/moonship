@@ -85,6 +85,18 @@ impl Trouble {
     pub fn passes(&self) -> bool {
         !matches!(self.why, Why::Large | Why::Wrong)
     }
+
+    /// Why alone, for a sentence that says the rest.
+    pub fn reason(&self) -> String {
+        match &self.why {
+            Why::Unread(why) | Why::Unwritten(why) => why.clone(),
+            Why::Away => "it leads to a file that is not there now".into(),
+            Why::Large => "it is too large".into(),
+            Why::Shut => "it can only be read".into(),
+            Why::Busy => "another program is changing it".into(),
+            Why::Wrong => "it would not read the same again".into(),
+        }
+    }
 }
 
 /// What a person reads, where a change was to be made: it was not, and the file
@@ -517,7 +529,12 @@ mod tests {
         std::thread::scope(|scope| {
             for thread in 0..8 {
                 let store = &store;
-                scope.spawn(move || (0..10).for_each(|n| add(store, &format!("{thread}-{n}")).unwrap()));
+                // On a slow disk one waits longer than it has time for, and is
+                // told so: whoever it is tries again.
+                let one = move |n| while let Err(said) = add(store, &format!("{thread}-{n}")) {
+                    assert!(said.contains("Another program is changing"), "{said}");
+                };
+                scope.spawn(move || (0..10).for_each(one));
             }
         });
         let held = holds(&store);

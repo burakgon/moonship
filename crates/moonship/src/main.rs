@@ -100,6 +100,9 @@ mod picture;
 #[path = "../tests/harness/clocks.rs"]
 mod clocks;
 #[cfg(test)]
+#[path = "../tests/harness/alone.rs"]
+mod alone;
+#[cfg(test)]
 #[path = "../tests/harness/started.rs"]
 mod started;
 #[cfg(test)]
