@@ -100,6 +100,10 @@ class Computer:
             "MOONSHIP_RECORDER": "none", "MOONSHIP_ALOUD": "none", "MOONSHIP_AWAKE_TOOL": "", "MOONSHIP_LOOKS_AFTER": "", "MOONSHIP_TEST_SYSTEM_BIN": str(self.at / "installs"),
             "MOONSHIP_AGENT_RELEASES": str(self.at / "releases"), "MOONSHIP_AGENT_INSTALLS": str(self.at / "installs"), "MOONSHIP_TRASH": str(self.at / "trash"), "MOONSHIP_EDITORS": str(self.at / "installs"),
             "MOONSHIP_TEST_FALL": str(self.at / "fall"), "GIT_CONFIG_GLOBAL": str(self.at / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
+            # A Core that this ends after it served has not fallen by that (ADR-0092). Else the
+            # fourth within a few minutes begins without the names and Splits of the tabs, as
+            # one has to where the others could not come up.
+            "MOONSHIP_TEST_RISE": "60000 0 30000",
         }
         (self.home / ".claude.json").write_text(json.dumps({"projects": {str(self.at / "folder"): {"hasTrustDialogAccepted": True}}}))
         (self.at / "gitconfig").write_text("[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n")

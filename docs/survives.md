@@ -11,8 +11,10 @@ It builds Moonship's tests, runs these alone, and prints this table with yes or 
 Beside the table stands a test by chance. It makes some computers of its own, each in a folder, on which a person opens, names, splits and closes things with names that nobody would think of, and talks with agents; then the engine falls, an update comes, the system shuts down or the power goes, also in the middle of what the person does and again while things come back, and all is compared with what was there before:
 
 ```sh
-python3 -I tools/test-soak.py path/to/moonship --seconds 600
+python3 -I tools/test-soak.py target/debug/moonship --seconds 600
 ```
+
+It takes a Moonship as `cargo build` makes it. That of a release hears nothing of a test, and takes an engine that ends again and again within a minute for one that cannot come up.
 
 With `--damage` one of Moonship’s files is changed by chance too while nothing runs, as by a broken disk. Moonship has to come up all the same, and nothing may be other but what was in that file.
 
