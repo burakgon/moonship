@@ -135,6 +135,29 @@ fn a_link_whose_process_is_killed_comes_back_by_itself_and_the_list_never_says_o
     }
 }
 
+/// A press and the look of a window can begin one each for the same link, and
+/// one of the two goes on.
+#[test]
+fn a_press_waits_for_the_link_that_another_began_a_moment_before() {
+    let lab = Lab::connected(&["studio"]);
+    lab.kill(None);
+    let held = std::fs::read_dir(lab.here.0.join("r")).unwrap().map(|entry| entry.unwrap().path()).find(|file| {
+        file.extension().is_some_and(|end| end == "lock") && file.file_name().unwrap().to_string_lossy().starts_with('b')
+    });
+    let held = std::fs::File::options().write(true).open(held.unwrap()).unwrap();
+    held.lock().unwrap();
+    let press = lab.command(&["bridge", "connect", "studio"]).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    // Its own process finds it held, and is gone by then.
+    std::thread::sleep(Duration::from_millis(700));
+    drop(held);
+    let mut first = lab.command(&["bridge", "supervise", "studio", "wanted"]).spawn().unwrap();
+    let press = press.wait_with_output().unwrap();
+    assert!(press.status.success(), "{}", String::from_utf8_lossy(&press.stderr));
+    assert!(lab.online("studio") && lab.dialed("studio") == 2);
+    lab.kill(None);
+    first.wait().unwrap();
+}
+
 /// macOS ends an app that is forced to quit with every process it began, and
 /// the links with it, whoever began those.
 #[test]

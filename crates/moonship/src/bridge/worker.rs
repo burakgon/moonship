@@ -798,7 +798,7 @@ impl Destination {
             paths.hurry();
         }
         // One that is nobody's child says by its first word that it came.
-        let apart = begun && child.is_none();
+        let mut apart = begun && child.is_none();
         let started = Instant::now();
         loop {
             let state = paths.status();
@@ -818,16 +818,20 @@ impl Destination {
                 });
             }
             if let Some(process) = &mut child
-                && process.try_wait()?.is_some()
+                && let Some(ended) = process.try_wait()?
             {
                 child = None;
+                // Where another was faster, as the one of a window that looked
+                // just then, this one left the link to it without a word: then
+                // the first word of that one is waited for.
+                apart = ended.success();
             }
             // One that is wanted tries again by itself from here on.
             let failed = matches!(state, Status::Retrying(_)) && (begun || pressed && paths.told_at() != told);
             if failed
                 || started.elapsed() > DIAL + Duration::from_secs(1)
                 || (child.is_none()
-                    && (!apart || paths.told_at() != told)
+                    && (!apart || paths.told_at() != told && paths.state() != "connecting")
                     && matches!(state, Status::Offline(_))
                     && started.elapsed() > Duration::from_millis(65))
             {
