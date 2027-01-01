@@ -1,5 +1,6 @@
 //! A conversation in a project with several repositories: what its turns
 //! change is kept, shown and taken back in each of them.
+use super::apart::open;
 use super::claude::{STAND_IN, log, send};
 use super::copies::{answered, copy, goes_on};
 use super::doors::{draws, message, told};
@@ -238,6 +239,26 @@ fn a_going_back_leaves_what_another_agent_did_in_the_other_repository() {
     let (_, answer) = asks(&mut client, r#"{"do":"undo"}"#);
     assert!(answer.contains(r#""ok":true"#), "{answer}");
     assert_eq!(files(&all), ["one", "theirs", &all_of_it.replace("notes.txt", "notes.txt one.txt")]);
+}
+
+/// A computer with much to do looks late at what its Terminals said, and by
+/// then another agent's whole turn can be over: it worked there all the same.
+#[test]
+fn what_another_agent_did_between_two_looks_is_not_the_turns() {
+    let (ms, all, _, mut client) = both();
+    let at_once = r"read x; echo made > quick.txt; printf '\033]7501;state=working:app=claude\033\\\033]7501;state=done:app=claude\033\\'; read x";
+    let there = open(&ms, &all[1].display().to_string(), &["sh", "-c", at_once], &[]);
+    send(&mut client, "wait here");
+    client.until(|l| l.matches(r#""before":""#).count() == 2);
+    ms.ok(&["write", &there, "\r"]);
+    let deadline = patience();
+    while !ms.ok(&["status"]).lines().any(|line| line.starts_with(&format!("{there}\tdone"))) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["status"]));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    client.ask(r#"{"do":"stop"}"#);
+    let told = client.until(|l| l.matches(r#""after":""#).count() == 2).pop().unwrap();
+    assert!(told.contains(r#""why":"another agent worked in it at the same time.""#) && !told.contains("quick.txt"), "{told}");
 }
 
 /// As Codex's own program works in a Terminal, whether or not its chat is

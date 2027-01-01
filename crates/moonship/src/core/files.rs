@@ -32,6 +32,9 @@ pub(super) struct Files {
     /// Where each agent last worked and until when, in the order those ended:
     /// it rests since, or its Terminal closed.
     ended: Vec<AtWork>,
+    /// How often the program of each Terminal had begun to work by the last
+    /// look.
+    begun: BTreeMap<u32, u32>,
 }
 
 impl Files {
@@ -74,6 +77,15 @@ impl Files {
         }
     }
 
+    /// Whether the agent in Terminal `id`, which `works` now or does not, began
+    /// to and was through with it since the last look, as on a computer with
+    /// much to do: no look saw it at work then. Asked before its `news`.
+    fn unseen(&mut self, id: u32, begun: u32, works: bool) -> bool {
+        // One that came since the last look had begun nothing by then.
+        let before = self.begun.insert(id, begun).or(self.looked.then_some(0));
+        !works && before.is_some_and(|before| before < begun) && self.told.get(&id).is_none_or(|told| !told.works)
+    }
+
     /// Work that ended at `at`, as `was` tells it: remembered, the last there
     /// was of a Terminal in a folder.
     fn ends(&mut self, was: AtWork, at: f64) -> AtWork {
@@ -99,12 +111,20 @@ impl Core {
         }
         for id in ids {
             let is = self.works_on(id, now);
-            if let Some(news) = self.files.news(id, is, now)
-                && let Some(tell) = &self.files.tell
-            {
-                let _ = tell.send(news);
+            let works = is.as_ref().is_some_and(|is| is.works);
+            let unseen = self.terminals.get(&id).is_some_and(|terminal| self.files.unseen(id, terminal.screen.times_worked(), works) && phase(id, terminal, &self.layout).is_some());
+            let mut all: Vec<AtWork> = self.files.news(id, is, now).into_iter().collect();
+            // Nobody saw how its files were before it, so none are kept of it:
+            // like a chat, it is one that worked beside the others.
+            if let Some(terminal) = self.terminals.get(&id).filter(|_| unseen) {
+                let worked = AtWork { agent: String::new(), session: String::new(), ..self.where_it_works(id, terminal, now, true, true) };
+                all.extend([worked.clone(), self.files.ends(worked, now)]);
+            }
+            if let Some(tell) = &self.files.tell {
+                all.into_iter().for_each(|news| drop(tell.send(news)));
             }
         }
+        self.files.begun.retain(|id, _| self.terminals.contains_key(id));
         self.files.looked = true;
     }
 
@@ -152,10 +172,12 @@ impl Core {
     /// told it, with where. A chat asks as a turn of its own ends: whose
     /// change is whose in another repository of its project nobody can tell
     /// where another agent worked there meanwhile.
-    pub(super) fn worked(&self, since: f64) -> Result<String, String> {
+    pub(super) fn worked(&mut self, since: f64) -> Result<String, String> {
         if self.files.tell.is_none() {
             return Err("This Moonship keeps no files.".into());
         }
+        // What was heard in this very turn counts too.
+        self.tell_files();
         let now = self.files.told.values().filter(|told| told.works);
         let ended = self.files.ended.iter().filter(|ended| ended.at >= since);
         let mut lines: Vec<String> = now.chain(ended).map(AtWork::line).collect();
@@ -262,6 +284,24 @@ mod tests {
         files.news(1, Some(told(1, true, "e")), 0.0);
         assert_eq!(files.news(1, None, 5_000.0), Some(AtWork { at: 5_000.0, ..told(1, false, "e") }));
         assert!(files.told.is_empty());
+    }
+
+    #[test]
+    fn work_that_was_over_between_two_looks_is_known_by_how_often_it_began() {
+        let mut files = Files::default();
+        // What was before the first look nobody tells.
+        assert!(!files.unseen(1, 3, false));
+        files.looked = true;
+        assert!(!files.unseen(1, 3, false));
+        assert!(files.unseen(1, 4, false) && !files.unseen(1, 4, false));
+        // Of one that came since, all of it.
+        assert!(files.unseen(2, 1, false) && !files.unseen(3, 0, false));
+        // At work now, or at the last look: that is told as it ends.
+        assert!(!files.unseen(1, 6, true));
+        files.news(1, Some(told(1, true, "a")), 0.0);
+        assert!(!files.unseen(1, 7, false));
+        files.news(1, Some(told(1, false, "a")), 0.0);
+        assert!(files.unseen(1, 8, false));
     }
 
     #[test]

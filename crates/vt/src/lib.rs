@@ -231,7 +231,7 @@ impl Screen {
                 records: Vec::new(),
                 records_version: 0,
                 cleared: 0,
-                worked: false,
+                worked: 0,
                 history_lines: HISTORY_LINES,
                 history_bytes: HISTORY_BYTES,
                 encoded: Vec::new(),
@@ -487,6 +487,12 @@ impl Screen {
     /// Whether the program ever reported that it works at something, and not
     /// only that it starts: also where that was over before anybody looked.
     pub fn has_worked(&self) -> bool {
+        self.grid.worked > 0
+    }
+
+    /// How often the program came to report that: where it is more than at the
+    /// last look, it began to work since, whatever it says now.
+    pub fn times_worked(&self) -> u32 {
         self.grid.worked
     }
 
@@ -1699,8 +1705,8 @@ struct Grid {
     records_version: u64,
     /// Counts the times the program took all of them back.
     cleared: u64,
-    /// The root record once said that it works.
-    worked: bool,
+    /// How often the root record came to say that it works.
+    worked: u32,
     /// The text of clusters too long for their cells.
     clusters: Clusters,
     /// The hyperlinks cells and pens hold.
@@ -3212,7 +3218,8 @@ impl Actions for Grid {
                 let len = 2 + data.len() + if bell { 1 } else { 2 };
                 match status::parse(text, len) {
                     Some(status::Report::Set(record)) => {
-                        self.worked |= record.id.is_empty() && record.status == Status::Working && !record.starts;
+                        let works = |r: &Record| r.id.is_empty() && r.status == Status::Working && !r.starts;
+                        self.worked += u32::from(works(&record) && !self.records.iter().any(works));
                         self.records.retain(|r| r.id != record.id);
                         if self.records.len() == RECORDS_MAX {
                             self.records.remove(0);

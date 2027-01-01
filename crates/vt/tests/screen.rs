@@ -1582,6 +1582,12 @@ fn a_program_that_worked_for_less_than_a_look_is_known_to_have_worked() {
     }
     s.feed(&[report("state=working:app=claude"), report("state=done:app=claude")].concat());
     assert!(s.has_worked() && s.records().last().is_some_and(|record| record.status == Status::Done));
+    // Each time it begins to counts once, whatever it says in the middle of it.
+    assert_eq!(s.times_worked(), 1);
+    s.feed(&[report("state=working:app=claude"), report("state=working:app=claude:msg=VGVzdHM"), report("state=working:id=build")].concat());
+    assert_eq!(s.times_worked(), 2);
+    s.feed(&[report("state=idle:app=claude"), report("state=working:app=claude")].concat());
+    assert_eq!(s.times_worked(), 3);
 }
 
 #[test]
