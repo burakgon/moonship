@@ -280,17 +280,14 @@ impl Updater {
                 _ => return false,
             }
         };
-        let newest = update::newest_soon(&source);
-        if newest.as_ref().map_or(true, |newest| *newest < expected) {
+        let why = match taken_back(&source, expected) {
+            Ok(why) => why,
+            Err(why) => Some(format!("Moonship {expected} is installed another time: {why}")),
+        };
+        if let Some(why) = why {
+            eprintln!("moonship: {why}");
             let mut state = lock(&self.shared);
             (state.stage, state.fetched, state.release) = (Stage::Quiet, None, None);
-            match newest {
-                Ok(newest) => {
-                    eprintln!("moonship: Moonship {expected} was taken back, and {newest} is the newest: it is not installed");
-                    let _ = std::fs::remove_dir_all(update::cache().join(expected.to_string()));
-                }
-                Err(why) => eprintln!("moonship: Moonship {expected} is installed another time: {why}"),
-            }
             return false;
         }
         let installed = install(&source, &app, &self.bundle, expected);
@@ -301,6 +298,17 @@ impl Updater {
         };
         matches!(state.stage, Stage::Installed(_))
     }
+}
+
+/// Whether `expected` was taken back since it came, as a person is told it: its
+/// download is removed then. An error where nobody says so within seconds.
+fn taken_back(source: &Source, expected: Version) -> Result<Option<String>, String> {
+    let newest = update::newest_soon(source)?;
+    if newest >= expected {
+        return Ok(None);
+    }
+    let _ = std::fs::remove_dir_all(update::cache().join(expected.to_string()));
+    Ok(Some(format!("Moonship {expected} was taken back, and {newest} is the newest: it was not installed.")))
 }
 
 /// Installs `app` in the bundle's place, one update at a time. Where the Core
@@ -473,7 +481,13 @@ impl Worker {
         };
         let Some((app, version)) = fetched else { return };
         tell(Stage::Installing(version));
-        match install(source, &app, &self.bundle, version) {
+        // An App stands open for days with what it offers. Where nobody answers
+        // it is installed as asked.
+        let installed = match taken_back(source, version) {
+            Ok(Some(why)) => Err(why),
+            _ => install(source, &app, &self.bundle, version),
+        };
+        match installed {
             Ok(version) => tell(Stage::Installed(version)),
             Err(why) => {
                 eprintln!("moonship: cannot install Moonship {version}: {why}");

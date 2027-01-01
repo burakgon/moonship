@@ -45,7 +45,7 @@ Everybody gets the one before it again. All three that bring a Moonship up to da
 Who gets what then:
 
 - A computer whose person pressed nothing has most likely not taken it: a release comes by itself only once it has been public for twelve hours. So look at a new one in that time.
-- One that has fetched it and installs it at quit asks once more before it does, and leaves it.
+- One that has fetched it asks once more before it installs it, at quit or by a press, and leaves it. To a press it says that the version was taken back.
 - One that has it keeps it, and nothing puts it back to an older one. So the next release mends it, soon, and has a higher number. It is made from the one before the broken one: what is in `target/parity/releases/recalled` counts as never released.
 - One on which it did not start has the one before already, by itself.
 

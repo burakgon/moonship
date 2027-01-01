@@ -16287,6 +16287,34 @@ fn what_was_taken_back_or_cannot_be_asked_for_is_not_installed_as_the_app_quits(
     assert!(!came.exists());
 }
 
+/// A press is for what was offered. An App that stands open for days offers what
+/// it has, which may have been taken back since.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_was_taken_back_since_it_came_is_not_installed_by_a_press() {
+    let ms = Moonship::new();
+    let installed = ms.dir.join("Applications/Moonship.app");
+    let binary = installed.join("Contents/MacOS/moonship");
+    make_bundle(&installed, version!(), BUNDLE_ID);
+    let release = ms.dir.join("release");
+    let env = [
+        ("MOONSHIP_UPDATE_FEED", format!("file://{}", release.join("update.txt").display())),
+        ("MOONSHIP_UPDATE_TRUST", format!("identifier \"{BUNDLE_ID}\"")),
+    ];
+    let came = ms.dir.join("home/Library/Caches/com.bgnresearch.moonship/updates/99.0.0");
+    publish_release(&release, "99.0.0", "99.0.0", BUNDLE_ID);
+    let mut app = AppWindow::open_app_from(&ms, &binary, &env);
+    let shown = notice_until(&mut app, "Update 99.0.0");
+    app.click_at(shown.center("button", "notice"));
+    let offer = app.describe_until(|d| d.find("notes", "install").is_some());
+    // The one before is the newest again.
+    publish_release(&release, version!(), version!(), BUNDLE_ID);
+    app.click_at(offer.center("notes", "install"));
+    let after = app.describe_until(|d| d.find("notes", "failed").is_some() || bundle_version(&installed) != version!());
+    assert_eq!(bundle_version(&installed), version!());
+    assert!(after.find("notes", "install").is_none() && !came.exists());
+}
+
 /// The system does not let the two change places, as where somebody guards the
 /// folder: nothing is taken away, and why is told.
 #[cfg(target_os = "macos")]
