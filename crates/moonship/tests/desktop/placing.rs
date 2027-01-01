@@ -485,14 +485,15 @@ impl Bare {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_moonship_there_that_could_not_go_on_as_the_new_one_says_so_and_does_with_the_next_press() {
-    use std::os::unix::fs::PermissionsExt;
     let bare = Bare::with("0.60.9");
     let id = bare.there(&["open", "--", "sh", "-c", "read x; echo \"still here: $x\"; cat"]);
-    // Its folder is full, as far as a Moonship can tell.
+    // What it hands on is written first, and cannot be, as where its folder is
+    // full.
     let runtime = bare.there.0.join("r");
-    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let barred = runtime.join(format!("handoff-{}", std::fs::read_to_string(runtime.join("core.pid")).unwrap().trim()));
+    std::fs::create_dir(&barred).unwrap();
     let (well, said) = bare.installs();
-    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::remove_dir(barred).unwrap();
     assert!(!well && said.contains(&format!("Moonship {VERSION} is installed and waits to be taken on, as the one that runs could not go on as it: ")), "{said}");
     // What is there is the new one, and the one that runs is the one before,
     // which stays for as long.

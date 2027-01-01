@@ -109,13 +109,13 @@ fn updates_that_cannot_be_read_as_a_core_begins_are_not_begun_anew_and_not_forgo
     let file = ms.dir.join("state/updates");
     assert!(comes(|| book(&ms).contains("codex")));
     let was = fs::read(&file).unwrap();
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    let barred = crate::barred::bar(&file);
     let core = ms.core_pid();
     assert!(Command::new("kill").args(["-9", core.trim()]).status().unwrap().success());
     assert!(comes(|| ms.core_pid() != core && ms.command(&["layout"]).output().unwrap().status.success()));
     let (_, why, well) = update(&ms, &["codex"]);
     assert!(!well && why.contains("Cannot read ") && why.contains("Nothing was changed."), "{why}");
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    barred.open();
     assert_eq!(fs::read(&file).unwrap(), was);
     // Asked for again, it knows the one that is under way: its Terminal was
     // taken for a tab, and stays one.

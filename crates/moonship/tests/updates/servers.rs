@@ -231,13 +231,14 @@ fn what_is_to_come_at_once_waits_for_no_hours() {
 /// once more when that is over.
 #[test]
 fn a_server_whose_handoff_was_refused_once_takes_the_update_on_with_the_next_press() {
-    use std::os::unix::fs::PermissionsExt;
     let server = Server::new("99.0.0");
     server.opens();
     let runtime = server.ms.dir.join("run");
-    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o500)).unwrap();
+    // What it hands on is written there first, and cannot be.
+    let barred = runtime.join(format!("handoff-{}", server.ms.core_pid().trim()));
+    std::fs::create_dir(&barred).unwrap();
     let first = brought::brought(&runtime, "");
-    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::remove_dir(barred).unwrap();
     assert!(server.version() == "99.0.0" && !server.runs_it(), "{first}");
     assert!(first.contains(r#""state":"failed""#) && first.contains("Moonship 99.0.0 is installed and waits to be taken on"), "{first}");
 
