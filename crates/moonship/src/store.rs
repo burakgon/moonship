@@ -203,7 +203,7 @@ pub fn free_aside(path: &Path) -> PathBuf {
 fn has_aside(path: &Path) -> Option<PathBuf> {
     let is = path.metadata().ok()?;
     let same = |other: &std::fs::Metadata, to: &Path| {
-        let copy = || other.is_file() && other.len() == is.len() && std::fs::read(path).is_ok_and(|bytes| std::fs::read(to).is_ok_and(|copy| copy == bytes));
+        let copy = || is.is_file() && other.is_file() && other.len() == is.len() && std::fs::read(path).is_ok_and(|bytes| std::fs::read(to).is_ok_and(|copy| copy == bytes));
         (other.dev(), other.ino()) == (is.dev(), is.ino()) || copy()
     };
     (1u32..).map(|n| beside(path, &format!(".aside-{n}"))).map_while(|to| to.symlink_metadata().ok().map(|other| (other, to))).find_map(|(other, to)| same(&other, &to).then_some(to))
