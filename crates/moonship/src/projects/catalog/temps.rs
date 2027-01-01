@@ -160,6 +160,14 @@ impl Catalog {
         self.save_folder(cwd).map(Some)
     }
 
+    /// The row that a program is of which works in `folder`, where nothing else
+    /// tells: one without a project of that very folder, else the nearest one
+    /// around it. None is made, and no disk is asked.
+    pub fn around(&self, folder: &str) -> Option<String> {
+        let temp = self.temps.iter().find(|temp| temp.folder == folder).map(|temp| temp.id.clone());
+        temp.or_else(|| Path::new(folder).ancestors().filter_map(Path::to_str).find_map(|folder| self.row_at(folder)))
+    }
+
     /// Nothing is taken for none of the saved projects while these cannot be
     /// read.
     fn reads(&self) -> Result<(), String> {
@@ -385,6 +393,19 @@ pub(super) mod tests {
     /// The Terminals of these rows, by their numbers from 1 on.
     fn of(rows: &[char]) -> BTreeMap<u32, String> {
         (1..).zip(rows.iter().map(|id| id.to_string().repeat(32))).collect()
+    }
+
+    #[test]
+    fn a_program_is_of_the_nearest_row_around_its_folder_and_of_one_without_a_project_in_that_folder_alone() {
+        let lab = lab("around");
+        let mut catalog = opened(&lab);
+        let saved = |id: char, folder: &str| Workspace { temp: false, ..row(id, folder, "") };
+        catalog.data.workspaces = vec![saved('1', "/work/shop"), saved('2', "/work/shop/.worktrees/fix"), Workspace { additional: true, ..saved('3', "/work/shop") }];
+        catalog.temps = vec![row('4', "/work/shop/docs", "docs"), row('5', "/work", "work")];
+        let around = |folder: &str| catalog.around(folder).map(|id| id[..1].to_owned()).unwrap_or_default();
+        let of = ["/work/shop", "/work/shop/src", "/work/shop/.worktrees/fix/src", "/work/shop/docs", "/work/shop/docs/old", "/work", "/work/shopping", "/", ""];
+        assert_eq!(of.map(around), ["1", "1", "2", "4", "1", "5", "", "", ""]);
+        std::fs::remove_dir_all(lab).unwrap();
     }
 
     #[test]

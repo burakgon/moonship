@@ -302,9 +302,13 @@ impl Core {
         Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal},"id":{}}}"#, crate::json::quoted(&id)) })
     }
 
-    /// Work without a project goes with its last Terminal.
+    /// Work without a project goes with its last Terminal. None does until a
+    /// Core that began without the layout has come up: what is in which of them
+    /// is in that.
     pub(super) fn leave_empty(&mut self) {
-        self.projects.sweep(&self.layout.workspaces);
+        if self.back.left_out.is_none() {
+            self.projects.sweep(&self.layout.workspaces);
+        }
     }
 
     /// The process behind `client` is a scheduled task's run, which took

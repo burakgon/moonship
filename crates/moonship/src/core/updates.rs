@@ -444,7 +444,7 @@ fn under_the_cursor(screen: &vt::Screen) -> (String, String) {
     (rows.into_iter().nth(cursor.row).unwrap_or_default(), above)
 }
 
-fn home() -> String {
+pub(super) fn home() -> String {
     std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_else(|| "/".to_owned())
 }
 

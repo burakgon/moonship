@@ -1815,6 +1815,10 @@
 "Moonship %@ could not start" = "Moonship %@ başlayamadı";
 "Moonship %@ runs in its place, with everything that was open, until a newer one is installed." = "Daha yenisi kurulana kadar onun yerine, açık olan her şeyle birlikte, Moonship %@ çalışıyor.";
 "Moonship's engine ended %@ times in a row before this one came up." = "Moonship’in motoru bu kez açılana kadar art arda %@ kez kapandı.";
+"Moonship's engine ended %@ times in a row and came up only without them." = "Moonship’in motoru art arda %@ kez kapandı ve ancak onlar olmadan açılabildi.";
+"Everything that ran goes on." = "Çalışan her şey sürüyor.";
+"They are kept at %@." = "Onlar şurada duruyor: %@.";
+"Your tabs may be without names and splits" = "Sekmelerinizin adları ve bölmeleri eksik olabilir";
 "Moonship %1$@ installed. Terminal handoff failed: %2$@" = "Moonship %1$@ kuruldu. Terminal’ler ona geçemedi: %2$@";
 "Moonship %1$@ is installed and waits to be taken on, as the one that runs could not go on as it: %2$@." = "Moonship %1$@ kuruldu ve geçilmeyi bekliyor; çalışan Moonship ona geçemedi: %2$@.";
 "Update asks it again." = "Yeniden denemek için Güncelle’ye basın.";

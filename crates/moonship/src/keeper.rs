@@ -11,6 +11,7 @@ use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::runtime::{Made, Runtime};
 use crate::sys::{self, Kevent, Kqueue, Pid};
 use crate::wire::{Queue, Reader, Writer};
+pub use rise::has_to_serve;
 use rise::{Rise, Stage};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::CString;

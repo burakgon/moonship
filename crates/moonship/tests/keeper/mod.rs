@@ -239,6 +239,169 @@ fn a_next_version_whose_core_falls_at_every_start_is_followed_by_the_version_bef
     assert!(out.status.success() && still_running(&pid), "{out:?}");
 }
 
+/// Three Terminals, as a person arranges them: one with a name, which comes
+/// first, two beside each other, and one in a row without a project. What
+/// `moonship layout` says of them, and the process that runs in one.
+fn arranged(ms: &Moonship) -> (String, String) {
+    let (a, pid) = job(ms);
+    let (b, c) = (ms.open(&["cat"]), ms.open(&["cat"]));
+    ms.ok(&["join", &c, &a, "left"]);
+    ms.ok(&["rename", &b, "first of all"]);
+    ms.ok(&["move", &b, "0"]);
+    let folder = ms.dir.join("home/letters");
+    std::fs::create_dir(&folder).unwrap();
+    ms.ok(&["projects", "temp", folder.to_str().unwrap()]);
+    let was = ms.ok(&["layout"]);
+    assert!(was.starts_with(&format!("tab {b}\nsplit row({c}:1,{a}:1)\ntab ")), "{was}");
+    (was, pid)
+}
+
+/// What `moonship` says to `args`, by the program that cargo built: the one
+/// that is installed is another.
+fn says(ms: &Moonship, args: &[&str]) -> String {
+    let out = ms.command_from(env!("CARGO_BIN_EXE_moonship").as_ref(), args).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Installs a next version, 99.0.0, that notes each time it begins as the Core,
+/// as one of those of `next_falls`, and is as it should be but for `then`, a
+/// line of sh.
+fn next_is_noted(ms: &Moonship, then: &str) {
+    next(ms, &format!("case $1 in --version) echo 'moonship 99.0.0'; exit;; core) echo \"$MOONSHIP_CORE_FALLS\" >> '{}'; {then};; esac", ms.dir.join("falls").display()));
+}
+
+/// Waits for one more Core than `so_far` that serves, and tells how many that
+/// makes.
+fn another_serves(ms: &Moonship, so_far: usize) -> usize {
+    assert!(comes(|| falls(ms).len() > so_far && says(ms, &["layout"]).contains("tab ")), "after {so_far}: {:?}", falls(ms));
+    falls(ms).len()
+}
+
+/// Whether the name that a person gave is in the file that brings the tabs back.
+fn keeps_the_name(ms: &Moonship, file: &str) -> bool {
+    std::fs::read(ms.dir.join("state").join(file)).is_ok_and(|bytes| bytes.windows(12).any(|at| at == b"first of all"))
+}
+
+/// The next version serves, and ends at the first thing that a window asks of
+/// it, with the layout and without. So it was not for that, and whoever serves
+/// after it has all of it again: which tab is called what, stands where and is
+/// in which row, also of work without a project.
+#[test]
+fn whoever_serves_after_a_version_that_fell_has_every_name_and_split_again() {
+    std::thread::scope(|all| {
+        for then in ["the version before", "another one in its place", "itself, as what ended it has passed"] {
+            all.spawn(move || {
+                let ms = Moonship::new();
+                times(&ms, 60_000, 60_000, 3_000);
+                let (was, pid) = arranged(&ms);
+                // By its folder nobody would find the row of this one.
+                let shell = was.lines().last().unwrap().strip_prefix("tab ").unwrap();
+                ms.ok(&["write", shell, "cd /; echo gone\r"]);
+                ms.wait_for_screen(shell, |rows| rows.contains(&"gone"));
+                let rows = || says(&ms, &["projects", "list"]);
+                let rows_were = rows();
+                assert!(rows_were.contains(r#""temp":true"#), "{rows_were}");
+                if then == "the version before" {
+                    std::fs::create_dir_all(ms.dir.join("before")).unwrap();
+                    std::fs::rename(ms.dir.join("moonship"), ms.dir.join("before/moonship")).unwrap();
+                }
+                next_is_noted(&ms, ":");
+                ms.ok(&["handoff"]);
+                for n in 0..6 {
+                    assert_eq!(another_serves(&ms, n), n + 1, "{then}");
+                    assert!(keeps_the_name(&ms, "restore"), "{then}: the file is without it after {:?}", falls(&ms));
+                    kill_core(&ms);
+                }
+                assert_eq!(falls(&ms), ["", "", "", "3", "4", "5"], "{then}");
+                if then == "another one in its place" {
+                    repaired(&ms);
+                }
+                assert!(comes(|| says(&ms, &["layout"]).contains("tab ")), "{then}: nobody reaches it");
+                assert_eq!((says(&ms, &["layout"]), rows()), (was, rows_were), "{then}");
+                assert!(keeps_the_name(&ms, "restore") && !ms.dir.join("state/restore.aside-1").exists(), "{then}");
+                assert!(still_running(&pid), "{then}");
+                assert!(then != "the version before" || what_runs(&ms).len() == 2);
+            });
+        }
+    });
+}
+
+/// A Core ends wherever it has the layout as it was, the one it is handed and
+/// the one in the file. The fifth begins without, or the sixth, where the fifth
+/// ends before it reads any. Each tab is in its row from the first, and once
+/// that Core has come up the file is put aside, once, and a person reads where.
+#[test]
+fn a_layout_that_ends_every_core_is_left_out_and_kept_beside() {
+    std::thread::scope(|all| {
+        for (then, told) in [(":", "4"), (r#"[ "$MOONSHIP_CORE_FALLS" != 4 ] || exit 1"#, "5")] {
+            all.spawn(move || {
+                let ms = Moonship::new();
+                times(&ms, 60_000, 4_000, 600_000);
+                let (was, pid) = arranged(&ms);
+                let rows = || says(&ms, &["projects", "list"]);
+                let rows_were = rows();
+                next_is_noted(&ms, then);
+                ms.ok(&["handoff"]);
+                let mut so_far = another_serves(&ms, 0);
+                while says(&ms, &["layout"]) == was && so_far < 20 {
+                    kill_core(&ms);
+                    so_far = another_serves(&ms, so_far);
+                }
+                assert_eq!((falls(&ms).last().unwrap().as_str(), rows()), (told, rows_were.clone()));
+                let now = says(&ms, &["layout"]);
+                assert!(now.lines().count() == 4 && now.lines().all(|line| line.starts_with("tab ")), "{now}");
+                assert!(keeps_the_name(&ms, "restore") && !ms.dir.join("state/restore.aside-1").exists());
+                assert!(comes(|| ms.dir.join("state/restore.aside-1").exists() && !keeps_the_name(&ms, "restore")));
+                assert!(keeps_the_name(&ms, "restore.aside-1") && still_running(&pid));
+                let told = says(&ms, &["list", "notifications", "--json"]);
+                let why = format!("Moonship's engine ended {} times in a row and came up only without them. Everything that ran goes on. They are kept at ", falls(&ms).last().unwrap());
+                assert!(told.contains("Your tabs may be without names and splits") && told.contains(&why) && told.contains("/restore.aside-1."), "{told}");
+                // It has come up by then, and the next one that ends is the first.
+                std::thread::sleep(Duration::from_secs(2));
+                kill_core(&ms);
+                let next = another_serves(&ms, so_far);
+                assert_eq!((says(&ms, &["layout"]), rows(), &falls(&ms)[so_far..next]), (now, rows_were, &[String::new()][..]));
+                assert!(!ms.dir.join("state/restore.aside-2").exists() && still_running(&pid));
+            });
+        }
+    });
+}
+
+/// After a restart of the computer three Cores end before a window asked for
+/// the tabs. The fourth was told so, brings them back, and ends too. Each is
+/// there once, and whoever begins with the layout has all as it was: no other
+/// one had their names and Splits.
+#[test]
+fn tabs_that_a_core_brought_back_which_then_fell_are_there_once_and_as_they_were() {
+    let ms = Moonship::new();
+    times(&ms, 60_000, 60_000, 3_000);
+    arranged(&ms);
+    ms.reboot();
+    // Its Keeper begins from what is installed, and from what that is then.
+    assert_eq!(ms.ok(&["layout"]), "");
+    next_is_noted(&ms, ":");
+    kill_core(&ms);
+    for n in 1..=3 {
+        assert!(comes(|| falls(&ms).len() == n) && what_runs(&ms).len() == 1, "{:?}", falls(&ms));
+        kill_core(&ms);
+    }
+    assert!(comes(|| falls(&ms).len() == 4) && what_runs(&ms).len() == 2, "{:?}", falls(&ms));
+    let came = says(&ms, &["restore"]);
+    let [b, c, a] = <[&str; 3]>::try_from(came.lines().collect::<Vec<_>>()).unwrap();
+    let was = format!("tab {b}\nsplit row({c}:1,{a}:1)\n");
+    assert_eq!(says(&ms, &["layout"]), was);
+    for n in 4..=6 {
+        another_serves(&ms, n - 1);
+        assert_eq!(says(&ms, &["restore"]), "", "{n}");
+        let now = says(&ms, &["layout"]);
+        assert_eq!(now.matches("tab ").count() + now.matches(":1").count(), 3, "{n}: {now}");
+        kill_core(&ms);
+    }
+    another_serves(&ms, 6);
+    assert_eq!((falls(&ms), says(&ms, &["layout"])), (["", "", "", "3", "4", "5", ""].map(str::to_owned).to_vec(), was));
+    assert!(says(&ms, &["restore"]).is_empty() && keeps_the_name(&ms, "restore") && !ms.dir.join("state/restore.aside-1").exists());
+}
+
 /// The computer is too busy to have the version before answer within five
 /// seconds, just as it is asked whether it can go on with what is here.
 #[test]
@@ -266,15 +429,17 @@ fn a_version_before_that_did_not_answer_is_asked_again_before_the_next_start() {
 #[test]
 fn where_no_way_helps_the_program_is_begun_again_now_and_then() {
     let ms = Moonship::new();
-    times(&ms, 60_000, 60_000, 1_000);
+    times(&ms, 60_000, 60_000, 300);
     let (_, pid) = job(&ms);
     next_falls(&ms);
     ms.run(&["handoff"]);
-    assert!(comes(|| falls(&ms).len() >= 8), "{:?}", falls(&ms));
-    assert_eq!(falls(&ms)[..8], ["", "", "", "3", "4", "5", "6", "7"]);
+    assert!(comes(|| falls(&ms).len() >= 17), "{:?}", falls(&ms));
+    // With all that is handed to it, and a tenth of them without the layout.
+    assert_eq!(falls(&ms)[..7], ["", "", "", "3", "4", "5", ""]);
+    assert_eq!(falls(&ms)[7..17].iter().filter(|told| !told.is_empty()).collect::<Vec<_>>(), ["15"]);
     let (so_far, since) = (falls(&ms).len(), Instant::now());
-    std::thread::sleep(Duration::from_millis(2_500));
-    assert!(falls(&ms).len() - so_far <= since.elapsed().as_secs() as usize + 1, "it is begun in a loop");
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(falls(&ms).len() - so_far <= since.elapsed().as_millis() as usize / 300 + 1, "it is begun in a loop");
     // Another one in its place is begun as if nothing had been.
     repaired(&ms);
     assert!(comes(|| answers(&ms, env!("CARGO_BIN_EXE_moonship").as_ref())));

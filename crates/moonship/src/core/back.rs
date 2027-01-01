@@ -64,6 +64,10 @@ pub(super) struct Back {
     tried: BTreeMap<Was, u32>,
     /// Since when some are on their way.
     since: Option<Instant>,
+    /// The layout with which Cores ended one after the other, as it was handed
+    /// to this one, which begins without. Until this one has come up, the next
+    /// gets that, and the file stays as it is: it may not have been for that.
+    pub(super) left_out: Option<Vec<u8>>,
 }
 
 /// How a program that came back is resumed, until it told so itself.
@@ -110,7 +114,7 @@ impl Back {
         }
         let took = restore::read_took(&mut r)?;
         let mut map = || (0..r.count(20)?).map(|_| Some((((r.u32()?, r.u64()?), r.u32()?), r.u32()?))).collect::<Option<BTreeMap<Was, u32>>>();
-        Some(Back { took, unsaid: true, plan: map()?, tried: map()?, since: None })
+        Some(Back { took, unsaid: true, plan: map()?, tried: map()?, ..Back::default() })
     }
 
     fn takes(&mut self, was: impl IntoIterator<Item = Was>) {
@@ -220,10 +224,6 @@ impl Core {
         let falls = falls();
         let handed = Layout::decode(layout).filter(|_| falls < FALLS);
         let kept = || own.as_ref().map(|own| own.layout.clone()).filter(|_| falls < FALLS + 1);
-        if falls == FALLS + 1 && let Some(path) = &self.restore_path {
-            // Its names and Splits are in no other.
-            let _ = restore::set_aside(path);
-        }
         self.layout = handed.or_else(kept).unwrap_or_default();
         // Where the file itself has less than that, or is gone, it is written
         // once more: no file says what these bytes do.
@@ -234,6 +234,8 @@ impl Core {
         };
         self.kept = own.as_ref().map(held).unwrap_or_default();
         self.back = Back::read(behind).unwrap_or_default();
+        // Where none was handed, these say so, for what stands behind them.
+        self.back.left_out = (falls >= FALLS).then(|| if layout.is_empty() { vec![0; 4] } else { layout.to_vec() });
         self.lie_again();
         // Those of updates are no one's to see, and stay so.
         let ids: Vec<u32> = self.terminals.keys().copied().filter(|&id| !self.aside(id)).collect();
@@ -253,7 +255,7 @@ impl Core {
         // Upgrading from before Projects, the first known folder is the
         // best available launch location. Parents always precede Helpers.
         for &id in &ids {
-            if let Some(row) = self.layout.workspaces.get(&id).and_then(|w| self.row_now(w)) {
+            if let Some(row) = self.layout.workspaces.get(&id).and_then(|w| self.row_now(w)).or_else(|| self.row_it_works_in(id)) {
                 self.layout.workspaces.insert(id, row);
             } else if let Some(folder) = self.layout.folder(id).map(String::from) {
                 self.remember_workspace(id, self.layout.opener(id), &folder);
@@ -329,9 +331,13 @@ impl Core {
 
     /// The layout as the next Core takes it.
     pub(super) fn layout_held(&self) -> Vec<u8> {
-        let mut bytes = self.layout.encode();
+        let mut bytes = self.layout_alone();
         bytes.extend(self.back.behind());
         bytes
+    }
+
+    fn layout_alone(&self) -> Vec<u8> {
+        self.back.left_out.clone().unwrap_or_else(|| self.layout.encode())
     }
 
     /// Hands the layout to the Keeper, which keeps it for the next Core:
@@ -428,6 +434,9 @@ impl Core {
         self.arrive();
         let (saved, temps) = self.restorable();
         self.projects.kept_are(&temps);
+        if self.back.left_out.is_some() {
+            return;
+        }
         let Some(path) = &self.restore_path else { return };
         let bytes = restore::encode(self.owner, &saved, &self.projects.temps_of(&temps), &self.back.took);
         // Nothing of what waits is moved for a file that would say nothing.
@@ -540,7 +549,7 @@ impl Core {
         let lasting = argv.first().and_then(|shell| Path::new(shell).file_name()).map(|name| name.to_string_lossy().into_owned());
         let mut with = With { argv, cwd, env: &env, lasting, profiles: crate::profiles::read(), asleep: sleeper::all(), unread: sleeper::unread() };
         // What the Keeper has until all of them are there.
-        let before = self.layout.encode();
+        let before = self.layout_alone();
         let (mut came, mut over, mut waiting) = (BTreeMap::new(), Vec::new(), Vec::new());
         self.opens = Some(Vec::new());
         for session in sessions.iter().filter(|session| !session.lives) {
@@ -580,6 +589,7 @@ impl Core {
         if !came.is_empty() || !over.is_empty() {
             // From here on whoever comes next knows them by this.
             self.back.plan.extend(came.iter().map(|(was, new)| (*was, *new)));
+            self.does_without();
             self.keep_layout_now();
             told_keeper("write who sleeps");
             self.keep_sleepers();
@@ -797,7 +807,7 @@ fn ended(why: &str) -> String {
 
 /// After how many Cores that ended one after the other the next one begins
 /// without the layout it is handed, and with one more without any.
-const FALLS: u32 = 3;
+pub(super) const FALLS: u32 = 3;
 
 /// How many did, as the Keeper tells.
 pub(super) fn falls() -> u32 {

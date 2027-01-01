@@ -1814,6 +1814,10 @@ Moonship %1$s could not start on this computer, so Moonship %2$s runs in its pla
 Moonship %s could not start	Moonship %s başlayamadı
 Moonship %s runs in its place, with everything that was open, until a newer one is installed.	Daha yenisi kurulana kadar onun yerine, açık olan her şeyle birlikte, Moonship %s çalışıyor.
 Moonship's engine ended %s times in a row before this one came up.	Moonship’in motoru bu kez açılana kadar art arda %s kez kapandı.
+Moonship's engine ended %s times in a row and came up only without them.	Moonship’in motoru art arda %s kez kapandı ve ancak onlar olmadan açılabildi.
+Everything that ran goes on.	Çalışan her şey sürüyor.
+They are kept at %s.	Onlar şurada duruyor: %s.
+Your tabs may be without names and splits	Sekmelerinizin adları ve bölmeleri eksik olabilir
 Moonship %1$s installed. Terminal handoff failed: %2$s	Moonship %1$s kuruldu. Terminal’ler ona geçemedi: %2$s
 Moonship %1$s is installed and waits to be taken on, as the one that runs could not go on as it: %2$s.	Moonship %1$s kuruldu ve geçilmeyi bekliyor; çalışan Moonship ona geçemedi: %2$s.
 Update asks it again.	Yeniden denemek için Güncelle’ye basın.

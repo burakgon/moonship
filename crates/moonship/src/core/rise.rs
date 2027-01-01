@@ -3,9 +3,18 @@
 //! not come up.
 use super::*;
 use crate::before;
+use crate::keeper;
 use crate::notifications::{Kind, New};
 use crate::program;
+use crate::projects::tools::tilde;
 use crate::runtime::Made;
+use crate::store::Store;
+
+/// The timer of a Core that began without the layout: it has come up then.
+pub(super) const TIMER: usize = (1 << 39) + 7;
+
+/// By what the entry of the list is found again that tells of it.
+const LEFT_OUT: &str = "tabs left out";
 
 impl Core {
     /// From here on whoever connects is answered. Its Keeper is told so, and
@@ -18,6 +27,9 @@ impl Core {
             self.send_keeper(&ToKeeper::Serves);
         } else {
             self.flush_keeper();
+        }
+        if self.back.left_out.is_some() {
+            let _ = self.kq.after(TIMER, keeper::has_to_serve());
         }
         if let Some(asked) = self.asked.take() {
             self.send(asked, &Reply::Done);
@@ -74,6 +86,38 @@ impl Core {
         let fell = || Some(back::falls()).filter(|falls| *falls > 0).map(|falls| format!("Moonship's engine ended {falls} times in a row before this one came up."));
         let why = before::stands_in_for().map(before::says).or_else(fell);
         why.map_or_else(|| version!().to_owned(), |why| format!("{}\n{why}", version!()))
+    }
+
+    /// The row that Terminal `id` is in, where this Core began without the
+    /// layout, which says it: that of the folder its program works in. What is in
+    /// none is in no list, so one of no project is without one.
+    pub(super) fn row_it_works_in(&mut self, id: u32) -> Option<String> {
+        self.back.left_out.as_ref()?;
+        let folder = self.works_at(id);
+        let row = folder.as_deref().and_then(|folder| self.projects.around(folder));
+        row.or_else(|| folder.into_iter().chain([updates::home()]).find_map(|folder| self.projects.temp(&folder).ok()))
+    }
+
+    /// What this Core made of the tabs counts from here on, where it began
+    /// without the layout with which others ended: it has come up, or brought
+    /// back what is in no other. First the file as it was is kept beside, which
+    /// alone has the names and Splits, and a person is told where they are.
+    pub(super) fn does_without(&mut self) {
+        if self.back.left_out.is_none() {
+            return;
+        }
+        let (falls, of_this_keeper) = (back::falls(), !self.kept.is_empty());
+        if falls > back::FALLS && of_this_keeper && let Some(path) = self.restore_path.as_deref().filter(|path| path.exists()) {
+            let Ok(aside) = Store::new(path).aside() else {
+                let _ = self.kq.after(TIMER, KEEP_AGAIN);
+                return;
+            };
+            let body = format!("Moonship's engine ended {falls} times in a row and came up only without them. Everything that ran goes on. They are kept at {}.", tilde(&aside));
+            self.list.notices.post(New::new(Kind::Failed, "Your tabs may be without names and splits".to_owned()).body(body).key(LEFT_OUT), String::new(), false, seconds());
+        }
+        self.back.left_out = None;
+        self.leave_empty();
+        self.keep_layout_now();
     }
 
     /// Tells a person once that the version they had installed does not run.

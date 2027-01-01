@@ -12,6 +12,11 @@ use crate::update::Version;
 /// How often a way is tried.
 const TRIES: u32 = 3;
 
+/// Where nothing helps, one in this many is told to leave the layout out. Those
+/// before that did fell like the others, so it is hardly for that, and one that
+/// comes up without has lost the names and Splits of the tabs.
+const TOLD: u32 = 10;
+
 /// For tests only: how long a Core may take to serve, how long it has to serve
 /// then, and how long the Keeper rests where nothing helps, in milliseconds.
 const TEST: &str = "MOONSHIP_TEST_RISE";
@@ -25,8 +30,8 @@ enum Way {
     Told,
     /// The version before, from where its program still stands.
     Before(PathBuf),
-    /// Nothing helped: as `Told`, now and then. Where the version before could
-    /// not be begun, it is asked again each time.
+    /// Nothing helped: now and then as `Whole`, and a few times as `Told`. Where
+    /// the version before could not be begun, it is asked again each time.
     Last,
 }
 
@@ -51,6 +56,11 @@ pub(super) struct Rise {
     of: Option<handoff::Which>,
     /// Whether it was said that there is no program to begin one from.
     gone: bool,
+}
+
+/// How long a Core has to serve until it has come up.
+pub fn has_to_serve() -> Duration {
+    Rise::new().serves
 }
 
 impl Rise {
@@ -128,11 +138,13 @@ impl Keeper {
             self.rise.of = Some(of);
         }
         self.ask_the_version_before_again(installed.as_deref());
-        let (program, fell) = match &self.rise.way {
-            Way::Whole => (installed, None),
-            Way::Told | Way::Last => (installed, Some(self.rise.falls)),
-            Way::Before(program) => (Some(program.clone()), None),
+        let (program, told) = match &self.rise.way {
+            Way::Whole => (installed, false),
+            Way::Told => (installed, true),
+            Way::Before(program) => (Some(program.clone()), false),
+            Way::Last => (installed, self.rise.tries % TOLD == TOLD - 1),
         };
+        let fell = told.then_some(self.rise.falls);
         let gone = std::mem::replace(&mut self.rise.gone, program.is_none());
         let Some(program) = program else {
             // Nothing fell. It is looked for until there is one again.
@@ -195,7 +207,6 @@ impl Keeper {
 
     /// Goes another way, as this one was tried often enough.
     fn next_way(&mut self) {
-        self.rise.tries = 0;
         let (way, said) = match &self.rise.way {
             Way::Whole => (Way::Told, "is told of it".to_owned()),
             Way::Told => {
@@ -215,7 +226,7 @@ impl Keeper {
             Way::Last => return,
         };
         eprintln!("moonship keeper: {} Cores fell in a row. The next one {said}", self.rise.falls);
-        self.rise.way = way;
+        (self.rise.way, self.rise.tries) = (way, 0);
     }
 
     /// That it could not be begun may have been the computer's doing, which was

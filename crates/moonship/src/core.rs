@@ -1433,6 +1433,7 @@ impl Core {
             (sys::EVFILT_TIMER, _) if ev.ident == updates::TIMER => self.update_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == updates::looks::TIMER => self.look_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == signing::TIMER => self.sign_in_timer(),
+            (sys::EVFILT_TIMER, _) if ev.ident == rise::TIMER => self.does_without(),
             (sys::EVFILT_TIMER, _) if ev.ident == pages::TIMER => self.window_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == KEEP => self.restore_changed = true,
             (sys::EVFILT_TIMER, _) if ev.ident == alerts::TIMER => self.phones.wakes(),
