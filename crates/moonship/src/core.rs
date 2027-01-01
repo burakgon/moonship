@@ -20,6 +20,7 @@ mod list;
 mod held;
 mod instead;
 mod pages;
+mod rise;
 mod setup;
 mod sleep;
 mod sleeper;
@@ -108,6 +109,7 @@ const FIND_SLICE: Duration = Duration::from_millis(1);
 /// The variable through which a Core finds the state its previous version
 /// handed down.
 pub const HANDOFF_VAR: &str = "MOONSHIP_HANDOFF";
+pub use rise::INSTEAD_VAR;
 
 pub fn run() -> io::Result<()> {
     let runtime = Runtime::locate();
@@ -358,6 +360,12 @@ struct Core {
     /// Set while the Keeper hands off, which it does before the Core: holds
     /// the client that asked for the Handoff, while it is still connected.
     handoff: Option<Option<RawFd>>,
+    /// Who asked the version before for it: told once this one serves.
+    asked: Option<RawFd>,
+    /// Whether it serves: nothing goes to the Keeper before (`rise`).
+    serves: bool,
+    /// The file of its program as it began, by which it finds it again.
+    file: Option<(u64, u64)>,
     stopping: bool,
     layout: Layout,
     projects: crate::projects::Catalog,
@@ -1240,6 +1248,9 @@ impl Core {
             refit: BTreeSet::new(),
             next_id,
             handoff: None,
+            asked: None,
+            serves: false,
+            file: None,
             stopping: false,
             layout: Layout::default(),
             projects: crate::projects::Catalog::load(),
@@ -1292,6 +1303,7 @@ impl Core {
             pages: pages::Pages::default(),
             turns: turn::Turns::default(),
         };
+        core.file = crate::before::file(&core.exe);
         core.owner = owner(&core.keeper.stream).ok_or_else(|| io::Error::other("its Keeper is gone, or the system does not tell when it began"))?;
         core.list = list::List::load(core.owner);
         core.updates = updates::Updates::load(core.owner);
@@ -1336,6 +1348,7 @@ impl Core {
         self.begin_set_up();
         self.begin_looking();
         self.tell_mended();
+        self.tell_what_fell();
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
                 self.follow_folder(id);
@@ -1362,6 +1375,10 @@ impl Core {
             self.tell_elsewhere();
             for id in std::mem::take(&mut self.refit) {
                 self.fit_window(id);
+            }
+            if !self.serves {
+                self.begins_to_serve();
+                continue;
             }
             let timeout = (!self.finds.is_empty() || !self.refit.is_empty())
                 .then_some(Duration::ZERO)
@@ -1701,7 +1718,7 @@ impl Core {
             Request::Who { pid } => Reply::Text { text: self.who(Some(pid)).word() },
             // Asked by this computer's App as it starts: one of a newer
             // version hands this Core off to its own file (`forward`).
-            Request::CoreVersion => Reply::Text { text: version!().into() },
+            Request::CoreVersion => Reply::Text { text: self.what_runs() },
             // Heard by the bridge at this end, beside the Core: a recording
             // and a service are seconds of work the Core never waits on.
             Request::Voice { .. } => Reply::Failed { reason: "Talking is heard by another computer through its bridge.".into() },
@@ -2362,6 +2379,9 @@ impl Core {
     }
 
     fn flush_keeper(&mut self) {
+        if !self.serves {
+            return;
+        }
         match self.keeper.send() {
             Ok(true) => {
                 let fd = self.keeper.stream.as_raw_fd() as usize;
@@ -3237,10 +3257,11 @@ impl Core {
         self.all_their_own();
         // Both states are checked before either process commits: a version
         // that refused only one would leave a new Keeper with an old Core.
-        let state = self.state(Some(requester)).encode();
-        if let Err(reason) = handoff::check(&self.runtime, &self.exe, "core", &state) {
+        let (state, next) = (self.state(Some(requester)).encode(), self.installed());
+        if let Err(reason) = handoff::check(&self.runtime, &next, "core", &state) {
             return Some(Reply::Failed { reason });
         }
+        crate::before::note(self.file, &next);
         self.handoff = Some(Some(requester));
         self.send_keeper(&ToKeeper::Handoff);
         None
@@ -3248,7 +3269,7 @@ impl Core {
 
     /// The Keeper runs the new version: the Core follows it there.
     fn follow_keeper(&mut self) {
-        let Some(requester) = self.handoff.take() else { return };
+        let Some(requester) = self.handoff.take() else { return self.stays() };
         self.leave_gates();
         self.leave_set_up();
         self.stop_looking();
@@ -3271,10 +3292,11 @@ impl Core {
         // The next Core has this one's number, which the hold follows: it
         // holds anew as it finds agents at work.
         self.keeping.end();
-        let reason = handoff::hand_over(&self.runtime, &self.exe, "core", HANDOFF_VAR, None, &state, &inherited);
+        let reason = handoff::hand_over(&self.runtime, &self.installed(), "core", HANDOFF_VAR, None, &state, &inherited);
         drop(none_begins);
         // Still here: the hold is this Core's again.
         self.keeping.again();
+        self.stays();
         if let Some(fd) = requester {
             let reason = format!("the Keeper runs the new version, but the Core could not follow: {reason}");
             self.send(fd, &Reply::Failed { reason });
@@ -3398,17 +3420,9 @@ impl Core {
         for fd in state.followers {
             core.follow(fd);
         }
-        core.flush_keeper();
         #[cfg(target_os = "macos")]
         crate::update::retire_old_downloads();
-        if let Some(requester) = state.requester {
-            core.send(requester, &Reply::Done);
-        }
-        core.read_keeper();
-        let fds: Vec<RawFd> = core.clients.keys().copied().collect();
-        for fd in fds {
-            core.serve_inbox(fd);
-        }
+        core.asked = state.requester;
         Ok(core)
     }
 

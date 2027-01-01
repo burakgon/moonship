@@ -33,6 +33,10 @@ pub fn sealed(own: &Path, home: &Path) -> Vec<(&'static str, PathBuf)> {
         // The trash of the files a test's App moves there (Files, 0.29):
         // a folder of the test's, never the person's Trash.
         ("MOONSHIP_TRASH", trash),
+        // A test ends its Core as often as it likes, and none that served
+        // has fallen by that (ADR-0092). Else a Core has a minute to serve,
+        // and its Keeper rests half a minute where nothing helps, as ever.
+        ("MOONSHIP_TEST_RISE", "60000 0 30000".into()),
     ];
     if cfg!(target_os = "linux") {
         let run = temporary.join("run");

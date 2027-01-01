@@ -372,7 +372,9 @@ impl Worker {
                                 state.release = Some(release);
                                 state.mode
                             };
-                            if mode == Mode::Check {
+                            // One that could not start here comes again
+                            // only where a person asks for it.
+                            if mode == Mode::Check || !manual && !crate::before::may_come(version) {
                                 tell(Stage::Available(version));
                             } else {
                                 self.fetch(&source, &tell, manual);

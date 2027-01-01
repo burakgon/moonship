@@ -147,7 +147,8 @@ impl Core {
         let exe = self.exe.to_str().unwrap_or_default();
         let argv = match entry.kind {
             Kind::Update => crate::versions::aside(exe, id, &entry.profile),
-            Kind::Moonship => crate::updates::own::aside(exe, id),
+            // It brings the next one into its own place.
+            Kind::Moonship => crate::updates::own::aside(self.installed().to_str().unwrap_or_default(), id),
             Kind::Install => crate::app::welcome::catalogue::aside(exe, id, &entry.profile),
         };
         let opened = self.open_aside(argv);

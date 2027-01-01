@@ -61,8 +61,10 @@ pub fn hand_over(runtime: &Runtime, exe: &Path, role: &str, var: &str, trial: Op
     reason
 }
 
-/// Which file stands at `exe`: another one, or one written anew, is another.
-fn which(exe: &Path) -> Option<(u64, u64, u64, i64, i64)> {
+/// Which file stands somewhere: another one, or one written anew, is another.
+pub type Which = (u64, u64, u64, i64, i64);
+
+pub fn which(exe: &Path) -> Option<Which> {
     let file = std::fs::metadata(exe).ok()?;
     Some((file.dev(), file.ino(), file.len(), file.mtime(), file.mtime_nsec()))
 }
@@ -119,8 +121,16 @@ fn state_file(runtime: &Runtime, state: &[u8]) -> io::Result<File> {
 fn check_next_version(exe: &Path, role: &str, state: &File) -> Result<(), String> {
     let stdin = state.try_clone().map_err(|e| e.to_string())?;
     let mut command = Command::new(exe);
-    command.args([role, "--check-handoff"]).stdin(stdin);
-    agrees(&mut command, "could not run the new version", "the new version refused the handoff")
+    command.args([role, "--check-handoff"]).stdin(stdin).stdout(Stdio::null());
+    agrees(&mut command, "could not run the new version", "the new version refused the handoff").map(drop)
+}
+
+/// The version that `exe` says it is.
+pub fn version_of(exe: &Path) -> Option<String> {
+    let mut command = Command::new(exe);
+    command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped());
+    let said = agrees(&mut command, "could not ask it", "it does not say its version").ok()?;
+    crate::versions::scan(&String::from_utf8_lossy(&said)).map(str::to_owned)
 }
 
 /// Begins `exe` as `role` as it is to be executed, but for the variable
@@ -132,28 +142,31 @@ fn check_next_version(exe: &Path, role: &str, state: &File) -> Result<(), String
 fn try_next_version(exe: &Path, role: &str, var: &str, trial: &str, state: &mut File) -> Result<(), String> {
     rewind(state)?;
     let mut command = Command::new(exe);
-    command.arg(role).env(trial, state.as_raw_fd().to_string()).env_remove(var).stdin(Stdio::null());
-    agrees(&mut command, "could not start the new version", "the new version cannot begin")
+    command.arg(role).env(trial, state.as_raw_fd().to_string()).env_remove(var).stdin(Stdio::null()).stdout(Stdio::null());
+    agrees(&mut command, "could not start the new version", "the new version cannot begin").map(drop)
 }
 
-/// Whether `command` ends well, within five seconds: else why not, `unrun`
-/// where it could not be run, `refused` with its own words where it says no.
-fn agrees(command: &mut Command, unrun: &str, refused: &str) -> Result<(), String> {
-    let mut child = command.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{unrun}: {e}"))?;
+/// What a program that has ended said. Another one that it began can hold the
+/// other end for as long as it likes: that is not waited for.
+fn said(pipe: Option<impl Read + AsRawFd>) -> Vec<u8> {
+    let mut said = Vec::new();
+    if let Some(mut pipe) = pipe {
+        let _ = sys::set_nonblocking(pipe.as_raw_fd());
+        let _ = pipe.read_to_end(&mut said);
+    }
+    said
+}
+
+/// What `command` says, where it ends well within five seconds: else why it
+/// does not, `unrun` where it could not be run, `refused` with its own words
+/// where it says no.
+fn agrees(command: &mut Command, unrun: &str, refused: &str) -> Result<Vec<u8>, String> {
+    let mut child = command.stderr(Stdio::piped()).spawn().map_err(|e| format!("{unrun}: {e}"))?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(_)) => {
-                let mut why = Vec::new();
-                if let Some(mut stderr) = child.stderr.take() {
-                    // What it may have begun can hold the other end of it
-                    // for as long as it likes.
-                    let _ = sys::set_nonblocking(stderr.as_raw_fd());
-                    let _ = stderr.read_to_end(&mut why);
-                }
-                return Err(format!("{refused}: {}", String::from_utf8_lossy(&why).trim()));
-            }
+            Ok(Some(status)) if status.success() => return Ok(said(child.stdout.take())),
+            Ok(Some(_)) => return Err(format!("{refused}: {}", String::from_utf8_lossy(&said(child.stderr.take())).trim())),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
             _ => {
                 let _ = child.kill();
@@ -179,10 +192,11 @@ fn exec_as(exe: &Path, role: &str, var: &str, state: RawFd) -> io::Error {
     sys::exec(&path.clone(), &[path, role], &environment_with(var, state.unsigned_abs()))
 }
 
-/// This process's environment, with `number` for `var`.
+/// This process's environment, with `number` for `var`. What a Core was told of
+/// others that fell is not for the next version.
 pub fn environment_with(var: &str, number: u32) -> Vec<CString> {
     let mut envp: Vec<CString> = std::env::vars_os()
-        .filter(|(key, _)| key != var)
+        .filter(|(key, _)| key != var && key != crate::link::FALLS && key != crate::core::INSTEAD_VAR)
         .filter_map(|(key, value)| {
             let mut entry = key.into_vec();
             entry.push(b'=');
@@ -202,7 +216,7 @@ pub fn whole_frame(bytes: &[u8]) -> Option<&[u8]> {
     (u32::from_le_bytes(*len) as usize == message.len()).then_some(message)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct State {
     pub next_id: u32,
     pub listener: RawFd,

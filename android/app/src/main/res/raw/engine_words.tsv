@@ -1808,6 +1808,10 @@ Moonship update signature is invalid.	Moonship güncellemesinin imzası geçersi
 Moonship %1$s is installed, but the Terminals stay on this version until Moonship starts again: %2$s	Moonship %1$s kuruldu, ama Terminal’ler Moonship yeniden başlayana kadar bu sürümde kalıyor: %2$s
 Moonship %s is installed, but the Core answered the Handoff oddly.	Moonship %s kuruldu, ama çalışan Moonship ona geçerken beklenmedik bir yanıt verdi.
 Moonship %1$s is installed, but the Core could not be asked to take it on: %2$s	Moonship %1$s kuruldu, ama çalışan Moonship’ten ona geçmesi istenemedi: %2$s
+Moonship %1$s could not start on this computer, so Moonship %2$s runs in its place.	Moonship %1$s bu bilgisayarda başlayamadı, bu yüzden onun yerine Moonship %2$s çalışıyor.
+Moonship %s could not start	Moonship %s başlayamadı
+Moonship %s runs in its place, with everything that was open, until a newer one is installed.	Daha yenisi kurulana kadar onun yerine, açık olan her şeyle birlikte, Moonship %s çalışıyor.
+Moonship's engine ended %s times in a row before this one came up.	Moonship’in motoru bu kez açılana kadar art arda %s kez kapandı.
 Moonship %1$s installed. Terminal handoff failed: %2$s	Moonship %1$s kuruldu. Terminal’ler ona geçemedi: %2$s
 Moonship runs on Macs with Apple silicon. %s has an Intel processor.	Moonship, Apple silicon işlemcili Mac’lerde çalışır. %s bilgisayarında Intel işlemci var.
 Moonship runs on Linux and macOS, on Intel, AMD and Arm processors. %1$s has %2$s.	Moonship, Linux ve macOS’ta, Intel, AMD ve Arm işlemcilerde çalışır. %1$s bilgisayarındaki sistem: %2$s.

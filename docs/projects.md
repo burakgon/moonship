@@ -1358,7 +1358,9 @@ moonship projects remove FOLDER [--look | KEY]
   Core its version (`CoreVersion`, tag 69, answered `Text`, or by a Core
   of before 0.29 `Failed "malformed request"`), and where the Core is
   older and would run the App's own file, asks it the Handoff once
-  (ADR-0005). In those seconds a chat's program cannot ask its Core who
+  (ADR-0005). The version is the first line of that text. Since 0.61.1 a
+  second one says why, where the Core is not the version that is installed
+  or came up only after several had ended (ADR-0092). In those seconds a chat's program cannot ask its Core who
   its client is and judges it itself, as 0.28 did: the window, a phone
   and a shell outside Moonship answer its questions, a program in a
   Terminal is refused, and a program that leaves its Terminal's session
@@ -1639,6 +1641,10 @@ its way or its failure was not put away. A login that an address had is in
 none of them. A command of these with too few or too many words after it
 says how it goes on the command line; another computer and the App are told
 it is unknown, as an earlier Moonship tells them.
+`before` holds the version that ran here before the last update, and where
+its program stood then. `fell` holds the version whose Core ended again and
+again as it began: it is not brought again by itself, and the file goes once
+that version or a later one runs.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
 `restore` holds the tabs there are: their order, Splits, names and folders,

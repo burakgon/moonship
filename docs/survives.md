@@ -46,6 +46,8 @@ What a window keeps for you is held to the same: the words of new work, what you
 
 Moonship runs as you alone. Started with `sudo` in your home it refuses: what it wrote there would be root’s, and your own Moonship could not open it any more. Where an earlier version left such files, it says so, with the command that gives them back to you. Where something else stands in the place of a file of its own, as a folder or a link that leads nowhere, that is kept beside it under another name, and every other file is kept as ever.
 
+Where its engine does not come up, as after an update that does not run on this computer, Moonship goes another way by itself. After three times it leaves what it can begin without, and after three more it goes on as the version before, where that still stands beside the new one. A notification says so, and the version that could not start does not come again by itself. Where nothing helps, it is tried every half a minute. Your programs run on all the while.
+
 What an agent had at work in the background, its sub-agents and commands, ends with its program, whatever ends that. The chat of Claude Code names each of them, says whether the computer restarted or its Terminal was closed, and **Continue** has it go on with them.
 
 Those that were at work then go on with one press: **Continue 6 Cut-Off Chats** at the foot of the list, of all connected computers together, and in Search. Under it stands what cut them off, and on which computer: *Cut off by a restart on studio*. Each is told to go on where it left off, as **Continue** in its chat does it; where a message of yours waited, that goes. Before that press nothing does. The × leaves them as they are, each with its own Continue, and one that cannot go on says why.

@@ -802,6 +802,6 @@ fn ended(why: &str) -> String {
 const FALLS: u32 = 3;
 
 /// How many did, as the Keeper tells.
-fn falls() -> u32 {
+pub(super) fn falls() -> u32 {
     std::env::var(link::FALLS).ok().and_then(|falls| falls.parse().ok()).unwrap_or(0)
 }

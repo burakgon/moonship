@@ -120,6 +120,9 @@ pub const NOTE_EXIT: u32 = 0x8000_0000;
 pub const NOTE_EXITSTATUS: u32 = 0x0400_0000;
 
 pub const ESRCH: c_int = 3;
+/// The computer, or this process, has as many files open as it may.
+pub const ENFILE: c_int = 23;
+pub const EMFILE: c_int = 24;
 pub const SIGHUP: c_int = 1;
 pub const SIGKILL: c_int = 9;
 pub const SIGTERM: c_int = 15;

@@ -6,6 +6,7 @@
 use super::run::{Came, Runner};
 use super::{Entry, GONE, Kind};
 use super::why;
+use crate::before;
 use crate::bridge::{self, Step};
 use crate::chat::js::J;
 use crate::update::{self, Own, Version};
@@ -83,11 +84,13 @@ pub(super) fn entry(from: &str, to: &str, on: &str) -> Entry {
     Entry { kind: Kind::Moonship, profile: NAME.into(), profiles: vec![NAME.into()], title: "Moonship".into(), from: from.into(), to: to.into(), on: on.into(), ..Entry::default() }
 }
 
-/// What there is to bring here, by what [`reading`] told: nothing where it is
-/// the newest, or where Moonship does not bring it.
+/// What there is to bring here by itself, by what [`reading`] told: nothing
+/// where it is the newest, where Moonship does not bring it, or where that one
+/// could not start here (ADR-0092).
 pub(super) fn due(reading: &J) -> Option<Entry> {
     let said = |key: &str| reading.str(key).unwrap_or_default();
-    (reading.flag("runs") && said("state") == versions::State::Behind.word()).then(|| entry(said("installed"), said("newest"), ""))
+    let comes = || Version::parse(said("newest")).is_none_or(before::may_come);
+    (reading.flag("runs") && said("state") == versions::State::Behind.word() && comes()).then(|| entry(said("installed"), said("newest"), ""))
 }
 
 /// The version that `program` says it is.

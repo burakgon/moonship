@@ -221,6 +221,10 @@ impl Moonship {
         // And what a program it starts without Moonship's own variables
         // finds, in the test's folder.
         sealed::seal(&mut command, &self.dir, &home);
+        // How long a Core has to come up, where `rise` says so.
+        if let Ok(rise) = std::fs::read_to_string(self.dir.join("rise")) {
+            command.env("MOONSHIP_TEST_RISE", rise);
+        }
         // The stand-ins first, where there are.
         if self.agents {
             command.env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", self.dir.join("bin").display()));

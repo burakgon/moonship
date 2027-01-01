@@ -74,7 +74,7 @@ pub fn at_start() -> Forward {
 /// this one. A Core of before 0.29 does not know the request, and is.
 fn older(told: Option<Reply>) -> Option<String> {
     match told? {
-        Reply::Text { text } => Version::parse(text.trim()).filter(|version| *version < Version::current()).map(|version| format!("Moonship {version}")),
+        Reply::Text { text } => crate::before::said(&text).filter(|version| *version < Version::current()).map(|version| format!("Moonship {version}")),
         Reply::Failed { reason } if reason == "malformed request" => Some("a Moonship before 0.29".into()),
         _ => None,
     }

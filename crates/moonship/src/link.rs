@@ -15,9 +15,9 @@ pub const PIECE: usize = 1 << 20;
 /// The version of this link a Keeper speaks, which it tells every Core it
 /// starts in `VERSION_VAR`: from 1 it takes screens in pieces, from 2 the
 /// size of a Terminal's cells in pixels with a resize, from 3 a request
-/// to redraw a shell prompt. A Core that hands off follows a Keeper that
-/// has, which speaks its own.
-pub const VERSION: u32 = 3;
+/// to redraw a shell prompt, from 4 that a Core serves. A Core that hands off
+/// follows a Keeper that has, which speaks its own.
+pub const VERSION: u32 = 4;
 pub const VERSION_VAR: &str = "MOONSHIP_LINK";
 
 /// How many Cores ended one after the other as soon as they had begun, as the
@@ -65,6 +65,11 @@ pub enum ToKeeper {
     /// `id` completes, in order: a screen larger than a `PIECE` goes in
     /// pieces right before it, all but its last.
     Piece { id: u32, bytes: Vec<u8> },
+    /// Whoever connects is answered from now on: the first message of a Core
+    /// that was begun, and what one that was handed off to says, or that stayed
+    /// as it was where it could not follow its Keeper. The Keeper ends one that
+    /// does not get there, and begins another.
+    Serves,
 }
 
 /// A Terminal as the Keeper holds it, sent to every Core that starts.
@@ -132,6 +137,7 @@ impl ToKeeper {
             ToKeeper::Layout { bytes } => w.tag(10).bytes(bytes),
             ToKeeper::Piece { id, bytes } => w.tag(11).u32(*id).bytes(bytes),
             ToKeeper::Redraw { id } => w.tag(12).u32(*id),
+            ToKeeper::Serves => w.tag(13),
         };
         w.finish()
     }
@@ -160,6 +166,7 @@ impl ToKeeper {
             10 => ToKeeper::Layout { bytes: r.bytes()?.to_vec() },
             11 => ToKeeper::Piece { id: r.u32()?, bytes: r.bytes()?.to_vec() },
             12 => ToKeeper::Redraw { id: r.u32()? },
+            13 => ToKeeper::Serves,
             _ => return None,
         };
         r.end(m)

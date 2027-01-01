@@ -413,7 +413,7 @@ impl Connection {
             let mut stream = self.stream(false).ok()?;
             stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
             match cli::exchange(&mut stream, &Request::CoreVersion).ok()? {
-                Reply::Text { text } => crate::update::Version::parse(text.trim()),
+                Reply::Text { text } => crate::before::said(&text),
                 _ => None,
             }
         };

@@ -2,18 +2,21 @@
 //! whatever happens to the Core, and starts a new Core whenever one dies.
 //! It parses nothing; it moves bytes and remembers them (ADR-0005).
 
+mod rise;
+
 use crate::handoff;
 use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::runtime::Runtime;
 use crate::sys::{self, Kevent, Kqueue, Pid};
 use crate::wire::{Queue, Reader, Writer};
+use rise::{Rise, Stage};
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::CString;
+use std::ffi::{CString, OsString};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -51,14 +54,16 @@ const SPINS: usize = 16;
 /// with 8, 342 with 4, 332 with 16, and 301 with none (333 with none and
 /// twice the reads, 321 with four times).
 const SPIN_PAUSE: usize = 8;
-/// The kqueue timer that restarts a Core.
-const RESTART: usize = 1;
 /// The kqueue timer that kills what outlived a hangup.
 const KILL: usize = 2;
 /// How long a closed Terminal's program has to leave once hung up, before
 /// what is left of its process group is killed: as Rex lets it. Ghostty
 /// only hangs up; Herdr kills the program's whole session after 750 ms.
 const GRACE: Duration = Duration::from_secs(1);
+/// How many files a new Terminal leaves this Keeper, which may have only so
+/// many open, as an app on a Mac has 256. The next Core needs some to begin and
+/// so does the next version: where Terminals had them all, neither ever came.
+const ROOM: usize = 8;
 /// How a program ended whose end somebody else collected: with 127, as a shell
 /// says of one it does not know. It is not said to have gone well.
 const UNSEEN: i32 = 127 << 8;
@@ -204,10 +209,21 @@ struct CoreLink {
     stream: UnixStream,
     inbox: Queue,
     outbox: Queue,
-    started: Instant,
+    /// How far it has come, and since when it serves, or was begun where it
+    /// does not yet.
+    stage: Stage,
+    since: Instant,
+    /// When it closed its end, as one does that is about to end.
+    closed: Option<Instant>,
     /// The Core sent what is no message: nothing more it sends is read,
     /// until it is gone.
     broken: bool,
+}
+
+impl CoreLink {
+    fn new(pid: Pid, stream: UnixStream, stage: Stage) -> Self {
+        CoreLink { pid, stream, inbox: Queue::default(), outbox: Queue::default(), stage, since: Instant::now(), closed: None, broken: false }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -230,8 +246,7 @@ struct Keeper {
     next_id: u32,
     /// Reading stopped because the Core is owed too much output.
     throttled: bool,
-    /// Cores that died soon after starting, one after another.
-    quick_deaths: u32,
+    rise: Rise,
     stopping: bool,
     /// The layout the Core keeps here, so that it outlives the Core's
     /// crashes: bytes the Keeper never reads.
@@ -313,7 +328,7 @@ impl Keeper {
             by_pid: HashMap::new(),
             next_id: 1,
             throttled: false,
-            quick_deaths: 0,
+            rise: Rise::new(),
             stopping: false,
             layout: Vec::new(),
             hung_up: Vec::new(),
@@ -375,6 +390,7 @@ impl Keeper {
         let mut warned = false;
         while !self.stopping {
             if Instant::now() >= verify {
+                self.look_after_core();
                 match self.publish_identity() {
                     Err(e) if !warned => {
                         eprintln!("moonship keeper: cannot publish keeper.pid: {e}");
@@ -385,7 +401,11 @@ impl Keeper {
                 }
                 verify = Instant::now() + Duration::from_secs(1);
             }
-            let n = match self.kq.wait(&mut events, Some(verify.saturating_duration_since(Instant::now()))) {
+            if self.rise.next.is_some_and(|next| Instant::now() >= next) {
+                self.start_core();
+            }
+            let until = self.rise.next.map_or(verify, |next| next.min(verify));
+            let n = match self.kq.wait(&mut events, Some(until.saturating_duration_since(Instant::now()))) {
                 Ok(n) => n,
                 // The programs go on, and what they say is heard in another.
                 Err(e) => {
@@ -452,7 +472,6 @@ impl Keeper {
                     self.exited(pid, status);
                 }
             }
-            sys::EVFILT_TIMER if ev.ident == RESTART => self.start_core(),
             sys::EVFILT_TIMER if ev.ident == KILL => self.kill_left(),
             sys::EVFILT_READ if matches!(self.sources.get(&fd), Some(Source::Core)) => self.read_core(),
             sys::EVFILT_WRITE => match self.sources.get(&fd).copied() {
@@ -464,20 +483,9 @@ impl Keeper {
         }
     }
 
-    /// Starts a Core and tells it everything it needs to rebuild every
-    /// screen. Never fails the Keeper: a Core that cannot start is retried.
-    fn start_core(&mut self) {
-        if self.core.is_some() {
-            return; // a restart timer that fired after a Core had started
-        }
-        if let Err(e) = self.try_start_core() {
-            eprintln!("moonship keeper: could not start a Core: {e}");
-            self.quick_deaths += 1;
-            let _ = self.kq.after(RESTART, self.restart_delay().max(Duration::from_millis(50)));
-        }
-    }
-
-    fn try_start_core(&mut self) -> io::Result<()> {
+    /// Starts a Core of `program`, and has it know by a variable what it is to
+    /// know of those that fell before it.
+    fn try_start_core(&mut self, program: &Path, told: Option<(&str, OsString)>) -> io::Result<()> {
         let (ours, theirs) = UnixStream::pair()?;
         for end in [&ours, &theirs] {
             let _ = sys::socket_buffers(end.as_raw_fd());
@@ -490,8 +498,11 @@ impl Keeper {
         let listener = self.listener.as_raw_fd();
         sys::set_cloexec(theirs.as_raw_fd(), false)?;
         sys::set_cloexec(listener, false)?;
-        let spawned = Command::new(&self.exe)
+        let spawned = Command::new(program)
             .arg("core")
+            .env_remove(link::FALLS)
+            .env_remove(crate::core::INSTEAD_VAR)
+            .envs(told)
             .env(KEEPER_FD_VAR, theirs.as_raw_fd().to_string())
             .env(LISTENER_FD_VAR, listener.to_string())
             .env(link::VERSION_VAR, link::VERSION.to_string())
@@ -504,7 +515,7 @@ impl Keeper {
         drop(theirs);
         let pid = spawned?.id() as Pid;
         self.sources.insert(fd, Source::Core);
-        self.core = Some(CoreLink { pid, stream: ours, inbox: Queue::default(), outbox: Queue::default(), started: Instant::now(), broken: false });
+        self.core = Some(CoreLink::new(pid, ours, Stage::Begun));
         let layout = Some(self.layout.clone());
         self.send_core(&ToCore::Hello { next_id: self.next_id, terminals: self.terminals.len() as u32, layout });
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
@@ -560,44 +571,6 @@ impl Keeper {
         }
     }
 
-    /// A Core that keeps dying as soon as it starts is restarted ever more
-    /// slowly, rather than in a loop that burns a CPU.
-    fn restart_delay(&self) -> Duration {
-        match self.quick_deaths {
-            0 | 1 => Duration::ZERO,
-            n => Duration::from_millis(50 << (n - 2).min(7)).min(Duration::from_secs(5)),
-        }
-    }
-
-    fn core_died(&mut self) {
-        // Its exit may come before what it wrote last, which a client may
-        // have been told is done: that is read and carried out first.
-        self.read_core();
-        let Some(core) = self.core.take() else { return };
-        self.sources.remove(&core.stream.as_raw_fd());
-        let lived = core.started.elapsed();
-        drop(core); // closing the socket also removes its kqueue filters
-        self.throttled = false;
-        // Pauses were asked for the dead Core's watchers, which died with it;
-        // the screens it was sending in pieces it never completed.
-        for t in self.terminals.values_mut() {
-            t.paused = false;
-            t.pending = Vec::new();
-        }
-        if self.stopping {
-            return;
-        }
-        self.quick_deaths = if lived < Duration::from_secs(2) { self.quick_deaths + 1 } else { 0 };
-        let delay = self.restart_delay();
-        if delay.is_zero() {
-            self.start_core();
-        } else {
-            eprintln!("moonship keeper: the Core keeps dying; next start in {delay:?}");
-            self.refresh_all(); // with no Core, stop reading until one starts
-            let _ = self.kq.after(RESTART, delay);
-        }
-    }
-
     fn send_core(&mut self, message: &ToCore) {
         if let Some(core) = self.core.as_mut() {
             core.outbox.push(&message.encode());
@@ -644,6 +617,7 @@ impl Keeper {
             match core.stream.read(&mut buf) {
                 Ok(0) => {
                     // The Core closed its end and is about to exit.
+                    core.closed.get_or_insert_with(Instant::now);
                     let fd = core.stream.as_raw_fd() as usize;
                     let _ = self.kq.change(fd, sys::EVFILT_READ, sys::EV_DELETE, 0);
                     break;
@@ -666,6 +640,9 @@ impl Keeper {
                 Ok(Some(message)) => {
                     let decoded = ToKeeper::decode(message);
                     core.inbox.consume_frame(message.len());
+                    if let Some(message) = &decoded {
+                        core.said(message);
+                    }
                     match decoded {
                         Some(message) => self.obey(message),
                         None => eprintln!("moonship keeper: ignored a malformed message from the Core"),
@@ -750,6 +727,7 @@ impl Keeper {
             ToKeeper::Pause { id } => self.set_paused(id, true),
             ToKeeper::Resume { id } => self.set_paused(id, false),
             ToKeeper::Shutdown => self.stopping = true,
+            ToKeeper::Serves => {} // noted as it came (`CoreLink::said`)
             // A Core queues a screen's pieces and the message completing them
             // at once, so none is half sent when it asks for a Handoff: the
             // next version needs no pieces.
@@ -779,11 +757,11 @@ impl Keeper {
         let mut w = Writer::default();
         w.tag(STATE_TAG).u32(STATE_VERSION).u32(self.next_id);
         w.u32(self.lock.as_raw_fd() as u32).u32(self.listener.as_raw_fd() as u32);
-        w.u32(self.quick_deaths).u32(u32::from(self.throttled));
+        w.u32(self.rise.falls).u32(u32::from(self.throttled));
         match &self.core {
             Some(c) => {
                 w.u32(1).u32(c.pid as u32).u32(c.stream.as_raw_fd() as u32);
-                w.bytes(c.inbox.as_slice()).bytes(c.outbox.as_slice()).u64(c.started.elapsed().as_millis() as u64);
+                w.bytes(c.inbox.as_slice()).bytes(c.outbox.as_slice()).u64(c.since.elapsed().as_millis() as u64);
             }
             None => {
                 w.u32(0);
@@ -869,7 +847,8 @@ impl Keeper {
             by_pid: HashMap::new(),
             next_id: state.next_id,
             throttled: state.throttled,
-            quick_deaths: state.quick_deaths,
+            // A new version is tried from the beginning.
+            rise: Rise::new(),
             stopping: false,
             layout: state.layout,
             hung_up: state.hung_up.iter().map(|&(group, left)| (group, Instant::now() + left)).collect(),
@@ -921,8 +900,8 @@ impl Keeper {
         let _ = sys::socket_buffers(c.fd);
         self.kq.change(c.fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         self.sources.insert(c.fd, Source::Core);
-        let started = Instant::now().checked_sub(c.age).unwrap_or_else(Instant::now);
-        self.core = Some(CoreLink { pid: c.pid, stream, inbox: Queue::from(c.inbox), outbox: Queue::from(c.outbox), started, broken: false });
+        // It is to follow now, and its time for that begins.
+        self.core = Some(CoreLink { inbox: Queue::from(c.inbox), outbox: Queue::from(c.outbox), ..CoreLink::new(c.pid, stream, Stage::Follows) });
         Ok(())
     }
 
@@ -964,7 +943,9 @@ impl Keeper {
         let envp = env.iter().map(|e| CString::new(e.as_str())).collect::<Result<Vec<_>, _>>()?;
         let cwd = CString::new(cwd)?;
         let size = sys::Winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+        let room = (0..ROOM).map(|_| File::open("/dev/null")).collect::<io::Result<Vec<File>>>()?;
         let spawned = sys::spawn_in_pty(&program, &argv, &envp, Some(&cwd), size)?;
+        drop(room);
         let fd = spawned.master.as_raw_fd();
         sys::set_nonblocking(fd)?;
         self.sources.insert(fd, Source::Terminal(id));
@@ -1205,7 +1186,6 @@ struct State {
     next_id: u32,
     lock: RawFd,
     listener: RawFd,
-    quick_deaths: u32,
     throttled: bool,
     core: Option<LinkState>,
     terminals: Vec<TerminalState>,
@@ -1227,7 +1207,6 @@ struct LinkState {
     fd: RawFd,
     inbox: Vec<u8>,
     outbox: Vec<u8>,
-    age: Duration,
 }
 
 struct TerminalState {
@@ -1266,13 +1245,16 @@ impl State {
 
     fn fields(r: &mut Reader, version: u32) -> Option<Self> {
         let (next_id, lock, listener) = (r.u32()?, r.u32()? as RawFd, r.u32()? as RawFd);
-        let (quick_deaths, throttled) = (r.u32()?, r.u32()? != 0);
+        // How many Cores ended soon after they began, and below how long this
+        // one runs: what a version of before went by.
+        let (_, throttled) = (r.u32()?, r.u32()? != 0);
         let core = match r.u32()? {
             0 => None,
             _ => {
                 let (pid, fd) = (r.u32()? as Pid, r.u32()? as RawFd);
                 let (inbox, outbox) = (r.bytes()?.to_vec(), r.bytes()?.to_vec());
-                Some(LinkState { pid, fd, inbox, outbox, age: Duration::from_millis(r.u64()?) })
+                r.u64()?;
+                Some(LinkState { pid, fd, inbox, outbox })
             }
         };
         let mut terminals = Vec::new();
@@ -1309,6 +1291,6 @@ impl State {
                 hung_up.push((r.u32()? as Pid, Duration::from_millis(u64::from(r.u32()?))));
             }
         }
-        Some(State { next_id, lock, listener, quick_deaths, throttled, core, terminals, closed, layout, hung_up })
+        Some(State { next_id, lock, listener, throttled, core, terminals, closed, layout, hung_up })
     }
 }

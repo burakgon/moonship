@@ -130,7 +130,7 @@ impl Core {
         let (ear, mouth) = UnixStream::pair()?;
         ear.set_nonblocking(true)?;
         self.watch(ear.as_raw_fd(), Source::UpdatesDue)?;
-        let child = Command::new(&self.exe).args(["agents", "update", "--due"]).stdin(Stdio::null()).stdout(OwnedFd::from(mouth)).stderr(Stdio::null()).spawn();
+        let child = Command::new(self.installed()).args(["agents", "update", "--due"]).stdin(Stdio::null()).stdout(OwnedFd::from(mouth)).stderr(Stdio::null()).spawn();
         match child {
             Ok(child) => self.updates.looks.under_way = Some(Look { child, ear, said: Vec::new(), since: Instant::now() }),
             Err(reason) => {

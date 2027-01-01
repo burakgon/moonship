@@ -1390,7 +1390,7 @@ fn serves(socket: &Path) -> Option<Version> {
     let mut core = UnixStream::connect(socket).ok()?;
     core.set_read_timeout(Some(SAYS)).ok()?;
     match cli::exchange(&mut core, &Request::CoreVersion).ok()? {
-        Reply::Text { text } => Version::parse(text.trim()),
+        Reply::Text { text } => crate::before::said(&text),
         _ => None,
     }
 }
