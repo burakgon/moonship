@@ -35,7 +35,10 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   and the next chat of that conversation on the computer shows it after what was said. So it does with what the program
   held as it was ended without a word, by a kill, a restart or a power cut (0.42.1): a message that waited, or was not
   typed yet, is `failed`; one whose Return was about to come, or had, is `unsure`, and is shown only where the agent's own
-  record does not have it. None goes by itself. Started twice at once, one serves both.
+  record does not have it. None goes by itself, and none is left out however many there are (0.62). What is kept and
+  cannot be read stays where it is: a note says "Something you wrote here before was not sent, and cannot be read now: …"
+  and goes once it could be, which the chat tries every half a minute; of a file that is damaged a note says where it is
+  kept. What a chat takes in goes from there only once its own journal has it. Started twice at once, one serves both.
   Which conversation a Terminal shows (0.19.1): the one its program told of (OSC 7577, or the hook), until that program
   takes its Status back. Claude Code does as it leaves a session to the background (`←`), where the session goes on in a
   process of its own, under another id, with a transcript that begins with a copy as soon as something is said there
@@ -896,7 +899,7 @@ such a question is of this conversation and leads here, once.
 ### Items
 
 All have `id`, `kind`, `at`. `turn` is the id of the turn they belong to. `in` names the step of a sub-agent they belong to.
-Ids are opaque and never reused in a chat. A queued message is a `user` item `waiting`; it keeps its id when it goes, and a
+Ids are opaque and never reused in a chat, also once their item is gone. A queued message is a `user` item `waiting`; it keeps its id when it goes, and a
 `set` gives it its new `at`, after everything before it. The message that opens a turn comes before the `turn` item and
 has no `turn`; a message sent into a running turn has it. `when` (0.51), since 1970, on every item but a turn: when it came
 about, a step or a text as it began, a message as it went, by the agent's own record where that says it, else by the
@@ -2364,7 +2367,9 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      after a restart or an update finds it, with `anew`
                                                                      where the next message begins another (0.51): beside a
                                                                      Terminal by the agent's conversation, for its next chat,
-                                                                     without its files (0.38). A client says it
+                                                                     without its files (0.38); where the Terminal changes to
+                                                                     another conversation, behind what was left there (0.62).
+                                                                     One that cannot be read is never written over. A client says it
                                                                      a moment after the person stops typing, and at once
                                                                      when the field is emptied or sent. A client whose draft
                                                                      was refused keeps it as its own: a `draft` told later
@@ -2986,9 +2991,13 @@ before 0.29 refuses the request; one whose repository no longer has a tree says 
 ## Rules that keep trust
 
 1. Nothing is sent twice. `user` items are written before they go out, carry the key as the agent's own message id where it
-   has one, and are `sent` only when the agent echoes or starts them. Lost in between: `unsure`, with "Send Again". One
-   the disk did not take never goes: it fails, "Could not keep it on disk." A message waits until the agent before is
-   proven gone.
+   has one, and are `sent` only when the agent echoes or starts them. Lost in between: `unsure`, with "Send Again". A
+   message waits until the agent before is proven gone.
+   What a person asks is done once it is on the disk, and answered then (0.62; before, a message alone): a `send`, and
+   each change of what waits, that the disk does not take is the request's error, "Could not keep it on disk.", with
+   everything as it was. Whoever sent the words has them still, and the same request does it once there is room. So a draft
+   is spent, a copy beside a Terminal goes, and an answer that has words with it is given only once those words are kept.
+   One that waited and cannot be kept as it is to go waits on, the queue held: "The next message could not be kept on disk."
 2. An answer counts once, whoever gives it. Cards stay as a line: "Allowed cargo bench · you, on the iPhone".
 3. However a turn ends (done, stopped, failed, lost), every open step and stream in it ends with it, a step as `stopped`
    (0.51: also where the turn failed, of which the step at work knew nothing), and so does every card of a turn that did

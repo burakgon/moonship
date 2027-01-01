@@ -107,10 +107,11 @@ fn keep_in(all: &Path, path: &Path, name: &str) -> Result<PathBuf, String> {
     let own = all.join(&id);
     let name = clean_name(name).ok_or("A file needs a name.")?;
     let (coming, done) = (own.join(format!("{name}{COMING}")), own.join(&name));
-    // Where it came may be another disk.
-    let moved = fs::rename(path, &done).or_else(|_| fs::copy(path, &done).map(|_| drop(fs::remove_file(path))));
+    // It stays where it came, too: what names it there is changed later, if
+    // at all, and its folder goes in its time. That may be on another disk.
+    let kept = fs::hard_link(path, &done).or_else(|_| fs::copy(path, &done).and_then(|_| fs::File::open(&done)?.sync_all()));
     let _ = fs::remove_file(&coming);
-    if let Err(e) = moved {
+    if let Err(e) = kept {
         let _ = fs::remove_dir_all(&own);
         return Err(io(e));
     }
@@ -231,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_came_whole_is_kept_under_its_name_and_goes_from_where_it_came() {
+    fn a_file_that_came_whole_is_kept_under_its_name_beside_where_it_came() {
         let all = std::env::temp_dir().join(format!("ms-files-keep-{}", std::process::id()));
         let _ = fs::remove_dir_all(&all);
         fs::create_dir_all(&all).unwrap();
@@ -239,7 +240,10 @@ mod tests {
         fs::write(&came, "hello\n").unwrap();
         let kept = keep_in(&all.join("files"), &came, "a/notes.txt").unwrap();
         assert_eq!((fs::read_to_string(&kept).unwrap().as_str(), kept.file_name().unwrap().to_str()), ("hello\n", Some("a_notes.txt")));
-        assert!(!came.exists() && kept.starts_with(all.join("files")));
+        // What named it where it came still has it, until that goes.
+        assert!(came.exists() && kept.starts_with(all.join("files")));
+        fs::remove_file(&came).unwrap();
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "hello\n");
         assert_eq!(fs::read_dir(kept.parent().unwrap()).unwrap().count(), 1, "nothing else beside it");
         assert_eq!(under_way(&all.join("files")), 0);
         assert!(keep_in(&all.join("files"), &came, "gone.txt").is_err());

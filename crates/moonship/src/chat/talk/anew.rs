@@ -152,10 +152,7 @@ impl Talk {
     pub(super) fn draft_goes_on(&mut self) {
         let Some(mut draft) = self.draft.clone().filter(|draft| draft.flag("anew")) else { return };
         draft.remove("anew");
-        if self.keep_draft(&draft).is_ok() {
-            self.draft = Some(draft.clone());
-            self.line(J::obj().with("draft", draft));
-        }
+        let _ = self.keep_draft(draft, true);
     }
 }
 

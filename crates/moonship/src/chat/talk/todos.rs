@@ -108,7 +108,7 @@ mod tests {
             t.put(request(r#"{"id":"t3","kind":"turn","began":3000}"#));
             assert_eq!(told(&t), "");
             // Gone back to before that, the one of then stands again.
-            t.take_out_of_it(&["t2".to_owned(), "t3".to_owned()]);
+            t.take_out_of_it(&["t2".to_owned(), "t3".to_owned()], false);
             assert!(told(&t).contains("Mend"));
             t.put(request(r#"{"id":"plan-t1","kind":"plan","turn":"t1","steps":[]}"#));
             assert_eq!(told(&t), "");

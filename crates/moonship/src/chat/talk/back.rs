@@ -371,7 +371,7 @@ impl Talk {
             }
         }
         // What is known of its steps stays, for an undo.
-        self.take_out_of_it(&back.gone);
+        self.take_out_of_it(&back.gone, false);
         let record = self
             .back_note(&back.message, files.as_ref())
             .with("items", J::Arr(places.iter().map(|(id, (at, len))| J::Arr(vec![J::from(id.as_str()), J::from(*at as f64), J::from(f64::from(*len))])).collect()))
@@ -587,7 +587,7 @@ impl Talk {
     pub(super) fn set_head(&mut self, key: &str, value: J) {
         if self.head.get(key) != Some(&value) {
             self.head.set(key, value.clone());
-            let _ = self.journal.append(&J::obj().with(key, value).text(), true);
+            self.journal.note(&[J::obj().with(key, value).text()], true);
         }
     }
 

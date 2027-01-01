@@ -73,6 +73,11 @@ impl Host {
             self.talk.put(J::obj().with("id", "placed-amiss").with("kind", "note").with("tone", "bad").with("text", placed.warning.as_str()));
         }
         self.talk.kept();
+        // What was written for it is in the record of the start until then,
+        // and after that in the conversation alone.
+        if !self.talk.hands_over() {
+            return UNKEPT.to_owned();
+        }
         self.leaves();
         place::begun(key);
         let chat = self.talk.chat.clone();

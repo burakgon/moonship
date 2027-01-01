@@ -11,6 +11,7 @@ use super::js::{self, J};
 use super::pictures::{self, Shelf};
 use super::printed::Printed;
 use super::{several, unseen};
+use crate::store::{New, Store, Trouble};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -310,6 +311,9 @@ pub struct Talk {
     entries: Vec<Entry>,
     ids: HashMap<String, usize>,
     gone: Vec<(String, u64)>,
+    /// The disk did not take an item that is shown: it is written again once
+    /// the disk takes one ([`Talk::writes_again`]).
+    unwritten: bool,
     next_id: u64,
     /// What its own ids begin with: "i", and for a conversation that is kept
     /// nowhere its epoch, too. The next one to follow it counts anew, and
@@ -319,7 +323,9 @@ pub struct Talk {
     /// what is its own, while it is still not sent.
     taken: Vec<String>,
     /// The files it took them from, removed once it has them kept.
-    claims: Vec<std::path::PathBuf>,
+    claims: super::unsent::Claims,
+    /// When what was kept there and could not be read is asked for again.
+    unread_again: Option<Instant>,
     /// The conversation it took them in for: one known later, as a chat
     /// resumed or begun anew, takes in its own then.
     unsent_for: String,
@@ -398,6 +404,9 @@ pub struct Talk {
     /// What stands in the field of every client, unsent (0.29): its words,
     /// quotes and files, who wrote it last and when.
     draft: Option<J>,
+    /// Why the one that is kept could not be read: nothing is written in its
+    /// place before it was seen.
+    draft_unseen: Option<String>,
     /// What the chat's panels asked that is answered later (0.29).
     later: super::asked::Later,
     /// Turns that began or ended, for their checkpoints.
@@ -503,6 +512,13 @@ pub struct Talk {
 /// are and what it says of them, or none.
 type Named = ([u8; 8], Option<(J, J)>);
 
+/// What a person reads where the disk does not take what they asked for:
+/// nothing was changed, and what they wrote is still theirs.
+pub const UNKEPT: &str = "Could not keep it on disk.";
+/// Why what waits is held, where the next of it could not be kept as it was to
+/// go.
+const UNWRITTEN: &str = "The next message could not be kept on disk.";
+
 /// Why a message is `unsure`.
 const MAY_HAVE: &str = "It may have arrived.";
 /// And of one that no agent was given.
@@ -521,15 +537,82 @@ fn draft_path(chat: &str) -> Option<std::path::PathBuf> {
     journal::valid(chat).then(|| journal::folder().map(|folder| folder.join(chat).join("draft.json")))?
 }
 
+/// The draft kept at `path`: none where there is none, or where it says
+/// nothing that is one.
+fn draft_at(path: &std::path::Path) -> Result<Option<J>, Trouble> {
+    let kept = Store::new(path).read()?;
+    Ok(kept.and_then(|kept| draft_of(&kept)))
+}
+
+fn draft_of(kept: &[u8]) -> Option<J> {
+    J::parse(&String::from_utf8_lossy(kept)).filter(|draft| matches!(draft, J::Obj(_)))
+}
+
+/// Whether there is something in a draft to lose.
+fn says_something(draft: &J) -> bool {
+    draft.str("text").is_some_and(|text| !text.trim().is_empty()) || !draft.arr("quotes").is_empty()
+}
+
+/// Two drafts for one field as one: what stood there first, then the other, an
+/// empty line between their words.
+fn joined(first: &J, then: &J) -> J {
+    let words = |draft: &J| draft.str("text").unwrap_or_default().trim().to_owned();
+    if words(first) == words(then) && first.arr("quotes") == then.arr("quotes") {
+        return then.clone();
+    }
+    let both = crate::app::talk::chips::together(first, then);
+    both.members().iter().fold(then.clone(), |joined, (key, value)| joined.with(key, value.clone()))
+}
+
+/// The line that says that the item `id` is in the conversation no more.
+fn gone_line(id: &str) -> String {
+    J::obj().with("id", id).with("kind", "gone").with("at", -1.0).text()
+}
+
+/// Whether an item still comes: it is written once it is whole.
+fn streams(item: &J) -> bool {
+    match item.str("kind") {
+        Some("text" | "thought") => item.flag("open"),
+        Some("step") => item.str("state") == Some("doing"),
+        _ => false,
+    }
+}
+
 /// Whether a person's message says what a kept draft says: the words
 /// either went or wait their turn to go.
 fn says(message: &J, words: &str) -> bool {
     matches!(message.str("state"), Some("sent" | "sending" | "waiting" | "unsure")) && message.str("text").map(str::trim) == Some(words)
 }
 
+/// Whether the message `other` says what `item` does, with its files. An agent
+/// has both as one: a file by its path behind the words, or a picture, which
+/// many a record has without its name. Pictures alone are then not enough to
+/// know a message by: any other with one would be taken for it.
+fn says_the_same(item: &J, other: &J) -> bool {
+    let (words, text) = (item.str("text").unwrap_or_default(), other.str("text").unwrap_or_default());
+    let (files, there) = (item.arr("files"), other.arr("files"));
+    let mut said = text.split_whitespace();
+    if !words.split_whitespace().all(|word| said.next() == Some(word)) {
+        return false;
+    }
+    let more = said.next();
+    if files.is_empty() {
+        return more.is_none();
+    }
+    let named = |file: &&J| file.str("path").is_some_and(|path| !path.is_empty() && text.contains(path));
+    let known = |file: &&J| there.iter().any(|one| one.str("path").is_some() && one.str("path") == file.str("path") || one.str("name") == file.str("name") && one.num("bytes") == file.num("bytes"));
+    let unnamed: Vec<&J> = files.iter().filter(|file| !named(file)).collect();
+    let pictures = !words.trim().is_empty() && unnamed.iter().all(|file| file.str("type").is_some_and(|kind| kind.starts_with("image/"))) && there.len() >= unnamed.len();
+    // What Moonship and the agents say of a file stands in brackets.
+    (unnamed.len() < files.len() || more.is_none_or(|more| more.starts_with('['))) && (pictures || unnamed.iter().all(known))
+}
+
 fn io(e: std::io::Error) -> String {
     format!("could not keep the conversation ({e})")
 }
+
+/// So long until what could not be read is asked for again.
+const UNREAD: Duration = Duration::from_secs(30);
 
 /// With so many bytes left a disk is nearly full.
 const FULL: u64 = 2_000_000_000;
@@ -617,6 +700,8 @@ impl Talk {
     }
 
     fn with(chat: &str, head: J, journal: Journal, seen: Vec<Seen>) -> Talk {
+        let draft = draft_path(chat).map_or(Ok(None), |path| draft_at(&path));
+        let draft_unseen = draft.as_ref().err().map(Trouble::reason);
         let mut talk = Talk {
             chat: chat.to_owned(),
             epoch: journal::new_id().map_or_else(|_| "0".into(), |id| id[..16].to_owned()),
@@ -626,10 +711,12 @@ impl Talk {
             entries: Vec::with_capacity(seen.len()),
             ids: HashMap::with_capacity(seen.len()),
             gone: Vec::new(),
+            unwritten: false,
             next_id: 1,
             own: "i".into(),
             taken: Vec::new(),
-            claims: Vec::new(),
+            claims: super::unsent::Claims::default(),
+            unread_again: draft_unseen.as_ref().map(|_| Instant::now()),
             unsent_for: String::new(),
             holds: super::unsent::Holds::default(),
             untyped: Vec::new(),
@@ -670,7 +757,8 @@ impl Talk {
             files: None,
             shown: Vec::new(),
             pictures: Shelf::keeps(journal::folder().map(|folder| folder.join(chat))),
-            draft: draft_path(chat).and_then(|path| std::fs::read(path).ok()).and_then(|bytes| J::parse(&String::from_utf8_lossy(&bytes))).filter(|d| matches!(d, J::Obj(_))),
+            draft: draft.unwrap_or_default(),
+            draft_unseen,
             later: super::asked::Later::default(),
             marks: Vec::new(),
             carrying: None,
@@ -716,10 +804,17 @@ impl Talk {
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
-        for s in seen.into_iter().filter(|s| s.kind != "gone") {
+        for s in seen {
+            // Of one that is gone too: a client may still ask for something
+            // by its id, which is never another item's.
             talk.note_id(&s.id, s.at);
-            talk.entries.push(Entry { id: s.id, kind: s.kind, at: s.at, turn: s.turn, n: 0, item: None, place: Some(s.place), dirty: false, prints: None, marks: Default::default() });
+            if s.kind != "gone" {
+                talk.entries.push(Entry { id: s.id, kind: s.kind, at: s.at, turn: s.turn, n: 0, item: None, place: Some(s.place), dirty: false, prints: None, marks: Default::default() });
+            }
         }
+        // Nor is the number of a file again that was sent for the draft.
+        let after = talk.draft.as_ref().and_then(|draft| draft.num("after")).unwrap_or(0.0);
+        talk.next_id = talk.next_id.max(after as u64);
         talk.reindex();
         // Memory holds the last turn; what waits, sends or asks is read
         // whole, as the rules need it.
@@ -757,7 +852,7 @@ impl Talk {
         talk.joins.rests = talk.rewound().is_some();
         talk.going_kept();
         if let Some(by) = spent {
-            let _ = talk.spend_draft(&by, false);
+            talk.spend_draft(&by, false);
         }
         talk
     }
@@ -785,10 +880,42 @@ impl Talk {
 
     /// The kept draft went as a message: an empty one stands in its place,
     /// told to every client where `tell`. Words that did not go are never
-    /// let go of here.
-    fn spend_draft(&mut self, by: &str, tell: bool) -> Result<(), String> {
+    /// let go of here. Where the disk does not take that, the message says it
+    /// to the next program.
+    fn spend_draft(&mut self, by: &str, tell: bool) {
         let draft = J::obj().with("text", "").with("at", js::now_ms()).with("by", by).with("after", self.next_id as f64);
-        self.keep_draft(&draft)?;
+        if self.keep_draft(draft.clone(), tell).is_err() {
+            self.draft = Some(draft.clone());
+            if tell {
+                self.line(J::obj().with("draft", draft));
+            }
+        }
+    }
+
+    /// Keeps a draft beside the conversation, whole or not at all, and on the
+    /// disk by the time it is answered: a window tells one once a second at
+    /// most, and keeps its own copy without waiting for the disk. That of a
+    /// chat that follows is kept for the next chat of its conversation. One
+    /// that is there and was never seen, as it could not be read, is not
+    /// written over: it stands above this one.
+    fn keep_draft(&mut self, draft: J, tell: bool) -> Result<(), String> {
+        let path = self.draft_place();
+        if self.files.is_some() {
+            path.as_deref().and_then(std::path::Path::parent).into_iter().for_each(super::unsent::forget_old);
+        }
+        let unseen = self.draft_unseen.is_some();
+        let draft = match path {
+            None => draft,
+            Some(path) => Store::new(path).change(
+                |bytes| draft_of(bytes).is_some(),
+                |held| {
+                    let before = held.filter(|_| unseen).and_then(draft_of).filter(says_something);
+                    let draft = before.map_or_else(|| draft.clone(), |before| joined(&before, &draft));
+                    Ok((New::Bytes(draft.text().into_bytes()), draft))
+                },
+            )?,
+        };
+        self.draft_unseen = None;
         self.draft = Some(draft.clone());
         if tell {
             self.line(J::obj().with("draft", draft));
@@ -796,29 +923,48 @@ impl Talk {
         Ok(())
     }
 
-    /// Keeps a draft beside the conversation, whole or not at all, and on the
-    /// disk by the time it is answered: a window tells one once a second at
-    /// most, and keeps its own copy without waiting for the disk. That of a
-    /// chat that follows is kept for the next chat of its conversation.
-    fn keep_draft(&self, draft: &J) -> Result<(), String> {
-        if self.files.is_some() {
-            return self.draft_beside(&self.unsent_for).map_or(Ok(()), |path| super::unsent::write(&path, &draft.text()));
+    /// Where the draft is kept: that of a chat that follows a Terminal by the
+    /// conversation there.
+    fn draft_place(&self) -> Option<std::path::PathBuf> {
+        if self.files.is_some() { self.draft_beside(&self.unsent_for) } else { draft_path(&self.chat) }
+    }
+
+    /// Looks again at a draft that is kept and could not be read: it stands in
+    /// the field once it can be, unless there are words by then.
+    fn see_draft(&mut self) {
+        let Some(path) = self.draft_place().filter(|_| self.draft_unseen.is_some()) else { return };
+        match draft_at(&path) {
+            Ok(draft) => {
+                self.draft_unseen = None;
+                if let Some(draft) = draft.filter(says_something).filter(|_| !self.draft.as_ref().is_some_and(says_something)) {
+                    self.draft = Some(draft.clone());
+                    self.line(J::obj().with("draft", draft));
+                }
+            }
+            Err(trouble) => self.draft_unseen = Some(trouble.reason()),
         }
-        let Some(path) = draft_path(&self.chat) else { return Ok(()) };
-        let Some(folder) = path.parent() else { return Ok(()) };
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(io)?;
-        let partial = path.with_extension("partial");
-        let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut f| {
-            use std::io::Write;
-            f.write_all(draft.text().as_bytes()).and_then(|()| f.sync_data())
-        });
-        // Its name is the folder's, and flushed with it.
-        written.and_then(|()| std::fs::rename(&partial, &path)).and_then(|()| std::fs::File::open(folder)?.sync_all()).map_err(io)
+    }
+
+    /// Several that waited were made one (`as_one`), and the program ended
+    /// before those were taken out that are in it: each is said once.
+    fn finish_one(&mut self) {
+        let mut users: Vec<(String, J)> = self.entries.iter().filter(|entry| entry.kind == "user").filter_map(|entry| Some((entry.id.clone(), entry.item.clone()?))).collect();
+        users.retain(|(_, item)| item.str("state") == Some("waiting"));
+        let mut twice = Vec::new();
+        for (id, item) in users {
+            let Some(key) = item.str("key").filter(|key| !key.is_empty()) else { continue };
+            let within = |entry: &&Entry| entry.kind == "user" && entry.id != id && self.item(&entry.id).is_some_and(|one| one.arr("with").iter().any(|with| with.as_str() == Some(key)));
+            if let Some(one) = self.entries.iter().find(within) {
+                twice.push((id, key.to_owned(), one.id.clone()));
+            }
+        }
+        self.remove(&twice.iter().map(|(id, ..)| id.clone()).collect::<Vec<_>>());
+        self.sends.extend(twice.into_iter().map(|(_, key, one)| (key, one)));
     }
 
     fn settle_after_open(&mut self) {
         self.find_carried();
+        self.finish_one();
         let mut cut = None;
         let (mut changes, mut over) = (Vec::new(), Vec::new());
         for entry in &self.entries {
@@ -877,7 +1023,9 @@ impl Talk {
     }
 
     fn note_id(&mut self, id: &str, at: f64) {
-        if let Some(n) = id.strip_prefix('i').and_then(|n| n.parse::<u64>().ok()) {
+        // A note may have its number behind its name: `back-i7`.
+        // An agent may call its own whatever it likes: none so high is ours.
+        if let Some(n) = id.rsplit('-').next().and_then(|last| last.strip_prefix('i')?.parse::<u64>().ok()).filter(|n| *n < 1 << 48) {
             self.next_id = self.next_id.max(n + 1);
         }
         if at.is_finite() {
@@ -1118,9 +1266,21 @@ impl Talk {
 
     /// Makes an item new or whole again: in order, numbered, written to
     /// the journal unless it still streams, and told to every client.
-    /// Keeps an item and tells clients of it; whether it is on the disk
-    /// (one still streaming is told only).
+    /// Whether it is on the disk (one still streaming is told only). What
+    /// came about is so and is shown, whatever the disk does; what a person
+    /// asks for is not (`keep`).
     pub fn put(&mut self, item: J) -> bool {
+        self.takes_in(item, false)
+    }
+
+    /// The same for what a person wrote or changed, which is done once it is
+    /// on the disk. Where that does not take it nothing is changed and nobody
+    /// is told: whoever asked has what they wrote still, and hears why.
+    fn keep(&mut self, item: J) -> Result<(), String> {
+        if self.takes_in(item, true) { Ok(()) } else { Err(UNKEPT.to_owned()) }
+    }
+
+    fn takes_in(&mut self, item: J, asked: bool) -> bool {
         self.flush_growth();
         let item = if std::mem::take(&mut self.sight.made) { item } else { self.carry(item) };
         let item = self.accessed(item);
@@ -1142,11 +1302,7 @@ impl Talk {
         let kind = item.str("kind").unwrap_or_default().to_owned();
         let at = item.num("at").unwrap_or(0.0);
         let turn = item.str("turn").map(str::to_owned);
-        let streams = match kind.as_str() {
-            "text" | "thought" => item.flag("open"),
-            "step" => item.str("state") == Some("doing"),
-            _ => false,
-        };
+        let streams = streams(&item);
         // What works in the background is kept as it begins: the program may
         // end before anybody tells how it went.
         let place = if streams && !self.begins_to_work(&item) {
@@ -1156,13 +1312,26 @@ impl Talk {
             let sync = kind == "user" && matches!(item.str("state"), Some("sending" | "waiting"));
             self.journal.append(&item.text(), sync).ok()
         };
+        if asked {
+            // What waits is on the disk of a chat that follows, too; what is
+            // to be typed there now does not wait for it ([`Holds`]).
+            let waits = item.str("state") == Some("waiting");
+            if place.is_none() || !self.holds_with(&[(id.clone(), Some(item.clone()))], waits) {
+                return false;
+            }
+        }
+        // Once the disk takes something again it takes what it owes as well.
+        self.unwritten |= place.is_none() && !streams;
+        if place.is_some() {
+            self.writes_again();
+        }
         if !streams {
             self.shown.push(item.clone());
         }
         let wire = wire(&item);
         self.line(J::obj().with("set", J::Arr(vec![wire])));
         let n = self.n;
-        let entry = Entry { id: id.clone(), kind: kind.clone(), at, turn, n, item: Some(item.clone()), place, dirty: streams, prints: None, marks: Some(sight::Marks::of(&item)).into() };
+        let entry = Entry { id: id.clone(), kind: kind.clone(), at, turn, n, item: Some(item.clone()), place, dirty: streams || place.is_none(), prints: None, marks: Some(sight::Marks::of(&item)).into() };
         let new = !self.ids.contains_key(&id);
         let (mut before, mut was) = (None, None);
         match self.ids.get(&id).copied() {
@@ -1204,7 +1373,83 @@ impl Talk {
             self.list_note(&item, before.as_ref(), from);
         }
         let held = kind != "user" || self.message_is(&item);
-        held && (streams || place.is_some())
+        let kept = held && (streams || place.is_some());
+        if kept {
+            self.draft_went(&item);
+        }
+        kept
+    }
+
+    /// A message of the person's that this chat sent after the draft was kept,
+    /// saying its words, took the draft along: once it is on the disk, for the
+    /// words are nowhere else from then on.
+    fn draft_went(&mut self, item: &J) {
+        if item.str("kind") == Some("user")
+            && let Some((after, words)) = self.draft_words()
+            && self.sent_after(item, after)
+            && says(item, &words)
+        {
+            self.spend_draft(item.str("by").unwrap_or("someone"), true);
+        }
+    }
+
+    /// What the disk did not take as it came about is written once it takes
+    /// something again. Whether all that is shown is there.
+    fn writes_again(&mut self) -> bool {
+        if !self.unwritten {
+            return true;
+        }
+        for entry in self.entries.iter_mut().filter(|entry| entry.dirty) {
+            let Some(item) = entry.item.as_ref().filter(|item| !streams(item)) else { continue };
+            let Ok(place) = self.journal.append(&item.text(), false) else { return false };
+            (entry.place, entry.dirty) = (Some(place), false);
+        }
+        self.unwritten = false;
+        true
+    }
+
+    /// Whether all that is said here is on the disk, and will be read by the
+    /// next program of this conversation.
+    pub fn is_written(&mut self) -> bool {
+        self.writes_again() && self.journal.flush().is_ok()
+    }
+
+    /// Whether another program can go on with this conversation from what is on
+    /// the disk: that has all of it, what it took in of a chat before, too.
+    pub fn hands_over(&mut self) -> bool {
+        self.let_go_unsent();
+        self.claims.is_empty() && self.is_written()
+    }
+
+    /// Has a chat that follows hold what it would with these items, each as it
+    /// is to be, and where, or gone, before anybody is told of them: whether it
+    /// does, on the disk where `flushed`. What it holds is as it was where not.
+    fn holds_with(&mut self, items: &[(String, Option<J>)], flushed: bool) -> bool {
+        if self.files.is_none() {
+            return true;
+        }
+        let mut was = Vec::new();
+        for (id, item) in items {
+            let before = self.ids.get(id).map(|&index| (index, self.entries.remove(index)));
+            let at = item.as_ref().and_then(|item| item.num("at")).or(before.as_ref().map(|(_, entry)| entry.at)).unwrap_or(f64::MAX);
+            let to = self.entries.partition_point(|entry| entry.at <= at);
+            let item = Some(item.clone().unwrap_or_default());
+            self.entries.insert(to, Entry { id: id.clone(), kind: "user".into(), at, turn: None, n: 0, item, place: None, dirty: true, prints: None, marks: Default::default() });
+            self.reindex();
+            was.push((to, before));
+        }
+        let held = self.hold_unsent() && (!flushed || self.holds.settle());
+        for (to, before) in was.into_iter().rev() {
+            self.entries.remove(to);
+            if let Some((index, entry)) = before {
+                self.entries.insert(index, entry);
+            }
+        }
+        self.reindex();
+        if !held {
+            self.hold_unsent();
+        }
+        held
     }
 
     /// A message of the person's is new, or another than it was: one taken
@@ -1233,12 +1478,8 @@ impl Talk {
     /// The other messages that say what `item` does: where each stands among
     /// all, before it or after, and its state.
     fn same(&self, item: &J) -> Vec<(std::cmp::Ordering, String)> {
-        // Files are named after the words where the agent has both as one.
-        let (id, files) = (item.str("id"), !item.arr("files").is_empty());
-        let says = |other: &J| {
-            let mut other = other.str("text").unwrap_or_default().split_whitespace();
-            item.str("text").unwrap_or_default().split_whitespace().all(|word| other.next() == Some(word)) && (files || other.next().is_none())
-        };
+        let id = item.str("id");
+        let says = |other: &J| says_the_same(item, other);
         let place = id.and_then(|id| self.ids.get(id)).copied().unwrap_or(usize::MAX);
         let others = self.entries.iter().enumerate().filter(|(_, e)| e.kind == "user" && Some(e.id.as_str()) != id);
         others.filter_map(|(at, e)| self.item(&e.id).filter(says).map(|other| (at.cmp(&place), other.str("state").unwrap_or_default().to_owned()))).collect()
@@ -1441,15 +1682,6 @@ impl Talk {
         self.note_list(item, new);
         self.may_have_ended(item);
         self.went_on(item);
-        // A message of the person's that this chat sent after the draft
-        // was kept, saying its words, took the draft along.
-        if item.str("kind") == Some("user")
-            && let Some((after, words)) = self.draft_words()
-            && self.sent_after(item, after)
-            && says(item, &words)
-        {
-            let _ = self.spend_draft(item.str("by").unwrap_or("someone"), true);
-        }
         // Typed there since the stop, as the agent went on with another.
         if new && item.flag("unread") && self.running.is_some() && self.held.as_deref() == Some(PAUSED) && self.typed_there() {
             self.held = None;
@@ -1595,7 +1827,7 @@ impl Talk {
             // waited goes on in its order, as after Resume (0.29). A line
             // the person ran says nothing of whether the agent takes words
             // again, nor of the plan.
-            ("done", Some(FAILED | going_on::WAITS)) if !self.ran_only(&turn) => self.held = None,
+            ("done", Some(FAILED | UNWRITTEN | going_on::WAITS)) if !self.ran_only(&turn) => self.held = None,
             // Stopped in the Terminal, with Esc (0.48).
             ("stopped", None) if !stopped_here && self.told.flag("follows") && !self.lined().is_empty() && !self.said_no(&turn) => self.hold(PAUSED),
             _ => {}
@@ -1750,8 +1982,12 @@ impl Talk {
             }
             let at = self.new_at();
             item.set("at", at);
-            self.dispatch(item, false, driver);
-            self.hold_ends();
+            match self.dispatch(item, false, driver) {
+                Ok(()) => self.hold_ends(),
+                // It waits as it did, and those behind it with it: none goes
+                // in the place of one that could not.
+                Err(_) => self.hold(UNWRITTEN),
+            }
             return;
         }
     }
@@ -1840,9 +2076,36 @@ impl Talk {
         self.deliver(item, steer, driver);
     }
 
-    /// Writes a message as `sending`, on the disk before the agent has it,
-    /// and gives it to the agent.
-    fn dispatch(&mut self, mut item: J, steer: bool, driver: &mut dyn Driver) {
+    /// Writes a message as `sending`, on the disk before the agent has it
+    /// (rule 1), and gives it to the agent. Where the disk does not take it,
+    /// it goes nowhere and is as it was.
+    fn dispatch(&mut self, mut item: J, steer: bool, driver: &mut dyn Driver) -> Result<(), String> {
+        let id = item.str("id").unwrap_or_default().to_owned();
+        item.remove("for");
+        // The conversation has what it goes with by now.
+        let chosen = item.remove("options").is_some();
+        item.set("state", "sending");
+        if steer && let Some(turn) = self.running.clone() {
+            item.set("turn", turn);
+        }
+        // One the person did not write says who sent it where it goes,
+        // over it: a scheduled task, a part of Moonship, a program in a
+        // Terminal, the chat itself at its plan's reset.
+        let over = sent_by(&item).map(|said| (said, self.new_at()));
+        if over.is_some() {
+            let at = self.new_at();
+            item.set("at", at);
+        }
+        if driver.types() {
+            self.untyped.push(id.clone());
+        }
+        if let Err(why) = self.keep(item.clone()) {
+            self.untyped.retain(|untyped| *untyped != id);
+            return Err(why);
+        }
+        if let Some((said, at)) = over {
+            self.put(J::obj().with("id", mark_of(&id)).with("kind", "note").with("at", at).with("tone", "plain").with("text", said));
+        }
         self.sent_count += 1;
         // One that waited as the conversation went back makes that final as
         // it goes, as one sent since does (`send`).
@@ -1850,37 +2113,17 @@ impl Talk {
             self.settle_back();
         }
         self.settle_moved();
-        item.remove("for");
-        // The conversation has what it goes with by now.
-        if item.remove("options").is_some() {
-            self.chosen_anew(item.str("id").unwrap_or_default());
-        }
-        item.set("state", "sending");
-        if driver.types() {
-            self.untyped.extend(item.str("id").map(str::to_owned));
-        }
-        if steer && let Some(turn) = self.running.clone() {
-            item.set("turn", turn);
-        }
-        // One the person did not write says who sent it where it goes,
-        // over it: a scheduled task, a part of Moonship, a program in a
-        // Terminal, the chat itself at its plan's reset.
-        if let Some(said) = sent_by(&item) {
-            item = self.under_note(item, &said);
-        }
-        // Written before it goes (rule 1): what is not on the disk does not
-        // go to the agent at all.
-        if !self.put(item.clone()) {
-            self.put(item.with("state", "failed").with("why", "Could not keep it on disk."));
-            return;
+        if chosen {
+            self.chosen_anew(&id);
         }
         // Its files are being kept: it goes once they are. One sent into a
         // turn waits for them only where the program kept them for it.
         if self.gate && self.gated.is_none() {
             self.gated = Some(item);
-            return;
+            return Ok(());
         }
         self.deliver(item, steer, driver);
+        Ok(())
     }
 
     /// The message `item` with a note of what is `said` over it, both after
@@ -2089,7 +2332,7 @@ impl Talk {
             Event::Session(session) => {
                 if self.head.str("session") != Some(&session) {
                     self.head.set("session", session.as_str());
-                    let _ = self.journal.append(&J::obj().with("session", session.as_str()).text(), true);
+                    self.journal.note(&[J::obj().with("session", session.as_str()).text()], true);
                 }
                 // What was kept unsent for it, once it is known: in a chat
                 // that follows after what was said there, which comes next
@@ -2108,7 +2351,7 @@ impl Talk {
                 for (key, value) in change.members() {
                     self.head.set(key, value.clone());
                 }
-                let _ = self.journal.append(&change.text(), true);
+                self.journal.note(&[change.text()], true);
                 if over {
                     self.settle_back();
                 }
@@ -2147,13 +2390,38 @@ impl Talk {
     }
 
     fn remove(&mut self, ids: &[String]) {
-        let gone = self.take_out_of_it(ids);
+        self.forget(ids, false);
+    }
+
+    /// The same as a person asks for it, which is done once the disk has it:
+    /// else they stay as they are, and whoever asked hears why.
+    fn let_out(&mut self, ids: &[String]) -> Result<(), String> {
+        let goes = |entry: &&Entry| ids.contains(&entry.id) || entry.turn.as_ref().is_some_and(|turn| ids.contains(turn));
+        let gone: Vec<String> = self.entries.iter().filter(goes).map(|entry| entry.id.clone()).collect();
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let without: Vec<(String, Option<J>)> = gone.iter().map(|id| (id.clone(), None)).collect();
+        if !self.holds_with(&without, true) {
+            return Err(UNKEPT.into());
+        }
+        if self.journal.append_all(&gone.iter().map(|id| gone_line(id)).collect::<Vec<_>>(), true).is_err() {
+            self.hold_unsent();
+            return Err(UNKEPT.into());
+        }
+        self.forget(ids, true);
+        Ok(())
+    }
+
+    fn forget(&mut self, ids: &[String], noted: bool) {
+        let gone = self.take_out_of_it(ids, noted);
         self.ran.gone(&gone);
         self.works_no_more(&gone);
     }
 
     /// The same, but what is known of what ran in it stays: all that went.
-    fn take_out_of_it(&mut self, ids: &[String]) -> Vec<String> {
+    /// `noted` is whether the journal says so already.
+    fn take_out_of_it(&mut self, ids: &[String], noted: bool) -> Vec<String> {
         self.flush_growth();
         // A turn goes with all that came in it.
         let is = |id: &String| ids.contains(id);
@@ -2176,8 +2444,8 @@ impl Talk {
         if let Some(times) = self.times.as_mut() {
             times.gone(&all);
         }
-        for entry in &gone {
-            let _ = self.journal.append(&J::obj().with("id", entry.id.as_str()).with("kind", "gone").with("at", -1.0).text(), false);
+        if !noted {
+            self.journal.note(&all.iter().map(|id| gone_line(id)).collect::<Vec<_>>(), false);
         }
         self.line(J::obj().with("gone", J::Arr(gone.iter().map(|entry| J::Str(entry.id.clone())).collect())));
         let n = self.n;
@@ -2267,7 +2535,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.cold.wake()).chain(self.serving_wake()).chain(self.tasks_wake()).chain(self.idles).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake()).chain(self.returns_wake());
+        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.cold.wake()).chain(self.serving_wake()).chain(self.tasks_wake()).chain(self.idles).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake()).chain(self.returns_wake()).chain(self.unread_again);
         own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).chain(self.pages_wake()).chain(self.signing_wake()).chain(self.kin_wake()).min()
     }
 
@@ -2702,9 +2970,7 @@ impl Talk {
         }
         // One emptied is kept too, with when: a window that comes back with
         // older words does not bring them back.
-        self.keep_draft(&draft)?;
-        self.draft = Some(draft.clone());
-        self.line(J::obj().with("draft", draft));
+        self.keep_draft(draft, true).map_err(|_| UNKEPT)?;
         Ok(J::obj())
     }
 
@@ -2980,6 +3246,7 @@ impl Talk {
             }
         };
         self.wrote |= result.is_ok() && by_the_person(who, request);
+        let unkept = result.as_ref().is_err_and(|why| why == UNKEPT);
         let answer = match result {
             Ok(J::Obj(members)) => {
                 let mut answer = J::obj().with("re", key.as_str()).with("ok", true);
@@ -2995,7 +3262,8 @@ impl Talk {
             }
         }
         .text();
-        if reads { answer } else { self.remember(key, answer) }
+        // What the disk did not take then it may take the next time.
+        if reads || unkept { answer } else { self.remember(key, answer) }
     }
 
     /// Whether the person wrote or answered here since this was asked last.
@@ -3030,23 +3298,45 @@ impl Talk {
         Ok((text, unseen, files))
     }
 
+    /// Does `what` with the messages that wait. Where it comes to nothing, what
+    /// holds them is as it was.
+    fn or_as_it_was<T>(&mut self, what: impl FnOnce(&mut Talk) -> Result<T, String>) -> Result<T, String> {
+        let was = (self.held.clone(), self.was_held.clone(), self.past.clone(), self.goes_first, self.stop_holds);
+        let done = what(self);
+        if done.is_err() {
+            (self.held, self.was_held, self.past, self.goes_first, self.stop_holds) = was;
+        }
+        done
+    }
+
+    /// Takes a message: it goes, or waits its turn, and is on the disk either
+    /// way before this says so. Where it comes to nothing it is the person's
+    /// again, and all else is as it was.
     fn send(&mut self, who: &Who, key: &str, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
         if let Some(id) = self.sends.get(key) {
             return Ok(J::obj().with("id", id.as_str()));
         }
+        // One for another folder goes nowhere yet: it makes nothing final.
+        let here = self.waits_for(request).is_none();
+        let sent = self.or_as_it_was(|talk| talk.send_new(who, key, request, driver));
+        if sent.is_err() {
+            self.sends.remove(key);
+        } else if here {
+            // A message after a going back makes it final; one sent while it, or
+            // its undo, is under way does once that is over.
+            if self.changing.is_none() {
+                self.settle_back();
+            }
+            self.settle_moved();
+        }
+        sent
+    }
+
+    fn send_new(&mut self, who: &Who, key: &str, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
         let (text, unseen, files) = self.said_in(who, request)?;
         let options = self.choices_of(who, request)?;
         let when = request.str("when").unwrap_or("now");
-        // One for another folder goes nowhere yet: it makes nothing final.
         let elsewhere = self.waits_for(request);
-        // A message after a going back makes it final; one sent while it, or
-        // its undo, is under way does once that is over.
-        if self.changing.is_none() && elsewhere.is_none() {
-            self.settle_back();
-        }
-        if elsewhere.is_none() {
-            self.settle_moved();
-        }
         let id = self.new_id();
         let mut item = J::obj().with("id", id.as_str()).with("kind", "user").with("text", text).with("files", J::Arr(files)).with("key", key);
         if unseen > 0 {
@@ -3072,11 +3362,11 @@ impl Talk {
         }
         self.sends.insert(key.to_owned(), id.clone());
         if let Some(folder) = elsewhere {
-            return Ok(self.wait_for_word(item, folder));
+            return self.wait_for_word(item, folder);
         }
         // Whether it goes now or waits is the record's to say.
         if self.helper {
-            self.dispatch(item, false, driver);
+            self.dispatch(item, false, driver)?;
             return Ok(J::obj().with("id", id));
         }
         // One taken out of what was held goes back as it was (0.48): it
@@ -3090,7 +3380,7 @@ impl Talk {
             if let Some(at) = request.num("place").and_then(|place| self.place_at(place.max(0.0) as usize, None)) {
                 item.set("at", at);
             }
-            self.put(item);
+            self.keep(item)?;
             return Ok(J::obj().with("id", id));
         }
         let waiting = !self.lined().is_empty();
@@ -3111,7 +3401,7 @@ impl Talk {
             self.held = None;
             if self.running.is_none() && waiting && !first && !self.holds() {
                 item.set("state", "waiting");
-                self.put(item);
+                self.keep(item)?;
                 self.next(driver);
                 return Ok(J::obj().with("id", id));
             }
@@ -3121,20 +3411,18 @@ impl Talk {
         if self.running.is_none() {
             driver.about();
         }
-        let goes = if steer {
-            self.goes(item, true, driver)
+        if steer {
+            self.goes(item, true, driver)?;
         } else if self.shortens_first(request, driver) {
             item.set("state", "waiting");
-            self.put(item);
-            Ok(())
+            self.keep(item)?;
         } else if self.running.is_some() || self.gated.is_some() || self.holds() || self.is_edited() || self.goes.busy() || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             // A message changed out of the queue goes back to its place.
             if let Some(at) = back {
                 item.set("at", at);
             }
-            self.put(item);
-            Ok(())
+            self.keep(item)?;
         } else if driver.blocked() {
             // It waits for the agent, which may not start yet: it asks.
             // For nothing else: not for the word of the person that a turn
@@ -3149,17 +3437,12 @@ impl Talk {
                 item.set("at", at);
             }
             item.set("state", "waiting");
-            self.put(item);
+            self.keep(item)?;
             driver.waiting();
-            Ok(())
         } else {
-            self.goes(item, false, driver)
-        };
-        // It is the person's again, as it was not sent.
-        if goes.is_err() {
-            self.sends.remove(key);
+            self.goes(item, false, driver)?;
         }
-        goes.map(|()| J::obj().with("id", id))
+        Ok(J::obj().with("id", id))
     }
 
     fn stop(&mut self, hard: bool, go_on: bool, driver: &mut dyn Driver) -> Result<J, String> {
@@ -3271,15 +3554,34 @@ impl Talk {
             answer.set("copy", J::Arr(request.arr("copy").iter().filter(|path| path.as_str().is_some()).cloned().collect()));
         }
         answer.set("key", key);
+        // Words that go to the agent after the answer are on the disk before
+        // it: it would act on a yes whose "but" nobody has any more. What ends
+        // this program in between leaves them as a message that may have gone.
+        let words = words.filter(|_| !driver.follows());
+        if let Some(words) = words {
+            let said = said_with(&ask, words, "sending").with("at", self.next_at);
+            self.journal.append(&said.text(), true).map_err(|_| UNKEPT)?;
+        }
         // The card of its going to another folder is none of the agent's, nor
         // is one of a page.
-        let told = self.said_first(id, answer.str("choice")) || self.page_answered(id, answer.str("choice")) || driver.answer(&ask, &answer)?;
+        let told = self.said_first(id, answer.str("choice")) || self.page_answered(id, answer.str("choice"));
+        let told = if told { Ok(true) } else { driver.answer(&ask, &answer) };
+        let not_said = gone_line(&format!("{id}{WITH}"));
+        let told = match told {
+            Ok(told) => told,
+            Err(why) => {
+                if words.is_some() {
+                    self.journal.note(&[not_said], true);
+                }
+                return Err(why);
+            }
+        };
         ask.set("state", "answered");
         ask.set("answer", answer);
         self.put(ask.clone());
         // Words with an answer are the person's, as any message of theirs:
         // what the agent did not get with it goes to it next.
-        match words.filter(|_| !driver.follows()) {
+        match words {
             Some(words) if told => {
                 let mut said = said_with(&ask, words, "sent");
                 for (key, value) in [("turn", ask.str("turn")), ("by", who.inside.then_some(who.by.as_str()))] {
@@ -3294,7 +3596,12 @@ impl Talk {
                 if let Some(folder) = request.get("in") {
                     said.set("in", folder.clone());
                 }
-                self.send(who, &format!("{key}-words"), &said, driver)?;
+                match self.send(who, &format!("{key}-words"), &said, driver) {
+                    Ok(_) => drop(self.journal.note(&[not_said], true)),
+                    // The answer counts, and cannot be taken back: the words
+                    // stand under it as not sent.
+                    Err(why) => drop(self.put(said_with(&ask, words, "failed").with("why", why))),
+                }
             }
             None => {}
         }
@@ -3342,6 +3649,7 @@ impl Talk {
     pub fn keep_unsent(&mut self, session: &str) -> Result<(), String> {
         let agent = self.head.str("agent").unwrap_or_default().to_owned();
         super::unsent::keep(&agent, session, self.unsent())?;
+        std::mem::take(&mut self.claims).let_go();
         self.holds.keep(&agent, session, Vec::new())
     }
 
@@ -3410,14 +3718,11 @@ impl Talk {
     /// gone did if the agent's record has its words once more than then.
     pub fn take_unsent(&mut self) {
         let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
-        let (mut items, mut claims) = super::unsent::take(&agent, &session);
         // And what it left by the name it had in the folder it was in before.
-        for (its, held) in crate::conversations::moved::before(&agent, &session).iter().map(|before| super::unsent::take(&agent, before)) {
-            items.extend(its);
-            claims.extend(held);
-        }
+        let others = crate::conversations::moved::before(&agent, &session);
+        let taken = others.iter().fold(super::unsent::take(&agent, &session), |taken, before| taken.with(super::unsent::take(&agent, before)));
         let before = std::mem::replace(&mut self.unsent_for, session);
-        for mut item in items.into_iter().filter(|item| item.get("task").is_none()) {
+        for mut item in taken.items.into_iter().filter(|item| item.get("task").is_none()) {
             let said = item.remove(SAID).and_then(|said| said.as_num()).unwrap_or(0.0) as usize;
             let doubt = item.str("state") == Some("unsure");
             if doubt && self.said(&item) > said {
@@ -3434,12 +3739,11 @@ impl Talk {
                 self.taken.push(id);
             }
         }
-        self.claims.extend(claims);
-        // A chat that follows has them kept with its own from here on.
-        if self.files.is_some() && self.hold_unsent() && self.holds.settle() {
-            self.let_go_unsent();
-        }
+        self.claims = std::mem::take(&mut self.claims).and(taken.claims);
+        self.let_go_unsent();
+        self.see_draft();
         self.take_draft(&before);
+        self.tell_unread(taken.unread.or(self.draft_unseen.clone()), taken.damaged);
     }
 
     /// As `take_unsent`, where the conversation is another than the one that
@@ -3450,6 +3754,35 @@ impl Talk {
         }
     }
 
+    /// Asks again for what was kept and could not be read, and has what was
+    /// taken in kept where the disk did not take it, each after a while.
+    pub fn take_unsent_again(&mut self) {
+        if self.unread_again.take_if(|at| Instant::now() >= *at).is_some() {
+            self.take_unsent();
+        }
+        self.let_go_unsent();
+    }
+
+    /// Says what of the person's words is kept and cannot be read: in the way
+    /// of it is `why` for now, or it lies there `damaged` for good.
+    fn tell_unread(&mut self, why: Option<String>, damaged: Option<std::path::PathBuf>) {
+        const ID: &str = "unsent-unread";
+        self.unread_again = why.as_ref().map(|_| Instant::now() + UNREAD);
+        let text = why.map(|why| format!("Something you wrote here before was not sent, and cannot be read now: {why}. Moonship looks for it again."));
+        let said = self.item(ID).and_then(|note| note.str("text").map(str::to_owned));
+        let bad = |id: &str, text: String| J::obj().with("id", id).with("kind", "note").with("tone", "bad").with("text", text);
+        match text {
+            Some(text) if said.as_ref() != Some(&text) => drop(self.put(bad(ID, text))),
+            None if said.is_some() => self.remove(&[ID.to_owned()]),
+            _ => {}
+        }
+        if let Some(at) = damaged {
+            let id = format!("unsent-damaged-{}", self.new_id());
+            let at = crate::projects::tools::tilde(&at);
+            self.put(bad(&id, format!("Something you wrote here before was not sent, and its file is damaged. It is kept as {at}.")));
+        }
+    }
+
     /// Where a chat that follows keeps its draft, as its own folder goes with
     /// it: by the agent's conversation `session`.
     fn draft_beside(&self, session: &str) -> Option<std::path::PathBuf> {
@@ -3457,38 +3790,71 @@ impl Talk {
     }
 
     /// What stood in the field of the last chat that followed this
-    /// conversation in a Terminal stands in this one's, unless that has words
-    /// already: those of one that follows go along from the conversation
-    /// `before` it. The files sent for them went with that chat.
+    /// conversation in a Terminal stands in this one's. Where a chat that
+    /// follows goes on in this conversation from the one `before` it, its
+    /// words go along, behind those that were left here: nobody chose between
+    /// them. The files sent for them went with that chat. One that is not
+    /// followed and has words already leaves them where they are.
     fn take_draft(&mut self, before: &str) {
-        let says = |draft: &J| draft.str("text").is_some_and(|text| !text.trim().is_empty()) || !draft.arr("quotes").is_empty();
-        let (own, follows) = (self.draft.clone().filter(says), self.files.is_some());
+        let (own, follows) = (self.draft.clone().filter(says_something), self.files.is_some());
+        if own.is_some() && !follows {
+            return;
+        }
         let beside = self.draft_beside(&self.unsent_for);
         // Where it had another name in the folder it was in before, by that.
         let others: Vec<std::path::PathBuf> = crate::conversations::moved::before(self.head.str("agent").unwrap_or_default(), &self.unsent_for).iter().filter_map(|before| self.draft_beside(before)).collect();
-        let kept = || beside.iter().chain(&others).find_map(|place| J::parse(&std::fs::read_to_string(place).ok()?).filter(says));
-        let draft = match own {
-            Some(own) if follows => own,
-            Some(_) => return,
-            None => {
-                let Some(mut kept) = kept() else { return };
-                kept.remove("files");
-                kept.with("after", self.next_id as f64)
+        let mut kept = None;
+        for place in beside.iter().chain(&others) {
+            match draft_at(place) {
+                // It is there as that message, which was not sent.
+                Ok(Some(draft)) if self.is_shown(&draft) => drop(std::fs::remove_file(place)),
+                Ok(draft) => kept = draft.filter(says_something),
+                // It is not written over, and comes back once it is seen.
+                Err(trouble) if follows => self.draft_unseen = Some(trouble.reason()),
+                Err(_) => {}
             }
-        };
-        if self.keep_draft(&draft).is_ok() {
-            let left = if follows { self.draft_beside(before).filter(|left| beside.as_ref() != Some(left)) } else { beside };
-            left.into_iter().chain(others).for_each(|left| drop(std::fs::remove_file(left)));
+            if kept.is_some() {
+                break;
+            }
         }
-        self.draft = Some(draft.clone());
-        self.line(J::obj().with("draft", draft));
+        let kept = kept.map(|mut kept| {
+            kept.remove("files");
+            kept.with("after", self.next_id as f64)
+        });
+        let draft = match (kept, own) {
+            (Some(kept), Some(own)) => joined(&kept, &own),
+            (Some(draft), None) | (None, Some(draft)) => draft,
+            (None, None) => return,
+        };
+        let left = if follows { self.draft_beside(before).filter(|left| beside.as_ref() != Some(left)) } else { beside };
+        if self.keep_draft(draft.clone(), true).is_ok() {
+            left.into_iter().chain(others).for_each(|left| drop(std::fs::remove_file(left)));
+        } else {
+            self.draft = Some(draft.clone());
+            self.line(J::obj().with("draft", draft));
+        }
     }
 
-    /// What it took in is kept: in its journal, or anew for the next chat
-    /// as a follower ends. Till then its file waits, for the next chat if
-    /// this one ends before.
+    /// Whether what stood in the field of the chat before is a message that was
+    /// taken in from it: one of the same words, sent after that was written.
+    fn is_shown(&self, draft: &J) -> bool {
+        let (Some(after), Some(words)) = (draft.num("after"), draft.str("text").map(str::trim)) else { return false };
+        let sent_after = |id: &str| id.rsplit(['-', 'i']).next().and_then(|n| n.parse::<u64>().ok()).is_some_and(|n| n as f64 >= after);
+        let alone = !words.is_empty() && draft.arr("quotes").is_empty() && draft.arr("files").is_empty();
+        alone && self.taken.iter().filter(|id| sent_after(id)).any(|id| self.item(id).is_some_and(|item| item.str("text").map(str::trim) == Some(words)))
+    }
+
+    /// What it took in is kept: in its journal, or for the next chat with what
+    /// one that follows holds. Till then the files it came from wait, for the
+    /// next chat if this one ends before.
     pub fn let_go_unsent(&mut self) {
-        super::unsent::let_go(std::mem::take(&mut self.claims));
+        if self.claims.is_empty() {
+            return;
+        }
+        let kept = if self.files.is_some() { self.hold_unsent() && self.holds.settle() } else { self.is_written() };
+        if kept {
+            std::mem::take(&mut self.claims).let_go();
+        }
     }
 
     /// The program ends: files uploaded for a message that never went are
@@ -3507,7 +3873,7 @@ impl Talk {
     fn chosen(&mut self, id: &'static str, value: &J) {
         if self.head.get(id) != Some(value) {
             self.head.set(id, value.clone());
-            let _ = self.journal.append(&J::obj().with(id, value.clone()).text(), true);
+            self.journal.note(&[J::obj().with(id, value.clone()).text()], true);
         }
     }
 
@@ -3543,10 +3909,10 @@ impl Talk {
         }
         item.set("text", text);
         self.takes_keys(who.inside, &mut item, request)?;
+        item.remove("changing");
+        self.keep(item)?;
         self.chosen_anew(&id);
         self.put_back(&id);
-        item.remove("changing");
-        self.put(item);
         Ok(J::obj())
     }
 
@@ -3639,7 +4005,7 @@ impl Talk {
             Some(at) => at,
             None => self.new_at(),
         };
-        self.put(item.with("at", at));
+        self.keep(item.with("at", at))?;
         Ok(J::obj())
     }
 
@@ -3671,6 +4037,10 @@ impl Talk {
     /// agent reads one meanwhile, else as the next turn, past a held queue.
     /// An agent that sleeps is woken for it.
     fn send_now(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
+        self.or_as_it_was(|talk| talk.goes_now(request, driver))
+    }
+
+    fn goes_now(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
         let mut item = self.waiting(request)?;
         if self.leaves() {
             return Err(moved::ON_ITS_WAY.into());
@@ -3683,14 +4053,14 @@ impl Talk {
         if another {
             // The Helper's record says whether it goes now or waits.
             if self.helper {
-                self.dispatch(item, false, driver);
+                self.dispatch(item, false, driver)?;
                 return Ok(J::obj());
             }
             // It has its turn from now on, before what is held.
             if self.holds() || self.running.is_some() && !steer || self.gated.is_some() || self.running.is_none() && driver.blocked() {
-                self.settle_moved();
                 self.goes_past(&mut item);
-                self.put(item);
+                self.keep(item)?;
+                self.settle_moved();
                 if self.running.is_none() {
                     driver.waiting();
                 }
@@ -3703,9 +4073,9 @@ impl Talk {
         }
         // It goes as soon as the turn is over, which it is in a moment.
         if self.running.is_some() && self.stops() {
-            self.settle_moved();
             self.goes_past(&mut item);
-            self.put(item);
+            self.keep(item)?;
+            self.settle_moved();
             return Ok(J::obj());
         }
         if self.running.is_some() && !steer {
@@ -3716,9 +4086,9 @@ impl Talk {
             return Err(KEEPING.into());
         }
         if self.running.is_none() && driver.asleep() {
-            self.settle_moved();
             self.goes_past(&mut item);
-            self.put(item);
+            self.keep(item)?;
+            self.settle_moved();
             driver.waiting();
             return Ok(J::obj());
         }
@@ -3739,14 +4109,19 @@ impl Talk {
     /// as it says (none).
     fn drop_queued(&mut self, key: &str, request: &J, driver: &mut dyn Driver) -> Option<Result<J, String>> {
         let id = request.str("id").unwrap_or_default();
+        let words = |taken: Option<J>| taken.unwrap_or_else(J::obj);
         if self.not_sent(id).is_some() {
-            return Some(Ok(self.takes_out(id).unwrap_or_else(J::obj)));
+            return Some(self.takes_out(id).map(words));
         }
         let given = self.item(id).filter(|i| i.str("kind") == Some("user") && (i.str("state") == Some("sending") || unread::is(i)));
         // Its files are being kept: it has not gone.
-        let kept = self.gated.take_if(|gated| gated.str("id") == Some(id)).is_some();
-        match given.map(|item| if kept { (item, Withdrawn::Done) } else { (item, driver.withdraw(id)) }) {
-            Some((_, Withdrawn::Done)) => return Some(Ok(self.takes_out(id).unwrap_or_else(J::obj))),
+        if given.is_some() && self.gated.as_ref().is_some_and(|gated| gated.str("id") == Some(id)) {
+            let taken = self.takes_out(id);
+            self.gated.take_if(|_| taken.is_ok());
+            return Some(taken.map(words));
+        }
+        match given.map(|item| (item, driver.withdraw(id))) {
+            Some((_, Withdrawn::Done)) => return Some(self.takes_back_out(id).map(words)),
             Some((_, Withdrawn::Asked)) => {
                 self.wants_back(id, key);
                 return None;
@@ -3758,13 +4133,10 @@ impl Talk {
         if let Err(why) = self.waiting(request) {
             return Some(Err(why));
         }
-        if self.helper
-            && !self.for_another(id)
-            && let Err(why) = driver.take_back(id)
-        {
-            return Some(Err(why));
+        if !self.helper || self.for_another(id) {
+            return Some(self.takes_out(id).map(words));
         }
-        Some(Ok(self.takes_out(id).unwrap_or_else(J::obj)))
+        Some(driver.take_back(id).and_then(|()| self.takes_back_out(id)).map(words))
     }
 
     fn waiting(&self, request: &J) -> Result<J, String> {
@@ -3819,7 +4191,6 @@ impl Talk {
         if self.uploads.iter().filter(|u| u.got < u.bytes).count() >= UPLOADS {
             return Err("Too many files are under way.".into());
         }
-        let id = self.new_id().replacen('i', "f", 1);
         let folder = match &self.files {
             Some(folder) => folder.clone(),
             None => journal::folder().ok_or("no state folder")?.join(&self.chat),
@@ -3828,8 +4199,16 @@ impl Talk {
             use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(crate::uploads::io)?;
         }
-        let path = folder.join(format!("{id}-{name}"));
-        std::fs::File::create(&path).map_err(crate::uploads::io)?;
+        // Never in the place of another, which a message or the draft names.
+        let (id, path) = loop {
+            let id = self.new_id().replacen('i', "f", 1);
+            let path = folder.join(format!("{id}-{name}"));
+            match std::fs::File::options().write(true).create_new(true).open(&path) {
+                Ok(_) => break (id, path),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(crate::uploads::io(e)),
+            }
+        };
         let kind = request.str("type").unwrap_or("application/octet-stream").chars().take(100).collect();
         self.uploads.push(Upload { id: id.clone(), name, kind, bytes: bytes as u64, got: 0, path, sent: false });
         Ok(J::obj().with("file", id))
@@ -3842,8 +4221,15 @@ impl Talk {
         if upload.got + data.len() as u64 > upload.bytes {
             return Err("The file is longer than it said.".into());
         }
-        use std::io::Write;
-        std::fs::OpenOptions::new().append(true).open(&upload.path).and_then(|mut f| f.write_all(&data)).map_err(crate::uploads::io)?;
+        // Behind what came whole: of a part that a full disk took the half of
+        // the rest comes again. All of it is there before a message names it.
+        use std::os::unix::fs::FileExt as _;
+        let whole = upload.got + data.len() as u64 == upload.bytes;
+        let written = std::fs::OpenOptions::new().write(true).open(&upload.path).and_then(|f| {
+            f.write_all_at(&data, upload.got)?;
+            if whole { f.sync_all() } else { Ok(()) }
+        });
+        written.map_err(crate::uploads::io)?;
         upload.got += data.len() as u64;
         Ok(J::obj().with("got", upload.got))
     }
@@ -3974,6 +4360,8 @@ fn unshown(ask: &mut J) {
 mod tests {
     use super::*;
 
+    mod on_the_disk;
+
     /// A driver that takes everything and remembers what it was given.
     #[derive(Default)]
     pub(in crate::chat::talk) struct Taker {
@@ -3985,6 +4373,8 @@ mod tests {
         pub(in crate::chat::talk) turns: bool,
         /// Words go along with an answer.
         told: bool,
+        /// Why it takes none.
+        refuses: Option<String>,
         /// A choice takes a moment, as in a Terminal: the keys asked.
         moment: bool,
         asked: Vec<String>,
@@ -4047,6 +4437,9 @@ mod tests {
             Ok(self.turns && !message.steer)
         }
         fn answer(&mut self, _ask: &J, answer: &J) -> Result<bool, String> {
+            if let Some(why) = &self.refuses {
+                return Err(why.clone());
+            }
             self.answered.push(answer.clone());
             Ok(self.told)
         }
@@ -4598,16 +4991,22 @@ mod tests {
         assert_eq!((d.sent.len(), d.answered.len()), (1, 1));
     }
 
+    /// It is the person's as it was, and goes with the same press once the
+    /// disk takes it.
     #[test]
-    fn a_message_the_disk_did_not_take_fails_and_never_goes_to_the_agent() {
+    fn a_message_the_disk_did_not_take_is_refused_and_never_goes_to_the_agent() {
         let mut t = talk("full");
         let mut d = Taker::default();
         let path = t.1.join("c.jsonl");
-        t.journal.refuse_writes(&path);
-        let answer = t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"hello","when":"now"}"#), &mut d);
-        assert!(d.sent.is_empty(), "{answer}");
-        let item = t.recent(5).into_iter().find(|i| i.str("kind") == Some("user")).unwrap();
-        assert_eq!((item.str("state"), item.str("why")), (Some("failed"), Some("Could not keep it on disk.")));
+        let takes = t.journal.refuse_writes(&path);
+        let message = request(r#"{"key":"k1","do":"send","text":"hello","when":"now"}"#);
+        let answer = t.request(&person(), &message, &mut d);
+        assert!(answer.contains(r#""error":"Could not keep it on disk.""#), "{answer}");
+        assert!(d.sent.is_empty() && t.recent(5).is_empty());
+        t.journal.take_writes(takes);
+        let answer = t.request(&person(), &message, &mut d);
+        assert!(answer.contains(r#""ok":true"#), "{answer}");
+        assert_eq!((d.sent.len(), messages(&t)), (1, vec![["hello".into(), "sending".into(), String::new()]]));
     }
 
     /// What shows the choices of a question goes once that is answered.

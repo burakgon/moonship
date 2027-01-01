@@ -218,7 +218,9 @@ impl Talk {
             }
             gone.extend(item.str("id").map(str::to_owned));
         }
-        if first != before && !self.put(first.clone()) {
+        // Those after it are in it once that is on the disk. What ends the
+        // program before they are gone leaves them for `finish_one`.
+        if first != before && self.keep(first.clone()).is_err() {
             return;
         }
         self.remove(&gone);

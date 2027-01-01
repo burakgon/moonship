@@ -20,6 +20,7 @@ mod chosen;
 mod claude;
 mod copies;
 mod doors;
+mod each_step;
 mod earlier;
 mod files;
 mod folders;

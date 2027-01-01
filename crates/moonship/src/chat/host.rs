@@ -6,7 +6,7 @@
 use super::drive::Driver;
 use super::js::J;
 use super::show::Show;
-use super::talk::{Talk, Who};
+use super::talk::{Talk, UNKEPT, Who};
 use crate::sys::{self, Kevent, Kqueue};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -399,10 +399,6 @@ impl Host {
         // not type there, after what was said: one that gave way to this
         // one has kept it by now.
         self.talk.take_unsent_anew();
-        // Its journal keeps them from now on; a follower's goes with it.
-        if !self.driver.follows() {
-            self.talk.let_go_unsent();
-        }
         self.settle();
         loop {
             self.watch_driver();
@@ -693,7 +689,7 @@ impl Host {
             return;
         }
         let Some((path, id)) = self.exe.as_ref().filter(|_| !self.driver.follows()) else { return };
-        if identity(path).is_none_or(|now| now == *id) {
+        if identity(path).is_none_or(|now| now == *id) || !self.talk.hands_over() {
             return;
         }
         use std::os::unix::ffi::OsStrExt;
@@ -717,6 +713,11 @@ impl Host {
         argv.extend(how.map(|how| CString::new(how).unwrap()));
         self.awake(false);
         self.talk.kept();
+        // What the disk did not take yet is nowhere but here.
+        if !self.talk.hands_over() {
+            eprintln!("moonship: this chat could not be taken over by a new program ({UNKEPT})");
+            return;
+        }
         let _ = std::fs::remove_file(&self.path);
         let error = sys::exec(&program, &argv, env);
         // It could not: this one goes on.
@@ -807,6 +808,7 @@ impl Host {
         if self.driver.follows() {
             self.talk.take_unsent_anew();
         }
+        self.talk.take_unsent_again();
         self.heard();
         // What was not processed goes back to whoever stopped it.
         if self.talk.gives_back(self.driver.as_mut()) {
@@ -1202,8 +1204,11 @@ impl Host {
         self.ahead_of(&who, &request);
         self.freshen();
         let answer = self.talk.request(&who, &request, self.driver.as_mut());
-        if let Some(error) = J::parse(&answer).and_then(|a| a.str("error").map(str::to_owned)) {
-            self.show.items(vec![J::obj().with("id", "error").with("kind", "note").with("tone", "bad").with("text", error)]);
+        match J::parse(&answer).and_then(|a| a.str("error").map(str::to_owned)) {
+            // The line it was typed in is empty by now.
+            Some(error) if error == UNKEPT => self.talk.stays_unsent(text, &error, None),
+            Some(error) => self.show.items(vec![J::obj().with("id", "error").with("kind", "note").with("tone", "bad").with("text", error)]),
+            None => {}
         }
         self.settle();
     }
@@ -1241,9 +1246,8 @@ impl Drop for Host {
             }
             self.talk.not_changed();
             let session = self.driver.conversation().or_else(|| self.talk.head.str("session").map(str::to_owned)).unwrap_or_default();
-            match self.talk.keep_unsent(&session) {
-                Ok(()) => self.talk.let_go_unsent(),
-                Err(why) => eprintln!("moonship: what was not sent could not be kept ({why})"),
+            if let Err(why) = self.talk.keep_unsent(&session) {
+                eprintln!("moonship: what was not sent could not be kept ({why})");
             }
         }
         self.talk.forget_unsent();

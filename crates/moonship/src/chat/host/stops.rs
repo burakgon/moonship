@@ -69,7 +69,7 @@ impl Host {
         let id = value.str("id").unwrap_or_default();
         // Stopped before it was read, it is the person's again.
         let result = match self.talk.not_read(id) {
-            Some(words) => Ok(Some(words)),
+            Some(words) => words.map(Some).map_err(Into::into),
             None if self.driver.follows() => self.back_there(fd, &key, id, value.flag("files"), value.flag("all")).map(|()| None),
             None => self.rewind(fd, &key, &value),
         };

@@ -85,12 +85,12 @@ impl Talk {
     }
 
     /// A message for `folder` waits where the conversation works in another.
-    pub(super) fn wait_for_word(&mut self, mut item: J, folder: String) -> J {
+    pub(super) fn wait_for_word(&mut self, mut item: J, folder: String) -> Result<J, String> {
         let id = item.str("id").unwrap_or_default().to_owned();
         item.set("state", "waiting");
         item.set("for", folder);
-        self.put(item);
-        J::obj().with("id", id).with("held", FOLDER)
+        self.keep(item)?;
+        Ok(J::obj().with("id", id).with("held", FOLDER))
     }
 
     /// The person sends the message `item` there, whatever folder it was
@@ -275,7 +275,7 @@ impl Talk {
         for (key, value) in change.members() {
             self.head.set(key, value.clone());
         }
-        let _ = self.journal.append(&change.text(), true);
+        self.journal.note(&[change.text()], true);
     }
 
     /// The record of its going there, while that can be undone.

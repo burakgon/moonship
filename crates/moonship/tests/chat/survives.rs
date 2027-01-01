@@ -704,7 +704,7 @@ fn a_full_disk_ends_no_program_and_costs_neither_the_layout_nor_a_word() {
         assert_eq!(field_of(&scene), Some("kept and more"));
         // A long one: a short one may still fit in the journal's last block.
         let told = client.ask_lines(&format!(r#"{{"do":"send","text":"while it is full {}","when":"now"}}"#, "and full ".repeat(1200))).join("\n");
-        assert!(told.contains(r#""state":"failed","why":"Could not keep it on disk.""#), "{told}");
+        assert!(told.contains(r#""error":"Could not keep it on disk.""#), "{told}");
         assert!(!log(&ms).contains("turn while it is full"));
         std::thread::sleep(Duration::from_secs(2));
         assert_eq!(layouts(&ms), [kept.clone(), sure]);

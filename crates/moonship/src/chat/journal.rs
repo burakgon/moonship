@@ -190,20 +190,25 @@ pub fn let_go(path: &Path) -> bool {
 /// its order, each as the conversation has it. None where it has none here.
 pub fn unsent(chat: &str) -> Option<Vec<J>> {
     let path = find(&folders(), Some(chat).filter(|chat| valid(chat))?)?;
-    let mut all: Vec<(f64, String, String)> = Vec::new();
+    let mut all: Vec<(f64, String, J)> = Vec::new();
     walk(&path, |line, text| {
         if let Line::Item { id, kind, at, .. } = line {
-            all.retain(|(_, known, _)| *known != id);
-            if kind == "user" {
-                all.push((at, id, text.to_owned()));
+            // A damaged line takes nothing away from the one before it.
+            let item = (kind == "user").then(|| J::parse(text));
+            if item != Some(None) {
+                all.retain(|(_, known, _)| *known != id);
+                all.extend(item.flatten().map(|item| (at, id, item)));
             }
         }
         true
     })
     .ok()?;
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let unsent = all.iter().filter_map(|(.., text)| J::parse(text)).filter(|item| matches!(item.str("state"), Some("waiting" | "failed")));
-    Some(unsent.collect())
+    // Several that became one are in that, also where the program ended before
+    // they were gone.
+    let within = |id: &str, key: &str| all.iter().any(|(_, other, item)| other != id && item.arr("with").iter().any(|with| with.as_str() == Some(key)));
+    let said = all.iter().filter(|(_, id, item)| matches!(item.str("state"), Some("waiting" | "failed")) && !item.str("key").is_some_and(|key| within(id, key)));
+    Some(said.map(|(.., item)| item.clone()).collect())
 }
 
 /// What stood in the field of the chat `chat` and was not sent, as its program
@@ -236,7 +241,10 @@ pub fn give_back(chat: &str) {
     }
     for folder in folders() {
         let files = folder.join(chat);
-        let _ = std::fs::remove_file(files.join("draft.json"));
+        // And what was locked while that changed (`store`).
+        for gone in ["draft.json", "draft.json.lock"] {
+            let _ = std::fs::remove_file(files.join(gone));
+        }
         // Where there are none their folder goes as well.
         if std::fs::remove_dir(&files).is_err() {
             let _ = File::open(&files).and_then(|files| files.set_modified(std::time::SystemTime::now()));
@@ -390,6 +398,9 @@ pub struct Journal {
     end: u64,
     /// Nobody finds it once this program has ended.
     nowhere: bool,
+    /// Lines that the disk did not take and a later program goes by: they go
+    /// before the next that it takes ([`Journal::note`]).
+    owed: Vec<String>,
 }
 
 impl Journal {
@@ -413,7 +424,7 @@ impl Journal {
         }
         let file = OpenOptions::new().create_new(true).read(true).append(true).mode(0o600).open(path)?;
         lock(&file)?;
-        let mut journal = Journal { file, end: 0, nowhere };
+        let mut journal = Journal { file, end: 0, nowhere, owed: Vec::new() };
         journal.append(&head.text(), true)?;
         Ok(journal)
     }
@@ -432,25 +443,63 @@ impl Journal {
             file.seek(io::SeekFrom::End(0))?;
         }
         let (head, seen) = laid_out(&bytes[..whole]).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a chat's journal begins with its head"))?;
-        Ok((Journal { file, end: whole as u64, nowhere: false }, head, seen))
+        Ok((Journal { file, end: whole as u64, nowhere: false, owed: Vec::new() }, head, seen))
     }
 
     /// Adds a line, and with `sync` makes sure it is on the disk before
-    /// going on: where it starts and how long it is.
+    /// going on: where it starts and how long it is. Where the disk does not
+    /// take it the journal is as it was, and the caller has to say so: a
+    /// line that is not there is read by nobody after this program.
     pub fn append(&mut self, line: &str, sync: bool) -> io::Result<(u64, u32)> {
-        let mut bytes = Vec::with_capacity(line.len() + 1);
-        bytes.extend_from_slice(line.as_bytes());
-        bytes.push(b'\n');
-        let written = self.file.write_all(&bytes).and_then(|()| if sync && !self.nowhere { self.file.sync_data() } else { Ok(()) });
+        self.append_all(std::slice::from_ref(&line), sync).map(|places| places[0])
+    }
+
+    /// Adds several lines that belong together: all of them are there, or none
+    /// where the disk refuses them.
+    pub fn append_all(&mut self, lines: &[impl AsRef<str>], sync: bool) -> io::Result<Vec<(u64, u32)>> {
+        let mut bytes = Vec::with_capacity(lines.iter().map(|line| line.as_ref().len() + 1).sum());
+        let mut places = Vec::with_capacity(lines.len());
+        for line in self.owed.iter().map(String::as_str).chain(lines.iter().map(AsRef::as_ref)) {
+            places.push((self.end + bytes.len() as u64, line.len() as u32));
+            bytes.extend_from_slice(line.as_bytes());
+            bytes.push(b'\n');
+        }
+        let written = self.write(&bytes).and_then(|()| if sync { self.flush() } else { Ok(()) });
         if let Err(e) = written {
             // A line cut short (a full disk) is taken back whole, so that
             // every later place stays right and no later line is swallowed.
             let _ = self.file.set_len(self.end);
             return Err(e);
         }
-        let place = (self.end, line.len() as u32);
         self.end += bytes.len() as u64;
-        Ok(place)
+        Ok(places.split_off(std::mem::take(&mut self.owed).len()))
+    }
+
+    /// Adds short lines that say what is so already, as a change of the head
+    /// or that an item is gone. Nobody can take that back where the disk
+    /// refuses them, so they wait in memory for the next line that it takes.
+    /// Whether they are there now.
+    pub fn note(&mut self, lines: &[impl AsRef<str>], sync: bool) -> bool {
+        let noted = self.append_all(lines, sync).is_ok();
+        if !noted {
+            self.owed.extend(lines.iter().map(|line| line.as_ref().to_owned()));
+        }
+        noted
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        crate::fall::step("write", Path::new("journal"))?;
+        self.file.write_all(bytes)
+    }
+
+    /// Waits until all that was added is on the disk, in one that outlives
+    /// this program.
+    pub fn flush(&self) -> io::Result<()> {
+        if self.nowhere {
+            return Ok(());
+        }
+        crate::fall::step("flush", Path::new("journal"))?;
+        self.file.sync_data()
     }
 
     /// All of it, as it is now.
@@ -505,7 +554,7 @@ impl Read for SoFar {
 /// One program to a conversation: a second one is told so, and ends. A
 /// lock may outlive its holder for a moment, in a child the holder forked
 /// that has not yet run its program: it is asked again for a little while.
-fn lock(file: &File) -> io::Result<()> {
+pub(super) fn lock(file: &File) -> io::Result<()> {
     let until = std::time::Instant::now() + std::time::Duration::from_millis(300);
     loop {
         if crate::sys::try_lock(file)? {
@@ -541,6 +590,10 @@ fn laid_out(lines: &[u8]) -> Option<(J, Vec<Seen>)> {
             Line::Item { id, kind, at: order, turn } => {
                 let entry = Seen { id: id.clone(), kind, at: order, turn, place: (start as u64, line.len() as u32) };
                 match places.get(&id) {
+                    // Its beginning alone says nothing of the rest: one that
+                    // is damaged further on is no reason to lose what the
+                    // line before it says.
+                    Some(_) if !reads(line) => {}
                     Some(&index) => seen[index] = entry,
                     None => {
                         places.insert(id, seen.len());
@@ -601,6 +654,11 @@ fn scan(line: &[u8]) -> Option<Line> {
         return None;
     }
     Some(Line::Item { id: id.to_owned(), kind: kind.to_owned(), at, turn })
+}
+
+/// Whether a line can be read to its end.
+fn reads(line: &[u8]) -> bool {
+    std::str::from_utf8(line).is_ok_and(|text| crate::json::parse(text).is_some())
 }
 
 /// Any other line, read whole.
@@ -768,9 +826,14 @@ mod tests {
 #[cfg(test)]
 impl Journal {
     /// The disk refuses every write from now on, as a full one does: the
-    /// journal at `path` is read only.
-    pub fn refuse_writes(&mut self, path: &Path) {
-        self.file = File::open(path).unwrap();
+    /// journal at `path` is read only. What `take_writes` has it take them
+    /// again with.
+    pub fn refuse_writes(&mut self, path: &Path) -> File {
+        std::mem::replace(&mut self.file, File::open(path).unwrap())
+    }
+
+    pub fn take_writes(&mut self, file: File) {
+        self.file = file;
     }
 }
 
@@ -818,5 +881,76 @@ mod review_tests {
         let _ = std::process::Command::new("hdiutil").args(["detach", "-quiet", "-force"]).arg(&mount).status();
         let _ = std::fs::remove_dir_all(&dir);
         result.unwrap();
+    }
+
+    #[test]
+    fn several_lines_are_there_together_and_what_the_disk_owes_comes_before_the_next() {
+        let path = std::env::temp_dir().join(format!("ms-owed-{}.jsonl", new_id().unwrap()));
+        let mut j = Journal::create(&path, &J::obj().with("agent", "claude")).unwrap();
+        let line = |n: u32, text: &str| format!(r#"{{"id":"i{n}","kind":"user","at":{n},"text":"{text}"}}"#);
+        let places = j.append_all(&[line(1, "one"), line(2, "two")], true).unwrap();
+        let text = |j: &Journal, place| j.read(place).unwrap().str("text").unwrap().to_owned();
+        assert_eq!(places.iter().map(|place| text(&j, *place)).collect::<Vec<_>>(), ["one", "two"]);
+        // A full disk takes none of them, and what is so all the same is kept
+        // for when there is room.
+        let takes = j.refuse_writes(&path);
+        assert!(j.append_all(&[line(3, "three"), line(4, "four")], true).is_err());
+        assert!(!j.note(&[r#"{"id":"i1","kind":"gone","at":-1}"#], true));
+        assert!(j.append(&line(5, "five"), false).is_err());
+        j.take_writes(takes);
+        let place = j.append(&line(6, "six"), true).unwrap();
+        assert_eq!(text(&j, place), "six");
+        drop(j);
+        let (_, _, seen) = Journal::open(&path).unwrap();
+        assert_eq!(seen.iter().map(|seen| (seen.id.as_str(), seen.kind.as_str())).collect::<Vec<_>>(), [("i1", "gone"), ("i2", "user"), ("i6", "user")]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// What its start page would have back of a chat whose program is gone:
+    /// each message once, also where several had just become one.
+    #[test]
+    fn what_was_not_sent_is_read_from_the_journal_once() {
+        let (chat, folder) = (new_id().unwrap(), folder().unwrap());
+        let mut j = Journal::create(&folder.join(format!("{chat}.jsonl")), &J::obj().with("chat", chat.as_str())).unwrap();
+        for (id, more) in [
+            (1, r#""text":"one two","state":"waiting","key":"k1","with":["k2"]"#),
+            (2, r#""text":"two","state":"waiting","key":"k2""#),
+            (3, r#""text":"went","state":"sent","key":"k3""#),
+            (4, r#""text":"failed","state":"failed","key":"k4""#),
+            (5, r#""text":"kept","state":"waiting","key":"k5""#),
+        ] {
+            j.append(&format!(r#"{{"id":"i{id}","kind":"user","at":{id},{more}}}"#), true).unwrap();
+        }
+        // Damaged as it was changed: what it said before counts.
+        j.append(r#"{"id":"i5","kind":"user","at":5,"text":"ke"#, true).unwrap();
+        let said = unsent(&chat).unwrap();
+        assert_eq!(said.iter().map(|item| item.str("text").unwrap()).collect::<Vec<_>>(), ["one two", "failed", "kept"]);
+        drop(j);
+        forget(&chat);
+        assert_eq!(unsent(&chat), None);
+    }
+
+    /// A line that is none, one of a later version, one that was cut short and
+    /// a second program that would write cost nothing of the rest.
+    #[test]
+    fn bad_lines_zero_tail_and_a_second_writer_are_isolated() {
+        let path = std::env::temp_dir().join(format!("ms-lines-{}.jsonl", new_id().unwrap()));
+        let mut j = Journal::create(&path, &J::obj().with("version", "later")).unwrap();
+        j.append(r#"{"id":"i1","kind":"user","at":1,"text":"a"}"#, true).unwrap();
+        j.append("not JSON", false).unwrap();
+        j.append(r#"{"id":"i2","kind":"future","at":2,"unknown":true}"#, false).unwrap();
+        j.append(r#"{"id":"i3","kind":"user","at":3,"text":"b"}"#, true).unwrap();
+        let end = j.end;
+        assert_eq!(Journal::open(&path).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        j.file.write_all(b"{\"id\":\"i4\",\0\0\0").unwrap();
+        drop(j);
+        let (mut j, head, seen) = Journal::open(&path).unwrap();
+        assert_eq!(head.str("version"), Some("later"));
+        assert_eq!(seen.len(), 3);
+        assert_eq!(j.file.metadata().unwrap().len(), end);
+        assert_eq!(j.append(r#"{"id":"i5","kind":"user","at":5}"#, true).unwrap().0, end);
+        drop(j);
+        assert_eq!(Journal::open(&path).unwrap().2.len(), 4);
+        std::fs::remove_file(path).unwrap();
     }
 }

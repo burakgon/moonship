@@ -31,7 +31,7 @@ impl Talk {
         let again = instead.and_then(|id| self.as_it_was(who, id, request));
         let sent = self.send(who, key, again.as_ref().unwrap_or(request), driver)?;
         if let Some(id) = instead {
-            self.put_away(id);
+            let _ = self.put_away(id);
         }
         // Its turn goes too, with what it failed for: nobody went back by that.
         if let Some((id, (_, turn))) = instead.zip(failed) {
@@ -53,19 +53,29 @@ impl Talk {
     }
 
     /// The message `id` that was not sent goes from the chat, with what was
-    /// said of it and the turn it began, where nothing came in that.
-    pub(super) fn put_away(&mut self, id: &str) {
-        let Some(item) = self.not_sent(id) else { return };
+    /// said of it and the turn it began, where nothing came in that. It stays
+    /// where the disk does not take that it is gone.
+    pub(super) fn put_away(&mut self, id: &str) -> Result<(), String> {
+        let Some(item) = self.not_sent(id) else { return Ok(()) };
         let mut gone = vec![id.to_owned(), mark_of(id), format!("bypath-{id}")];
         let next = self.ids.get(id).and_then(|&at| self.entries[at + 1..].iter().find(|entry| entry.id != gone[2]));
         let empty = next.filter(|entry| entry.kind == "turn" && !self.entries.iter().any(|of| of.turn.as_ref() == Some(&entry.id)));
         gone.extend(empty.map(|turn| turn.id.clone()).filter(|turn| self.item(turn).is_some_and(|turn| turn.get("end").is_some())));
+        self.let_out(&gone)?;
         self.doubts.retain(|(doubt, _)| doubt != id);
-        self.remove(&gone);
         if item.str("state") == Some("unsure") {
             self.let_go.push(item);
             self.let_go.drain(..self.let_go.len().saturating_sub(MOST));
         }
+        Ok(())
+    }
+
+    /// Words that nobody has in a field any more, as what was typed at the
+    /// Terminal's line, and that could not be taken as a message: they stand
+    /// here as not sent, and why.
+    pub fn stays_unsent(&mut self, text: &str, why: &str, by: Option<&str>) {
+        let item = J::obj().with("id", self.new_id()).with("kind", "user").with("text", text).with("files", J::Arr(Vec::new())).with("state", "failed").with("why", why);
+        self.put(by.into_iter().fold(item, |item, by| item.with("by", by)));
     }
 
     /// The message `id` arrived. One put away because nobody knew is there

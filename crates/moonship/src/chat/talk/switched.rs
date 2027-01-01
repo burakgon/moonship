@@ -158,8 +158,9 @@ impl Talk {
         if self.head.get(KEPT).is_none() {
             return;
         }
-        if let Some(line) = self.unsaid_line().filter(|line| line.get("action").is_some()) {
-            let mut line = line;
+        // What went stands behind the line by now: it counts once it is kept.
+        let last = self.entries.iter().rev().filter(|entry| entry.kind == "note").filter_map(|entry| self.item(&entry.id)).find(switched);
+        if let Some(mut line) = last.filter(|line| line.get("action").is_some()) {
             line.remove("action");
             self.put(line);
         }

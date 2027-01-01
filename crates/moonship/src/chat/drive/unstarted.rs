@@ -81,7 +81,14 @@ mod tests {
         let fails = |text: &[u8], mode: u32| {
             std::fs::write(&program, text).unwrap();
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(mode)).unwrap();
-            let error = std::process::Command::new(&program).current_dir(&folder).spawn().unwrap_err();
+            // A test beside this one that starts a program just now has every
+            // open file of this process until that runs, this one too.
+            let error = loop {
+                match std::process::Command::new(&program).current_dir(&folder).spawn().unwrap_err() {
+                    busy if busy.kind() == io::ErrorKind::ExecutableFileBusy => std::thread::sleep(std::time::Duration::from_millis(1)),
+                    error => break error,
+                }
+            };
             why(&error, &program, Some(&folder)).replace(&*folder.to_string_lossy(), "F")
         };
         assert_eq!(fails(b"#!/usr/lab/no-node\n", 0o755), "It needs /usr/lab/no-node, which is not on this computer. Install that.");

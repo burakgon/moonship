@@ -384,7 +384,7 @@ mod tests {
         assert_eq!(t.state().get("now").and_then(|now| now.num("agents")), Some(2.));
         t.put(request(r#"{"id":"a2","kind":"step","turn":"t1","verb":"agent","title":"Asked a sub-agent","what":"Look","state":"done"}"#));
         assert_eq!(now(&mut t).0, "Waiting for 1 agent");
-        t.take_out_of_it(&["a1".to_owned()]);
+        t.take_out_of_it(&["a1".to_owned()], false);
         assert_eq!(now(&mut t).0, "");
     }
 }

@@ -232,7 +232,7 @@ impl Talk {
         let kept = stopped.as_ref().map_or(J::Null, Stopped::kept);
         self.going.stopped = stopped;
         self.head.set("usedUp", kept.clone());
-        let _ = self.journal.append(&J::obj().with("usedUp", kept).text(), true);
+        self.journal.note(&[J::obj().with("usedUp", kept).text()], true);
     }
 
     fn arm(&mut self, armed: Option<Armed>) {
@@ -243,7 +243,7 @@ impl Talk {
         let kept = armed.as_ref().map_or(J::Null, |on| J::obj().with("at", on.at).with("since", on.since).with("profile", on.profile.as_str()));
         self.going.armed = armed;
         self.head.set("goOn", kept.clone());
-        let _ = self.journal.append(&J::obj().with("goOn", kept).text(), true);
+        self.journal.note(&[J::obj().with("goOn", kept).text()], true);
     }
 
     /// What its journal's head kept of an earlier program's: the turn its
@@ -507,7 +507,9 @@ impl Talk {
         let flows = turn.and_then(|turn| self.flows_left(&turn, driver));
         let words = flows.map_or_else(|| WORDS.to_owned(), |flows| format!("{WORDS}\n\n{flows}"));
         let request = J::obj().with("key", key.as_str()).with("text", words);
-        let _ = self.send(&super::Who::reset(), &key, &request, driver);
+        if let Err(why) = self.send(&super::Who::reset(), &key, &request, driver) {
+            self.stays_unsent(request.str("text").unwrap_or_default(), &why, Some(super::AT_RESET));
+        }
     }
 
     /// The workflows of turn `turn`, which its plan stopped, whose sub-agents had

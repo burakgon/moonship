@@ -144,9 +144,9 @@ impl Talk {
             self.returns.taking.iter_mut().for_each(|taking| taking.back.push(id.to_owned()));
             return false;
         }
-        let words = self.takes_out(id).unwrap_or_else(J::obj);
+        let words = self.takes_back_out(id).map(|words| words.unwrap_or_else(J::obj));
         for key in keys {
-            self.later.tell(&key, Ok(words.clone()));
+            self.later.tell(&key, words.clone().map_err(Into::into));
         }
         true
     }
@@ -190,20 +190,31 @@ impl Talk {
     }
 
     /// Message `id`, a person's, out of the conversation: its words and files,
-    /// for the field.
-    pub(super) fn takes_out(&mut self, id: &str) -> Option<J> {
-        let item = self.item(id).filter(|item| item.str("kind") == Some("user"))?;
+    /// for the field. It stays as it is where the disk does not take that it is
+    /// gone: it would be there again with the next program.
+    pub(super) fn takes_out(&mut self, id: &str) -> Result<Option<J>, String> {
+        let Some(item) = self.item(id).filter(|item| item.str("kind") == Some("user")) else { return Ok(None) };
+        if self.not_sent(id).is_some() {
+            self.put_away(id)?;
+        } else {
+            self.let_out(&[id.to_owned(), mark_of(id), format!("bypath-{id}")])?;
+        }
         if let Some(key) = item.str("key") {
             self.sends.remove(key);
         }
-        if self.not_sent(id).is_some() {
-            self.put_away(id);
-        } else {
-            self.remove(&[id.to_owned(), mark_of(id), format!("bypath-{id}")]);
-        }
         self.chosen_anew(id);
         self.hold_ends();
-        Some(words_of(&item))
+        Ok(Some(words_of(&item)))
+    }
+
+    /// The same of one that its agent has given back, which goes to it no
+    /// more: where it cannot be taken out it stands there as not sent.
+    pub(super) fn takes_back_out(&mut self, id: &str) -> Result<Option<J>, String> {
+        let words = self.takes_out(id);
+        if let Err(why) = &words {
+            self.user_state(id, "failed", Some(why));
+        }
+        words
     }
 
     /// Whether a Stop has something to stop.
@@ -225,12 +236,12 @@ impl Talk {
 
     /// The words of message `id`, where the agent was stopped before it read
     /// it: it goes from the conversation.
-    pub fn not_read(&mut self, id: &str) -> Option<J> {
+    pub fn not_read(&mut self, id: &str) -> Option<Result<J, String>> {
         self.item(id).filter(|item| matches!(item.str("state"), Some("failed" | "waiting")))?;
-        let words = self.takes_out(id)?;
-        self.goes_first = true;
+        let words = self.takes_out(id).transpose()?;
+        self.goes_first |= words.is_ok();
         let session = self.head.str("session").filter(|_| self.told.flag("follows")).map(str::to_owned);
-        Some(session.into_iter().fold(words, |words, session| words.with("session", session)))
+        Some(words.map(|words| session.into_iter().fold(words, |words, session| words.with("session", session))))
     }
 
     /// Answers the Stop that waits for words once its turn is over, and those
@@ -269,7 +280,7 @@ impl Talk {
         taking.back.sort_by_key(|id| self.ids.get(id).copied());
         taking.back.dedup();
         for id in taking.back {
-            words.extend(self.takes_out(&id));
+            words.extend(self.takes_out(&id).ok().flatten());
         }
         self.later.tell(&taking.key, Ok(together(&words)));
         went
@@ -281,7 +292,7 @@ impl Talk {
     fn first_back(&mut self, id: &str, turn: &str, driver: &mut dyn Driver) -> (bool, Option<J>) {
         let state = self.item(id).and_then(|item| item.str("state").map(str::to_owned));
         if state.as_deref() == Some("failed") {
-            return (false, self.takes_out(id));
+            return (false, self.takes_out(id).ok().flatten());
         }
         // What its Terminal's program did with it is that one's to say.
         if state.is_none() || driver.follows() || !self.nothing_came(turn) {

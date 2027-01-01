@@ -257,10 +257,10 @@ impl Talk {
     /// goes with: at once, or as the next of the queue where that takes a
     /// moment.
     pub(super) fn goes(&mut self, item: J, steer: bool, driver: &mut dyn Driver) -> Result<(), String> {
-        if let Some(item) = self.chosen_first(item, driver)? {
-            self.dispatch(item, steer, driver);
+        match self.chosen_first(item, driver)? {
+            Some(item) => self.dispatch(item, steer, driver),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     /// `item` once the agent has what it goes with: none where that takes a
@@ -279,7 +279,7 @@ impl Talk {
             }
             self.goes.again = None;
             self.goes_past(&mut item);
-            self.put(item.with("state", "waiting"));
+            self.keep(item.with("state", "waiting"))?;
             self.next(driver);
             return Ok(None);
         }
