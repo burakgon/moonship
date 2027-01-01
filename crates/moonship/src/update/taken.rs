@@ -74,7 +74,6 @@ pub fn runs(program: &Path) -> Result<Option<Version>, String> {
 pub fn take_on(held: Option<Lock>, program: &Path, version: Version) -> Taken {
     let taken = asked(held, program, version).unwrap_or_else(Taken::Waits);
     back::keep_why(program, if let Taken::Waits(why) = &taken { why } else { "" });
-    back::keep_before(program);
     taken
 }
 
@@ -83,7 +82,7 @@ fn asked(held: Option<Lock>, program: &Path, version: Version) -> Result<Taken, 
     // Before the first word to it: whoever asks names the program it runs itself
     // (`cli::local_connection`), and that of an installer is in the folder that
     // was unpacked, which goes.
-    crate::program::offer(&runtime, program);
+    crate::program::offer_installed(&runtime, program);
     let mut core = match core(program)? {
         Core::None => return Ok(Taken::Nobody),
         Core::Another(file, runs) => return Ok(Taken::Another(file, runs)),

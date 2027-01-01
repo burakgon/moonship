@@ -38,8 +38,16 @@ pub fn of_keeper(runtime: &Runtime) -> Option<PathBuf> {
 /// Names `program` for a Keeper here whose own is not there any more, unless one
 /// is named already.
 pub fn offer(runtime: &Runtime, program: &Path) {
+    if !runtime.offered_file().exists() {
+        offer_installed(runtime, program);
+    }
+}
+
+/// The same for one that was installed just now, also in the place of one that
+/// is named: that may be in the folder it came in, which goes next.
+pub fn offer_installed(runtime: &Runtime, program: &Path) {
     let wanted = named(&runtime.program_file()).is_some_and(|theirs| !stays(&theirs));
-    if wanted && !runtime.offered_file().exists() && stays(program) {
+    if wanted && stays(program) {
         let _ = runtime.put(&runtime.offered_file(), program.as_os_str().as_bytes(), || Ok(()));
     }
 }
@@ -114,7 +122,8 @@ mod tests {
             offer(&runtime, &one);
             offer(&runtime, &other);
             assert_eq!((offered(&runtime), of_keeper(&runtime)), (Some(one.clone()), None));
-            assert_eq!((take_offered(&runtime), offered(&runtime)), (Some(one.clone()), None));
+            offer_installed(&runtime, &other);
+            assert_eq!((take_offered(&runtime), offered(&runtime)), (Some(other.clone()), None));
         }
         std::fs::remove_dir_all(&runtime.dir).unwrap();
     }

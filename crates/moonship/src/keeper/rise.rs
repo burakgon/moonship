@@ -7,7 +7,7 @@
 //! again now and then, for as long as it takes.
 use super::*;
 use crate::before::{self, Before};
-use crate::update::Version;
+use crate::update::{Version, back};
 
 /// How often a way is tried.
 const TRIES: u32 = 3;
@@ -244,7 +244,7 @@ impl Keeper {
     /// The version before the one that is `installed`, where its program still
     /// stands and can go on with what is here.
     fn version_before(&self, installed: Option<&Path>) -> Result<Before, String> {
-        let before = before::read().ok_or("none is noted")?;
+        let before = installed.and_then(back::set_aside).or_else(before::read).ok_or("none is noted")?;
         if before::file(&before.program) == installed.and_then(before::file) {
             return Err("the one noted is this one".into());
         }

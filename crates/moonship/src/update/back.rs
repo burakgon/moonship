@@ -345,6 +345,11 @@ impl Notes {
         Ok(self.all()?.into_iter().find(|note| note.place == place))
     }
 
+    fn set_aside(&self, program: &Path) -> Option<Before> {
+        let note = self.all().ok()?.into_iter().find(|note| program_in(&note.place) == program)?;
+        Some(Before { version: note.before.to_string(), program: program_in(&note.aside) }).filter(|before| before.program.is_file())
+    }
+
     fn change(&self, mut with: impl FnMut(&mut Vec<Note>)) -> Result<(), String> {
         self.0.change(
             |bytes| Notes::parse(bytes).is_some(),
@@ -741,18 +746,12 @@ pub(super) fn fell(version: Version) -> bool {
     Notes::here().is_some_and(|notes| notes.fell().is_ok_and(|fell| fell == Some(version)))
 }
 
-/// Tells the Keeper where the version before what `program` is now stands, in
-/// the file it has for that (ADR-0092). A Core that goes on as another notes
-/// its own program there, and that is not the one where none ran, or where it
-/// had not come up itself.
-pub(super) fn keep_before(program: &Path) {
-    let Some(notes) = Notes::here() else { return };
-    let Some(note) = notes.all().ok().and_then(|all| all.into_iter().find(|note| program_in(&note.place) == program)) else { return };
-    let (store, before) = (before::beside(notes.0.path(), "before"), Before { version: note.before.to_string(), program: program_in(&note.aside) });
-    let bytes = before.bytes();
-    if before.program.is_file() && store.read().ok().flatten().as_ref() != Some(&bytes) {
-        let _ = restore::write(store.path(), &bytes);
-    }
+/// The version that was set aside for what `program` is now, for the Keeper. A
+/// Core that goes on as another notes its own program for that (ADR-0092), and
+/// there is none where no Core ran, or where all ended before it was asked to go
+/// on.
+pub fn set_aside(program: &Path) -> Option<Before> {
+    Notes::here()?.set_aside(&program.canonicalize().ok()?)
 }
 
 /// Keeps why the Core did not go on as what `program` is now, for who asks

@@ -106,8 +106,13 @@ fn a_version_takes_its_place_and_the_one_before_stays_whole_beside_it() {
         // By that name, and by no other, it is known again.
         assert!(was_set_aside(&program_in(&note.aside), &program_in(&lab.place)));
         assert!(!was_set_aside(&program_in(&lab.place), &program_in(&lab.place)) && !was_set_aside(&lab.dir.join("bin/moonship-old"), &program_in(&lab.place)));
+        // The Keeper of what is in the place finds it, and no other one does.
+        let found = Before { version: "0.1.0".into(), program: program_in(&note.aside) };
+        assert_eq!((lab.notes.set_aside(&program_in(&lab.place)), lab.notes.set_aside(&found.program)), (Some(found), None));
         // A server's version is told beside its folder too.
         assert_eq!(fs::read_to_string(lab.dir.join("VERSION")).ok().as_deref(), (!whole).then_some("99.0.0\n"));
+        note.clear();
+        assert_eq!(lab.notes.set_aside(&program_in(&lab.place)), None);
     }
 }
 

@@ -258,6 +258,30 @@ fn a_start_counts_where_its_person_quits_it_as_nothing_answers() {
     }
 }
 
+/// The updater was ended right after its one step, as where the power goes, so
+/// no Core was asked to go on and noted for the Keeper where it stands. That
+/// goes by the note of the update.
+#[test]
+fn a_version_of_which_no_core_begins_gives_its_place_back_also_where_its_update_was_cut_off() {
+    let home = Home::new(NEXT, version!());
+    app(&home.place, 0);
+    let run = |args: &[&str]| String::from_utf8(home.command(&home.place, args).output().unwrap().stdout).unwrap().trim().to_owned();
+    let id = run(&["open", "--", "sh", "-c", "echo $$ > \"$HOME/job\"; echo before; exec sleep 600"]);
+    home.ms.wait_for_screen(&id, |rows| rows.contains(&"before"));
+    std::fs::rename(&home.place, &home.aside).unwrap();
+    another(&home.place, NEXT, "true");
+    home.notes(NEXT, version!());
+    assert!(!home.ms.dir.join("state/before").exists());
+    assert!(Command::new("kill").args(["-9", home.ms.core_pid().trim()]).status().unwrap().success());
+    let deadline = patience();
+    while home.stands() != this() || run(&["layout"]) != format!("tab {id}") {
+        assert!(Instant::now() < deadline, "no Core begins: {}", std::fs::read_to_string(home.ms.dir.join("run/core.log")).unwrap_or_default());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!home.aside.exists() && home.fell() == "99.0.0\n", "{}", home.noted());
+    assert!(still_running(std::fs::read_to_string(home.ms.dir.join("home/job")).unwrap().trim()));
+}
+
 /// The Keeper begins the Core of the version before from where it was set
 /// aside, as no Core of the new one comes up.
 #[test]
