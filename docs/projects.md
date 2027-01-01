@@ -1732,8 +1732,9 @@ belongs to, and what you marked or muted stays so. The Core asks for it again by
 itself, and so for a list that was not there as it started, as where the disk
 with your files comes a moment later: once it can be read your projects are
 there, with what you began meanwhile. If it never can, **Use the Last Copy** and
-**Start a New List** stand below that sentence, at the head of the list and in
-New Work, and on the command line `recover` does the same: the file that cannot
+**Start a New List** stand below that sentence: in the middle of a window that
+has nothing else to show, at the head of the list otherwise, and in
+New Work. On the command line `recover` does the same: the file that cannot
 be read is kept beside the new one, under a name that is told. Nothing of the
 kind is done by itself. Before 0.61.1 one entry
 that could not be read had the same end, and so had two workspaces of one

@@ -45,11 +45,15 @@ fn a_list_that_does_not_come_says_why_in_its_place_and_is_asked_for_until_it_doe
     assert_eq!(app.ask("command 81"), "ok");
     assert!(comes(|| line(&described_text(&mut app), "opening ").is_some_and(|line| line.ends_with(WHY))), "{}", described_text(&mut app));
     assert_eq!(app.ask(ESCAPE), "ok");
-    // A press asks at once, which is seen for as long as no answer is there.
-    let button_says = |app: &mut AppWindow, words: &str| comes(|| line(&described_text(app), "button list-ask-again ").is_some_and(|line| line.ends_with(words)));
+    // The window has nothing else to show: it says so in its middle too, and
+    // not that there is no project yet. A press there asks at once, which is
+    // seen for as long as no answer is there.
+    let view = described_text(&mut app);
+    assert!(line(&view, "start-unread local ").is_some_and(|line| line.contains(WHY)) && !view.contains("button start-folder ") && !view.contains("button list-ask-again "), "{view}");
+    let button_says = |app: &mut AppWindow, words: &str| comes(|| line(&described_text(app), "button start-ask-again ").is_some_and(|line| line.ends_with(words)));
     front.is(Rule::Holds(list));
     let met = front.met();
-    let button = app.describe().center("button", "list-ask-again");
+    let button = app.describe().center("button", "start-ask-again");
     app.click_at(button);
     assert!(button_says(&mut app, " Trying again…"), "{}", described_text(&mut app));
     assert!(comes(|| front.met() > met));
@@ -58,7 +62,7 @@ fn a_list_that_does_not_come_says_why_in_its_place_and_is_asked_for_until_it_doe
     front.is(Rule::Passes);
     assert!(comes(|| lists(&described_text(&mut app), "orbit")), "{}", described_text(&mut app));
     let view = described_text(&mut app);
-    assert!(!view.contains("list-unread") && !view.contains("list-ask-again"), "{view}");
+    assert!(!view.contains("list-unread") && !view.contains("ask-again") && !view.contains("start-unread"), "{view}");
 }
 
 #[test]

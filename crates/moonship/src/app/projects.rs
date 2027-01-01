@@ -1046,6 +1046,12 @@ impl Projects {
         self.error.clone().filter(|_| self.refusals > 1 || self.pressed).map(|why| (why, self.pressed, self.recover))
     }
 
+    /// As where it did not come twice.
+    #[cfg(test)]
+    pub(super) fn unread_as(&mut self, why: &str, recover: Recover) {
+        (self.error, self.recover, self.refusals) = (Some(why.into()), recover, 2);
+    }
+
     /// Which Moonship the computer has now. Another one's list says what that
     /// can do, so it is asked for: whether it is. The connection may have gone
     /// over to that one without a break.

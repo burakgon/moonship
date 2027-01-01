@@ -57,6 +57,7 @@ use super::icons::{self, Icon};
 use super::renderer::{Align, Mark};
 use super::theme::{HUES, Rgb, Theme};
 use super::naming::Named;
+use super::projects::Recover;
 use super::starts;
 use super::browser_pane::{Place, Was};
 use crate::layout::{Node, Side, Sidebar};
@@ -92,6 +93,9 @@ pub enum Drop {
     /// The browser from beside the sessions back to its own tab.
     Alone { tab: Rect },
 }
+
+/// How high a line is of what the middle of an empty window says.
+const EMPTY_LINE: f64 = 19.;
 
 /// A button on the card, or in a window that has nothing to show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +141,10 @@ pub enum Button {
     OpenFolder,
     /// In the middle of a window of its own with nothing open.
     CloseWindow,
+    /// In the middle of one whose projects do not read: asks for them once
+    /// more, and goes on without that list, with a new one or its last copy.
+    AskAgain,
+    Recover(bool),
     /// The project's action used last, and the caret for the others.
     Run,
     Actions,
@@ -182,6 +190,8 @@ impl Button {
             Button::Panel | Button::Section(_) => Icon::Panel,
             Button::Close(_) | Button::CloseWindow | Button::BrowserClose => Icon::Close,
             Button::OpenFolder | Button::Turn => Icon::Folder,
+            // Buttons of words.
+            Button::AskAgain | Button::Recover(_) => Icon::Refresh,
             Button::Run => Icon::Play,
             Button::OpenIn => Icon::OpenOut,
             Button::Actions | Button::Editors => Icon::Down,
@@ -224,6 +234,8 @@ impl Button {
             Button::NewWorkspace => "start-workspace".into(),
             Button::OpenFolder => "start-folder".into(),
             Button::CloseWindow => "close-own-window".into(),
+            Button::AskAgain => "start-ask-again".into(),
+            Button::Recover(new) => if new { "start-recover-new" } else { "start-recover-copy" }.into(),
             Button::Run => "actions.run".into(),
             Button::Actions => "actions.menu".into(),
             Button::OpenIn => "actions.open-in".into(),
@@ -273,6 +285,9 @@ impl Button {
             Button::NewWorkspace => "Start a task in a folder of its own",
             Button::OpenFolder => "Open a project folder",
             Button::CloseWindow => return hint("Close the window", Command::CloseWindow).into(),
+            Button::AskAgain => "Ask for your projects once more",
+            Button::Recover(false) => "Go on with your projects as Moonship could read them last, and keep the file that it cannot read",
+            Button::Recover(true) => "Begin with no projects, and keep the file that Moonship cannot read",
             Button::Run | Button::Actions => "Run an action of this project",
             Button::OpenIn | Button::Editors => "Open in an editor",
             Button::Folded => "Actions and Open In",
@@ -1248,39 +1263,79 @@ impl Bar {
         (header.height >= side && header.width >= self.px(80.)).then(|| Rect { x: header.x + header.width - side - self.px(6.), y: header.y + (header.height - side) / 2, width: side, height: side })
     }
 
+    /// Why this window has nothing to show, where that is as its projects do
+    /// not read. Its middle says so then, and has what a person can do about
+    /// it: with "Open a project to start" there it would say that they have
+    /// none. The list beside it has the reason alone.
+    fn unread_alone(&self) -> Option<(String, bool, Recover)> {
+        self.projects.unread().filter(|_| self.holds == Holds::Everything && self.nothing() && self.projects.saved().next().is_none())
+    }
+
+    /// What its middle says of that, under the title: why, and what goes on.
+    fn unread_words(&self) -> Vec<String> {
+        let Some((why, _, ways)) = self.unread_alone() else { return Vec::new() };
+        // The title says that they cannot be read.
+        let why = why.strip_prefix("Cannot read Projects: ").unwrap_or(&why);
+        let on = match ways {
+            Recover { copy: true, .. } => "You can go on with your projects as Moonship could read them last. That file is kept, and nothing is deleted.",
+            Recover { new: true, .. } => "You can go on with a new list. That file is kept, and nothing is deleted.",
+            _ => "Moonship asks for them again by itself.",
+        };
+        let room = (self.main_area().width - self.px(48.)).min(self.px(460.));
+        super::tasks_page::lines_of(&format!("{why} {on}"), Style::Message, room, 8, self.scale)
+    }
+
     /// What a window without a Terminal offers: what starts something, and
     /// one of its own its end. A workspace's starts what comes into it.
     fn empty_buttons(&self) -> Vec<(Button, Rect)> {
         if !self.nothing() || self.covered.get() {
             return Vec::new();
         }
-        let pair = match self.holds {
-            Holds::Workspace(_) => [Button::Add, Button::CloseWindow],
-            Holds::Project(_) => [Button::NewWorkspace, Button::CloseWindow],
-            // Where there is no project, a folder comes first.
-            Holds::Everything if self.projects.saved().next().is_none() => [Button::OpenFolder, Button::NewWorkspace],
-            Holds::Everything => [Button::NewWorkspace, Button::OpenFolder],
+        let offered = match self.holds {
+            Holds::Workspace(_) => vec![Button::Add, Button::CloseWindow],
+            Holds::Project(_) => vec![Button::NewWorkspace, Button::CloseWindow],
+            Holds::Everything => match self.unread_alone().map(|(.., ways)| (ways.copy, ways.new)) {
+                Some((true, true)) => vec![Button::Recover(false), Button::Recover(true)],
+                Some((true, false)) => vec![Button::Recover(false), Button::AskAgain],
+                Some((false, true)) => vec![Button::AskAgain, Button::Recover(true)],
+                Some((false, false)) => vec![Button::AskAgain],
+                // Where there is no project, a folder comes first.
+                None if self.projects.saved().next().is_none() => vec![Button::OpenFolder, Button::NewWorkspace],
+                None => vec![Button::NewWorkspace, Button::OpenFolder],
+            },
         };
         let area = self.main_area();
-        let (gap, height) = (self.px(8.), self.px(34.));
-        // Both as wide as the longer needs, with a little more room round it
+        let (gap, height, count) = (self.px(8.), self.px(34.), offered.len() as i32);
+        // All as wide as the longest needs, with a little more room round it
         // than a button in a row has.
-        let wide = pair.map(|button| super::look::button_wide(Self::empty_words(button), false, self.scale));
-        let width = ((area.width - gap - self.px(32.)) / 2).min(wide[0].max(wide[1]) + self.px(14.));
-        if width < self.px(60.) || area.height < self.px(120.) {
+        let wide = offered.iter().map(|&button| super::look::button_wide(self.empty_words(button), false, self.scale)).max().unwrap_or(0);
+        let width = ((area.width - gap * (count - 1) - self.px(32.)) / count).min(wide + self.px(14.));
+        let says = self.unread_room();
+        if width < self.px(60.) || area.height < self.px(120.) + says {
             return Vec::new();
         }
-        let first = Rect { x: area.x + (area.width - 2 * width - gap) / 2, y: area.y + area.height / 2, width, height };
-        let second = Rect { x: first.x + width + gap, ..first };
-        vec![(pair[0], first), (pair[1], second)]
+        let first = Rect { x: area.x + (area.width - count * width - gap * (count - 1)) / 2, y: area.y + (area.height + says) / 2, width, height };
+        offered.into_iter().zip(0..).map(|(button, at)| (button, Rect { x: first.x + (width + gap) * at, ..first })).collect()
+    }
+
+    /// The room between the title and the buttons for what stands there.
+    fn unread_room(&self) -> i32 {
+        match self.unread_words().len() {
+            0 => 0,
+            lines => self.px(EMPTY_LINE) * lines as i32 + self.px(6.),
+        }
     }
 
     /// What one of them says.
-    fn empty_words(button: Button) -> &'static str {
+    fn empty_words(&self, button: Button) -> &'static str {
         match button {
             Button::OpenFolder => "Open a Project Folder…",
             Button::Add => "New Tab…",
             Button::CloseWindow => "Close Window",
+            Button::Recover(new) => Recover::words(new),
+            // Also that somebody pressed it.
+            Button::AskAgain if self.unread_alone().is_some_and(|(_, asks, _)| asks) => "Trying again…",
+            Button::AskAgain => super::computers::TRY_AGAIN,
             _ => "New Work…",
         }
     }
@@ -2912,17 +2967,23 @@ impl Bar {
         let c = &theme.chrome;
         let area = self.main_area();
         let mut p = Paint { marks, scale: self.scale };
+        let (says, line) = (self.unread_words(), p.px(EMPTY_LINE));
+        let top = first.y - p.px(44.) - self.unread_room();
+        for (n, words) in says.iter().enumerate() {
+            p.text(Rect { y: top + p.px(30.) + line * n as i32, height: line, ..area }, words, Style::Message, Align::Center, c.secondary);
+        }
         let title = match self.holds {
+            _ if !says.is_empty() => "Moonship cannot read your projects",
             Holds::Workspace(_) => "Start something",
             Holds::Everything if self.projects.saved().next().is_none() => "Open a project to start",
             _ => "Start something, or pick a workspace",
         };
-        p.text(Rect { y: first.y - p.px(44.), height: p.px(24.), ..area }, title, Style::Dialog, Align::Center, c.label);
+        p.text(Rect { y: top, height: p.px(24.), ..area }, title, Style::Dialog, Align::Center, c.label);
         for (at, (button, r)) in buttons.into_iter().enumerate() {
             // "New Tab…" stays lit while what it opened is there.
             let over = super::look::lit(r, self.pointer.is_some_and(|(x, y)| r.contains(x, y))) || self.lit.get() == Some(button);
             let kind = if at == 0 { super::look::Kind::Main } else { super::look::Kind::Plain };
-            super::look::button(&mut p, r, Self::empty_words(button), None, kind, super::look::State::hover(over), theme);
+            super::look::button(&mut p, r, self.empty_words(button), None, kind, super::look::State::hover(over), theme);
         }
     }
 
@@ -3016,7 +3077,15 @@ impl Bar {
         let _ = writeln!(text, "card window {}", self.card());
         self.describe_frame(&mut text);
         self.describe_tabs(&mut text);
-        for (button, rect) in self.sections().into_iter().chain(self.empty_buttons()) {
+        let empty = self.empty_buttons();
+        if let Some((_, first)) = empty.first().filter(|_| self.unread_room() > 0) {
+            let (room, high) = (self.unread_room(), self.px(30.));
+            let _ = writeln!(text, "start-unread {} {} {}", self.list.active, Rect { y: first.y - self.px(44.) - room, height: high + room, ..self.main_area() }, self.unread_words().join(" "));
+        }
+        for (button, rect) in empty {
+            let _ = writeln!(text, "button {} {rect} {}", button.name(), self.empty_words(button));
+        }
+        for (button, rect) in self.sections() {
             let _ = writeln!(text, "button {} {rect}", button.name());
         }
         if let Some(page) = self.browsers.active {
@@ -4232,5 +4301,50 @@ mod tests {
         assert!(place(&bar, "button start-workspace").unwrap().x < place(&bar, "button start-folder").unwrap().x);
         let bar = window(&[1], (1280, 800));
         assert!(!bar.nothing() && place(&bar, "button start-folder").is_none());
+    }
+
+    /// Where nothing is there as the projects do not read, the middle says why
+    /// and what a person can do about it, in a window of any size, and not that
+    /// they have none.
+    #[test]
+    fn a_window_whose_projects_do_not_read_says_why_and_how_to_go_on_without_them() {
+        let theme = Theme::named("dark").unwrap();
+        let why = "Cannot read Projects: ~/.local/state/moonship/restore.projects was written by a later version of Moonship. Update Moonship on this computer.";
+        let (back, new) = (Button::Recover(false), Button::Recover(true));
+        for (copy, begins, offers) in [(true, true, vec![back, new]), (false, true, vec![Button::AskAgain, new]), (false, false, vec![Button::AskAgain])] {
+            for (size, scale) in [((1280, 800), 1.), ((480, 420), 1.), ((1520, 1520), 2.)] {
+                let mut bar = Bar::new(Shared::default());
+                bar.lay_out(size, scale);
+                assert!(bar.describe().contains("button start-folder "));
+                bar.projects.unread_as(why, Recover { copy, new: begins });
+                bar.groups_changed("local", vec![Group { unread: bar.projects.unread(), ..Group::local() }]);
+                bar.lay_out(size, scale);
+                let marks = bar.marks(&theme);
+                let text = |words: &str| marks.iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text == words));
+                assert!(text("Moonship cannot read your projects") && !text("Open a project to start"));
+                let lines = bar.unread_words();
+                let said = lines.join(" ");
+                assert!(said.starts_with("~/.local/state/moonship/restore.projects was written by a later version") && !said.contains('…') && lines.iter().all(|line| text(line)), "{said}");
+                assert_eq!(said.contains("as Moonship could read them last"), copy, "{said}");
+                // All that can be pressed, one beside the other under the words.
+                let (area, places) = (bar.main_area(), bar.empty_buttons());
+                assert_eq!(places.iter().map(|(button, _)| *button).collect::<Vec<_>>(), offers);
+                assert!(places.windows(2).all(|two| two[0].1.x + two[0].1.width < two[1].1.x));
+                assert!(places.iter().all(|&(button, r)| r.x > area.x && r.x + r.width < area.x + area.width && bar.button_at(middle(r).0, middle(r).1) == Some(button)));
+                let words = place(&bar, "start-unread local").unwrap();
+                assert!(words.y > area.y && words.y + words.height < places[0].1.y && places[0].1.y + places[0].1.height < area.y + area.height, "{words} {area}");
+                // Only once: the list beside it has the reason alone, where
+                // there is room for a list.
+                let scene = bar.describe();
+                assert!(scene.contains("list-unread local ") != bar.narrow() && !scene.contains("list-recover") && !scene.contains("list-ask-again"), "{scene}");
+            }
+        }
+        // With a tab that is open the list has all of it.
+        let mut bar = window(&[1], (1280, 800));
+        bar.projects.unread_as(why, Recover { copy: true, new: true });
+        bar.groups_changed("local", vec![Group { unread: bar.projects.unread(), ..Group::local() }]);
+        bar.lay_out((1280, 800), 1.);
+        let scene = bar.describe();
+        assert!(!scene.contains("start-unread") && ["list-ask-again", "list-recover-copy", "list-recover-new"].iter().all(|way| scene.contains(&format!("button {way} "))), "{scene}");
     }
 }

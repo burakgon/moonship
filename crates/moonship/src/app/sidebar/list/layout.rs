@@ -206,6 +206,11 @@ impl Bar {
             let says = place(y, 10., UNREAD_LINE * lines as f64, Kind::Unread(at));
             y += says.rect.height + px(2.);
             places.push(says);
+            // The middle of a window that has nothing else has them larger.
+            if self.list.groups[at].name == self.list.active && self.unread_alone().is_some() {
+                y += px(6.);
+                continue;
+            }
             let ways = self.list.groups[at].unread.as_ref().map_or_else(Recover::default, |(.., ways)| *ways);
             let without = [(ways.copy, false), (ways.new, true)].into_iter().filter(|(there, _)| *there).map(|(_, new)| (Kind::Recover(at, new), Recover::words(new)));
             for (kind, words) in std::iter::once((Kind::AskAgain(at), self.ask_again_words(at))).chain(without) {
