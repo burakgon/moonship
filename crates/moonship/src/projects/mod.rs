@@ -128,8 +128,11 @@ fn valid_label(s: &str, limit: usize) -> bool {
         && !s.chars().any(|c| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
 }
 
+/// The longest name of a workspace, in bytes.
+const TITLE_MAX: usize = 512;
+
 pub(crate) fn valid_title(s: &str) -> bool {
-    !s.is_empty() && s.trim() == s && valid_label(s, 512)
+    !s.is_empty() && s.trim() == s && valid_label(s, TITLE_MAX)
 }
 
 const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND

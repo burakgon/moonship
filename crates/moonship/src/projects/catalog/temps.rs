@@ -16,25 +16,19 @@ pub(super) fn encode(temps: &[Workspace]) -> Vec<u8> {
     w.finish()
 }
 
+/// One that can be none is left out, and costs no other.
 pub(super) fn decode(bytes: &[u8]) -> Option<Vec<Workspace>> {
-    let mut r = Reader(bytes);
-    if r.u32()? as usize != r.0.len() || r.u8()? != TEMPS {
-        return None;
-    }
-    let n = r.u32()? as usize;
-    if n > MAX_TEMPS {
-        return None;
-    }
-    let mut temps = Vec::with_capacity(n);
-    let mut ids = BTreeSet::new();
-    for _ in 0..n {
-        let (id, folder, title) = (r.str()?, r.str()?, r.str()?);
-        if !valid_id(&id) || !path_ok(&folder) || !valid_title(&title) || !ids.insert(id.clone()) {
-            return None;
+    let (mut r, _) = framed(bytes, TEMPS)?;
+    let mut temps: Vec<Workspace> = Vec::new();
+    for _ in 0..r.u32()? {
+        let (Some(id), Some(folder), Some(title)) = (r.bytes(), r.bytes(), r.bytes()) else { break };
+        let (Some(id), Some(folder)) = (text(id).filter(|id| valid_id(id)), text(folder).filter(|folder| path_ok(folder))) else { continue };
+        let title = text(title).filter(|title| valid_title(title)).unwrap_or_else(|| UNNAMED.to_owned());
+        if temps.len() < MAX_TEMPS && temps.iter().all(|temp| temp.id != id) {
+            temps.push(Workspace { id, folder, title, additional: false, temp: true });
         }
-        temps.push(Workspace { id, folder, title, additional: false, temp: true });
     }
-    r.0.is_empty().then_some(temps)
+    Some(temps)
 }
 
 /// Each folder has one row. An earlier version made one for every Terminal:

@@ -646,6 +646,9 @@ mod back;
 #[path = "projects/home.rs"]
 mod home;
 
+#[path = "projects/restart.rs"]
+mod restart;
+
 #[path = "projects/wrote.rs"]
 mod wrote;
 

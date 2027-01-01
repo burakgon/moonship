@@ -49,16 +49,20 @@ impl Data {
 
     /// Reads what follows the names: the count of the bots, which is none
     /// since 0.17, and then this. A file an earlier version wrote last ends
-    /// before it.
-    pub(super) fn read_given(&mut self, after: &[u8]) {
+    /// before it. Where it does not read it is guessed, and false is told.
+    pub(super) fn read_given(&mut self, after: &[u8]) -> bool {
         let mut r = Reader(after);
         let mut told = || {
             let n = r.u32().filter(|&bots| bots == 0).and_then(|_| r.u32())? as usize;
-            (n <= MAX_WORKSPACES).then(|| (0..n).map(|_| r.str()).collect::<Option<BTreeSet<_>>>())?
+            let id = |r: &mut Reader<'_>| r.str().filter(|id| super::super::valid_id(id));
+            (n <= MAX_WORKSPACES).then(|| (0..n).map(|_| id(&mut r)).collect::<Option<BTreeSet<_>>>())?
         };
-        self.given = told().unwrap_or_else(|| self.workspaces.iter().filter(|w| looks_given(w)).map(|w| w.id.clone()).collect());
+        let told = told();
+        let right = if told.is_some() { !zeros(r.0) } else { Reader(after).u32() != Some(0) || after.len() == 4 };
+        self.given = told.unwrap_or_else(|| self.workspaces.iter().filter(|w| looks_given(w)).map(|w| w.id.clone()).collect());
         self.keep_given();
         self.unquote();
+        right
     }
 
     /// Until 0.55 a name that the words of a task made had also a quote that
@@ -166,7 +170,7 @@ mod tests {
         data.give(&"b".repeat(32));
         let read = |bytes: &[u8]| {
             let mut read = Data { workspaces: data.workspaces.iter().filter(|w| !w.additional).cloned().collect(), ..Default::default() };
-            assert_eq!(read.decode_names(bytes), Some(false));
+            assert_eq!(read.decode_names(bytes), Some(Told::default()));
             read
         };
         let bytes = data.encode_names();

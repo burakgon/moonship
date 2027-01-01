@@ -1578,7 +1578,8 @@ The Core writes private files beside Restore in
 `$XDG_STATE_HOME/moonship` or `~/.local/state/moonship`.
 `restore.projects` holds up to 1,024 workspaces within 1 MiB.
 `restore.projects.names` holds the names of workspaces, which of them you
-gave yourself, and the workspaces that share a folder. `restore.projects.order` holds the order
+gave yourself, and the workspaces that share a folder, and is not there where
+there is nothing of these. `restore.projects.order` holds the order
 that was once given to the list by hand, and is not there where nobody
 ever did; what is added comes last in it. One of another version is left
 as it is, and the list then stands as it was added. `restore.projects.ports` holds which folder has
@@ -1631,17 +1632,31 @@ is closed. The text of no other Terminal is written to the disk.
 
 `restore.projects`, `.names`, `.order`, `.repositories` and `.ports` are
 flushed to the disk before each takes its name, and each has a copy that was
-flushed last, with `.flushed` behind the name. One that is cut short or
-empty (`.names` alone may be empty) gives way to that copy as the Core
-starts, and where there is none it begins empty. Before that the files as
-they were get a second name that ends in `.aside-1`, the next time
-`.aside-2`: the damaged one, and with the list or the names all five, as what
-has no row leaves the others. A notification says so once. They are yours to
-delete. To go back to one, copy all of them somewhere, put the file in place
-under its own name, for you alone to read (mode 600), and end the Core: the
-next one reads it, and the Terminals go on. A list that is whole and does not
-read, as one of a later version, stays as it is, and `projects` says which
-file it is.
+flushed last, with `.flushed` behind the name. Each change of the list is
+read back from what is about to be written, and one that would not come back
+as it is is refused before anything is on the disk.
+
+As the Core starts it takes all that can be read. A row that is none costs no
+other one, two workspaces of a folder by one name are told apart by a number
+behind the older one’s, and of a file that is cut short, empty, ends in
+zeros or is damaged in places everything that can still be read counts, with
+what the copy has besides. Where neither gives anything it
+begins empty. Where something of a file was lost, the files as they were get a
+second name first that ends in `.aside-1`, the next time `.aside-2`: the
+damaged one, and with the list or the names all five, as what has no row
+leaves the others. Where the disk has no room for that, what could be read
+is shown and no change of the list is made until it has. A notification says
+so once. They are yours to delete. To go
+back to one, copy all of them somewhere, put the file in place under its own
+name and end the Core: the next one reads it, and the Terminals go on. One that
+others may read, as a backup can leave it, is for you alone from then on.
+
+A whole file of a later version stays as it is, and `projects` says which
+file it is. Until it can be read nothing is written over it, and nothing is
+forgotten because the list does not name it: each tab keeps the workspace it
+belongs to, and what you marked or muted stays so. Before 0.61.1 one entry
+that could not be read had the same end, and so had two workspaces of one
+folder by the same name, which every version from 0.50.2 on could write.
 
 Work without a project is in none of these files. `list` tells of it under
 `temps`, beside `workspaces` and never in it, each folder once, with

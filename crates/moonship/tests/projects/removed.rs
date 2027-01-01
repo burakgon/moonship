@@ -56,6 +56,9 @@ impl Frame {
 pub(super) fn private(path: &Path, bytes: &[u8]) {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let _ = std::fs::DirBuilder::new().mode(0o700).create(path.parent().unwrap());
+    // A file of its own, as a rename puts it there: the copy that was flushed
+    // last is the same one by another name.
+    let _ = std::fs::remove_file(path);
     std::fs::write(path, bytes).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
@@ -161,11 +164,14 @@ fn nothing_that_follows_the_workspaces_can_keep_a_catalog_from_loading() {
         assert!([&path, &beside].iter().all(|file| copy(file).exists() == what.contains("bot")), "{what}");
         host.ok(&["shutdown"]);
     }
-    // What comes before them still has to be whole.
+    // Where a row itself ends too early, the copy flushed last has it, and the
+    // file as it was is kept.
     let mut cut = catalog().0;
     cut.truncate(cut.len() - 2);
     private(&path, &Frame(cut).file());
-    assert!(host.fails(&["projects", "list"]).contains("Cannot read Projects"));
+    let list = host.ok(&["projects", "list"]);
+    assert!(list.contains(ORBIT) && list.contains(READING), "{list}");
+    assert!(host.0.join("state/restore.projects.aside-1").exists());
 }
 
 /// Moonship was replaced, and the Core of before still runs.

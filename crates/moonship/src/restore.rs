@@ -174,7 +174,9 @@ pub(crate) fn place(partial: &Path, path: &Path) -> io::Result<()> {
 
 fn flush_file(path: &Path) -> io::Result<()> {
     #[cfg(test)]
-    steps::took("flush", path);
+    if steps::took("flush", path) {
+        return Ok(());
+    }
     match std::fs::File::open(path)?.sync_all() {
         // Some file systems, as those of other computers, flush nothing at a
         // word: a file there is as sure as it can be.
@@ -184,10 +186,12 @@ fn flush_file(path: &Path) -> io::Result<()> {
 }
 
 /// The names in a folder are the folder's own to flush.
-fn flush_folder(path: &Path) -> io::Result<()> {
+pub(crate) fn flush_folder(path: &Path) -> io::Result<()> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     #[cfg(test)]
-    steps::took("flush", folder);
+    if steps::took("flush", folder) {
+        return Ok(());
+    }
     std::fs::File::open(folder)?.sync_all()
 }
 
@@ -288,13 +292,24 @@ const LARGEST: u64 = 1 << 20;
 /// can cut the power.
 #[cfg(test)]
 pub(crate) mod steps {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::path::Path;
 
-    thread_local!(static TOOK: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) });
+    thread_local! {
+        static TOOK: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        static UNFLUSHED: Cell<bool> = const { Cell::new(false) };
+    }
 
-    pub fn took(what: &str, path: &Path) {
+    /// Notes it, and tells whether it is to be left undone.
+    pub fn took(what: &str, path: &Path) -> bool {
         TOOK.with_borrow_mut(|took| took.push(format!("{what} {}", path.file_name().unwrap_or_default().to_string_lossy())));
+        UNFLUSHED.get()
+    }
+
+    /// Waits for no disk in this thread from here on: for a test that writes
+    /// some thousand times and asks what is read, not what a power cut leaves.
+    pub fn leave_unflushed() {
+        UNFLUSHED.set(true);
     }
 
     /// Those since this was asked last.

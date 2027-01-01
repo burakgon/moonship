@@ -2687,7 +2687,11 @@
 "In %@, as a power cut can leave a file." = "%@ klasöründe; bir dosya elektrik kesintisinden sonra böyle kalabilir.";
 "Moonship goes on with the last good copy of %@: what changed after it may be missing." = "Moonship şu dosyanın son sağlam kopyasıyla devam ediyor: %@. Ondan sonra değişenler eksik olabilir.";
 "There was no good copy of %@, so it begins empty." = "Şu dosyanın sağlam bir kopyası yoktu, bu yüzden boş başlıyor: %@.";
+"There was no good copy of %@, so Moonship goes on with what could still be read of it." = "Şu dosyanın sağlam bir kopyası yoktu; Moonship dosyadan okunabilen kısımla devam ediyor: %@.";
+"In %@." = "%@ klasöründe.";
+"Moonship could not save this change to Projects, and nothing was changed. Please report it." = "Moonship bu değişikliği Projeler’e kaydedemedi ve hiçbir şey değişmedi. Lütfen bize bildirin.";
 "Add your projects again: their folders are as they were." = "Projelerinizi yeniden ekleyin: klasörleri olduğu gibi duruyor.";
+"There is no room to keep the files as they were, so nothing of Projects is changed until there is." = "Dosyaların eski hâllerini saklayacak yer yok; yer açılana kadar Projeler’de hiçbir şey değiştirilmiyor.";
 "The files as they were are kept there, with names that end in %@." = "Dosyaların eski hâlleri orada, sonu %@ olan adlarla saklanıyor.";
 "Cannot read Projects." = "Projeler okunamıyor.";
 "Check this file and your Moonship’s version: %@" = "Bu dosyayı ve Moonship’inizin sürümünü denetleyin: %@";

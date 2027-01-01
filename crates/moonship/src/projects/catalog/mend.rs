@@ -1,12 +1,14 @@
 //! What a power cut, or a disk, left of the list of projects and of the files
 //! beside it. One that lost its end, or all of it, is no reason to lock a
-//! person out: the copy that was flushed last stands in for it
-//! ([`restore::keep`]), and where there is none it is begun anew. What was
-//! there is put aside first, with the files that follow the list: a Core that
-//! goes on with an older or an empty one takes out of them what has no row.
+//! person out: what can still be read of it goes on, with what the copy that
+//! was flushed last says besides ([`restore::keep`]), and where there is
+//! neither it is begun anew. What was there is put aside first, with the files
+//! that follow the list: a Core that goes on with an older or an empty one
+//! takes out of them what has no row.
 //!
-//! A file that is whole and does not read is of another version, or somebody
-//! else's work: it stays as it is, and is named.
+//! Nor is a row that can be none a reason to have no other, whoever wrote it
+//! (ADR-0091). Only a whole file of another version stays as it is, and is
+//! named.
 use super::super::theirs;
 use super::super::tools::tilde;
 use super::*;
@@ -23,18 +25,41 @@ enum Found {
     Missing,
     Whole(Vec<u8>),
     /// Cut short, or empty where this version never leaves it so.
-    Damaged,
+    Damaged(Vec<u8>),
     /// Not Moonship's to read now, which whoever loads it sees to.
     Closed,
 }
 
-/// Whether nothing is missing at the end of file `n`. No names at all are an
-/// empty file.
+/// What goes on in the place of a file that was not as it should be.
+#[derive(Clone, Copy, PartialEq)]
+enum Fate {
+    /// Its copy, with whatever could still be read of the file itself.
+    Copied,
+    /// What could be read of it, as there is no copy.
+    Partly,
+    /// Nothing.
+    Anew,
+}
+
+/// The list as it goes on.
+#[derive(Default)]
+pub(super) struct Mended {
+    pub data: Data,
+    /// What the person is to be told.
+    pub told: Option<New>,
+    /// What is damaged could not be put aside. So it stays as it is, and is not
+    /// to be written over.
+    pub stays: bool,
+}
+
+/// Whether nothing is missing at the end of file `n`. No names at all are no
+/// file; up to 0.61.0 they were an empty one, with an empty copy beside it.
 fn whole(n: usize, bytes: &[u8]) -> bool {
     n == NAMES && bytes.is_empty() || restore::whole(bytes)
 }
 
-/// Whether file `n` can hold these bytes, by itself.
+/// Whether file `n` is of this version, by itself. Of the rows that is enough:
+/// what is wrong in one costs that one.
 fn reads(n: usize, bytes: &[u8]) -> bool {
     match n {
         LIST => Data::default().decode(bytes).is_some(),
@@ -45,10 +70,24 @@ fn reads(n: usize, bytes: &[u8]) -> bool {
     }
 }
 
-/// Whether the names belong to the list: no two rows are one.
-fn agree(list: &[u8], names: &[u8]) -> bool {
-    let mut data = Data::default();
-    (list.is_empty() || data.decode(list).is_some()) && data.decode_names(names).is_some()
+/// Adds the rows that file `n` has, or their names, to those there are.
+fn take(data: &mut Data, n: usize, bytes: &[u8]) -> Option<Told> {
+    if n == LIST {
+        return data.decode(bytes);
+    }
+    let given = std::mem::take(&mut data.given);
+    let told = data.decode_names(bytes);
+    data.given.extend(given);
+    told
+}
+
+/// A file that others may read is the person's all the same, as one that came
+/// from another computer or out of a backup: it is theirs alone from now on.
+fn close(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if path.symlink_metadata().is_ok_and(|meta| meta.is_file() && meta.uid() == crate::sys::uid() && meta.mode() & 0o077 != 0) {
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
 }
 
 /// From 0.50 to 0.54 the list of the person's repositories on GitHub was kept
@@ -64,7 +103,7 @@ pub(super) fn clear_theirs(list: &Path) -> bool {
     if is(&path) {
         any = true;
         let flushed = read_private(&beside(&path, restore::FLUSHED), MAX_BYTES).ok().flatten().filter(|bytes| reads(REPOSITORIES, bytes));
-        if let Err(e) = begin(REPOSITORIES, &path, flushed.as_deref()) {
+        if let Err(e) = begin(&path, flushed.as_deref()) {
             eprintln!("moonship: the repositories of the projects are not put right: {e}");
         }
     }
@@ -76,86 +115,102 @@ pub(super) fn clear_theirs(list: &Path) -> bool {
     any
 }
 
-/// Has the files of the list at `list` read, and on the disk for sure. What to
-/// tell the person, where any was not whole, or the file that keeps the list
-/// from being read: then nothing was changed.
-pub(super) fn mend(list: &Path) -> Result<Option<New>, PathBuf> {
+/// Has the files of the list at `list` read, and on the disk for sure: the rows
+/// they have, and what to tell the person where any is not as it was. Or the
+/// file that keeps the list from being read: then nothing was changed.
+pub(super) fn mend(list: &Path) -> Result<Mended, PathBuf> {
     let paths = FILES.map(|ending| beside(list, ending));
+    let flushed = |n: usize| read_private(&beside(&paths[n], restore::FLUSHED), MAX_BYTES).ok().flatten().filter(|bytes| whole(n, bytes) && reads(n, bytes));
     let mut found = Vec::with_capacity(FILES.len());
     for (n, path) in paths.iter().enumerate() {
+        [path.clone(), beside(path, restore::FLUSHED)].iter().for_each(|path| close(path));
         found.push(match read_private(path, MAX_BYTES) {
             Ok(None) => Found::Missing,
-            Ok(Some(bytes)) if !whole(n, &bytes) => Found::Damaged,
+            Ok(Some(bytes)) if !whole(n, &bytes) || bytes.is_empty() && flushed(n).is_some_and(|copy| !copy.is_empty()) => Found::Damaged(bytes),
             Ok(Some(bytes)) if n > NAMES || reads(n, &bytes) => Found::Whole(bytes),
             Err(_) if n > NAMES => Found::Closed,
             _ => return Err(path.clone()),
         });
     }
-    let flushed = |n: usize| read_private(&beside(&paths[n], restore::FLUSHED), MAX_BYTES).ok().flatten().filter(|bytes| whole(n, bytes) && reads(n, bytes));
-    // What takes the place of each damaged one: its copy, or nothing.
-    let mut instead: BTreeMap<usize, Option<Vec<u8>>> = (0..FILES.len()).filter(|n| matches!(found[*n], Found::Damaged)).map(|n| (n, flushed(n))).collect();
-    let rows = match (&found[LIST], instead.get(&LIST)) {
-        (Found::Whole(bytes), _) | (_, Some(Some(bytes))) => bytes.clone(),
-        _ => Vec::new(),
-    };
-    match &found[NAMES] {
-        Found::Whole(names) if !agree(&rows, names) => {
-            if !instead.contains_key(&LIST) {
-                return Err(paths[NAMES].clone());
+    let mut fates: BTreeMap<usize, Fate> = BTreeMap::new();
+    let (mut data, mut righted) = (Data::default(), false);
+    for n in [LIST, NAMES] {
+        let (bytes, damaged) = match &found[n] {
+            Found::Whole(bytes) => (bytes, false),
+            Found::Damaged(bytes) => (bytes, true),
+            _ => continue,
+        };
+        let before = data.clone();
+        let told = take(&mut data, n, bytes).unwrap_or(Told { cut: true, ..Told::default() });
+        if told.bots && !damaged {
+            keep_bots(&paths[n], bytes);
+        }
+        righted |= told.righted;
+        if !damaged && told.all() {
+            continue;
+        }
+        let fate = match flushed(n).filter(|copy| damaged || copy != bytes) {
+            Some(copy) => {
+                // Of a file that is cut it is guessed who gave the names.
+                if told.cut {
+                    data.given.clear();
+                }
+                take(&mut data, n, &copy);
+                Fate::Copied
             }
-            // Newer than the list that is gone on with.
-            instead.insert(NAMES, flushed(NAMES).filter(|names| agree(&rows, names)));
-        }
-        Found::Damaged => {
-            instead.entry(NAMES).and_modify(|copy| *copy = copy.take().filter(|names| agree(&rows, names)));
-        }
-        _ => {}
+            None if data == before => Fate::Anew,
+            None => Fate::Partly,
+        };
+        fates.insert(n, fate);
     }
+    data.name_nameless();
+    let copies: BTreeMap<usize, Option<Vec<u8>>> = (NAMES + 1..FILES.len()).filter(|n| matches!(found[*n], Found::Damaged(_))).map(|n| (n, flushed(n))).collect();
+    fates.extend(copies.iter().map(|(n, copy)| (*n, if copy.is_some() { Fate::Copied } else { Fate::Anew })));
     // A list that somebody took away is none, and what is beside it is kept
     // for whoever wants it back.
     let holds = |n: usize| matches!(&found[n], Found::Whole(bytes) if holds(n, bytes));
-    let away = matches!(found[LIST], Found::Missing) && (2..FILES.len()).any(holds);
-    let fewer = away || instead.keys().any(|n| *n <= NAMES);
+    let away = matches!(found[LIST], Found::Missing) && (NAMES + 1..FILES.len()).any(holds);
+    let fewer = away || fates.keys().any(|n| *n <= NAMES);
     let mut aside: Vec<PathBuf> = Vec::new();
     for (n, path) in paths.iter().enumerate() {
-        if fewer || instead.contains_key(&n) {
+        if fewer || fates.contains_key(&n) {
             aside.push(path.clone());
         }
         // A copy that is of no use here may be to somebody.
-        if instead.get(&n).is_some_and(Option::is_none) {
+        if fates.get(&n).is_some_and(|fate| *fate != Fate::Copied) {
             aside.push(beside(path, restore::FLUSHED));
         }
     }
     aside.retain(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_file()));
-    let mut told = None;
-    if !aside.is_empty() {
-        let stands = put_aside(list, &aside).and_then(|ending| {
-            // The rows last: until they are there, the next start does it all
-            // again.
-            instead.iter().rev().try_for_each(|(&n, bytes)| begin(n, &paths[n], bytes.as_deref()))?;
-            // From here on it is there, and holds none.
-            if away {
-                begin(LIST, &paths[LIST], None)?;
-            }
-            Ok(ending)
-        });
-        match stands {
-            Ok(ending) => told = (!instead.is_empty()).then(|| says(&paths, &instead, &ending)),
-            Err(e) => {
-                eprintln!("moonship: the files of Projects are not put right: {e}");
-                if let Some(n) = instead.keys().find(|n| **n <= NAMES) {
-                    return Err(paths[*n].clone());
-                }
-            }
+    let put = if aside.is_empty() { Ok(String::new()) } else { put_aside(list, &aside) };
+    let cut = found.iter().any(|found| matches!(found, Found::Damaged(_)));
+    let told = (!fates.is_empty()).then(|| says(&paths, &fates, cut, put.as_deref().ok()));
+    let stays = put.is_err();
+    let stands = put.and_then(|_| {
+        copies.iter().rev().try_for_each(|(&n, copy)| begin(&paths[n], copy.as_deref()))?;
+        // The rows last: until they are there, the next start does it all
+        // again. Two works that had one name have one each without a word.
+        if fewer || righted {
+            begin(&paths[NAMES], Some(&data.encode_names()))?;
         }
+        // From here on it is there, and holds none where it was away.
+        if fewer {
+            begin(&paths[LIST], Some(&data.encode()))?;
+        }
+        Ok(())
+    });
+    if let Err(e) = stands {
+        // What is known of them goes on all the same: a disk that is full, or
+        // that nobody can write, keeps nobody from their projects.
+        eprintln!("moonship: the files of Projects are not put right: {e}");
     }
     for (n, path) in paths.iter().enumerate() {
-        if matches!(found[n], Found::Whole(_)) && !instead.contains_key(&n) {
+        if matches!(found[n], Found::Whole(_)) && !fates.contains_key(&n) {
             // Where the disk is full it is tried at the next start.
             let _ = restore::secure(path);
         }
     }
-    Ok(told)
+    Ok(Mended { data, told, stays })
 }
 
 /// Whether a file that follows the rows says anything of any.
@@ -167,57 +222,69 @@ fn holds(n: usize, bytes: &[u8]) -> bool {
     }
 }
 
-/// Puts what goes on in the place of file `n`.
-fn begin(n: usize, path: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
-    match bytes {
-        Some(bytes) => restore::keep(path, bytes),
-        None if n == LIST => restore::keep(path, &Data::default().encode()),
-        None if n == NAMES => restore::keep(path, b""),
-        // The others are not there until they hold something.
-        None => [beside(path, restore::FLUSHED), path.to_owned()].iter().try_for_each(|path| match std::fs::remove_file(path) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        }),
+/// Puts what goes on in the place of the file at `path`. What holds nothing is
+/// no file, as it is before it holds something: an empty one is what a power
+/// cut leaves. Its copy goes first, so that it is never there alone.
+pub(super) fn begin(path: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
+    if let Some(bytes) = bytes.filter(|bytes| !bytes.is_empty()) {
+        return restore::keep(path, bytes);
     }
+    for path in [beside(path, restore::FLUSHED), path.to_owned()] {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    // It is gone for everybody, and can no more be said to be there.
+    let _ = restore::flush_folder(path);
+    Ok(())
 }
 
 /// Gives each of these files another name beside its own, with one ending
-/// for all of them, which is told. Nothing writes into a file that has its
-/// name: a new one takes the name.
+/// for all of them, which is told, or none of them. Nothing writes into a file
+/// that has its name: a new one takes the name.
 fn put_aside(list: &Path, files: &[PathBuf]) -> io::Result<String> {
     let taken = |ending: &str| FILES.iter().flat_map(|file| [(*file).to_owned(), format!("{file}{}", restore::FLUSHED)]).any(|file| beside(list, &format!("{file}{ending}")).symlink_metadata().is_ok());
     let ending = (1u32..).map(|n| format!(".aside-{n}")).find(|ending| !taken(ending)).unwrap_or_default();
-    for file in files {
-        let to = beside(file, &ending);
-        // Not every file system gives a file two names.
-        std::fs::hard_link(file, &to).or_else(|_| std::fs::copy(file, &to).map(drop))?;
+    // Not every file system gives a file two names.
+    let put = |file: &PathBuf| std::fs::hard_link(file, beside(file, &ending)).or_else(|_| std::fs::copy(file, beside(file, &ending)).map(drop));
+    if let Err(e) = files.iter().try_for_each(put) {
+        files.iter().for_each(|file| drop(std::fs::remove_file(beside(file, &ending))));
+        return Err(e);
     }
     Ok(ending)
 }
 
-/// What a person is told of it, once: the files are whole from here on.
-fn says(paths: &[PathBuf], instead: &BTreeMap<usize, Option<Vec<u8>>>, ending: &str) -> New {
-    let named = |anew: bool| {
-        let names: Vec<_> = instead.iter().filter(|(_, bytes)| bytes.is_none() == anew).filter_map(|(n, _)| paths[*n].file_name()?.to_str()).collect();
+/// What a person is told of it, once: the files are whole from here on, or as
+/// they were where none of them could be put aside. `cut` is whether one of them
+/// had lost its end.
+fn says(paths: &[PathBuf], fates: &BTreeMap<usize, Fate>, cut: bool, ending: Option<&str>) -> New {
+    let named = |of: Fate| {
+        let names: Vec<_> = fates.iter().filter(|(_, fate)| **fate == of).filter_map(|(n, _)| paths[*n].file_name()?.to_str()).collect();
         names.join(", ")
     };
-    let (copied, anew) = (named(false), named(true));
-    let title = if instead.contains_key(&LIST) { "The list of projects was damaged" } else { "What is kept of your projects was damaged" };
+    let (copied, partly, anew) = (named(Fate::Copied), named(Fate::Partly), named(Fate::Anew));
+    let title = if fates.contains_key(&LIST) { "The list of projects was damaged" } else { "What is kept of your projects was damaged" };
     let folder = paths[LIST].parent().map(tilde).unwrap_or_default();
-    let mut body = format!("In {folder}, as a power cut can leave a file.");
+    let mut body = format!("In {folder}{}.", if cut { ", as a power cut can leave a file" } else { "" });
     if !copied.is_empty() {
         body += &format!(" Moonship goes on with the last good copy of {copied}: what changed after it may be missing.");
+    }
+    if !partly.is_empty() {
+        body += &format!(" There was no good copy of {partly}, so Moonship goes on with what could still be read of it.");
     }
     if !anew.is_empty() {
         body += &format!(" There was no good copy of {anew}, so it begins empty.");
     }
-    if instead.get(&LIST).is_some_and(Option::is_none) {
+    if fates.get(&LIST) == Some(&Fate::Anew) {
         body += " Add your projects again: their folders are as they were.";
     }
-    body += &format!(" The files as they were are kept there, with names that end in {ending}.");
+    match ending {
+        Some(ending) => body += &format!(" The files as they were are kept there, with names that end in {ending}."),
+        None => body += " There is no room to keep the files as they were, so nothing of Projects is changed until there is.",
+    }
     New::new(Kind::Failed, title).body(body).key(DAMAGED)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -403,8 +470,275 @@ mod tests {
         }
     }
 
+    /// A file of the names, as it lies there once it was flushed.
+    fn names_are(lab: &Path, bytes: &[u8]) {
+        for file in [".names.flushed", ".names"] {
+            private(&at(lab, file), bytes);
+        }
+    }
+
+    fn called(catalog: &Catalog) -> Vec<(char, &str)> {
+        catalog.data.workspaces.iter().filter(|w| w.additional).filter_map(|w| Some((w.id.chars().next()?, w.title.as_str()))).collect()
+    }
+
+    fn work(id: char, title: &str) -> Workspace {
+        Workspace { temp: false, additional: true, ..row(id, "/work/orbit", title) }
+    }
+
+    /// From 0.50.2 to 0.61.0 new work that took the name of closed work in its
+    /// folder was written beside it by that name. No Core read such a file at
+    /// its next start, after a restart or an update, and every project was gone
+    /// (1 January 2027).
     #[test]
-    fn a_whole_file_that_does_not_read_is_named_and_nothing_is_touched() {
+    fn two_works_by_one_name_cost_nobody_a_project_and_the_one_before_has_a_number() {
+        let lab = of_a_person("mend-twice");
+        let twice = Data { workspaces: vec![work('c', "Review"), work('d', "review"), work('e', "Review 2"), work('f', "Review")], given: [id('d')].into() };
+        names_are(&lab, &twice.encode_names());
+        for _ in 0..2 {
+            let catalog = opened(&lab);
+            assert!(catalog.mended.is_none() && !catalog.is_unread() && asides(&lab) == 0, "{:?}", catalog.mended);
+            assert_eq!(ids(&catalog), ['a', 'b', 'c', 'd', 'e', 'f']);
+            assert_eq!(called(&catalog), [('c', "Review 4"), ('d', "review 3"), ('e', "Review 2"), ('f', "Review")]);
+            assert!(catalog.data.given == [id('d')].into());
+            // Written at once, so that a version of before reads it as well.
+            assert_eq!((held(&lab, ".names"), held(&lab, ".names.flushed")), (Some(catalog.data.encode_names()), Some(catalog.data.encode_names())));
+            assert!(catalog.data.comes_back(&catalog.data.encode(), &catalog.data.encode_names()));
+        }
+        // The longest name there can be has room for its number.
+        let long = "ş".repeat(super::super::super::TITLE_MAX / 2);
+        names_are(&lab, &Data { workspaces: vec![work('c', &long), work('d', &long)], given: BTreeSet::new() }.encode_names());
+        let catalog = opened(&lab);
+        let named = called(&catalog);
+        assert!(named[0].1.ends_with("ş 2") && named[1].1 == long && named.iter().all(|(_, title)| super::super::super::valid_title(title)), "{named:?}");
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// Whatever can be wrong with a row, in either file: it is left out, or has
+    /// another name, and every other is there.
+    #[test]
+    fn a_row_that_can_be_none_costs_no_other() {
+        let own = |id: char, folder: &str| Workspace { temp: false, ..row(id, folder, "") };
+        let named = |id: char, folder: &str, title: &str| Workspace { temp: false, ..row(id, folder, title) };
+        let other = |id: &str| Workspace { id: id.into(), ..own('e', "/work/other") };
+        let rows = [
+            vec![own('e', "work/other")],
+            vec![own('e', "")],
+            vec![own('e', "/work/other\n")],
+            vec![own('e', "/work/orbit")],
+            vec![own('a', "/work/other")],
+            vec![other("")],
+            vec![other("not an id at all")],
+            vec![own('e', &"/work".repeat(1000))],
+            (0..MAX_WORKSPACES).map(|n| Workspace { id: format!("{n:032x}"), ..own('e', &format!("/work/{n}")) }).collect(),
+        ];
+        for (case, wrong) in rows.into_iter().enumerate() {
+            let lab = of_a_person("mend-row");
+            let mut all = vec![own('a', "/work/orbit")];
+            all.extend(wrong);
+            all.push(own('b', "/work/orbit-fix"));
+            let list = Data { workspaces: all, given: BTreeSet::new() }.encode();
+            [".flushed", ""].iter().for_each(|file| private(&at(&lab, file), &list));
+            let catalog = opened(&lab);
+            let told = catalog.mended.as_ref().unwrap_or_else(|| panic!("nothing said in case {case}"));
+            assert!(told.body.contains("goes on with what could still be read of it") && !told.body.contains("power cut"), "{told:?}");
+            assert!(ids(&catalog).starts_with(&['a']) && held(&lab, ".aside-1") == Some(list), "case {case}: {:?}", ids(&catalog));
+            // Of more than there can be the last are left out.
+            assert!(case == 8 && catalog.data.workspaces.len() == MAX_WORKSPACES || ids(&catalog) == ['a', 'b', 'c'], "case {case}: {:?}", ids(&catalog));
+            // It is said once.
+            let next = opened(&lab);
+            assert!(next.mended.is_none() && next.data == catalog.data, "case {case}");
+            std::fs::remove_dir_all(lab).unwrap();
+        }
+        for (case, (wrong, kept)) in [
+            (vec![work('e', "")], "cde"),
+            (vec![work('e', " Review")], "cde"),
+            (vec![work('e', "Two\nlines")], "cde"),
+            (vec![work('e', &"long".repeat(200))], "cde"),
+            (vec![Workspace { folder: "orbit".into(), ..work('e', "Notes") }], "cd"),
+            (vec![Workspace { id: "x".into(), ..work('e', "Notes") }], "cd"),
+            (vec![work('a', "Notes")], "cd"),
+            (vec![named('a', "/work/orbit", " ")], "cd"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let lab = of_a_person("mend-name");
+            let mut all = vec![work('c', "Review")];
+            all.extend(wrong);
+            all.push(work('d', "Later"));
+            names_are(&lab, &Data { workspaces: all, given: BTreeSet::new() }.encode_names());
+            let catalog = opened(&lab);
+            assert!(catalog.mended.is_some(), "nothing said in case {case}");
+            let mut there: Vec<char> = called(&catalog).into_iter().map(|(id, _)| id).collect();
+            there.sort_unstable();
+            assert_eq!((there.into_iter().collect::<String>(), &ids(&catalog)[..2]), (kept.to_owned(), &['a', 'b'][..]), "case {case}");
+            let next = opened(&lab);
+            assert!(next.mended.is_none() && next.data == catalog.data, "case {case}");
+            std::fs::remove_dir_all(lab).unwrap();
+        }
+    }
+
+    /// However much of either file is there, and whichever byte of it is another
+    /// one: a person has what stands before, and with the copy beside it all.
+    #[test]
+    fn no_damage_at_any_place_locks_anybody_out() {
+        restore::steps::leave_unflushed();
+        let lab = of_a_person("mend-any");
+        let whole = FILES.map(|file| held(&lab, file).unwrap());
+        let as_it_was = |copies: bool| {
+            for (file, bytes) in FILES.iter().zip(&whole) {
+                private(&at(&lab, file), bytes);
+                let copy = at(&lab, &format!("{file}.flushed"));
+                if copies { private(&copy, bytes) } else { let _ = std::fs::remove_file(copy); }
+            }
+        };
+        for n in [LIST, NAMES] {
+            for (at_byte, was) in whole[n].iter().enumerate() {
+                for copies in [true, false] {
+                    let (mut another, mut zeros) = (whole[n].clone(), whole[n].clone());
+                    another[at_byte] = was ^ 0x55;
+                    zeros[at_byte..].fill(0);
+                    for (how, left) in [another, whole[n][..at_byte].to_vec(), zeros].into_iter().enumerate() {
+                        as_it_was(copies);
+                        private(&at(&lab, FILES[n]), &left);
+                        let catalog = opened(&lab);
+                        // The version is the fifth, and another one is left alone.
+                        if left != whole[n] && left.get(4).is_some_and(|version| *version != whole[n][4]) && restore::whole(&left) {
+                            assert!(catalog.is_unread() && asides(&lab) == 0);
+                            continue;
+                        }
+                        assert!(!catalog.is_unread(), "{:?} byte {at_byte}", FILES[n]);
+                        let rows = ids(&catalog);
+                        assert!(!copies || rows.len() >= 3, "{:?} byte {at_byte}: {rows:?}", FILES[n]);
+                        // Zeros can be no name of anything, and so add none.
+                        assert!(!copies || how != 2 || rows == ['a', 'b', 'c'] && called(&catalog) == [('c', "Review")], "{:?} zeros from {at_byte}: {rows:?}", FILES[n]);
+                        assert!(n == LIST || rows.starts_with(&['a', 'b']), "{:?} byte {at_byte}: {rows:?}", FILES[n]);
+                        assert!(catalog.data.comes_back(&catalog.data.encode(), &catalog.data.encode_names()));
+                        for file in std::fs::read_dir(&lab).unwrap().flatten().filter(|file| file.file_name().to_string_lossy().contains(".aside-")) {
+                            std::fs::remove_file(file.path()).unwrap();
+                        }
+                    }
+                }
+            }
+        }
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// A file that came back out of a backup is often for everybody to read.
+    #[test]
+    fn a_list_that_others_may_read_is_the_persons_all_the_same() {
+        let lab = of_a_person("mend-open");
+        for file in FILES {
+            let whole = held(&lab, file).unwrap();
+            private(&at(&lab, &format!("{file}.flushed")), &whole);
+            private(&at(&lab, file), if file == ".names" { &whole[..whole.len() - 1] } else { &whole });
+            [".flushed", ""].iter().for_each(|copy| std::fs::set_permissions(at(&lab, &format!("{file}{copy}")), std::fs::Permissions::from_mode(0o664)).unwrap());
+        }
+        assert_eq!(ids(&opened(&lab)), ['a', 'b', 'c']);
+        is_as_it_was(&lab);
+        assert!(FILES.iter().all(|file| at(&lab, file).metadata().unwrap().mode() & 0o777 == 0o600));
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// Where nothing can be written what can be read goes on, and the next start
+    /// does the rest.
+    #[test]
+    fn a_damaged_list_in_a_folder_that_takes_nothing_is_read_all_the_same() {
+        let lab = of_a_person("mend-full");
+        let whole = held(&lab, ".names").unwrap();
+        private(&at(&lab, ".names"), &whole[..whole.len() - 1]);
+        std::fs::set_permissions(&lab, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let mut catalog = opened(&lab);
+        assert!(!catalog.is_unread() && ids(&catalog) == ['a', 'b', 'c'], "{:?}", ids(&catalog));
+        // It is said, and no change is made of what is damaged, nor of what
+        // follows the rows, until it can be put aside.
+        assert!(catalog.take_mended().is_some_and(|told| told.body.ends_with("nothing of Projects is changed until there is.")));
+        assert_eq!(catalog.put(id('d'), "/work/notes", "", false, None), Err(STORAGE.into()));
+        assert!(ids(&catalog) == ['a', 'b', 'c'] && catalog.ports.tens().is_empty() && asides(&lab) == 0);
+        std::fs::set_permissions(&lab, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(opened(&lab).mended.is_some() && held(&lab, ".names") == Some(whole.clone()));
+        // The same with one that runs on: its next change does it.
+        private(&at(&lab, ".names"), &whole[..whole.len() - 1]);
+        std::fs::set_permissions(&lab, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let mut catalog = opened(&lab);
+        std::fs::set_permissions(&lab, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(catalog.stays);
+        catalog.put(id('d'), "/work/notes", "", false, None).unwrap();
+        assert!(!catalog.stays && catalog.ports.tens().len() == 1 && held(&lab, ".names.aside-2").is_some_and(|aside| aside.len() == whole.len() - 1));
+        let next = opened(&lab);
+        assert!(next.mended.is_none() && ids(&next) == ['a', 'b', 'd', 'c'] && next.ports.tens().len() == 1, "{:?}", ids(&next));
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// The last name that is forgotten takes the file along, its copy first: a
+    /// power cut in between leaves all as it was, and never the copy alone,
+    /// which would bring back what is forgotten and say that it was damaged.
+    #[test]
+    fn what_was_forgotten_last_does_not_come_back() {
+        let lab = of_a_person("mend-forgotten");
+        let (names, mut catalog) = (held(&lab, ".names").unwrap(), opened(&lab));
+        restore::steps::taken();
+        let mut data = catalog.data.clone();
+        data.workspaces.retain(|w| w.id != id('c'));
+        catalog.save(data).unwrap();
+        assert!(held(&lab, ".names").is_none() && held(&lab, ".names.flushed").is_none());
+        let folder = format!("flush {}", lab.file_name().unwrap().to_string_lossy());
+        assert!(restore::steps::taken().contains(&folder));
+        let next = opened(&lab);
+        assert!(next.mended.is_none() && ids(&next) == ['a', 'b']);
+        private(&at(&lab, ".names"), &names);
+        let next = opened(&lab);
+        assert!(next.mended.is_none() && ids(&next) == ['a', 'b', 'c']);
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// Who gave a name is at the end of the file, which is lost first. What is
+    /// guessed in its place is not kept beside what the copy knows.
+    #[test]
+    fn of_a_file_that_is_cut_the_copy_says_who_gave_the_names() {
+        let lab = of_a_person("mend-given");
+        // By how it looks a person gave it, and nobody did.
+        let rows = vec![work('c', "Notes: read again"), work('d', "Later")];
+        let data = Data { workspaces: rows, given: [id('d')].into() };
+        names_are(&lab, &data.encode_names());
+        assert!(opened(&lab).data.given == [id('d')].into());
+        let whole = held(&lab, ".names").unwrap();
+        for cut in [1, 20, 41, 60] {
+            private(&at(&lab, ".names"), &whole[..whole.len() - cut]);
+            let catalog = opened(&lab);
+            assert!(catalog.mended.is_some() && catalog.data.given == [id('d')].into(), "{cut}: {:?}", catalog.data.given);
+        }
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    /// The next Core reads what was written and nothing else, when it is too
+    /// late to write it better.
+    #[test]
+    fn what_would_not_be_read_again_is_not_written() {
+        let lab = of_a_person("mend-never");
+        let before = FILES.map(|file| held(&lab, file));
+        let mut catalog = opened(&lab);
+        for wrong in [Workspace { temp: false, ..row('d', "notes", "") }, Workspace { id: "d".into(), ..work('d', "Notes") }, work('d', " Notes"), work('a', "Notes")] {
+            let mut data = catalog.data.clone();
+            data.workspaces.push(wrong);
+            assert_eq!(catalog.save(data), Err(UNREAD_AGAIN.into()));
+        }
+        assert!(ids(&catalog) == ['a', 'b', 'c'] && before == FILES.map(|file| held(&lab, file)));
+        // A name that closed work has is free, for new work and for what gets
+        // another one: whichever stands first in the list.
+        catalog.put(id('d'), "/work/orbit", "Review", true, None).unwrap();
+        assert_eq!(called(&catalog), [('c', "Review 2"), ('d', "Review")]);
+        catalog.data.one_name_each(None);
+        let mut data = catalog.data.clone();
+        data.workspaces[2].title = "review".into();
+        data.one_name_each(Some(&id('c')));
+        catalog.save(data).unwrap();
+        assert_eq!(called(&opened(&lab)), [('c', "review"), ('d', "Review 2")]);
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
+    #[test]
+    fn a_whole_file_of_another_version_is_named_and_nothing_is_touched() {
         for (file, damaged) in [("", ".names"), (".names", ""), (".names", ".ports")] {
             let lab = of_a_person("mend-other");
             let mut other = held(&lab, file).unwrap();

@@ -1,0 +1,29 @@
+# A list is read as leniently as it can be, and nothing is written that would not be read
+
+On the first day of 2027 a Mac was restarted as usual, and Moonship came up without a single project: “Cannot read Projects. Check this file and your Moonship’s version.” The files were whole and of the right version. Two works of one folder had one name in them. Since 0.50.2 the name of closed work could be given again, while the closed work kept its row, and the reader took a file with two works of one name for one that is not ours and refused all of it. Nothing was lost, but nothing could be reached either, the message named a cause that was none, and no press led out. Everybody who had ever closed work and called other work the same way had such a file, and would have seen this at the next restart or update.
+
+Three things had to come together. The program wrote what it did not read. The reader gave up everything for one thing it did not like. And what runs for weeks never reads its own files: a Core holds the list in memory from its start on, so the fault waited, unseen by every test that did not end the Core, for a restart.
+
+So these hold for the list of projects from now on, and for every file that Moonship keeps of a person's things as it is brought to them:
+
+- **The reader is never stricter than the writer.** What reads a file asks of each row only whether it can be a row at all. Whether two works should have one name is a question for the one who gives the name.
+- **One bad row costs at most that row.** The others go on. A name that is none is “Folder”, of a name given twice the one that stands first in the list, the older one, gets a number, and what cannot be told at all is left out, with the file kept beside it as it was.
+- **Of a damaged file all is taken that can be read,** and the copy that was flushed last (ADR-0061) gives what it has besides. Before, that copy took the place of the file, with all that had been added since. The file is put aside first, as it was. Where there is no room for that, what could be read is shown, and nothing is changed until there is.
+- **Nothing is written that does not read back.** Each change of the list is read again from the bytes that are to be written, by the same reader, and compared, before any of it is on the disk. Where it is not the same the change is refused in plain words, and the list stays as it was: a fault in Moonship costs one press, and never the list.
+- **What cannot be read is for now.** Only a whole file of a later version, or one the system does not hand out, is not read today. Then nothing is written over it, and nothing else is thrown away because the list does not name it: tabs keep the work they belong to, and what was marked done or muted stays so.
+- **A test that changes what is kept ends the Core behind it** and compares what the next one says. A restart is the only reader of these files, so nothing counts as tried without one.
+
+## Considered options
+
+- **Forbid the name again,** as before 0.50.2. The files that are out there stay unreadable, and the next rule of this kind does the same again.
+- **Forget closed work at once,** so that no two rows meet. Closed work can be opened again from its conversation and keeps its numbers and its place for that.
+- **Ask the person** whether the last good copy should be used. They cannot know, and everything that is asked at a start stands between a person and their work.
+- **Put checksums behind each row.** It tells that a row is damaged, which the reader sees as well, and nothing here was damaged.
+- **This one** (chosen).
+
+## Consequences
+
+- A version before this one still refuses a file with two works of one name. This one writes such a file right at its first start, so that going back is possible afterwards.
+- Two works that were called the same differ by a number after the first start, as “Notes” and “Notes 2”. The one that stands first gets it, which is the closed one, unless the other was there before and was named anew since.
+- Each change of the list is encoded and read once more in memory. In a build without optimizations that takes 0.3 ms for 42 works and 6 ms for 1,024, the most there can be.
+- A row that Moonship cannot read is not in sight and is said once, with the name of the file that has it. Before, one saw that something was wrong as nothing was there.

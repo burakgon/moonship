@@ -558,6 +558,9 @@ impl Core {
     /// What was deleted or closed is forgotten.
     pub(super) fn forget_gone(&mut self) {
         let (projects, terminals) = (&self.projects, &self.terminals);
+        if projects.is_unread() {
+            return;
+        }
         self.list.rows.forget(|ws| projects.contains(ws), |id| terminals.contains_key(&id), |root| projects.has_project(root));
         self.list.catalog = projects.revision();
     }

@@ -96,8 +96,17 @@ fn a_write_that_fails_halfway_leaves_every_workspace_its_name() {
     };
     assert_eq!(fails("restore.projects", &["projects", "forget", review]), list);
     assert_eq!(fails("restore.projects.names", &["projects", "share", &main, "Reading list"]), list);
+    host.ok(&["projects", "share", &main, "Reading list"]);
+    host.ok(&["close", "2"]);
     let gone = fails("restore.projects.names", &["projects", "forget", review]);
     assert!(!gone.contains(review) && gone.contains(&main), "{gone}");
+    // Without any name left there is no file, which needs no room.
+    let reading = named(&gone, "Reading list").to_owned();
+    host.ok(&["projects", "forget", &reading]);
+    assert!(["", ".flushed"].iter().all(|copy| !host.0.join(format!("state/restore.projects.names{copy}")).exists()));
+    host.ok(&["handoff"]);
+    let last = host.ok(&["projects", "list"]);
+    assert!(last.contains(&main) && !last.contains("Reading list") && !last.contains(review), "{last}");
 }
 
 #[test]
@@ -600,28 +609,35 @@ fn a_list_that_a_power_cut_left_empty_is_begun_anew_and_that_is_said_once() {
 }
 
 #[test]
-fn insecure_project_state_is_refused_without_rewriting_it_or_blocking_shells() {
+fn project_state_that_does_not_read_is_left_alone_and_blocks_no_shells() {
     use std::os::unix::fs::PermissionsExt;
     let host = Host::new();
     let saved = host.ok(&["projects", "add", host.0.to_str().unwrap()]);
     host.ok(&["shutdown"]);
     let path = host.0.join("state/restore.projects");
     let bytes = std::fs::read(&path).unwrap();
-    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    let of = |mode| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    assert_eq!(mode(), 0o600);
+    of(0o000);
     let refused = host.fails(&["projects", "list"]);
     assert!(refused.contains("Cannot read Projects") && refused.contains("restore.projects"), "{refused}");
     host.ok(&["open", "--", "sh"]);
     host.ok(&["write", "1", "echo still-''running\r"]);
     until(|| host.ok(&["read", "1"]).contains("still-running"));
     host.ok(&["shutdown"]);
+    // One that others may read is the person's all the same, and theirs alone
+    // from then on.
+    of(0o644);
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(host.ok(&["projects", "list"]), saved);
+    assert_eq!((mode(), std::fs::read(&path).unwrap()), (0o600, bytes));
 }
 
+/// A change goes to the one row that has the id. What stands behind it by the
+/// same id or for the same folder is left out, and the file as it was is kept.
 #[test]
-fn ambiguous_saved_workspace_identities_never_receive_changes() {
+fn a_row_by_the_id_or_the_folder_of_another_receives_no_change_and_costs_nobody_the_list() {
     let host = Host::new();
     for name in ["First", "Other"] {
         std::fs::create_dir(host.0.join(name)).unwrap();
@@ -633,16 +649,26 @@ fn ambiguous_saved_workspace_identities_never_receive_changes() {
     host.ok(&["shutdown"]);
     let path = host.0.join("state/restore.projects");
     let original = std::fs::read(&path).unwrap();
-    for (from, to) in [(other, first), ("Other", "First")] {
+    let put = |bytes: &[u8]| {
+        // No copy of it knows better.
+        for file in [&path, &host.0.join("state/restore.projects.flushed")] {
+            let _ = std::fs::remove_file(file);
+            std::fs::write(file, bytes).unwrap();
+        }
+    };
+    for (n, (from, to)) in [(other, first), ("Other", "First")].into_iter().enumerate() {
         let mut damaged = original.clone();
         let at = damaged.windows(from.len()).position(|chunk| chunk == from.as_bytes()).unwrap();
         damaged[at..at + from.len()].copy_from_slice(to.as_bytes());
-        std::fs::write(&path, &damaged).unwrap();
-        assert!(host.fails(&["projects", "forget", first]).contains("Cannot read Projects"));
+        put(&damaged);
+        let list = host.ok(&["projects", "list"]);
+        assert!(list.contains(first) && !list.contains(other) && list.matches(r#""folder":"#).count() == 1, "{list}");
+        assert_eq!(std::fs::read(host.0.join(format!("state/restore.projects.aside-{}", n + 1))).unwrap(), damaged);
+        host.ok(&["projects", "forget", first]);
+        assert!(!host.ok(&["projects", "list"]).contains(first));
         host.ok(&["shutdown"]);
-        assert_eq!(std::fs::read(&path).unwrap(), damaged);
     }
-    std::fs::write(&path, original).unwrap();
+    put(&original);
     assert_eq!(host.ok(&["projects", "list"]), saved);
 }
 

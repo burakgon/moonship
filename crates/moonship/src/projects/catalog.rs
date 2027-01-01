@@ -32,6 +32,9 @@ const MAX_WORKSPACES: usize = 1024;
 pub(crate) const FULL: &str = "Projects is full. Forget a closed workspace first.";
 pub(super) const STORAGE: &str = "Cannot save Projects. Check your Moonship state folder.";
 pub(super) const UNREADABLE: &str = "Cannot read Projects. Check your Moonship state folder and version.";
+/// What is left undone rather than written so that the next start stumbles
+/// over it.
+const UNREAD_AGAIN: &str = "Moonship could not save this change to Projects, and nothing was changed. Please report it.";
 const STALE: &str = "This workspace is no longer saved. Refresh Projects.";
 /// The stage of a workspace on the Board and its link to a GitHub issue,
 /// which left in 0.17. Every earlier version still reads both, in the
@@ -102,6 +105,16 @@ impl Workspace {
         // Whatever an earlier version wrote there.
         let (_stage, _issue) = (r.str()?, r.str()?);
         (super::valid_id(&id) && path_ok(&folder)).then(|| Self { id, folder, title: String::new(), additional: false, temp: false })
+    }
+
+    /// The same of a file, where one row that can be none is no reason to have
+    /// no other: an error, where the file goes on after it. None where the file
+    /// ends in it.
+    fn kept(r: &mut Reader<'_>) -> Option<Result<Self, ()>> {
+        let (id, folder) = (r.bytes()?, r.bytes()?);
+        let (_stage, _issue) = (r.bytes()?, r.bytes()?);
+        let row = text(id).zip(text(folder)).filter(|(id, folder)| super::valid_id(id) && path_ok(folder));
+        Some(row.map(|(id, folder)| Self { id, folder, title: String::new(), additional: false, temp: false }).ok_or(()))
     }
 
     /// Whether one without a project still has the name it got by itself: its
@@ -800,63 +813,113 @@ impl Data {
         w.finish()
     }
 
-    /// Reads the catalog, and tells whether it holds bots.
-    fn decode(&mut self, bytes: &[u8]) -> Option<bool> {
-        let mut r = Reader(bytes);
-        if r.u32()? as usize != r.0.len() || r.u8()? != VERSION {
-            return None;
-        }
-        let n = r.u32()? as usize;
-        if n > MAX_WORKSPACES {
-            return None;
-        }
-        self.workspaces = (0..n).map(|_| Workspace::read(&mut r)).collect::<Option<_>>()?;
-        let mut folders = BTreeSet::new();
-        if self.workspaces.iter().any(|w| !folders.insert(&w.folder)) {
-            return None;
-        }
-        self.distinct().then(|| holds_bots(r))
+    /// Adds the rows of the catalog, and tells how it read. None where it is
+    /// of another version.
+    ///
+    /// A list that is refused is a person without any of their projects, at
+    /// every start from then on. So nothing that can be wrong with a row costs
+    /// more than that row, and what an earlier version wrote wrongly is put
+    /// right (ADR-0091).
+    fn decode(&mut self, bytes: &[u8]) -> Option<Told> {
+        let (mut r, whole) = framed(bytes, VERSION)?;
+        let mut told = Told::default();
+        let mut rows = || {
+            for _ in 0..r.u32()? {
+                match Workspace::kept(&mut r)? {
+                    Ok(row) if self.room(&row) && !self.has(&row.folder) => self.workspaces.push(row),
+                    _ => told.lost += 1,
+                }
+            }
+            Some(())
+        };
+        // The count of the bots ends it, until a later version says more.
+        told.cut = rows().is_none() || !whole || zeros(r.0.get(4..).unwrap_or_default());
+        told.bots = !told.cut && holds_bots(r);
+        Some(told)
     }
 
-    /// Adds what is kept beside the catalog, and tells whether that holds
-    /// bots. A name of a workspace that an earlier version has forgotten
-    /// since is passed over.
-    fn decode_names(&mut self, bytes: &[u8]) -> Option<bool> {
+    /// Adds what is kept beside the catalog in the same way. A name of a
+    /// workspace that an earlier version has forgotten since is passed over.
+    fn decode_names(&mut self, bytes: &[u8]) -> Option<Told> {
         if bytes.is_empty() {
-            return Some(false);
+            return Some(Told::default());
         }
-        let mut r = Reader(bytes);
-        if r.u32()? as usize != r.0.len() || r.u8()? != NAMES {
-            return None;
-        }
-        let n = r.u32()? as usize;
-        if n > MAX_WORKSPACES {
-            return None;
-        }
-        for _ in 0..n {
-            let (id, title) = (r.str()?, r.str()?);
-            if !super::valid_title(&title) {
-                return None;
+        let (mut r, whole) = framed(bytes, NAMES)?;
+        let mut told = Told::default();
+        let mut rows = || {
+            for _ in 0..r.u32()? {
+                let (id, title) = (r.bytes()?, r.bytes()?);
+                let Some(row) = self.workspaces.iter_mut().find(|w| w.id.as_bytes() == id) else {
+                    told.lost += usize::from(!text(id).is_some_and(|id| super::valid_id(&id)));
+                    continue;
+                };
+                match text(title).filter(|title| super::valid_title(title)) {
+                    Some(title) if row.title.is_empty() => row.title = title,
+                    Some(_) => {}
+                    // It goes by its branch or its folder again.
+                    None => told.lost += 1,
+                }
             }
-            if let Some(entry) = self.workspaces.iter_mut().find(|w| w.id == id) {
-                entry.title = title;
+            for _ in 0..r.u32()? {
+                let (row, title) = (Workspace::kept(&mut r)?, r.bytes()?);
+                let title = text(title).filter(|title| super::valid_title(title));
+                let Ok(mut row) = row else {
+                    told.lost += 1;
+                    continue;
+                };
+                // The copy of a file knows the name that did not read there.
+                if let (Some(nameless), Some(title)) = (self.workspaces.iter_mut().find(|w| w.id == row.id && w.additional && w.title.is_empty()), &title) {
+                    nameless.title.clone_from(title);
+                    continue;
+                }
+                if !self.room(&row) {
+                    told.lost += 1;
+                    continue;
+                }
+                row.additional = true;
+                told.lost += usize::from(title.is_none());
+                row.title = title.unwrap_or_default();
+                self.workspaces.push(row);
             }
+            Some(())
+        };
+        told.cut = rows().is_none() || !whole;
+        // From 0.50.2 to 0.61.0 new work that took the name of closed work was
+        // written beside it by that same name.
+        told.righted = self.one_name_each(None);
+        told.cut |= !self.read_given(r.0);
+        told.bots = !told.cut && holds_bots(r);
+        Some(told)
+    }
+
+    /// Whether `row` can be one more: there is room, and none has its id.
+    fn room(&self, row: &Workspace) -> bool {
+        self.workspaces.len() < MAX_WORKSPACES && self.workspaces.iter().all(|w| w.id != row.id)
+    }
+
+    /// Has each work of a folder have a name of its own, and tells whether any
+    /// needed another. Work of which nothing is open gives its name to new
+    /// work, so of two the later one keeps it, and row `first` before all; the
+    /// other has it with a number from then on.
+    fn one_name_each(&mut self, first: Option<&str>) -> bool {
+        let rows = self.workspaces.iter().enumerate().rev().filter(|(_, w)| w.additional && !w.title.is_empty());
+        let (mut order, others): (Vec<_>, Vec<_>) = rows.map(|(n, w)| (n, Some(w.id.as_str()) == first)).partition(|(_, first)| *first);
+        order.extend(others);
+        let mut names = BTreeSet::new();
+        let key = |w: &Workspace, title: &str| (w.folder.clone(), title.to_lowercase());
+        let doubled: Vec<usize> = order.into_iter().map(|(n, _)| n).filter(|&n| !names.insert(key(&self.workspaces[n], &self.workspaces[n].title))).collect();
+        for &n in &doubled {
+            let w = &self.workspaces[n];
+            let free = (2u32..).map(|number| numbered(&w.title, number)).find(|title| names.insert(key(w, title)));
+            self.workspaces[n].title = free.unwrap_or_default();
         }
-        let n = r.u32()? as usize;
-        if self.workspaces.len() + n > MAX_WORKSPACES {
-            return None;
-        }
-        let mut groups = BTreeSet::new();
-        for _ in 0..n {
-            let mut entry = Workspace::read(&mut r)?;
-            (entry.title, entry.additional) = (r.str()?, true);
-            if !super::valid_title(&entry.title) || !groups.insert((entry.folder.clone(), entry.title.to_lowercase())) {
-                return None;
-            }
-            self.workspaces.push(entry);
-        }
-        self.read_given(r.0);
-        self.distinct().then(|| holds_bots(r))
+        !doubled.is_empty()
+    }
+
+    /// Names each work whose name nothing gave.
+    fn name_nameless(&mut self) {
+        self.workspaces.iter_mut().filter(|w| w.additional && w.title.is_empty()).for_each(|w| UNNAMED.clone_into(&mut w.title));
+        self.one_name_each(None);
     }
 
     /// Whether any workspace has this folder.
@@ -869,10 +932,63 @@ impl Data {
         self.workspaces.iter().map(|w| (w.id.as_str(), w.folder.as_str())).collect()
     }
 
-    fn distinct(&self) -> bool {
-        let mut ids = BTreeSet::new();
-        self.workspaces.iter().all(|w| ids.insert(w.id.as_str()))
+    /// Whether these two files say this to the next Core: each row, and none
+    /// by another name.
+    fn comes_back(&self, list: &[u8], names: &[u8]) -> bool {
+        let mut back = Self::default();
+        let right = |told: Option<Told>| told.is_some_and(Told::right);
+        right(back.decode(list)) && right(back.decode_names(names)) && back.places() == self.places()
     }
+}
+
+/// How a file of the catalog read, beside what it says.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Told {
+    /// It holds bots, which left in 0.17.
+    bots: bool,
+    /// Two works had one name, and have one each now. Nothing is lost by it.
+    righted: bool,
+    /// How many of its rows and names can be none.
+    lost: usize,
+    /// It ends before all it began with is there.
+    cut: bool,
+}
+
+impl Told {
+    /// Whether it says all that whoever wrote it meant.
+    fn all(self) -> bool {
+        self.lost == 0 && !self.cut
+    }
+
+    /// Whether it is as this version writes it.
+    fn right(self) -> bool {
+        self.all() && !self.righted
+    }
+}
+
+/// What follows the length and the version of a file, where that is `version`,
+/// and whether the file is as long as it says. None where it is of another.
+fn framed(bytes: &[u8], version: u8) -> Option<(Reader<'_>, bool)> {
+    let mut r = Reader(bytes);
+    let whole = r.u32()? as usize == r.0.len();
+    (r.u8()? == version).then_some((r, whole))
+}
+
+fn text(bytes: &[u8]) -> Option<String> {
+    String::from_utf8(bytes.to_vec()).ok()
+}
+
+/// `title` with a number behind it, no longer than a name can be.
+fn numbered(title: &str, number: u32) -> String {
+    let behind = format!(" {number}");
+    let most = (0..=super::TITLE_MAX - behind.len()).rev().find(|&end| title.is_char_boundary(end.min(title.len()))).unwrap_or(0);
+    format!("{}{behind}", title[..most.min(title.len())].trim_end())
+}
+
+/// Whether only zeros follow where a file has said all there is. So a disk can
+/// leave its end, and each count in it then reads as none.
+fn zeros(after: &[u8]) -> bool {
+    !after.is_empty() && after.iter().all(|byte| *byte == 0)
 }
 
 /// Up to 0.16 bots follow the workspaces. Nothing there is read any more.
@@ -931,6 +1047,9 @@ pub(crate) struct Catalog {
     mended: Option<crate::notifications::New>,
     /// It was told so and was not ([`mend::clear_theirs`]).
     well: bool,
+    /// What was damaged could not be put aside, as on a full disk. Until it can
+    /// be nothing is written over it ([`Self::mend_again`]).
+    stays: bool,
     data: Data,
     /// The order a person once gave `data` by hand. None where they never
     /// did, and where its file does not read, which is left as it is.
@@ -1095,48 +1214,35 @@ impl Catalog {
         let _ = crate::sys::random(&mut seed);
         let revision = u64::from_le_bytes(seed).max(1);
         let well = path.as_deref().is_some_and(mend::clear_theirs);
-        let (path, mended, mut unread) = match path.map(|path| mend::mend(&path).map(|told| (path, told))) {
-            Some(Ok((path, told))) => (Some(path), told, None),
-            Some(Err(file)) => (None, None, Some(file)),
-            None => (None, None, None),
+        let (path, mend::Mended { data, told: mended, stays }, unread) = match path.map(|path| (mend::mend(&path), path)) {
+            Some((Ok(mended), path)) => (Some(path), mended, None),
+            Some((Err(file), _)) => (None, Default::default(), Some(file)),
+            None => Default::default(),
         };
-        let list = path.clone();
-        let loaded = path.and_then(|path| {
-            let mut data = Data::default();
-            if let Some(bytes) = read_private(&path, MAX_BYTES).ok()? && data.decode(&bytes)? {
-                keep_bots(&path, &bytes);
-            }
-            let names = names(&path);
-            if let Some(bytes) = read_private(&names, MAX_BYTES).ok()? && data.decode_names(&bytes)? {
-                keep_bots(&names, &bytes);
-            }
-            Some((path, data))
-        });
-        let (path, data) = loaded.unzip();
-        if path.is_none() {
-            unread = unread.or(list);
-        }
-        let data: Data = data.unwrap_or_default();
+        // What follows the rows would lose what belongs to those that do not
+        // read.
+        let follows = path.as_deref().filter(|_| !stays);
         // An earlier version forgets a workspace, and not its ports.
-        let mut ports = super::ports::Ports::load(path.as_deref().map(|path| beside(path, ".ports")));
+        let mut ports = super::ports::Ports::load(follows.map(|path| beside(path, ".ports")));
         ports.sweep(|folder| data.has(folder));
         // What an earlier Core of this boot held. One whose Terminals are
         // gone leaves at the first sweep.
         let mut temps = read_private(&held, MAX_BYTES).ok().flatten().and_then(|bytes| temps::decode(&bytes)).unwrap_or_default();
         temps.retain(|temp| !data.workspaces.iter().any(|w| w.id == temp.id));
         let (temps, others) = temps::one_each(temps);
-        let order = path.as_deref().and_then(|path| read_private(&order_file(path), MAX_BYTES).ok().flatten()).and_then(|bytes| Order::decode(&bytes));
+        let order = follows.and_then(|path| read_private(&order_file(path), MAX_BYTES).ok().flatten()).and_then(|bytes| Order::decode(&bytes));
         // One that stands there as a project of its own may have been away
         // as its project was looked at for it: the worker says.
         let folders: BTreeMap<&str, &str> = data.places().into_iter().collect();
         let of_another = order.iter().flat_map(Order::rows).filter(|(id, root)| folders.get(id).is_some_and(|folder| folder != root));
         let roots: BTreeMap<String, String> = of_another.map(|(id, root)| (id.to_owned(), root.to_owned())).collect();
-        let repositories = Store::load(path.as_deref().map(|path| beside(path, ".repositories")), &rows(&data, &roots));
+        let repositories = Store::load(follows.map(|path| beside(path, ".repositories")), &rows(&data, &roots));
         let mut catalog = Self {
             path,
             unread,
             mended,
             well,
+            stays,
             data,
             order,
             temps,
@@ -1194,11 +1300,17 @@ impl Catalog {
         }
     }
 
+    /// Whether there is a list that does not read: then nothing is known to be
+    /// gone, and nobody is to forget anything for not finding it here.
+    pub fn is_unread(&self) -> bool {
+        self.unread.is_some()
+    }
+
     /// Row `id` as an earlier Core knew it, or the one that it is now. None
     /// where it is gone.
     pub fn row_now(&self, id: &str) -> Option<String> {
         let id = self.instead.get(id).map_or(id, String::as_str);
-        self.contains(id).then(|| id.to_owned())
+        (self.is_unread() || self.contains(id)).then(|| id.to_owned())
     }
 
     /// The order follows what was added to the catalog and what left it, and
@@ -1348,10 +1460,30 @@ impl Catalog {
         places
     }
 
+    /// Puts aside what was damaged where the disk took nothing as it was read,
+    /// before the first change since: only then is it written over.
+    fn mend_again(&mut self) -> Result<(), String> {
+        if !self.stays {
+            return Ok(());
+        }
+        let again = Self::read(self.path.clone(), self.held.clone());
+        if again.stays || again.is_unread() {
+            return Err(STORAGE.into());
+        }
+        let same = again.data == self.data;
+        (self.stays, self.data, self.order, self.ports, self.repositories) = (false, again.data, again.order, again.ports, again.repositories);
+        self.changed();
+        // Somebody put another in its place, and the change was meant for that
+        // one.
+        same.then_some(()).ok_or_else(|| STORAGE.into())
+    }
+
     fn save(&mut self, mut data: Data) -> Result<(), String> {
+        self.mend_again()?;
         let path = self.path.as_ref().ok_or_else(|| self.unreadable())?;
         // The order they are read back in: what shares a folder comes last.
         data.workspaces.sort_by_key(|w| w.additional);
+        data.one_name_each(None);
         data.keep_given();
         if data == self.data {
             return Ok(());
@@ -1359,6 +1491,13 @@ impl Catalog {
         let mut files = [(names(path), data.encode_names()), (path.clone(), data.encode())];
         if data.workspaces.len() > MAX_WORKSPACES || files.iter().any(|(_, bytes)| bytes.len() > MAX_BYTES) {
             return Err(FULL.into());
+        }
+        // Only the next Core reads this, after a restart or an update, when
+        // nobody is there any more who knows it better. So it is read here
+        // first, and what would not come back as it is meant is not written.
+        if !data.comes_back(&files[1].1, &files[0].1) {
+            eprintln!("moonship: a change of Projects was not written, as it would not have been read again");
+            return Err(UNREAD_AGAIN.into());
         }
         // A name without its workspace is passed over, a workspace without
         // its name is not. So the names go before a new workspace and after
@@ -1368,7 +1507,7 @@ impl Catalog {
         }
         for (file, bytes) in files {
             if read_private(&file, MAX_BYTES).ok().flatten().unwrap_or_default() != bytes {
-                restore::keep(&file, &bytes).map_err(|_| STORAGE)?;
+                mend::begin(&file, Some(&bytes)).map_err(|_| STORAGE)?;
             }
         }
         self.data = data;
@@ -1708,6 +1847,8 @@ impl Catalog {
         }
         entry.title = title.into();
         data.give(id);
+        // Closed work that has the name gives it up.
+        data.one_name_each(Some(id));
         self.save(data)
     }
 
