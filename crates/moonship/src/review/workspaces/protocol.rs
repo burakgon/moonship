@@ -499,12 +499,15 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
             if creation.alone {
                 return Ok(Answer::Created(created));
             }
+            let made = making::Sought { dir: root.into(), path: created.path.clone().into(), work: None, branch: created.branch.clone(), head: created.head.clone(), base: None };
+            let back = || {
+                let stays = making::unmake(&made);
+                making::after(&made.path, &made.branch, &[project.name.as_str()][..usize::from(stays)])
+            };
             // From here on it is there: what was cancelled before is taken
             // back as if it could not be made.
             if !goes_on(Step::Agent) {
-                let made = making::Sought { dir: root.into(), path: created.path.clone().into(), work: None, branch: created.branch.clone(), head: created.head.clone(), base: None };
-                let stays = making::unmake(&made);
-                creation.why = making::after(&made.path, &made.branch, &[project.name.as_str()][..usize::from(stays)]);
+                creation.why = back();
                 return Err(Issue::Check);
             }
             // Before its row stands in a list, which says so then.
@@ -514,9 +517,14 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
             if let Some(saved) = call.saved {
                 use crate::projects::begin::first::{branch, says};
                 says(&mut core, &plan.agent, &branch(&created.branch, &created.path, creation.called.as_ref()));
-                return crate::projects::open_created(
-                    &mut core, &saved.id, created, &first, &saved.title,
-                );
+                return crate::projects::open_created(&mut core, &saved.id, created, &first, &saved.title).map_err(|(issue, untaken)| {
+                    // It is in no list, where a person would find it, and
+                    // would be in the way of the same name asked for again.
+                    if let Some(why) = untaken {
+                        creation.why = format!("{why} {}", back());
+                    }
+                    issue
+                });
             }
             match launch(&mut core, &created.path, argv, env) {
                 Ok(id) => Ok(Answer::Opened(id)),

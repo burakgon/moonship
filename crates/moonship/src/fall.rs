@@ -88,8 +88,10 @@ mod tried {
         if how == "refuse" {
             return full();
         }
-        // As a power cut or a kill ends it: nothing is put in order.
+        // As a power cut or a kill ends it: nothing is put in order, and the
+        // system writes no report of a crash and keeps none of its memory.
         eprintln!("moonship: ended by a test before it could {what} {}", path.display());
+        let _ = crate::sys::signal_process(std::process::id() as _, crate::sys::SIGKILL);
         std::process::abort();
     }
 }

@@ -513,19 +513,23 @@ pub(crate) fn creation_slot(
 }
 
 /// Only this computer's worker sends this Core request, after checking
-/// Git's newly created checkout.
+/// Git's newly created checkout. With the trouble goes why the list did not
+/// take it, where nothing of it is in there for sure.
 pub(crate) fn open_created(
     core: &mut UnixStream,
     source: &str,
     created: Checkout,
     first: &First<'_>,
     title: &str,
-) -> Result<Answer, Issue> {
+) -> Result<Answer, (Issue, Option<String>)> {
+    use super::catalog::{ANOTHER, FULL, STORAGE, UNREADABLE, UNREAD_AGAIN};
     let mut args = vec!["open-created", source, &created.path, "", first.agent, first.executable, title];
     args.extend(first.told());
-    let result = super::exchange(core, false, &args)
-        .map_err(|e| if e == super::CHECK { Issue::Check } else { Issue::Save })?;
-    match result.parse().map_err(|_| Issue::Check)? {
+    let result = super::exchange(core, false, &args).map_err(|why| {
+        let issue = if why == super::CHECK { Issue::Check } else { Issue::Save };
+        (issue, Some(why).filter(|why| [ANOTHER, FULL, STORAGE, UNREADABLE, UNREAD_AGAIN].contains(&why.as_str())))
+    })?;
+    match result.parse().map_err(|_| (Issue::Check, None))? {
         0 => Ok(Answer::Created(created)),
         id => Ok(Answer::Opened(id)),
     }

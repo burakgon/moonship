@@ -65,6 +65,9 @@ impl Host {
             .env("MOONSHIP_RUNTIME_DIR", self.0.join("r"))
             .env("MOONSHIP_RESTORE", self.0.join("state/restore"))
             .env("MOONSHIP_SETTINGS", self.0.join("config/settings"))
+            // Where a test says at which step a process ends, or has the disk
+            // refuse.
+            .env("MOONSHIP_TEST_FALL", self.0.join("fall"))
             // Nothing keeps the computer awake for a test.
             .env("MOONSHIP_AWAKE_TOOL", "")
             .env("PATH", format!("{}/bin:/usr/bin:/bin", self.0.display()))
@@ -667,6 +670,9 @@ mod places;
 
 #[path = "projects/begin.rs"]
 mod begin;
+
+#[path = "projects/every_step.rs"]
+mod every_step;
 
 #[path = "projects/look.rs"]
 mod look;

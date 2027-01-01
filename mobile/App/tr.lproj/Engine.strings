@@ -2222,6 +2222,7 @@
 "Made without a first commit: %@" = "İlk commit olmadan oluşturuldu: %@";
 "GitHub did not make the repository: %@" = "GitHub depoyu oluşturmadı: %@";
 "Its settings stayed behind: %@" = "Ayarları geride kaldı: %@";
+"The project left Moonship. What you set for it is kept, and comes back if you add it again: %@" = "Proje Moonship’ten çıktı. Onun için ayarladıklarınız duruyor ve projeyi yeniden eklerseniz geri gelir: %@";
 "This project has no GitHub repository among its remotes." = "Bu projenin uzak depoları arasında GitHub deposu yok.";
 "%@ is not a folder on this computer." = "%@ bu bilgisayarda bir klasör değil.";
 "No other ports are free on this computer." = "Bu bilgisayarda boş başka port yok.";

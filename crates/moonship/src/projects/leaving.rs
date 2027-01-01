@@ -95,12 +95,22 @@ fn set(project: &Project) -> Vec<&'static str> {
     of.into_iter().filter_map(|(tab, set)| set.then_some(tab)).collect()
 }
 
-/// Forgets a project's settings: what they were, for them to be put back.
-fn forget_settings(root: &str) -> Result<Option<Project>, String> {
+/// Takes the rows out, each named before its Terminals, all at once, and
+/// forgets what was set for their project after that: the other way round an
+/// end in between left it in the list without its name and its variables. From
+/// the first word on nothing opens in it, until it is gone or this connection
+/// ends: all of its tabs close, or none.
+fn take_out(core: &mut UnixStream, root: &str, rows: &[(String, String)]) -> Result<(), String> {
+    let seen: Vec<&str> = rows.iter().flat_map(|(id, terminals)| [id.as_str(), terminals]).collect();
+    super::exchange(core, false, &[&["leaving"], &seen[..]].concat()).map_err(|why| if why == crate::review::workspaces::removal::CHANGED { CHANGED.to_owned() } else { why })?;
+    let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+    super::exchange(core, false, &[&["deleted"], &ids[..]].concat())?;
     if !settings::load().projects.contains_key(root) {
-        return Ok(None);
+        return Ok(());
     }
     settings::update(|store| Ok(store.projects.remove(root)))
+        .map(drop)
+        .map_err(|why| format!("The project left Moonship. What you set for it is kept, and comes back if you add it again: {why}"))
 }
 
 /// What goes with the project, and the key that does it.
@@ -114,23 +124,8 @@ pub(super) fn leave(core: &mut UnixStream, root: &str, key: &str) -> Result<Stri
     if plan.key != key {
         return Err(CHANGED.into());
     }
-    let rows: Vec<&str> = plan.rows.iter().flat_map(|(id, terminals)| [id.as_str(), terminals]).collect();
-    // From here on nothing opens in it, until it is gone or this connection
-    // ends: all of its tabs close, or none.
-    super::exchange(core, false, &[&["leaving"], &rows[..]].concat()).map_err(|why| if why == crate::review::workspaces::removal::CHANGED { CHANGED.to_owned() } else { why })?;
-    let kept = forget_settings(root)?;
-    let ids: Vec<&str> = plan.rows.iter().map(|(id, _)| id.as_str()).collect();
-    if let Err(why) = super::exchange(core, false, &[&["deleted"], &ids[..]].concat()) {
-        // Its rows are there still: so is what was said of it.
-        if let Some(kept) = kept {
-            let _ = settings::update(|store| {
-                store.projects.insert(root.to_owned(), kept.clone());
-                Ok(())
-            });
-        }
-        return Err(why);
-    }
-    Ok(format!(r#"{{"version":1,"removed":{},"closed":{}}}"#, ids.len(), plan.terminals().count()))
+    take_out(core, root, &plan.rows)?;
+    Ok(format!(r#"{{"version":1,"removed":{},"closed":{}}}"#, plan.rows.len(), plan.terminals().count()))
 }
 
 /// The same as a phone of before asks it, without a look: only once no tab
@@ -142,11 +137,10 @@ pub(super) fn leave_unseen(core: &mut UnixStream, root: &str) -> Result<String, 
         1 => return Err("Close the project’s Terminal first: 1 is open.".to_owned()),
         open => return Err(format!("Close the project’s Terminals first: {open} are open.")),
     }
-    // Workspaces that share a folder first, then the folders' own.
-    for (id, _) in rows.iter().rev() {
-        super::exchange(core, false, &["forget", id])?;
+    let rows: Vec<(String, String)> = rows.into_iter().map(|(id, _)| (id, String::new())).collect();
+    if !rows.is_empty() {
+        take_out(core, root, &rows)?;
     }
-    forget_settings(root)?;
     Ok(format!(r#"{{"version":1,"removed":{}}}"#, rows.len()))
 }
 

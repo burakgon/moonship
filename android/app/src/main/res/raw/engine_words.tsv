@@ -2221,6 +2221,7 @@ Git could not start a repository: %s	Git bir depo başlatamadı: %s
 Made without a first commit: %s	İlk commit olmadan oluşturuldu: %s
 GitHub did not make the repository: %s	GitHub depoyu oluşturmadı: %s
 Its settings stayed behind: %s	Ayarları geride kaldı: %s
+The project left Moonship. What you set for it is kept, and comes back if you add it again: %s	Proje Moonship’ten çıktı. Onun için ayarladıklarınız duruyor ve projeyi yeniden eklerseniz geri gelir: %s
 This project has no GitHub repository among its remotes.	Bu projenin uzak depoları arasında GitHub deposu yok.
 %s is not a folder on this computer.	%s bu bilgisayarda bir klasör değil.
 No other ports are free on this computer.	Bu bilgisayarda boş başka port yok.

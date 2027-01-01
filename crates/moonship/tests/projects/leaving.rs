@@ -118,3 +118,46 @@ fn a_project_of_another_computer_leaves_it_the_same_way() {
     assert!(there.ok(&["projects", "list"]).contains(r#""workspaces":[]"#));
     assert!(orbit.made.join(".git").exists());
 }
+
+/// Each piece of work in a project's own folder stays a row of it once it is
+/// closed: after some months there are hundreds, and the project can still be
+/// taken out.
+#[test]
+fn a_project_with_a_long_past_can_be_taken_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Host::new();
+    let (repo, _) = host.saved_repo();
+    let root = repo.to_str().unwrap();
+    host.ok(&["shutdown"]);
+    // `restore.projects.names` as the Core writes it: no name a person gave,
+    // then those that share the project's folder.
+    let word = |out: &mut Vec<u8>, text: &str| {
+        out.extend((text.len() as u32).to_le_bytes());
+        out.extend(text.as_bytes());
+    };
+    let names = |count: u32| {
+        let mut body = vec![1];
+        body.extend(0_u32.to_le_bytes());
+        body.extend(count.to_le_bytes());
+        for n in 1..=count {
+            for text in [&format!("{n:032x}"), root, "doing", "", &format!("Work {n}")] {
+                word(&mut body, text);
+            }
+        }
+        body.extend(0_u32.to_le_bytes());
+        [&(body.len() as u32).to_le_bytes()[..], &body].concat()
+    };
+    let file = host.0.join("state/restore.projects.names");
+    for count in [700, 900] {
+        let _ = std::fs::remove_file(host.0.join("state/restore.projects.names.flushed"));
+        std::fs::write(&file, names(count)).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(host.ok(&["projects", "list"]).contains(&format!("Work {count}")));
+        let look = host.ok(&["projects", "remove", root, "--look"]);
+        let out = host.run(&["projects", "remove", root, field(&look, "key")]);
+        assert!(out.status.success(), "{count} pieces of closed work: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(host.ok(&["projects", "list"]).contains(r#""workspaces":[]"#));
+        host.ok(&["projects", "add", root]);
+        host.ok(&["shutdown"]);
+    }
+}

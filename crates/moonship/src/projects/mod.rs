@@ -1050,7 +1050,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
 }
 
 fn limit(command: Option<&str>) -> usize {
-    if matches!(command, Some("commit" | "amend" | "discard" | "upload-part" | "write" | "sleep-now" | "sleep-hard" | "begin" | "carry-part" | "start-keys")) { FILES_LIMIT } else { REQUEST_LIMIT }
+    if matches!(command, Some("commit" | "amend" | "discard" | "upload-part" | "write" | "sleep-now" | "sleep-hard" | "begin" | "carry-part" | "start-keys" | "leaving" | "deleted")) { FILES_LIMIT } else { REQUEST_LIMIT }
 }
 
 /// Arguments can include the user's names and folders.

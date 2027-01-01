@@ -1104,6 +1104,8 @@ moonship projects remove FOLDER [--look | KEY]
   all. The reply adds the `workspace`’s id and
   `"repositories":[{"id","name","head","baseStatus"}]`. Without `--repositories`
   one that is ticked and can have no branch is left out, and `warning` names it.
+  What the list of projects does not take, as where the disk is full, is taken
+  back, and the answer says why: the same name can be asked for again.
 - `--with KEY` makes it one of several for one task (0.52), up to four: KEY is 8
   to 64 letters and digits that whoever asks makes up, the same for each of
   them. All begin at the commit the first of them began at, also when they are
