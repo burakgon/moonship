@@ -76,13 +76,15 @@ fn an_explicit_tab_on_first_launch_does_not_also_create_an_automatic_shell() {
     assert_eq!(host.ok(&["layout"]).trim(), "tab 1\nfocus 1");
 }
 
+/// The App begins the person's shell for itself too, to read what it sets:
+/// that one has no Terminal, and its empty line is not what was typed.
 fn first_line_without_a_prompt(program: &str) {
     use std::os::unix::fs::PermissionsExt;
     let host = Client::new();
     let silent = host.0.join(program);
     std::fs::write(
         &silent,
-        "#!/bin/sh\nIFS= read -r line\nprintf %s \"$line\" > \"$HOME/received\"\nexec cat\n",
+        "#!/bin/sh\n[ -t 0 ] || exit 0\nIFS= read -r line\nprintf %s \"$line\" > \"$HOME/received\"\nexec cat\n",
     )
     .unwrap();
     crate::stand_ins::ready_to_run(&silent);
@@ -110,6 +112,7 @@ fn typing_after_a_blank_shell_has_attached_waits_for_its_prompt() {
     std::fs::write(
         &shell,
         r#"#!/bin/sh
+[ -t 0 ] || exit 0
 while [ ! -e "$HOME/start" ]; do sleep 0.01; done
 # A login script can keep a newly attached shell blank for a while.
 # Wait after the keystrokes to exercise this even on a fast machine.
