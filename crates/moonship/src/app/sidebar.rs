@@ -1288,7 +1288,13 @@ impl Bar {
     /// What a window without a Terminal offers: what starts something, and
     /// one of its own its end. A workspace's starts what comes into it.
     fn empty_buttons(&self) -> Vec<(Button, Rect)> {
-        if !self.nothing() || self.covered.get() {
+        if self.covered.get() { Vec::new() } else { self.middle_buttons() }
+    }
+
+    /// The same, also while something is over them: none in a window that is
+    /// too low or too narrow for them.
+    fn middle_buttons(&self) -> Vec<(Button, Rect)> {
+        if !self.nothing() {
             return Vec::new();
         }
         let offered = match self.holds {
@@ -4346,5 +4352,32 @@ mod tests {
         bar.lay_out((1280, 800), 1.);
         let scene = bar.describe();
         assert!(!scene.contains("start-unread") && ["list-ask-again", "list-recover-copy", "list-recover-new"].iter().all(|way| scene.contains(&format!("button {way} "))), "{scene}");
+    }
+
+    /// A window can be as low as one likes: where its middle has no room for
+    /// the ways to go on, the list has them, which scrolls.
+    #[test]
+    fn however_low_a_window_is_there_is_a_way_on_without_projects_that_do_not_read() {
+        let why = "Cannot read Projects: ~/.local/state/moonship/restore.projects was written by a later version of Moonship. Update Moonship on this computer.";
+        let (mut middle, mut list) = (0, 0);
+        for width in [300, 500, 700, 1280] {
+            for height in (100..=600).step_by(10) {
+                let mut bar = Bar::new(Shared::default());
+                bar.lay_out((width, height), 1.);
+                bar.projects.unread_as(why, Recover { copy: true, new: true });
+                bar.groups_changed("local", vec![Group { unread: bar.projects.unread(), ..Group::local() }]);
+                // A narrow one has its list over the work, once it is asked for.
+                bar.peeking = bar.narrow();
+                bar.lay_out((width, height), 1.);
+                let scene = bar.describe();
+                let there = ["start", "list"].map(|place| ["copy", "new"].map(|way| scene.contains(&format!("button {place}-recover-{way} "))));
+                match there {
+                    [[true, true], [false, false]] => middle += 1,
+                    [[false, false], [true, true]] => list += 1,
+                    _ => panic!("{width} x {height}: {there:?}\n{scene}"),
+                }
+            }
+        }
+        assert!(middle > 0 && list > 0, "{middle} {list}");
     }
 }

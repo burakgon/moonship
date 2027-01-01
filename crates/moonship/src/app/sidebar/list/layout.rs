@@ -206,8 +206,9 @@ impl Bar {
             let says = place(y, 10., UNREAD_LINE * lines as f64, Kind::Unread(at));
             y += says.rect.height + px(2.);
             places.push(says);
-            // The middle of a window that has nothing else has them larger.
-            if self.list.groups[at].name == self.list.active && self.unread_alone().is_some() {
+            // The middle of a window that has nothing else has them larger,
+            // where there is room for them.
+            if self.list.groups[at].name == self.list.active && self.unread_alone().is_some() && !self.middle_buttons().is_empty() {
                 y += px(6.);
                 continue;
             }
