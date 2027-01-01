@@ -219,8 +219,8 @@ fn started_again_every_tab_comes_back_in_its_folder_and_the_other_login_holds_no
     // A second helper, of a second press or another window, finds another
     // Keeper, and only opens the App.
     assert!(home.helper(window, &words).wait().unwrap().success());
+    until(|| home.openings().iter().filter(|line| **line == home.bundle().display().to_string()).count() == 2);
     assert!(runs(after));
-    assert_eq!(home.openings().last(), Some(&home.bundle().display().to_string()));
     assert_eq!(home.ok(NOW, &["layout"]).matches("tab ").count(), 2);
 }
 

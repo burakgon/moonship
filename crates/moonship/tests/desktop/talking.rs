@@ -1009,10 +1009,8 @@ fn option_and_up_take_the_last_waiting_message_up_and_move_it_in_the_queue() {
     until(|| composer(&mut app) == "And the old numbers" && order(&mut app) == ["Then the changelog"]);
     press(&mut app, 0x7e, OPTION, ["\u{f700}"; 3]);
     press(&mut app, 0x24, 0, ["\r"; 3]);
-    until(|| waiting(&mut app).len() == 2 && composer(&mut app).is_empty());
-    let shown = app.scene();
-    let first = shown.lines().find(|l| l.starts_with("talk-waiting ")).unwrap();
-    assert!(first.ends_with("And the old numbers"), "{first}");
+    // It waits where it was until the chat has answered.
+    until(|| order(&mut app) == ["And the old numbers", "Then the changelog"] && composer(&mut app).is_empty());
 }
 
 /// A waiting message that had gone to the agent as Edit was pressed: what

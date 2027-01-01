@@ -4774,10 +4774,13 @@ fn a_closed_terminal_leaves_at_once_and_its_program_is_hung_up() {
     wait_until_collected(&pid("d"));
 }
 
-/// Whether process `pid` runs, not yet exited.
+/// Whether process `pid` runs, not yet exited. Of one that was killed the
+/// first thread can have ended before the others (`l`): they hold its files
+/// and sockets until they have too.
 fn still_running(pid: &str) -> bool {
     let out = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
-    out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().starts_with('Z')
+    let stat = String::from_utf8_lossy(&out.stdout);
+    out.status.success() && (!stat.trim().starts_with('Z') || stat.contains('l'))
 }
 
 #[test]

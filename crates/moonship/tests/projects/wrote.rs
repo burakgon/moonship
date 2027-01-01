@@ -337,6 +337,23 @@ fn what_was_begun_and_closed_without_a_word_leaves_its_project_where_it_was() {
     assert_eq!(closes(&words).1, begun);
 }
 
+/// The list `kept` as versions before 0.50 wrote it: to where it says when each
+/// workspace was last touched. What came since stands behind that.
+fn before_times(kept: &[u8]) -> Vec<u8> {
+    let number = |at: usize| u32::from_le_bytes(kept[at..at + 4].try_into().unwrap()) as usize;
+    // Behind its length, its version and its Keeper: what is put away, and what
+    // is muted.
+    let mut end = 4 + 1 + 12;
+    assert_eq!((number(end), number(end + 4)), (0, 0), "{kept:?}");
+    let touched = number(end + 8);
+    end += 12;
+    for _ in 0..touched {
+        end += 4 + number(end) + 8;
+    }
+    let length = u32::try_from(end - 4).unwrap().to_le_bytes();
+    [&length, &kept[4..end]].concat()
+}
+
 /// A version of before kept nothing of it: what its files say of when each
 /// agent came to be as it is, and of when a workspace was looked at, stands
 /// for it, so that no list begins without an order.
@@ -348,22 +365,17 @@ fn a_computer_whose_list_was_kept_before_begins_with_what_is_known_of_then() {
     let agent = terminal.to_string();
     until(|| at(&host, PROJECT, &root).is_some());
     let since = sidebar_of(&Host::send(&host.0.join("r/core.sock"), &[12]).read()).since.iter().find(|(id, _)| u64::from(*id) == terminal).unwrap().1;
-    // The file as that version wrote it: without its last part.
-    let told = told(&host);
     let file = host.0.join("state/list");
-    let part = 4 + told.iter().map(|one| 4 + 4 + one.1.len() + 16).sum::<usize>();
-    let mut kept = Vec::new();
-    until(|| {
-        kept = std::fs::read(&file).unwrap_or_default();
-        kept.len() > part
-    });
+    until(|| file.exists());
     later();
+    // Neither does this Core write any more, nor the next one read before the
+    // file is as that version wrote it.
     let pid = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap();
-    assert!(Command::new("kill").args(["-9", pid.trim()]).status().unwrap().success());
-    let mut old = kept[..kept.len() - part].to_vec();
-    let length = u32::try_from(old.len() - 4).unwrap().to_le_bytes();
-    old[..4].copy_from_slice(&length);
-    std::fs::write(&file, &old).unwrap();
+    let signal = |signal: &str| assert!(Command::new("kill").args([signal, pid.trim()]).status().unwrap().success());
+    signal("-STOP");
+    let kept = std::fs::read(&file).unwrap();
+    std::fs::write(&file, before_times(&kept)).unwrap();
+    signal("-KILL");
     until(|| at(&host, TERMINAL, &agent).is_some());
     assert_eq!(wrote(&host, TERMINAL, &agent), since);
     until(|| at(&host, WORKSPACE, &workspace).is_some() && at(&host, PROJECT, &root).is_some());
