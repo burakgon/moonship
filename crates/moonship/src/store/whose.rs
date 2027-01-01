@@ -13,16 +13,25 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 /// Why nothing may run here, where this is root and the home, or the folder in
-/// which Moonship keeps what it keeps, is another's.
+/// which Moonship keeps what it keeps, is that of another person.
 pub fn refused_as_root() -> Option<String> {
     let places = [std::env::var_os("HOME").map(PathBuf::from), restore::path()];
-    refused(crate::sys::uid(), &places.into_iter().flatten().collect::<Vec<_>>())
+    refused(crate::sys::uid(), &places.into_iter().flatten().collect::<Vec<_>>(), crate::sys::home_of)
 }
 
-fn refused(uid: u32, places: &[PathBuf]) -> Option<String> {
-    // What is not there yet would be made in what is.
-    let owner = |place: &Path| place.ancestors().find_map(|at| at.metadata().ok()).map(|meta| meta.uid());
-    let theirs = places.iter().find(|place| uid == 0 && owner(place).is_some_and(|owner| owner != 0))?;
+/// That a folder is somebody else's says too little: root of a container has a
+/// home that was brought in from outside, whose owner has no account there, and
+/// nobody else works in that.
+fn refused(uid: u32, places: &[PathBuf], home_of: impl Fn(u32) -> Option<PathBuf>) -> Option<String> {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let anothers = |place: &&PathBuf| {
+        // What is not there yet would be made in what is.
+        let there = place.ancestors().find_map(|at| at.metadata().ok().map(|meta| (at, meta.uid())));
+        let Some((at, home)) = there.filter(|(_, owner)| *owner != 0).and_then(|(at, owner)| Some((at, home_of(owner)?))) else { return false };
+        // An account that is nobody's may have the whole disk for its home.
+        home.parent().is_some() && real(at).starts_with(real(&home))
+    };
+    let theirs = places.iter().filter(|_| uid == 0).find(anothers)?;
     Some(format!("Run Moonship without sudo. As root it would write files in {} that your own Moonship could not open any more.", theirs.display()))
 }
 
@@ -98,19 +107,25 @@ mod tests {
 
     #[test]
     fn root_does_nothing_in_the_home_of_another() {
-        let home = lab("home");
-        let (mine, root) = (home.metadata().unwrap().uid(), PathBuf::from("/"));
-        let kept = home.join(".local/state/moonship/restore");
-        // This person, wherever it is, and root in a home of its own.
-        assert_eq!((refused(mine, &[home.clone(), kept.clone()]), refused(0, &[root.clone(), root.join("not-there/at-all")])), (None, None));
+        let lab = lab("home");
+        let (home, brought) = (lab.join("ada"), lab.join("root"));
+        for folder in [&home, &brought] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let (mine, kept) = (home.metadata().unwrap().uid(), home.join(".local/state/moonship/restore"));
+        let (ada, none, nobody) = (|_| Some(home.clone()), |_| None, |_| Some(PathBuf::from("/")));
+        // This person, and root in a home that is no account's.
+        assert_eq!((refused(mine, &[home.clone(), kept.clone()], ada), refused(0, &[brought.clone(), brought.join("not-there/at-all")], ada)), (None, None));
+        assert_eq!((refused(0, &[home.clone(), kept.clone()], none), refused(0, &[home.clone(), kept.clone()], nobody)), (None, None));
         if mine != 0 {
             // Also where nothing is kept there yet, and where that alone is theirs.
-            for places in [vec![home.clone(), kept.clone()], vec![root, kept.clone()]] {
-                let said = refused(0, &places).unwrap();
+            for places in [vec![home.clone(), kept.clone()], vec![brought, kept]] {
+                let said = refused(0, &places, ada).unwrap();
                 assert!(said.starts_with("Run Moonship without sudo.") && said.contains(home.to_str().unwrap()), "{said}");
             }
+            assert!(crate::sys::home_of(0).is_some());
         }
-        std::fs::remove_dir_all(home).unwrap();
+        std::fs::remove_dir_all(lab).unwrap();
     }
 
     #[test]

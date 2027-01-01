@@ -512,6 +512,12 @@ pub fn uid() -> u32 {
     unsafe { getuid() }
 }
 
+/// The home folder of this account as the system keeps it, whatever HOME
+/// says.
+pub fn account_home() -> Option<std::path::PathBuf> {
+    home_of(uid())
+}
+
 /// How much a socket between Moonship's processes holds each way: macOS
 /// gives a Unix socket 8 KiB, which had a Terminal's output go from the
 /// Keeper to the Core, and from the Core to the App, 8 KiB a wakeup of

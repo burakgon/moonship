@@ -911,14 +911,14 @@ unsafe extern "C" {
     fn getpwuid_r(uid: u32, entry: *mut Passwd, buffer: *mut c_char, size: usize, found: *mut *mut Passwd) -> c_int;
 }
 
-/// The home folder of this account as the system keeps it, whatever HOME
-/// says.
-pub fn account_home() -> Option<std::path::PathBuf> {
+/// The home folder of the account `uid` as the system keeps it, where there is
+/// such an account.
+pub fn home_of(uid: u32) -> Option<std::path::PathBuf> {
     let mut entry = std::mem::MaybeUninit::<Passwd>::zeroed();
     let mut buffer = vec![0 as c_char; 16 * 1024];
     let mut found: *mut Passwd = std::ptr::null_mut();
     // SAFETY: an entry and a buffer of the size given, both alive for the call.
-    let code = unsafe { getpwuid_r(uid(), entry.as_mut_ptr(), buffer.as_mut_ptr(), buffer.len(), &mut found) };
+    let code = unsafe { getpwuid_r(uid, entry.as_mut_ptr(), buffer.as_mut_ptr(), buffer.len(), &mut found) };
     if code != 0 || found.is_null() {
         return None;
     }
