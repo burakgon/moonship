@@ -1625,6 +1625,16 @@ says how it goes on the command line; another computer and the App are told
 it is unknown, as an earlier Moonship tells them.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
+`restore` holds the tabs there are: their order, Splits, names and folders,
+and by what each agent is opened again in its conversation. `list`,
+`notifications` and `restore.turned` hold what was done to their rows, the
+notifications and what went to a project. After a restart all four wait in
+`restore.waits`, in a folder for each restart, until every tab of it is back,
+and go a moment later. What cannot be read then waits there too, as
+`unread-1`, and is read again each time Moonship opens. What is damaged is kept
+for good as `restore.aside-1`, and the notifications say so once. `.flushed`
+behind a name is what the disk has for sure, which is read where the file
+itself is gone, or a power cut left it empty or short.
 `asleep` holds what an agent you put to sleep comes back by: the last
 screen of its Terminal with its history, its conversation and how that is
 opened again, readable by you alone. They go once it is awake or its tab

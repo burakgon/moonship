@@ -114,6 +114,12 @@ fn words(e: &io::Error) -> String {
     said.split(" (os error").next().unwrap_or(&said).to_owned()
 }
 
+/// A name beside `path` that nothing has yet, for what was there and did not
+/// read: none of those is ever written over.
+pub fn free_aside(path: &Path) -> PathBuf {
+    (1u32..).map(|n| beside(path, &format!(".aside-{n}"))).find(|to| to.symlink_metadata().is_err()).unwrap_or_default()
+}
+
 impl Store {
     pub fn new(path: impl Into<PathBuf>) -> Store {
         Store { path: path.into(), most: MOST, twice: false }
@@ -179,7 +185,7 @@ impl Store {
     /// reads as nothing, before it is begun anew.
     pub fn aside(&self) -> Result<PathBuf, Trouble> {
         let path = self.itself()?;
-        let free = (1u32..).map(|n| beside(&path, &format!(".aside-{n}"))).find(|to| to.symlink_metadata().is_err()).unwrap_or_default();
+        let free = free_aside(&path);
         // Not every file system gives a file two names.
         let kept = fall::step("put aside", &path).and_then(|()| std::fs::hard_link(&path, &free).or_else(|_| std::fs::copy(&path, &free).map(drop)));
         kept.map(|()| free).map_err(|e| Trouble::new(&self.path, Why::Unwritten(words(&e))))

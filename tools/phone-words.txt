@@ -94,6 +94,8 @@ file profiles/
 file questions/setup.rs
 file questions/waits.rs
 file restore.rs
+file restore/reads_back.rs
+file core/list/reads_back.rs
 file resume.rs
 file review/files.rs
 file review/record.rs

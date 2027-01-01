@@ -12,6 +12,7 @@ use crate::chat::js::J;
 use crate::conversations::moved;
 use crate::projects::turn::{Listed, Made, Moved, NO_WAY_BACK};
 use crate::projects::Without;
+use restore::waits::Kept;
 
 /// How a chat is told that there is no way back any more, by its socket.
 const TOLD: Duration = Duration::from_secs(2);
@@ -198,7 +199,8 @@ impl Went {
 /// What the Core keeps of it, in a file beside the list of projects.
 #[derive(Default)]
 pub(super) struct Turns {
-    path: Option<PathBuf>,
+    /// The file of what comes back after a restart, which this one is beside.
+    beside: Option<PathBuf>,
     went: Vec<Went>,
     /// What the agents in Terminals made without a project.
     made: BTreeMap<u32, There>,
@@ -207,8 +209,6 @@ pub(super) struct Turns {
     unnamed: BTreeMap<u32, moved::Moved>,
     /// Since which second the agents at work in Terminals are.
     works: BTreeMap<u32, u64>,
-    /// The Terminals of a Keeper before, until they are brought back.
-    before: Option<(Vec<Went>, BTreeMap<u32, There>)>,
     /// Those on their way, each with who asked and by which key.
     going: BTreeMap<u32, (RawFd, String)>,
     ways: BTreeMap<u32, Way>,
@@ -219,49 +219,78 @@ pub(super) struct Turns {
     warned: BTreeMap<u32, u64>,
     /// What the file holds.
     kept: Vec<u8>,
+    /// The system did not hand it out: it is asked for again before anything
+    /// takes its place.
+    unread: bool,
+}
+
+/// Whether the file that `told` this is of the Keeper `owner`.
+fn of(told: &J, owner: restore::Owner) -> bool {
+    (told.num("keeper"), told.num("since")) == (Some(f64::from(owner.0)), Some(owner.1 as f64))
 }
 
 impl Turns {
     /// As the Core before left it: `ids` are the Terminals there are, where the
     /// file is of the Keeper this one runs under.
-    fn load(path: Option<PathBuf>, owner: restore::Owner, ids: &[u32]) -> Self {
-        let kept = path.as_deref().and_then(|path| crate::projects::read_private(path, MOST).ok().flatten()).unwrap_or_default();
-        let mut turns = Self { path, ..Self::default() };
-        let Some(told) = std::str::from_utf8(&kept).ok().and_then(J::parse) else { return turns };
-        let went: Vec<Went> = told.arr("went").iter().filter_map(Went::read).collect();
-        let made = told.arr("made").iter().filter_map(|one| Some((one.num("terminal")? as u32, There::read(one)))).collect();
-        let ways: BTreeMap<u32, Way> = told.arr("ways").iter().filter_map(|one| Some((one.num("terminal")? as u32, Way::read(one)?))).collect();
-        let unnamed = told.arr("unnamed").iter().filter_map(|one| Some((one.num("terminal")? as u32, moved::Moved::read(one)?))).collect();
-        if (told.num("keeper"), told.num("since")) == (Some(f64::from(owner.0)), Some(owner.1 as f64)) {
-            (turns.went, turns.made, turns.ways, turns.unnamed) = (went, made, ways, unnamed);
-            turns.went.retain(|went| ids.contains(&went.terminal));
-            turns.made.retain(|id, _| ids.contains(id));
-            turns.ways.retain(|id, _| ids.contains(id));
-            turns.unnamed.retain(|id, _| ids.contains(id));
-        } else {
-            turns.before = Some((went, made));
-            // Those on their way are brought back where they were.
-            ways.into_values().filter_map(|way| way.plan).for_each(crate::projects::turning::unmakes);
-        }
-        turns.kept = kept;
+    fn load(beside: Option<PathBuf>, owner: restore::Owner, ids: &[u32]) -> Self {
+        let mut turns = Self { beside, ..Self::default() };
+        turns.take_in(owner, |id| ids.contains(&id));
         turns
     }
 
-    /// The Terminals of the Keeper before are back, by the numbers they have
-    /// now.
-    fn brought_back(&mut self, opened: &BTreeMap<u32, u32>) {
-        let Some((went, made)) = self.before.take() else { return };
-        for mut one in went {
-            let Some(terminal) = opened.get(&one.terminal) else { continue };
+    /// Takes in what the file has of the Terminals there `are`, of which nothing
+    /// else is known by now.
+    fn take_in(&mut self, owner: restore::Owner, are: impl Fn(u32) -> bool) {
+        let Some(path) = self.beside.as_deref().map(|restore| Kept::Turned.beside(restore)) else { return };
+        let kept = match crate::projects::read_private(&path, MOST) {
+            Ok(kept) => kept.unwrap_or_default(),
+            Err(_) => return self.unread = true,
+        };
+        self.unread = false;
+        let Some(told) = std::str::from_utf8(&kept).ok().and_then(J::parse) else { return };
+        let ways = told.arr("ways").iter().filter_map(|one| Some((one.num("terminal")? as u32, Way::read(one)?)));
+        if !of(&told, owner) {
+            // Those of a Keeper before wait for their Terminals; what was on its
+            // way is brought back where it was.
+            return ways.filter_map(|(_, way)| way.plan).for_each(crate::projects::turning::unmakes);
+        }
+        for (id, way) in ways.filter(|(id, _)| are(*id)) {
+            self.ways.entry(id).or_insert(way);
+        }
+        for went in told.arr("went").iter().filter_map(Went::read).filter(|went| are(went.terminal)) {
+            if !self.went.iter().any(|one| one.terminal == went.terminal) {
+                self.went.push(went);
+            }
+        }
+        for (id, one) in told.arr("made").iter().filter_map(|one| Some((one.num("terminal")? as u32, one))).filter(|(id, _)| are(*id)) {
+            self.made.entry(id).or_insert_with(|| There::read(one));
+        }
+        for (id, one) in told.arr("unnamed").iter().filter_map(|one| Some((one.num("terminal")? as u32, moved::Moved::read(one)?))).filter(|(id, _)| are(*id)) {
+            self.unnamed.entry(id).or_insert(one);
+        }
+        self.kept = kept;
+    }
+
+    /// The Terminals of the Keeper `owner` before are back, by the numbers they
+    /// have now: so is what its file at `path` tells of them.
+    fn brought_back(&mut self, owner: restore::Owner, path: &Path, opened: &BTreeMap<u32, u32>) {
+        let kept = crate::projects::read_private(path, MOST).ok().flatten().unwrap_or_default();
+        let Some(told) = std::str::from_utf8(&kept).ok().and_then(J::parse).filter(|told| of(told, owner)) else { return };
+        for mut one in told.arr("went").iter().filter_map(Went::read) {
+            let Some(terminal) = opened.get(&one.terminal).filter(|id| !self.went.iter().any(|went| went.terminal == **id)) else { continue };
             one.terminal = *terminal;
             one.was = one.was.into_iter().filter_map(|(id, row)| Some((*opened.get(&id)?, row))).collect();
             self.went.push(one);
         }
-        self.made.extend(made.into_iter().filter_map(|(id, made)| Some((*opened.get(&id)?, made))));
+        let made = told.arr("made").iter().filter_map(|one| Some((*opened.get(&(one.num("terminal")? as u32))?, There::read(one))));
+        self.made.extend(made);
     }
 
     fn keep(&mut self, owner: restore::Owner) {
-        let Some(path) = &self.path else { return };
+        if self.unread {
+            self.take_in(owner, |_| true);
+        }
+        let Some(restore) = self.beside.as_ref().filter(|_| !self.unread) else { return };
         let went = self.went.iter().map(Went::json).collect();
         let made = self.made.iter().map(|(id, made)| made.json().with("terminal", f64::from(*id))).collect();
         let unnamed: Vec<J> = self.unnamed.iter().map(|(id, one)| one.json().with("terminal", f64::from(*id))).collect();
@@ -269,13 +298,15 @@ impl Turns {
         let nothing = self.went.is_empty() && self.made.is_empty() && ways.is_empty() && unnamed.is_empty();
         let told = || J::obj().with("version", 1u64).with("keeper", f64::from(owner.0)).with("since", owner.1).with("went", J::Arr(went)).with("made", J::Arr(made)).with("ways", J::Arr(ways)).with("unnamed", J::Arr(unnamed));
         let bytes = if nothing { Vec::new() } else { told().text().into_bytes() };
-        // Those of a Keeper before wait for their Terminals, until something
-        // else goes.
-        if bytes == self.kept || nothing && self.before.is_some() {
+        if bytes == self.kept {
             return;
         }
-        self.before = None;
-        let kept = if nothing { std::fs::remove_file(path).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) } else { restore::write(path, &bytes) };
+        // Those of a Keeper before wait with their Terminals.
+        let path = Kept::Turned.beside(restore);
+        let kept = match nothing {
+            true => restore::waits::make_way(restore, owner).and_then(|()| std::fs::remove_file(path).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })),
+            false => restore::waits::write(restore, owner, &path, &bytes),
+        };
         match kept {
             Ok(()) => self.kept = bytes,
             Err(e) => eprintln!("moonship: what went to a project is not kept: {e}"),
@@ -326,9 +357,8 @@ fn waits(why: &str) -> Option<&'static str> {
 impl Core {
     /// Takes up what the Core before kept, once the Terminals are known.
     pub(super) fn take_turns(&mut self) {
-        let path = self.restore_path.as_deref().map(|path| crate::projects::beside(path, ".turned"));
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
-        self.turns = Turns::load(path, self.owner, &ids);
+        self.turns = Turns::load(self.restore_path.clone(), self.owner, &ids);
         self.turns.works = ids.into_iter().filter_map(|id| Some((id, self.layout.since_of(id).filter(|(phase, _)| matches!(phase, Phase::Works | Phase::Asks))?.1))).collect();
         // What was drawn while no Core ran.
         for id in self.turns.ways.keys().copied().collect::<Vec<_>>() {
@@ -337,8 +367,8 @@ impl Core {
         self.tell_turns();
     }
 
-    pub(super) fn turns_brought_back(&mut self, opened: &BTreeMap<u32, u32>) {
-        self.turns.brought_back(opened);
+    pub(super) fn turns_brought_back(&mut self, owner: restore::Owner, path: &Path, opened: &BTreeMap<u32, u32>) {
+        self.turns.brought_back(owner, path, opened);
         self.tell_turns();
     }
 
@@ -1068,25 +1098,53 @@ mod tests {
     fn what_went_is_known_by_the_numbers_the_terminals_have_after_a_restart() {
         let folder = std::env::temp_dir().join(format!("moonship-turned-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("restore.turned");
-        let mut turns = Turns { path: Some(path.clone()), went: vec![went(), Went { terminal: 8, ..went() }], ..Turns::default() };
+        let (restore, path) = (folder.join("restore"), folder.join("restore.turned"));
+        let tabs = |owner| restore::write(&restore, &restore::encode(owner, &Layout::default(), &[], &BTreeMap::new())).unwrap();
+        tabs((41, 1000));
+        let mut turns = Turns { beside: Some(restore.clone()), went: vec![went(), Went { terminal: 8, ..went() }], ..Turns::default() };
         turns.made.insert(9, There { of: "one".into(), folders: vec![Made::of("/home/dev/notes")] });
         turns.unnamed.insert(7, went().talk.unwrap().listed("/home/dev/notes", "/home/dev"));
         turns.keep((41, 1000));
         // The same Keeper: those whose Terminals are there.
-        let same = Turns::load(Some(path.clone()), (41, 1000), &[7, 9]);
+        let same = Turns::load(Some(restore.clone()), (41, 1000), &[7, 9]);
         assert_eq!((same.went, same.made.len(), same.unnamed.len()), (vec![went()], 1, 1));
         // Another one: none until they are back.
-        let mut other = Turns::load(Some(path.clone()), (52, 2000), &[1, 2]);
+        let mut other = Turns::load(Some(restore.clone()), (52, 2000), &[1, 2]);
         assert!(other.went.is_empty() && other.made.is_empty());
         // What waits for that is not written over.
         other.keep((52, 2000));
-        assert!(Turns::load(Some(path.clone()), (41, 1000), &[7]).went.len() == 1);
-        other.brought_back(&BTreeMap::from([(7, 1), (9, 2)]));
+        assert!(Turns::load(Some(restore.clone()), (41, 1000), &[7]).went.len() == 1);
+        other.brought_back((40, 1000), &path, &BTreeMap::from([(7, 1), (9, 2)]));
+        assert!(other.went.is_empty() && other.made.is_empty());
+        for _ in 0..2 {
+            other.brought_back((41, 1000), &path, &BTreeMap::from([(7, 1), (9, 2)]));
+        }
         assert_eq!((other.went[0].terminal, other.went[0].was.iter().map(|(id, _)| *id).collect::<Vec<_>>()), (1, vec![1, 2]));
         assert_eq!((other.went.len(), other.made.get(&2).map(|made| made.folders.len())), (1, Some(1)));
+        // And as its own are kept, those of before are put where they wait: the
+        // tab that did not come back may yet.
+        other.keep((52, 2000));
+        let waits = restore::waits::waits(&restore, (52, 2000), &BTreeMap::new());
+        assert!(waits.sessions.is_empty() && !restore.exists() && path.exists());
+        let folder_of = std::fs::read_dir(folder.join("restore.waits")).unwrap().next().unwrap().unwrap().path();
+        assert!(std::fs::read_to_string(folder_of.join("turned")).unwrap().contains(r#""keeper":41"#));
+        // One that does not read for a moment is not written over: what came
+        // since is put to what it says once it does.
+        let mode = |mode| std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        mode(0o000);
+        let mut late = Turns::load(Some(restore.clone()), (52, 2000), &[1, 2, 3]);
+        late.went.push(Went { terminal: 3, ..went() });
+        late.keep((52, 2000));
+        mode(0o600);
+        assert_eq!(std::fs::read(&path).unwrap(), other.kept);
+        late.keep((52, 2000));
+        let all = Turns::load(Some(restore.clone()), (52, 2000), &[1, 2, 3]);
+        let mut ids: Vec<u32> = all.went.iter().map(|went| went.terminal).collect();
+        ids.sort_unstable();
+        assert_eq!((ids, all.made.len()), (vec![1, 3], 1));
         // Nothing left, no file left.
         (other.went, other.made) = Default::default();
+        other.kept = all.kept;
         other.keep((52, 2000));
         assert!(!path.exists());
         std::fs::remove_dir_all(folder).unwrap();

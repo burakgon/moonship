@@ -958,3 +958,64 @@ fn after_the_computer_restarted() {
     wait("the agent back in its conversation", || wanted(files(ms).is_empty() && opened().len() > before.len(), || format!("{:?} {}", state(ms, &agent), log(ms))));
     assert_eq!(opened().last(), before.first(), "{}", log(ms));
 }
+
+/// The folder of a chat is away as the computer starts, as one on a disk that
+/// is not connected yet: the chat is there with all that was said and tells it,
+/// nothing is started for it, and it goes on there once the folder is back.
+#[test]
+fn a_chat_whose_folder_is_away_after_a_restart_is_there_and_goes_on_once_that_is_back() {
+    let ms = person();
+    let (folder, away) = (ms.dir.join("home/orbit"), ms.dir.join("away"));
+    trust_in_records(&ms, &folder);
+    let opened = ms.command(&["open", ms.dir.join("moonship").to_str().unwrap(), "chat", "--agent", "claude"]).current_dir(&folder).output().unwrap();
+    assert!(opened.status.success(), "{opened:?}");
+    let chat = String::from_utf8(opened.stdout).unwrap();
+    let hello = r#"{"hello":1,"app":"test","last":40}"#;
+    let (mut client, _) = Client::hello(&ms, chat.trim(), hello);
+    send(&mut client, "hello");
+    client.until(|l| l.contains("You said: hello"));
+    drop(client);
+    // What the Core heard is kept a moment later.
+    std::thread::sleep(Duration::from_millis(1500));
+    ms.reboot();
+    std::fs::rename(&folder, &away).unwrap();
+    let before = log(&ms);
+    let back = ms.ok(&["restore"]);
+    assert_eq!(back.lines().count(), 1, "{back}");
+    let (mut client, said) = Client::hello(&ms, back.trim(), hello);
+    assert!(said.iter().any(|line| line.contains("You said: hello")), "{said:?}");
+    client.told(&said, |line| line.contains("is no longer there."));
+    // A message meanwhile stays there with the reason, and nothing is started.
+    client.sends("after all", "failed");
+    let (_, said) = Client::hello(&ms, back.trim(), hello);
+    assert!(said.iter().any(|line| line.contains("Claude Code did not start. Its folder is not there: ")), "{said:?}");
+    assert_eq!(log(&ms), before);
+    std::fs::rename(&away, &folder).unwrap();
+    send(&mut client, "once more");
+    client.until(|l| l.contains("You said: once more"));
+    let (now, place) = (log(&ms), format!("\nin {}\n", folder.canonicalize().unwrap().display()));
+    let went = now.strip_prefix(&before).unwrap();
+    assert!(went.contains(" --resume ") && went.contains(&place) && went.matches("\nturn ").count() == 1, "{went}");
+}
+
+/// Unlike the case above where room returns before the crash, the sleeper's
+/// only record still names the previous Keeper when the Core is killed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sleeper_outlives_a_crash_while_the_disk_is_still_full() {
+    Disk::with("chat::survives::a_sleeper_outlives_a_crash_while_the_disk_is_still_full", |disk| {
+        let ms = disk.person("linux");
+        std::fs::write(ms.dir.join("home/own-folders"), "").unwrap();
+        let claude = Claude::begins(&ms, &[]);
+        claude.falls_asleep();
+        restarted_on_a_full_disk(&ms, disk);
+        let restored = ms.ok(&["restore"]);
+        let id = restored.trim();
+        assert_eq!(state(&ms, id)[0], "asleep");
+        kill_the_engine(&ms);
+        let after = ms.ok(&["layout"]);
+        let again = ms.ok(&["restore"]);
+        disk.make_room();
+        assert_eq!(state(&ms, id)[0], "asleep", "layout {after:?}, restored again {again:?}, files {:?}", files(&ms));
+    });
+}

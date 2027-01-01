@@ -199,6 +199,7 @@ exec /usr/bin/env -i {sealed} SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR
 
 impl Drop for Host {
     fn drop(&mut self) {
+        let differs = reads_back::differs(&self.0, &self.0.join("r/core.pid"), |args| self.run(args));
         // The computer that is connected to this one lets go first: it would
         // reach for it again as it ends, and its Core began anew and went on.
         if let Ok(from) = std::fs::read_to_string(self.lab().join("reached-from")) {
@@ -216,6 +217,7 @@ impl Drop for Host {
         let _ = std::fs::remove_dir_all(self.lab());
         sealed::end(&self.lab());
         trips::fail_on(&trips);
+        reads_back::fail_on(differs);
     }
 }
 
@@ -686,6 +688,8 @@ mod stand_ins;
 #[path = "harness/patience.rs"]
 #[allow(dead_code)]
 mod patience;
+#[path = "harness/reads_back.rs"]
+mod reads_back;
 #[path = "harness/sealed.rs"]
 mod sealed;
 #[path = "harness/trips.rs"]

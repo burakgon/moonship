@@ -11,6 +11,7 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
+use crate::restore::{Owner, Says, says};
 use crate::wire::{Reader, Writer};
 
 /// What a notification is of. A kind has its own switches in Settings.
@@ -248,9 +249,6 @@ pub struct Notices {
     next: u64,
     /// Counts each change.
     revision: u64,
-    /// The Terminals named are of the Keeper before a reboot, until a
-    /// Restore gives them their numbers here.
-    stale: bool,
 }
 
 impl Notices {
@@ -380,16 +378,20 @@ impl Notices {
         }
     }
 
-    /// The Terminals a Restore opened, each for the one before that sat
-    /// there: a press still goes to them.
-    pub fn renumber(&mut self, opened: &std::collections::BTreeMap<u32, u32>) {
-        if !std::mem::take(&mut self.stale) {
-            return;
+    /// The Terminals a Restore opened, each for the one of a Keeper before that
+    /// sat there: a press goes to them by what `theirs`, the notifications that
+    /// one left, says of the same notification.
+    pub fn brought_back(&mut self, theirs: &Notices, opened: &std::collections::BTreeMap<u32, u32>) {
+        let was: std::collections::BTreeMap<(u64, u64), u32> = theirs.list.iter().map(|notice| ((notice.number, notice.at), notice.terminal)).collect();
+        let mut any = false;
+        for notice in self.list.iter_mut().filter(|notice| notice.terminal == 0) {
+            if let Some(new) = was.get(&(notice.number, notice.at)).and_then(|old| opened.get(old)) {
+                (notice.terminal, any) = (*new, true);
+            }
         }
-        for notice in &mut self.list {
-            notice.terminal = opened.get(&notice.terminal).copied().unwrap_or(0);
+        if any {
+            self.changed();
         }
-        self.changed();
     }
 
     /// Where they are kept: beside Restore's file.
@@ -413,67 +415,77 @@ impl Notices {
         w.finish()
     }
 
-    /// What a file says, if this version reads it, and whose Terminals it
-    /// names. What a later version adds at the end is left unread.
-    pub fn decode(bytes: &[u8]) -> Option<(Notices, crate::restore::Owner)> {
+    /// What a file says, as far as it reads, whose Terminals it names, and
+    /// whether nothing was left out. Bytes that end too early are read up to
+    /// there; what a later version adds at the end is left unread.
+    pub fn decode(bytes: &[u8]) -> Option<(Notices, crate::restore::Owner, bool)> {
         let len = u32::from_le_bytes(*bytes.first_chunk::<4>()?) as usize;
-        let mut r = Reader(bytes.get(4..)?);
-        if len != r.0.len() || r.u8()? != VERSION {
+        let body = &bytes[4..];
+        let mut r = Reader(&body[..len.min(body.len())]);
+        if r.u8()? != VERSION {
             return None;
         }
-        let owner = (r.u32()?, r.u64()?);
-        let next = r.u64()?;
-        // Each takes 52 bytes at least: its numbers and the lengths of
-        // its words.
-        let n = r.u32()? as usize;
-        if n > r.0.len() / 52 {
-            return None;
-        }
-        let mut list = VecDeque::with_capacity(n.min(MOST));
-        for _ in 0..n {
+        let (owner, next, n) = ((r.u32()?, r.u64()?), r.u64()?, r.u32()?);
+        let mut list = VecDeque::new();
+        let mut one = || {
             let (number, kind) = (r.u64()?, r.u32()?);
-            let (title, body, workspace, terminal) = (r.str()?, r.str()?, r.str()?, r.u32()?);
-            let (link, key, about, at, read) = (r.str()?, r.str()?, r.str()?, r.u64()?, r.u32()? != 0);
+            let (title, body, workspace, terminal) = (r.text()?, r.text()?, r.text()?, r.u32()?);
+            let (link, key, about, at, read) = (r.text()?, r.text()?, r.text()?, r.u64()?, r.u32()? != 0);
             // One of a kind a later version added is passed by: the rest
             // are kept.
-            if let Some(&kind) = Kind::ALL.get(kind as usize) {
-                list.push_back(Notice { number, kind, title, body, workspace, terminal, link, key, about, at, read });
-            }
-        }
+            Some(Kind::ALL.get(kind as usize).map(|&kind| Notice { number, kind, title, body, workspace, terminal, link, key, about, at, read }))
+        };
+        let all = (0..n).all(|_| one().map(|one| list.extend(one)).is_some());
         while list.len() > MOST {
             list.pop_front();
         }
         let next = list.iter().map(|notice| notice.number).max().unwrap_or(0).max(next);
         // Which the person marked unread: said since 0.33.1.
         let held = (0..r.u32().unwrap_or(0)).map_while(|_| r.u64()).filter(|held| list.iter().any(|notice| notice.number == *held)).collect();
-        Some((Notices { list, held, next, revision: 0, stale: false }, owner))
+        Some((Notices { list, held, next, revision: 0 }, owner, all && len == body.len()))
     }
 
-    /// Reads the file: none where there is none or it does not read. The
-    /// Terminals of another Keeper's are named by no number until a Restore
-    /// gives them theirs.
-    pub fn load(path: Option<&Path>, owner: crate::restore::Owner) -> Notices {
-        let bytes = path.and_then(|path| read_limited(path, LARGEST));
-        let notices = match bytes.and_then(|bytes| Notices::decode(&bytes)) {
-            Some((notices, theirs)) if theirs == owner => notices,
-            Some((mut notices, _)) => {
-                // Every Terminal named is of a Keeper before.
-                notices.forget_programs(|_| true);
-                Notices { stale: true, ..notices }
-            }
-            None => Notices::default(),
-        };
+    /// What the file says for the Keeper `owner`, and how it read. Those of the
+    /// Terminals of another one name none until they are brought back.
+    pub fn load(path: Option<&Path>, owner: Owner) -> (Notices, Says) {
+        let (said, read) = path.map_or((None, Says::Nothing), Self::said);
+        let Some((mut notices, theirs)) = said else { return (Notices::default(), read) };
+        if theirs != owner {
+            // Every Terminal named is of a Keeper before.
+            notices.forget_programs(|_| true);
+            notices.list.iter_mut().for_each(|notice| notice.terminal = 0);
+        }
         // A Core started anew tells a revision no window saw before, so
         // that each asks for the list again; none while there is none, so
         // that a Sidebar has nothing of the list to tell.
         let revision = if notices.list.is_empty() { 0 } else { crate::core::seconds() };
-        Notices { revision, ..notices }
+        (Notices { revision, ..notices }, read)
     }
 
-    /// The Terminal a press on one goes to: none while the numbers are of
-    /// the Keeper before a reboot.
-    pub fn terminal(&self, notice: &Notice) -> u32 {
-        if self.stale { 0 } else { notice.terminal }
+    /// What the file at `path` says, as the Keeper `owner` left it.
+    pub fn read(path: &Path, owner: Owner) -> Option<Notices> {
+        Self::said(path).0.filter(|(_, theirs)| *theirs == owner).map(|(notices, _)| notices)
+    }
+
+    /// What it says, and of which Keeper that is.
+    fn said(path: &Path) -> (Option<(Notices, Owner)>, Says) {
+        says(path, LARGEST, |bytes| Notices::decode(bytes).map(|(notices, owner, whole)| ((notices, owner), whole)))
+    }
+
+    /// These came since a moment in which the file could not be read, which said
+    /// `before`: they are behind those.
+    pub fn follow(&mut self, before: Notices) {
+        let since = std::mem::replace(self, Notices { revision: self.revision, ..before });
+        for notice in since.list {
+            self.list.retain(|older| older.key.is_empty() || older.key != notice.key);
+            self.next += 1;
+            if since.held.contains(&notice.number) {
+                self.held.insert(self.next);
+            }
+            self.list.push_back(Notice { number: self.next, ..notice });
+        }
+        self.list.drain(..self.list.len().saturating_sub(MOST));
+        self.changed();
     }
 
     /// As the bell's list reads it, newest first: `{"version":1,
@@ -504,7 +516,7 @@ impl Notices {
                     quoted(&n.title),
                     quoted(&n.body),
                     quoted(&n.workspace),
-                    self.terminal(n),
+                    n.terminal,
                     quoted(&n.link),
                     quoted(&n.about),
                     n.at,
@@ -914,11 +926,16 @@ mod tests {
         assert!(notices.mark(first, true));
         let owner = (5, 6);
         let bytes = notices.encode(owner);
-        let (back, theirs) = Notices::decode(&bytes).unwrap();
-        assert_eq!((back.list.clone(), back.next, theirs), (notices.list.clone(), notices.next, owner));
-        for end in 0..bytes.len() {
-            let _ = Notices::decode(&bytes[..end]);
+        let (back, theirs, whole) = Notices::decode(&bytes).unwrap();
+        assert_eq!((back.list.clone(), back.next, theirs, whole), (notices.list.clone(), notices.next, owner, true));
+        // Cut anywhere all that stands before is there.
+        let mut before = 0;
+        for end in 17..bytes.len() {
+            let Some((back, _, _)) = Notices::decode(&bytes[..end]) else { continue };
+            assert!(back.list.len() >= before && notices.list.iter().zip(&back.list).all(|(was, is)| was == is), "{end}");
+            before = back.list.len();
         }
+        assert_eq!(before, MOST);
         // One of a kind a later version adds is passed by, and the others
         // are kept: its kind's number follows the header's 29 bytes and the
         // first one's own number.
@@ -928,7 +945,7 @@ mod tests {
         let mut later = two.encode(owner);
         assert_eq!(later[37..41], 5u32.to_le_bytes());
         later[37..41].copy_from_slice(&99u32.to_le_bytes());
-        let (back, _) = Notices::decode(&later).unwrap();
+        let (back, _, _) = Notices::decode(&later).unwrap();
         assert_eq!(back.list.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Claude Code finished"]);
         // One of a repository goes with the row that the computer names.
         let row = |id: &str| (id == "ws").then_some("its row");
@@ -963,7 +980,7 @@ mod tests {
         assert!(notices.seen_where(|_| true) && notices.unread() == 0);
         assert!(notices.mark(done, false));
         assert!(!notices.seen_where(|_| true) && notices.unread() == 1);
-        let (mut back, _) = Notices::decode(&notices.encode(owner)).unwrap();
+        let (mut back, _, _) = Notices::decode(&notices.encode(owner)).unwrap();
         assert!(!back.seen_where(|_| true));
         // Looked at elsewhere it stays; looked at there it is read.
         back.looks_at(|notice| notice.terminal == 4);
@@ -1011,7 +1028,7 @@ mod tests {
             notices.post(New::from_words(&["tasks".into(), "ok".into()]).unwrap(), String::new(), false, at);
         }
         let owner = (5, 6);
-        let (back, _) = Notices::decode(&notices.encode(owner)).expect("the file reads");
+        let (back, _, _) = Notices::decode(&notices.encode(owner)).expect("the file reads");
         assert_eq!((back.list.len(), back.next), (MOST, MOST as u64));
     }
 
@@ -1030,7 +1047,8 @@ mod tests {
         // Kept by a Keeper before a reboot: every Terminal named is gone.
         let path = std::env::temp_dir().join(format!("moonship-notices-{}", std::process::id()));
         std::fs::write(&path, notices.encode((1, 1))).unwrap();
-        let mut loaded = Notices::load(Some(&path), (2, 2));
+        let (mut loaded, whole) = Notices::load(Some(&path), (2, 2));
+        assert_eq!(whole, Says::Whole);
         std::fs::remove_file(&path).unwrap();
         post(&mut loaded, "Fourth");
         assert_eq!(titles(&loaded), ["Second", "Third", "Fourth"]);

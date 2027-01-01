@@ -167,3 +167,63 @@ fn no_program_turns_what_it_runs_in_into_a_project() {
         assert!(host.fails(&["projects", word, &first]).contains("Unknown Projects command"), "{word}");
     }
 }
+
+/// Grouping is now read-only. Start with an older grouped order, then
+/// use current project moves and compare the live layout across each handoff.
+#[test]
+fn what_moves_in_a_grouped_list_reads_back() {
+    workspace_moves(true);
+}
+
+#[test]
+fn an_empty_session_before_keeps_nobody_from_being_written() {
+    workspace_moves(false);
+}
+
+fn workspace_moves(restore_first: bool) {
+    let host = Host::new();
+    let [first, _, _, last] = super::order::grouped(&host);
+    let list = host.ok(&["projects", "list"]);
+    assert!(list.find(&last).unwrap() < list.find(&first).unwrap(), "{list}");
+    let file = host.0.join("state/restore");
+    let previous = std::fs::read(&file).unwrap_or_default();
+    if restore_first {
+        assert!(host.ok(&["restore"]).is_empty());
+    }
+    let check = || {
+        let layout = host.ok(&["layout"]);
+        let rows = host.ok(&["list", "rows"]);
+        let projects = host.ok(&["projects", "list"]);
+        host.ok(&["handoff"]);
+        assert_eq!(host.ok(&["layout"]), layout);
+        assert_eq!(host.ok(&["list", "rows"]), rows);
+        assert_eq!(host.ok(&["projects", "list"]), projects);
+    };
+    let mut seed = 17137u32;
+    let mut pick = |n: usize| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as usize % n
+    };
+    let mut tabs = Vec::<String>::new();
+    let mut other: Vec<_> = (0..8).map(|i| host.0.join(format!("place-{i}"))).collect();
+    for step in 0..8 {
+        let folder = other.swap_remove(pick(other.len()));
+        std::fs::create_dir(&folder).unwrap();
+        let tab = shell_in(&host, &folder);
+        let turned = host.ok(&["projects", "turn", &tab, &format!("press-{step}"), &own(&folder)]);
+        assert!(parts(&host.ok(&["projects", "list"])).0.contains(field(&turned, "id")));
+        check();
+        host.ok(&["rename", &tab, &format!("pane {step} 🌒")]);
+        host.ok(&["list", "snooze", &tab, "+3600"]);
+        if !tabs.is_empty() {
+            host.ok(&["join", &tab, &tabs[pick(tabs.len())], ["right", "down"][pick(2)]]);
+        }
+        check();
+        tabs.push(tab);
+    }
+    let layout = host.ok(&["layout"]);
+    host.ok(&["shutdown"]);
+    let saved = std::fs::read(&file).unwrap();
+    let back = host.ok(&["restore"]);
+    assert_eq!(back.lines().count(), tabs.len(), "previous {} bytes, now {}, unchanged: {}, live layout: {layout}", previous.len(), saved.len(), previous == saved);
+}

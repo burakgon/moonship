@@ -232,10 +232,10 @@ impl Catalog {
         self.temps.iter().find(|w| w.id == id).map(|w| w.folder.as_str())
     }
 
-    /// Takes up those that come back after a restart, as the file has them
-    /// that their Terminals are brought back from, which has these in the rows
+    /// Takes up those that come back after a restart, as a file has them that
+    /// their Terminals are brought back from, which has these in the rows
     /// `opened`: until they are, a row without a project stands in the list
-    /// without any, as a workspace does.
+    /// without any, as a workspace does. There may be several such files.
     pub fn come_back(&mut self, bytes: &[u8], opened: &BTreeMap<u32, String>) {
         for temp in decode(bytes).unwrap_or_default() {
             if self.contains(&temp.id) {
@@ -248,7 +248,8 @@ impl Catalog {
                 None => {}
             }
         }
-        self.waits = opened.values().filter_map(|row| self.row_now(row)).filter(|row| self.is_temp(row)).collect();
+        let waits: Vec<String> = opened.values().filter_map(|row| self.row_now(row)).filter(|row| self.is_temp(row)).collect();
+        self.waits.extend(waits);
         let _ = self.keep_temps();
     }
 

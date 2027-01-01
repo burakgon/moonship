@@ -211,16 +211,11 @@ pub fn posix(shell: &str) -> bool {
     shell.starts_with('/') && shell.rsplit('/').next().is_some_and(|name| POSIX.contains(&name))
 }
 
-/// Whether an agent is resumed for a person whose login shell is `shell`,
-/// which goes on once the agent ends.
-pub fn goes_on_in(shell: &str) -> bool {
-    posix(shell) || shell.ends_with("/fish") || shell.ends_with("/nu")
-}
-
 /// A resumed agent alone leaves a shell behind when it ends. Let sh
 /// wait for it and catch Control-C, then exec what a new Terminal runs.
-/// Only the agent launcher probes the user's login shell. This way fish
-/// and nu never have to interpret POSIX words or the resume arguments.
+/// Only the agent launcher probes the user's login shell, `shell`. This way
+/// fish, nu and any that Moonship knows nothing of never have to interpret
+/// POSIX words or the resume arguments.
 ///
 /// `theirs` names what the agent's profile gave the Terminal's environment:
 /// the shell that follows is none of the profile's.
@@ -250,7 +245,7 @@ fn quoted(words: &[String]) -> String {
 /// `command` in the foreground of an sh that reads `after` once it ended, and
 /// becomes `then`.
 fn behind(shell: &str, command: Vec<String>, after: &str, theirs: &[String], then: &str) -> Option<Vec<String>> {
-    if !goes_on_in(shell) || command.is_empty() {
+    if command.is_empty() {
         return None;
     }
     // Names only: one sh could not unset would end it before the shell.
@@ -476,11 +471,10 @@ mod tests {
         assert_eq!(String::from_utf8(out.stdout).unwrap(), "it's $(touch pwned) a b\n");
         assert!(!home.join("pwned").exists());
         std::fs::remove_dir(&home).unwrap();
-        // Only under a shell whose words are known, and with something to
-        // go on to.
-        assert_eq!(wrapped("/usr/local/bin/fish", &then, Vec::new(), &[]), None);
-        assert_eq!(wrapped("sh", &then, Vec::new(), &[]), None);
-        assert_eq!(wrapped("/bin/sh", &[], Vec::new(), &[]), None);
+        // Under any shell, and only with something to run and to go on to.
+        let agent = || vec!["/usr/bin/true".to_owned()];
+        assert_eq!(wrapped("/opt/bin/xonsh", &then, agent(), &[]).unwrap()[3], "/opt/bin/xonsh");
+        assert_eq!((wrapped("/bin/sh", &then, Vec::new(), &[]), wrapped("/bin/sh", &[], agent(), &[])), (None, None));
     }
 
     #[test]

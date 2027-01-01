@@ -1,0 +1,29 @@
+# What comes back after a restart waits in a place of its own until all of it is back
+
+A Keeper keeps its tabs in one file, `restore`, and beside it what names one of them by its number: what was put away, the notifications, what went to a project. The next Keeper has files by the same names. Until 0.61 the first Core after a restart took that file, moved it to another name, opened the tabs one after the other, and wrote its own file in the place of the old one. The tabs of before were in no file while they were being opened. What ended in between, a Core that fell over one of them, a second restart, the power, cost the rest of them, and the same was so for everything a Core did before it was asked to bring them back: a tab opened by an agent through the command line wrote a file with one tab over the file with forty. A look at all of this after the first day of 2027 (ADR-0091) found twenty ways to lose tabs at a restart, and most of them were this one.
+
+So a tab of before is at no moment nowhere:
+
+- **It waits where its Keeper left it.** Before the first of a Keeper’s own files takes its name, what is there of another is put into a folder, `restore.waits/`, whole, one folder for each session. The new file is written first and lacks its name alone by then, so that a full disk moves nothing. A start alone moves nothing either. More than one session can wait, as where a computer restarts twice before anybody opens Moonship, and each is brought back.
+- **It goes once its return is on the disk.** The file of the Keeper that runs says which tabs of whom it took in: each from when all that was its own is written under its new number, what was put away, its notifications, what went to a project and the record of an agent asleep. Only where that has been flushed, and names every tab of a session, that session’s folder is taken away. Whatever cannot be read now is left there, and read again the next time.
+- **The Keeper is told the numbers first.** A Core that brings tabs back first tells the Keeper which tab gets which number, and then has them opened. If it ends in between, the next Core finds by the numbers which of them are there, takes those in, and goes on with the others. So asking again is always right, and none comes back twice: two agents in one conversation would be worse than none.
+- **A tab that Moonship falls over is left out after two tries,** with a word about it, and comes up for nobody else’s cost. Of a Core that ends again and again at its start, the Keeper tells the next one how often it did, and that one begins without the layout it was handed.
+- **None comes back as another than it was.** An agent whose profile was removed or whose folder is away sleeps in its place and says so; Return wakes it once what it lacks is there again. It was opened through the main account before, or in the home folder. An agent that ends within two minutes of its return, as without a network, keeps its conversation for the next restart, until somebody types there.
+- **What is not back is said,** once, in the notifications, with the reason. So is it where nothing can be written for more than five seconds, as long as that lasts: whoever works on for hours would miss the tabs opened since after the next restart.
+- **What cannot be read is not written over.** What a person put away and the notifications are looked for once more before the first time something is written in their place, and what was done since is then done in that. Both have a second name for what was flushed last, as the tabs have.
+- **What is damaged is said once and kept for good.** A file that the system does not hand out now may read the next time, and waits. One of which nothing reads never will: a person is told once that the tabs of before are lost, and under which name the file is kept, `restore.aside-1` and so on, of which none is ever written over. Of one that is damaged in part all that reads comes back, with what was flushed last where that has more, the word is that some tabs may be missing, and the file is kept in the same way.
+- **A Core writes for its own Keeper, one at a time.** One whose Keeper ended as it began would take the first process of the system for its Keeper, and what it kept would belong to one that runs for ever and wait for nobody. It ends. And where the Core of a Keeper that is gone still writes what it was at, the next one waits for its end before it reads.
+
+## Considered options
+
+- **Number the tabs for good,** so that the next Keeper’s tab 7 is the last one’s, and nothing has to be told apart. Programs, agents and the phones have the numbers of Terminals in their hands, and a number that is given again after a restart is what several of them rely on to see that it is another program.
+- **One file with all sessions in it.** Each write would carry what waits along, and a fault in the one writer would reach all of it. What nobody writes cannot be broken by writing.
+- **Ask the person which tabs to bring back.** They want them all.
+- **This one** (chosen).
+
+## Consequences
+
+- A version of before reads the file that lies in its place, and nothing in `restore.waits/`. Who goes back while tabs wait there has them again after the next update.
+- Two Keepers that run at the same time, as where the folder with the socket of the first was taken away, write over each other no more: each puts the other’s file aside, and the tabs of one that lives are brought back by nobody.
+- Bringing back asks the Keeper twice more than before for each tab. With forty tabs that is a few milliseconds.
+- `fall.rs` lets a test end a process, or have the disk refuse, at any one step in which a file changes. `tests/e2e/every_step.rs` brings a person’s tabs back with an end at each of these steps, of the Core alone and of everything at once.

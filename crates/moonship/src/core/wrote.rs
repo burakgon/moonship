@@ -198,6 +198,7 @@ impl Core {
         if !gate::keys(bytes) || sleep::only_points(bytes) || !self.terminals.contains_key(&id) {
             return;
         }
+        self.typed_where_it_returned(id);
         let (now, phase) = (seconds(), self.layout.since_of(id).map(|(phase, _)| phase));
         let asked = phase == Some(Phase::Asks);
         let says = asked || sleep::returns(bytes);

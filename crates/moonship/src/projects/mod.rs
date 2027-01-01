@@ -49,7 +49,7 @@ pub(crate) mod turn;
 pub(crate) mod turning;
 pub(crate) mod variables;
 use crate::wire::{self, Reply, Request};
-pub(crate) use catalog::{Catalog, DAMAGED, Place, Snapshot, Without, beside, read_private, temps_now};
+pub(crate) use catalog::{Catalog, DAMAGED, Place, Snapshot, Without, read_private, temps_now};
 pub(crate) use creation::{First, creation_slot, first_after, in_each, open_created};
 pub(crate) use deletion::{Facts, untouched};
 pub(crate) use shipping::{CHANGED, ONLY_HERE, TEXT, UNPUSHED, UNSURE};

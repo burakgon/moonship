@@ -1,0 +1,796 @@
+//! What comes back after a restart: how the Terminals there are are kept for
+//! it, and how those of before are brought back (ADR-0093).
+//!
+//! A Terminal of before is at no moment nowhere. It waits where its Keeper left
+//! it (`restore::waits`) until the file of this one says on the disk that it is
+//! back. And which are opened for which is told to the Keeper before the first
+//! of them is: whichever process ends in between, the next one knows what is
+//! there already, and begins with what is not. So asking again is always right.
+//!
+//! What cannot come back now says why, in its place if it can, and waits. None
+//! starts as another than it was: not through another profile, not in another
+//! folder, and not as a bare shell where a conversation stood.
+
+use super::*;
+use crate::asleep;
+use crate::notifications::{Kind, New};
+use restore::waits::{self, Kept as Beside, Session, Waits};
+use restore::{Found, Owner, Took};
+
+/// One Terminal of before: whose it was, and its number there.
+type Was = (Owner, u32);
+
+/// How often one is brought back with which this Core ends: then it waits, and
+/// keeps nobody from the others.
+const TRIES: u32 = 2;
+
+/// How long an agent that came back goes on before its end is its person's:
+/// one that ends sooner did not find what it needs, as a folder that is away or
+/// its sign-in, and is not done for that.
+const SOON: Duration = Duration::from_secs(120);
+
+/// How long what comes back may be kept nowhere before a person is told: a disk
+/// that is full for a moment is none of theirs.
+const TELLS: Duration = Duration::from_secs(5);
+
+/// How long those that came back wait for what was put away to be written,
+/// where that cannot be while it does not read: a tab is worth more as it is
+/// now than what was put away of it.
+const AT_MOST: Duration = Duration::from_secs(10);
+
+/// By what these entries of the list are found again.
+const WAITING: &str = "tabs waiting";
+const LOST: &str = "tabs lost";
+const UNKEPT: &str = "tabs not kept";
+
+/// What comes back after a restart cannot be written.
+pub(super) struct Unkept {
+    why: String,
+    since: Instant,
+    told: bool,
+}
+
+/// What is known of the sessions before beyond the layout.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Back {
+    /// Which of their Terminals are this Keeper's by now.
+    took: Took,
+    /// The file does not say so yet, as on a full disk.
+    unsaid: bool,
+    /// Those that are on their way, each with its number here: until all that
+    /// was theirs is written under that, they wait where they were.
+    plan: BTreeMap<Was, u32>,
+    /// How often one was tried to be brought back and was not.
+    tried: BTreeMap<Was, u32>,
+    /// Since when some are on their way.
+    since: Option<Instant>,
+}
+
+/// How a program that came back is resumed, until it told so itself.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Returned {
+    resume: Resume,
+    since: Instant,
+    /// Since when it does not run any more.
+    left: Option<Instant>,
+    /// It ended soon after it came back, and nobody typed there since.
+    ended: bool,
+}
+
+/// The tag of what stands behind a layout for the next Core. A layout says how
+/// long it is. What is not in a file yet is there alone, as a Core of before
+/// 0.62 reads no layout with anything behind it, but for [`TAKEN`].
+const BEHIND: u8 = 1;
+
+/// What a Core of before put there, where it had brought back all that waited
+/// and the disk was full.
+const TAKEN: &[u8] = b"taken";
+
+impl Back {
+    fn behind(&self) -> Vec<u8> {
+        if !self.unsaid && self.plan.is_empty() && self.tried.is_empty() {
+            return Vec::new();
+        }
+        let mut w = wire::Writer::default();
+        w.tag(BEHIND);
+        restore::write_took(&mut w, &self.took);
+        for map in [&self.plan, &self.tried] {
+            w.u32(map.len() as u32);
+            for (((pid, started), old), n) in map {
+                w.u32(*pid).u64(*started).u32(*old).u32(*n);
+            }
+        }
+        w.finish()
+    }
+
+    fn read(bytes: &[u8]) -> Option<Back> {
+        let mut r = wire::Reader(bytes.get(4..)?);
+        if r.u8()? != BEHIND {
+            return None;
+        }
+        let took = restore::read_took(&mut r)?;
+        let mut map = || (0..r.count(20)?).map(|_| Some((((r.u32()?, r.u64()?), r.u32()?), r.u32()?))).collect::<Option<BTreeMap<Was, u32>>>();
+        Some(Back { took, unsaid: true, plan: map()?, tried: map()?, since: None })
+    }
+
+    fn takes(&mut self, was: impl IntoIterator<Item = Was>) {
+        for (owner, old) in was {
+            self.unsaid |= self.took.entry(owner).or_default().insert(old);
+        }
+    }
+}
+
+/// A layout's own bytes, and what stands behind them.
+fn apart(bytes: &[u8]) -> (&[u8], &[u8]) {
+    let own = bytes.first_chunk::<4>().map_or(0, |len| (u32::from_le_bytes(*len) as usize).saturating_add(4));
+    bytes.split_at(own.min(bytes.len()))
+}
+
+/// By what every Terminal that is brought back is opened.
+struct With<'a> {
+    argv: &'a [String],
+    cwd: &'a str,
+    env: &'a [String],
+    /// The name of the shell that lasts, not of the sh that waits for an agent
+    /// and then becomes it.
+    lasting: Option<String>,
+    profiles: crate::profiles::Profiles,
+    asleep: Vec<sleeper::Sleeper>,
+    /// The record of one of those cannot be read now.
+    unread: bool,
+}
+
+impl With<'_> {
+    /// The record of the agent that slept in `old` of `owner`. One that was
+    /// already laid down by a Keeper that is gone again is that one's, and is
+    /// known by its conversation.
+    fn takes_asleep(&mut self, (owner, old): Was, talk: Option<&Talk>) -> Option<sleeper::Sleeper> {
+        let its = |sleeper: &sleeper::Sleeper| (sleeper.owner, sleeper.terminal) == (owner, old);
+        let same = |sleeper: &sleeper::Sleeper| talk.is_some_and(|talk| talk.slept && talk.command == sleeper.command) && !waits::lives(sleeper.owner);
+        let at = self.asleep.iter().position(its).or_else(|| self.asleep.iter().position(same))?;
+        Some(self.asleep.swap_remove(at))
+    }
+}
+
+/// The conversation that stood in a Terminal of before.
+struct Talk {
+    resume: Resume,
+    /// A command Moonship trusts.
+    command: Vec<String>,
+    /// Where it goes on, or the folder it had that is not there now.
+    place: Result<String, String>,
+    /// Its agent slept.
+    slept: bool,
+}
+
+impl Talk {
+    /// That of Terminal `old`: what its programs told is a command Moonship
+    /// trusts and was heard by this user. The nearest to the Terminal's own goes
+    /// on of those whose folder is there; `stands` is that of the Terminal, where
+    /// that is there.
+    fn of(saved: &Layout, old: u32, own: Option<&str>, stands: Option<&str>, cwd: &str) -> Option<Talk> {
+        let slept = saved.resumes_by(old).any(|(pid, told)| pid == 0 && told.started == 0);
+        let there = |folder: &str| Path::new(folder).is_dir();
+        let mut all: Vec<(&Resume, Vec<String>)> = saved.resumes(old).filter(|told| told.uid == sys::uid()).filter_map(|told| Some((told, resume::trusted(&told.argv)?))).collect();
+        all.sort_by_key(|(told, _)| (told.depth, std::cmp::Reverse(told.time)));
+        let place = |told: &Resume| match (told.cwd.as_str(), told.folder.as_str()) {
+            ("", found) if !found.is_empty() && there(found) => Ok(found.to_owned()),
+            ("", found) => match [stands, Some(found), saved.folder(old), own].into_iter().flatten().find(|folder| !folder.is_empty()) {
+                Some(folder) if there(folder) => Ok(folder.to_owned()),
+                Some(away) => Err(away.to_owned()),
+                None => Ok(cwd.to_owned()),
+            },
+            (named, _) if there(named) => Ok(named.to_owned()),
+            (named, _) => Err(named.to_owned()),
+        };
+        let at = all.iter().position(|(told, _)| place(told).is_ok()).unwrap_or(0);
+        let (told, command) = all.into_iter().nth(at)?;
+        Some(Talk { place: place(told), resume: told.clone(), command, slept })
+    }
+
+    /// A chat shows what was said there, and starts nothing by itself.
+    fn is_chat(&self) -> bool {
+        self.command.first().is_some_and(|word| word == "moonship")
+    }
+}
+
+/// What became of one that was to come back.
+enum Came {
+    As(u32),
+    /// There is nothing for it to come back to, and nothing it had.
+    Over,
+    /// It waits on: why.
+    Waits(String),
+}
+
+impl Core {
+    /// Takes the layout a previous Core kept, as it holds now: Terminals
+    /// it does not know become Tabs, those gone leave it. Of one it cannot
+    /// read, or with which Cores ended one after the other, it takes what the
+    /// file has of the same Terminals. Then looks at what runs in front of each
+    /// shell, as a program may have left while no Core ran, and judges every
+    /// Status, as the rebuilt screens report it: what was judged before
+    /// marks nothing again.
+    pub(super) fn take_layout(&mut self, bytes: &[u8]) {
+        let (layout, behind) = apart(bytes);
+        let own = match self.restore_path.as_deref().map(restore::look) {
+            Some(Found::Saved(saved)) if saved.owner == self.owner => Some(*saved),
+            _ => None,
+        };
+        let falls = falls();
+        let handed = Layout::decode(layout).filter(|_| falls < FALLS);
+        let kept = || own.as_ref().map(|own| own.layout.clone()).filter(|_| falls < FALLS + 1);
+        if falls == FALLS + 1 && let Some(path) = &self.restore_path {
+            // Its names and Splits are in no other.
+            let _ = restore::set_aside(path);
+        }
+        self.layout = handed.or_else(kept).unwrap_or_default();
+        // Where the file itself has less than that, or is gone, it is written
+        // once more: no file says what these bytes do.
+        let held = |own: &restore::Saved| {
+            let bytes = restore::encode(own.owner, &own.layout, &own.temps, &own.took);
+            let there = self.restore_path.as_deref().and_then(|path| std::fs::read(path).ok());
+            if there.is_some_and(|there| there == bytes) { bytes } else { vec![0] }
+        };
+        self.kept = own.as_ref().map(held).unwrap_or_default();
+        self.back = Back::read(behind).unwrap_or_default();
+        self.lie_again();
+        // Those of updates are no one's to see, and stay so.
+        let ids: Vec<u32> = self.terminals.keys().copied().filter(|&id| !self.aside(id)).collect();
+        self.layout.reconcile(&ids);
+        if let Some(own) = own {
+            for (owner, ids) in own.took {
+                self.back.took.entry(owner).or_default().extend(ids);
+            }
+            // What came back and told nothing yet comes back once more.
+            for id in own.layout.terminals().into_iter().filter(|id| ids.contains(id)) {
+                let told = own.layout.resumes_by(id).find(|(pid, told)| *pid == 0 && told.started != 0).map(|(_, told)| told.clone());
+                self.returns(id, told);
+            }
+        }
+        self.goes_on_bringing_back(behind == TAKEN);
+        projects::keep_names(&mut self.projects, &mut self.layout);
+        // Upgrading from before Projects, the first known folder is the
+        // best available launch location. Parents always precede Helpers.
+        for &id in &ids {
+            if let Some(row) = self.layout.workspaces.get(&id).and_then(|w| self.row_now(w)) {
+                self.layout.workspaces.insert(id, row);
+            } else if let Some(folder) = self.layout.folder(id).map(String::from) {
+                self.remember_workspace(id, self.layout.opener(id), &folder);
+            }
+        }
+        // What closed its last Terminal while no Core ran leaves, if it was
+        // without a project.
+        self.leave_empty();
+        self.look_at_all(&ids);
+        self.keep_layout();
+    }
+
+    /// Those that slept here while no record said so yet lie down again where
+    /// they lay, as the layout has them: no Keeper holds anything of them.
+    fn lie_again(&mut self) {
+        let terminals = &self.terminals;
+        let lay: Vec<(Was, u32)> = self.back.plan.iter().filter(|(_, new)| !terminals.contains_key(new) && self.layout.contains(**new)).map(|(was, new)| (*was, *new)).collect();
+        if lay.is_empty() {
+            return;
+        }
+        let waits = self.see_waits();
+        let mut with = With { argv: &[], cwd: "", env: &[], lasting: None, profiles: crate::profiles::read(), asleep: sleeper::all(), unread: sleeper::unread() };
+        let mut asleep = Vec::new();
+        for (was, new) in lay {
+            let Some(Session { saved, .. }) = waits.sessions.iter().find(|session| session.saved.owner == was.0) else { continue };
+            let own = self.layout.workspaces.get(&new).and_then(|workspace| self.projects.temp_folder(workspace));
+            let stands = saved.layout.folder(was.1).filter(|folder| Path::new(folder).is_dir());
+            let talk = Talk::of(&saved.layout, was.1, own, stands, with.cwd);
+            // Where the Keeper was not told yet to open the others, all of them
+            // come back together, in the order they had.
+            let Ok(Some(sleeper)) = self.lies(&mut with, was, &saved.layout, talk.as_ref()) else { return };
+            asleep.push((new, sleeper));
+        }
+        for (new, sleeper) in asleep {
+            self.sleeps_on(new, sleeper);
+        }
+    }
+
+    /// Goes on where the Core before ended as it brought Terminals back: those
+    /// it opened are back, with all that was kept of them, and the others wait.
+    /// `all` says that of before 0.62 all are.
+    fn goes_on_bringing_back(&mut self, all: bool) {
+        let waits = self.see_waits();
+        if all && let Some(session) = waits.sessions.iter().find(|session| session.in_place()) {
+            self.back.takes(session.saved.layout.terminals().into_iter().map(|old| (session.saved.owner, old)));
+        }
+        self.back.plan.retain(|_, new| self.terminals.contains_key(new));
+        if !self.back.plan.is_empty() {
+            self.took_in(&waits, &self.back.plan.clone(), &[]);
+        }
+        if all {
+            self.see_waits();
+        }
+    }
+
+    /// Those on their way are back once all that was theirs is written here:
+    /// what is not, the next Core would have to take in again. It is looked
+    /// again until they are.
+    fn arrive(&mut self) {
+        let since = *self.back.since.get_or_insert_with(Instant::now);
+        if !self.list.unwritten() || self.list.shut() && since.elapsed() >= AT_MOST {
+            let terminals = &self.terminals;
+            let (waits, came): (BTreeMap<Was, u32>, BTreeMap<Was, u32>) = std::mem::take(&mut self.back.plan).into_iter().partition(|(_, new)| terminals.get(new).is_some_and(|t| !t.rest.is_kept()));
+            self.back.plan = waits;
+            self.back.takes(came.into_keys());
+        }
+        if self.back.plan.is_empty() {
+            self.back.since = None;
+        } else {
+            self.keeps_again();
+        }
+    }
+
+    /// The layout as the next Core takes it.
+    pub(super) fn layout_held(&self) -> Vec<u8> {
+        let mut bytes = self.layout.encode();
+        bytes.extend(self.back.behind());
+        bytes
+    }
+
+    /// Hands the layout to the Keeper, which keeps it for the next Core:
+    /// every change to it comes here, and so do the followers' news, but
+    /// for what only the Core reads in it, which waits for the next turn.
+    pub(super) fn keep_layout(&mut self) {
+        self.layout_changed = true;
+        self.memory_changed = false;
+        self.restore_changed = true;
+        if self.keeper_current {
+            self.send_keeper(&ToKeeper::Layout { bytes: self.layout_held() });
+        }
+    }
+
+    /// Hands the layout to the Keeper before going on, as far as its
+    /// socket takes it: a client told of a change finds it after any crash.
+    pub(super) fn keep_layout_now(&mut self) {
+        self.keep_layout();
+        self.reach_keeper();
+    }
+
+    /// Waits until the Keeper's socket took all that it was sent.
+    fn reach_keeper(&mut self) {
+        if !self.keeper.outbox.is_empty() {
+            let _ = self.keeper.stream.set_nonblocking(false);
+            self.flush_keeper();
+            let _ = self.keeper.stream.set_nonblocking(true);
+        }
+    }
+
+    /// What comes back after a reboot, and which of it is without a project:
+    /// of that, what an agent has a conversation in, with all its tabs. A
+    /// shell alone does not come back.
+    fn restorable(&self) -> (Layout, BTreeSet<String>) {
+        let mut saved = self.layout.restorable();
+        // What was brought back a moment ago comes back once more.
+        for (&id, returned) in &self.returned {
+            if saved.contains(id) && saved.resumes(id).next().is_none() {
+                // Told apart from one that slept, which began at no time.
+                let started = returned.resume.started.max(1);
+                saved.set_resume(id, 0, Resume { started, ..returned.resume.clone() });
+            }
+        }
+        let talks = |id: u32| self.terminals.get(&id).is_some_and(|t| t.rest.sleeper.is_some()) || saved.resumes(id).any(|r| r.uid == sys::uid() && resume::trusted(&r.argv).is_some());
+        let temps: Vec<(u32, &String)> = saved.workspaces.iter().filter(|(_, workspace)| self.projects.is_temp(workspace)).map(|(&id, workspace)| (id, workspace)).collect();
+        let kept: BTreeSet<String> = temps.iter().filter(|(id, _)| talks(*id)).map(|(_, workspace)| (*workspace).clone()).collect();
+        let gone: Vec<u32> = temps.into_iter().filter(|(id, workspace)| saved.contains(*id) && !kept.contains(*workspace)).map(|(id, _)| id).collect();
+        for id in gone {
+            if saved.contains(id) {
+                saved.remove(id);
+            }
+        }
+        // An agent asleep sleeps on, by its record, and what nobody read of it
+        // waits on; a Core of before, which reads neither, opens its
+        // conversation as of any agent.
+        for (id, sleeper) in self.sleepers().filter(|(id, _)| saved.contains(*id)).collect::<Vec<_>>() {
+            if self.layout.unseen(id) {
+                saved.waits_on(id);
+            }
+            saved.set_resume(id, 0, Resume { started: 0, depth: 0, uid: sys::uid(), time: 0, argv: sleeper.command.clone(), cwd: sleeper.folder.clone(), folder: String::new() });
+        }
+        // What was at work is told as cut off then. Not since when, which would
+        // have the file written with each turn's second.
+        for &id in &self.at_work {
+            if saved.contains(id) && saved.resumes(id).next().is_some() {
+                saved.stamp(id, Some(Phase::Works), 0);
+            }
+        }
+        // Those on their way are where they were.
+        for id in self.back.plan.values() {
+            if saved.contains(*id) {
+                saved.remove(*id);
+            }
+        }
+        (saved, kept)
+    }
+
+    /// Writes what comes back after a reboot, if it changed. The serve loop
+    /// does at each turn, before the turn's requests are heard. What a Keeper
+    /// before left there is put where it waits first.
+    pub(super) fn keep_restorable(&mut self) {
+        self.restore_changed = false;
+        self.at_work.retain(|id| self.terminals.contains_key(id));
+        self.keep_returned();
+        self.keep_sleepers();
+        self.arrive();
+        let (saved, temps) = self.restorable();
+        self.projects.kept_are(&temps);
+        let Some(path) = &self.restore_path else { return };
+        let bytes = restore::encode(self.owner, &saved, &self.projects.temps_of(&temps), &self.back.took);
+        // Nothing of what waits is moved for a file that would say nothing.
+        let nothing = self.kept.is_empty() && self.back.took.is_empty() && saved.terminals().is_empty();
+        if bytes == self.kept || nothing {
+            return self.kept_again();
+        }
+        match waits::write(path, self.owner, path, &bytes) {
+            Ok(()) => {
+                self.kept = bytes;
+                self.kept_again();
+                // The Keeper need not tell it any more.
+                self.memory_changed |= std::mem::take(&mut self.back.unsaid);
+                self.flush_kept();
+            }
+            Err(e) => {
+                let why = e.to_string();
+                let unkept = self.unkept.get_or_insert_with(|| Unkept { why: String::new(), since: Instant::now(), told: false });
+                if unkept.why != why {
+                    eprintln!("moonship: what comes back after a restart is not kept yet: {why}");
+                    unkept.why.clone_from(&why);
+                }
+                if !unkept.told && unkept.since.elapsed() >= TELLS {
+                    unkept.told = true;
+                    let folder = path.parent().unwrap_or(path).display();
+                    let body = format!("Nothing can be written in {folder}: {why}. What runs goes on, but after a restart the tabs opened since would be missing. Moonship tries again by itself.");
+                    self.list.notices.post(New::new(Kind::Failed, "Your tabs cannot be kept".to_owned()).body(body).key(UNKEPT), String::new(), false, seconds());
+                }
+                self.keeps_again();
+            }
+        }
+    }
+
+    /// The file says what it has to: nobody need be told otherwise any more.
+    fn kept_again(&mut self) {
+        if self.unkept.take().is_some_and(|unkept| unkept.told) {
+            self.list.notices.take_back(UNKEPT);
+        }
+    }
+
+    /// Lets go of how those that came back are resumed: they told so by
+    /// themselves, or are over. One that ends is kept for a moment, should the
+    /// computer go down, and one that ended soon after it came until somebody
+    /// types there.
+    fn keep_returned(&mut self) {
+        let (layout, terminals, mut look) = (&self.layout, &self.terminals, false);
+        self.returned.retain(|id, returned| {
+            let Some(t) = terminals.get(id).filter(|_| layout.resumes(*id).next().is_none()) else { return false };
+            if goes_on(t) {
+                returned.left = None;
+                return true;
+            }
+            let left = *returned.left.get_or_insert_with(Instant::now);
+            returned.ended |= left.duration_since(returned.since) < SOON && t.keyed.is_none();
+            let over = !returned.ended && left.elapsed() >= GRACE;
+            look |= !returned.ended && !over;
+            !over
+        });
+        if look {
+            let _ = self.kq.after(KEEP, GRACE);
+        }
+    }
+
+    /// Writes once more in a while what could not be written: a full disk has
+    /// room again at some time, and nothing else may change until then.
+    pub(super) fn keeps_again(&self) {
+        let _ = self.kq.after(KEEP, KEEP_AGAIN);
+    }
+
+    /// Has what was written of what comes back put on the disk itself, a
+    /// moment later.
+    pub(super) fn flush_kept(&self) {
+        self.flusher.iter().for_each(restore::Flusher::changed);
+    }
+
+    /// Terminal `id` came back with what it `told` before, if anything.
+    fn returns(&mut self, id: u32, told: Option<Resume>) {
+        if self.terminals.get(&id).is_some_and(|t| t.rest.sleeper.is_none()) {
+            self.returned.extend(told.map(|resume| (id, Returned { resume, since: Instant::now(), left: None, ended: false })));
+        }
+    }
+
+    /// Someone typed into Terminal `id`. Where an agent came back and ended,
+    /// they go on with the shell.
+    pub(super) fn typed_where_it_returned(&mut self, id: u32) {
+        if self.returned.get(&id).is_some_and(|returned| returned.ended) {
+            self.returned.remove(&id);
+            self.restore_changed = true;
+        }
+    }
+
+    /// What waits to be brought back. What is without a project stays in the
+    /// list for it.
+    fn see_waits(&mut self) -> Waits {
+        let Some(path) = &self.restore_path else { return Waits::default() };
+        let waits = waits::waits(path, self.owner, &self.back.took);
+        self.back.took.clone_from(&waits.took);
+        self.projects.none_waits();
+        for session in waits.sessions.iter().filter(|session| !session.lives) {
+            self.projects.come_back(&session.saved.temps, &session.saved.layout.workspaces);
+        }
+        waits
+    }
+
+    /// Brings back the Terminals that wait to be: each running `argv` in its
+    /// folder, or in `cwd` if that is gone, with `env`.
+    pub(super) fn bring_back(&mut self, argv: &[String], cwd: &str, env: Vec<String>) -> Reply {
+        let waits = self.see_waits();
+        let Waits { sessions, .. } = &waits;
+        let lasting = argv.first().and_then(|shell| Path::new(shell).file_name()).map(|name| name.to_string_lossy().into_owned());
+        let mut with = With { argv, cwd, env: &env, lasting, profiles: crate::profiles::read(), asleep: sleeper::all(), unread: sleeper::unread() };
+        // What the Keeper has until all of them are there.
+        let before = self.layout.encode();
+        let (mut came, mut over, mut waiting) = (BTreeMap::new(), Vec::new(), Vec::new());
+        self.opens = Some(Vec::new());
+        for session in sessions.iter().filter(|session| !session.lives) {
+            let owner = session.saved.owner;
+            let mut saved = session.saved.layout.clone();
+            projects::keep_names(&mut self.projects, &mut saved);
+            let mut opened = BTreeMap::new();
+            for old in saved.terminals() {
+                if self.back.plan.contains_key(&(owner, old)) {
+                    continue;
+                }
+                let tried = self.back.tried.entry((owner, old)).or_default();
+                if *tried >= TRIES {
+                    waiting.push("Moonship ended each time it opened it.".to_owned());
+                    continue;
+                }
+                // A Core that ends with this one leaves it at that.
+                *tried += 1;
+                if self.keeper_current {
+                    self.send_keeper(&ToKeeper::Layout { bytes: [before.clone(), self.back.behind()].concat() });
+                    self.reach_keeper();
+                }
+                told_keeper("try the next one");
+                match self.brings_back(&mut with, (owner, old), &saved, &opened) {
+                    Came::As(new) => drop(opened.insert(old, new)),
+                    Came::Over => over.push((owner, old)),
+                    Came::Waits(why) => waiting.push(why),
+                }
+                self.back.tried.remove(&(owner, old));
+            }
+            self.layout.restore(saved, &opened);
+            came.extend(opened.into_iter().map(|(old, new)| ((owner, old), new)));
+        }
+        let opens = self.opens.take().unwrap_or_default();
+        let mut ids: Vec<u32> = came.values().copied().collect();
+        ids.sort_unstable();
+        if !came.is_empty() || !over.is_empty() {
+            // From here on whoever comes next knows them by this.
+            self.back.plan.extend(came.iter().map(|(was, new)| (*was, *new)));
+            self.keep_layout_now();
+            told_keeper("write who sleeps");
+            self.keep_sleepers();
+            opens.iter().for_each(|open| self.send_keeper(open));
+            self.reach_keeper();
+            told_keeper("take in what was theirs");
+            self.took_in(&waits, &came, &over);
+            self.keep_restorable();
+            self.keep_layout_now();
+            told_keeper("see what still waits");
+            self.see_waits();
+        }
+        self.leave_empty();
+        self.tell_waiting(&waiting, &waits);
+        Reply::Restored { ids }
+    }
+
+    /// Brings back Terminal `old` of `saved`, which a Keeper before had, in
+    /// the workspace it was in. `opened` are those that are back of the same one.
+    fn brings_back(&mut self, with: &mut With, (owner, old): Was, saved: &Layout, opened: &BTreeMap<u32, u32>) -> Came {
+        let workspace = saved.workspaces.get(&old).and_then(|workspace| self.row_now(workspace));
+        // Older layouts have no workspace IDs. Parents are restored
+        // first, so a Helper can inherit its opener's new association.
+        let parent = saved.opener(old).and_then(|parent| opened.get(&parent));
+        let workspace = workspace.or_else(|| parent.and_then(|parent| self.layout.workspaces.get(parent)).cloned());
+        // What is without a project goes on in its own folder and in no
+        // other: that may be on a drive that is away.
+        let there = |folder: &&str| Path::new(folder).is_dir();
+        let own = workspace.as_deref().and_then(|workspace| self.projects.temp_folder(workspace)).map(str::to_owned);
+        let folder = saved.folder(old).filter(there).or_else(|| own.as_deref().filter(there));
+        let talk = Talk::of(saved, old, own.as_deref(), folder, with.cwd);
+        // What is resumed goes on as it was set up, in its profile's
+        // home; the shell that follows it is none of the profile's.
+        let through = crate::profiles::Through { profile: saved.profile(old), extras: saved.extras(old) };
+        match self.lies(with, (owner, old), saved, talk.as_ref()) {
+            Ok(None) => {}
+            Ok(Some(sleeper)) => {
+                let id = self.lay_back(sleeper, with.lasting.as_deref(), (through.profile, through.extras), workspace);
+                if saved.unseen(old) {
+                    self.layout.waits_on(id);
+                }
+                return Came::As(id);
+            }
+            Err(why) => return Came::Waits(why.to_owned()),
+        }
+        let Some(talk) = talk else {
+            // A shell alone has nothing to come back for in a folder that is
+            // away.
+            if own.is_some() && folder.is_none() {
+                return Came::Over;
+            }
+            return match self.open_in(with.argv, folder.unwrap_or(with.cwd), with.env, None, workspace.as_deref(), None) {
+                Ok(id) => self.named_as(with, id),
+                Err(e) => Came::Waits(e.to_string()),
+            };
+        };
+        let profile = with.profiles.kept(through);
+        let theirs: Vec<String> = profile.iter().flat_map(|profile| profile.environment_with(through.extras)).map(|(name, _)| name).collect();
+        let Some(program) = self.resumed(talk.command, with.argv, with.env, &theirs) else { return Came::Waits("Cannot start the shell. Check the settings on this computer.".into()) };
+        let (Ok(folder) | Err(folder)) = talk.place;
+        match self.open_in(&program, &folder, with.env, None, workspace.as_deref(), profile.map(|_| through)) {
+            Ok(id) => {
+                self.returns(id, Some(talk.resume));
+                self.named_as(with, id)
+            }
+            Err(e) => Came::Waits(e.to_string()),
+        }
+    }
+
+    /// The agent of Terminal `was` of `saved` that lies down there and is not
+    /// started, if it is one: it slept, or what it needs is not there now, and
+    /// it says so. It goes on in its conversation once a person wakes it. An
+    /// error is why it is to wait.
+    fn lies(&self, with: &mut With, was: Was, saved: &Layout, talk: Option<&Talk>) -> Result<Option<sleeper::Sleeper>, &'static str> {
+        if let Some(sleeper) = with.takes_asleep(was, talk) {
+            return Ok(Some(sleeper));
+        }
+        let Some(talk) = talk.filter(|talk| !talk.is_chat()) else { return Ok(None) };
+        // Never through another account than its own.
+        let through = crate::profiles::Through { profile: saved.profile(was.1), extras: saved.extras(was.1) };
+        let gone = through.profile.contains('@') && with.profiles.kept(through).is_none();
+        let why = if gone { Some(asleep::PROFILE_GONE) } else { talk.place.is_err().then_some(asleep::FOLDER_GONE) };
+        if !talk.slept && why.is_none() {
+            return Ok(None);
+        }
+        if talk.slept && with.unread {
+            return Err("What was kept of the agent that sleeps there cannot be read now.");
+        }
+        let (Ok(folder) | Err(folder)) = &talk.place;
+        let state = why.map_or(sleeper::State::Asleep, |why| sleeper::State::NotWoken(why.to_owned()));
+        match sleep::laid(talk.command.clone(), folder.clone(), self.owner) {
+            Some(sleeper) => Ok(Some(sleeper::Sleeper { state, ..sleeper })),
+            None => Err(why.unwrap_or(asleep::NO_WAY_BACK)),
+        }
+    }
+
+    /// It is called after the shell that lasts there, until its programs tell.
+    fn named_as(&mut self, with: &With, id: u32) -> Came {
+        if let Some(name) = &with.lasting {
+            self.layout.set_program(id, name.clone());
+        }
+        Came::As(id)
+    }
+
+    /// To those of `waits` that `came` what was put away, the notifications and
+    /// what went to a project are theirs again. Those that are `over` have
+    /// nothing to come back to.
+    fn took_in(&mut self, waits: &Waits, came: &BTreeMap<Was, u32>, over: &[Was]) {
+        for session in &waits.sessions {
+            let Session { saved, .. } = session;
+            let opened: BTreeMap<u32, u32> = came.iter().filter(|((owner, _), _)| *owner == saved.owner).map(|((_, old), new)| (*old, *new)).collect();
+            if opened.is_empty() {
+                continue;
+            }
+            self.list_restored(saved.owner, &session.file(Beside::List), &session.file(Beside::Notifications), &opened);
+            self.turns_brought_back(saved.owner, &session.file(Beside::Turned), &opened);
+            for (old, new) in &opened {
+                if self.layout.resumes(*new).next().is_none() && !self.returned.contains_key(new) {
+                    self.returns(*new, Talk::of(&saved.layout, *old, None, None, "").map(|talk| talk.resume));
+                }
+                // It comes back in its conversation and goes on with nothing by
+                // itself: the lists tell that it was cut off in what it did.
+                let sleeps = self.terminals.get(new).is_some_and(|t| t.rest.sleeper.is_some());
+                if !sleeps && matches!(saved.layout.since_of(*old), Some((Phase::Works, _))) {
+                    self.list.rows.cut_off(*new);
+                }
+            }
+        }
+        self.back.takes(over.iter().copied());
+        // Before the file says that they are back, what is theirs is written.
+        self.list.settle();
+        self.restore_changed = true;
+    }
+
+    /// What was to run in Terminal `id`, which came back, could not be started,
+    /// for `reason`: its agent sleeps there instead and says so. False where
+    /// nothing came back there, or none that sleeps.
+    pub(super) fn not_back(&mut self, id: u32, reason: &str) -> bool {
+        let Some(Returned { resume, .. }) = self.returned.get(&id).cloned() else { return false };
+        let Some(command) = resume::trusted(&resume.argv) else { return false };
+        let folder = [&resume.cwd, &resume.folder].into_iter().find(|folder| !folder.is_empty()).cloned().or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
+        if !self.lies_there(id, command, folder, reason) {
+            return false;
+        }
+        self.returned.remove(&id);
+        true
+    }
+
+    /// Says in the list what is not back, and why: once for the same. What is
+    /// damaged is told once for all, and where it is.
+    fn tell_waiting(&mut self, waiting: &[String], waits: &Waits) {
+        self.list.notices.take_back(WAITING);
+        let lost = self.restore_path.as_deref().and_then(|path| waits::give_up(path, &waits.damaged).pop()).map(|kept| lost(&kept));
+        let part = waits.sessions.iter().any(|session| !session.lives && !session.saved.whole).then(partly);
+        for new in [lost.or(part), told(waiting, &waits.unread)].into_iter().flatten() {
+            eprintln!("moonship: {}. {}", new.title, new.body);
+            self.list.notices.post(new, String::new(), false, seconds());
+        }
+    }
+
+    /// The program of a Terminal that resumes `trusted`, a command ADR 0006
+    /// knows, and is the shell `argv` once it ends. A chat opens again in
+    /// this very Moonship; an agent is found by its bare name.
+    pub(super) fn resumed(&self, trusted: Vec<String>, argv: &[String], env: &[String], theirs: &[String]) -> Option<Vec<String>> {
+        let mut command = vec![self.exe.to_str()?.to_owned()];
+        match trusted.first().map(String::as_str) {
+            Some("moonship") => command.extend(trusted.into_iter().skip(1)),
+            _ => command.extend(["exec-agent".to_owned()].into_iter().chain(trusted)),
+        }
+        // A configured command may itself be an agent. The first word then
+        // says nothing about the login shell.
+        let shell = env.iter().find_map(|s| s.strip_prefix("SHELL=")).or_else(|| argv.first().map(String::as_str))?;
+        resume::wrapped(shell, &self.launch_argv(argv, false).ok()?, command, theirs)
+    }
+}
+
+/// The Keeper knows what it was told by now, and `next` is what follows: a test
+/// can have the Core end in between.
+fn told_keeper(next: &str) {
+    let _ = crate::fall::step(next, Path::new("as the Keeper was told"));
+}
+
+/// What a person reads of those that are not back: how many, and why the first
+/// of them is not.
+fn told(waiting: &[String], unread: &[String]) -> Option<New> {
+    let (title, why) = match (waiting, unread) {
+        ([], []) => return None,
+        ([], [why, ..]) => ("Tabs of before cannot be read".to_owned(), format!("{why}.")),
+        ([why], _) => ("1 tab is not back yet".to_owned(), ended(why)),
+        ([why, ..], _) => (format!("{} tabs are not back yet", waiting.len()), ended(why)),
+    };
+    Some(New::new(Kind::Failed, title).body(format!("{why} Nothing of it is lost: Moonship tries again the next time it opens.")).key(WAITING))
+}
+
+/// The same of those that nobody can bring back: the file that has them, which
+/// is kept at `path`, tells nothing any more.
+fn lost(path: &Path) -> New {
+    let body = format!("The file that has them is damaged. It is kept at {}.", crate::projects::tools::tilde(path));
+    New::new(Kind::Failed, "Tabs of before are lost".to_owned()).body(body).key(LOST)
+}
+
+/// The same where something of the file did not read.
+fn partly() -> New {
+    New::new(Kind::Failed, "Some tabs may be missing".to_owned()).body("The file that has them was damaged. What could be read of it is back.".to_owned()).key(LOST)
+}
+
+/// A sentence, whatever said it.
+fn ended(why: &str) -> String {
+    let mut letters = why.trim_end().chars();
+    let first: String = letters.next().into_iter().flat_map(char::to_uppercase).collect();
+    let end = if why.trim_end().ends_with(['.', '!', '?']) { "" } else { "." };
+    format!("{first}{}{end}", letters.as_str())
+}
+
+/// After how many Cores that ended one after the other the next one begins
+/// without the layout it is handed, and with one more without any.
+const FALLS: u32 = 3;
+
+/// How many did, as the Keeper tells.
+fn falls() -> u32 {
+    std::env::var(link::FALLS).ok().and_then(|falls| falls.parse().ok()).unwrap_or(0)
+}

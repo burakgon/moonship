@@ -2996,3 +2996,24 @@ Its files cannot be taken away: %s	Dosyaları silinemiyor: %s
 %1$s does not start: %2$s	%1$s başlamıyor: %2$s
 %1$s took longer than %2$s seconds.	%1$s %2$s saniyede bitmedi.
 Android device	Android cihazı
+Tabs of before cannot be read	Önceki sekmeler okunamıyor
+Tabs of before are lost	Önceki sekmeler kayboldu
+The file that has them is damaged. It is kept at %s.	Onları tutan dosya bozuk. Dosya şurada duruyor: %s.
+Some tabs may be missing	Bazı sekmeler eksik olabilir
+The file that has them was damaged. What could be read of it is back.	Onları tutan dosya bozulmuştu. Okunabilenler geri geldi.
+1 tab is not back yet	1 sekme henüz geri gelmedi
+%s tabs are not back yet	%s sekme henüz geri gelmedi
+Nothing of it is lost: Moonship tries again the next time it opens.	Hiçbiri kaybolmadı: Moonship bir sonraki açılışında yeniden dener.
+Moonship ended each time it opened it.	Moonship onu her açtığında kapandı.
+Cannot read %1$s: %2$s.	%1$s okunamıyor: %2$s.
+Cannot write %1$s: %2$s.	%1$s yazılamıyor: %2$s.
+%s leads to a file that is not there now.	%s şu an yerinde olmayan bir dosyaya gidiyor.
+%s would be too large to be read again.	%s yeniden okunamayacak kadar büyük olurdu.
+%s can only be read.	%s yalnızca okunabiliyor.
+Another program is changing %s.	Başka bir program şu an şunu değiştiriyor: %s.
+Moonship could not write %s so that it reads the same again.	Moonship şunu yeniden aynı okunacak şekilde yazamadı: %s.
+Please report it.	Lütfen bunu bildirin.
+What was kept of the agent that sleeps there cannot be read now.	Orada uyuyan ajanın saklanmış ekranı ve konuşması şu an okunamıyor.
+What runs goes on, but after a restart the tabs opened since would be missing.	Çalışanlar sürer, ama yeniden başlatınca bu andan sonra açılan sekmeler eksik olur.
+Moonship tries again by itself.	Moonship kendiliğinden yeniden dener.
+Your tabs cannot be kept	Sekmeleriniz saklanamıyor

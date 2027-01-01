@@ -151,3 +151,25 @@ fn a_conversation_whose_folder_is_away_says_so_and_goes_on_in_no_other() {
     until(|| std::fs::read_to_string(host.0.join("claude.log")).unwrap_or_default().contains("turn Now it is there"));
     until(|| row(&host, &notes).is_some_and(|row| !row.contains("missing")));
 }
+
+#[test]
+fn an_agent_whose_drive_is_away_goes_on_in_no_other_folder() {
+    let host = Host::new();
+    agent(&host.0, "codex");
+    let folder = host.0.join("External");
+    std::fs::create_dir(&folder).unwrap();
+    let added = host.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let opened = host.ok(&["projects", "open", field(&added, "id")]);
+    let tab = integer(&opened, "terminal").to_string();
+    host.ok(&["write", &tab, &format!("'{}' resume {CODEX}\r", host.0.join(".local/bin/codex").display())]);
+    let saved = || std::fs::read(host.0.join("state/restore")).unwrap().windows(CODEX.len()).any(|s| s == CODEX.as_bytes());
+    until(|| resumed(&host, &folder) == 1 && saved());
+    host.ok(&["shutdown"]);
+    std::fs::rename(&folder, host.0.join("away")).unwrap();
+    let id = host.ok(&["restore"]);
+    assert!(!id.is_empty());
+    until(|| started(&host.0).lines().count() > 1 || host.ok(&["status"]).contains("\tasleep\t") || !saved());
+    let log = started(&host.0);
+    assert_eq!(log.lines().count(), 1, "{log}");
+    assert!(saved(), "the agent is no longer in the saved layout");
+}

@@ -1,0 +1,607 @@
+//! The sessions of before whose Terminals are not back yet.
+//!
+//! A Keeper has its Terminals in one file, and beside it stands what names one
+//! of them by its number: what a person put away, the notifications, what went
+//! to a project. The next Keeper has files by the same names. So before it
+//! writes the first of them, what is there of another is put where it waits, in
+//! a folder of its own and whole. It stays there until each of its Terminals is
+//! back and the file that says so is on the disk: whatever ends in between, or
+//! cannot be read for a while, costs nobody a tab, and brings none twice
+//! (ADR-0093).
+//!
+//! Nothing of it is moved by a start alone. A Core that comes up and ends again
+//! leaves all as it was.
+
+use super::{FLUSHED, Found, Owner, Took, beside, flush_file, flush_folder, look, rename, set_aside};
+use crate::fall;
+use crate::store::free_aside;
+use std::collections::BTreeSet;
+use std::io::{self, Read as _};
+use std::os::unix::fs::DirBuilderExt as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+/// The folder of those that wait, beside the file, and the file's name in the
+/// folder of each.
+const WAITS: &str = ".waits";
+const RESTORE: &str = "restore";
+
+/// What stands beside a Keeper's file and names its Terminals by their numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    List,
+    Notifications,
+    Turned,
+}
+
+impl Kept {
+    const ALL: [Kept; 3] = [Kept::List, Kept::Notifications, Kept::Turned];
+
+    fn name(self) -> &'static str {
+        match self {
+            Kept::List => "list",
+            Kept::Notifications => "notifications",
+            Kept::Turned => "turned",
+        }
+    }
+
+    /// Where the Keeper that runs has it, whose file is at `path`.
+    pub fn beside(self, path: &Path) -> PathBuf {
+        match self {
+            Kept::Turned => beside(path, ".turned"),
+            Kept::List | Kept::Notifications => path.with_file_name(self.name()),
+        }
+    }
+}
+
+/// One session of before.
+#[derive(Debug, Clone)]
+pub struct Session {
+    /// What it has that is not back yet.
+    pub saved: super::Saved,
+    /// Whether its Keeper lives, and its Terminals with it: they are where they
+    /// are, and wait for nobody. Two live where the folder with the socket of
+    /// one was taken away under it.
+    pub lives: bool,
+    /// Its own folder: none while it is where its Keeper left it.
+    at: Option<PathBuf>,
+    path: PathBuf,
+}
+
+impl Session {
+    /// Whether it is where its Keeper left it.
+    pub fn in_place(&self) -> bool {
+        self.at.is_none()
+    }
+
+    /// Where that of it is. Of another Keeper where its first words say so.
+    pub fn file(&self, kept: Kept) -> PathBuf {
+        self.at.as_ref().map_or_else(|| kept.beside(&self.path), |folder| folder.join(kept.name()))
+    }
+}
+
+/// All that waits.
+#[derive(Debug, Clone, Default)]
+pub struct Waits {
+    /// The oldest first.
+    pub sessions: Vec<Session>,
+    /// What does not read now, each with why. Nothing is to be deleted for that
+    /// no session names it while there is any.
+    pub unread: Vec<String>,
+    /// Those that tell nothing any more: nobody brings back what they had.
+    pub damaged: Vec<PathBuf>,
+    /// What the files say that was taken in, of those that are still there.
+    pub took: Took,
+}
+
+/// What waits beside the file at `path`, for the Keeper `mine`, which took in
+/// `took` by now.
+pub fn waits(path: &Path, mine: Owner, took: &Took) -> Waits {
+    let mut waits = Waits { took: took.clone(), ..Waits::default() };
+    let mut found = Vec::new();
+    let mut see = |at: Option<PathBuf>, file: &Path| match look(file) {
+        Found::Nothing => {}
+        Found::Unread(why) => waits.unread.push(format!("{}: {why}", crate::projects::tools::tilde(file))),
+        Found::Damaged => waits.damaged.push(file.to_owned()),
+        Found::Saved(saved) => found.push((at, *saved)),
+    };
+    // Of two of one Keeper the newer one is read first: that in its own place,
+    // or that in the folder, where nothing but what was flushed last is left of
+    // the other.
+    let there = path.exists();
+    if there {
+        see(None, path);
+    }
+    let folders = folders(path);
+    for folder in folders.iter().flatten() {
+        see(Some(folder.clone()), &folder.join(RESTORE));
+    }
+    if !there {
+        see(None, path);
+    }
+    if let Err(e) = folders {
+        waits.unread.push(format!("{}: {e}", crate::projects::tools::tilde(&beside(path, WAITS))));
+    }
+    for (_, saved) in &found {
+        for (owner, ids) in &saved.took {
+            waits.took.entry(*owner).or_default().extend(ids);
+        }
+    }
+    waits.took.retain(|owner, _| found.iter().any(|(_, saved)| saved.owner == *owner));
+    let mut owners = BTreeSet::from([mine]);
+    for (at, mut saved) in found {
+        if !owners.insert(saved.owner) {
+            continue;
+        }
+        for id in waits.took.get(&saved.owner).into_iter().flatten() {
+            if saved.layout.contains(*id) {
+                saved.layout.remove(*id);
+            }
+        }
+        if !saved.layout.terminals().is_empty() {
+            waits.sessions.push(Session { lives: lives(saved.owner), saved, at, path: path.to_owned() });
+        }
+    }
+    waits.sessions.sort_by_key(|session| session.saved.owner.1);
+    waits
+}
+
+/// All that the files of those that wait say, and that of the one at `path`, as
+/// they have it: none while one of them does not read. Who would let go of
+/// something for that no tab names it looks for it in here.
+pub fn all_said(path: &Path) -> Option<Vec<u8>> {
+    let waits = folders(path).ok()?.into_iter().map(|folder| folder.join(RESTORE));
+    let mut all = Vec::new();
+    for file in waits.chain([path.to_owned()]) {
+        all.extend(super::held(&file).ok()?.unwrap_or_default());
+        all.extend(super::held(&beside(&file, FLUSHED)).ok()?.unwrap_or_default());
+    }
+    Some(all)
+}
+
+/// Whether the Keeper `owner` runs: its number is another process's after a
+/// while, which began at another time.
+pub fn lives(owner: Owner) -> bool {
+    crate::sys::process(owner.0 as crate::sys::Pid).is_some_and(|process| process.started == owner.1)
+}
+
+/// The folders of those that wait, as far as there are any.
+fn folders(path: &Path) -> io::Result<Vec<PathBuf>> {
+    let all = match std::fs::read_dir(beside(path, WAITS)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        all => all?,
+    };
+    let mut folders = all.map(|folder| folder.map(|folder| folder.path())).collect::<io::Result<Vec<_>>>()?;
+    folders.retain(|folder| folder.is_dir());
+    folders.sort();
+    Ok(folders)
+}
+
+/// In this process one at a time puts something there or takes it away.
+static TURN: Mutex<()> = Mutex::new(());
+
+/// Writes the file `to` of the Keeper `mine`: its own at `path`, or one beside
+/// it. What is there of another is put where it waits once this one is there
+/// whole and lacks its name alone: on a full disk all stays where it is. And
+/// whoever reads the file at `path` meanwhile finds that one's or this one's.
+pub fn write(path: &Path, mine: Owner, to: &Path, bytes: &[u8]) -> io::Result<()> {
+    super::put(to, bytes, |partial, to| if to == path { waits_too(path, mine).map(drop) } else { make_way(path, mine) }.and_then(|()| rename(partial, to)))
+}
+
+/// Sees to it that the Keeper `mine` may have its file at `path`, and what is
+/// beside it: what is there of another is put where it waits, and so is what
+/// does not read. Where that cannot be, nothing is to take its place.
+pub fn make_way(path: &Path, mine: Owner) -> io::Result<()> {
+    if waits_too(path, mine)? {
+        fall::step("leave", path)?;
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+/// Puts what is another's than the Keeper `mine`'s where it waits, whole and on
+/// the disk, and says whether its file is at `path` too: until something takes
+/// its place.
+fn waits_too(path: &Path, mine: Owner) -> io::Result<bool> {
+    // Where the file itself is gone, what was flushed last can be another's yet.
+    let there = match owner_at(path) {
+        Ok(owner) if owner == mine => return Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        _ => true,
+    };
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let waits = beside(path, WAITS);
+    let to = match look(path) {
+        Found::Nothing => return Ok(false),
+        Found::Saved(saved) if saved.owner == mine => return Ok(false),
+        Found::Saved(saved) => {
+            // By when it began, so that they stand in that order.
+            let to = waits.join(format!("{:020}-{}", saved.owner.1, saved.owner.0));
+            // It waits there already: a power cut left nothing of the one after
+            // it, and what was flushed last is still its own.
+            let waits = to.join(RESTORE).exists() || to.join(format!("{RESTORE}{FLUSHED}")).exists();
+            if waits && !owner_at(path).is_ok_and(|owner| owner == saved.owner) {
+                return set_aside(path).map(|()| false);
+            }
+            to
+        }
+        Found::Unread(_) | Found::Damaged => (1u32..).map(|n| waits.join(format!("unread-{n}"))).find(|to| !to.exists()).unwrap_or_default(),
+    };
+    fall::step("begin", &to)?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&to)?;
+    // Whoever finds the file itself in there finds all of it.
+    let files = Kept::ALL.iter().map(|kept| (kept.beside(path), kept.name())).chain([(path.to_owned(), RESTORE)]);
+    for (from, name) in files.flat_map(|(from, name)| [(beside(&from, FLUSHED), format!("{name}{FLUSHED}")), (from, name.to_owned())]) {
+        twice(&from, &to.join(name))?;
+    }
+    // One that nobody may open stands on the disk as it did.
+    let shut = |e: &io::Error| matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied);
+    flush_file(&to.join(RESTORE)).or_else(|e| if shut(&e) { Ok(()) } else { Err(e) })?;
+    flush_folder(&to.join(RESTORE))?;
+    flush_folder(&to)?;
+    Ok(there)
+}
+
+/// Gives the file `from` the name `to` as well, if there is one: whoever changes
+/// it puts another in its place.
+fn twice(from: &Path, to: &Path) -> io::Result<()> {
+    fall::step("put aside", from)?;
+    let _ = std::fs::remove_file(to);
+    match std::fs::hard_link(from, to) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        // Not every file system gives a file two names.
+        Err(_) => std::fs::copy(from, to).map(drop),
+        Ok(()) => Ok(()),
+    }
+}
+
+/// The Keeper that the file at `path` names in its first words.
+fn owner_at(path: &Path) -> io::Result<Owner> {
+    let mut head = [0; 17];
+    crate::sys::open_regular(path)?.read_exact(&mut head)?;
+    let mut r = crate::wire::Reader(&head[4..]);
+    let (version, owner) = (r.u8(), r.u32().zip(r.u64()));
+    owner.filter(|_| version == Some(super::VERSION)).ok_or_else(|| io::ErrorKind::InvalidData.into())
+}
+
+/// What is `damaged` waits for nobody: each of those is kept beside the file at
+/// `path` from now on, and where is told.
+pub fn give_up(path: &Path, damaged: &[PathBuf]) -> Vec<PathBuf> {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kept = Vec::new();
+    for file in damaged {
+        let to = free_aside(path);
+        if rename(file, &to).is_err() {
+            continue;
+        }
+        kept.push(to);
+        if file != path {
+            let _ = file.parent().map(std::fs::remove_dir_all);
+        }
+    }
+    let _ = std::fs::remove_dir(beside(path, WAITS));
+    kept
+}
+
+/// Takes the sessions away that are back: each whose Terminals are all named in
+/// what the file at `path` says it took in, as it is on the disk for sure. What
+/// stands beside that is flushed before, as it has what was theirs. One that was
+/// damaged in part is kept beside.
+pub(super) fn clear(path: &Path) {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let folders = folders(path).unwrap_or_default();
+    if folders.is_empty() {
+        return;
+    }
+    let Found::Saved(own) = look(&beside(path, FLUSHED)) else { return };
+    let sure = |kept: &Kept| match flush_file(&kept.beside(path)) {
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+        Ok(()) => true,
+    };
+    if !Kept::ALL.iter().all(sure) {
+        return;
+    }
+    for folder in folders {
+        let file = folder.join(RESTORE);
+        match look(&file) {
+            // Left by one that ended while it was put there, or taken away.
+            Found::Nothing => {}
+            Found::Saved(saved) => {
+                let took = own.took.get(&saved.owner);
+                if !saved.layout.terminals().iter().all(|id| took.is_some_and(|took| took.contains(id))) {
+                    continue;
+                }
+                // What was flushed last goes first: alone it would be taken for
+                // all there is, and can have a tab that was closed since.
+                let remove = |file: &Path| fall::step("remove", file).and_then(|()| std::fs::remove_file(file));
+                let gone = remove(&beside(&file, FLUSHED)).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) });
+                let gone = gone.and_then(|()| if !file.exists() { Ok(()) } else if saved.whole { remove(&file) } else { rename(&file, &free_aside(path)) });
+                if gone.is_err() {
+                    continue;
+                }
+            }
+            Found::Unread(_) | Found::Damaged => continue,
+        }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+    let _ = std::fs::remove_dir(beside(path, WAITS));
+    let _ = flush_folder(path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{encode, flush, write};
+    use super::*;
+    use crate::layout::Layout;
+
+    /// Keepers that are no more: no process is that old.
+    const MINE: Owner = (70, 900);
+    const BEFORE: Owner = (50, 500);
+    const LONG_AGO: Owner = (60, 300);
+    const LATER: Owner = (80, 1200);
+
+    fn lab(name: &str) -> PathBuf {
+        let lab = std::env::temp_dir().join(format!("moonship-waits-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&lab);
+        std::fs::create_dir_all(&lab).unwrap();
+        lab.join("restore")
+    }
+
+    fn tabs(owner: Owner, ids: &[u32], took: &[(Owner, &[u32])]) -> Vec<u8> {
+        let mut layout = Layout::default();
+        layout.reconcile(ids);
+        ids.iter().for_each(|id| layout.rename(*id, &format!("{id} of {}", owner.0)).unwrap());
+        encode(owner, &layout, &[], &took.iter().map(|(owner, ids)| (*owner, ids.iter().copied().collect())).collect())
+    }
+
+    /// Each session that waits with its Terminals.
+    fn told(path: &Path) -> Vec<(u32, Vec<u32>)> {
+        let waits = waits(path, MINE, &Took::new());
+        waits.sessions.iter().map(|session| (session.saved.owner.0, session.saved.layout.terminals())).collect()
+    }
+
+    fn beside_it(path: &Path) -> Vec<String> {
+        let folder = path.parent().unwrap();
+        let mut all: Vec<String> = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+        all.sort();
+        all
+    }
+
+    #[test]
+    fn what_is_another_keepers_is_put_where_it_waits_before_anything_is_written() {
+        let path = lab("way");
+        // Nothing there, and what is its own, stay.
+        make_way(&path, MINE).unwrap();
+        write(&path, &tabs(MINE, &[1], &[])).unwrap();
+        make_way(&path, MINE).unwrap();
+        assert_eq!((beside_it(&path), told(&path)), (vec!["restore".to_owned()], vec![]));
+        // Of another all of it goes together, and looking alone moves nothing.
+        write(&path, &tabs(BEFORE, &[1, 2], &[])).unwrap();
+        flush(&path).unwrap();
+        for (kept, words) in Kept::ALL.iter().zip(["rows", "bell", "went"]) {
+            std::fs::write(kept.beside(&path), words).unwrap();
+        }
+        let all = beside_it(&path);
+        assert_eq!((told(&path), beside_it(&path)), (vec![(50, vec![1, 2])], all));
+        make_way(&path, MINE).unwrap();
+        assert!(!path.exists());
+        let session = waits(&path, MINE, &Took::new()).sessions.remove(0);
+        for (kept, words) in Kept::ALL.iter().zip(["rows", "bell", "went"]) {
+            // What is written from then on in its old place is another's.
+            write(&kept.beside(&path), b"mine").unwrap();
+            assert_eq!(std::fs::read_to_string(session.file(*kept)).unwrap(), words);
+        }
+        write(&path, &tabs(MINE, &[1], &[])).unwrap();
+        assert_eq!(told(&path), [(50, vec![1, 2])]);
+        // One more before all of it was back: each waits, the oldest first.
+        std::fs::remove_file(&path).unwrap();
+        write(&path, &tabs(LONG_AGO, &[1, 7], &[])).unwrap();
+        make_way(&path, MINE).unwrap();
+        assert_eq!(told(&path), [(60, vec![1, 7]), (50, vec![1, 2])]);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn one_that_is_back_goes_once_that_is_on_the_disk() {
+        let path = lab("back");
+        write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
+        make_way(&path, MINE).unwrap();
+        // Two of three are back, as 1 and 2: the third waits on.
+        write(&path, &tabs(MINE, &[1, 2], &[(BEFORE, &[1, 3])])).unwrap();
+        assert_eq!(told(&path), [(50, vec![2])]);
+        flush(&path).unwrap();
+        clear(&path);
+        assert_eq!(told(&path), [(50, vec![2])]);
+        // All three, in the file, which no disk has for sure yet.
+        write(&path, &tabs(MINE, &[1, 2, 4], &[(BEFORE, &[1, 2, 3])])).unwrap();
+        clear(&path);
+        assert_eq!((told(&path), beside_it(&path).len()), (vec![], 3));
+        flush(&path).unwrap();
+        clear(&path);
+        assert_eq!(beside_it(&path), ["restore", "restore.flushed"]);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Another restart before all of it was back: what the one in between took
+    /// in counts on, in the file of the third too.
+    #[test]
+    fn what_was_taken_in_stays_taken_over_another_restart() {
+        let path = lab("again");
+        write(&path, &tabs(LONG_AGO, &[1, 2, 3], &[])).unwrap();
+        make_way(&path, BEFORE).unwrap();
+        write(&path, &tabs(BEFORE, &[1, 2], &[(LONG_AGO, &[1, 3])])).unwrap();
+        let waits = waits(&path, MINE, &Took::new());
+        assert_eq!(told(&path), [(60, vec![2]), (50, vec![1, 2])]);
+        assert_eq!(waits.took, Took::from([(LONG_AGO, BTreeSet::from([1, 3]))]));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn what_does_not_read_is_kept_and_said_and_read_once_it_does() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = lab("unread");
+        let mode = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        write(&path, &tabs(BEFORE, &[1, 2], &[])).unwrap();
+        mode(&path, 0o000);
+        let now = waits(&path, MINE, &Took::new());
+        assert!(now.sessions.is_empty() && now.unread.len() == 1, "{now:?}");
+        make_way(&path, MINE).unwrap();
+        write(&path, &tabs(MINE, &[1], &[])).unwrap();
+        flush(&path).unwrap();
+        clear(&path);
+        let file = beside(&path, WAITS).join("unread-1").join(RESTORE);
+        assert_eq!(waits(&path, MINE, &Took::new()).unread.len(), 1);
+        mode(&file, 0o600);
+        assert_eq!(told(&path), [(50, vec![1, 2])]);
+        // One with nothing in it, as a power cut leaves it where nothing was
+        // flushed before, is none.
+        std::fs::write(&path, [0; 400]).unwrap();
+        make_way(&path, MINE).unwrap();
+        assert_eq!(beside_it(&path).iter().filter(|name| name.starts_with("restore.waits")).count(), 1);
+        assert_eq!(std::fs::read_dir(beside(&path, WAITS)).unwrap().count(), 1);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// The power goes as the next Keeper has written its first file, and nothing
+    /// of that is on the disk but its name.
+    #[test]
+    fn a_power_cut_after_the_next_one_began_costs_those_that_wait_nothing() {
+        let path = lab("cut");
+        write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
+        flush(&path).unwrap();
+        std::fs::write(Kept::List.beside(&path), "rows").unwrap();
+        for (left, kept) in [(&b""[..], 1), (&[0; 90][..], 2), (&tabs(MINE, &[1, 2], &[(BEFORE, &[1])])[..60], 2)] {
+            let of = |owner| tabs(owner, &[1, 2], &[(BEFORE, &[1])]);
+            super::write(&path, MINE, &path, &of(MINE)).unwrap();
+            write(&Kept::List.beside(&path), b"of the next one").unwrap();
+            std::fs::write(&path, left).unwrap();
+            let waits = waits(&path, LATER, &Took::new());
+            let session = waits.sessions.iter().find(|session| session.saved.owner == BEFORE).unwrap();
+            assert_eq!(session.saved.layout.terminals(), [1, 2, 3], "{}", left.len());
+            // The one after that begins, and finds all of it as it was.
+            super::write(&path, LATER, &path, &tabs(LATER, &[1], &[])).unwrap();
+            let list = beside(&path, WAITS).join(format!("{:020}-{}", BEFORE.1, BEFORE.0)).join("list");
+            assert_eq!(std::fs::read_to_string(list).unwrap(), "rows");
+            assert!(told(&path).contains(&(BEFORE.0, vec![1, 2, 3])), "{:?}", told(&path));
+            let aside = beside_it(&path).iter().filter(|name| name.contains(".aside-")).count();
+            assert!(aside <= kept, "{:?}", beside_it(&path));
+            std::fs::remove_file(&path).unwrap();
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// What of the next one's own tabs reads goes before those of the one
+    /// before, however many that had.
+    #[test]
+    fn what_was_flushed_last_of_another_keeper_takes_the_place_of_no_tab() {
+        let path = lab("whose");
+        write(&path, &tabs(BEFORE, &[1, 2, 3, 4, 5, 6], &[])).unwrap();
+        flush(&path).unwrap();
+        make_way(&path, MINE).unwrap();
+        let own = tabs(MINE, &[1, 2, 3], &[]);
+        for cut in 0..own.len() {
+            std::fs::write(&path, &own[..cut]).unwrap();
+            let Found::Saved(saved) = look(&path) else { panic!("{cut}") };
+            let (owner, ids) = (saved.owner, saved.layout.terminals());
+            assert!(owner == MINE && !ids.is_empty() && [1, 2, 3].starts_with(&ids) || owner == BEFORE && ids.len() == 6, "{cut}: {owner:?} {ids:?}");
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// The file itself is gone, and what was flushed last is there: that waits
+    /// for its tabs as well, also once the next one wrote its own.
+    #[test]
+    fn what_only_was_flushed_waits_too() {
+        let path = lab("flushed");
+        write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
+        flush(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(told(&path), vec![(50, vec![1, 2, 3])]);
+        for ids in [&[1][..], &[1, 2], &[1, 2, 3, 4]] {
+            super::write(&path, MINE, &path, &tabs(MINE, ids, &[])).unwrap();
+            flush(&path).unwrap();
+            assert_eq!(told(&path), vec![(50, vec![1, 2, 3])], "{ids:?}");
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Whoever looks for the file while the next one takes its place finds one
+    /// of the two, and never none.
+    #[test]
+    fn the_file_is_there_at_every_moment_in_which_the_next_one_takes_its_place() {
+        let path = lab("always");
+        let ends = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let looks = scope.spawn(|| {
+                let mut seen = 0_u64;
+                while !ends.load(std::sync::atomic::Ordering::Relaxed) {
+                    seen += u64::from(path.exists());
+                    assert!(path.exists() || seen == 0, "it was not there after {seen} looks");
+                }
+                seen
+            });
+            for n in 0..200_u64 {
+                let owner = (50 + n as u32, 500 + n);
+                super::write(&path, owner, &path, &tabs(owner, &[1, 2], &[])).unwrap();
+            }
+            ends.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert!(looks.join().unwrap() > 0);
+        });
+        assert_eq!(told(&path).len(), 200);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Nobody can bring back what tells nothing: it is kept for good, each of
+    /// them, and waits for nobody.
+    #[test]
+    fn what_is_damaged_is_kept_beside_and_waits_no_more() {
+        let path = lab("damaged");
+        write(&path, &tabs(BEFORE, &[1, 2], &[])).unwrap();
+        make_way(&path, MINE).unwrap();
+        write(&path, b"none that Moonship wrote").unwrap();
+        make_way(&path, MINE).unwrap();
+        write(&path, b"nor this").unwrap();
+        let waits = waits(&path, MINE, &Took::new());
+        assert_eq!((waits.unread.len(), waits.damaged.len(), waits.sessions.len()), (0, 2, 1));
+        let kept = give_up(&path, &waits.damaged);
+        let mut said: Vec<String> = kept.iter().map(|file| std::fs::read_to_string(file).unwrap()).collect();
+        said.sort();
+        assert_eq!(said, ["none that Moonship wrote", "nor this"]);
+        assert_eq!((beside_it(&path), told(&path)), (vec!["restore.aside-1".to_owned(), "restore.aside-2".into(), "restore.waits".into()], vec![(50, vec![1, 2])]));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Who would let go of what no tab names looks at all of them, or waits.
+    #[test]
+    fn all_that_the_files_say_is_told_or_nothing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = lab("said");
+        let has = |words: &str| all_said(&path).map(|all| all.windows(words.len()).any(|at| at == words.as_bytes()));
+        assert_eq!(has("2 of 50"), Some(false));
+        write(&path, &tabs(BEFORE, &[1, 2], &[])).unwrap();
+        make_way(&path, MINE).unwrap();
+        write(&path, &tabs(MINE, &[3], &[])).unwrap();
+        assert_eq!((has("2 of 50"), has("3 of 70"), has("3 of 50")), (Some(true), Some(true), Some(false)));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(has("2 of 50"), None);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// As two Keepers write in turns whose socket was taken away under one.
+    #[test]
+    fn of_two_that_live_each_has_its_newest_kept_once() {
+        let path = lab("two");
+        let other = (std::process::id(), crate::sys::process(std::process::id() as crate::sys::Pid).unwrap().started);
+        for n in 1..=3 {
+            for owner in [other, MINE] {
+                make_way(&path, owner).unwrap();
+                write(&path, &tabs(owner, &(1..=n).collect::<Vec<_>>(), &[])).unwrap();
+            }
+        }
+        let waits = waits(&path, MINE, &Took::new());
+        let told: Vec<_> = waits.sessions.iter().map(|session| (session.saved.owner, session.lives, session.saved.layout.terminals().len())).collect();
+        assert_eq!(told, [(other, true, 3)]);
+        assert_eq!(std::fs::read_dir(beside(&path, WAITS)).unwrap().count(), 2);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+}

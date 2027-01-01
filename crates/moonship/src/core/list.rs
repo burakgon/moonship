@@ -7,8 +7,12 @@
 use super::*;
 use crate::notifications::{Kind, New, Notices};
 use crate::plan_stop::PlanStop;
+use crate::restore::Says;
 use crate::rows::{Going, Place, Put, Row, Rows, Why};
 use std::collections::VecDeque;
+
+#[cfg(test)]
+mod reads_back;
 
 /// The timer that wakes the Core when a snoozed row's time comes, and to
 /// look for rows untouched for days.
@@ -41,8 +45,10 @@ pub(super) struct List {
     focus: Option<u32>,
     /// It was only handed the front, and nobody came to it since.
     handed: bool,
-    /// The second rows untouched for days were last looked for.
+    /// The second rows untouched for days were last looked for, and the one in
+    /// which this Core began.
     swept: u64,
+    began: u64,
     /// The second the timer is set for.
     armed: Option<u64>,
     /// Rows put away since the turn began, or kept from before this Core:
@@ -57,6 +63,9 @@ pub(super) struct List {
     owner: restore::Owner,
     /// Why they could not be, the last time.
     failed: Option<String>,
+    /// How each of them read as this Core began, or as it asked once more
+    /// before the first time it wrote there.
+    read: (Says, Says),
     /// When each Terminal's program posted, in the last minute.
     posts: BTreeMap<u32, VecDeque<Instant>>,
     /// Each Terminal whose conversation waits for its plan, as last heard,
@@ -84,12 +93,14 @@ pub(super) struct List {
 impl List {
     /// What this computer kept, for the Keeper `owner` names.
     pub(super) fn load(owner: restore::Owner) -> List {
-        let rows = Rows::load(Rows::path().as_deref(), owner);
-        let notices = Notices::load(Notices::path().as_deref(), owner);
+        let (rows, rows_read) = Rows::load(Rows::path().as_deref(), owner);
+        let (notices, notices_read) = Notices::load(Notices::path().as_deref(), owner);
         let revisions = (rows.revision(), notices.revision());
         let fresh = rows.marks().map(|(row, _)| row.clone()).collect();
         let mut list = List::default();
         (list.rows, list.notices, list.kept, list.told, list.swept, list.fresh, list.owner) = (rows, notices, revisions, revisions, seconds(), fresh, owner);
+        list.read = (rows_read, notices_read);
+        list.began = list.swept;
         list
     }
 
@@ -97,24 +108,37 @@ impl List {
     /// What could not be written is tried again a second later, and said
     /// once.
     fn write(&mut self) {
+        self.asks_again();
         let revisions = (self.rows.revision(), self.notices.revision());
         let mut failed = None;
-        let mut keep = |path: std::path::PathBuf, bytes: &[u8]| match restore::write(&path, bytes) {
-            Ok(()) => true,
-            Err(reason) => {
-                failed = Some(format!("{}: {reason}", path.display()));
-                false
+        let owner = self.owner;
+        let mut keep = |path: std::path::PathBuf, bytes: &[u8], read: &mut Says| {
+            let aside = match read {
+                Says::Unread(why) => Err(std::io::Error::other(why.clone())),
+                Says::Part => restore::set_aside(&path),
+                Says::Nothing | Says::Whole => Ok(()),
+            };
+            // What another Keeper left there waits with its Terminals.
+            match aside.and_then(|()| restore::path().map_or_else(|| restore::write(&path, bytes), |beside| restore::waits::write(&beside, owner, &path, bytes))) {
+                Ok(()) => {
+                    *read = Says::Whole;
+                    true
+                }
+                Err(reason) => {
+                    failed = Some(format!("{}: {reason}", path.display()));
+                    false
+                }
             }
         };
         if revisions.0 != self.kept.0
             && let Some(path) = Rows::path()
-            && keep(path, &self.rows.encode())
+            && keep(path, &self.rows.encode(), &mut self.read.0)
         {
             self.kept.0 = revisions.0;
         }
         if revisions.1 != self.kept.1
             && let Some(path) = Notices::path()
-            && keep(path, &self.notices.encode(self.owner))
+            && keep(path, &self.notices.encode(self.owner), &mut self.read.1)
         {
             self.kept.1 = revisions.1;
         }
@@ -123,6 +147,28 @@ impl List {
         }
         self.failed = failed;
         self.written = Some(Instant::now());
+    }
+
+    /// What was not there as this Core began, or could not be read, is looked for
+    /// once more before something takes its place: a folder can come late, and a
+    /// disk be away for a moment. What was done since is then done in that.
+    fn asks_again(&mut self) {
+        let unknown = |read: &Says| matches!(read, Says::Nothing | Says::Unread(_));
+        if unknown(&self.read.0) && self.rows.revision() != self.kept.0 {
+            let (before, read) = Rows::load(Rows::path().as_deref(), self.owner);
+            if !unknown(&read) {
+                self.fresh.extend(before.marks().map(|(row, _)| row.clone()));
+                self.rows.follow(before, self.began);
+            }
+            self.read.0 = read;
+        }
+        if unknown(&self.read.1) && self.notices.revision() != self.kept.1 {
+            let (before, read) = Notices::load(Notices::path().as_deref(), self.owner);
+            if !unknown(&read) {
+                self.notices.follow(before);
+            }
+            self.read.1 = read;
+        }
     }
 
     /// What changed in the last second is written as the Core ends, or as
@@ -134,8 +180,14 @@ impl List {
         }
     }
 
+    /// Whether one of both files is not written at all, as it does not read now
+    /// and something may be in it.
+    pub(super) fn shut(&self) -> bool {
+        matches!(self.read, (Says::Unread(_), _) | (_, Says::Unread(_)))
+    }
+
     /// Whether something is not written yet.
-    fn unwritten(&self) -> bool {
+    pub(super) fn unwritten(&self) -> bool {
         (self.rows.revision(), self.notices.revision()) != self.kept
     }
 }
@@ -309,11 +361,17 @@ impl Core {
         }
     }
 
-    /// The Terminals a Restore opened, each for the one of the Keeper
-    /// before that sat there.
-    pub(super) fn list_restored(&mut self, opened: &BTreeMap<u32, u32>) {
-        self.list.rows.renumber(opened);
-        self.list.notices.renumber(opened);
+    /// The Terminals a Restore opened, each for the one of the Keeper `owner`
+    /// before that sat there, whose rows and notifications are in `rows` and
+    /// `notices`: where those are another's, as that one ended before it wrote
+    /// its own, nothing is known of them.
+    pub(super) fn list_restored(&mut self, owner: restore::Owner, rows: &Path, notices: &Path, opened: &BTreeMap<u32, u32>) {
+        if let Some(theirs) = Rows::read(rows, owner) {
+            self.list.rows.brought_back(theirs, opened);
+        }
+        if let Some(theirs) = Notices::read(notices, owner) {
+            self.list.notices.brought_back(&theirs, opened);
+        }
         // They are what they were, not begun now.
         self.list.opened.clear();
         self.projects.take_made();
@@ -595,7 +653,10 @@ impl Core {
         if self.list.unwritten() {
             match self.list.written.map(|at| at.elapsed()).filter(|since| *since < WRITES) {
                 Some(since) => wait = Some(WRITES - since),
-                None => self.list.write(),
+                None => {
+                    self.list.write();
+                    self.flush_kept();
+                }
             }
         }
         if revisions != self.list.told {

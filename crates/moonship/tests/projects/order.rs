@@ -67,7 +67,7 @@ pub(super) fn arranged(host: &Host, tops: &[(&str, &[Project<'_>])]) {
 
 /// The four projects of a computer whose person put two of them in a group,
 /// before the first.
-fn grouped(host: &Host) -> [String; 4] {
+pub(super) fn grouped(host: &Host) -> [String; 4] {
     let all = projects(host, ["Orbit", "Atlas", "Notes", "Lumen"]);
     let list = host.ok(&["projects", "list"]);
     let [orbit, atlas, notes, lumen] = ["Orbit", "Atlas", "Notes", "Lumen"].map(|name| id(&list, name));

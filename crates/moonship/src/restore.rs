@@ -8,7 +8,13 @@
 //! work takes long for that, and no Terminal is to wait for it (ADR-0061).
 //! What is written seldom, as the list of projects is, waits for the disk
 //! where it is written ([`keep`]).
+//!
+//! Each Keeper writes over its own file alone. What is there of one before it
+//! waits in a folder of its own until all of it is back ([`waits`], ADR-0093).
 
+pub mod waits;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -24,13 +30,33 @@ use crate::wire::{Reader, Writer};
 /// it started, which tells it from any process given the number later.
 pub type Owner = (u32, u64);
 
+/// Which Terminals of Keepers before are this one's by now, by the numbers they
+/// had there: none of them is brought back again.
+pub type Took = BTreeMap<Owner, BTreeSet<u32>>;
+
 /// What a file tells.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Saved {
     pub owner: Owner,
     pub layout: Layout,
     /// Which of its Terminals are without a project, and in which folder, as
     /// the catalog of projects keeps it (0.50): nothing where none are.
     pub temps: Vec<u8>,
+    pub took: Took,
+    /// Whether nothing is missing in it, and nothing was left out.
+    pub whole: bool,
+}
+
+/// What is found where such a file is to be.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Found {
+    /// There is none, or one that a power cut left with nothing in it.
+    Nothing,
+    Saved(Box<Saved>),
+    /// There is one, and what it tells is not known now: why.
+    Unread(String),
+    /// There is one that tells nothing any more, whenever it is read.
+    Damaged,
 }
 
 /// Where the file is: `MOONSHIP_RESTORE`, as tests say, or
@@ -68,36 +94,132 @@ pub(crate) fn account_path_of(home: Option<&OsStr>, account: Option<&Path>, stat
     Some(state.join("moonship").join("restore"))
 }
 
-pub fn encode(owner: Owner, layout: &Layout, temps: &[u8]) -> Vec<u8> {
+pub fn encode(owner: Owner, layout: &Layout, temps: &[u8], took: &Took) -> Vec<u8> {
     let mut w = Writer::default();
     w.tag(VERSION).u32(owner.0).u64(owner.1).bytes(&layout.encode());
-    if !temps.is_empty() {
+    if !temps.is_empty() || !took.is_empty() {
         w.bytes(temps);
+    }
+    if !took.is_empty() {
+        write_took(&mut w, took);
     }
     w.finish()
 }
 
-/// What a file tells, if it is one this version reads: as anything may
-/// have written it, one whose layout does not read is none. What a later
-/// version adds at its end is left unread.
+pub(crate) fn write_took(w: &mut Writer, took: &Took) {
+    w.u32(took.len() as u32);
+    for (owner, ids) in took {
+        w.u32(owner.0).u64(owner.1).u32(ids.len() as u32);
+        for id in ids {
+            w.u32(*id);
+        }
+    }
+}
+
+pub(crate) fn read_took(r: &mut Reader) -> Option<Took> {
+    let mut took = Took::new();
+    for _ in 0..r.count(16)? {
+        let owner = (r.u32()?, r.u64()?);
+        let ids = (0..r.count(4)?).map(|_| r.u32()).collect::<Option<_>>()?;
+        took.insert(owner, ids);
+    }
+    Some(took)
+}
+
+/// What a file tells, as far as it reads: as anything may have written it, one
+/// that says no Keeper is none. What a later version adds at its end is left
+/// unread.
 pub fn decode(bytes: &[u8]) -> Option<Saved> {
     let len = u32::from_le_bytes(*bytes.first_chunk::<4>()?) as usize;
-    let mut r = Reader(&bytes[4..]);
-    if len != r.0.len() || r.u8()? != VERSION {
+    let body = &bytes[4..];
+    let mut r = Reader(&body[..len.min(body.len())]);
+    if r.u8()? != VERSION {
         return None;
     }
     let owner = (r.u32()?, r.u64()?);
-    let layout = Layout::decode(r.bytes()?)?;
+    // Where it ends in the middle of the layout, that is read up to there.
+    let (layout, whole) = match r.bytes() {
+        Some(layout) => Layout::read(layout)?,
+        None => (Layout::read(r.0)?.0, false),
+    };
     let temps = r.bytes().unwrap_or_default().to_vec();
-    Some(Saved { owner, layout, temps })
+    let took = read_took(&mut r).unwrap_or_default();
+    Some(Saved { owner, layout, temps, took, whole: whole && len == body.len() })
 }
 
-/// What the file at `path` tells, if anything: one larger than this
-/// version ever writes is none. Of one that a power cut left empty or short,
-/// what was flushed last.
+/// What the file at `path` tells, if anything.
 pub fn read(path: &Path) -> Option<Saved> {
-    let bytes = held(path)?;
-    if whole(&bytes) { decode(&bytes) } else { decode(&held(&beside(path, FLUSHED))?) }
+    match look(path) {
+        Found::Saved(saved) => Some(*saved),
+        Found::Nothing | Found::Unread(_) | Found::Damaged => None,
+    }
+}
+
+/// What is found at `path`. Of a file that is gone, that a power cut left empty
+/// or short, or that is damaged, what was flushed last where that has more. One
+/// of a later version is not read, and no older one in its place, which has
+/// what was closed since.
+pub fn look(path: &Path) -> Found {
+    let flushed = || held(&beside(path, FLUSHED)).ok().flatten().as_deref().and_then(decode);
+    let here = match held(path) {
+        Ok(None) => return flushed().filter(|saved| !saved.layout.terminals().is_empty()).map_or(Found::Nothing, |saved| Found::Saved(Box::new(saved))),
+        Ok(Some(bytes)) => Ok(bytes),
+        // None that Moonship wrote.
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => Ok(vec![u8::MAX]),
+        Err(e) => Err(e.to_string()),
+    };
+    if here.as_ref().is_ok_and(|bytes| whole(bytes) && bytes.get(4).is_some_and(|version| *version > VERSION)) {
+        return Found::Unread("it is of a later version of Moonship".into());
+    }
+    let read = here.as_deref().ok().and_then(decode);
+    if let Some(saved) = read.as_ref().filter(|saved| saved.whole) {
+        return Found::Saved(Box::new(saved.clone()));
+    }
+    let tabs = |saved: &Saved| (saved.layout.terminals().len(), saved.whole);
+    // What is damaged before its first tab says nothing of how many there were.
+    // And what was flushed last can be of the Keeper before, which waits for
+    // itself: it goes before no tab of this one.
+    let says = read.into_iter().chain(flushed()).filter(|saved| saved.whole || !saved.layout.terminals().is_empty());
+    match (says.reduce(|a, b| if a.owner == b.owner && tabs(&b) > tabs(&a) { b } else { a }), here) {
+        (Some(saved), _) => Found::Saved(Box::new(saved)),
+        (None, Ok(bytes)) if bytes.iter().all(|byte| *byte == 0) => Found::Nothing,
+        (None, Ok(_)) => Found::Damaged,
+        (None, Err(why)) => Found::Unread(why),
+    }
+}
+
+/// How a file that is kept beside this one reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Says {
+    /// There is no such file.
+    #[default]
+    Nothing,
+    Whole,
+    /// It is damaged. What is known is what was flushed last, or what of it
+    /// reads.
+    Part,
+    /// The system does not hand it out now, and why: nothing is known of it.
+    Unread(String),
+}
+
+/// What the file at `path`, of at most `most` bytes, says by `decode`, which
+/// also tells whether nothing was left out.
+pub(crate) fn says<T>(path: &Path, most: u64, decode: impl Fn(&[u8]) -> Option<(T, bool)>) -> (Option<T>, Says) {
+    let held = |path: &Path| crate::store::Store::new(path).at_most(most).read();
+    let here = match held(path) {
+        Ok(None) => return (None, Says::Nothing),
+        Ok(Some(bytes)) => decode(&bytes),
+        // None that Moonship wrote.
+        Err(trouble) if trouble.why == crate::store::Why::Large => None,
+        Err(trouble) => return (None, Says::Unread(trouble.to_string())),
+    };
+    match here {
+        Some((said, true)) => (Some(said), Says::Whole),
+        here => {
+            let flushed = held(&beside(path, FLUSHED)).ok().flatten().and_then(|bytes| decode(&bytes)).filter(|(_, whole)| *whole);
+            (flushed.or(here).map(|(said, _)| said), Says::Part)
+        }
+    }
 }
 
 /// Whether nothing is missing at its end, by the length it begins with.
@@ -105,10 +227,18 @@ pub(crate) fn whole(bytes: &[u8]) -> bool {
     bytes.first_chunk::<4>().is_some_and(|len| u32::from_le_bytes(*len) as usize == bytes.len() - 4)
 }
 
-fn held(path: &Path) -> Option<Vec<u8>> {
+/// The bytes of a file: none only where there is no such file.
+fn held(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let file = match crate::sys::open_regular(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        file => file?,
+    };
     let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?.take(LARGEST + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= LARGEST).then_some(bytes)
+    file.take(LARGEST + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LARGEST {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "it is too large"));
+    }
+    Ok(Some(bytes))
 }
 
 pub(crate) fn beside(path: &Path, ending: &str) -> PathBuf {
@@ -171,6 +301,14 @@ pub(crate) fn place(partial: &Path, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Keeps a file that did not read whole beside the one that takes its place.
+pub(crate) fn set_aside(path: &Path) -> io::Result<()> {
+    match rename(path, &crate::store::free_aside(path)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        moved => moved,
+    }
+}
+
 /// Gives `partial` the name `path`, whatever has it.
 pub(crate) fn rename(partial: &Path, path: &Path) -> io::Result<()> {
     fall::step("rename", path)?;
@@ -220,6 +358,27 @@ fn put(path: &Path, bytes: &[u8], place: impl FnOnce(&Path, &Path) -> io::Result
     written
 }
 
+/// The files that are on the disk for sure, each by its number and by when it
+/// was written: what is written anew is another.
+type Sure = BTreeMap<PathBuf, (u64, i64, i64)>;
+
+/// Puts a file there is on the disk itself, once.
+fn flush_once(path: &Path, sure: &mut Sure) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    let is = match path.metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        meta => meta.map(|meta| (meta.ino(), meta.mtime(), meta.mtime_nsec()))?,
+    };
+    if sure.get(path) != Some(&is) {
+        match flush(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            flushed => flushed?,
+        }
+        sure.insert(path.to_owned(), is);
+    }
+    Ok(())
+}
+
 /// Puts the file, as it is now, on the disk itself. Until then a power cut
 /// leaves the one before it, or on some file systems an empty one in its
 /// place: so what is there for sure has a second name, which `read` goes by
@@ -229,7 +388,7 @@ fn flush(path: &Path) -> io::Result<()> {
     let sure = beside(path, FLUSHING);
     let _ = std::fs::remove_file(&sure);
     std::fs::hard_link(path, &sure)?;
-    if !held(&sure).is_some_and(|bytes| whole(&bytes)) {
+    if !held(&sure).is_ok_and(|bytes| bytes.is_some_and(|bytes| whole(&bytes))) {
         return std::fs::remove_file(&sure);
     }
     let flushed = std::fs::File::open(&sure).and_then(|file| file.sync_all()).and_then(|()| std::fs::rename(&sure, beside(path, FLUSHED)));
@@ -247,24 +406,46 @@ impl Flusher {
     /// was flushed. `beside` is run after each flush, for what is kept beside
     /// the file.
     pub fn start(path: PathBuf, mut beside: impl FnMut() + Send + 'static) -> Option<Flusher> {
+        let mut told = None;
+        let mut sure = BTreeMap::new();
         let this = Flusher::every(FLUSH, move || {
-            match flush(&path) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => eprintln!("moonship: the layout is not on the disk yet: {e}"),
-                _ => {}
+            // What is beside it first: that one says that they are back.
+            let files = [waits::Kept::List.beside(&path), waits::Kept::Notifications.beside(&path), path.clone()];
+            // Each of them, whatever becomes of the others.
+            let flushed = files.map(|file| flush_once(&file, &mut sure)).into_iter().collect::<io::Result<()>>().map_err(|e| e.to_string());
+            // Said once, however often it is tried.
+            if let Err(why) = flushed.as_ref().map_err(|why| why.as_str())
+                && told.as_deref() != Some(why)
+            {
+                eprintln!("moonship: the layout is not on the disk yet: {why}");
+            }
+            if flushed.is_ok() {
+                waits::clear(&path);
             }
             beside();
+            told = flushed.err();
+            told.is_none()
         })?;
         this.changed();
         Some(this)
     }
 
-    fn every(rest: Duration, mut flush: impl FnMut() + Send + 'static) -> Option<Flusher> {
+    /// Has `flush` run once after each change, and again after a while where it
+    /// says that it could not: the change is on no disk until then.
+    fn every(rest: Duration, mut flush: impl FnMut() -> bool + Send + 'static) -> Option<Flusher> {
         let (tell, told) = mpsc::sync_channel(1);
         let run = move || {
             while told.recv().is_ok() {
-                let began = Instant::now();
-                flush();
-                std::thread::sleep(rest.saturating_sub(began.elapsed()));
+                let mut again = rest;
+                loop {
+                    let began = Instant::now();
+                    let done = flush();
+                    std::thread::sleep(rest.saturating_sub(began.elapsed()));
+                    if done || told.recv_timeout(again) == Err(mpsc::RecvTimeoutError::Disconnected) {
+                        break;
+                    }
+                    again = (again * 2).min(60 * rest);
+                }
             }
         };
         std::thread::Builder::new().name("restore".into()).spawn(run).ok()?;
@@ -296,8 +477,9 @@ const NO_FLUSH: &[i32] = if cfg!(target_os = "macos") { &[22, 25, 45, 78, 102] }
 /// what it knows would misread: what another version kept is none.
 const VERSION: u8 = 1;
 
-/// Far more than the layout of any number of Terminals a person keeps.
-const LARGEST: u64 = 1 << 20;
+/// Far more than the layout of any number of Terminals a person keeps. Up to
+/// 0.61 it was 1 MiB for the reader alone, and what was larger was none.
+const LARGEST: u64 = 64 << 20;
 
 /// What was flushed and renamed in a test's own thread, in that order: no test
 /// can cut the power.
@@ -337,7 +519,7 @@ mod tests {
 
     const OWNER: Owner = (7, 8);
 
-    fn folder(name: &str) -> PathBuf {
+    pub(super) fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("moonship-restore-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -348,7 +530,7 @@ mod tests {
     fn tabs(ids: &[u32]) -> Vec<u8> {
         let mut layout = Layout::default();
         layout.reconcile(ids);
-        encode(OWNER, &layout, &[])
+        encode(OWNER, &layout, &[], &Took::new())
     }
 
     fn told(path: &Path) -> Option<Vec<u32>> {
@@ -366,12 +548,13 @@ mod tests {
         let later = tabs(&[1, 2, 3]);
         write(&path, &later).unwrap();
         assert_eq!(told(&path), Some(vec![1, 2, 3]));
-        for left in [&b""[..], &later[..3], &later[..later.len() - 1], &vec![0; later.len()]] {
+        // One that lacks its last byte alone still has more than that.
+        for (left, there) in [(&b""[..], 2), (&later[..3], 2), (&later[..later.len() - 1], 3), (&vec![0; later.len()], 2)] {
             std::fs::write(&path, left).unwrap();
-            assert_eq!(told(&path), Some(vec![1, 2]), "{} bytes", left.len());
+            assert_eq!(told(&path), Some((1..=there).collect()), "{} bytes", left.len());
             // The next Core flushes what it finds before it is asked for it.
             let _ = flush(&path);
-            assert_eq!(told(&path), Some(vec![1, 2]), "{} bytes, flushed", left.len());
+            assert_eq!(told(&path), Some((1..=there).collect()), "{} bytes, flushed", left.len());
         }
         // One that another version wrote is whole, and none of this one's:
         // an older layout in its place would bring back what was closed.
@@ -379,8 +562,9 @@ mod tests {
         other[4] = VERSION + 1;
         std::fs::write(&path, &other).unwrap();
         assert_eq!(told(&path), None);
+        // One that is gone took nothing of what was flushed with it.
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(told(&path), None);
+        assert_eq!(told(&path), Some(vec![1, 2]));
         write(&path, &later).unwrap();
         let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
@@ -424,8 +608,8 @@ mod tests {
             w.tag(VERSION).u32(OWNER.0).u64(OWNER.1).bytes(&layout.encode());
             w.finish()
         };
-        assert_eq!(encode(OWNER, &layout, &[]), of_before);
-        let with = encode(OWNER, &layout, b"three rows");
+        assert_eq!(encode(OWNER, &layout, &[], &Took::new()), of_before);
+        let with = encode(OWNER, &layout, b"three rows", &Took::new());
         assert_eq!(with[4..of_before.len()], of_before[4..]);
         for (file, temps) in [(&of_before, &b""[..]), (&with, b"three rows")] {
             let saved = decode(file).unwrap();
@@ -440,6 +624,7 @@ mod tests {
         let counted = flushes.clone();
         let flusher = Flusher::every(rest, move || {
             counted.fetch_add(1, Ordering::SeqCst);
+            true
         })
         .unwrap();
         let reach = |n: usize| {
@@ -504,3 +689,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(folder("cost"));
     }
 }
+
+#[cfg(test)]
+mod reads_back;

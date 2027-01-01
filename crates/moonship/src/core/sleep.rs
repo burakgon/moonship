@@ -91,6 +91,13 @@ pub(super) struct Rest {
     own: u64,
 }
 
+impl Rest {
+    /// Whether the record of who sleeps there says what is so now.
+    pub fn is_kept(&self) -> bool {
+        self.unkept.is_none()
+    }
+}
+
 /// By what the agent of a sleeper is woken: as it slept, or in another folder
 /// that it goes on in or comes back to (`core::turn`). Its record stays as it
 /// was until it is there, and it is woken by that where it does not get there.
@@ -647,7 +654,7 @@ impl Core {
         let (shell, env) = projects::startup("", "", None, &Default::default())?;
         let command = crate::launch::back(&exe, &at.command, &at.words, &at.folder, &sleeper.home, at.there);
         let login = env.iter().find_map(|pair| pair.strip_prefix("SHELL=")).or(shell.first().map(String::as_str)).unwrap_or_default().to_owned();
-        let typed = sleeper.typed && resume::goes_on_in(&login);
+        let typed = sleeper.typed;
         let argv = if typed {
             let theirs: Vec<String> = profile.iter().flat_map(|start| &start.env).map(|(name, _)| name.clone()).collect();
             resume::woken(&login, &exe, id, &self.launch_argv(&shell, false).map_err(failed)?, command, &theirs).ok_or("Cannot start the shell. Check the settings on this computer.")?
@@ -917,16 +924,18 @@ impl Core {
 
     /// What whoever writes into Terminal `id` hears while its agent sleeps, or
     /// is on its way awake: nothing goes to a program then. Return wakes it,
-    /// from whichever window or phone, and a second one right after is taken
-    /// too. Words are refused, so that who wrote them still has them: a phone
-    /// puts a message back into its field.
+    /// from whichever window or phone, and those right after are taken too, as
+    /// many as somebody presses who sees nothing happen. Words are refused, so
+    /// that who wrote them still has them: a phone puts a message back into its
+    /// field.
     pub(super) fn typed_asleep(&mut self, id: u32, bytes: &[u8]) -> Option<Reply> {
         let t = self.terminals.get_mut(&id)?;
         let points = only_points(bytes);
         if !points {
             t.rest.typed += 1;
             let since = t.rest.at.map(|at| at.elapsed());
-            if std::mem::take(&mut t.rest.fresh) && is_return(bytes) && since.is_some_and(|since| since < SECOND_RETURN) {
+            t.rest.fresh &= is_return(bytes) && since.is_some_and(|since| since < SECOND_RETURN);
+            if t.rest.fresh {
                 return Some(Reply::Done);
             }
         }
@@ -1031,59 +1040,39 @@ impl Core {
 
     /// Removes the files of sleepers that nobody can wake any more. Those of
     /// the Terminals that wait to be brought back stay, and those of another
-    /// Keeper that lives.
+    /// Keeper that lives: all, while it cannot be told which wait.
     pub(super) fn clear_sleepers(&self) {
-        let waits = self.restore_path.as_deref().and_then(restore::read).map(|saved| saved.owner);
+        let Some(path) = &self.restore_path else { return };
+        let waits = restore::waits::waits(path, self.owner, &BTreeMap::new());
+        if !waits.unread.is_empty() || !waits.damaged.is_empty() {
+            return;
+        }
         let here = |sleeper: &Sleeper| self.terminals.get(&sleeper.terminal).is_some_and(|t| t.rest.sleeper.is_some());
         sleeper::clear(|sleeper| {
             let owner = sleeper.owner;
-            if owner == self.owner { here(sleeper) } else { waits == Some(owner) || sys::process(owner.0 as Pid).is_some_and(|keeper| keeper.started == owner.1) }
+            if owner == self.owner { here(sleeper) } else { waits.sessions.iter().any(|session| session.saved.owner == owner) || restore::waits::lives(owner) }
         });
     }
 
-    /// Lays an agent down that was awake before a reboot and whose `folder` is
-    /// not there now: it says so, in a Terminal of `workspace`, and nothing is
-    /// started. It goes on in its conversation once that is there again and a
-    /// person wakes it. Which Terminal, if `command` opens a conversation of
-    /// an agent that can sleep.
-    pub(super) fn lay_down(&mut self, command: Vec<String>, folder: String, shell: Option<&str>, profile: (&str, &str), workspace: Option<String>) -> Option<u32> {
-        let agent = Agent::offered(command.first()?).filter(|agent| SLEEP.contains(agent))?;
-        let sleeper = Sleeper {
-            owner: self.owner,
-            terminal: 0,
-            key: sleeper::new_key()?,
-            since: seconds(),
-            agent,
-            said: String::new(),
-            called: String::new(),
-            session: command.get(2)?.clone(),
-            command,
-            words: Vec::new(),
-            folder,
-            home: Vec::new(),
-            typed: true,
-            followed: false,
-            there: false,
-            failed: false,
-            quiet: 0,
-            size: (COLS, ROWS),
-            programs: Vec::new(),
-            state: State::NotWoken(asleep::FOLDER_GONE.into()),
-        };
-        Some(self.lay_back(sleeper, shell, profile, workspace))
-    }
-
-    /// Lays the sleeper of a Terminal of before a reboot down in a new one of
-    /// `workspace`: it sleeps on, and nothing is started. Which Terminal.
-    pub(super) fn lay_back(&mut self, sleeper: Sleeper, shell: Option<&str>, profile: (&str, &str), workspace: Option<String>) -> u32 {
-        let id = self.next_id;
-        self.next_id += 1;
+    /// `sleeper` of a Terminal of before a reboot sleeps on in Terminal `id`:
+    /// nothing is started. Its record is written once the Keeper knows of it
+    /// ([`Core::keep_sleepers`]): until then it is that of the one before.
+    pub(super) fn sleeps_on(&mut self, id: u32, sleeper: Sleeper) {
         let state = match sleeper.state {
             State::NotWoken(why) => State::NotWoken(why),
             _ => State::Asleep,
         };
         let sleeper = Sleeper { owner: self.owner, terminal: id, programs: Vec::new(), state, ..sleeper };
-        self.terminals.insert(id, sleeper.laid());
+        let t = Terminal { rest: Rest { at: Some(Instant::now()), unkept: Some(false), ..Rest::default() }, ..sleeper.laid() };
+        self.terminals.entry(id).insert_entry(t).get_mut().rest.sleeper = Some(Box::new(sleeper));
+        // The Keeper does not know of a number a Core gave a sleeper.
+        self.next_id = self.next_id.max(id.saturating_add(1));
+        self.changed.insert(id);
+    }
+
+    /// The same in a new Terminal of `workspace`. Which one.
+    pub(super) fn lay_back(&mut self, sleeper: Sleeper, shell: Option<&str>, profile: (&str, &str), workspace: Option<String>) -> u32 {
+        let id = self.next_id;
         self.layout.set_program(id, if sleeper.typed { shell.unwrap_or("sh") } else { sleeper.agent.name() }.to_owned());
         if !profile.0.is_empty() {
             self.layout.set_profile(id, profile.0.to_owned(), profile.1.to_owned());
@@ -1095,14 +1084,53 @@ impl Core {
         }
         self.layout.add(id);
         self.layout.call(id, &sleeper.called);
-        self.layout.stamp(id, Some(sleeper.phase()), sleeper.quiet);
-        if let Some(t) = self.terminals.get_mut(&id) {
-            t.rest = Rest { sleeper: Some(Box::new(sleeper)), at: Some(Instant::now()), ..Rest::default() };
+        self.sleeps_on(id, sleeper);
+        if let Some(sleeper) = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_deref()) {
+            self.layout.stamp(id, Some(sleeper.phase()), sleeper.quiet);
         }
-        self.keep_sleeper(id);
-        self.changed.insert(id);
         id
     }
+
+    /// The agent that `command` was to open again in Terminal `id` lies down
+    /// there instead, as it did not start: for `why`. Whether it can.
+    pub(super) fn lies_there(&mut self, id: u32, command: Vec<String>, folder: String, why: &str) -> bool {
+        let Some(sleeper) = laid(command, folder, self.owner) else { return false };
+        let Some(t) = self.terminals.get(&id) else { return false };
+        let sleeper = Sleeper { terminal: id, size: (t.cols, t.rows), state: State::NotWoken(why.to_owned()), ..sleeper };
+        let screen = laid_down(&t.screen);
+        let _ = sleeper.keep_screen(&checkpoint(&screen, t.last_checkpoint as usize));
+        self.falls_asleep(id, sleeper, screen);
+        self.keep_sleeper(id);
+        self.send_keeper(&ToKeeper::Close { id });
+        true
+    }
+}
+
+/// One that sleeps in the conversation which `command` opens, of an agent that
+/// can sleep: all that is known of it is how it is opened, and where.
+pub(super) fn laid(command: Vec<String>, folder: String, owner: restore::Owner) -> Option<Sleeper> {
+    Some(Sleeper {
+        owner,
+        terminal: 0,
+        key: sleeper::new_key()?,
+        since: seconds(),
+        agent: Agent::offered(command.first()?).filter(|agent| SLEEP.contains(agent))?,
+        said: String::new(),
+        called: String::new(),
+        session: command.get(2)?.clone(),
+        command,
+        words: Vec::new(),
+        folder,
+        home: Vec::new(),
+        typed: true,
+        followed: false,
+        there: false,
+        failed: false,
+        quiet: 0,
+        size: (COLS, ROWS),
+        programs: Vec::new(),
+        state: State::Asleep,
+    })
 }
 
 /// `screen` as it is looked at once its program is gone, in a copy: what the

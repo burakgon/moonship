@@ -20,12 +20,16 @@ pub const PIECE: usize = 1 << 20;
 pub const VERSION: u32 = 3;
 pub const VERSION_VAR: &str = "MOONSHIP_LINK";
 
+/// How many Cores ended one after the other as soon as they had begun, as the
+/// Keeper tells the next one: that one does without what may have ended them.
+pub const FALLS: &str = "MOONSHIP_CORE_FALLS";
+
 /// A Terminal with this much output since its last checkpoint is not read
 /// again until the Core checkpoints it: the Keeper's memory stays bounded
 /// even if a Core stops checkpointing. A Core checkpoints well before.
 pub const SINCE_LIMIT: usize = 32 << 20;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum ToKeeper {
     /// Start a program in a new Terminal. The Core has already resolved the
     /// program's path and built its environment.

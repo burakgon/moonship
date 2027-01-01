@@ -819,7 +819,8 @@ fn what_would_be_lost_is_asked_by_name_and_else_nothing() {
 #[test]
 fn what_was_typed_after_the_look_keeps_it_awake() {
     let ms = person();
-    let claude = Claude::begins(&ms, &[]);
+    // A gate that stays shut until this test has looked.
+    let claude = Claude::opened(&ms, ms.command(&["open", "--", "claude"]).env("MOONSHIP_GATE_SIGN_MS", "60000"));
     // As who asks for it hands over what was looked at.
     let look = || Wire::new(&ms).projects(&["sleep-look", &claude.id]).unwrap().replacen('{', r#"{"words":[],"home":[],"programs":[],"#, 1);
     let sleeps = |looked: &str| Wire::new(&ms).projects(&["sleep-now", &claude.id, looked]);
@@ -1271,11 +1272,10 @@ fn one_that_did_not_wake_says_why_keeps_its_conversation_and_tries_again() {
     claude.says("after all");
 }
 
-/// A login shell that Moonship cannot have go on after an agent, as tcsh or
-/// xonsh: one typed to it wakes alone in its Terminal, as one that was opened
-/// there, and its Terminal ends with it.
+/// A login shell of which Moonship knows nothing, as tcsh or xonsh: it goes on
+/// after the agent that was typed to it as any does.
 #[test]
-fn one_typed_to_a_shell_that_cannot_follow_it_wakes_alone() {
+fn one_typed_to_a_shell_that_moonship_knows_nothing_of_has_it_back_after_it() {
     let mut ms = person();
     let shell = ms.dir.join("shell/tcsh");
     std::fs::create_dir_all(shell.parent().unwrap()).unwrap();
@@ -1291,8 +1291,9 @@ fn one_typed_to_a_shell_that_cannot_follow_it_wakes_alone() {
     claude.falls_asleep();
     claude.wakes(3);
     claude.types("/exit\r");
-    // No shell comes in its place.
-    until("its end", || { let line = facts_line(&ms, &claude.id); wanted(line.split('\t').nth(3) == Some("0"), || line) });
+    until("its end", || wanted(!still_running(&claude.pid), || claude.screen()));
+    claude.types("echo the shell after it\r");
+    until("the shell", || wanted(claude.screen().lines().any(|row| row == "the shell after it"), || claude.screen()));
 }
 
 /// A window shows an agent on its way awake from the press on, until it hears

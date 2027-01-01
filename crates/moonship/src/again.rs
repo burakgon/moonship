@@ -128,10 +128,9 @@ fn read(keeper: Keeper) -> io::Result<Held> {
     let (kept, temps) = (kept(keeper), projects::temps_now());
     let temp = |id: u32| sidebar.workspaces.iter().any(|(of, workspace)| *of == id && temps.contains(workspace));
     // As the Core takes up what an agent told of its conversation.
-    let shells = resume::goes_on_in(&cli::login_shell());
     let leads_back = |told: &Resume| {
         let there = told.cwd.is_empty() || Path::new(&told.cwd).is_dir();
-        shells && there && told.uid == sys::uid() && resume::trusted(&told.argv).is_some()
+        there && told.uid == sys::uid() && resume::trusted(&told.argv).is_some()
     };
     let mut held = Held { kept: true, ..Held::default() };
     let mut roots = Vec::new();

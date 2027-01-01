@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use crate::restore::{Says, says};
 use crate::wire::{Reader, Writer};
 
 /// A row of the list.
@@ -134,35 +135,22 @@ pub type Owner = crate::restore::Owner;
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Rows {
     marks: BTreeMap<Row, Mark>,
-    /// Marks of Terminals of another Keeper, from before a reboot, waiting
-    /// for Restore to give their Terminals numbers again. Never matched to
-    /// a Terminal of this Keeper by its old number.
-    waiting: BTreeMap<u32, Mark>,
     /// A workspace's alerts, or one agent's of a project's own folder.
     muted: BTreeSet<Row>,
-    /// Agents muted of another Keeper, waiting for a Restore as `waiting`.
-    waiting_muted: BTreeSet<u32>,
-    /// The rows nothing but the person marks as Done; those of another
-    /// Keeper's Terminals wait as `waiting` does.
+    /// The rows nothing but the person marks as Done.
     kept: BTreeSet<Row>,
-    waiting_kept: BTreeSet<u32>,
     /// What the chat of each Terminal says of itself, where it says anything.
-    /// Of one of another Keeper's its draft alone waits as `waiting` does:
-    /// that is kept with the conversation.
     stands: BTreeMap<u32, Stands>,
-    waiting_drafts: BTreeSet<u32>,
     /// The Terminals whose agent was at work as every program here ended, and
     /// that came back in its conversation without going on: until it works
     /// again, or the person is through with that.
     cut: BTreeSet<u32>,
-    waiting_cut: BTreeSet<u32>,
     /// When the person last looked at each row: what "Mine today" and a
     /// row untouched for days are measured by.
     touched: BTreeMap<Row, u64>,
     /// When they last wrote in each place and looked at it: what the lists
-    /// go by. Those of another Keeper's Terminals wait as `waiting` does.
+    /// go by.
     times: BTreeMap<(Place, String), Times>,
-    waiting_times: BTreeMap<u32, Times>,
     /// Whether that is kept at all: a file of before tells nothing of it.
     keeps_times: bool,
     owner: Owner,
@@ -387,37 +375,29 @@ impl Rows {
         }
     }
 
-    /// The Terminals a Restore opened, each for the one of the Keeper
-    /// before that sat there: their marks are theirs again.
-    pub fn renumber(&mut self, opened: &BTreeMap<u32, u32>) {
-        let waiting = std::mem::take(&mut self.waiting);
-        for (old, mark) in waiting {
-            if let Some(&new) = opened.get(&old) {
-                self.marks.insert(Row::Terminal(new), mark);
-            }
-        }
-        for old in std::mem::take(&mut self.waiting_muted) {
-            if let Some(&new) = opened.get(&old) {
-                self.muted.insert(Row::Terminal(new));
-            }
-        }
-        for old in std::mem::take(&mut self.waiting_kept) {
-            if let Some(&new) = opened.get(&old) {
-                self.kept.insert(Row::Terminal(new));
-            }
-        }
-        for old in std::mem::take(&mut self.waiting_drafts) {
-            // A chat that runs there by now said it itself.
-            if let Some(&new) = opened.get(&old) {
-                self.stands.entry(new).or_insert(Stands { draft: true, ..Stands::default() });
-            }
-        }
-        let cut = std::mem::take(&mut self.waiting_cut);
-        self.cut.extend(cut.iter().filter_map(|old| opened.get(old)));
-        // One of which nothing was known stays so: it was not made now.
-        let mut waiting = std::mem::take(&mut self.waiting_times);
+    /// The Terminals a Restore opened, each for the one of a Keeper before that
+    /// sat there: what `theirs`, the rows of that one, has of them is theirs
+    /// again. Told once more by the next Core, it changes nothing.
+    pub fn brought_back(&mut self, mut theirs: Rows, opened: &BTreeMap<u32, u32>) {
         for (old, new) in opened {
-            self.times.insert((Place::Terminal, new.to_string()), waiting.remove(old).unwrap_or_default());
+            let (was, is) = (Row::Terminal(*old), Row::Terminal(*new));
+            self.marks.extend(theirs.marks.remove(&was).map(|mark| (is.clone(), mark)));
+            if theirs.muted.contains(&was) {
+                self.muted.insert(is.clone());
+            }
+            if theirs.kept.contains(&was) {
+                self.kept.insert(is);
+            }
+            // Of what a chat says of itself its draft alone is kept with the
+            // conversation. One that runs there by now said it itself.
+            if theirs.stands.get(old).is_some_and(|stands| stands.draft) {
+                self.stands.entry(*new).or_insert(Stands { draft: true, ..Stands::default() });
+            }
+            if theirs.cut.contains(old) {
+                self.cut.insert(*new);
+            }
+            // One of which nothing was known stays so: it was not made now.
+            self.times.insert((Place::Terminal, new.to_string()), theirs.times.remove(&(Place::Terminal, old.to_string())).unwrap_or_default());
         }
         self.changed();
     }
@@ -574,83 +554,116 @@ impl Rows {
         w.finish()
     }
 
-    /// What a file says, if it is one this version reads. The marks of
-    /// another Keeper's Terminals wait for a Restore; what a later version
-    /// adds at the end is left unread.
-    pub fn decode(bytes: &[u8], owner: Owner) -> Option<Rows> {
+    /// What a file says, as far as it reads, and whether nothing was left out.
+    /// Bytes that end too early are read up to there, what cannot be is left
+    /// out alone, and what a later version adds at the end is left unread.
+    pub fn decode(bytes: &[u8]) -> Option<(Rows, bool)> {
         let len = u32::from_le_bytes(*bytes.first_chunk::<4>()?) as usize;
-        let mut r = Reader(bytes.get(4..)?);
-        if len != r.0.len() || r.u8()? != VERSION {
+        let body = &bytes[4..];
+        let mut r = Reader(&body[..len.min(body.len())]);
+        if r.u8()? != VERSION {
             return None;
         }
-        let theirs = (r.u32()?, r.u64()?);
-        let mut rows = Rows::new(owner);
-        let count = |r: &mut Reader, least: usize| -> Option<usize> {
-            let n = r.u32()? as usize;
-            (n <= r.0.len() / least).then_some(n)
-        };
-        for _ in 0..count(&mut r, 4 + 21)? {
-            let row = match r.u32()? {
-                0 => Row::Workspace(r.str()?),
-                1 => Row::Terminal(r.u32()?),
-                _ => return None,
-            };
-            let mark = read_mark(&mut r)?;
-            match row {
-                Row::Terminal(id) if theirs != owner => drop(rows.waiting.insert(id, mark)),
-                row => drop(rows.marks.insert(row, mark)),
-            }
-        }
-        for _ in 0..count(&mut r, 4)? {
-            match Row::parse(&r.str()?) {
-                Some(Row::Terminal(id)) if theirs != owner => drop(rows.waiting_muted.insert(id)),
-                Some(row) => drop(rows.muted.insert(row)),
-                None => {}
-            }
-        }
-        for _ in 0..count(&mut r, 12)? {
-            let id = r.str()?;
-            rows.touched.insert(Row::Workspace(id), r.u64()?);
-        }
-        let times = count(&mut r, Wrote::LEAST).and_then(|n| (0..n).map(|_| Wrote::read(&mut r)).collect::<Option<Vec<_>>>());
-        rows.keeps_times = times.is_some();
-        for Wrote { kind, key, wrote, looked } in times.into_iter().flatten().flatten() {
-            let times = Times { wrote, looked, told: (wrote, looked) };
-            match key.parse() {
-                Ok(id) if kind == Place::Terminal && theirs != owner => drop(rows.waiting_times.insert(id, times)),
-                _ => drop(rows.times.insert((kind, key), times)),
-            }
-        }
-        // Of a file of before 0.51 neither is there.
-        let kept = if rows.keeps_times { r.strs() } else { None };
-        let stands = kept.as_ref().and_then(|_| r.strs());
-        let cut = stands.as_ref().and_then(|_| r.strs());
-        for word in kept.into_iter().flatten() {
-            match Row::parse(&word) {
-                Some(Row::Terminal(id)) if theirs != owner => drop(rows.waiting_kept.insert(id)),
-                Some(row) => drop(rows.kept.insert(row)),
-                None => {}
-            }
-        }
-        for line in stands.into_iter().flatten() {
-            let mut words = line.split(' ');
-            let Some(id) = words.next().and_then(|id| id.parse().ok()) else { continue };
-            let stands = Stands::read(words);
-            if theirs == owner {
-                rows.stands.insert(id, stands);
-            } else if stands.draft {
-                rows.waiting_drafts.insert(id);
-            }
-        }
-        let cut = cut.into_iter().flatten().filter_map(|id| id.parse::<u32>().ok());
-        if theirs == owner { rows.cut.extend(cut) } else { rows.waiting_cut.extend(cut) }
-        Some(rows)
+        let (mut rows, mut whole) = (Rows::new((r.u32()?, r.u64()?)), len == body.len());
+        let ended = rows.take_in(&mut r, &mut whole);
+        Some((rows, whole && ended.is_some()))
     }
 
-    /// Reads the file, or none where there is none or it does not read.
-    pub fn load(path: Option<&Path>, owner: Owner) -> Rows {
-        let bytes = path.and_then(|path| crate::notifications::read_limited(path, LARGEST));
-        bytes.and_then(|bytes| Rows::decode(&bytes, owner)).unwrap_or_else(|| Rows::new(owner))
+    /// Reads one part after the other: none where the bytes end too early.
+    fn take_in(&mut self, r: &mut Reader, whole: &mut bool) -> Option<()> {
+        for _ in 0..r.u32()? {
+            let row = match r.u32()? {
+                0 => Row::Workspace(r.text()?),
+                1 => Row::Terminal(r.u32()?),
+                // How long it is, only whoever wrote it knows.
+                _ => return None,
+            };
+            let mark = read_mark(r)?;
+            *whole &= mark.is_some();
+            self.marks.extend(mark.map(|mark| (row, mark)));
+        }
+        for _ in 0..r.u32()? {
+            self.muted.extend(Row::parse(&r.text()?));
+        }
+        for _ in 0..r.u32()? {
+            let id = r.text()?;
+            self.touched.insert(Row::Workspace(id), r.u64()?);
+        }
+        // A file of before 0.50 ends here, one of before 0.51 behind the times.
+        if r.0.is_empty() {
+            return Some(());
+        }
+        for _ in 0..r.u32()? {
+            if let Some(Wrote { kind, key, wrote, looked }) = Wrote::read(r)? {
+                self.times.insert((kind, key), Times { wrote, looked, told: (wrote, looked) });
+            }
+        }
+        self.keeps_times = true;
+        if r.0.is_empty() {
+            return Some(());
+        }
+        self.kept = r.texts()?.iter().filter_map(|word| Row::parse(word)).collect();
+        if r.0.is_empty() {
+            return Some(());
+        }
+        for line in r.texts()? {
+            let mut words = line.split(' ');
+            if let Some(id) = words.next().and_then(|id| id.parse().ok()) {
+                self.stands.insert(id, Stands::read(words));
+            }
+        }
+        if r.0.is_empty() {
+            return Some(());
+        }
+        self.cut = r.texts()?.iter().filter_map(|id| id.parse().ok()).collect();
+        Some(())
+    }
+
+    /// What the file at `path` says for the Keeper `owner`, and how it read.
+    /// What is of the Terminals of another one waits in it until they are
+    /// brought back.
+    pub fn load(path: Option<&Path>, owner: Owner) -> (Rows, Says) {
+        let (rows, read) = path.map_or((None, Says::Nothing), |path| says(path, LARGEST, Rows::decode));
+        let mut rows = rows.unwrap_or_else(|| Rows::new(owner));
+        if rows.owner != owner {
+            rows.forget_terminals();
+            rows.owner = owner;
+        }
+        (rows, read)
+    }
+
+    /// What the file at `path` says, as the Keeper `owner` left it.
+    pub fn read(path: &Path, owner: Owner) -> Option<Rows> {
+        says(path, LARGEST, Rows::decode).0.filter(|rows| rows.owner == owner)
+    }
+
+    /// These are what was done since a moment in which the file could not be
+    /// read, which said `before`. What was noted of each place as of then, where
+    /// nothing was known, is from before `began`.
+    pub fn follow(&mut self, before: Rows, began: u64) {
+        let since = std::mem::replace(self, Rows { owner: self.owner, revision: self.revision, ..before });
+        self.marks.extend(since.marks);
+        self.muted.extend(since.muted);
+        self.kept.extend(since.kept);
+        self.stands.extend(since.stands);
+        self.cut.extend(since.cut);
+        self.touched.extend(since.touched.into_iter().filter(|(_, at)| *at >= began));
+        self.times.extend(since.times.into_iter().filter(|(_, times)| !self.keeps_times || times.wrote.max(times.looked) >= began));
+        self.keeps_times |= since.keeps_times;
+        self.changed();
+    }
+
+    /// Of no Terminal anything is known any more: their numbers are another
+    /// Keeper's.
+    fn forget_terminals(&mut self) {
+        let workspace = |row: &Row| matches!(row, Row::Workspace(_));
+        self.marks.retain(|row, _| workspace(row));
+        self.muted.retain(workspace);
+        self.kept.retain(workspace);
+        self.touched.retain(|row, _| workspace(row));
+        self.stands.clear();
+        self.cut.clear();
+        self.times.retain(|(kind, _), _| *kind != Place::Terminal);
     }
 
     /// As the list's JSON says it: `{"rows":[…],"muted":[…]}`, and the rows
@@ -707,15 +720,15 @@ fn write_mark(w: &mut Writer, mark: &Mark) {
     w.u32(put).u64(until).u64(mark.at).u32(why);
 }
 
-fn read_mark(r: &mut Reader) -> Option<Mark> {
+fn read_mark(r: &mut Reader) -> Option<Option<Mark>> {
     let (put, until, at, why) = (r.u32()?, r.u64()?, r.u64()?, r.u32()?);
     let put = match put {
-        0 => Put::Done,
-        1 => Put::Snoozed(until),
-        2 => Put::Archived,
-        _ => return None,
+        0 => Some(Put::Done),
+        1 => Some(Put::Snoozed(until)),
+        2 => Some(Put::Archived),
+        _ => None,
     };
-    Some(Mark { put, at, why: *Why::ALL.get(why as usize)? })
+    Some(put.zip(Why::ALL.get(why as usize)).map(|(put, &why)| Mark { put, at, why }))
 }
 
 /// How the lists are told that nothing but the person marks a row as Done.
@@ -828,7 +841,7 @@ impl Told {
         }
         let mut marks = Vec::with_capacity(n);
         for _ in 0..n {
-            marks.push((read_row(r)?, read_mark(r)?));
+            marks.push((read_row(r)?, read_mark(r)??));
         }
         let muted = r.strs()?;
         let n = r.u32()? as usize;
@@ -1016,22 +1029,41 @@ mod tests {
         assert!(rows.mute(Row::Terminal(3), true));
         rows.touch(Row::Workspace(WS.into()), 90);
         let bytes = rows.encode();
-        let back = Rows::decode(&bytes, owner).unwrap();
-        assert_eq!((back.marks, back.muted, back.touched), (rows.marks.clone(), rows.muted.clone(), rows.touched.clone()));
+        let (back, whole) = Rows::decode(&bytes).unwrap();
+        assert_eq!((back.marks.clone(), back.muted.clone(), back.touched.clone(), whole), (rows.marks.clone(), rows.muted.clone(), rows.touched.clone(), true));
         // After a reboot another Keeper runs: Terminal 3 is no longer the
         // one that was snoozed, until a Restore says which is.
-        let mut later = Rows::decode(&bytes, (41, 9)).unwrap();
+        let (mut later, theirs) = after_a_restart(&bytes);
         assert_eq!(later.mark(&Row::Terminal(3)), None);
         assert!(later.mark(&Row::Workspace(WS.into())).is_some());
         assert!(!later.muted.contains(&Row::Terminal(3)) && later.muted.contains(&Row::Workspace(WS.into())));
-        later.renumber(&BTreeMap::from([(3, 12)]));
+        later.brought_back(theirs, &BTreeMap::from([(3, 12)]));
         assert_eq!(later.mark(&Row::Terminal(12)).map(|mark| mark.put), Some(Put::Snoozed(5000)));
         assert!(later.muted.contains(&Row::Terminal(12)));
-        // What is cut or garbled reads as nothing put away, and never panics.
-        for end in 0..bytes.len() {
-            let _ = Rows::decode(&bytes[..end], owner);
+        // What is cut is read up to there, and what cannot be costs itself.
+        for end in 17..bytes.len() {
+            let (cut, whole) = Rows::decode(&bytes[..end]).unwrap();
+            assert!(!whole && cut.marks.iter().all(|(row, mark)| rows.marks.get(row) == Some(mark)), "{end}");
         }
-        assert!(Rows::decode(b"\xff\xff\xff\xff\x01", owner).is_none());
+        let mut odd = bytes.clone();
+        let at = bytes.windows(WS.len()).position(|there| there == WS.as_bytes()).unwrap() + WS.len();
+        odd[at] = 9;
+        let (odd, whole) = Rows::decode(&odd).unwrap();
+        assert!(!whole && odd.mark(&Row::Workspace(WS.into())).is_none() && odd.mark(&Row::Terminal(3)).is_some() && odd.muted == rows.muted);
+        assert!(Rows::decode(b"\xff\xff\xff\xff\x01").is_none());
+    }
+
+    /// What is read of a Keeper's file after a restart, and that file again once
+    /// its Terminals are back.
+    fn after_a_restart(bytes: &[u8]) -> (Rows, Rows) {
+        let path = std::env::temp_dir().join(format!("moonship-rows-{}-{:?}", std::process::id(), std::thread::current().id()));
+        std::fs::write(&path, bytes).unwrap();
+        let owner = Rows::decode(bytes).unwrap().0.owner;
+        // Those of one that ended before it wrote its own are not its.
+        assert!(Rows::read(&path, (41, 9)).is_none());
+        let both = (Rows::load(Some(&path), (41, 9)).0, Rows::read(&path, owner).unwrap());
+        std::fs::remove_file(&path).unwrap();
+        both
     }
 
     #[test]
@@ -1083,25 +1115,25 @@ mod tests {
         rows.touch(Row::Workspace(WS.into()), 90);
         // A file of before tells nothing of it, and one of now also that
         // there is nothing.
-        assert!(!Rows::decode(&rows.encode(), owner).unwrap().keeps_times());
+        assert!(!Rows::decode(&rows.encode()).unwrap().0.keeps_times());
         rows.begin_times();
-        assert!(Rows::decode(&rows.encode(), owner).unwrap().keeps_times());
+        assert!(Rows::decode(&rows.encode()).unwrap().0.keeps_times());
         rows.note(Place::Workspace, WS, 100, 100, 100);
         rows.note(Place::Terminal, "3", 0, 120, 120);
         rows.note(Place::Terminal, "4", 130, 130, 130);
         rows.note(Place::Project, "/work/orbit", 130, 130, 130);
         rows.note(Place::Project, "", 0, 50, 130);
         let bytes = rows.encode();
-        let same = Rows::decode(&bytes, owner).unwrap();
+        let same = Rows::decode(&bytes).unwrap().0;
         assert_eq!((same.wrote(), same.owed()), (rows.wrote(), None));
         // What it had is all there for a version of before, which leaves the
         // rest unread.
         let plain = Rows { keeps_times: false, ..rows.clone() }.encode();
         assert!(bytes[4..].starts_with(&plain[4..]));
         // After a reboot the Terminals are another Keeper's.
-        let mut later = Rows::decode(&bytes, (41, 9)).unwrap();
+        let (mut later, theirs) = after_a_restart(&bytes);
         assert_eq!((later.times(Place::Terminal, "3"), later.times(Place::Workspace, WS)), (None, Some((100, 100))));
-        later.renumber(&BTreeMap::from([(3, 12), (4, 13), (9, 14)]));
+        later.brought_back(theirs, &BTreeMap::from([(3, 12), (4, 13), (9, 14)]));
         let of = |id: &str| later.times(Place::Terminal, id);
         assert_eq!((of("12"), of("13"), of("14"), of("3")), (Some((0, 120)), Some((130, 130)), Some((0, 0)), None));
         // One of which nothing is known is not told.
@@ -1109,15 +1141,11 @@ mod tests {
         // A chat takes the place of the Terminal it goes on from.
         later.goes_on(13, 20);
         assert_eq!((later.times(Place::Terminal, "13"), later.times(Place::Terminal, "20")), (None, Some((130, 130))));
-        // Cut anywhere it reads as what is whole of it, or as nothing; the
-        // parts that come after these are told of below.
-        for end in 0..bytes.len() - 12 {
-            let mut cut = bytes[..end].to_vec();
-            if end > 4 {
-                let len = (end as u32 - 4).to_le_bytes();
-                cut[..4].copy_from_slice(&len);
-            }
-            assert!(Rows::decode(&cut, owner).is_none_or(|rows| rows.wrote().is_empty() && !rows.keeps_times()), "{end}");
+        // Cut anywhere, all that stands before it is there; the parts that
+        // come after these are told of below.
+        for end in 17..bytes.len() - 12 {
+            let cut = Rows::decode(&bytes[..end]).unwrap().0;
+            assert!(!cut.keeps_times() && cut.wrote().iter().all(|one| rows.wrote().contains(one)), "{end}");
         }
     }
 
@@ -1136,24 +1164,24 @@ mod tests {
         assert_eq!(said, [format!("kept {WS}"), "kept 3".into()]);
         assert!(rows.json().contains(r#""muted":[],"kept":["#), "{}", rows.json());
         let bytes = rows.encode();
-        assert_eq!(Rows::decode(&bytes, owner).unwrap().kept, rows.kept);
+        assert_eq!(Rows::decode(&bytes).unwrap().0.kept, rows.kept);
         // A file of before has none, and a version of before reads what it
         // knew of this one; cut anywhere behind that it is all there.
-        assert!(Rows::decode(&plain, owner).unwrap().kept.is_empty());
+        assert!(Rows::decode(&plain).unwrap().0.kept.is_empty());
         let theirs = plain.len() - 12;
         assert_eq!(bytes[4..theirs], plain[4..theirs]);
         for end in theirs..=bytes.len() {
             let mut cut = bytes[..end].to_vec();
             cut[..4].copy_from_slice(&(end as u32 - 4).to_le_bytes());
-            let read = Rows::decode(&cut, owner).unwrap();
+            let read = Rows::decode(&cut).unwrap().0;
             // Whole with the parts behind it, or without.
             let whole = end >= bytes.len() - 8;
             assert!(read.keeps_times() && read.kept == if whole { rows.kept.clone() } else { BTreeSet::new() }, "{end}");
         }
         // After a reboot another Keeper's Terminal 3 is no longer this one.
-        let mut later = Rows::decode(&bytes, (41, 9)).unwrap();
+        let (mut later, theirs) = after_a_restart(&bytes);
         assert!(!later.is_kept(&Row::Terminal(3)) && later.is_kept(&Row::Workspace(WS.into())));
-        later.renumber(&BTreeMap::from([(3, 12)]));
+        later.brought_back(theirs, &BTreeMap::from([(3, 12)]));
         assert!(later.is_kept(&Row::Terminal(12)));
         let before = later.revision();
         later.forget(|_| false, |_| true, |_| true);
@@ -1182,19 +1210,19 @@ mod tests {
         assert_eq!(Stands::told(&["draft".into(), "agents 3".into(), "kept 3".into(), "draft /code/3".into()], 3), Stands::default());
         // It is there again for the Terminals that go on.
         let bytes = rows.encode();
-        assert_eq!(Rows::decode(&bytes, owner).unwrap().stands, rows.stands);
-        assert!(Rows::decode(&plain, owner).unwrap().stands.is_empty());
+        assert_eq!(Rows::decode(&bytes).unwrap().0.stands, rows.stands);
+        assert!(Rows::decode(&plain).unwrap().0.stands.is_empty());
         for end in plain.len() - 8..bytes.len() - 4 {
             let mut cut = bytes[..end].to_vec();
             cut[..4].copy_from_slice(&(end as u32 - 4).to_le_bytes());
-            assert!(Rows::decode(&cut, owner).unwrap().stands.is_empty(), "{end}");
+            assert!(Rows::decode(&cut).unwrap().0.stands.is_empty(), "{end}");
         }
         // After a reboot nobody works, and a draft is found by the new number;
         // a chat that runs there by then said itself how it stands.
-        let mut later = Rows::decode(&bytes, (41, 9)).unwrap();
+        let (mut later, theirs) = after_a_restart(&bytes);
         assert!(later.said().is_empty());
         later.stands(12, both);
-        later.renumber(&BTreeMap::from([(3, 12), (5, 13), (8, 14)]));
+        later.brought_back(theirs, &BTreeMap::from([(3, 12), (5, 13), (8, 14)]));
         assert_eq!(later.said(), ["draft 12", "agents 12 3", "draft 14"]);
         let before = later.revision();
         later.forget(|_| true, |id| id == 14, |_| true);
@@ -1222,11 +1250,11 @@ mod tests {
         // It is there again for the Terminals that go on, and after a reboot
         // for those that came back.
         let bytes = rows.encode();
-        assert_eq!(Rows::decode(&bytes, owner).unwrap().said(), ["cut 3", "cut 30"]);
-        let mut later = Rows::decode(&bytes, (41, 9)).unwrap();
+        assert_eq!(Rows::decode(&bytes).unwrap().0.said(), ["cut 3", "cut 30"]);
+        let (mut later, theirs) = after_a_restart(&bytes);
         assert!(later.said().is_empty());
         later.cut_off(14);
-        later.renumber(&BTreeMap::from([(3, 12), (4, 14)]));
+        later.brought_back(theirs, &BTreeMap::from([(3, 12), (4, 14)]));
         assert_eq!(later.said(), ["cut 12", "cut 14"]);
         later.forget(|_| true, |id| id == 14, |_| true);
         assert_eq!(later.said(), ["cut 14"]);

@@ -7,6 +7,7 @@ mod above;
 mod agent_tab;
 mod alerts;
 mod around;
+mod back;
 mod begin;
 mod carried;
 mod conversations;
@@ -383,13 +384,15 @@ struct Core {
     owner: restore::Owner,
     /// Where the restore file is, if anywhere.
     restore_path: Option<PathBuf>,
-    /// What the restore file was last given; `None` while it tells of
-    /// another Keeper's Terminals, which wait to be restored and are never
-    /// written over until they are.
-    kept: Option<Vec<u8>>,
-    /// Those Terminals are back, though the file could not be told: the disk
-    /// was full.
-    taken: bool,
+    /// What that file holds: nothing where there is none of this Keeper's.
+    kept: Vec<u8>,
+    /// Why it could not be written, the last time.
+    unkept: Option<back::Unkept>,
+    /// What of the sessions before is back, and what is on its way.
+    back: back::Back,
+    /// The Terminals to open, while it is found out which come back: the Keeper
+    /// is told of all of them at once.
+    opens: Option<Vec<ToKeeper>>,
     /// Puts that file on the disk itself, and those of the sleepers, once the
     /// Core serves.
     flusher: Option<restore::Flusher>,
@@ -425,9 +428,9 @@ struct Core {
     /// would start it twice.
     resuming: BTreeMap<u32, (&'static str, String, Instant)>,
     /// How each program that a Restore brought back is resumed, until it has
-    /// told so itself or has ended: a computer that ends before that brings it
-    /// back again.
-    returned: BTreeMap<u32, Resume>,
+    /// told so itself or its person left it: a computer that ends before that
+    /// brings it back again.
+    returned: BTreeMap<u32, back::Returned>,
     /// parity (0.29): what the agent a chat runs in its Terminal form told,
     /// by Terminal, kept for the chat and taken for nothing else.
     held: BTreeMap<u32, held::Kept>,
@@ -528,6 +531,7 @@ impl Core {
             terminals.insert(held.id, rebuild(held));
         }
         keeper.set_nonblocking(true)?;
+        one_at_a_time(&runtime);
         // On a full disk the Terminals still have their Core: only what looks
         // for its number does not find it.
         if let Err(e) = std::fs::write(runtime.pid_file(), std::process::id().to_string()) {
@@ -548,43 +552,15 @@ impl Core {
         Ok(core)
     }
 
-    /// Takes the layout a previous Core kept, as it holds now: Terminals
-    /// it does not know become Tabs, those gone leave it; one it cannot
-    /// read is no layout. Then looks at what runs in front of each shell,
-    /// as a program may have left while no Core ran, and judges every
-    /// Status, as the rebuilt screens report it: what was judged before
-    /// marks nothing again.
-    fn take_layout(&mut self, bytes: &[u8]) {
-        let taken = bytes.strip_suffix(TAKEN).and_then(Layout::decode);
-        if taken.is_some() {
-            // The file still tells of them as of another Keeper's.
-            self.taken = true;
-            self.kept.get_or_insert_default();
-            self.projects.none_waits();
-        }
-        self.layout = taken.or_else(|| Layout::decode(bytes)).unwrap_or_default();
-        // Those of updates are no one's to see, and stay so.
-        let ids: Vec<u32> = self.terminals.keys().copied().filter(|&id| !self.aside(id)).collect();
-        self.layout.reconcile(&ids);
-        projects::keep_names(&mut self.projects, &mut self.layout);
-        // Upgrading from before Projects, the first known folder is the
-        // best available launch location. Parents always precede Helpers.
-        for &id in &ids {
-            if let Some(row) = self.layout.workspaces.get(&id).and_then(|w| self.row_now(w)) {
-                self.layout.workspaces.insert(id, row);
-            } else if let Some(folder) = self.layout.folder(id).map(String::from) {
-                self.remember_workspace(id, self.layout.opener(id), &folder);
-            }
-        }
-        // What closed its last Terminal while no Core ran leaves, if it was
-        // without a project.
-        self.leave_empty();
+    /// Looks at what goes on in each of the Terminals `ids`, as the Core before
+    /// left them: what ended while none ran is over.
+    fn look_at_all(&mut self, ids: &[u32]) {
         let interrupted: Vec<_> = self.layout.consultations.all().iter()
             .filter(|t| t.open() && !self.live(t.terminal)).map(|t| t.terminal).collect();
         for id in interrupted {
             self.layout.consultations.ended(id, false);
         }
-        for &id in &ids {
+        for &id in ids {
             self.watch_front(id);
             self.find_typed(id);
         }
@@ -627,131 +603,12 @@ impl Core {
                 self.layout.forget_resumes(pid, |r| r.started == started);
             }
         }
-        for &id in &ids {
+        for &id in ids {
             self.look_served(id);
             self.check_left(id);
             self.find_shown(id);
             self.find_untold(id);
         }
-        self.keep_layout();
-    }
-
-    /// Hands the layout to the Keeper, which keeps it for the next Core:
-    /// every change to it comes here, and so do the followers' news, but
-    /// for what only the Core reads in it, which waits for the next turn.
-    fn keep_layout(&mut self) {
-        self.layout_changed = true;
-        self.memory_changed = false;
-        self.restore_changed = true;
-        if self.keeper_current {
-            self.send_keeper(&ToKeeper::Layout { bytes: self.layout_held() });
-        }
-    }
-
-    /// Hands the layout to the Keeper before going on, as far as its
-    /// socket takes it: a client told of a change finds it after any crash.
-    fn keep_layout_now(&mut self) {
-        self.keep_layout();
-        if !self.keeper.outbox.is_empty() {
-            let _ = self.keeper.stream.set_nonblocking(false);
-            self.flush_keeper();
-            let _ = self.keeper.stream.set_nonblocking(true);
-        }
-    }
-
-    /// The layout as the next Core takes it.
-    fn layout_held(&self) -> Vec<u8> {
-        let mut bytes = self.layout.encode();
-        if self.taken {
-            bytes.extend_from_slice(TAKEN);
-        }
-        bytes
-    }
-
-    /// What comes back after a reboot, and which of it is without a project:
-    /// of that, what an agent has a conversation in, with all its tabs. A
-    /// shell alone does not come back.
-    fn restorable(&self) -> (Layout, BTreeSet<String>) {
-        let mut saved = self.layout.restorable();
-        // What was brought back a moment ago comes back once more.
-        for (&id, resume) in &self.returned {
-            if saved.contains(id) && saved.resumes(id).next().is_none() {
-                saved.set_resume(id, 0, resume.clone());
-            }
-        }
-        let talks = |id: u32| self.terminals.get(&id).is_some_and(|t| t.rest.sleeper.is_some()) || saved.resumes(id).any(|r| r.uid == sys::uid() && resume::trusted(&r.argv).is_some());
-        let temps: Vec<(u32, &String)> = saved.workspaces.iter().filter(|(_, workspace)| self.projects.is_temp(workspace)).map(|(&id, workspace)| (id, workspace)).collect();
-        let kept: BTreeSet<String> = temps.iter().filter(|(id, _)| talks(*id)).map(|(_, workspace)| (*workspace).clone()).collect();
-        let gone: Vec<u32> = temps.into_iter().filter(|(id, workspace)| saved.contains(*id) && !kept.contains(*workspace)).map(|(id, _)| id).collect();
-        for id in gone {
-            if saved.contains(id) {
-                saved.remove(id);
-            }
-        }
-        // An agent asleep sleeps on, by its record, and what nobody read of it
-        // waits on; a Core of before, which reads neither, opens its
-        // conversation as of any agent.
-        for (id, sleeper) in self.sleepers().filter(|(id, _)| saved.contains(*id)).collect::<Vec<_>>() {
-            if self.layout.unseen(id) {
-                saved.waits_on(id);
-            }
-            saved.set_resume(id, 0, Resume { started: 0, depth: 0, uid: sys::uid(), time: 0, argv: sleeper.command.clone(), cwd: sleeper.folder.clone(), folder: String::new() });
-        }
-        // What was at work is told as cut off then. Not since when, which would
-        // have the file written with each turn's second.
-        for &id in &self.at_work {
-            if saved.contains(id) && saved.resumes(id).next().is_some() {
-                saved.stamp(id, Some(Phase::Works), 0);
-            }
-        }
-        (saved, kept)
-    }
-
-    /// The same as the file holds it.
-    fn restorable_bytes(&self) -> Vec<u8> {
-        let (saved, temps) = self.restorable();
-        restore::encode(self.owner, &saved, &self.projects.temps_of(&temps))
-    }
-
-    /// Writes what comes back after a reboot, if it changed, unless the
-    /// file tells of Terminals that wait to be restored. The serve loop
-    /// does at each turn, before the turn's requests are heard. The records of
-    /// the agents asleep come first: with this file goes what the Keeper before
-    /// kept of them.
-    fn keep_restorable(&mut self) {
-        self.restore_changed = false;
-        let (layout, terminals) = (&self.layout, &self.terminals);
-        self.at_work.retain(|id| terminals.contains_key(id));
-        self.returned.retain(|id, _| terminals.get(id).is_some_and(goes_on) && layout.resumes(*id).next().is_none());
-        let (saved, temps) = self.restorable();
-        self.projects.kept_are(&temps);
-        if !self.keep_sleepers() {
-            return;
-        }
-        let (Some(path), Some(kept)) = (&self.restore_path, &self.kept) else { return };
-        let bytes = restore::encode(self.owner, &saved, &self.projects.temps_of(&temps));
-        if bytes == *kept {
-            return;
-        }
-        if restore::write(path, &bytes).is_ok() {
-            self.kept = Some(bytes);
-            self.taken = false;
-            self.flush_kept();
-        } else {
-            self.keeps_again();
-        }
-    }
-
-    /// Writes once more in a while what could not be written: a full disk has
-    /// room again at some time, and nothing else may change until then.
-    fn keeps_again(&self) {
-        let _ = self.kq.after(KEEP, KEEP_AGAIN);
-    }
-
-    /// Has what was written of what comes back put on the disk itself, a
-    /// moment later.
-    fn flush_kept(&self) {
-        self.flusher.iter().for_each(restore::Flusher::changed);
     }
 
     /// A report of how to resume a program in Terminal `id` (OSC 7577):
@@ -1349,146 +1206,6 @@ impl Core {
         }
     }
 
-    /// Brings back the Terminals the restore file tells of, if they wait
-    /// to be: each running `argv` in its folder, or in `cwd` if that is
-    /// gone, with `env`. The file is taken first, before anything opens, so
-    /// that what fails to come back is never tried again.
-    fn bring_back(&mut self, argv: &[String], cwd: &str, env: Vec<String>) -> Reply {
-        if self.kept.is_some() {
-            return Reply::Restored { ids: Vec::new() };
-        }
-        let saved = self.restore_path.as_deref().and_then(restore::read);
-        let bytes = self.restorable_bytes();
-        // Taken first, so that none comes back twice. A disk that is full
-        // keeps nobody from their tabs: they are kept once it has room.
-        self.kept = Some(match self.restore_path.as_deref().map(|path| restore::write(path, &bytes)) {
-            Some(Err(e)) if crate::sys::is_full(&e) => {
-                self.taken = true;
-                Vec::new()
-            }
-            Some(Err(e)) => return Reply::Failed { reason: format!("the Terminals to restore cannot be taken: {e}") },
-            _ => bytes,
-        });
-        let Some(restore::Saved { owner, layout: mut saved, .. }) = saved else {
-            self.projects.none_waits();
-            self.leave_empty();
-            return Reply::Restored { ids: Vec::new() };
-        };
-        projects::keep_names(&mut self.projects, &mut saved);
-        let profiles = crate::profiles::read();
-        let (mut opened, mut ids) = (BTreeMap::new(), Vec::new());
-        let mut asleep: BTreeMap<u32, sleeper::Sleeper> = sleeper::all().into_iter().filter(|sleeper| sleeper.owner == owner).map(|sleeper| (sleeper.terminal, sleeper)).collect();
-        // Keep the name of the lasting program, not the sh that waits for
-        // Resume and then execs it.
-        let lasting = argv.first().and_then(|shell| Path::new(shell).file_name()).map(|name| name.to_string_lossy().into_owned());
-        for old in saved.terminals() {
-            let workspace = saved.workspaces.get(&old).and_then(|workspace| self.row_now(workspace));
-            // An agent that slept sleeps on: nothing is started.
-            if let Some(sleeper) = asleep.remove(&old) {
-                let id = self.lay_back(sleeper, lasting.as_deref(), (saved.profile(old), saved.extras(old)), workspace);
-                if saved.unseen(old) {
-                    self.layout.waits_on(id);
-                }
-                opened.insert(old, id);
-                ids.push(id);
-                continue;
-            }
-            // Older layouts have no workspace IDs. Parents are restored
-            // first, so a Helper can inherit its opener's new association.
-            let parent = saved.opener(old).and_then(|p| opened.get(&p));
-            let workspace = workspace.or_else(|| parent.and_then(|p| self.layout.workspaces.get(p)).cloned());
-            // What is without a project goes on in its own folder and in no
-            // other: that may be on a drive that is away.
-            let there = |folder: &&str| Path::new(folder).is_dir();
-            let own = workspace.as_deref().and_then(|workspace| self.projects.temp_folder(workspace)).map(str::to_owned);
-            let folder = saved.folder(old).filter(there).or_else(|| own.as_deref().filter(there));
-            let away = own.is_some() && folder.is_none();
-            let folder = folder.unwrap_or(cwd).to_owned();
-            // What is resumed goes on as it was set up, in its profile's
-            // home; the shell that follows it is none of the profile's.
-            let through = crate::profiles::Through { profile: saved.profile(old), extras: saved.extras(old) };
-            let profile = profiles.kept(through);
-            let theirs: Vec<String> = profile.iter().flat_map(|profile| profile.environment_with(through.extras)).map(|(name, _)| name).collect();
-            // A program that told how to resume it comes back resumed, the
-            // nearest to the Terminal's own of those that can: what they told
-            // is a command Moonship trusts, heard by this user, and the
-            // folder the report named, if it named one, is there.
-            let resumed = saved
-                .resumes(old)
-                .filter(|r| r.uid == sys::uid())
-                .filter_map(|r| {
-                    let place = match (r.cwd.as_str(), r.folder.as_str()) {
-                        ("", found) if Path::new(found).is_dir() => found,
-                        ("", _) if away => return None,
-                        ("", _) => &folder,
-                        (named, _) => Some(named).filter(|named| Path::new(named).is_dir())?,
-                    };
-                    let program = self.resumed(resume::trusted(&r.argv)?, argv, &env, &theirs)?;
-                    Some(((r.depth, std::cmp::Reverse(r.time)), program, place.to_owned(), r.clone()))
-                })
-                .min_by(|a, b| a.0.cmp(&b.0))
-                .map(|(_, program, place, told)| (program, place, Some(told)));
-            // Its conversation waits for its folder where that is away, and a
-            // shell has nothing to come back for.
-            let waits = own.as_deref().filter(|_| resumed.is_none()).and_then(|own| waiting(&saved, old, own));
-            if let Some((command, place, _)) = waits.as_ref().filter(|(command, ..)| command.first().is_some_and(|word| word != "moonship")) {
-                if let Some(id) = self.lay_down(command.clone(), place.clone(), lasting.as_deref(), (through.profile, through.extras), workspace) {
-                    opened.insert(old, id);
-                    ids.push(id);
-                }
-                continue;
-            }
-            // A chat shows what was said there, and starts nothing by itself.
-            let resumed = resumed.or_else(|| {
-                let (command, place, told) = waits?;
-                Some((self.resumed(command, argv, &env, &theirs)?, place, Some(told)))
-            });
-            if away && resumed.is_none() {
-                continue;
-            }
-            let through = profile.filter(|_| resumed.is_some()).map(|_| through);
-            // It comes back in its conversation and goes on with nothing by
-            // itself: the lists tell that it was cut off in what it did.
-            let cut = resumed.is_some() && matches!(saved.since_of(old), Some((Phase::Works, _)));
-            let (program, folder, told) = resumed.unwrap_or_else(|| (argv.to_vec(), folder, None));
-            if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref(), through) {
-                if let Some(name) = &lasting {
-                    self.layout.set_program(id, name.clone());
-                }
-                self.returned.extend(told.map(|told| (id, told)));
-                if cut {
-                    self.list.rows.cut_off(id);
-                }
-                opened.insert(old, id);
-                ids.push(id);
-            }
-        }
-        self.layout.restore(saved, &opened);
-        self.list_restored(&opened);
-        self.turns_brought_back(&opened);
-        // One whose tab did not come back.
-        asleep.values().for_each(sleeper::Sleeper::forget);
-        self.projects.none_waits();
-        self.leave_empty();
-        self.keep_layout_now();
-        Reply::Restored { ids }
-    }
-
-    /// The program of a Terminal that resumes `trusted`, a command ADR 0006
-    /// knows, and is the shell `argv` once it ends. A chat opens again in
-    /// this very Moonship; an agent is found by its bare name.
-    fn resumed(&self, trusted: Vec<String>, argv: &[String], env: &[String], theirs: &[String]) -> Option<Vec<String>> {
-        let mut command = vec![self.exe.to_str()?.to_owned()];
-        match trusted.first().map(String::as_str) {
-            Some("moonship") => command.extend(trusted.into_iter().skip(1)),
-            _ => command.extend(["exec-agent".to_owned()].into_iter().chain(trusted)),
-        }
-        // A configured command may itself be an agent. The first word then
-        // says nothing about the login shell.
-        let shell = env.iter().find_map(|s| s.strip_prefix("SHELL=")).or_else(|| argv.first().map(String::as_str))?;
-        resume::wrapped(shell, &self.launch_argv(argv, false).ok()?, command, theirs)
-    }
-
     fn new(runtime: Runtime, listener: UnixListener, keeper: Peer, next_id: u32) -> io::Result<Self> {
         let exe = std::env::current_exe()?;
         let exe = if exe.is_absolute() { exe } else { std::env::current_dir()?.join(exe) };
@@ -1522,8 +1239,10 @@ impl Core {
             memory_changed: false,
             owner: (0, 0),
             restore_path: restore::path(),
-            kept: Some(Vec::new()),
-            taken: false,
+            kept: Vec::new(),
+            unkept: None,
+            back: back::Back::default(),
+            opens: None,
             flusher: None,
             restore_changed: true,
             at_work: BTreeSet::new(),
@@ -1558,22 +1277,11 @@ impl Core {
             pages: pages::Pages::default(),
             turns: turn::Turns::default(),
         };
-        let keeper = std::os::unix::process::parent_id();
-        core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
+        core.owner = owner(&core.keeper.stream).ok_or_else(|| io::Error::other("its Keeper is gone, or the system does not tell when it began"))?;
         core.list = list::List::load(core.owner);
         core.updates = updates::Updates::load(core.owner);
         core.signing = signing::Signing::load(core.owner);
         core.phones.load(core.owner);
-        // A file of this Keeper's is this Core's to keep; one of another's
-        // waits to be restored.
-        core.kept = match core.restore_path.as_deref().and_then(restore::read) {
-            Some(saved) if saved.owner != core.owner => {
-                core.projects.come_back(&saved.temps, &saved.layout.workspaces);
-                None
-            }
-            Some(saved) => Some(restore::encode(saved.owner, &saved.layout, &saved.temps)),
-            None => Some(Vec::new()),
-        };
         // A Keeper that does not read for this long is not coming back.
         core.keeper.stream.set_write_timeout(Some(Duration::from_secs(1)))?;
         core.watch(core.listener.as_raw_fd(), Source::Listener)?;
@@ -2614,6 +2322,10 @@ impl Core {
     }
 
     fn send_keeper(&mut self, message: &ToKeeper) {
+        if let (Some(opens), ToKeeper::Open { .. }) = (&mut self.opens, message) {
+            opens.push(message.clone());
+            return;
+        }
         self.keeper.outbox.push(&message.encode());
         self.flush_keeper();
     }
@@ -2715,7 +2427,7 @@ impl Core {
                 }
             }
             ToCore::OpenFailed { id, reason } => {
-                if self.did_not_open(id, &reason) {
+                if self.did_not_open(id, &reason) || self.not_back(id, &reason) {
                     return;
                 }
                 if let Some(t) = self.terminals.get_mut(&id) {
@@ -3685,8 +3397,13 @@ impl Core {
         Ok(core)
     }
 
-    /// Asks the Keeper to hang up every Terminal, and leaves.
+    /// Asks the Keeper to hang up every Terminal, and leaves. What changed in
+    /// this turn is written first: who was told of it finds it after a restart.
     fn stop(&mut self) {
+        if self.restore_changed {
+            self.keep_restorable();
+        }
+        self.list.settle();
         self.open_gates();
         self.keeping.end();
         self.keeper.outbox.push(&ToKeeper::Shutdown.encode());
@@ -4236,10 +3953,6 @@ const SETTLE: usize = 0;
 const KEEP: usize = 1 << 38;
 const KEEP_AGAIN: Duration = Duration::from_secs(5);
 
-/// What stands behind a layout for the next Core while `Core::taken` holds. A
-/// layout says how long it is, so nothing else can end like this.
-const TAKEN: &[u8] = b"taken";
-
 /// The timers that look for what a Terminal shows: the first is this, then
 /// one for each Terminal, above every process's number.
 const LOOK: usize = 1 << 40;
@@ -4316,20 +4029,49 @@ fn foreground(pid: sys::Pid) -> (String, bool) {
     (front.map_or(program.name, |front| front.name), true)
 }
 
+/// The Keeper this Core runs under, by its number and by when it began: what it
+/// keeps is told from that of any other by both. Asked again where the system
+/// does not say at once, as without it a Core would take its own for another's.
+/// None where that Keeper ended as this began: whoever has its child then, most
+/// often the first process of the system, runs for ever, and what this Core kept
+/// under that name would never wait to come back.
+fn owner(keeper: &UnixStream) -> Option<restore::Owner> {
+    let owner = (0..50).find_map(|asked| {
+        if asked > 0 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let parent = std::os::unix::process::parent_id();
+        sys::process(parent as Pid).map(|process| (parent, process.started))
+    })?;
+    // It is known by how it was started, or by who is at the other end.
+    (crate::who::is_keeper(owner.0 as Pid) || sys::peer_pid(keeper.as_raw_fd()) == Some(owner.0)).then_some(owner)
+}
+
+/// How long the Core of a Keeper that is gone may take to end.
+const ENDS: Duration = Duration::from_secs(5);
+
+/// Waits until the Core of a Keeper that is gone is gone too: it ends by itself,
+/// and writes until then what it was at. Of two at once one would read what the
+/// other writes half before and half after. One that does not end is ended:
+/// nobody reaches it any more.
+fn one_at_a_time(runtime: &Runtime) {
+    let Some(before) = std::fs::read_to_string(runtime.pid_file()).ok().and_then(|pid| pid.trim().parse::<Pid>().ok()).filter(|pid| *pid > 1 && *pid != std::process::id() as Pid) else { return };
+    let Some(since) = sys::process(before).map(|process| process.started) else { return };
+    let until = Instant::now() + ENDS;
+    while sys::process(before).is_some_and(|process| process.started == since && crate::who::is_core(before) && !crate::who::is_keeper(process.parent)) {
+        if Instant::now() >= until {
+            eprintln!("moonship: the Core {before}, whose Keeper is gone, did not end by itself and is ended");
+            let _ = sys::signal_process(before, sys::SIGKILL);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Whether the program that a Restore brought back in `t` runs, or is about
 /// to: the shell behind it takes its place once it ended.
 fn goes_on(t: &Terminal) -> bool {
     t.exit_status.is_none() && (t.pid <= 0 || resume::waits(t.pid) || crate::who::is_keeper(t.pid))
-}
-
-/// The conversation that stood in Terminal `id` of before a restart and that
-/// goes on in a folder which is not there now: its command, that folder, `own`
-/// where its program told none, and what the program told.
-fn waiting(saved: &Layout, id: u32, own: &str) -> Option<(Vec<String>, String, Resume)> {
-    let told = saved.resumes(id).filter(|r| r.uid == sys::uid()).filter_map(|r| Some((r, resume::trusted(&r.argv)?)));
-    let (told, command) = told.min_by_key(|(r, _)| (r.depth, std::cmp::Reverse(r.time)))?;
-    let place = [&told.cwd, &told.folder].into_iter().find(|folder| !folder.is_empty()).map_or(own, String::as_str);
-    (!Path::new(place).is_dir()).then(|| (command, place.to_owned(), told.clone()))
 }
 
 /// Resolves a command name the way a shell would, using the program's PATH.

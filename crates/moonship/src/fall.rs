@@ -5,7 +5,8 @@
 //!
 //! A test says it in a file, `MOONSHIP_TEST_FALL`, whenever it wants: which
 //! process, at which step counted from then on, and how. In a program for
-//! everybody none of this is there.
+//! everybody none of this is there. Where what was told to another process
+//! counts as well as what is on the disk, there are steps too.
 
 use std::io;
 use std::path::Path;

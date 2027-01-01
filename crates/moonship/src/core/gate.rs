@@ -20,6 +20,20 @@ use std::collections::VecDeque;
 
 /// How long an agent has to do what was written through the gate last.
 const SIGN: Duration = Duration::from_millis(1500);
+
+/// [`SIGN`], as this Core takes it: in a build for tests
+/// `MOONSHIP_GATE_SIGN_MS` gives it, so that one that looks at a shut gate has
+/// the time for it on a busy computer; a release build has nothing that reads it.
+#[cfg(debug_assertions)]
+fn sign() -> Duration {
+    std::env::var("MOONSHIP_GATE_SIGN_MS").ok().and_then(|ms| ms.parse().ok()).map_or(SIGN, Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+fn sign() -> Duration {
+    SIGN
+}
+
 /// The longest it stays shut, so that nobody who shuts it, whatever goes
 /// wrong there, holds a person's keys for longer.
 const MOST: Duration = Duration::from_secs(5);
@@ -122,7 +136,7 @@ fn returns(bytes: &[u8]) -> bool {
 
 impl Gate {
     fn new(by: RawFd, now: Instant) -> Gate {
-        Gate { by: Some(by), shut: now, until: now + SIGN, kept: VecDeque::new(), went: None }
+        Gate { by: Some(by), shut: now, until: now + sign(), kept: VecDeque::new(), went: None }
     }
 
     /// Whether another connection may shut it: nobody has it shut, and all
@@ -135,7 +149,7 @@ impl Gate {
     /// once, and nothing where it is kept, behind all that is.
     fn write(&mut self, client: RawFd, bytes: Vec<u8>, now: Instant) -> Option<Vec<u8>> {
         if self.by == Some(client) {
-            self.until = (now + SIGN).min(self.shut + MOST);
+            self.until = (now + sign()).min(self.shut + MOST);
             return Some(bytes);
         }
         if self.free() && !(returns(&bytes) && self.waits(now).is_some()) {
@@ -204,7 +218,7 @@ impl Core {
             return Reply::Failed { reason: wire::TAKEN.into() };
         }
         if !has {
-            if self.kq.after(TIMER + id as usize, SIGN).is_err() {
+            if self.kq.after(TIMER + id as usize, sign()).is_err() {
                 return Reply::Failed { reason: wire::TAKEN.into() };
             }
             self.opened.remove(&(client, id));

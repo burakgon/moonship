@@ -283,11 +283,26 @@ impl Sleeper {
     }
 }
 
-/// Every record there is.
+/// Every record there is that reads.
 pub(super) fn all() -> Vec<Sleeper> {
+    records().filter_map(|path| of(&path)).collect()
+}
+
+/// Whether the system does not hand out one of them now: nothing is known of
+/// whom it is.
+pub(super) fn unread() -> bool {
+    let shut = |e: &std::io::Error| e.kind() != std::io::ErrorKind::NotFound;
+    folder().is_some_and(|folder| std::fs::read_dir(folder).is_err_and(|e| shut(&e))) || records().any(|path| sys::open_regular(&path).is_err_and(|e| shut(&e)))
+}
+
+fn records() -> impl Iterator<Item = PathBuf> {
     let files = folder().and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten().map(|file| file.path());
-    let records = files.filter(|path| ending(path) == Some(RECORD));
-    records.filter_map(|path| Sleeper::read(&sys::small_text(&path, LARGEST)?).filter(|told| told.file(RECORD).as_deref() == Some(&path))).collect()
+    files.filter(|path| ending(path) == Some(RECORD))
+}
+
+/// What the record at `path` tells, if it is one of that name.
+fn of(path: &Path) -> Option<Sleeper> {
+    Sleeper::read(&sys::small_text(path, LARGEST)?).filter(|told| told.file(RECORD).as_deref() == Some(path))
 }
 
 /// The variables that say where an agent keeps its own, each as it had it, by
@@ -340,14 +355,14 @@ fn flush(folder: &Path, sure: &mut Option<Sure>) -> std::io::Result<()> {
 
 /// Removes the files that belong to no sleeper: of a Keeper that is gone and
 /// whose Terminals wait for nobody, as `waits` tells, and what never had a
-/// record.
+/// record. One that does not read now, or that a later version wrote, is not
+/// for this one to take away.
 pub(super) fn clear(waits: impl Fn(&Sleeper) -> bool) {
     let mut kept = Vec::new();
-    for sleeper in all() {
-        if waits(&sleeper) {
-            kept.push(sleeper.key);
-        } else {
-            sleeper.forget();
+    for path in records() {
+        match of(&path) {
+            Some(sleeper) if !waits(&sleeper) => sleeper.forget(),
+            _ => kept.extend(path.file_stem().and_then(|key| key.to_str()).map(str::to_owned)),
         }
     }
     let files = folder().and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten();

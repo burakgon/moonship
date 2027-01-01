@@ -163,6 +163,9 @@ impl Moonship {
             // Nothing is read aloud but by a test's own silent voice.
             .env("MOONSHIP_ALOUD", "none")
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
+            // Where a test says at which step a process ends, or has the disk
+            // refuse.
+            .env("MOONSHIP_TEST_FALL", self.dir.join("fall"))
             // The clock of scheduled tasks runs in this Core, beside its own
             // restore file, and looks a second after it starts.
             .env("MOONSHIP_TASKS_CLOCK", "on")
@@ -625,6 +628,7 @@ impl Drop for AppWindow {
 
 impl Drop for Moonship {
     fn drop(&mut self) {
+        let differs = reads_back::differs(&self.dir, &self.dir.join("run/core.pid"), |args| self.build_command(args).stdin(Stdio::null()).output().unwrap());
         // End this Moonship through its own command, then make sure its
         // Keeper is gone: a Core can answer and still fail to reach its
         // Keeper, as when a broken test has garbled the link between them.
@@ -671,6 +675,7 @@ impl Drop for Moonship {
         }
         sealed::end(&self.dir);
         trips::fail_on(&trips);
+        reads_back::fail_on(differs);
     }
 }
 
@@ -5210,14 +5215,18 @@ impl Moonship {
     }
 
     /// Ends the Keeper and all it started, as the system does with every
-    /// program where the computer goes down.
+    /// program where the computer goes down. Held for a moment, it begins no
+    /// other Core that nobody here would know of.
     fn end_programs(&self) {
         let keeper = std::fs::read_to_string(self.dir.join("run/keeper.pid")).unwrap().trim().to_owned();
+        let signal = |signal: &str, pids: &[&str]| _ = Command::new("kill").arg(signal).args(pids).status();
+        signal("-STOP", &[&keeper]);
         let children = Command::new("pgrep").args(["-P", &keeper]).output().unwrap();
         let children = String::from_utf8(children.stdout).unwrap();
         let mut all: Vec<&str> = children.split_whitespace().collect();
         all.push(&keeper);
-        let _ = Command::new("kill").arg("-TERM").args(&all).status();
+        signal("-TERM", &all);
+        signal("-CONT", &[&keeper]);
         let deadline = patience();
         while all.iter().any(|pid| Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success()) {
             assert!(Instant::now() < deadline, "still running after a reboot: {all:?}");
@@ -5902,17 +5911,17 @@ fn a_name_the_user_gives_a_terminal_shows_in_place_of_its_title_through_crashes_
     ms.ok(&["pin", &b]);
     ms.wait_for_screen(&a, |rows| rows.contains(&"ready"));
     let sidebar = ms.follow();
-    sidebar.next();
-    assert_eq!(sidebar.next(), format!("terminal {a}\tfirst\tsh\t-\t-\t-\t-\t\t0\n"));
-    sidebar.next();
+    let tabs = sidebar.next();
+    assert_eq!(sidebar.next_but(&tabs), format!("terminal {a}\tfirst\tsh\t-\t-\t-\t-\t\t0\n"));
+    sidebar.next_but(&tabs);
     // Named, without the blanks at its ends: the name shows where the title
     // did, and a title its program sets later gives way to it too.
     ms.ok(&["rename", &a, "  api server  "]);
-    assert_eq!(sidebar.next(), format!("terminal {a}\tapi server\tsh\t-\t-\t-\t-\t\t0\n"));
+    assert_eq!(sidebar.next_but(&tabs), format!("terminal {a}\tapi server\tsh\t-\t-\t-\t-\t\t0\n"));
     ms.ok(&["write", &a, "\r"]);
     ms.wait_for_screen(&a, |rows| rows.contains(&"again"));
-    assert_eq!(sidebar.next(), format!("terminal {a}\tapi server\tsh\t-\t-\t-\t-\t\t0\n"));
-    sidebar.silent();
+    assert_eq!(sidebar.next_but(&tabs), format!("terminal {a}\tapi server\tsh\t-\t-\t-\t-\t\t0\n"));
+    sidebar.silent_but(&tabs);
     // What is no name is refused, and changes nothing.
     for (name, problem) in [
         ("one\ntwo", "a name is one line of text, with no control characters"),
@@ -5924,8 +5933,8 @@ fn a_name_the_user_gives_a_terminal_shows_in_place_of_its_title_through_crashes_
     }
     assert_eq!(String::from_utf8_lossy(&ms.run(&["rename", "999", "x"]).stderr), "moonship: no terminal 999\n");
     ms.ok(&["rename", &b, &"é".repeat(256)]);
-    sidebar.next();
-    sidebar.silent();
+    sidebar.next_but(&tabs);
+    sidebar.silent_but(&tabs);
     // The Core keeps it through a crash and a Handoff.
     let named = format!("terminal {a}\tapi server\tsh\t-\t-\t-\t-\t\t0");
     ms.crash_core();
@@ -10613,45 +10622,63 @@ fn what_waits_to_be_restored_outlasts_whatever_runs_before_it_is() {
     assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
 }
 
+/// When the Keeper of `ms` started, as its record for after a reboot has it
+/// and as a computer that connects now is told.
+#[cfg(target_os = "linux")]
+fn keepers_start(ms: &Moonship) -> [u64; 2] {
+    let record = std::fs::read(ms.dir.join("state/restore")).unwrap();
+    let hello = ms.command(&["bridge", "serve"]).stdin(Stdio::null()).stderr(Stdio::null()).output().unwrap().stdout;
+    [&record[9..17], &hello[28..36]].map(|bytes| u64::from_le_bytes(bytes.try_into().unwrap()))
+}
+
+/// Has the file that says when this boot began say `boot` from before the
+/// Keeper of `ms` starts.
+#[cfg(target_os = "linux")]
+fn boot_says(ms: &Moonship, boot: &str) -> PathBuf {
+    std::fs::create_dir_all(ms.dir.join("run")).unwrap();
+    std::fs::set_permissions(ms.dir.join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    std::fs::write(ms.dir.join("run/boot"), boot).unwrap();
+    ms.dir.join("run/boot")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_another_boot_left_does_not_say_when_this_one_began() {
+    let ms = Moonship::new();
+    boot_says(&ms, "another-boot 5\n");
+    ms.open(&["sleep", "600"]);
+    ms.ok(&["layout"]);
+    let [recorded, welcomed] = keepers_start(&ms);
+    assert_eq!(welcomed, recorded);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    assert!(now.abs_diff(Duration::from_micros(recorded)) < Duration::from_secs(60), "{recorded}");
+}
+
 /// Linux reckons the boot time back from the clock, so setting the clock
 /// moves it, and with it when every process seems to have started.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_clock_set_while_programs_run_neither_opens_them_again_nor_changes_who_they_are() {
     let ms = Moonship::with_agents();
-    let (boot, record) = (ms.dir.join("run/boot"), ms.dir.join("state/restore"));
-    // When the Keeper started, as the record for after a reboot has it and
-    // as a computer connecting now is told.
-    let recorded = || u64::from_le_bytes(std::fs::read(&record).unwrap()[9..17].try_into().unwrap());
-    let welcomed = || {
-        let hello = ms.command(&["bridge", "serve"]).stdin(Stdio::null()).stderr(Stdio::null()).output().unwrap().stdout;
-        u64::from_le_bytes(hello[28..36].try_into().unwrap())
-    };
-    // What another boot left is of no use to this one.
-    std::fs::create_dir_all(ms.dir.join("run")).unwrap();
-    std::fs::set_permissions(ms.dir.join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    std::fs::write(&boot, "another-boot 5\n").unwrap();
+    // An earlier version kept no boot time. The clock was set seven seconds
+    // ahead after it began, then it was updated: only its record says by which
+    // clock it went.
+    let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let now = std::fs::read_to_string("/proc/stat").unwrap().lines().find_map(|line| line.strip_prefix("btime ")?.parse::<u64>().ok()).unwrap();
+    let boot = boot_says(&ms, &format!("{} {}\n", id.trim(), now - 7));
     let [a, b]: [String; 2] = std::array::from_fn(|_| ms.open(&["sh", "-i"]));
     for id in [&a, &b] {
         ms.wait_for_screen(id, at_prompt);
     }
     ms.ok(&["layout"]);
-    let started = recorded();
-    assert_eq!(welcomed(), started);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
-    assert!(now.abs_diff(Duration::from_micros(started)) < Duration::from_secs(60), "{started}");
-
-    // An earlier version kept no boot time. The clock was set seven seconds
-    // ahead after it wrote its record, then it was updated.
-    let mut bytes = std::fs::read(&record).unwrap();
-    bytes[9..17].copy_from_slice(&(started - 7_000_000).to_le_bytes());
-    std::fs::write(&record, bytes).unwrap();
+    let started = keepers_start(&ms);
+    assert_eq!(started[0], started[1]);
     std::fs::remove_file(&boot).unwrap();
     ms.install_update();
     ms.ok(&["handoff"]);
     assert_eq!(ms.ok(&["restore"]), "");
     assert_eq!(ms.ok(&["layout"]), format!("tab {a}\ntab {b}\n"));
-    assert_eq!(welcomed(), started - 7_000_000);
+    assert_eq!(keepers_start(&ms), started);
 
     // From then on every version goes by what was kept, also for an agent
     // started after the clock was set.
@@ -10660,32 +10687,45 @@ fn a_clock_set_while_programs_run_neither_opens_them_again_nor_changes_who_they_
     ms.install_update();
     ms.ok(&["handoff"]);
     assert_eq!(ms.ok(&["restore"]), "");
-    assert_eq!((recorded(), welcomed()), (started - 7_000_000, started - 7_000_000));
+    assert_eq!(keepers_start(&ms), started);
     let home = std::fs::canonicalize(ms.dir.join("home")).unwrap();
     assert_eq!(after_reboot(&ms), ["shell".to_owned(), format!("claude {CONVERSATION} in {}", home.display())]);
 }
 
 #[test]
-fn a_restore_file_that_is_not_one_brings_nothing_back_and_what_fails_to_come_back_is_not_tried_again() {
+fn a_restore_file_that_is_not_one_brings_nothing_back_and_is_kept_and_where_none_can_be_written_the_tabs_come_back_once() {
     let ms = Moonship::new();
     let file = ms.dir.join("state/restore");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, b"not what Moonship writes").unwrap();
     assert_eq!(ms.ok(&["restore"]), "");
-    // The file is kept from then on.
+    // It is kept beside, and told of once.
+    assert_eq!(std::fs::read(ms.dir.join("state/restore.aside-1")).unwrap(), b"not what Moonship writes");
+    let told = || ms.ok(&["list", "notifications"]);
+    let lost = told();
+    assert!(lost.contains("Tabs of before are lost") && lost.contains("It is kept at ") && lost.contains("state/restore.aside-1."), "{lost}");
+    assert_eq!((ms.ok(&["restore"]), told()), (String::new(), lost));
+    // The tabs are kept from then on.
     let a = ms.open(&["sh", "-i"]);
     ms.wait_for_screen(&a, at_prompt);
+    assert!(comes(|| file.exists()));
     ms.reboot();
-    // What cannot be taken is not brought back: tried again, it would come
-    // back twice.
+    // Where nothing can be written they are there all the same, once: that
+    // they are is known to the next Core, and written as soon as it can be.
     use std::os::unix::fs::PermissionsExt;
     let state = file.parent().unwrap();
+    let before = std::fs::read(&file).unwrap();
     std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let out = ms.run(&["restore"]);
+    let back = ms.ok(&["restore"]);
+    let layout = ms.ok(&["layout"]);
+    assert_eq!((layout.as_str(), std::fs::read(&file).unwrap() == before), (format!("tab {}\n", back.trim()).as_str(), true));
+    ms.crash_core();
+    assert_eq!((ms.ok(&["restore"]), ms.ok(&["layout"])), (String::new(), layout.clone()));
     std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be taken"), "{out:?}");
-    assert_eq!(ms.ok(&["layout"]), "");
+    // It is away for a moment, as what was there is put where it waits.
+    assert!(comes(|| std::fs::read(&file).is_ok_and(|now| now != before)));
+    assert_eq!((ms.ok(&["restore"]), ms.ok(&["layout"])), (String::new(), layout));
+    ms.reboot();
     // A shell that cannot run comes back as a Terminal whose program
     // exited, which tells why; it is not tried again.
     let out = ms.command(&["restore"]).env("SHELL", "/nowhere/sh").output().unwrap();
@@ -10736,12 +10776,16 @@ read line
 
 /// Reboots, brings the Terminals back, and tells for each, in the
 /// Sidebar's order, what came back: what a resumed stand-in said of itself
-/// (its name, its conversation and its folder), or that a shell did.
+/// (its name, its conversation and its folder), or that a shell did, or that it
+/// sleeps.
 fn after_reboot(ms: &Moonship) -> Vec<String> {
     ms.reboot();
     let ids: Vec<String> = ms.ok(&["restore"]).lines().map(str::to_owned).collect();
     ids.iter()
         .map(|id| {
+            if asleep::state(ms, id)[0] == "asleep" {
+                return "asleep".to_owned();
+            }
             ms.wait_for_screen(id, |rows| at_prompt(rows) || rows.iter().any(|row| row.starts_with("reported")));
             let screen: String = ms.ok(&["read", id]).lines().collect();
             match screen.split_once("resumed ").and_then(|(_, said)| said.split_once("reported")) {
@@ -11194,9 +11238,10 @@ fn only_a_report_signed_now_by_the_terminals_programs_and_naming_a_trusted_comma
         (format!("osc7577 $$ $(date +%s) \"argv=$(b64 opencode),$(b64 --session),$(b64 {SESSION})\""), resumed(&format!("opencode {SESSION}"))),
         (format!("osc7577 $$ $(date +%s) \"argv=$(b64 opencode),$(b64 --session),$(b64 {u4})\""), "shell".into()),
         (format!("osc7577 $$ $(date +%s) \"argv=$(b64 pi),$(b64 --session),$(b64 {SESSION})\""), "shell".into()),
-        // Where it says, if that folder is there.
+        // Where it says, if that folder is there. In no other: it sleeps until
+        // it is.
         (format!("osc7577 $$ $(date +%s) {} \"cwd=$(b64 ~/elsewhere)\"", claude(u1)), format!("claude {u1} in {}/elsewhere", home.display())),
-        (format!("osc7577 $$ $(date +%s) {} \"cwd=$(b64 ~/nowhere)\"", claude(u1)), "shell".into()),
+        (format!("osc7577 $$ $(date +%s) {} \"cwd=$(b64 ~/nowhere)\"", claude(u1)), "asleep".into()),
     ];
     let mut core = None;
     for (sent, _) in &cases {
@@ -11268,7 +11313,7 @@ fn how_to_resume_a_program_outlives_crashes_and_handoffs_unless_it_ended_while_n
 }
 
 #[test]
-fn the_program_nearest_its_terminal_is_resumed_and_a_resume_that_fails_is_not_tried_again() {
+fn the_program_nearest_its_terminal_is_resumed_and_a_resume_that_fails_is_tried_again_after_the_next_restart() {
     let ms = Moonship::with_agents();
     let codex = "2e3d4c5b-6a7f-4e8d-9cab-1f2e3d4c5b6a";
     let [a, b]: [String; 2] = std::array::from_fn(|_| ms.open(&["sh", "-i"]));
@@ -11286,13 +11331,13 @@ fn the_program_nearest_its_terminal_is_resumed_and_a_resume_that_fails_is_not_tr
     let home = std::fs::canonicalize(ms.dir.join("home")).unwrap();
     let codex_resumed = format!("codex {codex} in {}", home.display());
     assert_eq!(after_reboot(&ms), [codex_resumed.clone(), "shell".to_owned()]);
-    // Found again, it is not tried again; codex, which told again once
-    // resumed, is resumed again.
+    // Found again, its conversation is there again: nobody left it. And so is
+    // that of codex, which told again once resumed.
     use std::os::unix::fs::PermissionsExt;
     std::fs::write(ms.dir.join("bin/claude"), claude).unwrap();
     crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(after_reboot(&ms), [codex_resumed, "shell".to_owned()]);
+    assert_eq!(after_reboot(&ms), [codex_resumed, format!("claude {CONVERSATION} in {}", home.display())]);
 }
 
 #[test]
@@ -11396,7 +11441,7 @@ fn a_configured_agent_starts_after_the_resumed_one_finishes() {
 }
 
 #[test]
-fn under_a_shell_whose_words_moonship_does_not_know_an_agent_comes_back_as_a_shell() {
+fn under_a_shell_whose_words_moonship_does_not_know_an_agent_comes_back_too_and_the_shell_after_it() {
     let ms = Moonship::with_agents();
     std::fs::copy(ms.dir.join("shell/sh"), ms.dir.join("shell/other")).unwrap();
     let a = ms.open(&["sh", "-i"]);
@@ -11406,8 +11451,11 @@ fn under_a_shell_whose_words_moonship_does_not_know_an_agent_comes_back_as_a_she
     ms.reboot();
     let out = ms.command(&["restore"]).env("SHELL", ms.dir.join("shell/other")).output().unwrap();
     let id = String::from_utf8(out.stdout).unwrap();
-    ms.wait_for_screen(id.trim(), at_prompt);
-    assert!(!ms.ok(&["read", id.trim()]).contains("resumed"));
+    let id = id.trim();
+    ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    assert!(ms.ok(&["read", id]).contains(&format!("resumed claude {CONVERSATION}")));
+    ms.ok(&["write", id, "\r"]);
+    ms.wait_for_screen(id, at_prompt);
 }
 
 #[test]
@@ -17589,6 +17637,8 @@ use bundle::{BUNDLE_ID, make_bundle};
 mod patience;
 #[path = "harness/program.rs"]
 mod program;
+#[path = "harness/reads_back.rs"]
+mod reads_back;
 #[path = "harness/refused.rs"]
 mod refused;
 #[path = "harness/sealed.rs"]
@@ -17932,3 +17982,8 @@ fn keeper_identity_in_a_replaced_runtime_is_left_alone_even_on_shutdown() {
     }
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "replacement");
 }
+
+#[path = "e2e/comes_back.rs"]
+mod comes_back;
+#[path = "e2e/every_step.rs"]
+mod every_step;

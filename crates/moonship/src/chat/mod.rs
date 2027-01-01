@@ -359,15 +359,17 @@ fn item_id(id: &str) -> bool {
 }
 
 /// Lets go of conversations whose tab closed more than 30 days ago, once
-/// now and then every day: the Core's, which knows the layout kept for a
-/// reboot (`restore`), with every tab that may come back.
+/// now and then every day: the Core's, which knows where what comes back
+/// after a reboot is kept (`restore`), with every tab that may come back.
 pub fn sweep_daily(restore: Option<std::path::PathBuf>) {
     let _ = std::thread::Builder::new().name("chat-sweep".into()).spawn(move || {
         trust::settle();
         for hour in (0..24).cycle() {
             if hour == 0 {
-                let saved = restore.as_deref().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
-                journal::sweep(&saved);
+                // Not while it cannot be told which tabs there are.
+                if let Some(saved) = restore.as_deref().map_or_else(|| Some(Vec::new()), crate::restore::waits::all_said) {
+                    journal::sweep(&saved);
+                }
                 crate::conversations::moved::sweep();
                 left::sweep();
                 visuals::sweep();

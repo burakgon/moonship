@@ -1,0 +1,569 @@
+//! What comes back after a restart (ADR-0093): every tab, each once, whatever
+//! ended, could not be read or was away in between.
+
+use super::*;
+use std::fs;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+fn saved_pair() -> Moonship {
+    let ms = Moonship::new();
+    let a = ms.open(&["cat"]);
+    let b = ms.open(&["cat"]);
+    ms.ok(&["join", &a, &b, "left"]);
+    ms.ok(&["rename", &b, "second pane"]);
+    ms.ok(&["layout"]);
+    ms.reboot();
+    ms
+}
+
+#[test]
+fn two_restarts_without_opening_a_window_keep_the_waiting_tabs() {
+    let ms = saved_pair();
+    let path = ms.dir.join("state/restore");
+    let before = fs::read(&path).unwrap();
+    let bridge = ms.command(&["bridge", "serve"]).stdin(Stdio::null()).output().unwrap();
+    assert!(!bridge.stdout.is_empty());
+    assert_eq!(ms.ok(&["layout"]), "");
+    ms.crash_core();
+    assert_eq!(ms.ok(&["layout"]), "");
+    ms.reboot();
+    assert_eq!(fs::read(path).unwrap(), before);
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
+}
+
+#[test]
+fn tabs_opened_before_restore_survive_a_second_restart_too() {
+    let ms = saved_pair();
+    let id = ms.open(&["cat"]);
+    ms.ok(&["rename", &id, "new since boot"]);
+    ms.ok(&["layout"]);
+    ms.reboot();
+    let restored = ms.ok(&["restore"]);
+    assert_eq!(restored.lines().count(), 3, "{}", ms.ok(&["layout"]));
+}
+
+#[test]
+fn a_temporarily_unreadable_layout_survives_startup() {
+    let ms = saved_pair();
+    let path = ms.dir.join("state/restore");
+    let old = fs::read(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(fs::read(&path).is_err());
+    ms.ok(&["layout"]);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let now = fs::read(&path).unwrap();
+    let restored = ms.ok(&["restore"]);
+    assert_eq!(restored.lines().count(), 2, "restore went from {} to {} bytes", old.len(), now.len());
+}
+
+#[test]
+fn one_bad_item_does_not_replace_a_good_flushed_copy() {
+    let ms = saved_pair();
+    let path = ms.dir.join("state/restore");
+    let backup = ms.dir.join("state/restore.flushed");
+    let mut bytes = fs::read(&path).unwrap();
+    fs::write(ms.dir.join("good"), &bytes).unwrap();
+    fs::rename(ms.dir.join("good"), &backup).unwrap();
+    let at = bytes.windows(11).position(|word| word == b"second pane").unwrap();
+    bytes[at] = b'\n';
+    fs::write(&path, &bytes).unwrap();
+    let restored = ms.ok(&["restore"]);
+    let overwritten = comes(|| fs::read(&backup).ok() == fs::read(&path).ok() && fs::read(&path).unwrap() != bytes);
+    assert_eq!(restored.lines().count(), 2, "both copies replaced: {overwritten}, {} bytes left", fs::metadata(path).unwrap().len());
+}
+
+/// The file itself is gone, empty or damaged while its Terminals run: the next
+/// Core writes it once more, and a restart after that costs none of them. Where
+/// it is gone as the computer starts, what was flushed last is there.
+#[test]
+fn a_file_of_the_tabs_that_is_gone_is_written_again_and_costs_no_tab() {
+    let ms = Moonship::new();
+    let (a, b) = (ms.open(&["cat"]), ms.open(&["cat"]));
+    ms.ok(&["join", &a, &b, "left"]);
+    let (path, flushed) = (ms.dir.join("state/restore"), ms.dir.join("state/restore.flushed"));
+    let same = || fs::read(&path).is_ok_and(|now| fs::read(&flushed).is_ok_and(|then| now == then && !now.is_empty()));
+    ms.ok(&["layout"]);
+    assert!(comes(same));
+    let before = fs::read(&path).unwrap();
+    for left in [None, Some(&b""[..]), Some(&before[..before.len() / 2]), Some(&[0; 200][..])] {
+        fs::remove_file(&path).unwrap();
+        if let Some(left) = left {
+            fs::write(&path, left).unwrap();
+        }
+        ms.crash_core();
+        assert!(comes(|| fs::read(&path).is_ok_and(|now| now == before)), "{left:?}");
+    }
+    assert!(comes(same));
+    ms.reboot();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
+    assert_eq!(ms.ok(&["layout"]).lines().filter(|line| line.starts_with("split ")).count(), 1);
+}
+
+#[test]
+fn interruption_after_taking_the_layout_before_the_first_open_keeps_both_tabs() {
+    let ms = saved_pair();
+    ms.ok(&["layout"]);
+    let path = ms.dir.join("state/restore");
+    let before = fs::read(&path).unwrap();
+    // Hold the profiles read after taking the file. This just lengthens
+    // the interval between the rename and opening the first Terminal.
+    let profiles = ms.dir.join("config/profiles");
+    fs::create_dir_all(profiles.parent().unwrap()).unwrap();
+    assert!(Command::new("mkfifo").arg(&profiles).status().unwrap().success());
+    let mut request = ms.command(&["restore"]).stderr(Stdio::null()).spawn().unwrap();
+    // O_NONBLOCK makes this succeed only once the reader is there.
+    let flag = if cfg!(target_os = "macos") { 4 } else { 0x800 };
+    let mut writer = None;
+    assert!(comes(|| {
+        writer = fs::OpenOptions::new().write(true).custom_flags(flag).open(&profiles).ok();
+        writer.is_some()
+    }));
+    ms.reboot();
+    drop(writer);
+    let _ = request.wait();
+    fs::remove_file(profiles).unwrap();
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2, "{} bytes before, {} now", before.len(), fs::metadata(path).unwrap().len());
+}
+
+#[test]
+fn every_accepted_split_can_come_back_after_a_restart() {
+    let ms = Moonship::new();
+    let a = ms.open(&["cat"]);
+    for n in 0..65 {
+        let b = ms.open(&["cat"]);
+        let out = ms.run(&["join", &b, &a, if n % 2 == 0 { "right" } else { "down" }]);
+        if !out.status.success() {
+            assert_eq!(n, 64, "{}", String::from_utf8_lossy(&out.stderr));
+            break;
+        }
+    }
+    let before = ms.run(&["layout"]);
+    let path = ms.dir.join("state/restore");
+    let size = fs::metadata(&path).unwrap().len();
+    ms.reboot();
+    let restored = ms.ok(&["restore"]);
+    let after = ms.ok(&["layout"]);
+    assert_eq!(restored.lines().count(), 66, "before {:?}, after {after}, restore went from {size} to {} bytes", String::from_utf8_lossy(&before.stderr), fs::metadata(path).unwrap().len());
+}
+
+fn rename(id: &str, name: &str) -> Vec<u8> {
+    let body = [&[29u8][..], &id.parse::<u32>().unwrap().to_le_bytes(), &(name.len() as u32).to_le_bytes(), name.as_bytes()].concat();
+    [&(body.len() as u32).to_le_bytes()[..], &body].concat()
+}
+
+const SHUTDOWN: &[u8] = &[1, 0, 0, 0, 3];
+
+fn connected(ms: &Moonship) -> std::os::unix::net::UnixStream {
+    let socket = std::os::unix::net::UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
+    socket.set_read_timeout(Some(PATIENCE)).unwrap();
+    socket
+}
+
+#[test]
+fn orderly_shutdown_keeps_the_last_acknowledged_name() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    ms.ok(&["layout"]);
+    let mut client = connected(&ms);
+    client.write_all(&[rename(&id, "last edit").as_slice(), SHUTDOWN].concat()).unwrap();
+    assert_eq!(read_frame(&mut client).0, 3);
+    assert_eq!(read_frame(&mut client).0, 3);
+    assert!(comes(|| !ms.dir.join("run/keeper.pid").exists()));
+    let restored = ms.ok(&["restore"]);
+    assert!(facts_line(&ms, restored.trim()).contains("last edit"));
+}
+
+#[test]
+fn a_mute_waiting_for_restore_survives_a_list_write_and_a_core_crash() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    ms.ok(&["list", "mute", &id, "on"]);
+    ms.ok(&["handoff"]);
+    assert!(ms.ok(&["list", "rows"]).contains(&format!(r#""muted":["{id}"]"#)));
+    ms.reboot();
+    let new = ms.open(&["cat"]);
+    ms.ok(&["list", "mute", &new, "on"]);
+    ms.ok(&["handoff"]);
+    ms.crash_core();
+    let restored = ms.ok(&["restore"]);
+    let old = restored.trim();
+    assert_ne!(old, new);
+    let rows = ms.ok(&["list", "rows"]);
+    assert!(rows.contains(&format!(r#""muted":["{new}","{old}"]"#)), "{rows}");
+}
+
+/// What was put away before cannot be read, and so nothing is written in its
+/// place: the tabs are kept as they are now all the same.
+#[test]
+fn tabs_that_came_back_are_kept_as_they_are_though_what_was_put_away_does_not_read() {
+    let ms = saved_pair();
+    let (path, list) = (ms.dir.join("state/restore"), ms.dir.join("state/list"));
+    fs::set_permissions(&list, fs::Permissions::from_mode(0o000)).unwrap();
+    let back = ms.ok(&["restore"]);
+    let id = back.lines().next().unwrap();
+    ms.ok(&["rename", id, "named since"]);
+    assert!(comes(|| fs::read(&path).is_ok_and(|bytes| bytes.windows(11).any(|part| part == b"named since"))));
+    assert!(fs::read(&list).is_err());
+    ms.reboot();
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
+    let back = ms.ok(&["layout"]);
+    let named = |id: &str| facts_line(&ms, id).starts_with(&format!("terminal {id}\tnamed since\t"));
+    assert!(["1", "2"].into_iter().any(named), "{back}");
+    fs::set_permissions(&list, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[test]
+fn a_sleeping_tab_still_belongs_to_the_next_core_before_its_record_can_be_rewritten() {
+    let ms = asleep::person();
+    let agent = asleep::Claude::begins(&ms, &[]);
+    agent.falls_asleep();
+    ms.reboot();
+    let folder = ms.dir.join("state/asleep");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+    let restored = ms.ok(&["restore"]);
+    let id = restored.trim();
+    assert_eq!(asleep::state(&ms, id)[0], "asleep");
+    ms.crash_core();
+    let after = ms.ok(&["layout"]);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(asleep::state(&ms, id)[0], "asleep", "layout {after:?}, files {:?}", asleep::files(&ms));
+}
+
+#[test]
+fn long_options_of_many_agents_come_back() {
+    let ms = Moonship::with_agents();
+    let path = ms.dir.join("state/restore");
+    ms.open(&["cat"]);
+    let options = format!("--append-system-prompt {}", "a".repeat(32 * 1024));
+    for _ in 0..32 {
+        ms.open(&["agent:claude", "--arguments", &options]);
+    }
+    ms.ok(&["layout"]);
+    let size = fs::metadata(&path).unwrap().len();
+    ms.reboot();
+    let restored = ms.ok(&["restore"]);
+    assert_eq!(restored.lines().count(), 33, "restore went from {size} to {} bytes", fs::metadata(path).unwrap().len());
+}
+
+#[test]
+fn another_core_keeps_the_conversation_until_the_resumed_agent_reports() {
+    before_report(false);
+}
+
+#[test]
+fn handoff_keeps_the_conversation_until_the_resumed_agent_reports() {
+    before_report(true);
+}
+
+fn before_report(handoff: bool) {
+    let ms = Moonship::with_agents();
+    let id = ms.open(&["claude"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|line| line.starts_with("reported")));
+    ms.reboot();
+    // This start takes a while before the first report.
+    write_program(&ms.dir.join("bin/claude"), b"#!/bin/sh\necho starting \"$@\"\nread line\n");
+    let id = ms.ok(&["restore"]);
+    ms.wait_for_screen(id.trim(), |rows| rows.join(" ").contains(CONVERSATION));
+    let kept = || fs::read(ms.dir.join("state/restore")).unwrap().windows(CONVERSATION.len()).any(|s| s == CONVERSATION.as_bytes());
+    assert!(kept());
+    if handoff {
+        ms.ok(&["handoff"]);
+    } else {
+        ms.crash_core();
+    }
+    ms.ok(&["layout"]);
+    let after = kept();
+    write_program(&ms.dir.join("bin/claude"), AGENT.as_bytes());
+    let next = after_reboot(&ms);
+    assert!(next[0].contains(CONVERSATION), "still on disk after change of Core: {after}, next boot: {next:?}");
+}
+
+#[test]
+fn a_conversation_whose_profile_is_gone_goes_on_in_no_other_account() {
+    let ms = Moonship::with_agents();
+    let file = ms.dir.join("config/profiles");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, format!("[claude@other]\nhome = {}/private\n", ms.dir.display())).unwrap();
+    write_program(&ms.dir.join("bin/claude"), PROFILED.as_bytes());
+    let id = ms.open(&["claude@other"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|line| line.starts_with("reported")));
+    ms.reboot();
+    fs::remove_file(file).unwrap();
+    let log = || fs::read_to_string(ms.dir.join("home/ran")).unwrap();
+    let before = log();
+    assert!(before.contains("profile=claude@other"));
+    let id = ms.ok(&["restore"]);
+    // It sleeps in its place and says why, and Return starts it through none
+    // but its own profile.
+    let stands = || asleep::state(&ms, id.trim());
+    let gone = || { let [status, _, says] = stands(); status == "asleep" && says == "It did not wake: Its profile was removed." };
+    assert!(comes(gone), "{:?}", stands());
+    ms.ok(&["wake", id.trim()]);
+    assert!(comes(gone), "{:?}", stands());
+    let layout = ms.ok(&["layout"]);
+    let tabs: Vec<&str> = layout.lines().filter(|line| line.starts_with("tab ") || line.starts_with("split ")).collect();
+    assert_eq!((log(), tabs), (before, vec![format!("tab {}", id.trim()).as_str()]));
+}
+
+/// The harness can build this release from the local tag, as in the other
+/// previous_version tests, or take it from target/previous/moonship-v0.50.2.
+#[test]
+#[ignore = "builds an older release from local history"]
+fn mixed_keepers_keep_a_split_and_name_in_both_directions() {
+    let older = fs::read(version_at("v0.50.2")).unwrap();
+    for upgrade in [true, false] {
+        let ms = Moonship::new();
+        if upgrade { ms.install(&older); }
+        let a = ms.open(&["cat"]);
+        let b = ms.open(&["cat"]);
+        ms.ok(&["join", &a, &b, "left"]);
+        ms.ok(&["rename", &b, "second"]);
+        let layout = ms.ok(&["layout"]);
+        let keeper = fs::read(ms.dir.join("run/keeper.pid")).unwrap();
+        if upgrade { ms.install_update(); } else { ms.install(&older); }
+        ms.crash_core();
+        assert_eq!(ms.ok(&["layout"]), layout);
+        assert!(facts_line(&ms, &b).contains("second"));
+        assert_eq!(fs::read(ms.dir.join("run/keeper.pid")).unwrap(), keeper);
+        ms.ok(&["handoff"]);
+        ms.crash_core();
+        assert_eq!(ms.ok(&["layout"]), layout);
+    }
+}
+
+#[test]
+#[ignore = "builds an older release from local history"]
+fn a_version_of_before_keeps_the_splits_while_a_signal_waits() {
+    downgrade(false);
+}
+
+#[test]
+#[ignore = "builds an older release from local history"]
+fn a_handoff_to_a_version_of_before_checks_it_while_a_signal_waits() {
+    downgrade(true);
+}
+
+fn downgrade(handoff: bool) {
+    let ms = Moonship::with_agents();
+    let older = fs::read(version_at("v0.50.2")).unwrap();
+    let a = ms.open(&["cat"]);
+    let b = ms.open(&["cat"]);
+    ms.ok(&["join", &a, &b, "left"]);
+    ms.ok(&["rename", &b, "second"]);
+    let signal = ms.open(&["sh", "-c", "moonship signal open check --says 'Check the page' && echo requested; read x"]);
+    ms.wait_for_screen(&signal, |rows| rows.contains(&"requested"));
+    let before = ms.ok(&["layout"]);
+    assert!(facts_line(&ms, &b).starts_with(&format!("terminal {b}\tsecond\t")));
+    ms.install(&older);
+    if handoff {
+        // A refusal is fine if the previous Core goes on with all tabs.
+        let reply = ms.run(&["handoff"]);
+        eprintln!("handoff: {:?}, {}", reply.status, String::from_utf8_lossy(&reply.stderr));
+    } else {
+        ms.crash_core();
+    }
+    let after = ms.ok(&["layout"]);
+    assert_eq!(after, before, "second tab: {}", facts_line(&ms, &b));
+    assert!(facts_line(&ms, &b).starts_with(&format!("terminal {b}\tsecond\t")));
+}
+
+#[test]
+fn a_state_disk_that_appears_after_startup_still_owns_its_tabs() {
+    let ms = saved_pair();
+    let state = ms.dir.join("state");
+    let disk = ms.dir.join("away");
+    // Simulate a volume arriving over an initially empty mount point.
+    fs::rename(&state, &disk).unwrap();
+    ms.ok(&["layout"]);
+    fs::rename(&state, ms.dir.join("underneath")).unwrap();
+    fs::rename(&disk, &state).unwrap();
+    let first = ms.ok(&["restore"]);
+    ms.open(&["cat"]);
+    ms.ok(&["layout"]);
+    ms.reboot();
+    let second = ms.ok(&["restore"]);
+    assert_eq!(second.lines().count(), 3, "on mount: {first:?}, after the next restart: {second:?}");
+}
+
+#[test]
+fn an_unreadable_sleep_record_does_not_wake_its_agent_or_delete_the_last_screen() {
+    let ms = asleep::person();
+    let agent = asleep::Claude::begins(&ms, &[]);
+    agent.falls_asleep();
+    let (files, shown) = (asleep::files(&ms), ms.ok(&["read", &agent.id]));
+    assert_eq!(files.len(), 3);
+    ms.reboot();
+    let folder = ms.dir.join("state/asleep");
+    // A sleeper from yesterday. No contents are changed.
+    for name in &files {
+        fs::File::open(folder.join(name)).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(86400)).unwrap();
+    }
+    let record = folder.join(files.iter().find(|name| name.ends_with(".sleeper")).unwrap());
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o000)).unwrap();
+    let restored = ms.ok(&["restore"]);
+    let id = restored.trim();
+    assert_eq!((id, asleep::files(&ms), asleep::starts(&ms).len()), ("", files, 1));
+    // It is there, asleep and with its screen, once that reads.
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o600)).unwrap();
+    let id = ms.ok(&["restore"]);
+    assert_eq!(asleep::state(&ms, id.trim())[0], "asleep");
+    assert_eq!((ms.ok(&["read", id.trim()]), asleep::starts(&ms).len()), (shown, 1));
+}
+
+#[test]
+fn a_name_chosen_today_equal_to_an_agent_title_survives_a_core_crash() {
+    let ms = Moonship::with_agents();
+    let id = ms.open(&["claude"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|line| line.starts_with("reported")));
+    ms.ok(&["rename", &id, "Claude Code"]);
+    let expected = format!("terminal {id}\tClaude Code\t");
+    assert!(facts_line(&ms, &id).starts_with(&expected));
+    ms.crash_core();
+    let after = facts_line(&ms, &id);
+    assert!(after.starts_with(&expected), "{after:?}");
+}
+
+#[test]
+fn killing_both_processes_after_a_save_preserves_the_split() {
+    let ms = Moonship::new();
+    let a = ms.open(&["cat"]);
+    let b = ms.open(&["cat"]);
+    ms.ok(&["join", &a, &b, "left"]);
+    let layout = ms.ok(&["layout"]);
+    let keeper = fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let core = ms.core_pid();
+    assert!(Command::new("kill").args(["-9", keeper.trim(), core.trim()]).status().unwrap().success());
+    assert!(comes(|| !still_running(keeper.trim()) && !still_running(core.trim())));
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
+    assert_eq!(ms.ok(&["layout"]), layout);
+}
+
+#[test]
+fn a_crash_while_the_agent_is_leaving_keeps_one_sleeping_tab() {
+    let ms = asleep::person();
+    let mut agent = asleep::Claude::begins(&ms, &[]);
+    fs::write(ms.dir.join("home/leaves-late"), "2").unwrap();
+    agent.falls_asleep();
+    assert!(still_running(&agent.pid));
+    ms.crash_core();
+    assert_eq!(asleep::state(&ms, &agent.id)[0], "asleep");
+    assert_eq!(asleep::starts(&ms).len(), 1);
+    agent.wakes(2);
+}
+
+/// A person who works on for hours while nothing of it can be written has to
+/// know: after the next restart the tabs opened since would be missing. Once it
+/// is written again the words are gone.
+#[test]
+fn a_person_is_told_while_their_tabs_cannot_be_kept_and_no_longer() {
+    let ms = Moonship::new();
+    let first = ms.open(&["cat"]);
+    let (state, file) = (ms.dir.join("state"), ms.dir.join("state/restore"));
+    assert!(comes(|| file.exists()));
+    let before = fs::read(&file).unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o500)).unwrap();
+    let second = ms.open(&["cat"]);
+    let told = || ms.ok(&["list", "notifications", "--json"]).matches("Your tabs cannot be kept").count();
+    assert_eq!(told(), 0, "told of a disk that is full for a moment");
+    assert!(comes(|| told() == 1));
+    assert!(ms.ok(&["list", "notifications", "--json"]).contains(&format!("Nothing can be written in {}: Permission denied", state.display())));
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(comes(|| told() == 0));
+    assert_ne!(fs::read(&file).unwrap(), before);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {first}\ntab {second}\n"));
+    ms.reboot();
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
+}
+
+#[test]
+fn an_agent_that_had_not_told_again_as_an_update_came_is_back_after_the_next_restart() {
+    let ms = Moonship::with_agents();
+    let first = ms.open(&["claude"]);
+    ms.wait_for_screen(&first, |rows| rows.concat().contains(&format!("reported {CONVERSATION}")));
+    ms.reboot();
+    // Loading a long conversation. The resume command is running but the
+    // agent has not yet sent another OSC 7577 report.
+    write_program(&ms.dir.join("bin/claude"), b"#!/bin/sh\necho loading \"$2\"\nread line\n");
+    let id = ms.ok(&["restore"]).trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows.concat().contains(&format!("loading {CONVERSATION}")));
+    let saved = || String::from_utf8_lossy(&fs::read(ms.dir.join("state/restore")).unwrap()).into_owned();
+    let rename = |name: &str| {
+        ms.ok(&["rename", &id, name]);
+        let deadline = patience();
+        while !saved().contains(name) {
+            assert!(Instant::now() < deadline, "name was not saved");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    rename("before update");
+    assert!(saved().contains(CONVERSATION));
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    rename("after update");
+    let kept = saved().contains(CONVERSATION);
+    ms.reboot();
+    let again = ms.ok(&["restore"]);
+    ms.wait_for_screen(again.trim(), |rows| at_prompt(rows) || rows.concat().contains("loading"));
+    let screen = ms.ok(&["read", again.trim()]);
+    assert!(kept && screen.contains(CONVERSATION), "saved session {kept}, restored screen {screen:?}");
+}
+
+#[test]
+fn a_file_that_an_update_cannot_read_for_a_moment_costs_no_tab_that_waits() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["rename", &id, "waiting for restore"]);
+    ms.reboot();
+    let new = ms.open(&["sleep", "600"]);
+    // The file of the Keeper before, where it waits by now.
+    let path = || {
+        let waits = fs::read_dir(ms.dir.join("state/restore.waits")).ok()?.flatten().map(|folder| folder.path().join("restore"));
+        waits.chain([ms.dir.join("state/restore")]).find(|file| fs::read(file).is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains("waiting for restore")))
+    };
+    let path = patience::found(path).unwrap();
+    // Make the old file unreadable only while replacing the Core. Keep the
+    // directory writable and a handle to undo the fault on this inode.
+    ms.install_update();
+    let file = fs::File::open(&path).unwrap();
+    let original = file.metadata().unwrap().permissions();
+    file.set_permissions(fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(fs::read(&path).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+    ms.ok(&["handoff"]);
+    file.set_permissions(original).unwrap();
+    ms.ok(&["rename", &new, "opened before restore"]);
+    let restored = ms.ok(&["restore"]);
+    assert_eq!(restored.lines().count(), 1, "layout: {}", ms.ok(&["layout"]));
+}
+
+#[test]
+fn agents_started_with_many_words_all_come_back() {
+    let ms = Moonship::with_agents();
+    // A launcher gives each agent a common block of instructions. These
+    // are per-start options, so Moonship saves them with every tab.
+    // The usual stand-in takes its second argument for a session ID.
+    // Consume the option here before reporting the actual short session.
+    let agent = AGENT.replace("name=${0##*/}", "name=${0##*/}\n[ \"$1\" = --append-system-prompt ] && shift 2");
+    write_program(&ms.dir.join("bin/claude"), agent.as_bytes());
+    let instructions = "a".repeat(32 * 1024);
+    let shell = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&shell, at_prompt);
+    ms.ok(&["rename", &shell, "unrelated shell"]);
+    let path = ms.dir.join("state/restore");
+    for _ in 0..32 {
+        let out = ms.run(&["open", "--", "agent:claude", "--", "--append-system-prompt", &instructions]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let id = String::from_utf8(out.stdout).unwrap();
+        ms.wait_for_screen(id.trim(), |rows| rows.concat().contains("reported"));
+    }
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    assert_eq!(ms.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count(), 33);
+    let bytes = fs::read(path).unwrap();
+    assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize, bytes.len() - 4);
+    assert!(String::from_utf8_lossy(&bytes).contains("unrelated shell"));
+    ms.reboot();
+    let restored = ms.ok(&["restore"]);
+    assert_eq!(restored.lines().count(), 33, "whole file of {} bytes", bytes.len());
+}

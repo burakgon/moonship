@@ -387,7 +387,6 @@ fn what_a_replace_kept_for_its_undo_goes_and_no_other_file_beside_it() {
     }
     host.ok(&["projects", "list"]);
     until(|| !kept.exists());
-    assert!(host.0.join("state/restore").exists());
     host.ok(&["shutdown"]);
     // A folder with something of the person's in it stays, with that.
     std::fs::create_dir(&kept).unwrap();

@@ -140,8 +140,17 @@ pub fn told(pid: Option<u32>) -> Who {
 /// start one and each Handoff runs it again. One that only looks like one
 /// makes the processes below it programs, never a person.
 pub(crate) fn is_keeper(pid: Pid) -> bool {
+    is_moonship(pid, "keeper")
+}
+
+/// Whether process `pid` is a Core, as its Keeper starts one.
+pub(crate) fn is_core(pid: Pid) -> bool {
+    is_moonship(pid, "core")
+}
+
+fn is_moonship(pid: Pid, role: &str) -> bool {
     let arguments = crate::sys::arguments(pid);
-    matches!(arguments.as_slice(), [file, role] if role == "keeper" && std::path::Path::new(file).file_name().is_some_and(|name| name == "moonship"))
+    matches!(arguments.as_slice(), [file, is] if is == role && std::path::Path::new(file).file_name().is_some_and(|name| name == "moonship"))
 }
 
 /// This computer's processes as the system tells them, and no Terminal:
