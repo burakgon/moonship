@@ -142,10 +142,12 @@ pub fn waits(path: &Path, mine: Owner, took: &Took) -> Waits {
     };
     // Of two of one Keeper the newer one is read first: that in its own place,
     // or that in the folder, where nothing but what was flushed last is left of
-    // the other.
-    let there = path.exists();
-    if there {
-        see(None, path, look(path));
+    // the other, as where the file there is gone or came to nothing with the
+    // power.
+    let mut own = Some(look(path));
+    let whole = matches!(&own, Some(Found::Saved(saved)) if owner_at(path).is_ok_and(|owner| owner == saved.owner));
+    if whole && let Some(own) = own.take() {
+        see(None, path, own);
     }
     let folders = folders(path);
     for folder in folders.iter().flatten() {
@@ -157,8 +159,8 @@ pub fn waits(path: &Path, mine: Owner, took: &Took) -> Waits {
         });
         see(Some(folder.clone()), &file, says);
     }
-    if !there {
-        see(None, path, look(path));
+    if let Some(own) = own {
+        see(None, path, own);
     }
     if let Err(e) = folders {
         waits.unread.push(format!("{}: {e}", crate::projects::tools::tilde(&beside(path, WAITS))));
@@ -544,6 +546,23 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         }
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// The power goes before what that next one wrote is on the disk: its file is
+    /// there and has nothing in it. What it put aside is newer than what was
+    /// flushed last, of the same Keeper.
+    #[test]
+    fn what_was_put_aside_is_read_before_what_was_flushed_where_the_power_went() {
+        for (ids, comes) in [(&[][..], vec![]), (&[1, 2, 3], vec![(50, vec![1, 2, 3])])] {
+            let path = lab("power");
+            write(&path, &tabs(BEFORE, &[1, 2], &[])).unwrap();
+            flush(&path, says_all).unwrap();
+            super::write(&path, BEFORE, &path, &tabs(BEFORE, ids, &[])).unwrap();
+            super::write(&path, MINE, &path, &tabs(MINE, &[], &[])).unwrap();
+            std::fs::write(&path, b"").unwrap();
+            assert_eq!(told(&path), comes);
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
     }
 
     /// Another restart before all of it was back: what the one in between took
