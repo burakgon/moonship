@@ -17829,13 +17829,10 @@ mod goes_down;
 mod bundle;
 #[cfg(target_os = "macos")]
 use bundle::{BUNDLE_ID, make_bundle};
-#[cfg(target_os = "linux")]
 #[path = "harness/kept_damaged.rs"]
 mod kept_damaged;
-#[cfg(target_os = "linux")]
 #[path = "harness/low_window.rs"]
 mod low_window;
-#[cfg(target_os = "linux")]
 #[path = "harness/odd_output.rs"]
 mod odd_output;
 #[path = "harness/patience.rs"]
