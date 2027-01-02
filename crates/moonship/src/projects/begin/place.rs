@@ -7,7 +7,7 @@
 use super::super::cloning::{self, Job};
 use super::super::{creation, exchange, look, making, settings};
 use super::order::{Behind, Order, Start};
-use super::record::{Record, step};
+use super::record::{Record, is_damaged, step};
 use super::{add_as, fetch, first, private};
 use crate::chat::js::J;
 use std::os::unix::net::UnixStream;
@@ -360,8 +360,27 @@ fn from_branch(core: UnixStream, id: &str, said: &str) -> Result<(&'static str, 
 /// Whether the project of row `id` was cloned alone, and nothing began in it
 /// yet: its first start asks whether its folder is trusted, and offers what
 /// stayed behind. An error where that cannot be read now: then nothing begins
-/// there, as it would begin unasked.
+/// there, as it would begin unasked. What is damaged never says again whether
+/// its person was asked: they are, once.
 pub(super) fn asks(id: &str) -> Result<Option<Record>, String> {
     let Some(key) = cloning::known_key(id)? else { return Ok(None) };
-    Ok(Record::known(&key)?.filter(|record| record.flag("asks") && record.str("id") == id))
+    let record = match Record::known(&key) {
+        Err(trouble) if is_damaged(&trouble) => anew(id, &key)?,
+        known => known?,
+    };
+    Ok(record.filter(|record| record.flag("asks") && record.str("id") == id))
+}
+
+/// The order of the clone `id` in the place of one that is damaged, as far as
+/// the clone's own file tells it: one that asks.
+fn anew(id: &str, key: &str) -> Result<Option<Record>, String> {
+    let Some(job) = cloning::Job::known(id).map_err(|e| format!("Cannot read what is kept of that clone: {e}"))? else { return Ok(None) };
+    let mut record = Record::new(key, "");
+    record.set("id", id);
+    record.set("folder", job.folder.as_str());
+    record.set("address", super::coming::called(&job));
+    record.set("step", step::THERE);
+    record.set("asks", true);
+    record.write()?;
+    Ok(Some(record))
 }

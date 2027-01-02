@@ -820,6 +820,25 @@ fn the_first_agent_in_a_project_that_was_cloned_alone_asks_what_its_clone_would_
     runs(&host, integer(&next, "terminal"));
 }
 
+/// What was kept of its order is damaged, and nobody can tell any more whether
+/// its person was asked: they are, once, and no start is refused for it.
+#[test]
+fn a_project_that_was_cloned_alone_asks_once_where_its_order_is_damaged() {
+    let host = at_the_gate();
+    opens(&host, "gate");
+    let folder = host.0.join("gum");
+    let id = field(&host.ok(&["projects", "begin", &key(1), &clone(&folder, "")]), "id").to_owned();
+    until(|| coming(&host).is_empty());
+    fs::write(host.0.join("state/restore.projects.begun").join(key(1)), [0; 40]).unwrap();
+    let begins = |name: &str| integer(&host.ok(&["projects", "share", &id, name, "--agent", "codex", "--task", "Read the README"]), "terminal");
+    let terminal = begins("First");
+    let (mut mac, ask, asked) = asks(&host, terminal);
+    assert!(asked.contains(&format!(r#""folder":"{}","address":"github.com/charm/gum""#, folder.display())), "{asked}");
+    mac.does(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#));
+    assert_eq!(runs(&host, terminal), folder.to_str().unwrap());
+    runs(&host, begins("Next"));
+}
+
 #[test]
 fn a_file_that_is_on_its_way_is_waited_for_by_its_name() {
     let host = Host::new();

@@ -62,6 +62,11 @@ pub struct Record {
     j: J,
 }
 
+/// Whether nothing reads of that file any more, now or later.
+pub(super) fn is_damaged(trouble: &Trouble) -> bool {
+    trouble.why == Why::Unread(small::NOT_OURS.into())
+}
+
 impl Record {
     pub fn new(key: &str, order: &str) -> Record {
         Record { key: key.to_owned(), j: J::obj().with("key", key).with("began", now_ns() / 1_000_000_000).with("order", order) }
@@ -93,9 +98,9 @@ impl Record {
         j.map(|j| Some(Record { key: key.to_owned(), j })).ok_or_else(|| small::strange(&path, small::NOT_OURS))
     }
 
-    /// As `known`, where one that is damaged is none: it never reads again.
+    /// As `known`, where one that is damaged is none.
     pub fn whole(key: &str) -> Result<Option<Record>, Trouble> {
-        Self::known(key).or_else(|trouble| if trouble.why == Why::Unread(small::NOT_OURS.into()) { Ok(None) } else { Err(trouble) })
+        Self::known(key).or_else(|trouble| if is_damaged(&trouble) { Ok(None) } else { Err(trouble) })
     }
 
     /// On the disk before anything that it says is done.

@@ -3,6 +3,7 @@
 use super::super::reads_back::{apart, unread_for_a_moment};
 use super::super::cloning::{self, Job};
 use super::*;
+use crate::layout::{Layout, Resume};
 use std::path::PathBuf;
 
 /// A start that waits for a clone which goes on: its key, and the files that
@@ -43,6 +44,28 @@ fn nothing_begins_unasked_in_a_clone_where_it_cannot_be_read_whether_it_asks() {
             assert!(place::asks(&id).unwrap().is_some());
         }
         assert!(begins(&"f".repeat(32)).is_none(), "any other begins as ever");
+    });
+}
+
+/// The same where its order is damaged, and never reads again: its person is
+/// asked, and once they answered any other begins there as ever.
+#[test]
+fn a_clone_whose_order_is_damaged_asks_once() {
+    apart(module_path!(), "a_clone_whose_order_is_damaged_asks_once", |lab| {
+        for (n, left) in [&b""[..], &[0; 90], b"{\"key\":", b"{\"key\":\"another\",\"asks\":false}", &[0xff; 9]].into_iter().enumerate() {
+            let (id, key) = (format!("{:032x}", n + 1), format!("{:032x}", n + 90));
+            let job = Job { id: id.clone(), folder: "/work/gum".into(), shown: "https://github.com/charmbracelet/gum".into(), state: "done".into(), started: now_ns() / 1_000_000_000 - 2 * 86_400, ..Job::default() };
+            assert!(job.save() && cloning::belongs(&id, &key));
+            std::fs::create_dir_all(lab.join("state/restore.projects.begun")).unwrap();
+            crate::restore::write(&lab.join("state/restore.projects.begun").join(&key), left).unwrap();
+            cloning::sweep();
+            for _ in 0..2 {
+                let asks = place::asks(&id).unwrap().unwrap_or_else(|| panic!("nobody is asked: {left:?}"));
+                assert_eq!(["id", "folder", "address"].map(|word| asks.str(word).to_owned()), [&*id, "/work/gum", "github.com/charmbracelet/gum"]);
+            }
+            Record::change(&key, |record| record.set("asks", false)).unwrap();
+            assert!(place::asks(&id).unwrap().is_none(), "{left:?}");
+        }
     });
 }
 
@@ -160,12 +183,15 @@ fn a_start_says_that_something_was_written_for_it_also_where_that_cannot_be_read
 }
 
 /// Writes what comes back after a restart with one tab alone, which has the chat
-/// `chat`: whole by the length it begins with, as each such file is.
+/// `chat`.
 fn a_tab_of(lab: &Path, chat: &str) -> PathBuf {
     let waits = lab.join("state/restore.waits/1/restore");
     std::fs::create_dir_all(waits.parent().unwrap()).unwrap();
-    let said = format!("moonship chat --open {chat}");
-    crate::restore::write(&waits, &[&(said.len() as u32).to_le_bytes()[..], said.as_bytes()].concat()).unwrap();
+    let mut layout = Layout::default();
+    layout.add(1);
+    let argv = ["moonship", "chat", "--open", chat].map(str::to_owned).to_vec();
+    layout.set_resume(1, 9, Resume { started: 1, depth: 1, uid: 501, time: 1, argv, cwd: "/work".into(), folder: String::new() });
+    crate::restore::write(&waits, &crate::restore::encode((7, 50), &layout, &[], &Default::default(), &Default::default())).unwrap();
     waits
 }
 

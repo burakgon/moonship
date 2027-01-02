@@ -7,7 +7,7 @@ use super::super::address::{self, place};
 use super::super::cloning::{self, Job};
 use super::super::making;
 use super::order::Order;
-use super::record::{Record, beside, now_ns, step};
+use super::record::{Record, beside, is_damaged, now_ns, step};
 use super::{add_as, named};
 use crate::chat::journal;
 use crate::chat::js::J;
@@ -87,6 +87,8 @@ pub(in crate::projects) fn stays(key: &str, age: u64, named: &dyn Fn(&str) -> bo
         // from, and what stayed behind there.
         Ok(Some(record)) if record.flag("asks") => age <= WORDS,
         Ok(_) => age <= REST,
+        // Nobody knows any more whether that one asks.
+        Err(trouble) if is_damaged(&trouble) => age <= WORDS,
         // It may be one of those.
         Err(_) => true,
     }
@@ -150,7 +152,7 @@ fn why(job: &Job) -> &str {
 }
 
 /// The repository as a person reads it: its server, its owner and its name.
-fn called(job: &Job) -> String {
+pub(super) fn called(job: &Job) -> String {
     place(&job.shown).map_or_else(|| address::without_credentials(&job.shown), |place| place.origin())
 }
 
