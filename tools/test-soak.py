@@ -152,9 +152,13 @@ class Computer:
             pass
 
     def runs(self, pid):
+        """Whether it is one of this computer still: a Mac has given its number to another
+        within minutes here, and tells of a shell only what it runs."""
         try:
             os.kill(pid, 0)
-            return sys.platform != "linux" or f"HOME={self.home}".encode() in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+            if sys.platform == "linux":
+                return f"HOME={self.home}".encode() in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+            return f"{self.at}/".encode() in sp.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], stdout=sp.PIPE).stdout
         except OSError:
             return False
 
