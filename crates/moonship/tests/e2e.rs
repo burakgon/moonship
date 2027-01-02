@@ -1325,19 +1325,23 @@ fn handoff_after_handoff_runs_the_installed_binary_and_leaks_nothing() {
     ms.ok(&["handoff"]);
     let pid = |process: &str| std::fs::read_to_string(ms.dir.join(format!("run/{process}.pid"))).unwrap();
     let (keeper, core) = (pid("keeper"), pid("core"));
-    // A client that has just left may still be counted for a moment, and the
-    // Core's own look at the projects comes as one a second after its start:
-    // the least of a while, which what leaks would raise as well.
+    // A client that has just left may still be counted for a moment, the Core's
+    // own look at the projects comes as one a second after its start, and its
+    // watch of the settings may not have begun yet: what was open for the most of
+    // a while, which what leaks would raise as well.
     let open = || {
-        let count = || (open_descriptors(keeper.trim()), open_descriptors(core.trim()));
-        let (mut least, until) = (count(), Instant::now() + Duration::from_millis(2500));
+        let (mut ofs, until) = ([vec![], vec![]], Instant::now() + Duration::from_millis(2500));
         while Instant::now() < until {
+            for (of, process) in ofs.iter_mut().zip([&keeper, &core]) {
+                of.push(open_descriptors(process.trim()));
+            }
             std::thread::sleep(Duration::from_millis(20));
-            let now = count();
-            let fewer = |a: Vec<String>, b: Vec<String>| if b.len() < a.len() { b } else { a };
-            least = (fewer(least.0, now.0), fewer(least.1, now.1));
         }
-        least
+        let [keepers, cores] = ofs.map(|mut of| {
+            of.sort_by_key(Vec::len);
+            of.swap_remove(of.len() / 2)
+        });
+        (keepers, cores)
     };
     let after_one = open();
 
