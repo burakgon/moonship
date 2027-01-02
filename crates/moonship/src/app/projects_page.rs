@@ -818,8 +818,8 @@ impl ProjectsPage {
         }
     }
 
-    /// Opens the menu of Add Repository… under its button once the
-    /// repositories of the project shown are read.
+    /// Opens the menu of Add Repository… under its button once that is there: the
+    /// repositories of the project shown are read by then, and its settings.
     pub fn offer_repositories(&mut self) {
         self.offers = true;
     }
@@ -831,8 +831,8 @@ impl ProjectsPage {
         if !self.section()?.holds.contains_key(&root) {
             return None;
         }
-        self.offers = false;
         let under = self.lay_out(size, scale).rect(&Spot::Act(page::Act::AddRepository(None)))?;
+        self.offers = false;
         Some((root, under))
     }
 

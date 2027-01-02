@@ -2747,6 +2747,30 @@ mod tests {
         assert_eq!(last(&page, 2), ["No Git repository is in this project now.", "Add Repository…"]);
     }
 
+    /// "Add Repository…" of the menu bar opens the page, which reads one thing
+    /// after the other: whichever comes last, the question comes, and once.
+    #[test]
+    fn what_may_be_added_is_asked_once_the_button_for_it_is_there() {
+        let size = (1360, 850);
+        for settings_first in [true, false] {
+            let mut page = page(Pick::Project("/code/orbit".into()));
+            (page.showing, page.sections[0].several) = (1, true);
+            let told = page.sections[0].told.remove("/code/orbit").unwrap();
+            page.offer_repositories();
+            if settings_first {
+                page.sections[0].told.insert("/code/orbit".into(), told);
+                assert!(page.take_offer(size, 1.).is_none());
+                page.sections[0].holds.insert("/code/orbit".into(), Ok(Default::default()));
+            } else {
+                page.sections[0].holds.insert("/code/orbit".into(), Ok(Default::default()));
+                assert!(page.take_offer(size, 1.).is_none());
+                page.sections[0].told.insert("/code/orbit".into(), told);
+            }
+            assert!(page.take_offer(size, 1.).is_some_and(|(root, _)| root == "/code/orbit"), "{settings_first}");
+            assert!(page.take_offer(size, 1.).is_none());
+        }
+    }
+
     /// Of a piece of work in several repositories the branch stays in each that
     /// has commits nowhere else, and it is said so.
     #[test]
