@@ -182,6 +182,13 @@ fn a_keeper_killed_twice_in_a_minute_is_not_begun_over_and_over() {
     watch(&mut app, "the card once more", |scene| scene.contains(CARD) && names(scene) == ["Server"]);
 }
 
+/// Begins one as a phone that comes back does, or any command: no tab is asked
+/// for. The Core of the one before takes its line for a moment still, and answers
+/// nothing.
+fn begun_by_a_command(host: &Client) {
+    until(|| host.run(&["layout"]).status.success());
+}
+
 /// The window with one tab, whose Keeper was killed, and the next one with that
 /// tab, which the window is not at yet: its look at the computers is held back.
 fn on_the_way_over(host: &Client) -> (App, super::computers::List) {
@@ -235,7 +242,7 @@ fn a_keeper_that_something_else_begins_in_that_moment_has_the_tabs_too() {
     let (mut app, list) = on_the_way_over(&host);
     let second = kill_keeper(&host);
     until(|| !runs(&second));
-    host.ok(&["layout"]);
+    begun_by_a_command(&host);
     list.release();
     watch(&mut app, "the card that says what happened", |scene| scene.contains(CARD) && names(scene) == ["Server"]);
 }
@@ -254,7 +261,7 @@ fn a_keeper_that_something_else_begins_behind_another_computer_has_the_tabs_too(
     until(|| keeper(&pair.here).is_some_and(|next| next != first && runs(&next)) && tabs(&pair.here) == 2);
     let second = kill_keeper(&pair.here);
     until(|| !runs(&second));
-    pair.here.ok(&["layout"]);
+    begun_by_a_command(&pair.here);
     list.release();
     watch(&mut app, "the card that says what happened", |scene| scene.contains(CARD));
     until(|| tabs(&pair.here) == 2);
