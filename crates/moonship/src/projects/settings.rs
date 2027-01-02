@@ -31,7 +31,7 @@ pub const MOST_SHARED: usize = 32;
 /// told otherwise.
 pub const DAYS: u32 = 30;
 /// The file they are in, beside the projects' own.
-const FILE: &str = ".projects.settings";
+pub(super) const FILE: &str = ".projects.settings";
 /// The most that is read of it.
 pub(super) const FILE_MOST: usize = small::MOST;
 /// The longest line of a project's own words.

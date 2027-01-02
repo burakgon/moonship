@@ -672,6 +672,11 @@ fn file(id: &str) -> Option<String> {
     super::valid_id(id).then(|| format!(".projects.{id}.pull"))
 }
 
+/// Whether the name of such a file ends so.
+pub(super) fn is_file(ending: &str) -> bool {
+    ending.strip_prefix(".projects.").and_then(|rest| rest.strip_suffix(".pull")).is_some_and(super::valid_id)
+}
+
 fn words(value: &J) -> Vec<String> {
     value.as_arr().iter().filter_map(J::as_str).map(str::to_owned).collect()
 }

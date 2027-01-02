@@ -309,7 +309,7 @@ pub fn yaml(text: &str, section: &str, key: &str) -> Option<String> {
 }
 
 /// The file the saved setups are in, beside the projects' own.
-const FILE: &str = ".setup";
+pub(super) const FILE: &str = ".setup";
 
 /// The setups saved on this computer, by the project's root.
 pub fn load() -> BTreeMap<String, Saved> {

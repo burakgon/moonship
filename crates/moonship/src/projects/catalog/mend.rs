@@ -329,6 +329,21 @@ fn put_aside(list: &Path, files: &[PathBuf]) -> io::Result<String> {
     Ok(ending)
 }
 
+const CUT: &str = ", as a power cut can leave a file";
+
+fn empty(names: &str) -> String {
+    format!(" There was no good copy of {names}, so it begins empty.")
+}
+
+fn kept(ending: &str) -> String {
+    format!(" The files as they were are kept there, with names that end in {ending}.")
+}
+
+/// The same of other files in `folder`, the `names` of which have no copy.
+pub(in crate::projects) fn begun_empty(folder: &str, names: &str, ending: &str) -> String {
+    format!("In {folder}.") + &empty(names) + &kept(ending)
+}
+
 /// What a person is told of it, once: the files are whole from here on, or as
 /// they were where none of them could be put aside. `cut` is whether one of them
 /// had lost its end. What was gone has no other name, and so no `ending`.
@@ -340,7 +355,7 @@ fn says(paths: &[PathBuf], fates: &BTreeMap<usize, Fate>, cut: bool, ending: Opt
     let (copied, partly, anew) = (named(Fate::Copied), named(Fate::Partly), named(Fate::Anew));
     let title = if fates.contains_key(&LIST) { "The list of projects was damaged" } else { "What is kept of your projects was damaged" };
     let folder = paths[LIST].parent().map(tilde).unwrap_or_default();
-    let mut body = format!("In {folder}{}.", if cut { ", as a power cut can leave a file" } else { "" });
+    let mut body = format!("In {folder}{}.", if cut { CUT } else { "" });
     if !copied.is_empty() {
         body += &format!(" Moonship goes on with the last good copy of {copied}: what changed after it may be missing.");
     }
@@ -348,14 +363,14 @@ fn says(paths: &[PathBuf], fates: &BTreeMap<usize, Fate>, cut: bool, ending: Opt
         body += &format!(" There was no good copy of {partly}, so Moonship goes on with what could still be read of it.");
     }
     if !anew.is_empty() {
-        body += &format!(" There was no good copy of {anew}, so it begins empty.");
+        body += &empty(&anew);
     }
     if fates.get(&LIST) == Some(&Fate::Anew) {
         body += " Add your projects again: their folders are as they were.";
     }
     match ending {
         Some("") => {}
-        Some(ending) => body += &format!(" The files as they were are kept there, with names that end in {ending}."),
+        Some(ending) => body += &kept(ending),
         None => body += " There is no room to keep the files as they were, so nothing of Projects is changed until there is.",
     }
     New::new(Kind::Failed, title).body(body).key(DAMAGED)

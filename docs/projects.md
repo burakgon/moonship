@@ -1731,6 +1731,11 @@ back to one, copy all of them somewhere, put the file in place under its own
 name and end the Core: the next one reads it, and the Terminals go on. One that
 others may read, as a backup can leave it, is for you alone from then on.
 
+The small files beside the list, `restore.projects.settings`, `.abreast`, `restore.setup`, `restore.actions`, `restore.started` and the note of each pull
+request, have no such copy. One that is damaged so that nothing of it reads is put
+aside in the same way as the Core starts, begins empty, and a notification says so
+once. Before 0.62 every change of it was refused until somebody took the file away.
+
 A whole file of a later version stays as it is, as does one that the disk does
 not hand out, and `projects` says which file it is and why. Until it can be read
 nothing is written over it, and nothing is

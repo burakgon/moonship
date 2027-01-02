@@ -3,13 +3,17 @@
 //! Windows, commands, chats and the Core change them, each in a process of its
 //! own, so each is changed in the one way there is ([`crate::store`]).
 //!
-//! One that does not read shows as nothing, and is never written over. What a
-//! later Moonship keeps in one stays as that wrote it while this one changes
-//! something else: an earlier one works beside a later one more often than it
-//! seems, as a command found first in PATH, or after going back a version.
+//! One that does not read shows as nothing, and is never written over. Where
+//! nothing of it reads and never will, the next Core begins it anew and keeps it
+//! beside ([`mend`]): what goes by it was refused for as long as it stood there.
+//! What a later Moonship keeps in one stays as that wrote it while this one
+//! changes something else: an earlier one works beside a later one more often
+//! than it seems, as a command found first in PATH, or after going back a version.
 
 use super::repositories::follow;
+use super::{abreast, actions, pulls, settings, setup, started};
 use crate::json::{self, Kind, Value, quoted};
+use crate::notifications;
 use crate::store::{New, Store, Trouble, Why};
 use std::cell::RefCell;
 use std::mem::discriminant;
@@ -81,6 +85,46 @@ pub(super) fn change<A: Clone + PartialEq, T>(
             Ok((New::Bytes(whole.into_bytes()), came))
         },
     )
+}
+
+/// What they are called behind the name of the tabs' own file, with the note of
+/// each pull request that is there.
+fn endings() -> Vec<String> {
+    let its = crate::restore::path();
+    let name = its.as_deref().and_then(Path::file_name).unwrap_or_default().to_string_lossy();
+    let files = its.as_deref().and_then(Path::parent).and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten();
+    let notes = files.filter_map(|file| Some(file.file_name().to_str()?.strip_prefix(&*name)?.to_owned())).filter(|ending| pulls::is_file(ending));
+    [settings::FILE, abreast::FILE, actions::KEPT, setup::FILE, started::FILE].map(str::to_owned).into_iter().chain(notes).collect()
+}
+
+/// Begins each of them anew of which nothing reads, now or later, and keeps it
+/// under another name. What a person is told of that, once.
+pub(crate) fn mend() -> Option<notifications::New> {
+    let (mut names, mut kept) = (Vec::new(), std::collections::BTreeSet::new());
+    for store in endings().iter().filter_map(|ending| store(ending)) {
+        match put_aside(&store) {
+            Ok(None) => {}
+            Ok(Some(aside)) => {
+                names.push(store.path().file_name()?.to_string_lossy().into_owned());
+                kept.insert(aside.extension()?.to_string_lossy().into_owned());
+            }
+            Err(why) => eprintln!("moonship: {why}"),
+        }
+    }
+    let folder = crate::restore::path()?.parent().map(super::tools::tilde)?;
+    let endings = kept.iter().map(|ending| format!(".{ending}")).collect::<Vec<_>>().join(", ");
+    (!names.is_empty()).then(|| {
+        let body = super::catalog::begun_empty(&folder, &names.join(", "), &endings);
+        notifications::New::new(notifications::Kind::Failed, "What is kept of your projects was damaged").body(body).key("beside the projects damaged")
+    })
+}
+
+fn put_aside(store: &Store) -> Result<Option<std::path::PathBuf>, String> {
+    let damaged = |held: Result<Option<String>, Trouble>| held.is_err_and(|trouble| trouble.why == Why::Unread(NOT_OURS.into()));
+    if !damaged(held(store)) {
+        return Ok(None);
+    }
+    store.change(|_| true, |bytes| Ok(if damaged(text_of(store.path(), bytes)) { (New::Gone, Some(store.aside()?)) } else { (New::Same, None) }))
 }
 
 /// What the folder `of`, which may be in one that moved, was called before.
@@ -259,6 +303,31 @@ mod tests {
         let said = whole(&new, Some(("/w", "/v")));
         assert!(said.contains(r#""/v/a":{"name": "A", "when": "soon""#) && !said.contains("/w/a"), "{said}");
         assert!(!whole(&new, None).contains("soon"));
+    }
+
+    /// What is not handed out now, or is another version's, is not damaged, and
+    /// neither is what this one does not know in it.
+    #[test]
+    fn only_what_never_reads_begins_anew_and_it_is_kept() {
+        apart(module_path!(), "only_what_never_reads_begins_anew_and_it_is_kept", |lab| {
+            let file = lab.join("state/restore.actions");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            assert!(mend().is_none(), "there is none");
+            let damaged = [r#"{"version":1,"projects":{"/w/a""#, "[]", "\u{0}x", r#"{"version":1}{}"#];
+            let others = ["", "\0\0\0\0", r#"{"version":1,"projects":{}}"#, r#"{"version":1,"projects":[],"new":{"x":1}}"#, r#"{"version":2,"projects":[]}"#, "{}"];
+            for held in others {
+                std::fs::write(&file, held).unwrap();
+                assert!(mend().is_none() && std::fs::read_to_string(&file).unwrap() == held, "{held:?}");
+            }
+            for (n, held) in damaged.iter().enumerate() {
+                std::fs::write(&file, held).unwrap();
+                assert!(unread_for_a_moment(&file, mend).is_none() && std::fs::read_to_string(&file).unwrap() == *held, "{held:?}");
+                let told = mend().unwrap();
+                assert!(told.body.contains(&format!("There was no good copy of restore.actions, so it begins empty. The files as they were are kept there, with names that end in .aside-{}.", n + 1)), "{}", told.body);
+                assert!(!file.exists() && std::fs::read_to_string(lab.join(format!("state/restore.actions.aside-{}", n + 1))).unwrap() == *held);
+                assert!(mend().is_none(), "once");
+            }
+        });
     }
 
     /// Each of these is refused with the reason, and stands as it was.

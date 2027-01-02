@@ -19,7 +19,7 @@ const ALONE: &str = "No other agent was started on this.";
 /// The most agents of one task: more are compared by nobody.
 pub(crate) const MOST: usize = 4;
 /// The file it is kept in, beside the projects' own.
-const FILE: &str = ".projects.abreast";
+pub(super) const FILE: &str = ".projects.abreast";
 /// How long it is known where those of a task begin, before one of them has
 /// a folder, in seconds: they are asked for within a moment.
 const BEFORE: u64 = 3600;

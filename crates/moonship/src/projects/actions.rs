@@ -260,7 +260,7 @@ const PROGRAMS_SET: usize = 256;
 
 /// The file the saved actions and what was allowed are in, beside the
 /// projects' own.
-const KEPT: &str = ".actions";
+pub(super) const KEPT: &str = ".actions";
 
 /// Where that is.
 pub fn store_path() -> Option<PathBuf> {

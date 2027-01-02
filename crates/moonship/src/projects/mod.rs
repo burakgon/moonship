@@ -58,6 +58,7 @@ pub(crate) use deletion::{Facts, untouched};
 pub(crate) use shipping::{CHANGED, ONLY_HERE, TEXT, UNPUSHED, UNSURE};
 pub(crate) use look::branches as branches_said;
 pub(crate) use names::{first_line, unplaced};
+pub(crate) use small::mend as mend_beside;
 pub(crate) use together::is_taken;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;

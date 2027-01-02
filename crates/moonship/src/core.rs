@@ -1381,6 +1381,7 @@ impl Core {
         self.flusher = self.restore_path.clone().and_then(|path| restore::Flusher::start(path, sleeper::flusher()));
         self.begin_set_up();
         self.begin_looking();
+        self.mend_beside();
         self.tell_mended();
         self.look_for_projects();
         self.tell_what_fell();

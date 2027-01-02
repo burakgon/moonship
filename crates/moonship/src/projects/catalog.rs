@@ -27,6 +27,7 @@ mod room;
 mod roots;
 mod temps;
 mod turned;
+pub(super) use mend::begun_empty;
 pub(super) use roots::{now as roots_now, stays};
 pub(crate) use temps::temps_now;
 

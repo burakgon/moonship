@@ -245,6 +245,15 @@ impl Core {
         }
     }
 
+    /// The same of what stands beside the list, as a Core begins: what projects
+    /// start with, their settings, actions and setups.
+    pub(super) fn mend_beside(&mut self) {
+        if let Some(new) = crate::projects::mend_beside() {
+            eprintln!("moonship: {}. {}", new.title, new.body);
+            self.list.notices.post(new, String::new(), false, seconds());
+        }
+    }
+
     /// Marks a row Done: why says who. What the settings do not want, a row
     /// that is not here, and a row whose agent is at work or waits marked
     /// by anything but the person are not marked; one whose agent asks now

@@ -61,6 +61,31 @@ fn a_settings_file_that_does_not_read_is_left_as_it_is_and_no_change_is_made() {
     assert!(std::fs::read(&file).unwrap() == large);
 }
 
+/// A disk, or a version that did not wait for it, left the beginning of each.
+/// Every change of it was refused for that until somebody took the file away by
+/// hand: a setting, an action, and leave for what a repository's Git runs.
+#[test]
+fn what_stands_beside_the_list_and_is_damaged_begins_anew_with_the_next_core_and_is_kept() {
+    let host = Host::new();
+    let (repo, id) = host.saved_repo();
+    let root = repo.to_str().unwrap();
+    let state = host.0.join("state");
+    let all = ["projects.settings", "projects.abreast", "actions", "setup", "started", &format!("projects.{id}.pull")].map(|name| format!("restore.{name}"));
+    const LEFT: &str = r#"{"version":1,"projects":{"/wo"#;
+    host.next_core_finds(|| all.iter().for_each(|name| std::fs::write(state.join(name), LEFT).unwrap()));
+    host.ok(&["projects", "create", &id, "Login"]);
+    host.ok(&["projects", "settings", root, "variable", "TOKEN=x"]);
+    for name in &all {
+        assert_eq!(std::fs::read_to_string(state.join(format!("{name}.aside-1"))).unwrap(), LEFT, "{name}");
+    }
+    let told = host.ok(&["list", "notifications"]);
+    assert!(told.matches("What is kept of your projects was damaged").count() == 1 && all.iter().all(|name| told.contains(name)) && told.contains("with names that end in .aside-1."), "{told}");
+    // What a later version wrote is none of these.
+    let (file, later) = (state.join(&all[0]), r#"{"version":2,"projects":{}}"#);
+    host.next_core_finds(|| std::fs::write(&file, later).unwrap());
+    assert!(host.ok(&["projects", "list"]).contains(&id) && std::fs::read_to_string(&file).unwrap() == later);
+}
+
 #[test]
 fn a_project_found_again_never_takes_the_place_of_another() {
     let host = Host::new();

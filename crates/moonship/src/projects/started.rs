@@ -53,7 +53,7 @@ pub fn usual_place(settings: &crate::settings::Settings) -> &'static str {
 }
 
 /// The file it is kept in, beside the projects' own.
-const FILE: &str = ".started";
+pub(super) const FILE: &str = ".started";
 
 /// What is kept; nothing where nothing was started yet or the file cannot
 /// be read.
