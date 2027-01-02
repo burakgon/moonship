@@ -625,6 +625,11 @@ impl Keeper {
             match core.inbox.peek_frame(link::MAX_FRAME) {
                 Ok(Some(message)) => {
                     let decoded = ToKeeper::decode(message);
+                    if let Some(ToKeeper::Together { count }) = decoded
+                        && !core.inbox.holds(count as usize + 1, link::MAX_FRAME)
+                    {
+                        return;
+                    }
                     core.inbox.consume_frame(message.len());
                     if let Some(message) = &decoded {
                         core.said(message);
@@ -714,6 +719,7 @@ impl Keeper {
             ToKeeper::Resume { id } => self.set_paused(id, false),
             ToKeeper::Shutdown => self.stopping = true,
             ToKeeper::Serves => {} // noted as it came (`CoreLink::said`)
+            ToKeeper::Together { .. } => {} // all of them are there (`obey_inbox`)
             ToKeeper::Listens { made } => self.core_listens(made),
             // A Core queues a screen's pieces and the message completing them
             // at once, so none is half sent when it asks for a Handoff: the

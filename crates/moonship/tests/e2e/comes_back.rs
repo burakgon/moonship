@@ -378,6 +378,9 @@ fn a_tab_that_was_given_up_is_tried_once_more_after_the_next_restart_alone() {
     }
     ms.reboot();
     assert_eq!(ms.ok(&["restore"]).lines().count(), 3);
+    // Behind the others, where it was.
+    let stands = with_names(&ms);
+    assert!(stands.starts_with("split ") && stands.lines().nth(1).is_some_and(|line| line.starts_with("tab ")), "{stands}");
 }
 
 /// How the tabs stand, and what each is called.

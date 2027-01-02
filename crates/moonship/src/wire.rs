@@ -1237,6 +1237,22 @@ impl Queue {
         Ok(held.get(4..4 + len))
     }
 
+    /// Whether the first so many frames are there, each whole. One larger than
+    /// `max` is none, and is met as they are taken.
+    pub fn holds(&self, frames: usize, max: usize) -> bool {
+        let mut held = self.as_slice();
+        for _ in 0..frames {
+            let Some((len, rest)) = held.split_first_chunk::<4>() else { return false };
+            let len = u32::from_le_bytes(*len) as usize;
+            if len > max {
+                return true;
+            }
+            let Some(rest) = rest.get(len..) else { return false };
+            held = rest;
+        }
+        true
+    }
+
     /// Forgets the frame [`Queue::peek_frame`] viewed, whose message took
     /// `len` bytes.
     pub fn consume_frame(&mut self, len: usize) {
@@ -1641,8 +1657,13 @@ mod tests {
         assert_eq!(queue.peek_frame(first.len() - 5), Err(()));
 
         // Complete first frame plus second frame; exact max succeeds.
+        assert!(queue.holds(0, 100) && !queue.holds(1, 100));
         queue.push(&first[first.len() - 1..]);
+        assert!(queue.holds(1, 100) && !queue.holds(2, 100));
         queue.push(&second);
+        assert!(queue.holds(2, 100) && !queue.holds(3, 100));
+        // None of those is waited for that is larger than any.
+        assert!(queue.holds(3, first.len() - 5));
         let msg = queue.peek_frame(first.len() - 4).unwrap().unwrap();
         assert_eq!(msg, &first[4..]);
         let len = msg.len();

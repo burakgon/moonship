@@ -16,9 +16,9 @@ pub const PIECE: usize = 1 << 20;
 /// The version of this link a Keeper speaks, which it tells every Core it
 /// starts in `VERSION_VAR`: from 1 it takes screens in pieces, from 2 the
 /// size of a Terminal's cells in pixels with a resize, from 3 a request
-/// to redraw a shell prompt, from 4 that a Core serves, and that it listens
-/// anew where the Keeper says so. A Core that hands off follows a Keeper that
-/// has, which speaks its own.
+/// to redraw a shell prompt, from 4 that a Core serves, that it listens anew
+/// where the Keeper says so, and which messages go together. A Core that hands
+/// off follows a Keeper that has, which speaks its own.
 pub const VERSION: u32 = 4;
 pub const VERSION_VAR: &str = "MOONSHIP_LINK";
 
@@ -74,6 +74,10 @@ pub enum ToKeeper {
     Serves,
     /// The answer to `Listen`: the socket it made, or none where it could not.
     Listens { made: Option<Made> },
+    /// The next so many are obeyed once the last of them is there, or none of
+    /// them: of the tabs that come back after a restart a Core that ends leaves
+    /// all or none to the next one, and no Split without its other half.
+    Together { count: u32 },
 }
 
 /// A Terminal as the Keeper holds it, sent to every Core that starts.
@@ -153,6 +157,7 @@ impl ToKeeper {
                 }
                 &mut w
             }
+            ToKeeper::Together { count } => w.tag(15).u32(*count),
         };
         w.finish()
     }
@@ -183,6 +188,7 @@ impl ToKeeper {
             12 => ToKeeper::Redraw { id: r.u32()? },
             13 => ToKeeper::Serves,
             14 => ToKeeper::Listens { made: r.u64().zip(r.u64()) },
+            15 => ToKeeper::Together { count: r.u32()? },
             _ => return None,
         };
         r.end(m)

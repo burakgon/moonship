@@ -574,7 +574,10 @@ impl Core {
         let before = self.layout_alone();
         let (mut came, mut over, mut waiting) = (BTreeMap::new(), Vec::new(), Vec::new());
         self.opens = Some(Vec::new());
-        for session in sessions.iter().filter(|session| !session.lives) {
+        // The latest first: what of an earlier one was not back by then comes
+        // behind what was, as it would have there.
+        let mut front = None;
+        for session in sessions.iter().rev().filter(|session| !session.lives) {
             let owner = session.saved.owner;
             let mut saved = session.saved.layout.clone();
             projects::keep_names(&mut self.projects, &mut saved);
@@ -603,8 +606,13 @@ impl Core {
                 }
                 self.back.tried.remove(&(owner, old));
             }
+            front = front.or_else(|| saved.focused().and_then(|id| opened.get(&id)).copied());
             self.layout.restore(saved, &opened);
             came.extend(opened.into_iter().map(|(old, new)| ((owner, old), new)));
+        }
+        // A person looks at what they looked at last.
+        if let Some(id) = front {
+            let _ = self.layout.hand_front(id);
         }
         let opens = self.opens.take().unwrap_or_default();
         let mut ids: Vec<u32> = came.values().copied().collect();
@@ -615,7 +623,15 @@ impl Core {
             self.does_without();
             self.keep_layout_now();
             told_keeper("have them opened");
-            opens.iter().for_each(|open| self.send_keeper(open));
+            if self.keeper_link >= 4 {
+                self.send_keeper(&ToKeeper::Together { count: opens.len() as u32 });
+            }
+            for open in &opens {
+                self.send_keeper(open);
+                #[cfg(debug_assertions)]
+                self.reach_keeper();
+                told_keeper("have the next one opened");
+            }
             self.reach_keeper();
             // Only now: with its record there and none of the others, the one
             // that sleeps would be back alone, and they come in behind it.
