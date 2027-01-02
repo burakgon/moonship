@@ -486,6 +486,25 @@ fn files_of_one_name_are_told_apart_by_their_repositories() {
     until(|| both.app.ask("copy").contains("of server"));
 }
 
+/// Visual Studio and many a tool of Windows begin a file with a byte order mark:
+/// what changed in it is shown, and the file itself. macOS counted one letter less
+/// than the window did, and the App ended, again at each start.
+#[test]
+fn a_file_that_begins_with_a_byte_order_mark_is_shown_in_changes_and_by_itself() {
+    let mut both = Both::with(|_, web, server| {
+        std::fs::write(web.join("README.md"), "\u{feff}using Web;\n").unwrap();
+        std::fs::write(server.join("README.md"), "\u{feff}using Server;\n").unwrap();
+    });
+    both.says("file 1.0 M README.md +1 −1");
+    both.app.click("ship-file 1.0");
+    until(|| both.app.ask("copy").contains("using Server;"));
+    both.app.menu_of("ship-file 0");
+    both.app.choose("Open File");
+    until(|| labels(&mut both.app).contains(&"README.md".to_owned()));
+    both.app.ask("command 21");
+    until(|| both.app.ask("copy").contains("using Web;"));
+}
+
 /// What is not saved in a file of any of its repositories is said before a
 /// project goes; and none of its files stays open once it is gone.
 #[test]

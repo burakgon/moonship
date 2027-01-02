@@ -80,8 +80,17 @@ pub fn bytes(data: &Cf) -> Vec<u8> {
 /// A string, which is also an `NSString`.
 pub fn string(text: &str) -> Result<Cf, String> {
     let os = os()?;
-    // SAFETY: UTF-8 bytes of the given length.
-    let s = unsafe { (os.cf.CFStringCreateWithBytes)(std::ptr::null(), text.as_ptr(), text.len() as isize, UTF8, 0) };
+    // Of bytes macOS takes a byte order mark away that comes first, as in many a
+    // file of Windows. The string was shorter then than all who count in it took
+    // it to be, and a font given to its last letter ended the App.
+    let s = if text.starts_with('\u{feff}') {
+        let letters: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: as many UTF-16 units as are given, which it copies.
+        unsafe { (os.cf.CFStringCreateWithCharacters)(std::ptr::null(), letters.as_ptr(), letters.len() as isize) }
+    } else {
+        // SAFETY: UTF-8 bytes of the given length.
+        unsafe { (os.cf.CFStringCreateWithBytes)(std::ptr::null(), text.as_ptr(), text.len() as isize, UTF8, 0) }
+    };
     // SAFETY: a Create function's result is owned.
     unsafe { Cf::take(s) }.ok_or_else(|| "cannot make a string".into())
 }

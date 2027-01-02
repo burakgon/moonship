@@ -80,6 +80,7 @@ framework! {
         fn CFGetTypeID(object: CFTypeRef) -> CFTypeID;
         fn CFStringGetTypeID() -> CFTypeID;
         fn CFStringCreateWithBytes(allocator: CFTypeRef, bytes: *const u8, length: CFIndex, encoding: u32, external: u8) -> CFTypeRef;
+        fn CFStringCreateWithCharacters(allocator: CFTypeRef, letters: *const u16, count: CFIndex) -> CFTypeRef;
         fn CFStringGetLength(string: CFTypeRef) -> CFIndex;
         fn CFStringGetBytes(string: CFTypeRef, range: CFRange, encoding: u32, loss: u8, external: u8, buffer: *mut u8, max_len: CFIndex, used_len: *mut CFIndex) -> CFIndex;
         fn CFURLCreateFromFileSystemRepresentation(allocator: CFTypeRef, path: *const u8, length: CFIndex, directory: u8) -> CFTypeRef;

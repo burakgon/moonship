@@ -475,6 +475,22 @@ mod tests {
     use super::Font;
     use std::sync::Barrier;
 
+    /// A file of Windows begins with a byte order mark, and so does the line of it
+    /// that a window shows: macOS took the mark away, and a font given to a letter
+    /// that was not there ended the App.
+    #[test]
+    fn a_text_that_begins_with_a_byte_order_mark_is_drawn_and_broken_into_lines() {
+        let font = Font::monospaced(13.).unwrap();
+        for text in ["\u{feff}using System;", "\u{feff}", "\u{feff}\u{feff}x", "x\u{feff}y", "\u{fffe}x", ""] {
+            // More than once: what lies behind a string is not always the same.
+            for _ in 0..200 {
+                assert!(font.line(text).is_some(), "{text:?}");
+            }
+        }
+        let text = format!("\u{feff}{}", "using System; ".repeat(40));
+        assert_eq!(font.line_ends(&text, 200.).unwrap().last(), Some(&text.len()));
+    }
+
     #[test]
     fn simultaneous_windows_can_reopen_the_system_monospace_font() {
         drop(Font::monospaced(13.).unwrap());
