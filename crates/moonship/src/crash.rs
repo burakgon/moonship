@@ -198,24 +198,35 @@ pub fn newest() -> Option<String> {
 }
 
 fn newest_of(logs: &Path) -> Option<String> {
-    let newest = |folder: &Path, is: fn(&str) -> bool| {
-        let named = std::fs::read_dir(folder).ok()?.flatten().filter(|entry| is(&entry.file_name().to_string_lossy()));
+    // The newest first.
+    let of_a_day = |folder: &Path, is: fn(&str) -> bool| {
+        let named = std::fs::read_dir(folder).into_iter().flatten().flatten().filter(|entry| is(&entry.file_name().to_string_lossy()));
         let all = named.filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())));
-        all.max().filter(|(at, _)| at.elapsed().unwrap_or_default() < Duration::from_secs(24 * 3600))
+        let mut all: Vec<(SystemTime, PathBuf)> = all.filter(|(at, _)| at.elapsed().unwrap_or_default() < Duration::from_secs(24 * 3600)).collect();
+        all.sort_by(|one, other| other.cmp(one));
+        all
     };
-    let own = newest(logs, |name| name.contains("-app-"));
-    // A moment later than its end, and than what the App itself wrote of that.
-    let theirs = newest(&logs.with_file_name("DiagnosticReports"), |name| name.to_ascii_lowercase().starts_with("moonship-") && name.ends_with(".ips"));
-    let theirs = theirs.filter(|(later, _)| own.as_ref().is_none_or(|(at, _)| later > at));
-    theirs.and_then(|(_, path)| macos_says(&path)).or_else(|| std::fs::read_to_string(own?.1).ok())
+    let own = of_a_day(logs, |name| name.contains("-app-")).into_iter().next();
+    let theirs = of_a_day(&logs.with_file_name("DiagnosticReports"), |name| name.to_ascii_lowercase().starts_with("moonship-") && name.ends_with(".ips"));
+    let mut later = theirs.iter().take_while(|(later, _)| own.as_ref().is_none_or(|(at, _)| later > at));
+    // Of one that wrote of its end itself macOS tells too, a moment later, and not
+    // what it was that went wrong.
+    let wrote = own.as_ref().and_then(|(_, path)| path.file_stem()?.to_str()?.rsplit('-').next()?.parse().ok());
+    later.find_map(|(_, path)| macos_says(path, wrote)).or_else(|| std::fs::read_to_string(own?.1).ok())
 }
 
-/// What macOS keeps in `path` of a program that it ended: for what, and where that
-/// was. The rest of it is long, and is found there.
-fn macos_says(path: &Path) -> Option<String> {
+/// What macOS keeps in `path` of an App that it ended: for what, and where that
+/// was. The rest of it is long, and is found there. Nothing of process `but`, nor
+/// of another part of Moonship: all of them are one program, by one name.
+fn macos_says(path: &Path, but: Option<f64>) -> Option<String> {
     use crate::chat::js::J;
     let all = std::fs::read_to_string(path).ok()?;
     let told = J::parse(all.split_once('\n')?.1)?;
+    // The system gives a role to what it opens as an app. What a program begins
+    // has none, and so the Keeper, the Core and what runs in a Terminal have none.
+    // Who began it says nothing: of the Keeper that is the same one as of the App.
+    told.str("procRole").filter(|role| *role != "Unspecified")?;
+    let pid = told.num("pid").filter(|pid| Some(*pid) != but)?;
     let of = |of: &str, key: &str| told.get(of).and_then(|of| of.str(key)).unwrap_or_default().to_owned();
     let at = told.num("faultingThread").and_then(|n| told.arr("threads").get(n as usize)).map_or(&[][..], |thread| thread.arr("frames"));
     let stood = at.iter().take(24).map(|frame| {
@@ -223,7 +234,7 @@ fn macos_says(path: &Path) -> Option<String> {
         let place = frame.str("symbol").map_or_else(|| format!("+{}", frame.num("imageOffset").unwrap_or_default()), str::to_owned);
         format!("  {image}  {place}\n")
     });
-    Some(format!("macOS ended process {} at {}: {} {}, {}\nAll of its report is in {}\n{}", told.num("pid").unwrap_or_default(), told.str("captureTime").unwrap_or("a time not known"), of("exception", "type"), of("exception", "signal"), of("termination", "indicator"), crate::projects::tools::tilde(path), stood.collect::<String>()))
+    Some(format!("macOS ended process {} at {}: {} {}, {}\nAll of its report is in {}\n{}", pid, told.str("captureTime").unwrap_or("a time not known"), of("exception", "type"), of("exception", "signal"), of("termination", "indicator"), crate::projects::tools::tilde(path), stood.collect::<String>()))
 }
 
 /// The year, month and day `days` after 1970-01-01, in the proleptic
@@ -303,10 +314,23 @@ mod tests {
         std::fs::write(&own, "Moonship 0.62.0 (app), process 41").unwrap();
         since(&own, 60);
         assert_eq!(newest_of(&logs).unwrap(), "Moonship 0.62.0 (app), process 41");
-        let report = theirs.join("moonship-2027-01-02-101212.ips");
-        std::fs::write(&report, r#"{"app_name":"moonship","bug_type":"309"}
-{"pid":42,"captureTime":"2027-01-02 10:12:12.5000 +0300","exception":{"type":"EXC_BAD_ACCESS","signal":"SIGSEGV"},"termination":{"indicator":"Segmentation fault: 11"},
-"faultingThread":1,"threads":[{"frames":[]},{"frames":[{"imageOffset":4711,"symbol":"CTLineCreateWithAttributedString","imageIndex":1},{"imageOffset":815,"imageIndex":0}]}],"usedImages":[{"name":"moonship"},{"name":"CoreText"}]}"#).unwrap();
+        let writes = |name: &str, pid: u32, role: &str| {
+            let (report, to) = (r#"{"app_name":"moonship","bug_type":"309"}
+{"pid":PID,ROLE"captureTime":"2027-01-02 10:12:12.5000 +0300","exception":{"type":"EXC_BAD_ACCESS","signal":"SIGSEGV"},"termination":{"indicator":"Segmentation fault: 11"},
+"faultingThread":1,"threads":[{"frames":[]},{"frames":[{"imageOffset":4711,"symbol":"CTLineCreateWithAttributedString","imageIndex":1},{"imageOffset":815,"imageIndex":0}]}],"usedImages":[{"name":"moonship"},{"name":"CoreText"}]}"#, theirs.join(name));
+            std::fs::write(&to, report.replace("PID", &pid.to_string()).replace("ROLE", role)).unwrap();
+            to
+        };
+        // A Core that ended after it, as it stands in the reports of a Mac, and one
+        // of which nobody can tell what it was.
+        let other = writes("moonship-2027-01-02-101312.ips", 43, r#""procRole":"Unspecified","parentProc":"moonship","#);
+        let unknown = writes("moonship-2027-01-02-101412.ips", 44, "");
+        assert_eq!(newest_of(&logs).unwrap(), "Moonship 0.62.0 (app), process 41");
+        // What macOS says of the very same end does not say what went wrong.
+        let same = writes("moonship-2027-01-02-101115.ips", 41, r#""procRole":"Foreground","parentProc":"launchd","#);
+        assert_eq!(newest_of(&logs).unwrap(), "Moonship 0.62.0 (app), process 41");
+        let report = writes("moonship-2027-01-02-101212.ips", 42, r#""procRole":"Background","parentProc":"launchd","#);
+        [(&same, 50), (&report, 30), (&other, 20), (&unknown, 10)].into_iter().for_each(|(path, ago)| since(path, ago));
         let told = newest_of(&logs).unwrap();
         for words in ["process 42", "EXC_BAD_ACCESS SIGSEGV, Segmentation fault: 11", "  CoreText  CTLineCreateWithAttributedString\n  moonship  +815\n", &report.display().to_string()] {
             assert!(told.contains(words), "{words}: {told}");
@@ -315,7 +339,7 @@ mod tests {
         // nobody asks.
         since(&report, 120);
         assert!(newest_of(&logs).unwrap().contains("process 41"));
-        [&own, &report].into_iter().for_each(|path| since(path, 25 * 3600));
+        [&own, &same, &report].into_iter().for_each(|path| since(path, 25 * 3600));
         assert_eq!(newest_of(&logs), None);
         let _ = std::fs::remove_dir_all(&folder);
     }
