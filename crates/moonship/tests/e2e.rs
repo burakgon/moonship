@@ -10609,9 +10609,16 @@ fn after_a_reboot_the_terminals_come_back_where_they_sat_each_in_its_folder_once
     }
     // Once: asked again, also after a crash, nothing more comes back.
     assert_eq!(ms.ok(&["restore"]), "");
+    // What was kept of before goes once the disk has the rest for good. The next
+    // Core says nothing of it any more, and writes that right after it answered.
+    assert!(comes(|| !ms.dir.join("state/restore.waits").exists()));
+    ms.crash_core();
+    assert_eq!(ms.ok(&["restore"]), "");
+    ms.ok(&["layout"]);
     let written = std::fs::metadata(&file).unwrap().ino();
     ms.crash_core();
     assert_eq!(ms.ok(&["restore"]), "");
+    ms.ok(&["layout"]);
     // Written only when what it tells changes.
     assert_eq!(std::fs::metadata(&file).unwrap().ino(), written);
 }
