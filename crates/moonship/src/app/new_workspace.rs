@@ -3225,6 +3225,12 @@ impl NewWorkspace {
         self.unlisted() || self.aim.unplaced(world)
     }
 
+    /// Whether something comes before a start as the page stands, which its
+    /// sentence and its button say.
+    pub fn asks_first(&self, world: &World<'_>) -> bool {
+        self.next(&self.says(world)).is_some_and(|(_, step)| !matches!(step, Do::Wait))
+    }
+
     /// Has the button say that it waits for that.
     pub fn wait(&mut self) {
         self.begin(match self.aim.kind {

@@ -1467,7 +1467,10 @@ impl Viewer {
         }
         card.go_ahead();
         self.starting.waits = None;
-        if same && there.is_some() && !self.hand_page(view, Some(behind)) {
+        // It may have told more than that, as that it has the repository or a
+        // folder of this name: what the page says then comes before a start,
+        // as at any other press.
+        if same && there.is_some() && !card.asks_first(&world) && !self.hand_page(view, Some(behind)) {
             self.start_card(view, behind);
         }
         view.request_frame();

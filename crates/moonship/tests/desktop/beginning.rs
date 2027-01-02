@@ -549,6 +549,27 @@ fn a_new_project_waits_for_the_computer_that_has_not_said_where_it_goes() {
     assert_eq!(listed(&pair.there), before + 1);
 }
 
+/// What that computer tells may be that it has the repository already: no
+/// second one is cloned for a press that did not know, and the page says so.
+#[test]
+fn a_press_that_waited_clones_nothing_that_is_there_already() {
+    let pair = Pair::new();
+    let (mut app, gate) = held_back(&pair);
+    git_at(&pair.there, &pair.there.0, &["clone", "-q", "https://github.com/charm/gum", "mine"]);
+    app.menu_from("chip computer");
+    app.choose("studio");
+    until(|| start_says(&mut app).starts_with("Clone"));
+    pick(&mut app, "agent", "As a Chat");
+    app.ask("commit Read the README");
+    app.ask(RETURN);
+    until(|| start_says(&mut app) == "next Starting…");
+    std::fs::remove_file(&gate).unwrap();
+    until(|| start_says(&mut app) != "next Starting…");
+    assert_eq!((start_says(&mut app).as_str(), note_of(&mut app)), ("next Switch to It", Some(("plain".into(), "You have it on studio.".into()))), "{}", app.scene());
+    assert_eq!(words(&mut app), "Read the README");
+    assert!(!pair.there.0.join("gum").exists());
+}
+
 /// The list under the name of the page has the keys while it is open, and
 /// gives them back where they were. A press beside it, as on the button, only
 /// shuts it: nothing starts behind an open list.
