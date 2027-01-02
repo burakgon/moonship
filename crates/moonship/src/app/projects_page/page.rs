@@ -2771,6 +2771,21 @@ mod tests {
         }
     }
 
+    /// The page says so then, and reads them again each time it is looked at.
+    #[test]
+    fn what_may_be_added_is_not_asked_later_where_the_repositories_could_not_be_read() {
+        for holds in [Err("The computer did not answer.".to_owned()), Ok(super::super::Holds { unread: true, ..Default::default() })] {
+            let mut page = page(Pick::Project("/code/orbit".into()));
+            (page.showing, page.sections[0].several) = (1, true);
+            page.offer_repositories();
+            page.sections[0].holds.insert("/code/orbit".into(), holds);
+            assert!(page.take_offer((1360, 850), 1.).is_none());
+            page.sections[0].holds.insert("/code/orbit".into(), Ok(Default::default()));
+            assert!(page.lay_out((1360, 850), 1.).rect(&Spot::Act(Act::AddRepository(None))).is_some());
+            assert!(page.take_offer((1360, 850), 1.).is_none());
+        }
+    }
+
     /// Of a piece of work in several repositories the branch stays in each that
     /// has commits nowhere else, and it is said so.
     #[test]

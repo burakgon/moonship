@@ -825,14 +825,17 @@ impl ProjectsPage {
     }
 
     /// The project shown and the place of that button, once, when it is there
-    /// to open its menu.
+    /// to open its menu. Where both are read and it is not, as the repositories
+    /// could not be read, nothing is asked any more: it would be once they can be,
+    /// whatever the person is at by then.
     pub fn take_offer(&mut self, size: (usize, usize), scale: f64) -> Option<(String, super::sidebar::Rect)> {
         let root = self.root().filter(|_| self.offers)?.to_owned();
-        if !self.section()?.holds.contains_key(&root) {
+        let section = self.section()?;
+        if !section.holds.contains_key(&root) || !section.told.contains_key(&root) {
             return None;
         }
-        let under = self.lay_out(size, scale).rect(&Spot::Act(page::Act::AddRepository(None)))?;
         self.offers = false;
+        let under = self.lay_out(size, scale).rect(&Spot::Act(page::Act::AddRepository(None)))?;
         Some((root, under))
     }
 
