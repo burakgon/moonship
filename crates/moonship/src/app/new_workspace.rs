@@ -3219,6 +3219,21 @@ impl NewWorkspace {
         self.aim.kind == Kind::Existing && matches!(self.aim.on, On::Folder(_)) && !self.aim.note.is_empty()
     }
 
+    /// Whether its computer has yet to tell what a press begins with: that row,
+    /// or where its projects go. The press waits for it.
+    pub fn untold(&self, world: &World<'_>) -> bool {
+        self.unlisted() || self.aim.unplaced(world)
+    }
+
+    /// Has the button say that it waits for that.
+    pub fn wait(&mut self) {
+        self.begin(match self.aim.kind {
+            _ if self.starts() => "Starting…",
+            Kind::New => "Creating…",
+            _ => "Cloning…",
+        });
+    }
+
     pub fn select_all(&mut self) {
         if let Some(list) = &mut self.branches {
             return list.text.select_all();

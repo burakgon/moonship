@@ -22,6 +22,17 @@ const LANDING: Duration = Duration::from_secs(20);
 /// gone on with something else.
 const REACHING: Duration = Duration::from_secs(30);
 
+/// So long a press waits for what its computer has yet to tell.
+const TELLING: Duration = Duration::from_secs(20);
+
+/// Start was pressed before its computer had told all that it begins with.
+struct Waits {
+    behind: bool,
+    since: Instant,
+    /// What was on the page then.
+    aim: Aim,
+}
+
 /// What a page is wanted for while its computer has yet to tell what it has:
 /// for what is in front then, for a folder in its list, or for none in one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,9 +79,7 @@ pub(super) struct Starting {
     pub(super) brought: Vec<Brought>,
     /// The conversations on their way to a project, and back.
     pub(super) turning: super::turning::Turning,
-    /// Start was pressed on what the list has no row for yet, and whether
-    /// behind the page.
-    waits: Option<bool>,
+    waits: Option<Waits>,
     /// The profile whose sign-in a Return on it opened, signed out then.
     signing: Option<String>,
     starts: Vec<Start>,
@@ -1127,18 +1136,24 @@ impl Viewer {
             card.refused(why);
             return view.request_frame();
         }
-        // Its folder was added a moment ago: Return waits for the list to
-        // have its row, and starts once it does.
-        if card.unlisted() {
-            card.begin("Starting…");
-            self.starting.waits = Some(behind);
+        let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
+        // Its folder was added a moment ago and has no row in the list yet, or
+        // its computer, just connected, has not said where its projects go:
+        // Return waits for that, and starts once it is there.
+        if card.untold(&world) {
+            card.wait();
+            let route = world.find(&card.aim.at).map(|there| there.route.clone());
+            self.starting.waits = Some(Waits { behind, since: Instant::now(), aim: card.aim.clone() });
+            if let Some(route) = route {
+                self.starting.known.ask_again(view, &card.aim.at, &route);
+            }
+            view.waker().wake_after(TELLING);
             view.request_frame();
             return;
         }
         if !card.starts() {
             return self.make_from_page(view);
         }
-        let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
         let mut orders = card.orders(&world);
         if orders.iter().any(|order| order.begins.is_none() && order.source.id.is_empty()) {
             return;
@@ -1375,17 +1390,7 @@ impl Viewer {
                 None => {}
             }
         }
-        if self.starting.card.as_ref().is_some_and(|card| !card.unlisted())
-            && let Some(behind) = self.starting.waits.take()
-        {
-            if let Some(card) = &mut self.starting.card {
-                card.go_ahead();
-            }
-            // Return was pressed before the list had it: it starts now.
-            if !self.hand_page(view, Some(behind)) {
-                self.start_card(view, behind);
-            }
-        }
+        self.tend_waits(view);
         self.go_with_page(view);
         let Some(bar) = &self.bar else { return };
         // A profile set up anew while the page is on it: the chip says what
@@ -1438,6 +1443,34 @@ impl Viewer {
         }
         self.new_work_in_front(view, false);
         self.starting.auto = self.starting.card.is_some();
+    }
+
+    /// Starts what Start was pressed on, once its computer has told what that
+    /// begins with. Where it does not, the page says so.
+    fn tend_waits(&mut self, view: View) {
+        let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
+        let Some(card) = &mut self.starting.card else { return };
+        let Some(Waits { behind, since, aim }) = &self.starting.waits else { return };
+        let (behind, at) = (*behind, &card.aim.at);
+        // A folder becomes the project it is in by itself. All else a person
+        // chose since, and nothing starts there without a press.
+        let same = (&aim.at, aim.kind) == (at, card.aim.kind) && (aim.on == card.aim.on || matches!(aim.on, On::Folder(_)));
+        let there = world.find(at).filter(|there| !there.off());
+        if same && there.is_some() && card.untold(&world) {
+            if since.elapsed() < TELLING && !self.starting.known.is_silent(at) {
+                return;
+            }
+            let called = world.called(at).to_owned();
+            card.refused(format!("{called} did not answer. Try again."));
+            self.starting.waits = None;
+            return view.request_frame();
+        }
+        card.go_ahead();
+        self.starting.waits = None;
+        if same && there.is_some() && !self.hand_page(view, Some(behind)) {
+            self.start_card(view, behind);
+        }
+        view.request_frame();
     }
 
     /// Takes what came in from the workers.

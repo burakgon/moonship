@@ -23,6 +23,7 @@ use crate::app::{
     talk::filed::{self, Look},
 };
 use std::cell::OnceCell;
+use std::collections::HashSet;
 
 /// So long what a computer told of its places holds for the next page, and
 /// what it told of its GitHub, which is asked over the internet.
@@ -40,6 +41,8 @@ pub(super) struct Known {
     /// The way each was asked over last, and when.
     asked: HashMap<(String, &'static str), (Connection, Instant)>,
     asking: Vec<(String, mpsc::Receiver<Told>)>,
+    /// Those that told no places when they were asked last.
+    silent: HashSet<String>,
     /// In place of the list of a computer that told none.
     blank: OnceCell<Bar>,
 }
@@ -142,14 +145,40 @@ impl Viewer {
                     }
                 }
                 Told::Repositories(Some(repositories)) => heard.repositories = Some(repositories),
-                Told::Places(None) | Told::Repositories(None) => {}
+                Told::Places(None) => drop(self.starting.known.silent.insert(name)),
+                Told::Repositories(None) => {}
             }
         }
         changed
     }
 }
 
+/// A window test holds the places back for as long as this file is there, as a
+/// slow connection does. With `none` in it none are told.
+#[cfg(debug_assertions)]
+fn held_back() -> bool {
+    let Some(gate) = std::env::var_os("MOONSHIP_TEST_PLACES_GATE") else { return false };
+    while let Ok(says) = std::fs::read(&gate) {
+        if says == b"none" {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
 impl Known {
+    /// Asks a computer once more that told no places.
+    pub(super) fn ask_again(&mut self, view: View, name: &str, route: &Connection) {
+        if self.silent.contains(name) {
+            self.ask(view, name, route, "places", Duration::ZERO);
+        }
+    }
+
+    pub(super) fn is_silent(&self, name: &str) -> bool {
+        self.silent.contains(name)
+    }
+
     /// Asks a computer for one of the two, unless it was over this way and
     /// not longer ago than `holds`.
     fn ask(&mut self, view: View, name: &str, route: &Connection, what: &'static str, holds: Duration) {
@@ -161,6 +190,8 @@ impl Known {
         let (way, waker) = (route.clone(), view.waker());
         let asking = std::thread::Builder::new().name("ask-places".into()).spawn(move || {
             let told = match what {
+                #[cfg(debug_assertions)]
+                "places" if held_back() => Told::Places(None),
                 "places" => Told::Places(projects::request(&way, &["places"]).ok().and_then(|body| Places::read(&body))),
                 _ => Told::Repositories(projects::request(&way, &["repositories", "--all"]).ok().and_then(|body| Repositories::read(&body))),
             };
@@ -169,6 +200,9 @@ impl Known {
             }
         });
         if asking.is_ok() {
+            if what == "places" {
+                self.silent.remove(name);
+            }
             self.asked.insert(of, (route.clone(), Instant::now()));
             self.asking.push((name.to_owned(), answer));
         }

@@ -65,11 +65,16 @@ pub(super) const AGENT: &str = "#!/bin/sh\ncase \"$1\" in -p|app-server) exit 0;
 
 /// A repository with one commit, and Claude Code and Codex installed.
 pub(super) fn orbit(host: &Client) -> App {
+    orbit_by(host, &mut host.command(&["app", "--control"]))
+}
+
+/// As [`orbit`], with the window begun this way.
+pub(super) fn orbit_by(host: &Client, app: &mut Command) -> App {
     install_in(host, ".local/bin/claude", AGENT);
     install_in(host, ".local/bin/codex", AGENT);
     github_fixture(host);
     git(host, &["commit", "-qm", "First", "--allow-empty"]);
-    let mut app = App::start(host, &["app", "--control"]);
+    let mut app = App::launch(app.env("PATH", format!("{}:/usr/bin:/bin", host.0.display())));
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
     app

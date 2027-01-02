@@ -326,6 +326,17 @@ impl Aim {
         }
     }
 
+    /// Whether it is known what is made, and not where: its computer has not
+    /// told its folders yet.
+    pub fn unplaced(&self, world: &World<'_>) -> bool {
+        let makes = match (self.kind, &self.on) {
+            (Kind::New, _) => self.own().is_none() && self.spelled().is_some(),
+            (Kind::Existing, On::Repository(_)) => true,
+            _ => false,
+        };
+        makes && self.slot(world).is_none()
+    }
+
     /// The folder above the one that is made, also where that has no name yet.
     pub fn parent(&self, world: &World<'_>) -> Option<String> {
         if let Some((parent, _)) = self.slot(world) {

@@ -4,7 +4,7 @@
 //! GitHub, by the setting Git has for that, and one of its hooks holds what is
 //! sent back for as long as a test needs.
 use super::shipping::repository;
-use super::starting::{ESCAPE, RETURN, choose_folder, git, half, half_is, list_rows, new_card, note_of, open_list, orbit, page_line, pick, place, press_row, signed_in, take, words};
+use super::starting::{ESCAPE, RETURN, choose_folder, git, half, half_is, list_rows, new_card, note_of, open_list, orbit, orbit_by, page_line, pick, place, press_row, signed_in, take, words};
 use super::*;
 
 /// Has chats on `host` as a person has them: Claude Code's stand-in is there
@@ -460,11 +460,14 @@ fn what_was_written_while_a_repository_is_cloned_is_there_when_it_came_and_when_
 
 /// A project of this computer goes to another one by its address. What Git
 /// has not got stays here and is said before; a file with a key in it goes
-/// along where its tick is set as the folder is trusted.
+/// along where its tick is set as the folder is trusted. Return may be pressed
+/// before that computer said where its projects go: it waits for that.
 #[test]
 fn what_stayed_behind_goes_along_with_the_yes_to_the_folder() {
     let pair = Pair::new();
-    let mut app = orbit(&pair.here);
+    let gate = pair.here.lab().join("places.held");
+    std::fs::write(&gate, "").unwrap();
+    let mut app = orbit_by(&pair.here, pair.here.command(&["app", "--control"]).env("MOONSHIP_TEST_PLACES_GATE", &gate));
     git(&pair.here, &["remote", "set-url", "origin", "https://github.com/charm/gum.git"]);
     std::fs::write(pair.here.0.join("Orbit/.gitignore"), ".env\n").unwrap();
     std::fs::write(pair.here.0.join("Orbit/.env"), "KEY=apricot\n").unwrap();
@@ -483,6 +486,15 @@ fn what_stayed_behind_goes_along_with_the_yes_to_the_folder() {
     pick(&mut app, "agent", "As a Chat");
     app.ask("commit Read the README");
     app.ask(RETURN);
+    until(|| start_says(&mut app) == "next Starting…");
+    // It says nothing, and is asked once more with the next press.
+    std::fs::write(&gate, "none").unwrap();
+    until(|| note_of(&mut app).is_some_and(|(_, says)| says == "studio did not answer. Try again."));
+    assert!(start_says(&mut app).starts_with("Clone"), "{}", app.scene());
+    std::fs::write(&gate, "").unwrap();
+    app.ask(RETURN);
+    until(|| start_says(&mut app) == "next Starting…");
+    std::fs::remove_file(&gate).unwrap();
     see(&mut app, "\ntalk-card tick-1 ");
     let there = pair.there.ok(&["projects", "list"]);
     let folder = std::path::PathBuf::from(there.split(r#""folder":""#).find(|part| part.contains("charm") || part.split('"').next().is_some_and(|folder| folder.ends_with("/gum") || folder.ends_with("/orbit"))).unwrap().split('"').next().unwrap());
