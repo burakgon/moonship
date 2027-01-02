@@ -2291,6 +2291,7 @@ Its folder is no longer there.	Klasörü artık yok.
 Shown as a chat, it rests by itself.	Sohbet olarak gösteriliyor; kendiliğinden dinlenir.
 Its conversation is gone.	Konuşması artık yok.
 %s is not installed any more.	%s artık kurulu değil.
+Its profile was removed.	Profili kaldırılmış.
 Its profile %s was removed.	%s profili kaldırılmış.
 Its profile %1$s cannot be read now: %2$s.	%1$s profili şu an okunamıyor: %2$s.
 Nothing is sent until it is there again, or until you continue with another agent.	Profil yeniden eklenene ya da başka bir ajanla devam edene kadar hiçbir şey gönderilmez.
@@ -2312,6 +2313,7 @@ Waking %s…	%s uyandırılıyor…
 %1$s did not wake: %2$s	%1$s uyanmadı: %2$s
 %s did not wake: Its conversation is gone.	%s uyanmadı: Konuşması artık yok.
 %1$s did not wake: %2$s is not installed any more.	%1$s uyanmadı: %2$s artık kurulu değil.
+%s did not wake: Its profile was removed.	%s uyanmadı: Profili kaldırılmış.
 %s did not wake: Its folder is no longer there.	%s uyanmadı: Klasörü artık yok.
 %s did not wake: It said nothing for a minute.	%s uyanmadı: Bir dakika boyunca hiçbir şey söylemedi.
 %s did not wake: It ended without a word.	%s uyanmadı: Hiçbir şey söylemeden kapandı.

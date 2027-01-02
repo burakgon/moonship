@@ -2292,6 +2292,7 @@
 "Shown as a chat, it rests by itself." = "Sohbet olarak gösteriliyor; kendiliğinden dinlenir.";
 "Its conversation is gone." = "Konuşması artık yok.";
 "%@ is not installed any more." = "%@ artık kurulu değil.";
+"Its profile was removed." = "Profili kaldırılmış.";
 "Its profile %@ was removed." = "%@ profili kaldırılmış.";
 "Its profile %1$@ cannot be read now: %2$@." = "%1$@ profili şu an okunamıyor: %2$@.";
 "Nothing is sent until it is there again, or until you continue with another agent." = "Profil yeniden eklenene ya da başka bir ajanla devam edene kadar hiçbir şey gönderilmez.";
@@ -2313,6 +2314,7 @@
 "%1$@ did not wake: %2$@" = "%1$@ uyanmadı: %2$@";
 "%@ did not wake: Its conversation is gone." = "%@ uyanmadı: Konuşması artık yok.";
 "%1$@ did not wake: %2$@ is not installed any more." = "%1$@ uyanmadı: %2$@ artık kurulu değil.";
+"%@ did not wake: Its profile was removed." = "%@ uyanmadı: Profili kaldırılmış.";
 "%@ did not wake: Its folder is no longer there." = "%@ uyanmadı: Klasörü artık yok.";
 "%@ did not wake: It said nothing for a minute." = "%@ uyanmadı: Bir dakika boyunca hiçbir şey söylemedi.";
 "%@ did not wake: It ended without a word." = "%@ uyanmadı: Hiçbir şey söylemeden kapandı.";
