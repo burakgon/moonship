@@ -522,11 +522,22 @@ pub fn goes_on_with(c: &Conversation, others: &[Elsewhere]) -> Option<(String, O
 /// be a copy of the other that a person made. Where the two folders share it by
 /// a link, or one of them has none by that name, it is one.
 pub fn two_of_one_name(agent: &str, id: &str, one: &Path, other: &Path) -> bool {
-    let record = |home: &Path| {
-        let read = (self::agent(agent)?.read)(home, &mut Memo::default(), Some(id));
-        read.into_iter().find(|c| c.id == id).map(|c| c.file)
-    };
-    !same(one, other) && record(one).zip(record(other)).is_some_and(|(one, other)| !same(&one, &other))
+    one_of_one_name(agent, id, one, other) == Some(false)
+}
+
+/// The same the other way round, whether they are one: none where one of the two
+/// folders has none by that name, or cannot be read now.
+pub fn one_of_one_name(agent: &str, id: &str, one: &Path, other: &Path) -> Option<bool> {
+    if same(one, other) {
+        return Some(true);
+    }
+    Some(same(&record(agent, id, one)?, &record(agent, id, other)?))
+}
+
+/// The file of what `agent` has by the name `id` in its folder `home`.
+fn record(agent: &str, id: &str, home: &Path) -> Option<PathBuf> {
+    let read = (self::agent(agent)?.read)(home, &mut Memo::default(), Some(id));
+    read.into_iter().find(|c| c.id == id).map(|c| c.file)
 }
 
 /// The accounts that have another conversation of `agent` by the name `id` than

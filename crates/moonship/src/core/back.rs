@@ -144,6 +144,19 @@ struct With<'a> {
 }
 
 impl With<'_> {
+    /// The folder in which `agent` has its own where it comes back through
+    /// `profile`. None where nobody can tell.
+    fn keeps(&self, agent: Agent, profile: &str) -> Option<PathBuf> {
+        let own = match self.profiles.known(profile) {
+            Some(profile) => profile.whole().ok().map(|()| profile.variables())?,
+            None if profile.is_empty() => Vec::new(),
+            None => return None,
+        };
+        let home = std::env::var("HOME").ok().map(|home| ("HOME".to_owned(), home));
+        let given = self.env.iter().filter_map(|pair| pair.split_once('=')).map(|(name, value)| (name.to_owned(), value.to_owned()));
+        crate::profiles::kept_by(agent, &home.into_iter().chain(given).chain(own).collect::<Vec<_>>())
+    }
+
     /// The record of the agent that slept in `old` of `owner`. One that was
     /// already laid down by a Keeper that is gone again is that one's, and is
     /// known by its conversation.
@@ -197,32 +210,70 @@ impl Talk {
     }
 }
 
-/// A conversation as a Terminal has it: whose it is, by the profile, and the
-/// command that opens it again. A copy of it in another account is another.
-type Talks = (String, Vec<String>);
+/// A conversation as a Terminal has it.
+#[derive(Debug, Clone)]
+struct Talks {
+    /// Its agent, none of a chat, and the name it has there.
+    agent: Option<Agent>,
+    id: String,
+    /// The profile it goes through, and the folder in which the agent keeps it,
+    /// where anybody can tell that.
+    profile: String,
+    home: Option<PathBuf>,
+}
+
+impl Talks {
+    /// The one that `command` opens, which Moonship trusts.
+    fn of(command: &[String], profile: &str, home: impl Fn(Agent) -> Option<PathBuf>) -> Option<Talks> {
+        let (agent, id) = match (crate::chat::opened_by(command), command) {
+            (Some(chat), _) => (None, chat),
+            (None, [agent, _, id, ..]) => (Some(Agent::offered(agent)?), id.as_str()),
+            _ => return None,
+        };
+        Some(Talks { agent, id: id.to_owned(), profile: profile.to_owned(), home: agent.and_then(home) })
+    }
+
+    /// Whether both have one name.
+    fn is_called(&self, other: &Talks) -> bool {
+        (self.agent, &self.id) == (other.agent, &other.id)
+    }
+
+    /// Whether both are one. Each account has its own by the same name, and one may
+    /// be a copy that a person made of the other: they are told apart by where they
+    /// are kept, and where that says nothing by what the profiles are called. A chat
+    /// is Moonship's own, whoever's agent speaks in it.
+    fn is(&self, other: &Talks) -> bool {
+        let slug = |talks: &Talks| talks.profile.split_once('@').map(|(_, slug)| slug.to_owned());
+        let kept = || crate::conversations::one_of_one_name(self.agent?.chat_name(), &self.id, self.home.as_deref()?, other.home.as_deref()?);
+        self.is_called(other) && (self.agent.is_none() || kept().unwrap_or_else(|| slug(self) == slug(other)))
+    }
+}
 
 /// That of Terminal `id` of `saved`, where it has one and no other beside it.
-fn talks(saved: &Layout, id: u32) -> Option<Talks> {
-    let mut all = saved.resumes(id).filter(|told| told.uid == sys::uid()).filter_map(|told| resume::trusted(&told.argv));
+/// `keeps` tells in which folder an agent has its own that goes through a profile.
+fn talks(saved: &Layout, id: u32, keeps: impl Fn(Agent, &str) -> Option<PathBuf>) -> Option<Talks> {
+    let profile = saved.profile(id);
+    let told = saved.resumes(id).filter(|told| told.uid == sys::uid()).filter_map(|told| resume::trusted(&told.argv));
+    let mut all = told.filter_map(|command| Talks::of(&command, profile, |agent| keeps(agent, profile)));
     let one = all.next()?;
-    all.all(|other| other == one).then(|| (saved.profile(id).to_owned(), one))
+    all.all(|other| other.is_called(&one)).then_some(one)
 }
 
 /// Those of `sessions` that are not to come back, as their conversation is `open`
 /// here or comes back with another session: two agents in one would write into
 /// each other's words (ADR-0093). The latest session has it. Where its file is
 /// damaged, and need not say then whom it took it from, the one before has it.
-fn twice<'a>(sessions: impl DoubleEndedIterator<Item = &'a restore::Saved> + Clone, mut open: BTreeSet<Talks>) -> BTreeSet<Was> {
+fn twice<'a>(sessions: impl DoubleEndedIterator<Item = &'a restore::Saved> + Clone, mut open: Vec<Talks>, keeps: impl Fn(Agent, &str) -> Option<PathBuf>) -> BTreeSet<Was> {
     let mut twice = BTreeSet::new();
     let mut earlier = sessions;
     while let Some(saved) = earlier.next_back() {
-        let was = |(profile, command): &Talks| {
+        let was = |own: &Talks| {
             // Nor need it say whose it is.
-            let same = |(of, there): Talks| there == *command && (of == *profile || profile.is_empty());
-            earlier.clone().any(|one| one.layout.terminals().into_iter().any(|id| talks(&one.layout, id).is_some_and(same)))
+            let same = |there: Talks| there.is(own) || own.profile.is_empty() && there.is_called(own);
+            earlier.clone().any(|one| one.layout.terminals().into_iter().any(|id| talks(&one.layout, id, &keeps).is_some_and(same)))
         };
-        let (again, own): (Vec<_>, Vec<_>) = saved.layout.terminals().into_iter().filter_map(|id| Some((id, talks(&saved.layout, id)?)))
-            .partition(|(_, talks)| open.contains(talks) || !saved.whole && was(talks));
+        let (again, own): (Vec<_>, Vec<_>) = saved.layout.terminals().into_iter().filter_map(|id| Some((id, talks(&saved.layout, id, &keeps)?)))
+            .partition(|(_, talks)| open.iter().any(|open| open.is(talks)) || !saved.whole && was(talks));
         twice.extend(again.into_iter().map(|(id, _)| (saved.owner, id)));
         open.extend(own.into_iter().map(|(_, talks)| talks));
     }
@@ -573,21 +624,24 @@ impl Core {
     /// The conversations that are open here: in each an agent runs or sleeps. One
     /// that ended has none open any more, though its way back is kept for a moment
     /// yet: a tab of before that were left out for it would be nowhere.
-    fn open_now(&self) -> BTreeSet<Talks> {
+    fn open_now(&self, with: &With) -> Vec<Talks> {
         let runs = |pid: Pid, told: &Resume| told.uid == sys::uid() && sys::process(pid).is_some_and(|process| process.started == told.started);
         let found: Vec<(u32, Pid, Resume)> = self.claudes_kept().collect();
-        let mut open = BTreeSet::new();
+        let mut open = Vec::new();
         for (&id, t) in &self.terminals {
-            let ways: Vec<Vec<String>> = match &t.rest.sleeper {
-                Some(sleeper) => vec![sleeper.command.clone()],
-                None => {
-                    let back = self.returned.get(&id).filter(|_| goes_on(t)).map(|returned| &returned.resume);
-                    let found = found.iter().filter(|(there, ..)| *there == id).map(|(_, pid, told)| (*pid, told));
-                    let told = self.layout.resumes_by(id).chain(found).filter(|(pid, told)| runs(*pid, told)).map(|(_, told)| told);
-                    back.into_iter().chain(told).filter_map(|told| resume::trusted(&told.argv)).collect()
-                }
-            };
-            open.extend(ways.into_iter().map(|command| (self.layout.profile(id).to_owned(), command)));
+            let profile = self.layout.profile(id);
+            if let Some(sleeper) = &t.rest.sleeper {
+                open.extend(Talks::of(&sleeper.command, profile, |_| sleeper.keeps()));
+                continue;
+            }
+            if let Some(returned) = self.returned.get(&id).filter(|_| goes_on(t)) {
+                open.extend(resume::trusted(&returned.resume.argv).and_then(|command| Talks::of(&command, profile, |agent| with.keeps(agent, profile))));
+            }
+            let found = found.iter().filter(|(there, ..)| *there == id).map(|(_, pid, told)| (*pid, told));
+            for (pid, told) in self.layout.resumes_by(id).chain(found).filter(|(pid, told)| runs(*pid, told)) {
+                let Some(command) = resume::trusted(&told.argv) else { continue };
+                open.extend(Talks::of(&command, profile, |agent| crate::profiles::kept_by_program(agent, pid)));
+            }
         }
         open
     }
@@ -658,7 +712,7 @@ impl Core {
         // What the Keeper has until all of them are there.
         let before = self.layout_alone();
         let (mut came, mut over, mut waiting) = (BTreeMap::new(), Vec::new(), Vec::new());
-        let twice = twice(sessions.iter().filter(|session| !session.lives).map(|session| &session.saved), self.open_now());
+        let twice = twice(sessions.iter().filter(|session| !session.lives).map(|session| &session.saved), self.open_now(&with), |agent, profile| with.keeps(agent, profile));
         self.opens = Some(Vec::new());
         // The latest first: what of an earlier one was not back by then comes
         // behind what was, as it would have there.
@@ -968,8 +1022,8 @@ mod tests {
     /// Those of `sessions`, the oldest first, that do not come back while `open` is
     /// here: each by the number of its Keeper and its own.
     fn not_back(sessions: &[restore::Saved], open: &[(&str, u32)]) -> Vec<(u32, u32)> {
-        let open = open.iter().map(|(profile, figure)| (profile.to_string(), vec!["claude".into(), "--resume".into(), format!("00000000-0000-4000-8000-{figure:012}")])).collect();
-        twice(sessions.iter(), open).into_iter().map(|((pid, _), id)| (pid, id)).collect()
+        let open = open.iter().map(|(profile, figure)| Talks { agent: Some(Agent::Claude), id: format!("00000000-0000-4000-8000-{figure:012}"), profile: profile.to_string(), home: None }).collect();
+        twice(sessions.iter(), open, |_, _| None).into_iter().map(|((pid, _), id)| (pid, id)).collect()
     }
 
     #[test]
@@ -984,6 +1038,26 @@ mod tests {
         let other = session(60, true, &[(1, "claude@work", 7)]);
         assert!(not_back(&[first.clone(), other.clone()], &[]).is_empty());
         assert_eq!(not_back(&[first, other], &[("claude@work", 7)]), [(60, 1)]);
+    }
+
+    /// An agent may be set up, or started with words of its own.
+    #[test]
+    fn a_conversation_is_one_however_its_agent_was_started() {
+        let id = "00000000-0000-4000-8000-000000000007";
+        let talks = |profile: &str, command: &[&str]| Talks::of(&command.iter().map(|word| word.to_string()).collect::<Vec<_>>(), profile, |_| None).unwrap();
+        let chat = ["moonship", "chat", "--open", "0123456789abcdef0123456789abcdef"];
+        let each = [
+            vec![talks("", &["claude", "--resume", id]), talks("claude", &["claude", "--resume", id])],
+            vec![talks("claude@work", &["claude", "--resume", id])],
+            vec![talks("", &["codex", "resume", id]), talks("codex", &["codex", "resume", id, "--no-daemon"])],
+            vec![talks("", &["pi", "--session", id]), talks("pi", &["pi", "--session", id, "--no-tools"])],
+            vec![talks("", &chat), talks("claude@work", &chat)],
+        ];
+        for (at, one) in each.iter().enumerate() {
+            for (other_at, other) in each.iter().enumerate() {
+                assert!(one.iter().all(|one| other.iter().all(|other| one.is(other) == (at == other_at))), "{one:?} {other:?}");
+            }
+        }
     }
 
     /// The power went while tabs came back, and the file of who took them in is

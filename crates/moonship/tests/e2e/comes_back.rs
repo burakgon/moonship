@@ -374,6 +374,72 @@ fn a_conversation_that_was_opened_by_hand_and_is_over_there_comes_back() {
     assert_eq!(ms.ok(&["restore"]).lines().count(), 1, "{}", ms.ok(&["layout"]));
 }
 
+/// Typed at a prompt before the restart, and resumed since as the person has the
+/// agent set up, or the other way round: of one account it is one conversation,
+/// whatever its profile is called. Of two accounts that have one by the same name,
+/// as where a person took a copy of it along, it is two, also where the other
+/// account is known by a variable alone.
+#[test]
+fn a_conversation_is_known_by_its_account_whichever_profile_opened_it() {
+    const ONE_HAS_IT: &str = "3d0c9e52-7a41-4f6b-9b1e-5c2d8e7f6a10";
+    let ms = Moonship::with_agents();
+    let homes = ["home/.claude", "home/work"].map(|home| ms.dir.join(home));
+    for (home, id) in [(&homes[0], CONVERSATION), (&homes[1], CONVERSATION), (&homes[1], ONE_HAS_IT)] {
+        let at = ms.dir.display().to_string();
+        let folder = home.join("projects").join(at.replace(|letter: char| !letter.is_ascii_alphanumeric(), "-"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(format!("{id}.jsonl")), format!(r#"{{"type":"user","uuid":"u1","timestamp":"2026-12-17T10:00:00.000Z","cwd":{at:?},"sessionId":"{id}","message":{{"role":"user","content":"Hello"}}}}"#) + "\n").unwrap();
+    }
+    let file = ms.dir.join("config/profiles");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, format!("[claude]\nenvironment = NOTE=mine\n\n[claude@work]\nhome = {}\n", homes[1].display())).unwrap();
+    write_program(&ms.dir.join("bin/claude"), PROFILED.as_bytes());
+    /// As a person opens it: through a profile, or at the prompt of a shell, as it
+    /// is or with the other account's folder in a variable.
+    #[derive(Clone, Copy, Debug)]
+    enum By {
+        Profile(&'static str),
+        Prompt,
+        Variable,
+    }
+    let opens = |by: By, id: &str| {
+        let shell = match by {
+            By::Profile(profile) => ms.open(&[profile, "--resume", id]),
+            By::Prompt | By::Variable => {
+                let shell = ms.open(&["sh", "-i"]);
+                let there = if matches!(by, By::Variable) { format!("CLAUDE_CONFIG_DIR={} ", homes[1].display()) } else { String::new() };
+                ms.ok(&["write", &shell, &format!("{there}claude --resume {id}\r")]);
+                shell
+            }
+        };
+        ms.wait_for_screen(&shell, |rows| rows.iter().any(|line| line.starts_with("reported")));
+    };
+    let mut wrong = Vec::new();
+    for (before, since, id, wanted) in [
+        (By::Prompt, By::Profile("claude"), CONVERSATION, 0),
+        (By::Profile("claude"), By::Prompt, CONVERSATION, 0),
+        (By::Profile("claude@work"), By::Variable, CONVERSATION, 0),
+        (By::Prompt, By::Profile("claude@work"), CONVERSATION, 1),
+        (By::Prompt, By::Variable, CONVERSATION, 1),
+        // The person's shell says where it is, each time.
+        (By::Variable, By::Variable, ONE_HAS_IT, 0),
+    ] {
+        opens(before, id);
+        assert!(comes(|| kept_of(&ms).contains(id)));
+        ms.reboot();
+        opens(since, id);
+        let came = ms.ok(&["restore"]).lines().count();
+        if came != wanted {
+            wrong.push(format!("{before:?}, since {since:?}: {came} of {wanted}"));
+        }
+        for tab in ms.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")) {
+            ms.ok(&["close", tab]);
+        }
+        assert!(comes(|| !kept_of(&ms).contains(id)));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// What the file of the tabs says now.
 fn kept_of(ms: &Moonship) -> String {
     String::from_utf8_lossy(&fs::read(ms.dir.join("state/restore")).unwrap_or_default()).into_owned()
