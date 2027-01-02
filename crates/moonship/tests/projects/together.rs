@@ -1242,7 +1242,9 @@ fn what_a_deletion_kept_before_it_was_cut_off_is_told_by_the_next() {
     for folder in [&web, &server] {
         fs::write(folder.join("draft"), "half\n").unwrap();
     }
-    two.cut_off(&row, &two.web, || says(&two.server, &["worktree", "list", "--porcelain"]).matches("worktree ").count() == 1);
+    // Git's own list lacks it for a moment already as its folder gets another
+    // name: what Git keeps of it is written anew for that.
+    two.cut_off(&row, &two.web, || fs::read_dir(two.server.join(".git/worktrees")).map_or(true, |mut all| all.next().is_none()));
     let seen = two.host.ok(&["projects", "delete", &row]);
     assert!(seen.contains(r#""uncommitted":1"#) && !seen.contains(r#""name":"server""#), "{seen}");
     assert_eq!(fs::read_to_string(web.join("draft")).unwrap(), "half\n");
