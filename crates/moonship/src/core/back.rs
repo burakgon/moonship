@@ -580,8 +580,9 @@ impl Core {
         }
         let Some(path) = &self.restore_path else { return };
         let bytes = restore::encode(self.owner, &saved, &self.projects.temps_of(&temps), &self.back.took, &self.back.tried);
-        // Nothing of what waits is moved for a file that would say nothing.
-        let nothing = self.kept.is_empty() && self.back.took.is_empty() && saved.terminals().is_empty();
+        // Nothing of what waits is moved for a file that would say nothing. Where
+        // it was already, this one says whose the place is.
+        let nothing = self.kept.is_empty() && self.back.took.is_empty() && saved.terminals().is_empty() && !waits::nobodys(path);
         if bytes == self.kept || nothing {
             self.memory_changed |= !nothing && std::mem::take(&mut self.back.unsaid);
             return self.kept_again();

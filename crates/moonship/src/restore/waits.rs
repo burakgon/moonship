@@ -281,6 +281,13 @@ pub fn make_way(path: &Path, mine: Owner) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether the file at `path` was put where it waits and nothing took its place,
+/// as where the Keeper that runs has a list and no tab. What was flushed last is
+/// another's yet, and nobody says which of those that wait are to go.
+pub fn nobodys(path: &Path) -> bool {
+    beside(path, WAITS).is_dir() && !path.exists()
+}
+
 /// Puts what is another's than the Keeper `mine`'s where it waits, whole and on
 /// the disk, and says whether its file is at `path` too: until something takes
 /// its place.
@@ -366,7 +373,9 @@ pub fn give_up(path: &Path, damaged: &[PathBuf]) -> Vec<PathBuf> {
 /// Takes the sessions away that are back: each whose Terminals are all named in
 /// what the file at `path` says it took in, as it is on the disk for sure. What
 /// stands beside that is flushed before, as it has what was theirs. One that was
-/// damaged in part is kept beside.
+/// damaged in part is kept beside. Where no file is at `path`, as its Keeper has
+/// no tab to keep, all of them stay: what was flushed last is then of one of them,
+/// and has what was closed there since.
 pub(super) fn clear(path: &Path) {
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let folders = folders(path).unwrap_or_default();
@@ -374,6 +383,9 @@ pub(super) fn clear(path: &Path) {
         return;
     }
     let Found::Saved(own) = look(&beside(path, FLUSHED)) else { return };
+    if !owner_at(path).is_ok_and(|owner| owner == own.owner) {
+        return;
+    }
     let sure = |kept: &Kept| match flush_file(&kept.beside(path)) {
         Err(e) => e.kind() == io::ErrorKind::NotFound,
         Ok(()) => true,
@@ -500,6 +512,37 @@ mod tests {
         flush(&path, says_all).unwrap();
         clear(&path);
         assert_eq!(beside_it(&path), ["restore", "restore.flushed"]);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// A person closes the last tabs and restarts at once: what was flushed last has
+    /// them yet, or those of one before it where nothing of that one ever was. The
+    /// next Keeper has a list, and no tab.
+    #[test]
+    fn what_was_closed_in_the_last_second_stays_closed_behind_one_that_keeps_no_tab() {
+        let path = lab("closed");
+        let list = Kept::List.beside(&path);
+        for took in [&[][..], &[(LONG_AGO, &[1, 2][..])]] {
+            write(&path, &tabs(took.first().map_or(BEFORE, |(owner, _)| *owner), &[1, 2], &[])).unwrap();
+            flush(&path, says_all).unwrap();
+            for ids in [&[1, 2][..], &[]] {
+                super::write(&path, BEFORE, &path, &tabs(BEFORE, ids, took)).unwrap();
+            }
+            for owner in [MINE, LATER] {
+                assert_eq!(told(&path), []);
+                super::write(&path, owner, &list, b"mine").unwrap();
+                clear(&path);
+                assert!(!path.exists());
+                assert_eq!(told(&path), [], "{took:?}");
+            }
+            // With the first tab of its own nothing of them is left.
+            super::write(&path, LATER, &path, &tabs(LATER, &[1], took)).unwrap();
+            flush(&path, says_all).unwrap();
+            clear(&path);
+            assert_eq!(beside_it(&path), ["list", "restore", "restore.flushed"], "{took:?}");
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        }
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

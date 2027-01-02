@@ -666,6 +666,8 @@ impl Core {
                 None => {
                     self.list.write();
                     self.flush_kept();
+                    // For the first of them the tabs of before made way.
+                    self.restore_changed |= self.kept.is_empty();
                 }
             }
         }

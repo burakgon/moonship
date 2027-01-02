@@ -182,6 +182,39 @@ fn a_file_of_the_tabs_that_is_gone_is_written_again_and_costs_no_tab() {
     assert_eq!(ms.ok(&["layout"]).lines().filter(|line| line.starts_with("split ")).count(), 1);
 }
 
+/// A person closes their last tab and restarts within the second. What was flushed
+/// last has it yet, and the next Keeper has a notification and no tab: for that
+/// the file goes aside that alone says the tab is closed, and the Core may end then.
+#[test]
+fn a_last_tab_closed_in_the_second_before_a_restart_stays_closed() {
+    let ms = Moonship::new();
+    let state = ms.dir.join("state");
+    let [file, flushed, waits] = ["restore", "restore.flushed", "restore.waits"].map(|name| state.join(name));
+    let id = ms.open(&["cat"]);
+    ms.ok(&["layout"]);
+    let open = fs::read(&file).unwrap();
+    ms.ok(&["close", &id]);
+    ms.ok(&["layout"]);
+    ms.reboot();
+    let closed = fs::read(&file).unwrap();
+    ms.ok(&["list", "notify", "tasks", "Nightly tests ran"]);
+    assert!(comes(|| state.join("notifications").exists() && !waits.exists() && fs::read(&file).is_ok_and(|own| own != closed)));
+    ms.reboot();
+    // As it ends once the file has gone aside and nothing else has happened.
+    let pid = u32::from_le_bytes(*closed[5..].first_chunk().unwrap());
+    let started = u64::from_le_bytes(*closed[9..].first_chunk().unwrap());
+    let folder = waits.join(format!("{started:020}-{pid}"));
+    fs::create_dir_all(&folder).unwrap();
+    fs::remove_file(&file).unwrap();
+    fs::remove_file(&flushed).unwrap();
+    for (at, says) in [(folder.join("restore"), &closed), (folder.join("restore.flushed"), &open), (flushed, &open)] {
+        fs::write(at, says).unwrap();
+    }
+    assert_eq!(ms.ok(&["restore"]), "");
+    assert!(comes(|| !waits.exists()));
+    assert_eq!((ms.ok(&["restore"]), ms.ok(&["layout"])), (String::new(), String::new()));
+}
+
 #[test]
 fn every_accepted_split_can_come_back_after_a_restart() {
     let ms = Moonship::new();
