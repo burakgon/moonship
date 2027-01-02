@@ -300,6 +300,7 @@ fn looks(dice: &mut Dice, bar: &mut Bar) {
     });
     reached("marks", bar.marks(&DARK).len());
     drop(bar.over(&DARK));
+    reached("plain windows", usize::from(bar.describe().contains("start-plain ")));
     reached("rows drawn", bar.describe().lines().filter(|line| ["workspace ", "agent ", "helper ", "heading ", "temp ", "tab "].iter().any(|kind| line.starts_with(kind))).count());
     for _ in 0..1 + dice.below(8) {
         let at = (dice.below(size.0 + 40) as f64 - 20., dice.below(size.1 + 40) as f64 - 20.);
@@ -350,8 +351,10 @@ fn looks(dice: &mut Dice, bar: &mut Bar) {
 
 #[test]
 fn nothing_its_core_or_a_computer_tells_ends_the_window() {
-    plays("the list", &["sidebars", "facts", "lists taken", "rows drawn", "names placed"], |dice| {
+    plays("the list", &["sidebars", "facts", "lists taken", "rows drawn", "names placed", "plain windows"], |dice| {
         let mut bar = Bar::new(Shared::default());
+        // One that ended twice as it opened is told the same things as any other.
+        (bar.plain, bar.anew) = (dice.one_in(3), dice.one_in(2));
         for _ in 0..1 + dice.below(5) {
             match dice.below(4) {
                 0 => {
