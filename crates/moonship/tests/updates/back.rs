@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 const NEXT: &str = "99.0.0";
 /// How long this lab's Moonship waits for a version to come up, in
-/// milliseconds, in place of a minute.
-const MINUTE: &str = "4000";
+/// milliseconds, in place of a minute. A Mac looks through each program it does
+/// not know before that runs, one after the other, and here many come at once.
+const MINUTE: &str = if cfg!(target_os = "macos") { "20000" } else { "4000" };
 /// The same where its window says first what is the matter, which it does not
 /// in the first seconds: a minute as it is, as nobody waits for its end.
 const LONGER: &str = "60000";
