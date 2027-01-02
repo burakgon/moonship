@@ -72,6 +72,33 @@ fn one_bad_item_does_not_replace_a_good_flushed_copy() {
     assert_eq!(restored.lines().count(), 2, "both copies replaced: {overwritten}, {} bytes left", fs::metadata(path).unwrap().len());
 }
 
+/// A disk can have the length of a file before it has all that is in it: the
+/// power went, and of the last file of the tabs only its beginning is there. A
+/// Core puts what it finds on the disk as it begins, before anybody asks for the
+/// tabs: never in the place of what was there for sure.
+#[test]
+fn a_file_of_the_tabs_of_which_only_the_beginning_is_there_costs_no_tab_and_no_name() {
+    let ms = saved_pair();
+    let (path, flushed) = (ms.dir.join("state/restore"), ms.dir.join("state/restore.flushed"));
+    for part in [0, 2, 5, 7] {
+        ms.ok(&["restore"]);
+        let whole = || fs::read(&path).unwrap_or_default();
+        assert!(comes(|| whole().windows(11).any(|word| word == b"second pane") && fs::read(&flushed).is_ok_and(|flushed| flushed == whole())));
+        ms.reboot();
+        let mut left = whole();
+        let at = 5 + (left.len() - 5) * part / 8;
+        left[at..].fill(0);
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, &left).unwrap();
+        ms.ok(&["layout"]);
+        // Longer than it takes to put there what it finds.
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(ms.ok(&["restore"]).lines().count(), 2, "{at} of {} bytes", left.len());
+        let stands = with_names(&ms);
+        assert!(stands.starts_with("split ") && stands.contains("second pane"), "{at} of {} bytes: {stands}", left.len());
+    }
+}
+
 /// The file itself is gone, empty or damaged while its Terminals run: the next
 /// Core writes it once more, and a restart after that costs none of them. Where
 /// it is gone as the computer starts, what was flushed last is there.

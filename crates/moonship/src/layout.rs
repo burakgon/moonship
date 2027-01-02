@@ -1348,6 +1348,31 @@ impl Layout {
         }
     }
 
+    /// Takes in the Terminals `ids` of `other`, which this one lacks, with all
+    /// that comes back of each after a reboot. They come after every row there
+    /// is, and the user looks at what they looked at.
+    pub fn take_over(&mut self, other: &Layout, ids: &BTreeSet<u32>) {
+        fn those<T: Clone>(all: &BTreeMap<u32, T>, ids: &BTreeSet<u32>) -> Vec<(u32, T)> {
+            all.iter().filter(|(id, _)| ids.contains(id)).map(|(id, of)| (*id, of.clone())).collect()
+        }
+        let focus = self.focus;
+        self.restore(other.clone(), &ids.iter().map(|id| (*id, *id)).collect());
+        self.focus = focus;
+        self.unseen.extend(other.unseen.intersection(ids));
+        self.folders.extend(those(&other.folders, ids));
+        self.workspaces.extend(those(&other.workspaces, ids));
+        self.resumes.extend(those(&other.resumes, ids));
+        self.since.extend(those(&other.since, ids));
+        self.profiles.extend(those(&other.profiles, ids));
+        self.extras.extend(those(&other.extras, ids));
+    }
+
+    /// Whether anything is known of Terminal `id` by which a person knows it
+    /// again: more than that there was one.
+    pub fn tells_of(&self, id: u32) -> bool {
+        self.names.contains_key(&id) || self.folders.contains_key(&id) || self.workspaces.contains_key(&id) || self.resumes.contains_key(&id)
+    }
+
     /// The layout as bytes, for the Keeper to hold and the App to read.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();

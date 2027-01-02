@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 
 use crate::fall;
 use crate::layout::Layout;
+use crate::notifications::Notices;
+use crate::rows::Rows;
 use crate::wire::{Reader, Writer};
 
 /// The Keeper whose Terminals a file tells of: its process number, and when
@@ -159,14 +161,24 @@ pub fn decode(bytes: &[u8]) -> Option<Saved> {
     }
     let owner = (r.u32()?, r.u64()?);
     // Where it ends in the middle of the layout, that is read up to there.
-    let (layout, whole) = match r.bytes() {
+    let (mut layout, mut whole) = match r.bytes() {
         Some(layout) => Layout::read(layout)?,
         None => (Layout::read(r.0)?.0, false),
     };
+    // No Terminal has this number: here the disk has nothing of what follows.
+    if layout.contains(0) {
+        layout.remove(0);
+        whole = false;
+    }
     let temps = r.bytes().unwrap_or_default().to_vec();
     let took = read_took(&mut r).unwrap_or_default();
     let tried = read_each(&mut r).unwrap_or_default();
     Some(Saved { owner, layout, temps, took, tried, whole: whole && len == body.len() })
+}
+
+/// Whether they say all that such a file has to, and nothing was left out.
+fn says_all(bytes: &[u8]) -> bool {
+    decode(bytes).is_some_and(|saved| saved.whole)
 }
 
 /// What the file at `path` tells, if anything.
@@ -178,9 +190,9 @@ pub fn read(path: &Path) -> Option<Saved> {
 }
 
 /// What is found at `path`. Of a file that is gone, that a power cut left empty
-/// or short, or that is damaged, what was flushed last where that has more. One
-/// of a later version is not read, and no older one in its place, which has
-/// what was closed since.
+/// or short, or that is damaged, what was flushed last, with what the file says
+/// of tabs that came since. One of a later version is not read, and no older one
+/// in its place, which has what was closed since.
 pub fn look(path: &Path) -> Found {
     // It can be all there is: while the system does not hand that out, nothing
     // else here says that there is none.
@@ -202,18 +214,32 @@ pub fn look(path: &Path) -> Found {
     if let Some(saved) = read.as_ref().filter(|saved| saved.whole) {
         return Found::Saved(Box::new(saved.clone()));
     }
-    let tabs = |saved: &Saved| (saved.layout.terminals().len(), saved.whole);
     // What is damaged before its first tab says nothing of how many there were.
     // And what was flushed last can be of the Keeper before, which waits for
     // itself: it goes before no tab of this one.
     let (last, shut) = flushed().map_or_else(|why| (None, Some(why)), |saved| (saved, None));
     let says = read.into_iter().chain(last).filter(|saved| saved.whole || !saved.layout.terminals().is_empty());
-    match (says.reduce(|a, b| if a.owner == b.owner && tabs(&b) > tabs(&a) { b } else { a }), here, shut) {
+    match (says.reduce(|here, last| if here.owner == last.owner { of_both(here, last) } else { here }), here, shut) {
         (Some(saved), ..) => Found::Saved(Box::new(saved)),
         (None, Err(why), _) | (None, Ok(_), Some(why)) => Found::Unread(why),
         (None, Ok(bytes), None) if bytes.iter().all(|byte| *byte == 0) => Found::Nothing,
         (None, Ok(_), None) => Found::Damaged,
     }
+}
+
+/// What is left of a file that is damaged, `here`, and what of it was flushed
+/// `last`, of one Keeper. That has all of each tab it names. The file may have
+/// the number of each alone, which stands at its beginning, and more of them: of
+/// a tab that only that one has, something must be known.
+fn of_both(here: Saved, last: Saved) -> Saved {
+    let tabs = |saved: &Saved| saved.layout.terminals().len();
+    let (mut most, other) = if last.whole || tabs(&last) > tabs(&here) { (last, here) } else { (here, last) };
+    let since: BTreeSet<u32> = other.layout.terminals().into_iter().filter(|id| !most.layout.contains(*id) && other.layout.tells_of(*id)).collect();
+    if !since.is_empty() {
+        most.layout.take_over(&other.layout, &since);
+        most.whole = false;
+    }
+    most
 }
 
 /// How a file that is kept beside this one reads.
@@ -348,6 +374,10 @@ pub(crate) fn rename(partial: &Path, path: &Path) -> io::Result<()> {
 
 pub(crate) fn flush_file(path: &Path) -> io::Result<()> {
     fall::step("flush", path)?;
+    to_disk(path)
+}
+
+fn to_disk(path: &Path) -> io::Result<()> {
     #[cfg(test)]
     if steps::took("flush", path) {
         return Ok(());
@@ -391,15 +421,18 @@ fn put(path: &Path, bytes: &[u8], place: impl FnOnce(&Path, &Path) -> io::Result
 /// was written: what is written anew is another.
 type Sure = BTreeMap<PathBuf, (u64, i64, i64)>;
 
+/// Tells whether the bytes of a file say all that one of its kind has to.
+type Whole = fn(&[u8]) -> bool;
+
 /// Puts a file there is on the disk itself, once.
-fn flush_once(path: &Path, sure: &mut Sure) -> io::Result<()> {
+fn flush_once(path: &Path, says_all: Whole, sure: &mut Sure) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt as _;
     let is = match path.metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         meta => meta.map(|meta| (meta.ino(), meta.mtime(), meta.mtime_nsec()))?,
     };
     if sure.get(path) != Some(&is) {
-        match flush(path) {
+        match flush(path, says_all) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             flushed => flushed?,
         }
@@ -409,21 +442,21 @@ fn flush_once(path: &Path, sure: &mut Sure) -> io::Result<()> {
 }
 
 /// Puts the file, as it is now, on the disk itself. Until then a power cut
-/// leaves the one before it, or on some file systems an empty one in its
-/// place: so what is there for sure has a second name, which `read` goes by
-/// then, and which such an empty one never takes.
-fn flush(path: &Path) -> io::Result<()> {
+/// leaves the one before it, or on some file systems one in its place that is
+/// empty or as long as it was and no more than begun: so what is there for sure
+/// has a second name, which `read` goes by then. One that does not say all by
+/// `says_all` never takes that from the one that did: a Core finds such a file
+/// as it begins, and flushes it before anybody asked what is in it.
+fn flush(path: &Path, says_all: Whole) -> io::Result<()> {
     // The very file: the next write puts another in its place.
     let sure = beside(path, FLUSHING);
     let _ = std::fs::remove_file(&sure);
     std::fs::hard_link(path, &sure)?;
-    if !held(&sure).is_ok_and(|bytes| bytes.is_some_and(|bytes| whole(&bytes))) {
-        return std::fs::remove_file(&sure);
-    }
-    let flushed = std::fs::File::open(&sure).and_then(|file| file.sync_all()).and_then(|()| std::fs::rename(&sure, beside(path, FLUSHED)));
+    let all = held(&sure).is_ok_and(|bytes| bytes.is_some_and(|bytes| says_all(&bytes)));
+    let named = to_disk(&sure).and_then(|()| if all { std::fs::rename(&sure, beside(path, FLUSHED)) } else { Ok(()) });
     // Two names of one file are not renamed over each other.
     let _ = std::fs::remove_file(&sure);
-    flushed?;
+    named?;
     flush_folder(path)
 }
 
@@ -439,9 +472,13 @@ impl Flusher {
         let mut sure = BTreeMap::new();
         let this = Flusher::every(FLUSH, move || {
             // What is beside it first: that one says that they are back.
-            let files = [waits::Kept::List.beside(&path), waits::Kept::Notifications.beside(&path), path.clone()];
+            let files: [(PathBuf, Whole); 3] = [
+                (waits::Kept::List.beside(&path), |bytes| Rows::decode(bytes).is_some_and(|(_, whole)| whole)),
+                (waits::Kept::Notifications.beside(&path), |bytes| Notices::decode(bytes).is_some_and(|(.., whole)| whole)),
+                (path.clone(), says_all),
+            ];
             // Each of them, whatever becomes of the others.
-            let flushed = files.map(|file| flush_once(&file, &mut sure)).into_iter().collect::<io::Result<()>>().map_err(|e| e.to_string());
+            let flushed = files.map(|(file, says_all)| flush_once(&file, says_all, &mut sure)).into_iter().collect::<io::Result<()>>().map_err(|e| e.to_string());
             // Said once, however often it is tried.
             if let Err(why) = flushed.as_ref().map_err(|why| why.as_str())
                 && told.as_deref() != Some(why)
@@ -543,6 +580,7 @@ pub(crate) mod steps {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Resume;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -571,18 +609,19 @@ mod tests {
         let dir = folder("cut");
         let path = dir.join("restore");
         write(&path, &tabs(&[1, 2])).unwrap();
-        flush(&path).unwrap();
+        flush(&path, says_all).unwrap();
         // Twice the same file, as after a start with nothing changed.
-        flush(&path).unwrap();
+        flush(&path, says_all).unwrap();
         let later = tabs(&[1, 2, 3]);
         write(&path, &later).unwrap();
         assert_eq!(told(&path), Some(vec![1, 2, 3]));
-        // One that lacks its last byte alone still has more than that.
-        for (left, there) in [(&b""[..], 2), (&later[..3], 2), (&later[..later.len() - 1], 3), (&vec![0; later.len()], 2)] {
+        // One that lacks its last byte alone still says that there was a third,
+        // and nothing else of it.
+        for (left, there) in [(&b""[..], 2), (&later[..3], 2), (&later[..later.len() - 1], 2), (&vec![0; later.len()], 2)] {
             std::fs::write(&path, left).unwrap();
             assert_eq!(told(&path), Some((1..=there).collect()), "{} bytes", left.len());
             // The next Core flushes what it finds before it is asked for it.
-            let _ = flush(&path);
+            let _ = flush(&path, says_all);
             assert_eq!(told(&path), Some((1..=there).collect()), "{} bytes, flushed", left.len());
         }
         // One that another version wrote is whole, and none of this one's:
@@ -598,6 +637,61 @@ mod tests {
         let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["restore", "restore.flushed"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The tabs of a person at work, each with all that the file says of one.
+    fn at_work(ids: std::ops::RangeInclusive<u32>) -> Layout {
+        let mut layout = Layout::default();
+        for id in ids {
+            layout.add(id);
+            layout.rename(id, &format!("tab {id}")).unwrap();
+            layout.set_folder(id, format!("/work/{id}"));
+            layout.workspaces.insert(id, format!("{id:032x}"));
+            let argv = ["claude", "--resume", &format!("{id:08}-0000-4000-8000-000000000000")].map(str::to_owned).to_vec();
+            layout.set_resume(id, 70 + id as i32, Resume { started: 9, depth: 1, uid: 501, time: 8, argv, cwd: format!("/work/{id}"), folder: String::new() });
+        }
+        layout
+    }
+
+    /// All that is said of these, each by itself.
+    fn of_each(layout: &Layout, ids: std::ops::RangeInclusive<u32>) -> Vec<String> {
+        ids.map(|id| format!("{id} {:?} {:?} {:?} {:?}", layout.name(id), layout.folder(id), layout.workspaces.get(&id), layout.resumes(id).collect::<Vec<_>>())).collect()
+    }
+
+    /// A disk can have the length of a file before it has all that is in it: a
+    /// power cut leaves one that begins as it should, and is as long. Or one that
+    /// ends somewhere.
+    #[test]
+    fn what_is_damaged_inside_costs_nothing_of_what_was_flushed_last_and_never_takes_its_place() {
+        let dir = folder("inside");
+        let path = dir.join("restore");
+        let of = |layout: &Layout| encode(OWNER, layout, b"", &Took::new(), &Each::new());
+        let (before, now) = (at_work(1..=4), at_work(1..=5));
+        let (good, later) = (of(&before), of(&now));
+        let zeros = (5..later.len()).map(|at| [&later[..at], &vec![0; later.len() - at]].concat());
+        let short = (0..later.len()).map(|at| later[..at].to_vec());
+        let another = { let mut w = Writer::default(); w.tag(VERSION).u32(1).str("another file of Moonship's"); w.finish() };
+        let mut since = 0;
+        for left in zeros.chain(short).chain([another]) {
+            if left == later {
+                continue;
+            }
+            write(&path, &good).unwrap();
+            flush(&path, says_all).unwrap();
+            write(&path, &left).unwrap();
+            let there = read(&path).unwrap();
+            assert_eq!(of_each(&there.layout, 1..=4), of_each(&before, 1..=4), "of {left:?}");
+            let more = there.layout.terminals().split_off(4);
+            assert!(more.is_empty() || more == [5] && there.layout.tells_of(5), "{more:?} of {left:?}");
+            // That something is missing is said where it does not say all.
+            assert!(there.whole == more.is_empty());
+            since += more.len();
+            // The next Core flushes what it finds before it is asked for it.
+            flush(&path, says_all).unwrap();
+            assert_eq!(read(&path), Some(there), "once {left:?} was flushed");
+        }
+        assert!(since > 50, "the tab that came since is there in {since} of them");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -688,7 +782,7 @@ mod tests {
                 write(&path, &bytes).unwrap();
                 writes.push(began.elapsed());
                 let began = Instant::now();
-                flush(&path).unwrap();
+                flush(&path, says_all).unwrap();
                 flushes.push(began.elapsed());
                 std::thread::sleep(Duration::from_millis(20));
             }

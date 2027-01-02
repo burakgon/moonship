@@ -199,7 +199,7 @@ pub fn all_said(path: &Path) -> Option<Vec<u8>> {
     for file in waits.chain([path.to_owned()]) {
         for file in [beside(&file, FLUSHED), file] {
             if let Some(bytes) = super::held(&file).ok()? {
-                all.extend(Some(bytes).filter(|bytes| super::whole(bytes))?);
+                all.extend(Some(bytes).filter(|bytes| super::says_all(bytes))?);
             }
         }
     }
@@ -378,7 +378,7 @@ pub(super) fn clear(path: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Each, encode, flush, write};
+    use super::super::{Each, encode, flush, says_all, write};
     use super::*;
     use crate::layout::Layout;
 
@@ -425,7 +425,7 @@ mod tests {
         assert_eq!((beside_it(&path), told(&path)), (vec!["restore".to_owned()], vec![]));
         // Of another all of it goes together, and looking alone moves nothing.
         write(&path, &tabs(BEFORE, &[1, 2], &[])).unwrap();
-        flush(&path).unwrap();
+        flush(&path, says_all).unwrap();
         for (kept, words) in Kept::ALL.iter().zip(["rows", "bell", "went"]) {
             std::fs::write(kept.beside(&path), words).unwrap();
         }
@@ -457,14 +457,14 @@ mod tests {
         // Two of three are back, as 1 and 2: the third waits on.
         write(&path, &tabs(MINE, &[1, 2], &[(BEFORE, &[1, 3])])).unwrap();
         assert_eq!(told(&path), [(50, vec![2])]);
-        flush(&path).unwrap();
+        flush(&path, says_all).unwrap();
         clear(&path);
         assert_eq!(told(&path), [(50, vec![2])]);
         // All three, in the file, which no disk has for sure yet.
         write(&path, &tabs(MINE, &[1, 2, 4], &[(BEFORE, &[1, 2, 3])])).unwrap();
         clear(&path);
         assert_eq!((told(&path), beside_it(&path).len()), (vec![], 3));
-        flush(&path).unwrap();
+        flush(&path, says_all).unwrap();
         clear(&path);
         assert_eq!(beside_it(&path), ["restore", "restore.flushed"]);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -495,7 +495,7 @@ mod tests {
         assert!(now.sessions.is_empty() && now.unread.len() == 1, "{now:?}");
         make_way(&path, MINE).unwrap();
         write(&path, &tabs(MINE, &[1], &[])).unwrap();
-        flush(&path).unwrap();
+        flush(&path, says_all).unwrap();
         clear(&path);
         let file = beside(&path, WAITS).join("unread-1").join(RESTORE);
         assert_eq!(waits(&path, MINE, &Took::new()).unread.len(), 1);
@@ -543,12 +543,12 @@ mod tests {
         write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
         make_way(&path, MINE).unwrap();
         write(&path, &tabs(MINE, &[1, 2], &[(BEFORE, &[1, 3])])).unwrap();
-        flush(&path).unwrap();
+        flush(&path, says_all).unwrap();
         clear(&path);
         assert_eq!(told(&path), [(50, vec![2])]);
         for ids in [&[1, 2][..], &[1, 2, 4]] {
             write(&path, &tabs(MINE, ids, &[])).unwrap();
-            flush(&path).unwrap();
+            flush(&path, says_all).unwrap();
             clear(&path);
             assert_eq!(told(&path), [(50, vec![2])]);
         }
@@ -560,7 +560,7 @@ mod tests {
         std::fs::set_permissions(&back, std::fs::Permissions::from_mode(0o600)).unwrap();
         // The last one is back as well.
         write(&path, &tabs(MINE, &[1, 2, 4, 5], &[(BEFORE, &[1, 2, 3])])).unwrap();
-        flush(&path).unwrap();
+        flush(&path, says_all).unwrap();
         clear(&path);
         assert_eq!(beside_it(&path), ["restore", "restore.flushed"]);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -575,7 +575,7 @@ mod tests {
         let mode = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
         for left in [Some(&[0; 90][..]), None] {
             write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
-            flush(&path).unwrap();
+            flush(&path, says_all).unwrap();
             std::fs::remove_file(&path).unwrap();
             left.into_iter().for_each(|left| std::fs::write(&path, left).unwrap());
             let flushed = beside(&path, FLUSHED);
@@ -583,7 +583,7 @@ mod tests {
             let now = waits(&path, MINE, &Took::new());
             assert_eq!((now.sessions.len(), now.unread.len()), (0, 1), "{left:?}");
             super::write(&path, MINE, &path, &tabs(MINE, &[1], &[])).unwrap();
-            flush(&path).unwrap();
+            flush(&path, says_all).unwrap();
             clear(&path);
             for folder in folders(&path).unwrap() {
                 let _ = std::fs::set_permissions(folder.join("restore.flushed"), std::fs::Permissions::from_mode(0o600));
@@ -601,7 +601,7 @@ mod tests {
     fn a_power_cut_after_the_next_one_began_costs_those_that_wait_nothing() {
         let path = lab("cut");
         write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
-        flush(&path).unwrap();
+        flush(&path, says_all).unwrap();
         std::fs::write(Kept::List.beside(&path), "rows").unwrap();
         for (left, kept) in [(&b""[..], 1), (&[0; 90][..], 2), (&tabs(MINE, &[1, 2], &[(BEFORE, &[1])])[..60], 2)] {
             let of = |owner| tabs(owner, &[1, 2], &[(BEFORE, &[1])]);
@@ -629,7 +629,7 @@ mod tests {
     fn what_was_flushed_last_of_another_keeper_takes_the_place_of_no_tab() {
         let path = lab("whose");
         write(&path, &tabs(BEFORE, &[1, 2, 3, 4, 5, 6], &[])).unwrap();
-        flush(&path).unwrap();
+        flush(&path, says_all).unwrap();
         make_way(&path, MINE).unwrap();
         let own = tabs(MINE, &[1, 2, 3], &[]);
         for cut in 0..own.len() {
@@ -647,12 +647,12 @@ mod tests {
     fn what_only_was_flushed_waits_too() {
         let path = lab("flushed");
         write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
-        flush(&path).unwrap();
+        flush(&path, says_all).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(told(&path), vec![(50, vec![1, 2, 3])]);
         for ids in [&[1][..], &[1, 2], &[1, 2, 3, 4]] {
             super::write(&path, MINE, &path, &tabs(MINE, ids, &[])).unwrap();
-            flush(&path).unwrap();
+            flush(&path, says_all).unwrap();
             assert_eq!(told(&path), vec![(50, vec![1, 2, 3])], "{ids:?}");
         }
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();

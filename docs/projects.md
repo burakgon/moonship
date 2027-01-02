@@ -1697,8 +1697,9 @@ and go a moment later. Until then `back` in there says which of them are. What
 cannot be read then waits there too, as
 `unread-1`, and is read again each time Moonship opens. What is damaged is kept
 for good as `restore.aside-1`, and the notifications say so once. `.flushed`
-behind a name is what the disk has for sure, which is read where the file
-itself is gone, or a power cut left it empty or short.
+behind a name is what the disk has for sure. It is read where the file itself
+is gone, or a power cut left it empty, short or no more than begun, with what
+that one still tells of tabs that came since.
 `asleep` holds what an agent you put to sleep comes back by: the last
 screen of its Terminal with its history, its conversation and how that is
 opened again, readable by you alone. They go once it is awake or its tab

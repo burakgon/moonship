@@ -1,5 +1,5 @@
 use super::*;
-use crate::layout::{NAME_MAX, Side, Sidebar};
+use crate::layout::{NAME_MAX, Resume, Side, Sidebar};
 use crate::rows::{Put, Row, Rows, Told, Why};
 
 const OWNER: Owner = (7, 19);
@@ -14,6 +14,8 @@ fn round_trip(layout: &Layout, rows: &Rows, step: u64) {
     let saved = encode(OWNER, &layout.restorable(), &[], &Took::new(), &Each::new());
     let back = decode(&saved).unwrap_or_else(|| panic!("restore at {step}"));
     assert_eq!(back.layout, layout.restorable(), "restore at {step}");
+    // What does not say all is never what was flushed last.
+    assert!(back.whole && Layout::read(&live).is_some_and(|(_, whole)| whole), "restore at {step}");
     let mut sidebar = layout.sidebar();
     sidebar.list = Told::of(rows, step);
     let mut w = Writer::default();
@@ -24,67 +26,153 @@ fn round_trip(layout: &Layout, rows: &Rows, step: u64) {
     assert_eq!(read.helpers, sidebar.helpers);
     assert_eq!(read.workspaces, sidebar.workspaces);
     let written = rows.encode();
-    assert_eq!(Rows::decode(&written).unwrap().0.encode(), written);
+    let (rows, whole) = Rows::decode(&written).unwrap();
+    assert!(rows.encode() == written && whole, "the list at {step}");
+}
+
+/// A person's tabs, changed in every way there is, by dice that fall the same
+/// way each time.
+struct Day {
+    layout: Layout,
+    rows: Rows,
+    next: u32,
+    seed: u64,
+}
+
+impl Day {
+    fn new() -> Day {
+        Day { layout: Layout::default(), rows: Rows::new(OWNER), next: 1, seed: 0x720d_b92c_8641_1a63 }
+    }
+
+    fn pick(&mut self, n: usize) -> usize {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 7;
+        self.seed ^= self.seed << 17;
+        self.seed as usize % n
+    }
+
+    fn step(&mut self, step: u64) {
+        let names = ["", "  tools  ", "読書 🦀", "a\nb", "e\u{301}", &"🌒".repeat(NAME_MAX), &"é".repeat(NAME_MAX + 1)];
+        let all = self.layout.terminals();
+        let n = all.len();
+        if n < 2 || n < 100 && self.pick(8) == 0 {
+            let next = self.next;
+            if n > 0 && self.pick(3) == 0 {
+                let parent = all[self.pick(n)];
+                self.layout.add_helper(next, parent);
+            } else {
+                self.layout.add(next);
+            }
+            let folder = format!("/lab/work {}", self.pick(8));
+            self.layout.set_folder(next, folder);
+            self.next += 1;
+            return;
+        }
+        let (a, b) = (all[self.pick(n)], all[self.pick(n)]);
+        let side = [Side::Left, Side::Right, Side::Up, Side::Down][self.pick(4)];
+        let row = Row::Terminal(a);
+        match self.pick(18) {
+            0 | 1 => {
+                let Day { layout, rows, .. } = self;
+                for id in layout.helpers_of(a) { layout.remove(id); }
+                layout.remove(a);
+                rows.forget(|_| true, |id| layout.contains(id), |_| true);
+            }
+            2 | 3 => { let _ = self.layout.join(a, b, side); }
+            4 => { let to = self.pick(n + 1) + 1; self.layout.move_to(a, to).unwrap() }
+            5 => { let to = self.pick(n) + 1; self.layout.tab(a, Some(to)).unwrap() }
+            6 => { let share = self.pick(1_000_001) as u32; let _ = self.layout.divide(a, side, share); }
+            7 => self.layout.pin(a, !self.layout.is_pinned(a)).unwrap(),
+            8 => self.layout.focus(a).unwrap(),
+            9 => { let name = names[self.pick(names.len())]; let _ = self.layout.rename(a, name); }
+            10 => { let name = names[self.pick(names.len())]; self.layout.call(a, name); }
+            11 => { self.rows.put(row, Put::Done, Why::Person, step); }
+            12 => { self.rows.restore(&row); }
+            13 => { let on = self.pick(2) == 1; self.rows.mute(row, on); }
+            14 => self.layout.set_profile(a, "claude@retired".into(), "--verbose".into()),
+            // As turn_moves groups the tab and its Helpers in the destination.
+            15 => {
+                let workspace = format!("{:032x}", self.pick(8));
+                for id in std::iter::once(a).chain(self.layout.helpers_of(a)) {
+                    self.layout.workspaces.insert(id, workspace.clone());
+                }
+            }
+            16 => {
+                let argv = ["claude", "--resume", &format!("{step:08}-0000-4000-8000-000000000000")].map(str::to_owned).to_vec();
+                self.layout.set_resume(a, a as i32, Resume { started: step, depth: 1, uid: 501, time: step, argv, cwd: "/lab".into(), folder: String::new() });
+            }
+            _ => { self.layout.workspaces.remove(&a); }
+        }
+    }
+
+    /// The bytes of a file as a disk, or a hand, can leave them: behind the
+    /// words by which a Keeper knows its own.
+    fn damaged(&mut self, whole: &[u8]) -> Vec<u8> {
+        const OWN: usize = 17;
+        let mut left = whole.to_vec();
+        let at = OWN + self.pick(whole.len() - OWN);
+        let to = at + 1 + self.pick(whole.len() - at);
+        match self.pick(7) {
+            0 => left[at..].fill(0),
+            1 => left[at..to].fill(0),
+            2 => left.truncate(at),
+            3 => drop(left.drain(at..to)),
+            4 => left.extend_from_within(at..to),
+            5 => (0..=self.pick(8)).for_each(|_| { let at = OWN + self.pick(whole.len() - OWN); left[at] ^= 1 << self.pick(8); }),
+            _ => (at..to).for_each(|at| left[at] = self.pick(256) as u8),
+        }
+        left
+    }
 }
 
 #[test]
 fn random_layout_changes_read_back_after_every_step() {
-    let mut seed = 0x720d_b92c_8641_1a63u64;
-    let mut pick = |n: usize| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed as usize % n
-    };
-    let mut layout = Layout::default();
-    let mut rows = Rows::new(OWNER);
-    let mut next = 1;
-    let names = ["", "  tools  ", "読書 🦀", "a\nb", "e\u{301}", &"🌒".repeat(NAME_MAX), &"é".repeat(NAME_MAX + 1)];
+    let mut day = Day::new();
     for step in 1..=3000 {
-        let all = layout.terminals();
-        let n = all.len();
-        if n < 2 || n < 100 && pick(8) == 0 {
-            if n > 0 && pick(3) == 0 {
-                layout.add_helper(next, all[pick(n)]);
-            } else {
-                layout.add(next);
-            }
-            layout.set_folder(next, format!("/lab/work {}", pick(8)));
-            next += 1;
-        } else {
-            let (a, b) = (all[pick(n)], all[pick(n)]);
-            let side = [Side::Left, Side::Right, Side::Up, Side::Down][pick(4)];
-            let row = Row::Terminal(a);
-            match pick(17) {
-                0 | 1 => {
-                    for id in layout.helpers_of(a) { layout.remove(id); }
-                    layout.remove(a);
-                    rows.forget(|_| true, |id| layout.contains(id), |_| true);
-                }
-                2 | 3 => { let _ = layout.join(a, b, side); }
-                4 => layout.move_to(a, pick(n + 1) + 1).unwrap(),
-                5 => layout.tab(a, Some(pick(n) + 1)).unwrap(),
-                6 => { let _ = layout.divide(a, side, pick(1_000_001) as u32); }
-                7 => layout.pin(a, !layout.is_pinned(a)).unwrap(),
-                8 => layout.focus(a).unwrap(),
-                9 => { let _ = layout.rename(a, names[pick(names.len())]); }
-                10 => { layout.call(a, names[pick(names.len())]); }
-                11 => { rows.put(row, Put::Done, Why::Person, step); }
-                12 => { rows.restore(&row); }
-                13 => { rows.mute(row, pick(2) == 1); }
-                14 => layout.set_profile(a, "claude@retired".into(), "--verbose".into()),
-                // As turn_moves groups the tab and its Helpers in the destination.
-                15 => {
-                    let workspace = format!("{:032x}", pick(8));
-                    for id in std::iter::once(a).chain(layout.helpers_of(a)) {
-                        layout.workspaces.insert(id, workspace.clone());
-                    }
-                }
-                _ => { layout.workspaces.remove(&a); }
-            }
-        }
-        round_trip(&layout, &rows, step);
+        day.step(step);
+        round_trip(&day.layout, &day.rows, step);
     }
+}
+
+/// Whatever a disk made of the file that was written last: every tab that was
+/// flushed before it is there, with all that was known of it then.
+#[test]
+fn no_damage_costs_a_tab_that_was_flushed_or_anything_known_of_it() {
+    steps::leave_unflushed();
+    let dir = super::tests::folder("any-damage");
+    let path = dir.join("restore");
+    let of = |layout: &Layout| encode(OWNER, layout, &[], &Took::new(), &Each::new());
+    let known = |layout: &Layout, ids: &[u32]| -> Vec<String> {
+        let of = |id: u32| format!("{id} {:?} {:?} {:?} {:?} {} {} {}", layout.name(id), layout.folder(id), layout.workspaces.get(&id), layout.resumes(id).collect::<Vec<_>>(), layout.profile(id), layout.extras(id), layout.is_pinned(id));
+        ids.iter().map(|id| of(*id)).collect()
+    };
+    let (mut day, mut damaged, mut since) = (Day::new(), 0, 0);
+    for step in 1..=6000 {
+        day.step(step);
+        let flushed = day.layout.restorable();
+        let more = day.pick(4);
+        (0..more).for_each(|_| day.step(step));
+        let left = { let now = of(&day.layout.restorable()); day.damaged(&now) };
+        if says_all(&left) {
+            continue;
+        }
+        write(&path, &of(&flushed)).unwrap();
+        flush(&path, says_all).unwrap();
+        write(&path, &left).unwrap();
+        let Found::Saved(saved) = look(&path) else { panic!("nothing at {step}: {left:?}") };
+        let ids = flushed.terminals();
+        assert_eq!(known(&saved.layout, &ids), known(&flushed, &ids), "at {step}: {left:?}");
+        let came: Vec<u32> = saved.layout.terminals().into_iter().filter(|id| !ids.contains(id)).collect();
+        assert!(came.iter().all(|id| saved.layout.tells_of(*id)) && saved.whole == came.is_empty(), "{came:?} at {step}: {left:?}");
+        let again = decode(&encode(saved.owner, &saved.layout, &saved.temps, &saved.took, &saved.tried)).unwrap();
+        assert!(again.whole && again.layout == saved.layout, "at {step}: {left:?}");
+        // The next Core flushes what it finds before it is asked for it.
+        flush(&path, says_all).unwrap();
+        assert_eq!(look(&path), Found::Saved(saved), "at {step}: {left:?}");
+        (damaged, since) = (damaged + 1, since + came.len());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(damaged > 3000 && since > 50, "{damaged} files were damaged, and had {since} tabs that came since");
 }
 
 #[test]
@@ -101,7 +189,7 @@ fn a_thousand_tabs_with_legal_names_fit_the_file_the_core_reads() {
             round_trip(&layout, &rows, id as u64);
             let bytes = encode(OWNER, &layout.restorable(), &[], &Took::new(), &Each::new());
             write(&path, &bytes).unwrap();
-            flush(&path).unwrap();
+            flush(&path, says_all).unwrap();
             let restored = read(&path).map(|saved| saved.layout.terminals().len());
             if id == 1000 { std::fs::remove_dir_all(&dir).unwrap(); }
             assert_eq!(restored, Some(id as usize), "{} bytes written, limit {LARGEST}", bytes.len());
@@ -119,7 +207,7 @@ fn a_failed_flush_is_tried_again_even_when_the_tabs_stay_put() {
     let mut layout = Layout::default();
     layout.add(1);
     write(&path, &encode(OWNER, &layout, &[], &Took::new(), &Each::new())).unwrap();
-    flush(&path).unwrap();
+    flush(&path, says_all).unwrap();
     layout.add(2);
     let latest = encode(OWNER, &layout, &[], &Took::new(), &Each::new());
     write(&path, &latest).unwrap();
