@@ -192,6 +192,36 @@ fn only_starts_that_did_not_come_up_are_counted() {
     assert_eq!((lab.start(), lab.note().unwrap().stage), (Start::Known, Stage::Up));
 }
 
+/// A window draws nothing while the screen is off: it has not come up then, and
+/// has not failed. The power goes off below it, time and again.
+#[test]
+fn an_app_that_ran_without_a_screen_and_went_with_the_computer_says_nothing_against_its_version() {
+    let lab = Lab::new(true, OLD);
+    lab.puts(Version::current()).unwrap();
+    let before = (GONE.0, sys::booted_at().unwrap() - 1);
+    for _ in 0..4 {
+        assert_eq!(lab.notes.starts(&lab.place, before).unwrap(), Start::Counted);
+        lab.notes.reaches(&lab.place, before, Stage::Runs).unwrap();
+    }
+    // One that hung as it opened counts, whatever ended it: its person may have
+    // started the computer anew for that.
+    assert_eq!(lab.notes.starts(&lab.place, before).unwrap(), Start::Counted);
+    assert_eq!(lab.notes.starts(&lab.place, before).unwrap(), Start::Counted);
+    assert_eq!(lab.start(), Start::Falls);
+}
+
+/// The same that ended by itself, or that somebody had to end, does count.
+#[test]
+fn an_app_that_ran_and_ended_while_the_computer_went_on_counts() {
+    let lab = Lab::new(true, OLD);
+    lab.puts(Version::current()).unwrap();
+    let since = (GONE.0, sys::booted_at().unwrap() + 1);
+    for start in [Start::Counted, Start::Counted, Start::Falls] {
+        assert_eq!(lab.notes.starts(&lab.place, since).unwrap(), start);
+        lab.notes.reaches(&lab.place, since, Stage::Runs).unwrap();
+    }
+}
+
 /// The Keeper found that no Core of it comes up: the App does not wait for a
 /// third start then.
 #[test]

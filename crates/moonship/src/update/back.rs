@@ -111,8 +111,9 @@ impl Note {
     }
 
     /// One more start of the App in this place, by process `by` of version
-    /// `me`, of which it may be known that it `fell`.
-    fn begins(&mut self, me: Version, by: (sys::Pid, u64), fell: bool) -> Start {
+    /// `me`, of which it may be known that it `fell`. This computer started at
+    /// `boot`.
+    fn begins(&mut self, me: Version, by: (sys::Pid, u64), fell: bool, boot: u64) -> Start {
         if self.before == me {
             return Start::Before(self.clone());
         }
@@ -122,8 +123,12 @@ impl Note {
         if known && (self.stage == Stage::Up || self.lives()) {
             return Start::Known;
         }
+        // One that ran and had no screen to draw on, as where that is off, did
+        // not fail: it is none where the computer went down below it. One that
+        // had not come so far may be why its person started that anew.
+        let went = self.stage == Stage::Runs && self.by.1 < boot;
         // One that a person put there counts from the beginning.
-        let starts = if known { self.starts + 1 } else { 1 };
+        let starts = if known { self.starts.saturating_sub(u32::from(went)) + 1 } else { 1 };
         if known && (fell || self.stage == Stage::Fell || starts >= LAST) {
             return Start::Falls;
         }
@@ -489,8 +494,8 @@ impl Notes {
             return Ok(Start::Known);
         }
         let (me, mut start) = (Version::current(), Start::Known);
-        let fell = self.fell().is_ok_and(|fell| fell == Some(me));
-        self.change_of(place, |note| start = note.begins(me, by, fell))?;
+        let (fell, boot) = (self.fell().is_ok_and(|fell| fell == Some(me)), sys::booted_at().unwrap_or(0));
+        self.change_of(place, |note| start = note.begins(me, by, fell, boot))?;
         Ok(start)
     }
 
