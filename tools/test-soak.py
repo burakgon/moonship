@@ -288,9 +288,12 @@ class Computer:
             under(id, names[id])
         keys = ("id", "root", "name", "folder", "branch", "shared", "pinned", "kept", "archived", "project", "general", "saved", "issue", "ports")
         rows = lambda of: [{key: row.get(key) for key in keys if key in row} for row in listed.get(of, [])]
-        chats = {}
+        chats, there = {}, set(ids) | {helper for opened in helpers.values() for helper in opened}
         for line in (self.ms("chat", "list") or "").splitlines():
             terminal, chat = line.split("\t")[:2]
+            # One whose tab was closed a moment ago may be about to end.
+            if terminal not in there:
+                continue
             said = self.ms("chat", "read", chat) or ""
             # What the person said there, each once and in its order. One that
             # was on its way is said to be so, before and after.
@@ -531,7 +534,7 @@ class Computer:
         way = self.dice.choices(["core", "handoff", "power", "ordered", "keeper", "shutdown"], [3, 2, 5, 3, 2, 1])[0]
         said = [way]
         lives = way in ("core", "handoff")
-        programs = self.programs() if lives else None
+        programs, keeper = self.programs() if lives else None, self.pid_of("keeper")
         if way == "core":
             for _ in range(self.dice.choice([1, 1, 2, 3])):
                 if (pid := self.pid_of("core")) is not None:
@@ -565,35 +568,59 @@ class Computer:
                     self.begin()
         if not lives:
             self.begun()
+            # The engine of the Keeper that ends had answered, which has all its tabs still. The
+            # window hears that it is gone, and asks the next one.
+            if self.pid_of("keeper") == keeper:
+                until = time.time() + 30
+                while keeper in self.pids():
+                    if time.time() > until:
+                        raise Other("a Keeper that was ended is there still after 30 s")
+                    time.sleep(0.05)
+                self.begin()
+                self.begun()
         self.up()
         self.back()
         if lives and (now := self.programs()) != programs:
             raise Other(f"{way}: the programs were {programs} and are {now}")
         return ", then ".join(said), lives
 
-    def programs(self):
-        """What runs in the Terminals, which goes on where only the Core is another."""
+    def there(self):
+        """Every Terminal by its number, the Helpers too."""
+        return set(self.terminals()) | {line.split()[1] for line in (self.ms("layout") or "").splitlines() if line.startswith("helper ")}
+
+    def children(self):
+        """What runs in the Terminals, each with the number of its own. Nothing in place of that is of
+        one that ends right now, or on a Mac, which tells nobody what its own programs were given."""
         keeper, found = self.pid_of("keeper"), []
         for line in sp.run(["ps", "-A", "-o", "pid=,ppid=,comm="], stdout=sp.PIPE).stdout.decode("utf-8", "replace").splitlines():
             pid, parent, name = line.split(None, 2)
             if int(parent) == keeper and int(pid) != self.pid_of("core") and "moonship" not in name:
-                found.append(int(pid))
-        return sorted(found)
+                try:
+                    given = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+                except OSError:
+                    given = []
+                found.append((int(pid), next((word.partition(b"=")[2].decode() for word in given if word.startswith(b"MOONSHIP_TERMINAL=")), None)))
+        return found
+
+    def programs(self):
+        """Those that go on where only the Core is another. One whose Terminal was closed a moment ago ends, if later than the next look."""
+        if sys.platform != "linux":
+            self.closed()
+        there = self.there()
+        return sorted(pid for pid, terminal in self.children() if terminal in there or sys.platform != "linux")
 
     def closed(self):
-        """Until what was closed a moment ago has ended, its chat too: on a busy computer that takes
-        longer than the next look, and who counted it then missed it after the Core fell."""
+        """Until all that was closed has ended, the chats too: nothing of it goes on where nobody sees it."""
         until = time.time() + 20
         while True:
-            layout = (self.ms("layout") or "").splitlines()
-            there = set(self.terminals()) | {line.split()[1] for line in layout if line.startswith("helper ")}
-            chats = {line.split("\t")[0] for line in (self.ms("chat", "list") or "").splitlines()} - there
-            more = len(self.programs()) - len(there)
-            if not chats and more <= 0:
+            there, children = self.there(), self.children()
+            left = [pid for pid, terminal in children if terminal not in there] if sys.platform == "linux" else children[len(there):]
+            chats = [line for line in (self.ms("chat", "list") or "").splitlines() if line.split("\t")[0] not in there]
+            if not left and not chats:
                 return
             if time.time() > until:
-                raise Other(f"what was closed is there still after 20 s: chats of Terminals {sorted(chats)}, and {more} programs more than there are Terminals")
-            time.sleep(0.02)
+                raise Other(f"what was closed goes on after 20 s: {left} and the chats {chats}, beside the Terminals {sorted(there, key=int)}")
+            time.sleep(0.05)
 
     def midst(self):
         """The power goes as a person does something that adds to what there is: that is there or not, and all else is."""
@@ -780,10 +807,10 @@ class Computer:
             self.act()
         # What a program wrote of itself is heard a moment later.
         time.sleep(self.dice.choice([0, 0.05, 1.2]))
-        self.closed()
         was = self.told()
         said, lives = self.end()
         self.settled(lambda: self.compare(was, self.told(), said, lives))
+        self.closed()
         self.past.append(f"{', '.join(what[:90] for what in self.done)} → {said}")
         self.done, self.rounds = [], self.rounds + 1
 
