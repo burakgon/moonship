@@ -78,7 +78,7 @@ Moonship’s window opens whatever is wrong behind it, shows what it can and goe
 |---|---|
 | Bringing your tabs back… | They are on their way, and take longer than usual. |
 | Your tabs are not back yet: … | Moonship could not bring them back, and says why. It asks again by itself, and at once with **Try Again**. Everything else can be used meanwhile. |
-| Moonship’s background program does not answer. | It hangs, or nothing is there that could answer. |
+| Moonship’s background program does not answer. | It hangs, or nothing is there that could answer. Where it came up before and hangs now, **Start It Again** ends it and begins another. Your programs run on, and what you typed meanwhile arrives. |
 | Moonship’s background program keeps ending. | It is started again each time. |
 | Moonship cannot use its folder … | It says which folder and why. In one where others can write, somebody else could answer in Moonship’s place, so it is not used until it is yours alone: `chmod 700` and the path does that. One that others could only look into is set right without a word. |
 | Moonship’s background program does not start: … | It says why. |

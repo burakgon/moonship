@@ -7,7 +7,7 @@ use super::*;
 use crate::app::{
     card::{self, Paint},
     computers::TRY_AGAIN,
-    connection::{Said, Why},
+    connection::{Offers, Said, Why},
     icons::Icon,
     look,
     renderer::Align,
@@ -48,13 +48,15 @@ enum Leads {
     Tabs,
     /// Copies what was tried, and what came of it.
     Details,
+    /// Ends the program behind the window that hangs: another begins.
+    Anew,
 }
 
 /// What the window said last of the computer in front not being there yet,
 /// and when it has something else to say.
 #[derive(Default)]
 pub(super) struct Unreached {
-    said: Option<(Said, bool)>,
+    said: Option<(Said, Offers)>,
     wakes: Option<Instant>,
     details: Option<mpsc::Receiver<String>>,
     copied: Option<Instant>,
@@ -68,7 +70,7 @@ pub(super) struct Unreached {
 }
 
 impl Unreached {
-    fn says(&mut self, said: Option<(Said, bool)>) {
+    fn says(&mut self, said: Option<(Said, Offers)>) {
         self.kept_ending |= matches!(said, Some((Said::Why(Why::Ends), _)));
         self.said = said;
     }
@@ -82,6 +84,9 @@ impl Unreached {
 
 /// Begins what ended.
 const START_AGAIN: &str = "Start Again";
+/// Begins another in the place of what hangs, and what is said beside that.
+const START_IT_AGAIN: &str = "Start It Again";
+const HANGS: &str = "Moonship’s background program does not answer. Your programs run on";
 
 /// What is said of a computer that Moonship reaches again by itself, and the
 /// button for one who will not wait.
@@ -110,8 +115,8 @@ impl Viewer {
 
     /// Follows what is said of a computer that is not there yet.
     fn tend_unreached(&mut self, view: View) {
-        let (said, (lasts, next)) = (self.connection.not_yet(), self.connection.not_yet_lasts());
-        let said = said.map(|said| (said, lasts));
+        let (said, (offers, next)) = (self.connection.not_yet(), self.connection.not_yet_offers());
+        let said = said.map(|said| (said, offers));
         match self.unreached.runs.as_ref().map(mpsc::Receiver::try_recv) {
             None | Some(Err(mpsc::TryRecvError::Empty)) => {}
             Some(told) => {
@@ -232,14 +237,15 @@ impl Viewer {
                 },
             }
         }
-        let (said, lasts) = unreached?;
+        let (said, offers) = unreached?;
         Some(match (self.connection.host(), said) {
             (Some(host), Said::Why(_)) => back(retrying(&host.name)),
             (_, Said::Refused(_)) => (said.to_string(), Some((TRY_AGAIN, Leads::Tabs))),
-            _ => {
-                let label = if self.unreached.copied.is_some() { COPIED } else { COPY_DETAILS };
-                (said.to_string(), lasts.then_some((label, Leads::Details)))
-            }
+            _ => match offers {
+                Offers::Nothing => (said.to_string(), None),
+                Offers::Details => (said.to_string(), Some((if self.unreached.copied.is_some() { COPIED } else { COPY_DETAILS }, Leads::Details))),
+                Offers::Anew => (HANGS.to_owned(), Some((START_IT_AGAIN, Leads::Anew))),
+            },
         })
     }
 
@@ -316,6 +322,10 @@ impl Viewer {
         match self.says_lost().and_then(|(_, button)| button) {
             Some((_, Leads::Tabs)) => return self.connection.hurry_tabs(),
             Some((_, Leads::Details)) => return self.copy_details(view),
+            Some((_, Leads::Anew)) => {
+                self.connection.end_core();
+                return self.tend_unreached(view);
+            }
             _ => {}
         }
         let name = self.connection.name().to_owned();
@@ -334,6 +344,7 @@ impl Viewer {
                 Leads::Back => "begin",
                 Leads::Tabs => "tabs-again",
                 Leads::Details => "copy-details",
+                Leads::Anew => "core-anew",
             };
             rows.push_str(&format!("button {named} {button}\n"));
         }
@@ -381,7 +392,7 @@ mod tests {
 
     #[test]
     fn a_core_that_came_after_others_that_kept_ending_is_asked_what_it_is_whatever_was_said_in_between() {
-        let why = |why: Why| Some((Said::Why(why), false));
+        let why = |why: Why| Some((Said::Why(why), Offers::Nothing));
         let mut unreached = Unreached::default();
         for said in [why(Why::Silent), None] {
             unreached.says(said);
@@ -394,7 +405,7 @@ mod tests {
             let there = unreached.said.is_none();
             assert_eq!(unreached.asks(), there);
             // Its tabs are on their way, which it can say beside that.
-            unreached.says(Some((Said::Bringing, false)));
+            unreached.says(Some((Said::Bringing, Offers::Nothing)));
             assert!(unreached.asks());
             // While it is asked, and once it said so, it is not asked.
             let (_tx, rx) = mpsc::channel();

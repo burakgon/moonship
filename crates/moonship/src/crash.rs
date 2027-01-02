@@ -98,21 +98,31 @@ fn reader_left(said: &str) -> bool {
     said.starts_with("failed printing to std") && said.ends_with("(os error 32)")
 }
 
-/// Writes a report into `logs`, named by when the panic came, to the
-/// millisecond, so that names sort as reports came; then lets the oldest
-/// go past `KEPT`.
 fn write(logs: &Path, role: &str, info: &PanicHookInfo<'_>) -> std::io::Result<()> {
+    let said = said(info);
+    let at = info.location().map_or_else(|| "a place not known".to_owned(), |l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
+    let backtrace = std::backtrace::Backtrace::force_capture();
+    put(logs, role, std::process::id() as crate::sys::Pid, &format!("panicked at {at}:\n{said}\n\nbacktrace:\n{backtrace}"))
+}
+
+/// Keeps beside the reports what is known of process `pid`, which was `role` and
+/// wrote none itself.
+pub fn note(role: &str, pid: crate::sys::Pid, words: &str) {
+    if let Some(logs) = logs() {
+        let _ = put(&logs, role, pid, words);
+    }
+}
+
+/// Puts a report into `logs`, named by when it came, to the millisecond, so
+/// that names sort as reports came; then lets the oldest go past `KEPT`.
+fn put(logs: &Path, role: &str, pid: crate::sys::Pid, words: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(logs)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let ((year, month, day), seconds) = (civil(now.as_secs() / 86_400), now.as_secs() % 86_400);
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     let when = format!("{year:04}-{month:02}-{day:02} {hours:02}:{minutes:02}:{seconds:02}");
-    let pid = std::process::id();
     let name = format!("{year:04}-{month:02}-{day:02}-{hours:02}{minutes:02}{seconds:02}.{:03}-{role}-{pid}.txt", now.subsec_millis());
-    let said = said(info);
-    let at = info.location().map_or_else(|| "a place not known".to_owned(), |l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
-    let backtrace = std::backtrace::Backtrace::force_capture();
-    let report = format!("Moonship {} ({role}), process {pid}, {when} UTC\npanicked at {at}:\n{said}\n\nbacktrace:\n{backtrace}\n", version!());
+    let report = format!("Moonship {} ({role}), process {pid}, {when} UTC\n{words}\n", version!());
     std::fs::write(logs.join(name), report)?;
     let mut reports: Vec<_> = std::fs::read_dir(logs)?.filter_map(Result::ok).map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "txt")).collect();
     reports.sort();

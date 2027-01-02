@@ -664,10 +664,15 @@ mod tests {
         }
     }
 
+    /// Whether a chat could hold, whether the one before could keep, and what
+    /// the next has of both, with what was in its way.
+    #[cfg(target_os = "linux")]
+    type KeptAndTaken = (Result<bool, String>, Result<(), String>, Vec<J>, Option<String>);
+
     /// What a chat held whose program ended, what the one before had kept, and
     /// what the next has of both, with what was in its way.
     #[cfg(target_os = "linux")]
-    fn kept_and_taken(session: &str) -> (Result<bool, String>, Result<(), String>, Vec<J>, Option<String>) {
+    fn kept_and_taken(session: &str) -> KeptAndTaken {
         let mut holds = Holds::default();
         let held = holds.keep("claude", session, vec![message("i1", "Held")]).map(|()| holds.settle());
         if let Some(held) = holds.held.take() {

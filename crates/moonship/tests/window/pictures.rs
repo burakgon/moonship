@@ -54,8 +54,7 @@ fn of_an_open_window() {
     let core = ms.core_pid();
     kill(&core, "-STOP");
     app.ask("paste ls");
-    says(&mut app, SILENT);
-    lasts(&mut app);
+    says(&mut app, HANGS);
     take(&mut app, "silent");
     app.ask("command 81");
     take(&mut app, "silent-new-work");
@@ -92,8 +91,7 @@ fn of_a_start() {
     kill(&core, "-STOP");
     let mut app = opens(&mut super::app(&ms));
     app.ask("resize 1280 800");
-    says(&mut app, SILENT);
-    lasts(&mut app);
+    says(&mut app, HANGS);
     take(&mut app, "start-silent");
     kill(&core, "-CONT");
     drop(app);

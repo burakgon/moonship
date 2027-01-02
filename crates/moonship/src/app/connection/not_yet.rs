@@ -23,6 +23,9 @@ pub const DETAILS_AFTER: Duration = Duration::from_secs(10);
 /// something small beside it, and has this long again to answer that.
 const ASKS_AFTER: Duration = Duration::from_secs(5);
 const ANSWERS: Duration = Duration::from_secs(5);
+/// One that told nothing for this long hangs. Whoever waits looks once a second,
+/// and so that is known by the time at which the window says that none answers.
+const HANGS: Duration = Duration::from_secs(8);
 /// A Keeper begins another Core at once, and more slowly only where they end
 /// again and again. So this long without one, or this many one after the
 /// other while somebody waits, is a Core that keeps ending.
@@ -30,6 +33,8 @@ const WITHOUT: Duration = Duration::from_secs(1);
 const FALLS: u32 = 2;
 /// Who waits looks this often what it is that it waits for.
 const LOOKS: Duration = Duration::from_secs(1);
+/// How long one that is ended has to leave its report.
+const LEAVES: Duration = Duration::from_secs(2);
 /// The first pause after something that could not be done, and the longest:
 /// where a line is missing, and where the Core says why the tabs are not back.
 const PAUSE: Duration = Duration::from_millis(50);
@@ -100,10 +105,22 @@ enum Back {
     Refused(String),
 }
 
+/// What a person can do about it beside waiting, once it lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Offers {
+    Nothing,
+    /// Show somebody else what was tried.
+    Details,
+    /// Have a Core that runs and answers nothing ended: another begins.
+    Anew,
+}
+
 /// Which Core there was as somebody looked last.
 #[derive(Default)]
 struct Cores {
     last: Option<(Pid, u64)>,
+    /// Since when that one has answered nothing.
+    silent_since: Option<Instant>,
     /// How many others came since somebody waits.
     falls: u32,
     none_since: Option<Instant>,
@@ -266,10 +283,15 @@ impl NotYet {
         let cores = &mut state.cores;
         match now {
             Some(_) => {
-                cores.falls += u32::from(cores.last.is_some() && cores.last != now);
+                let other = cores.last != now;
+                cores.falls += u32::from(cores.last.is_some() && other);
+                cores.silent_since = cores.silent_since.filter(|_| !other).or_else(|| Some(Instant::now()));
                 (cores.last, cores.none_since) = (now, None);
             }
-            None => _ = cores.none_since.get_or_insert_with(Instant::now),
+            None => {
+                cores.none_since.get_or_insert_with(Instant::now);
+                cores.silent_since = None;
+            }
         }
         cores.falls >= FALLS || cores.none_since.is_some_and(|since| since.elapsed() >= WITHOUT)
     }
@@ -297,6 +319,16 @@ impl State {
         }
     }
 
+    /// How long it is until the Core that runs is one that hangs: it has not
+    /// answered even something small for as long as a person is told of
+    /// nothing better, and is older than one that may still be beginning, which
+    /// its Keeper looks after (ADR-0092).
+    fn hangs_in(&self) -> Option<Duration> {
+        let (_, started) = matches!(&self.trouble, Some((Why::Silent, _))).then_some(self.cores.last)??;
+        let (silent, ran) = (self.cores.silent_since?.elapsed(), Duration::from_secs(crate::core::seconds()).saturating_sub(Duration::from_micros(started)));
+        Some(HANGS.saturating_sub(silent).max(crate::keeper::has_to_serve().saturating_sub(ran)))
+    }
+
     fn since(&self) -> Option<Instant> {
         match (&self.trouble, &self.back) {
             (Some((_, since)), _) | (None, Back::Asked(since)) => Some(*since),
@@ -321,12 +353,52 @@ impl Connection {
         state.said()
     }
 
-    /// Whether that lasts for so long that the details are offered, and when
-    /// the window has something else to say.
-    pub fn not_yet_lasts(&self) -> (bool, Option<Duration>) {
-        let Some(waits) = self.0.not_yet.state().since().map(|since| since.elapsed()) else { return (false, None) };
-        let next = [SAID_AFTER, DETAILS_AFTER].into_iter().find_map(|after| after.checked_sub(waits).filter(|left| !left.is_zero()));
-        (waits >= DETAILS_AFTER, next)
+    /// What is offered beside it once it lasts, and when the window has
+    /// something else to say.
+    pub fn not_yet_offers(&self) -> (Offers, Option<Duration>) {
+        let state = self.0.not_yet.state();
+        let Some(waits) = state.since().map(|since| since.elapsed()) else { return (Offers::Nothing, None) };
+        let hangs = state.hangs_in();
+        let left = [Some(SAID_AFTER.saturating_sub(waits)), Some(DETAILS_AFTER.saturating_sub(waits)), hangs];
+        let next = left.into_iter().flatten().filter(|left| !left.is_zero()).min();
+        let offers = match waits >= DETAILS_AFTER {
+            true if hangs == Some(Duration::ZERO) => Offers::Anew,
+            true => Offers::Details,
+            false => Offers::Nothing,
+        };
+        (offers, next)
+    }
+
+    /// Ends the Core of this computer that hangs. Its Keeper begins another,
+    /// which has everything as the Keeper has it, and the programs in the
+    /// Terminals run on. What was tried is kept beside the reports of crashes.
+    /// The system makes one of a program that it is told to abort, and that has
+    /// in it where this one hangs; where it does not go by that it is ended.
+    pub fn end_core(&self) {
+        let yet = &self.0.not_yet;
+        let mut state = yet.state();
+        let Some(core) = state.cores.last.filter(|_| !self.remote() && state.hangs_in() == Some(Duration::ZERO)) else { return };
+        // Nothing to press while it goes.
+        state.cores.silent_since = None;
+        drop(state);
+        let route = self.clone();
+        std::thread::spawn(move || {
+            let (pid, started) = core;
+            let lives = || sys::process(pid).is_some_and(|process| process.started == started);
+            if lives() && sys::arguments(pid).last().is_some_and(|last| last == "core") {
+                route.0.not_yet.tried(format!("its Core, process {pid}, is ended, as it does not answer"));
+                crate::crash::note("core-hung", pid, &route.details());
+                let _ = sys::signal_process(pid, sys::SIGABRT);
+                let until = Instant::now() + LEAVES;
+                while lives() && Instant::now() < until {
+                    std::thread::sleep(PAUSE);
+                }
+                if lives() {
+                    let _ = sys::signal_process(pid, sys::SIGKILL);
+                }
+            }
+            route.0.not_yet.wake();
+        });
     }
 
     /// Whether no Core can begin, of whatever version: there is no room on the
@@ -376,9 +448,18 @@ impl Connection {
             _ => Why::of(e),
         };
         self.0.not_yet.tried(format!("no line: {}", crate::store::words(e)));
+        // One that hangs for long enough takes no line any more either.
+        if let Some(keeper) = self.keeper_here() {
+            self.0.not_yet.ends(keeper.pid);
+        }
         if self.0.not_yet.trouble(why, since) {
             self.0.not_yet.wake();
         }
+    }
+
+    /// The Keeper of this computer, where the window is onto that.
+    fn keeper_here(&self) -> Option<bridge::Keeper> {
+        if self.remote() { None } else { self.0.keeper.get().copied().or_else(|| bridge::Keeper::current().ok()) }
     }
 
     /// Something came from it.
@@ -401,8 +482,7 @@ impl Connection {
         if since.elapsed() >= ASKS_AFTER && self.leaves_open(since) {
             found = Some((Why::Silent, since));
         }
-        let keeper = if self.remote() { None } else { self.0.keeper.get().copied().or_else(|| bridge::Keeper::current().ok()) };
-        if keeper.is_some_and(|keeper| yet.ends(keeper.pid)) {
+        if self.keeper_here().is_some_and(|keeper| yet.ends(keeper.pid)) {
             found = Some((Why::Ends, found.map_or(since, |(_, before)| since.min(before))));
         }
         if let Some((why, since)) = found
@@ -464,6 +544,7 @@ impl Connection {
         }
         // It is at work, and comes to the rest.
         state.calm_until = Some(Instant::now() + ASKS_AFTER);
+        state.cores.silent_since = None;
         let silent = state.trouble.take_if(|(why, _)| *why == Why::Silent).is_some();
         drop(state);
         if silent {
@@ -777,22 +858,45 @@ mod tests {
         });
     }
 
+    /// One that may still be beginning is its Keeper's to end, and one that is
+    /// at work with something long answers what is small.
+    #[test]
+    fn a_core_that_came_up_and_answers_nothing_any_more_can_be_ended() {
+        let minute = crate::keeper::has_to_serve();
+        let since = |ran: Duration| (Duration::from_secs(crate::core::seconds()) - ran).as_micros() as u64;
+        let hangs = |why: Why, ran: Duration, silent: Duration| {
+            let route = waits(why, DETAILS_AFTER);
+            let mut state = route.0.not_yet.state();
+            (state.cores.last, state.cores.silent_since) = (Some((1, since(ran))), Some(Instant::now() - silent));
+            drop(state);
+            route.not_yet_offers()
+        };
+        assert_eq!(hangs(Why::Silent, 2 * minute, HANGS), (Offers::Anew, None));
+        let near = |left: Option<Duration>, wanted: Duration| left.is_some_and(|left| left <= wanted && left + Duration::from_secs(2) > wanted);
+        let (offers, next) = hangs(Why::Silent, 2 * minute, HANGS / 2);
+        assert!(offers == Offers::Details && near(next, HANGS / 2), "{next:?}");
+        let (offers, next) = hangs(Why::Silent, minute / 2, HANGS);
+        assert!(offers == Offers::Details && near(next, minute / 2), "{next:?}");
+        // Each that ends again and again leaves its own report.
+        assert_eq!(hangs(Why::Ends, 2 * minute, HANGS), (Offers::Details, None));
+    }
+
     #[test]
     fn the_window_is_told_when_there_is_something_else_to_say_and_nothing_once_it_answers() {
         let near = |left: Option<Duration>, wanted: Duration| left.is_some_and(|left| left <= wanted && left + Duration::from_secs(1) > wanted);
-        let (details, next) = waits(Why::Silent, Duration::ZERO).not_yet_lasts();
-        assert!(!details && near(next, SAID_AFTER), "{next:?}");
-        let (details, next) = waits(Why::Silent, SAID_AFTER).not_yet_lasts();
-        assert!(!details && near(next, DETAILS_AFTER - SAID_AFTER), "{next:?}");
+        let (offers, next) = waits(Why::Silent, Duration::ZERO).not_yet_offers();
+        assert!(offers == Offers::Nothing && near(next, SAID_AFTER), "{next:?}");
+        let (offers, next) = waits(Why::Silent, SAID_AFTER).not_yet_offers();
+        assert!(offers == Offers::Nothing && near(next, DETAILS_AFTER - SAID_AFTER), "{next:?}");
         let route = waits(Why::Silent, DETAILS_AFTER);
-        assert_eq!(route.not_yet_lasts(), (true, None));
+        assert_eq!(route.not_yet_offers(), (Offers::Details, None));
         assert!(route.0.not_yet.state().none_came() && !waits(Why::Silent, SAID_AFTER).0.not_yet.state().none_came());
         assert!(!waits(Why::Start("its disk is full".into()), DETAILS_AFTER).0.not_yet.state().none_came());
         // It turns out to be something else, which is waited for since then.
         route.0.not_yet.trouble(Why::Ends, Instant::now());
-        assert_eq!((route.not_yet(), route.not_yet_lasts()), (Some(Said::Why(Why::Ends)), (true, None)));
+        assert_eq!((route.not_yet(), route.not_yet_offers()), (Some(Said::Why(Why::Ends)), (Offers::Details, None)));
         route.answers();
-        assert_eq!((route.not_yet(), route.not_yet_lasts()), (None, (false, None)));
+        assert_eq!((route.not_yet(), route.not_yet_offers()), (None, (Offers::Nothing, None)));
         // A press of before says nothing of what comes later.
         route.0.not_yet.trouble(Why::Silent, Instant::now());
         assert_eq!(route.not_yet(), None);

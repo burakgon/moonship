@@ -13,6 +13,8 @@ mod starts;
 mod stays;
 
 const SILENT: &str = "Moonship’s background program does not answer. Trying again…";
+/// The same of one that came up before: it can be ended.
+const HANGS: &str = "Moonship’s background program does not answer. Your programs run on";
 const ENDS: &str = "Moonship’s background program keeps ending. Starting it again…";
 
 /// Opens the App, which has its window in a few seconds whatever is wrong.
@@ -48,6 +50,12 @@ fn said(app: &mut AppWindow) -> String {
 #[track_caller]
 fn says(app: &mut AppWindow, words: &str) {
     assert!(comes(|| said(app) == words), "it never said {words:?}:\n{}", described_text(app));
+}
+
+/// Waits until it says that nothing answers, by which of the two sentences.
+#[track_caller]
+fn says_none_answers(app: &mut AppWindow) {
+    assert!(comes(|| [SILENT, HANGS].contains(&&*said(app))), "it never said so:\n{}", described_text(app));
 }
 
 /// How often a tab shows a word.

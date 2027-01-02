@@ -71,11 +71,11 @@ fn a_core_that_hangs_is_told_of_and_what_was_typed_arrives_once_it_goes_on() {
     let core = ms.core_pid();
     kill(&core, "-STOP");
     assert_eq!(app.ask("paste hello"), "ok");
-    says(&mut app, SILENT);
+    says_none_answers(&mut app);
     for press in ["command 81", "new-terminal"] {
         assert_eq!(app.ask(press), "ok");
         std::thread::sleep(Duration::from_secs(1));
-        says(&mut app, SILENT);
+        says_none_answers(&mut app);
     }
     kill(&core, "-CONT");
     assert!(comes(|| shows(&ms, &id, "hello") == 1), "what was typed is gone");
@@ -130,7 +130,7 @@ fn a_window_whose_socket_alone_is_gone_goes_on_and_shows_another_tab_once_there_
         described_text(&mut app);
     }
     assert!(began.elapsed() < Duration::from_secs(5), "the window stood still for {:?}", began.elapsed());
-    says(&mut app, SILENT);
+    says_none_answers(&mut app);
     drop(stopped);
     is_as_it_was(&ms, &mut app, &other);
     assert_eq!(shows(&ms, &id, "goes-on"), 1);
@@ -144,7 +144,7 @@ fn a_window_that_finds_no_socket_as_its_core_begins_anew_reaches_it_once_there_i
     let (core, stopped) = (ms.core_pid(), Stopped::keeper_of(&ms));
     fs::remove_file(ms.dir.join("run/core.sock")).unwrap();
     kill(&core, "-9");
-    says(&mut app, SILENT);
+    says_none_answers(&mut app);
     drop(stopped);
     is_as_it_was(&ms, &mut app, &id);
 }
@@ -194,9 +194,38 @@ fn a_keeper_that_ended_is_followed_by_the_next_as_soon_as_that_can_begin() {
     assert!(comes(|| said(&mut app).is_empty() && described_text(&mut app).contains("\npane ")), "{}", described_text(&mut app));
 }
 
+/// It has come up and does nothing more. What runs is its Keeper's and goes on.
+#[test]
+fn a_core_that_hangs_is_ended_by_a_press_and_the_next_has_all_that_runs() {
+    let ms = Moonship::new();
+    fs::write(ms.dir.join("rise"), "60000 1000").unwrap();
+    let (id, mut app) = shown(&ms);
+    let program = || ms.ok(&["layout"]).lines().find(|line| line.starts_with(&format!("tab {id}"))).map(str::to_owned);
+    let (core, before) = (ms.core_pid(), program());
+    kill(&core, "-STOP");
+    assert_eq!(app.ask("paste hello"), "ok");
+    says(&mut app, HANGS);
+    let button = app.describe_until(|d| d.find("button", "core-anew").is_some()).center("button", "core-anew");
+    app.click_at(button);
+    is_as_it_was(&ms, &mut app, &id);
+    assert_ne!(ms.core_pid(), core);
+    assert_eq!(program(), before);
+    // What was typed meanwhile is there once, and a report says what was tried.
+    assert_eq!(shows(&ms, &id, "hello"), 1);
+    let logs = ms.dir.join("home").join(if cfg!(target_os = "macos") { "Library/Logs/Moonship" } else { ".local/state/moonship/logs" });
+    let reports: Vec<_> = fs::read_dir(&logs).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.to_string_lossy().contains("-core-hung-")).collect();
+    let [report] = &reports[..] else { panic!("{reports:?}") };
+    let report = fs::read_to_string(report).unwrap();
+    for words in [SILENT, "asked it which version it is", &format!("its Core, process {core}, is ended, as it does not answer")] {
+        assert!(report.contains(words), "{words:?} is not in:\n{report}");
+    }
+}
+
 #[test]
 fn what_was_tried_can_be_copied_once_it_lasts() {
     let ms = Moonship::new();
+    // One that may still be beginning is its Keeper's to end.
+    fs::write(ms.dir.join("rise"), "60000 60000").unwrap();
     let (id, mut app) = shown(&ms);
     let core = ms.core_pid();
     kill(&core, "-STOP");

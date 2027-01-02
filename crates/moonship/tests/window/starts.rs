@@ -68,7 +68,7 @@ fn a_start_on_a_core_that_hangs_says_so_and_has_its_tabs_once_it_answers() {
     let core = ms.core_pid();
     kill(&core, "-STOP");
     let mut app = opens(&mut super::app(&ms));
-    says(&mut app, SILENT);
+    says_none_answers(&mut app);
     kill(&core, "-CONT");
     is_as_it_was(&ms, &mut app, &id);
 }

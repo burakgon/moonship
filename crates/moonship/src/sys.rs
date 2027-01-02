@@ -124,6 +124,7 @@ pub const ESRCH: c_int = 3;
 pub const ENFILE: c_int = 23;
 pub const EMFILE: c_int = 24;
 pub const SIGHUP: c_int = 1;
+pub const SIGABRT: c_int = 6;
 pub const SIGKILL: c_int = 9;
 pub const SIGTERM: c_int = 15;
 pub const SIGWINCH: c_int = 28;
