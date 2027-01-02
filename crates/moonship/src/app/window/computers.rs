@@ -62,6 +62,8 @@ pub(super) struct Fleet {
     /// The windows of their own in which a person had one connected again.
     asked: HashMap<String, View>,
     after: Option<Visit>,
+    /// The Keeper of this computer that was asked last for the tabs that wait.
+    asked_for_tabs: Arc<Mutex<Option<bridge::Keeper>>>,
     /// The way to the computer in front that leads nowhere any more, as
     /// another Keeper runs there since.
     left_behind: Option<Connection>,
@@ -326,6 +328,12 @@ impl Fleet {
     /// The way to this computer, where another is in front.
     pub(super) fn local(&self) -> Option<&Connection> {
         self.others.get("local").map(|parked| &parked.connection)
+    }
+
+    /// The Keeper of this computer that was asked last for the tabs that wait.
+    /// One that a phone or a command begins has none of them until it is.
+    pub(super) fn asked_for_tabs(&self) -> Option<bridge::Keeper> {
+        *self.asked_for_tabs.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Whether a computer that is not in front answers.
@@ -615,7 +623,7 @@ impl Fleet {
             Doing::Add(route, _) | Doing::Set(route, _) => route.clone(),
             _ => self.hosts.iter().find(|host| host.name == name).map_or_else(|| name.clone(), |host| host.address.clone()),
         };
-        let waker = view.waker();
+        let (waker, asked_for_tabs) = (view.waker(), self.asked_for_tabs.clone());
         std::thread::spawn(move || {
             let trouble = |reason: String| Trouble::read(&reason, &address);
             let change = |what: &str, route: &str| bridge::change(what, &name, route).map_err(trouble);
@@ -640,9 +648,11 @@ impl Fleet {
                 // do not yet, all else is there, and they are asked for again
                 // beside it.
                 Doing::Connect if name == "local" => match cli::bring_back() {
-                    Ok(cli::Tabs::Back) => Ok(()),
-                    Ok(cli::Tabs::Refused(why)) => {
-                        Connection::asks_again_for_tabs(why);
+                    Ok((tabs, keeper)) => {
+                        *asked_for_tabs.lock().unwrap_or_else(|e| e.into_inner()) = keeper;
+                        if let cli::Tabs::Refused(why) = tabs {
+                            Connection::asks_again_for_tabs(why);
+                        }
                         Ok(())
                     }
                     Err(e) => {

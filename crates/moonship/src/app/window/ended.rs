@@ -78,7 +78,9 @@ impl Viewer {
             true => self.told && !self.connection.stale(),
             false => self.fleet.reaches("local"),
         };
-        let next = self.local_route().cloned();
+        // The one that was asked for the tabs: any other has none of them yet.
+        let asked = self.fleet.asked_for_tabs();
+        let next = self.local_route().filter(|route| route.leads_to(asked)).cloned();
         let Some(seen) = &self.ended.seen else { return };
         if there && (front || seen.step == Step::Returns) && next.is_some_and(|route| !route.same(&seen.route)) {
             return self.keeper_back(view);
@@ -96,8 +98,9 @@ impl Viewer {
             // time to try once more.
             Step::Waits if again.map_or_else(|| Keeper::current().is_ok(), |at| at <= Instant::now()) => self.begin_keeper(view),
             // It ended too, before the window was at it. One that was shut down
-            // meanwhile is waited for here as well.
-            Step::Returns if again.is_some_and(|at| at <= Instant::now()) && Keeper::gone() => {
+            // meanwhile is waited for here as well. And where a phone or a
+            // command began another by now, that one is asked for the tabs.
+            Step::Returns if again.is_some_and(|at| at <= Instant::now()) && Keeper::gone() || Keeper::current().is_ok_and(|now| asked != Some(now)) => {
                 self.fleet.take_back_visit("local");
                 if Keeper::named().is_ok() {
                     self.ended.began = Some(Instant::now());

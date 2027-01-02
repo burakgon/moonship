@@ -1,5 +1,6 @@
 //! The `moonship` command's side of the conversation with the Core.
 
+use crate::bridge::Keeper;
 use crate::runtime::Runtime;
 use crate::settings::Settings;
 use crate::sys;
@@ -236,13 +237,17 @@ pub fn ask_for_tabs(core: &mut (impl io::Read + io::Write), (argv, cwd, env): (V
 
 /// Starts this computer's Moonship where none runs, and has it bring back the
 /// tabs that wait to be, as the App does when it opens: asked until it is
-/// answered, for as long as somebody waits for it.
-pub fn bring_back() -> io::Result<Tabs> {
+/// answered, for as long as somebody waits for it. And which Keeper that was,
+/// for whoever goes on to it: one that somebody else begins after it has none
+/// of them before it is asked too.
+pub fn bring_back() -> io::Result<(Tabs, Option<Keeper>)> {
     let tabs = until_answered(|| {
         let mut core = local_connection(true)?.ok_or(io::ErrorKind::NotConnected)?;
+        let keeper = Keeper::current().ok();
         core.reads_within(Some(BACK_WITHIN))?;
         core.writes_within(Some(BACK_WITHIN))?;
-        ask_for_tabs(&mut core, local_shell(&crate::settings::current()))
+        let tabs = ask_for_tabs(&mut core, local_shell(&crate::settings::current()))?;
+        Ok((tabs, answered_by(&core, keeper)?))
     });
     // Nothing came, for as long as it may take.
     tabs.map_err(|e| if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) { io::Error::new(e.kind(), "it does not answer") } else { e })
@@ -265,6 +270,23 @@ pub fn restore((argv, cwd, env): (Vec<String>, String, Vec<String>)) -> io::Resu
             reply => Ok(reply),
         }
     })
+}
+
+/// The Keeper whose Core just answered on this line, where `before` was named
+/// between the connection and the question: an error where that cannot be told,
+/// and it is to be asked anew. None where none that runs is named, as on a full
+/// disk.
+///
+/// The one that is named both before and after it is the one. A Keeper is reached
+/// a moment before it has written its name, and answers only after: until then the
+/// file names the one before it, whose number another process may have by now. And
+/// one that follows another begins once that one's Core is gone.
+pub fn answered_by(core: &UnixStream, before: Option<Keeper>) -> io::Result<Option<Keeper>> {
+    let now = Keeper::current().ok();
+    if now != before || now.is_none() && ends_now(core) {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(now)
 }
 
 /// Whether the Core that said on this line that no tab waits ends now. That of

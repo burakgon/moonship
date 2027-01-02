@@ -255,6 +255,12 @@ impl Connection {
         }
     }
 
+    /// Whether it is this very Keeper that the way leads to: not as long as
+    /// either is unknown.
+    pub fn leads_to(&self, keeper: Option<bridge::Keeper>) -> bool {
+        keeper.is_some() && self.0.keeper.get().copied() == keeper
+    }
+
     /// Whether this computer's Keeper that this way leads to has ended, and
     /// every program in its Terminals with it.
     pub fn ended(&self) -> bool {

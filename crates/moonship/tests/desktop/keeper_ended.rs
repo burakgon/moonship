@@ -226,6 +226,40 @@ fn a_keeper_that_is_shut_down_before_the_window_is_at_it_is_begun_at_a_press() {
     watch(&mut app, "the card that says what happened", |scene| scene.contains(CARD) && names(scene) == ["Server"]);
 }
 
+/// A phone that comes back at once, or a command, begins the third before the
+/// window looks. It has no tab before it is asked for them: the window took it
+/// for the one it had asked, and said over an empty list that they are back.
+#[test]
+fn a_keeper_that_something_else_begins_in_that_moment_has_the_tabs_too() {
+    let host = Client::new();
+    let (mut app, list) = on_the_way_over(&host);
+    let second = kill_keeper(&host);
+    until(|| !runs(&second));
+    host.ok(&["layout"]);
+    list.release();
+    watch(&mut app, "the card that says what happened", |scene| scene.contains(CARD) && names(scene) == ["Server"]);
+}
+
+/// The same with another computer in front: the list goes on with what is open
+/// here.
+#[test]
+fn a_keeper_that_something_else_begins_behind_another_computer_has_the_tabs_too() {
+    let pair = Pair::new();
+    let tabs = |host: &Client| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
+    let (mut app, list) = super::computers::both_and_list(&pair);
+    app.back_to("studio.Atlas");
+    see(&mut app, "active-computer studio ");
+    list.hold();
+    let first = kill_keeper(&pair.here);
+    until(|| keeper(&pair.here).is_some_and(|next| next != first && runs(&next)) && tabs(&pair.here) == 2);
+    let second = kill_keeper(&pair.here);
+    until(|| !runs(&second));
+    pair.here.ok(&["layout"]);
+    list.release();
+    watch(&mut app, "the card that says what happened", |scene| scene.contains(CARD));
+    until(|| tabs(&pair.here) == 2);
+}
+
 /// A window that cannot tell which Keeper it has says so, and after ten
 /// seconds what to do about it, for the programs run on. With the Keeper gone
 /// they do not, and it says that.
