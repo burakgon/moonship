@@ -294,6 +294,14 @@ impl Catalog {
         true
     }
 
+    /// Sees to it that the next Core finds them. A Mac takes away each night
+    /// what nobody has written for three days in its folder for temporary files.
+    pub fn temps_stay(&self) {
+        if !self.temps.is_empty() && !self.held.exists() {
+            let _ = self.keep_temps();
+        }
+    }
+
     /// Writes the rows for the next Core of this boot, or takes the file
     /// away with the last of them.
     pub(super) fn keep_temps(&self) -> io::Result<()> {

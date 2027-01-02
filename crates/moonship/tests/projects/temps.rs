@@ -102,6 +102,32 @@ fn work_without_a_project_outlives_the_core_and_never_becomes_a_saved_one() {
     assert_eq!(host.ok(&["projects", "list"]), before);
 }
 
+/// A Mac takes away each night what nobody has written for three days in its
+/// folder for temporary files. What is open without a project is noted there.
+#[test]
+fn work_without_a_project_stays_so_also_once_the_folder_for_temporary_files_was_cleared() {
+    let host = Host::new();
+    let repo = host.repo();
+    let inner = repo.join("crates/api");
+    std::fs::create_dir_all(&inner).unwrap();
+    let id = field(&temp_in(&host, &inner), "id").to_owned();
+    host.ok(&["projects", "rename", &id, "Trying things"]);
+    let (list, noted) = (host.ok(&["projects", "list"]), host.0.join("r/temps"));
+    std::fs::remove_file(&noted).unwrap();
+    host.ok(&["handoff"]);
+    assert_eq!(host.ok(&["projects", "list"]), list);
+    // An engine that falls says nothing more: it is there again with whatever
+    // happens in the list.
+    std::fs::remove_file(&noted).unwrap();
+    assert_eq!(host.ok(&["projects", "open", &id]), r#"{"version":1,"terminal":2}"#);
+    until(|| noted.exists());
+    host.ok(&["close", "2"]);
+    let core: i32 = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap().trim().parse().unwrap();
+    assert!(std::process::Command::new("kill").args(["-9", &core.to_string()]).status().unwrap().success());
+    until(|| std::fs::read_to_string(host.0.join("r/core.pid")).is_ok_and(|now| now.trim() != core.to_string()));
+    assert_eq!(host.ok(&["projects", "list"]), list);
+}
+
 #[test]
 fn a_shell_without_a_project_does_not_come_back_once_its_keeper_is_gone() {
     let host = Host::new();

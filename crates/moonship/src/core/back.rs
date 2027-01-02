@@ -443,8 +443,10 @@ impl Core {
         self.back.plan.values().filter_map(|new| self.terminals.get(new)).any(opens)
     }
 
-    /// The layout as the next Core takes it.
+    /// The layout as the next Core takes it. It calls a row by its id alone:
+    /// what that is without a project is in a file beside.
     pub(super) fn layout_held(&self) -> Vec<u8> {
+        self.projects.temps_stay();
         let mut bytes = self.layout_alone();
         bytes.extend(self.back.behind());
         bytes
