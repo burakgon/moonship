@@ -196,7 +196,11 @@ mod tests {
             let folder = crate::network::direct::folder().unwrap();
             assert!(folder.starts_with(home));
             fs::create_dir_all(&folder).unwrap();
-            Records::own().unwrap().change(|kept| Ok(kept.phones.push(phone("a", PHONE)))).unwrap();
+            let add = |kept: &mut Kept| {
+                kept.phones.push(phone("a", PHONE));
+                Ok(())
+            };
+            Records::own().unwrap().change(add).unwrap();
             let comes_in = |switches: &str| {
                 fs::write(folder.join("settings.json"), switches).unwrap();
                 write().unwrap();
