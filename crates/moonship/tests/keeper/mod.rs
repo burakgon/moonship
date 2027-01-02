@@ -607,6 +607,29 @@ fn a_core_without_a_file_left_serves_those_it_has_and_the_next_one_once_there_is
     assert_eq!(ms.core_pid(), core);
 }
 
+/// Each Terminal takes a file of the Keeper's, and no more were opened where that
+/// had none left. What a person starts has as many as it ever had, also by the
+/// version after it and the Core after it.
+#[test]
+fn a_keeper_has_files_for_more_terminals_than_it_was_begun_with() {
+    let ms = Moonship::new();
+    let id = with_files(&ms, "-S -n 40");
+    ms.wait_for_screen(&id, |rows| rows.contains(&"may have 40"));
+    std::thread::scope(|all| (0..6).for_each(|_| drop(all.spawn(|| (0..10).for_each(|_| drop(ms.open(&["cat"])))))));
+    let (keeper_was, more) = (keeper(&ms), ["sh", "-c", "echo \"may have $(ulimit -n)\"; exec cat"]);
+    for (n, then) in ["nothing", "the next version", "the next Core"].into_iter().enumerate() {
+        match n {
+            0 => {}
+            1 => drop(ms.ok(&["handoff"])),
+            _ => kill_core(&ms),
+        }
+        let id = ms.open(&more);
+        ms.wait_for_screen(&id, |rows| rows.contains(&"may have 40"));
+        assert_eq!(ms.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count(), 62 + n, "after {then}");
+    }
+    assert_eq!(keeper(&ms), keeper_was);
+}
+
 /// The releases have 99.0.0, as in the test in which that comes.
 #[test]
 fn a_version_that_fell_does_not_come_again_by_itself_and_another_does() {

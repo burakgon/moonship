@@ -274,23 +274,40 @@ const FILES: c_int = if cfg!(target_os = "macos") { 8 } else { 7 };
 /// that asks for a number (OPEN_MAX).
 const MANY: u64 = 10240;
 
-/// How many this process was begun with, where it has more by now.
+/// How many this process was begun with, where it has more by now: the first of
+/// them, where that one began another that has as many from the start.
 static GIVEN: AtomicU64 = AtomicU64::new(0);
 
+/// What says it from one of those to the next.
+const GIVEN_VAR: &str = "MOONSHIP_FILES";
+
 /// Lets this process have more files open than it was begun with. A Mac gives
-/// 256 to what an app or launchd begins, and each window, pane, phone and agent
-/// that is connected takes one for as long as it is there. Called only by main.
-pub fn more_files() {
+/// 256 to what an app or launchd begins, and each Terminal takes one of the
+/// Keeper's, and each window, pane, phone and agent that is connected one of the
+/// Core's, for as long as it is there. Called only by main; `tells` what it begins
+/// or becomes by a variable, which only one may do beside which nothing runs yet.
+pub fn more_files(tells: bool) {
     let mut files = Files { now: 0, most: 0 };
     // SAFETY: one whole `struct rlimit`, of two numbers of 64 bits on both
     // systems, which the first writes and the second reads.
     unsafe {
-        if getrlimit(FILES, &mut files) == 0 && files.now < MANY.min(files.most) {
-            let given = std::mem::replace(&mut files.now, MANY.min(files.most));
-            if setrlimit(FILES, &files) == 0 {
-                GIVEN.store(given, Ordering::Relaxed);
-            }
+        if getrlimit(FILES, &mut files) != 0 {
+            return;
         }
+        let many = MANY.min(files.most);
+        let given = if files.now < many {
+            let given = std::mem::replace(&mut files.now, many);
+            if setrlimit(FILES, &files) != 0 {
+                return;
+            }
+            if tells {
+                std::env::set_var(GIVEN_VAR, given.to_string());
+            }
+            given
+        } else {
+            std::env::var(GIVEN_VAR).ok().and_then(|given| given.parse().ok()).unwrap_or(0)
+        };
+        GIVEN.store(given, Ordering::Relaxed);
     }
 }
 
@@ -1348,6 +1365,7 @@ unsafe fn run_child(
         if !cwd.is_null() {
             chdir(cwd);
         }
+        as_many_files_as_before();
         execve(program, argv.as_ptr(), envp.as_ptr());
         let msg = b"moonship: the program could not be started\r\n";
         write(2, msg.as_ptr().cast(), msg.len());

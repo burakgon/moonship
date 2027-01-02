@@ -177,9 +177,9 @@ fn main() -> ExitCode {
         ["keeper", ..] => "keeper",
         _ => "cli",
     };
-    // Not the Keeper: what a person starts has what that one has.
-    if matches!(role, "app" | "core") || matches!(args, ["bridge", "serve" | "supervise", ..]) {
-        sys::more_files();
+    if matches!(role, "app" | "core" | "keeper") || matches!(args, ["bridge", "serve" | "supervise", ..]) {
+        // Nothing runs beside main yet in the two that begin each other.
+        sys::more_files(matches!(role, "core" | "keeper"));
     }
     fall::is(role);
     crash::report_panics(role);
