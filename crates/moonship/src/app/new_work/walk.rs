@@ -281,6 +281,26 @@ fn a_new_project_is_only_made_without_words_and_starts_with_them() {
     assert!(page.ready("Create & Start"));
 }
 
+/// A computer that was connected this moment and has no project in its home
+/// folder: where its projects go is not known until it told, and a name that
+/// will do is not asked for again.
+#[test]
+fn a_new_project_waits_for_where_it_goes_and_not_for_another_name() {
+    let mut page = Page::of(vec![Made::new("local", "This Mac", "/Users/ada", "/Users/ada/Developer").project("orbit", "main", "ada/orbit"), Made::new("studio", "studio", "/home/ada", "/home/ada/Developer")]);
+    let told = page.computers[1].heard.places.take();
+    page.does(Do::Kind(Kind::New));
+    page.does(Do::Computer("studio".into()));
+    page.name("Kite");
+    assert_eq!((page.tells().as_str(), page.step()), ("A new folder, empty, with Git.", None));
+    assert!(page.aim.unplaced(&world(&page.computers)) && page.ready("Create"));
+    // One that will not do is asked for as ever.
+    page.name("…");
+    assert_eq!((page.tells().as_str(), page.step().as_deref()), ("Name it with a letter or a digit.", Some("Name It")));
+    page.name("Kite");
+    page.computers[1].heard.places = told;
+    assert!(page.ready("Create") && !page.aim.unplaced(&world(&page.computers)));
+}
+
 #[test]
 fn a_name_that_is_taken_leads_to_another_name_and_never_into_the_old_one() {
     let mut page = Page::new();

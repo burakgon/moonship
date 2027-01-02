@@ -312,6 +312,11 @@ impl Aim {
         let plain = |inside: &str| if git { format!("A new folder{empty}, with Git{inside}.") } else { format!("A new folder{empty}, without Git{inside}: no branches, no checkpoints.") };
         let made = |made: String| left.iter().fold(made, |made, left| format!("{made} {left}"));
         let Some((parent, own)) = self.slot(world) else {
+            // It will do, and where it goes is not told yet: the press waits
+            // for that.
+            if !stays && self.unplaced(world) {
+                return Says::plain(made(plain("")));
+            }
             return Says::plain(if typed.is_empty() { made(plain("")) } else { "Name it with a letter or a digit.".to_owned() }).next("Name It", Do::Name);
         };
         let folder = joined(&parent, &own);

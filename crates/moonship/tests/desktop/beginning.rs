@@ -507,6 +507,48 @@ fn what_stayed_behind_goes_along_with_the_yes_to_the_folder() {
     assert!(!folder.join("notes.md").exists());
 }
 
+/// A window here whose computers tell where their projects go once the file is
+/// gone, on the page of Orbit, which is from GitHub; and studio, with one
+/// project, connected.
+fn held_back(pair: &Pair) -> (App, std::path::PathBuf) {
+    let gate = pair.here.lab().join("places.held");
+    std::fs::write(&gate, "").unwrap();
+    let mut app = orbit_by(&pair.here, pair.here.command(&["app", "--control"]).env("MOONSHIP_TEST_PLACES_GATE", &gate));
+    git(&pair.here, &["remote", "set-url", "origin", "https://github.com/charm/gum.git"]);
+    github(&pair.there, &["charm/gum"]);
+    chats(&pair.there);
+    terminal_in(&pair.there, "Lantern", "Far shell");
+    pair.run(&["bridge", "connect", "studio"]);
+    until(|| app.row("studio.Lantern").is_some());
+    app.click("project-new local.Orbit");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit"));
+    (app, gate)
+}
+
+/// A new project waits for that as a clone does: its name will do, and is not
+/// asked for again.
+#[test]
+fn a_new_project_waits_for_the_computer_that_has_not_said_where_it_goes() {
+    let pair = Pair::new();
+    let (mut app, gate) = held_back(&pair);
+    let before = listed(&pair.there);
+    pick(&mut app, "agent", "As a Chat");
+    app.click("new-kind new");
+    until(|| kind(&mut app) == "new" && start_says(&mut app) == "next Name It");
+    app.ask("commit Kite");
+    app.menu_from("chip computer");
+    app.choose("studio");
+    until(|| start_says(&mut app) == "Create");
+    assert_eq!(note_of(&mut app), Some(("plain".into(), "A new folder, empty, with Git.".into())), "{}", app.scene());
+    app.click("button start");
+    until(|| start_says(&mut app) == "next Creating…");
+    assert_eq!(listed(&pair.there), before);
+    std::fs::remove_file(&gate).unwrap();
+    until(|| note_of(&mut app) == Some(("plain".into(), "Made just now, empty, with Git.".into())));
+    until(|| app.row("studio.Kite").is_some());
+    assert_eq!(listed(&pair.there), before + 1);
+}
+
 /// The list under the name of the page has the keys while it is open, and
 /// gives them back where they were. A press beside it, as on the button, only
 /// shuts it: nothing starts behind an open list.
