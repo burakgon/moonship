@@ -294,19 +294,21 @@ class Computer:
 
     def back(self, limit=60):
         """Until all that comes back is there."""
-        until, same, was = time.time() + limit, 0, None
+        until, same, was, waits, moved = time.time() + limit, 0, None, [], ""
         while time.time() < until:
             if (layout := self.ms("layout")) is not None:
                 try:
-                    rests = not os.listdir(self.at / "state/restore.waits")
+                    waits = os.listdir(self.at / "state/restore.waits")
                 except FileNotFoundError:
-                    rests = True
-                same = same + 1 if layout == was and rests else 0
+                    waits = []
+                if layout != was:
+                    moved = f"{until - time.time():.1f} s before the end {sorted(set((was or '').splitlines()) ^ set(layout.splitlines()))}"
+                same = same + 1 if layout == was and not waits else 0
                 was = layout
                 if same >= 3:
                     return
             time.sleep(0.05)
-        raise Other(f"it did not come back within {limit} s: {was}")
+        raise Other(f"it did not come back within {limit} s: {waits} waits still, and the tabs were other last {moved}, of these:\n{was}")
 
     # -- what a person does
 
