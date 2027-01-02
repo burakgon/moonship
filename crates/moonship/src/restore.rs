@@ -104,7 +104,8 @@ pub(crate) fn account_path_of(home: Option<&OsStr>, account: Option<&Path>, stat
 pub fn encode(owner: Owner, layout: &Layout, temps: &[u8], took: &Took, tried: &Each) -> Vec<u8> {
     let mut w = Writer::default();
     w.tag(VERSION).u32(owner.0).u64(owner.1).bytes(&layout.encode());
-    // What has nothing behind it is there only if it says something.
+    // What has nothing behind it is there only if it says something. So none of
+    // them ends in four zeros, by which those of a disk are known.
     let more = !took.is_empty() || !tried.is_empty();
     if !temps.is_empty() || more {
         w.bytes(temps);
@@ -135,6 +136,11 @@ pub(crate) fn read_took(r: &mut Reader) -> Option<Took> {
         let ids = (0..r.count(4)?).map(|_| r.u32()).collect::<Option<_>>()?;
         took.insert(owner, ids);
     }
+    // No Terminal has this number, and it would be in every file from then on.
+    took.retain(|_, ids: &mut BTreeSet<u32>| {
+        ids.remove(&0);
+        !ids.is_empty()
+    });
     Some(took)
 }
 
@@ -146,7 +152,8 @@ pub(crate) fn write_each(w: &mut Writer, each: &Each) {
 }
 
 pub(crate) fn read_each(r: &mut Reader) -> Option<Each> {
-    (0..r.count(20)?).map(|_| Some((((r.u32()?, r.u64()?), r.u32()?), r.u32()?))).collect()
+    let each: Option<Each> = (0..r.count(20)?).map(|_| Some((((r.u32()?, r.u64()?), r.u32()?), r.u32()?))).collect();
+    Some(each?.into_iter().filter(|(_, n)| *n > 0).collect())
 }
 
 /// What a file tells, as far as it reads: as anything may have written it, one
@@ -170,6 +177,9 @@ pub fn decode(bytes: &[u8]) -> Option<Saved> {
         layout.remove(0);
         whole = false;
     }
+    // Nor does any part of what follows end so, as each is there only where it
+    // says something: read on, they would say nothing and be whole.
+    whole &= !r.0.ends_with(&[0; 4]);
     let temps = r.bytes().unwrap_or_default().to_vec();
     let took = read_took(&mut r).unwrap_or_default();
     let tried = read_each(&mut r).unwrap_or_default();
@@ -238,6 +248,11 @@ fn of_both(here: Saved, last: Saved) -> Saved {
     if !since.is_empty() {
         most.layout.take_over(&other.layout, &since);
         most.whole = false;
+    }
+    // Which of another Keeper's are back is so by either, where all are here
+    // that are so: they would come once more beside themselves.
+    if other.layout.terminals().iter().all(|id| most.layout.contains(*id)) {
+        other.took.into_iter().for_each(|(owner, ids)| most.took.entry(owner).or_default().extend(ids));
     }
     most
 }
@@ -723,6 +738,43 @@ mod tests {
         }
         assert!(since > 50, "the tab that came since is there in {since} of them");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What stands behind the layout says which tabs of before are back, and what
+    /// work without a project is called. Where the disk has zeros for the end of
+    /// it, each of that reads as none. And the last text of a layout is as long as
+    /// it was, whichever that is.
+    #[test]
+    fn a_file_that_ends_in_zeros_does_not_say_all_wherever_they_begin() {
+        let temps = { let mut w = Writer::default(); w.tag(1).u32(1).str(&"a".repeat(32)).str("/work/notes").str("Notes"); w.finish() };
+        let took = Took::from([((5, 6), BTreeSet::from([3, 4])), ((6, 7), BTreeSet::from([9]))]);
+        let tried = Each::from([(((5, 6), 7), 1)]);
+        let mut all = at_work(1..=3);
+        all.set_profile(1, "claude@work".into(), "--model opus".into());
+        let behind = [(&b""[..], Took::new(), Each::new()), (&temps, Took::new(), Each::new()), (b"", took.clone(), Each::new()), (b"", Took::new(), tried.clone()), (&temps, took, tried)];
+        let mut files: Vec<Vec<u8>> = behind.iter().map(|(temps, took, tried)| encode(OWNER, &all, temps, took, tried)).collect();
+        // Shells, agents that said where they work, and some that were found there.
+        for (cwd, folder) in [("", ""), ("/work/api", ""), ("", "/work/api")] {
+            let mut layout = Layout::default();
+            layout.add(1);
+            layout.set_folder(1, "/work/web".into());
+            if (cwd, folder) != ("", "") {
+                let argv = ["codex", "resume", "00000001-0000-4000-8000-000000000000"].map(str::to_owned).to_vec();
+                layout.set_resume(1, 71, Resume { started: 9, depth: 1, uid: 501, time: 8, argv, cwd: cwd.into(), folder: folder.into() });
+            }
+            files.push(encode(OWNER, &layout, b"", &Took::new(), &Each::new()));
+        }
+        for file in files {
+            assert!(says_all(&file));
+            // The last number has zeros itself, and the last word is a word yet.
+            for at in 5..file.len() - 3 {
+                let left = [&file[..at], &vec![0; file.len() - at]].concat();
+                assert!(left == file || !says_all(&left), "from {at} of {} on: {:?}", file.len(), decode(&left));
+                // What it says of others goes on into the next file, and that is whole.
+                let next = decode(&left).map(|saved| encode(OWNER, &Layout::default(), b"", &saved.took, &saved.tried));
+                assert!(next.is_none_or(|next| says_all(&next)), "from {at} of {} on: {:?}", file.len(), decode(&left));
+            }
+        }
     }
 
     #[test]

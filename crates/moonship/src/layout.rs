@@ -1645,6 +1645,10 @@ impl Layout {
         if version >= 16 {
             self.questions.read_words(r)?;
         }
+        // Nobody can give one of these with such a letter: the disk has zeros for
+        // the end of it.
+        let how = self.resumes.values().flat_map(BTreeMap::values).flat_map(|r| r.argv.iter().chain([&r.cwd, &r.folder]));
+        *whole &= !self.folders.values().chain(self.profiles.values()).chain(self.extras.values()).chain(how).any(|text| text.contains('\0'));
         Some(())
     }
 

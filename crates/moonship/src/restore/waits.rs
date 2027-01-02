@@ -738,6 +738,32 @@ mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    /// Two more came back in the second before the power went, one of them of an
+    /// earlier session. The file has all of its own tabs, and zeros for the end of
+    /// what it says of others.
+    #[test]
+    fn what_a_damaged_file_says_is_back_is_so_beside_what_was_flushed_last() {
+        let path = lab("either");
+        for (owner, ids) in [(LONG_AGO, &[7][..]), (BEFORE, &[1, 2, 3])] {
+            write(&path, &tabs(owner, ids, &[])).unwrap();
+            make_way(&path, MINE).unwrap();
+        }
+        write(&path, &tabs(MINE, &[1], &[(BEFORE, &[1])])).unwrap();
+        flush(&path, says_all).unwrap();
+        let mut left = tabs(MINE, &[1, 2, 3], &[(BEFORE, &[1, 3]), (LONG_AGO, &[7])]);
+        let end = left.len() - 4;
+        left[end..].fill(0);
+        // Another file, as each write makes: what was flushed is as it was.
+        write(&path, &left).unwrap();
+        assert!(says_all(&std::fs::read(beside(&path, FLUSHED)).unwrap()) && !says_all(&left));
+        let waits = waits(&path, LATER, &Took::new());
+        let there: Vec<(u32, Vec<u32>)> = waits.sessions.iter().map(|session| (session.saved.owner.0, session.saved.layout.terminals())).collect();
+        assert_eq!(there, [(60, vec![7]), (50, vec![2]), (70, vec![1, 2, 3])]);
+        // The next file says all, though this one had a tab without a number.
+        assert!(says_all(&encode(LATER, &Layout::default(), &[], &waits.took, &Each::new())), "{:?}", waits.took);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     /// What of the next one's own tabs reads goes before those of the one
     /// before, however many that had.
     #[test]
