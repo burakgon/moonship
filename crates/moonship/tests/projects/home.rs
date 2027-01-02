@@ -101,6 +101,32 @@ fn a_home_is_a_project_where_a_person_made_it_one_or_gave_it_repositories() {
     assert_eq!(row(&host).as_deref(), Some(field(&made, "id")));
 }
 
+/// The workspace by which it was made one is deleted and another stays there:
+/// that was no project any more from the next start on, and a plain shell in it
+/// did not come back after a restart.
+#[test]
+fn a_home_stays_a_project_when_the_workspace_it_was_made_one_by_is_deleted() {
+    let host = Host::new();
+    let home = host.0.to_str().unwrap();
+    let made = host.ok(&["projects", "temp", home]);
+    let first = field(&made, "id").to_owned();
+    host.ok(&["projects", "keep", &first]);
+    host.ok(&["projects", "share", &first, "Review"]);
+    let plan = host.ok(&["projects", "delete", &first]);
+    host.ok(&["projects", "delete", &first, field(&plan, "key")]);
+    let list = || host.ok(&["projects", "list"]);
+    let before = list();
+    assert!(saved(&before).contains(r#""name":"Review""#) && saved(&before).contains(r#""terminals":[2]"#) && !before.contains(&first), "{before}");
+    let same = |now: &str| assert_eq!((saved(now), temps(now)), (saved(&before), temps(&before)));
+    host.ok(&["handoff"]);
+    same(&list());
+    host.ok(&["shutdown"]);
+    host.ok(&["restore"]);
+    until(|| list().contains(r#""terminals":[1]"#));
+    let now = list();
+    same(&now.replace(r#""terminals":[1]"#, r#""terminals":[2]"#));
+}
+
 #[test]
 fn a_scheduled_task_for_the_home_folder_goes_on_without_a_project() {
     let host = Host::new();

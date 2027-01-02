@@ -1756,9 +1756,10 @@ a conversation there, so that it comes back after a restart, and
 of them from `temps` in Moonship’s runtime folder, which the system empties when
 the computer restarts. Those that come back then are in Restore’s own file,
 behind the tabs, where an earlier version stops reading.
-`restore.projects.home` holds the id of your home folder’s row where you made it
-a project yourself: without it, one that an earlier version saved leaves the
-projects as the Core starts.
+`restore.projects.home` holds the id of the row by which you made your home
+folder a project yourself: without the file, one that an earlier version saved
+leaves the projects as the Core starts. The row may be deleted since: as long as
+the file is there, what else is in your home folder stays in its project.
 
 What a person does to the list's rows and to the notifications (0.29) goes to
 the Core as `List(words)`, tag 130, in the words of `moonship list`: `done`,

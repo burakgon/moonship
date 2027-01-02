@@ -4,7 +4,8 @@
 //! the folder, or keeps what is in it as a project, has it as one.
 use super::*;
 
-/// Which row a person made a project of it by, beside the catalog.
+/// That a person made a project of it, beside the catalog: the row by which
+/// they did. That one may be deleted since, and the others stay in the project.
 fn file(path: &Path) -> PathBuf {
     beside(path, ".home")
 }
@@ -23,7 +24,7 @@ impl Catalog {
             return Ok(());
         }
         let path = self.path.as_ref().ok_or_else(|| self.unreadable())?;
-        restore::write(&file(path), id.as_bytes()).map_err(|_| STORAGE.into())
+        restore::keep(&file(path), id.as_bytes()).map_err(|_| STORAGE.into())
     }
 
     /// The rows in the home folder `home` become one without a project, called
@@ -34,9 +35,9 @@ impl Catalog {
     pub(super) fn leave_home(&mut self, home: &str, name: Option<&str>) {
         let there: Vec<Workspace> = self.data.workspaces.iter().filter(|w| w.folder == home).cloned().collect();
         let Some(first) = there.first() else { return };
-        let meant = self.path.as_deref().and_then(|path| read_private(&file(path), 64).ok().flatten());
+        let meant = self.path.as_deref().is_none_or(|path| !matches!(read_private(&file(path), 64), Ok(None)));
         let has_repositories = self.repositories.kept().of_row(&first.id, home).beside().next().is_some();
-        if has_repositories || meant.is_some_and(|id| there.iter().any(|w| w.id.as_bytes() == id)) {
+        if has_repositories || meant {
             return;
         }
         let before = self.temps.clone();
@@ -108,11 +109,13 @@ mod tests {
         let lab = lab("meant");
         let mut catalog = of_before(&lab);
         let before = catalog.data.clone();
-        restore::write(&file(&lab.join("restore.projects")), "a".repeat(32).as_bytes()).unwrap();
-        catalog.leave_home(HOME, None);
-        assert!(catalog.data == before && catalog.temps.len() == 2);
-        // Of another row it says nothing.
-        restore::write(&file(&lab.join("restore.projects")), "f".repeat(32).as_bytes()).unwrap();
+        // By whichever row: that one may be gone since.
+        for row in ["a", "c", "f", ""] {
+            restore::write(&file(&lab.join("restore.projects")), row.repeat(32).as_bytes()).unwrap();
+            catalog.leave_home(HOME, None);
+            assert!(catalog.data == before && catalog.temps.len() == 2, "{row}");
+        }
+        std::fs::remove_file(file(&lab.join("restore.projects"))).unwrap();
         catalog.held = lab.join("restore.projects/temps");
         catalog.leave_home(HOME, None);
         assert!(catalog.data == before && catalog.temps.len() == 2);
