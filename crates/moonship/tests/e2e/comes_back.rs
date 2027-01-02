@@ -99,6 +99,29 @@ fn a_file_of_the_tabs_of_which_only_the_beginning_is_there_costs_no_tab_and_no_n
     }
 }
 
+/// The file of the last Keeper tells nothing any more, and tabs of the one before
+/// that wait yet. They come back, and what is put aside then is the damaged file,
+/// not the new one, which has them from then on.
+#[test]
+fn what_is_put_aside_as_damaged_is_never_the_file_of_the_tabs_that_came_back() {
+    let ms = saved_pair();
+    ms.open(&["cat"]);
+    ms.ok(&["layout"]);
+    ms.reboot();
+    let state = ms.dir.join("state");
+    for name in ["restore", "restore.flushed"] {
+        let _ = fs::remove_file(state.join(name));
+        fs::write(state.join(name), "nothing of Moonship's at all").unwrap();
+    }
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
+    assert!(ms.ok(&["list", "notifications"]).contains("Tabs of before are lost"), "{}", ms.ok(&["list", "notifications"]));
+    assert_eq!(fs::read(state.join("restore.aside-1")).unwrap(), b"nothing of Moonship's at all");
+    assert!(comes(|| !state.join("restore.waits").exists()), "{:?}", fs::read_dir(state.join("restore.waits")).map(|all| all.flatten().map(|one| one.path()).collect::<Vec<_>>()));
+    ms.reboot();
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2);
+    assert!(with_names(&ms).contains("second pane"));
+}
+
 /// The file itself is gone, empty or damaged while its Terminals run: the next
 /// Core writes it once more, and a restart after that costs none of them. Where
 /// it is gone as the computer starts, what was flushed last is there.

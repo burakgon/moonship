@@ -615,6 +615,7 @@ impl Core {
             let _ = self.layout.hand_front(id);
         }
         let opens = self.opens.take().unwrap_or_default();
+        let mut damaged = waits.damaged.clone();
         let mut ids: Vec<u32> = came.values().copied().collect();
         ids.sort_unstable();
         if !came.is_empty() || !over.is_empty() {
@@ -642,10 +643,12 @@ impl Core {
             self.keep_restorable();
             self.keep_layout_now();
             told_keeper("see what still waits");
-            self.see_waits();
+            // This Keeper's own file may stand by now where one was that is
+            // damaged, which went with what waits.
+            damaged = self.see_waits().damaged;
         }
         self.leave_empty();
-        self.tell_waiting(&waiting, &waits);
+        self.tell_waiting(&waiting, &waits, &damaged);
         Reply::Restored { ids }
     }
 
@@ -782,10 +785,10 @@ impl Core {
     }
 
     /// Says in the list what is not back, and why: once for the same. What is
-    /// damaged is told once for all, and where it is.
-    fn tell_waiting(&mut self, waiting: &[String], waits: &Waits) {
+    /// `damaged` is told once for all, and where it is.
+    fn tell_waiting(&mut self, waiting: &[String], waits: &Waits, damaged: &[PathBuf]) {
         self.list.notices.take_back(WAITING);
-        let lost = self.restore_path.as_deref().and_then(|path| waits::give_up(path, &waits.damaged).pop()).map(|kept| lost(&kept));
+        let lost = self.restore_path.as_deref().and_then(|path| waits::give_up(path, damaged).pop()).map(|kept| lost(&kept));
         let part = waits.sessions.iter().any(|session| !session.lives && !session.saved.whole).then(partly);
         for new in [lost.or(part), told(waiting, &waits.unread)].into_iter().flatten() {
             eprintln!("moonship: {}. {}", new.title, new.body);
