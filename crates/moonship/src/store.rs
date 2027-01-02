@@ -624,7 +624,6 @@ mod tests {
                     "core/signing.rs",
                     "core/sleeper.rs",
                     "lives.rs",
-                    "projects/catalog/home.rs",
                     "projects/catalog/temps.rs",
                     "projects/cloning.rs",
                     "projects/deletion.rs",
