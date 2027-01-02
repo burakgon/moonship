@@ -334,6 +334,33 @@ fn before_report(handoff: bool) {
     assert!(next[0].contains(CONVERSATION), "still on disk after change of Core: {after}, next boot: {next:?}");
 }
 
+/// As from a phone, before a window asks for the tabs: the conversation is open
+/// by then, and a second agent in it would write into the words of the first.
+#[test]
+fn a_conversation_that_was_opened_again_by_hand_is_not_opened_once_more() {
+    let ms = Moonship::with_agents();
+    let agents = |name: &str| ms.ok(&["status"]).lines().filter(|line| line.contains(name)).count();
+    let shell = ms.open(&["cat"]);
+    let id = ms.open(&["claude"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|line| line.starts_with("reported")));
+    ms.ok(&["rename", &shell, "beside it"]);
+    assert!(comes(|| [CONVERSATION, "beside it"].iter().all(|word| kept_of(&ms).contains(word))));
+    ms.reboot();
+    let again = ms.open(&["claude", "--resume", CONVERSATION]);
+    ms.wait_for_screen(&again, |rows| rows.iter().any(|line| line.starts_with("reported")));
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 1, "the shell alone: {}", ms.ok(&["layout"]));
+    assert_eq!((ms.ok(&["layout"]).matches("tab ").count(), ms.ok(&["restore"]).as_str()), (2, ""), "{}", agents("claude"));
+    // Nothing of the session before waits any more, and both come back.
+    assert!(comes(|| fs::read_dir(ms.dir.join("state/restore.waits")).map_or(true, |all| all.count() == 0)));
+    ms.reboot();
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2, "{}", ms.ok(&["layout"]));
+}
+
+/// What the file of the tabs says now.
+fn kept_of(ms: &Moonship) -> String {
+    String::from_utf8_lossy(&fs::read(ms.dir.join("state/restore")).unwrap_or_default()).into_owned()
+}
+
 #[test]
 fn a_conversation_whose_profile_is_gone_goes_on_in_no_other_account() {
     let ms = Moonship::with_agents();

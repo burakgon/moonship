@@ -197,6 +197,38 @@ impl Talk {
     }
 }
 
+/// A conversation as a Terminal has it: whose it is, by the profile, and the
+/// command that opens it again. A copy of it in another account is another.
+type Talks = (String, Vec<String>);
+
+/// That of Terminal `id` of `saved`, where it has one and no other beside it.
+fn talks(saved: &Layout, id: u32) -> Option<Talks> {
+    let mut all = saved.resumes(id).filter(|told| told.uid == sys::uid()).filter_map(|told| resume::trusted(&told.argv));
+    let one = all.next()?;
+    all.all(|other| other == one).then(|| (saved.profile(id).to_owned(), one))
+}
+
+/// Those of `sessions` that are not to come back, as their conversation is `open`
+/// here or comes back with another session: two agents in one would write into
+/// each other's words (ADR-0093). The latest session has it. Where its file is
+/// damaged, and need not say then whom it took it from, the one before has it.
+fn twice<'a>(sessions: impl DoubleEndedIterator<Item = &'a restore::Saved> + Clone, mut open: BTreeSet<Talks>) -> BTreeSet<Was> {
+    let mut twice = BTreeSet::new();
+    let mut earlier = sessions;
+    while let Some(saved) = earlier.next_back() {
+        let was = |(profile, command): &Talks| {
+            // Nor need it say whose it is.
+            let same = |(of, there): Talks| there == *command && (of == *profile || profile.is_empty());
+            earlier.clone().any(|one| one.layout.terminals().into_iter().any(|id| talks(&one.layout, id).is_some_and(same)))
+        };
+        let (again, own): (Vec<_>, Vec<_>) = saved.layout.terminals().into_iter().filter_map(|id| Some((id, talks(&saved.layout, id)?)))
+            .partition(|(_, talks)| open.contains(talks) || !saved.whole && was(talks));
+        twice.extend(again.into_iter().map(|(id, _)| (saved.owner, id)));
+        open.extend(own.into_iter().map(|(_, talks)| talks));
+    }
+    twice
+}
+
 /// What became of one that was to come back.
 enum Came {
     As(u32),
@@ -604,6 +636,8 @@ impl Core {
         // What the Keeper has until all of them are there.
         let before = self.layout_alone();
         let (mut came, mut over, mut waiting) = (BTreeMap::new(), Vec::new(), Vec::new());
+        let open = self.terminals.keys().flat_map(|&id| self.ways_back_of(id).into_iter().map(move |command| (id, command))).map(|(id, command)| (self.layout.profile(id).to_owned(), command)).collect();
+        let twice = twice(sessions.iter().filter(|session| !session.lives).map(|session| &session.saved), open);
         self.opens = Some(Vec::new());
         // The latest first: what of an earlier one was not back by then comes
         // behind what was, as it would have there.
@@ -615,6 +649,10 @@ impl Core {
             let mut opened = BTreeMap::new();
             for old in saved.terminals() {
                 if self.back.plan.contains_key(&(owner, old)) {
+                    continue;
+                }
+                if twice.contains(&(owner, old)) {
+                    over.push((owner, old));
                     continue;
                 }
                 let tried = self.back.tried.entry((owner, old)).or_default();
@@ -890,6 +928,58 @@ pub(super) fn falls() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A session of `owner` with a tab for each of `talks`, its profile and the
+    /// last figure of its conversation: none for a shell.
+    fn session(owner: u32, whole: bool, talks: &[(u32, &str, u32)]) -> restore::Saved {
+        let mut layout = Layout::default();
+        for &(id, profile, figure) in talks {
+            layout.add(id);
+            layout.set_profile(id, profile.into(), String::new());
+            if figure != 0 {
+                let argv = ["claude", "--resume", &format!("00000000-0000-4000-8000-{figure:012}")].map(str::to_owned).to_vec();
+                layout.set_resume(id, 70 + id as Pid, Resume { started: 9, depth: 1, uid: sys::uid(), time: 8, argv, cwd: String::new(), folder: String::new() });
+            }
+        }
+        restore::Saved { whole, ..restore::decode(&restore::encode((owner as _, u64::from(owner) * 10), &layout, &[], &Took::new(), &BTreeMap::new())).unwrap() }
+    }
+
+    /// Those of `sessions`, the oldest first, that do not come back while `open` is
+    /// here: each by the number of its Keeper and its own.
+    fn not_back(sessions: &[restore::Saved], open: &[(&str, u32)]) -> Vec<(u32, u32)> {
+        let open = open.iter().map(|(profile, figure)| (profile.to_string(), vec!["claude".into(), "--resume".into(), format!("00000000-0000-4000-8000-{figure:012}")])).collect();
+        twice(sessions.iter(), open).into_iter().map(|((pid, _), id)| (pid as u32, id)).collect()
+    }
+
+    #[test]
+    fn a_conversation_comes_back_once_whoever_has_it() {
+        let (first, next) = (session(50, true, &[(1, "", 7), (2, "", 8), (3, "", 0)]), session(60, true, &[(1, "", 9), (2, "", 7), (3, "", 0)]));
+        // Opened by hand in the session after, and open here by now.
+        assert_eq!(not_back(&[first.clone(), next.clone()], &[]), [(50, 1)]);
+        assert_eq!(not_back(&[first.clone(), next.clone()], &[("", 7), ("", 8)]), [(50, 1), (50, 2), (60, 2)]);
+        // Of two tabs of one session both are what the person had.
+        assert!(not_back(&[session(50, true, &[(1, "", 7), (2, "", 7)])], &[]).is_empty());
+        // The same number in another account is another conversation.
+        let other = session(60, true, &[(1, "claude@work", 7)]);
+        assert!(not_back(&[first.clone(), other.clone()], &[]).is_empty());
+        assert_eq!(not_back(&[first, other], &[("claude@work", 7)]), [(60, 1)]);
+    }
+
+    /// The power went while tabs came back, and the file of who took them in is
+    /// there in part: it need not say from whom, nor whose account it was.
+    #[test]
+    fn of_a_damaged_file_the_one_before_has_what_both_have() {
+        let before = session(50, true, &[(1, "claude@work", 7), (2, "", 8), (3, "", 0)]);
+        for profile in ["claude@work", ""] {
+            let after = session(60, false, &[(1, profile, 7), (2, "", 8), (3, "", 0), (4, "", 9)]);
+            assert_eq!(not_back(&[before.clone(), after.clone()], &[]), [(60, 1), (60, 2)], "{profile}");
+            // And so twice over.
+            let third = session(70, false, &[(1, profile, 7), (5, "", 9), (6, "", 10)]);
+            assert_eq!(not_back(&[before.clone(), after, third], &[]), [(60, 1), (60, 2), (70, 1), (70, 5)], "{profile}");
+        }
+        // One that says all is believed.
+        assert_eq!(not_back(&[before, session(60, true, &[(1, "claude@work", 7)])], &[]), [(50, 1)]);
+    }
 
     /// A Core of before 0.62 reads no layout that has anything behind it, and
     /// begins with bare tabs. So what the file says is nowhere else.
