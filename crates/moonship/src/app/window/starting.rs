@@ -149,7 +149,13 @@ impl Starting {
     /// Takes out what goes to another window.
     pub(super) fn part(&mut self, route: &Connection, goes: &Goes) -> Along {
         self.keep();
-        let card = self.card.take_if(|card| card.turns().is_none() && card.connection.same(route) && card.source.as_ref().map_or(goes.all(), |source| goes.project(&source.root)));
+        let mut card = self.card.take_if(|card| card.turns().is_none() && card.connection.same(route) && card.source.as_ref().map_or(goes.all(), |source| goes.project(&source.root)));
+        // What was pressed on it is this window's to see through: the button is
+        // for the next press there, and a press that waits waits no more.
+        if let Some(card) = &mut card {
+            card.go_ahead();
+            self.waits = None;
+        }
         let starts: Vec<Start> = self.starts.extract_if(.., |start| start.connection.same(route) && goes.project(&start.row().root)).collect();
         Along {
             signing: self.signing.take_if(|_| card.is_some()),

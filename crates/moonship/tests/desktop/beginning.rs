@@ -593,6 +593,30 @@ fn a_press_that_waits_is_taken_back_by_whoever_writes_on() {
     until(|| app.scene().lines().any(|line| line.starts_with("talk-") && line.contains("Read the README and then the license")));
 }
 
+/// The page goes to the window of the project that is chosen on it while its
+/// press waits: its button is for the next press there.
+#[test]
+fn a_page_that_goes_to_another_window_leaves_the_press_that_waits() {
+    use super::own_window::{open, project, within};
+    let pair = Pair::new();
+    let (mut app, gate) = held_back(&pair);
+    app.menu_from("chip computer");
+    app.choose("studio");
+    until(|| start_says(&mut app).starts_with("Clone"));
+    pick(&mut app, "agent", "As a Chat");
+    app.ask("commit Read the README");
+    app.ask(RETURN);
+    until(|| start_says(&mut app) == "next Starting…");
+    let lantern = open(&mut app, &project(&pair.there, "Lantern"));
+    take(&mut app, "Lantern");
+    within(&mut app, lantern, |app| {
+        until(|| page_is_there(app) && words(app) == "Read the README");
+        until(|| start_says(app) == "Start");
+    });
+    assert!(!page_is_there(&mut app), "{}", app.scene());
+    std::fs::remove_file(&gate).unwrap();
+}
+
 /// The list under the name of the page has the keys while it is open, and
 /// gives them back where they were. A press beside it, as on the button, only
 /// shuts it: nothing starts behind an open list.
