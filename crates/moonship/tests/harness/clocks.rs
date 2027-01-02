@@ -50,6 +50,8 @@ const THEIRS: &[(&str, usize)] = &[
     ("tests/chat/follow.rs", 3),
     ("tests/chat/review.rs", 2),
     ("tests/chat/second.rs", 1),
+    // What is done beside comes a moment later, or not at all.
+    ("tests/chat/survives.rs", 1),
     ("tests/chat/tasks.rs", 1),
     ("tests/desktop/handing.rs", 1),
     ("tests/desktop/keys.rs", 1),
