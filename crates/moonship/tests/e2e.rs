@@ -11394,9 +11394,11 @@ fn nothing_in_the_place_of_one_file_keeps_the_tabs_from_the_disk() {
     ms.wait_for_screen(&id, at_prompt);
     for round in 0..2 {
         ms.ok(&["rename", ms.ok(&["layout"]).split_whitespace().nth(1).unwrap(), &format!("round {round}")]);
+        // The Core answers a moment before it writes.
+        let kept = || std::fs::read(state.join("restore")).map(|kept| String::from_utf8_lossy(&kept).into_owned()).unwrap_or_default();
+        assert!(comes(|| kept().contains(&format!("round {round}"))), "{}", kept());
         assert_eq!(after_reboot(&ms), ["shell"]);
-        let kept = std::fs::read(state.join("restore")).unwrap();
-        assert!(String::from_utf8_lossy(&kept).contains(&format!("round {round}")), "{}", String::from_utf8_lossy(&kept));
+        assert!(kept().contains(&format!("round {round}")), "{}", kept());
     }
     // It is on the disk for sure too, and nothing of the restart waits on.
     let deadline = patience();
