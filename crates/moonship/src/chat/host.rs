@@ -787,10 +787,13 @@ impl Host {
 
     /// Says beside the socket which conversation of its agent this is, once
     /// that changes: the Core knows by it whose a command is that Codex's
-    /// server runs. For one that follows, the Terminal's program said it.
+    /// server runs. For one that follows, the Terminal's program said it. And
+    /// again once it is not there any more: a Mac takes what nobody has written
+    /// for three days out of its folder for temporary files, each night.
     fn tell_session(&mut self) {
         let session = self.talk.head.str("session").unwrap_or_default();
-        if session != self.session && !self.driver.follows() {
+        let gone = || !session.is_empty() && !session_path(&self.path).exists() && identity(&self.path) == self.own;
+        if !self.driver.follows() && (session != self.session || gone()) {
             self.session = session.to_owned();
             let _ = std::fs::write(session_path(&self.path), session);
         }

@@ -899,6 +899,25 @@ fn what_codex_runs_knows_the_terminal_that_shows_its_conversation_whoever_starte
     told("closed", "null");
 }
 
+/// A Mac takes away each night what nobody has written for three days in its
+/// folder for temporary files, and there it is noted beside a chat which
+/// conversation that has. What Codex runs for it is its agent's all the same,
+/// and no person's, who may change what an agent may not.
+#[test]
+fn what_codex_runs_for_a_chat_is_its_agents_also_once_the_folder_for_temporary_files_was_cleared() {
+    let ms = agents();
+    stand_in(&ms);
+    let (id, mut client, _) = begun(&ms, "hello", is_done);
+    runs(&mut client, "true");
+    let noted = ms.dir.join(format!("run/chat/{id}.session"));
+    for _ in 0..2 {
+        std::fs::remove_file(&noted).unwrap();
+        let said = runs(&mut client, "moonship capabilities --json | tr ',' '\\n' | grep '\"terminal\":[0-9n]'; moonship link relay https://relay.example 2>&1");
+        assert!(said.contains(&format!(r#"\"terminal\":{id}"#)), "{said}");
+        assert!(said.contains("so nothing there can change how the computers and phones here are connected."), "{said}");
+    }
+}
+
 #[test]
 fn a_conversation_begun_in_a_chat_has_a_name_by_which_it_is_found_and_resumed_once_its_tab_is_closed() {
     let ms = agents();
