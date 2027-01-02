@@ -421,6 +421,11 @@ impl Connection {
     pub fn stale(&self) -> bool {
         (self.remote() || self.0.synced.load(Ordering::Acquire)) && !self.0.ready.load(Ordering::Acquire)
     }
+    /// Its Keeper ended, and no list comes by it any more. It is lost from then
+    /// on also where none had come yet, as in an App that just opens.
+    pub fn comes_no_more(&self) {
+        self.0.synced.store(true, Ordering::Release);
+    }
     pub fn disconnected(&self) -> bool {
         self.stale() && self.0.synced.load(Ordering::Acquire)
     }

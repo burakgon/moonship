@@ -128,6 +128,7 @@ impl Viewer {
         let killed = route.killed();
         let step = if killed && self.ended.began.is_none_or(|at| at.elapsed() > SOON) { Step::Rests } else { Step::Waits };
         eprintln!("moonship: the Keeper of this computer ended, {}", if killed { "killed" } else { "shut down" });
+        route.comes_no_more();
         self.terminals_ended(view, &route);
         let again = (killed && step == Step::Waits).then(|| Instant::now() + SOON);
         if again.is_some() {

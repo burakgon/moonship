@@ -531,6 +531,14 @@ fn lock(told: &Shared) -> MutexGuard<'_, Told> {
 /// time something is told; from the next Core too, when this one crashes
 /// or hands off, which tells it all again.
 pub fn follow(told: &Shared, line: &super::connection::Line) {
+    // A window test holds the first list back, as a busy computer does.
+    #[cfg(debug_assertions)]
+    if let Some(gate) = std::env::var_os("MOONSHIP_TEST_LIST_GATE").map(std::path::PathBuf::from) {
+        while gate.exists() {
+            let _ = std::fs::write(gate.with_extension("waits"), []);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
     // A fresh route already awaits its first sidebar. Counting the start
     // as a disconnect would discard input queued before this thread ran.
     let mut next = line.reconnect();

@@ -182,6 +182,33 @@ fn a_keeper_killed_twice_in_a_minute_is_not_begun_over_and_over() {
     watch(&mut app, "the card once more", |scene| scene.contains(CARD) && names(scene) == ["Server"]);
 }
 
+/// It may end as the App opens, before that has its first list. The window took
+/// itself for being at the next one then, as it had lost nothing, and stood there
+/// without a tab, a word and a button for as long as it was open.
+#[test]
+fn a_keeper_that_ends_as_the_app_opens_is_followed_by_another_with_the_tabs() {
+    for killed in [true, false] {
+        let host = Client::new();
+        terminal_in(&host, "Orbit", "Server");
+        let first = super::computers::List(host.0.join("first.held"));
+        std::fs::write(&first.0, []).unwrap();
+        let mut app = App::launch(host.command(&["app", "--control"]).env("MOONSHIP_TEST_LIST_GATE", &first.0));
+        app.ask("resize 1280 800");
+        until(|| first.0.with_extension("waits").exists());
+        if killed {
+            kill_keeper(&host);
+        } else {
+            host.ok(&["shutdown"]);
+        }
+        first.release();
+        if !killed {
+            watch(&mut app, "the word that it has ended", |scene| scene.contains("\nbutton begin "));
+            app.click("button begin");
+        }
+        watch(&mut app, "its tab", |scene| names(scene) == ["Server"] && scene.contains("\npane 1 "));
+    }
+}
+
 /// By then a phone that comes back, or a command, may have begun another. It was
 /// not asked for the tabs before the minute was over: who went to this computer
 /// from another one saw its projects without a tab, and not a word about it.
