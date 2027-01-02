@@ -1621,7 +1621,7 @@ struct Line {
 /// Connects to the chat in Terminal `id`, or to chat `id` of this
 /// computer, and reads its first part with the last `last` items.
 fn connect(id: &str, last: usize) -> Result<Line, String> {
-    hello(stream(id)?, last)
+    greets(|| stream(id), last)
 }
 
 /// Connects to chat `chat` of this computer from the program of another, which
@@ -1629,7 +1629,7 @@ fn connect(id: &str, last: usize) -> Result<Line, String> {
 /// nobody then.
 fn connect_beside(chat: &str) -> Result<Line, String> {
     let (path, _) = running(Some(own_socket())).find(|(_, hello)| hello.str("chat") == Some(chat)).ok_or_else(|| format!("chat {chat} is not open here"))?;
-    hello(UnixStream::connect(&path).map_err(|e| e.to_string())?, 0)
+    greets(|| UnixStream::connect(&path).map_err(|e| e.to_string()), 0)
 }
 
 /// Connects to chat `chat` of this computer, which may be a conversation
@@ -1667,6 +1667,24 @@ fn stream(id: &str) -> Result<UnixStream, String> {
         }
     };
     Ok(stream)
+}
+
+/// Greets a chat on a line of `opens`. One that gives way to its next version,
+/// or that only begins, may let a line go before it has told what it is. Nothing
+/// was asked of it by then, so it is greeted again: what is told of all chats
+/// left it out, and what was sent to it was said to have failed.
+fn greets(opens: impl Fn() -> Result<UnixStream, String>, last: usize) -> Result<Line, String> {
+    let mut tries = 0;
+    loop {
+        let began = Instant::now();
+        match hello(opens()?, last) {
+            Err(_) if tries < 3 && began.elapsed() < Duration::from_secs(1) => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            told => return told,
+        }
+    }
 }
 
 fn hello(stream: UnixStream, last: usize) -> Result<Line, String> {
@@ -1759,7 +1777,7 @@ fn running(own: Option<std::path::PathBuf>) -> impl Iterator<Item = (std::path::
     let folder = crate::runtime::Runtime::locate().dir.join("chat");
     let paths = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path());
     paths.filter(move |path| path.extension().is_some_and(|e| e == "sock") && Some(path) != own.as_ref()).filter_map(|path| {
-        let line = hello(UnixStream::connect(&path).ok()?, 0).ok()?;
+        let line = greets(|| UnixStream::connect(&path).map_err(|e| e.to_string()), 0).ok()?;
         let phase = line.state.str("phase").unwrap_or_default().to_owned();
         Some((path, line.hello.with("phase", phase)))
     })
@@ -2150,4 +2168,31 @@ fn answer(id: &str, ask: &str, choice: &str) -> Result<u8, String> {
     };
     line.ask(request)?;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn a_chat_that_lets_a_line_go_before_it_says_what_it_is_is_greeted_again() {
+        let dir = std::env::temp_dir().join(format!("ms-greets-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat");
+        let opens = || UnixStream::connect(&path).map_err(|e| e.to_string());
+        let listener = UnixListener::bind(&path).unwrap();
+        let chat = std::thread::spawn(move || {
+            let mut lines = listener.incoming().map(Result::unwrap);
+            lines.by_ref().take(2).for_each(drop);
+            let mut line = lines.next().unwrap();
+            line.write_all(b"{\"hello\":1,\"chat\":\"c1\"}\n{\"ready\":true}\n").unwrap();
+            line
+        });
+        assert_eq!(greets(opens, 0).ok().unwrap().hello.str("chat"), Some("c1"));
+        drop(chat.join().unwrap());
+        // That program has ended: there is nobody to greet.
+        assert!(greets(opens, 0).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
