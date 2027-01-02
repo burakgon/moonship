@@ -276,7 +276,7 @@ impl Keeping {
             let tell = keeping.tell.clone();
             let seen = crate::settings::snapshot(&path);
             let _ = std::thread::Builder::new().name("awake-settings".into()).spawn(move || {
-                let _ = crate::settings::watch(&path, seen, || {
+                crate::settings::watch(&path, seen, || {
                     let (awake, screen) = mode();
                     let _ = tell.send(Told::Mode(awake, screen));
                 });

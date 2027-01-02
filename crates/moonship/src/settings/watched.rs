@@ -42,7 +42,7 @@ fn a_theme_that_nobody_may_read_leaves_the_settings_watched() {
         fs::create_dir_all(&themes).unwrap();
         fs::write(&file, "sounds = off\n").unwrap();
         fs::write(themes.join("Secret"), "background = #1e1e2e\n").unwrap();
-        fs::set_permissions(themes.join("Secret"), fs::Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(themes.join("Secret"), fs::Permissions::from_mode(0o000)).unwrap();
         let calls = told(&file);
         fs::write(&file, "sounds = on\n").unwrap();
         assert!(comes(|| calls.load(Ordering::SeqCst) == 1), "the settings were never told");
