@@ -146,6 +146,9 @@ pub fn begins(args: &[&str]) {
             desktop::font::only_plain_letters();
         }
         let _ = THIS.set((this, Instant::now()));
+        if opens_again() == Some(true) {
+            crate::crash::opens_again_whatever_ends_it();
+        }
     }
 }
 
@@ -186,6 +189,7 @@ pub fn leaves() {
 
 fn over(stood: bool) {
     let Some((this, _)) = THIS.get().filter(|_| !STOOD.swap(true, Ordering::AcqRel)) else { return };
+    sys::leaves_nobody();
     let after = this.over(stood);
     let kept = store().map(|store| {
         store.change(

@@ -26,6 +26,9 @@ mod os;
 pub use os::*;
 #[path = "sys/document.rs"]
 pub mod document;
+#[path = "sys/heir.rs"]
+mod heir;
+pub use heir::{leaves, leaves_nobody};
 #[cfg(any(target_os = "linux", test))]
 #[path = "sys/sha256.rs"]
 mod sha256;

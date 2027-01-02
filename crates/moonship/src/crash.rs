@@ -59,6 +59,9 @@ pub fn report_panics(role: &'static str) {
             {
                 let behind = !IN_FRONT.load(Ordering::Relaxed);
                 back = crate::again::helper(bundle, behind).arg(std::process::id().to_string()).arg(bundle).spawn().is_ok();
+                if back {
+                    crate::sys::leaves_nobody();
+                }
             }
         }
         previous(info);
@@ -76,6 +79,17 @@ fn logs() -> Option<PathBuf> {
 /// it opened again, and what the Keeper holds is there as it was.
 pub fn opens_again(bundle: &Path) {
     let _ = RUNS.set((bundle.to_owned(), Instant::now()));
+}
+
+/// The same while it opens, where the system ends it: a library of it may fail at
+/// what the App opens with, as at a name that it cannot draw, and no panic tells
+/// of that. Once it has opened macOS asks the person whether to open it again.
+pub fn opens_again_whatever_ends_it() {
+    if let Some((bundle, _)) = RUNS.get()
+        && let Err(why) = crate::again::leaves(bundle, &IN_FRONT)
+    {
+        eprintln!("moonship: nothing opens it again where the system ends it: {why}");
+    }
 }
 
 /// Whether a person has a window of the App before them, or works in another
@@ -176,14 +190,40 @@ fn put(logs: &Path, role: &str, pid: crate::sys::Pid, words: &str) -> std::io::R
     Ok(())
 }
 
-/// What the newest report says of an App that ended in the last day. Reads
-/// files.
+/// What the newest report says of an App that ended in the last day: its own, or
+/// that of macOS where that is the newer one, as of an App that the system ended.
+/// Reads files.
 pub fn newest() -> Option<String> {
-    let logs = logs()?;
-    last(&logs, "app").filter(|ago| *ago < Duration::from_secs(24 * 3600))?;
-    let of_the_app = |path: &PathBuf| path.file_name().is_some_and(|name| name.to_string_lossy().contains("-app-"));
-    let newest = std::fs::read_dir(logs).ok()?.flatten().map(|entry| entry.path()).filter(of_the_app).max()?;
-    std::fs::read_to_string(newest).ok()
+    newest_of(&logs()?)
+}
+
+fn newest_of(logs: &Path) -> Option<String> {
+    let newest = |folder: &Path, is: fn(&str) -> bool| {
+        let named = std::fs::read_dir(folder).ok()?.flatten().filter(|entry| is(&entry.file_name().to_string_lossy()));
+        let all = named.filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())));
+        all.max().filter(|(at, _)| at.elapsed().unwrap_or_default() < Duration::from_secs(24 * 3600))
+    };
+    let own = newest(logs, |name| name.contains("-app-"));
+    // A moment later than its end, and than what the App itself wrote of that.
+    let theirs = newest(&logs.with_file_name("DiagnosticReports"), |name| name.to_ascii_lowercase().starts_with("moonship-") && name.ends_with(".ips"));
+    let theirs = theirs.filter(|(later, _)| own.as_ref().is_none_or(|(at, _)| later > at));
+    theirs.and_then(|(_, path)| macos_says(&path)).or_else(|| std::fs::read_to_string(own?.1).ok())
+}
+
+/// What macOS keeps in `path` of a program that it ended: for what, and where that
+/// was. The rest of it is long, and is found there.
+fn macos_says(path: &Path) -> Option<String> {
+    use crate::chat::js::J;
+    let all = std::fs::read_to_string(path).ok()?;
+    let told = J::parse(all.split_once('\n')?.1)?;
+    let of = |of: &str, key: &str| told.get(of).and_then(|of| of.str(key)).unwrap_or_default().to_owned();
+    let at = told.num("faultingThread").and_then(|n| told.arr("threads").get(n as usize)).map_or(&[][..], |thread| thread.arr("frames"));
+    let stood = at.iter().take(24).map(|frame| {
+        let image = frame.num("imageIndex").and_then(|n| told.arr("usedImages").get(n as usize)).and_then(|image| image.str("name")).unwrap_or("?");
+        let place = frame.str("symbol").map_or_else(|| format!("+{}", frame.num("imageOffset").unwrap_or_default()), str::to_owned);
+        format!("  {image}  {place}\n")
+    });
+    Some(format!("macOS ended process {} at {}: {} {}, {}\nAll of its report is in {}\n{}", told.num("pid").unwrap_or_default(), told.str("captureTime").unwrap_or("a time not known"), of("exception", "type"), of("exception", "signal"), of("termination", "indicator"), crate::projects::tools::tilde(path), stood.collect::<String>()))
 }
 
 /// The year, month and day `days` after 1970-01-01, in the proleptic
@@ -202,7 +242,8 @@ pub fn civil(days: u64) -> (u64, u64, u64) {
 
 /// Crashes this process if `MOONSHIP_CRASH` names its role, at once or, as in
 /// `app@70`, after so many seconds: to see what a crash leaves behind, and
-/// that the App opens again.
+/// that the App opens again. Where `MOONSHIP_CRASH_BY` is `signal` it ends as
+/// where a library of the system ends it, without a word.
 pub fn if_asked(role: &str) {
     let Some(asked) = std::env::var_os("MOONSHIP_CRASH") else { return };
     let asked = asked.to_string_lossy();
@@ -220,6 +261,9 @@ pub fn if_asked(role: &str) {
 }
 
 fn crash() {
+    if std::env::var_os("MOONSHIP_CRASH_BY").is_some_and(|by| by == "signal") {
+        std::process::abort();
+    }
     panic!("a crash MOONSHIP_CRASH asked for");
 }
 
@@ -243,5 +287,36 @@ mod tests {
         assert!(comes_back(minutes(5), None) && comes_back(minutes(5), Some(minutes(30))));
         assert!(!comes_back(Duration::from_secs(3), None), "it ends as it opens");
         assert!(!comes_back(minutes(5), Some(minutes(5))), "it came back five minutes ago");
+    }
+
+    /// An App that macOS ended wrote nothing, and what one before it wrote is not
+    /// what somebody who helps asks for.
+    #[test]
+    fn of_an_app_that_macos_ended_its_report_is_told() {
+        let folder = std::env::temp_dir().join(format!("ms-crash-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let (logs, theirs) = (folder.join("Moonship"), folder.join("DiagnosticReports"));
+        [&logs, &theirs].into_iter().for_each(|folder| std::fs::create_dir_all(folder).unwrap());
+        assert_eq!(newest_of(&logs), None);
+        let since = |path: &Path, seconds: u64| std::fs::File::options().write(true).open(path).unwrap().set_modified(SystemTime::now() - Duration::from_secs(seconds)).unwrap();
+        let own = logs.join("2027-01-02-101112.000-app-41.txt");
+        std::fs::write(&own, "Moonship 0.62.0 (app), process 41").unwrap();
+        since(&own, 60);
+        assert_eq!(newest_of(&logs).unwrap(), "Moonship 0.62.0 (app), process 41");
+        let report = theirs.join("moonship-2027-01-02-101212.ips");
+        std::fs::write(&report, r#"{"app_name":"moonship","bug_type":"309"}
+{"pid":42,"captureTime":"2027-01-02 10:12:12.5000 +0300","exception":{"type":"EXC_BAD_ACCESS","signal":"SIGSEGV"},"termination":{"indicator":"Segmentation fault: 11"},
+"faultingThread":1,"threads":[{"frames":[]},{"frames":[{"imageOffset":4711,"symbol":"CTLineCreateWithAttributedString","imageIndex":1},{"imageOffset":815,"imageIndex":0}]}],"usedImages":[{"name":"moonship"},{"name":"CoreText"}]}"#).unwrap();
+        let told = newest_of(&logs).unwrap();
+        for words in ["process 42", "EXC_BAD_ACCESS SIGSEGV, Segmentation fault: 11", "  CoreText  CTLineCreateWithAttributedString\n  moonship  +815\n", &report.display().to_string()] {
+            assert!(told.contains(words), "{words}: {told}");
+        }
+        // Of one that ended after that the App wrote itself, and of one long ago
+        // nobody asks.
+        since(&report, 120);
+        assert!(newest_of(&logs).unwrap().contains("process 41"));
+        [&own, &report].into_iter().for_each(|path| since(path, 25 * 3600));
+        assert_eq!(newest_of(&logs), None);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

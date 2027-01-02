@@ -99,7 +99,7 @@ If Moonship ends by an error while it opens, it opens again by itself. If it end
 
 Where that one ends as well, something in the list itself is the cause, as a name in letters that your system cannot draw. The next one draws plain letters alone, with a dot for each other sign. The names stay as they are.
 
-Press a session in the list to work in it. **Open as Before** opens Moonship anew with everything, and so does the next time you open it. **Copy Details** copies what Moonship noted as it ended.
+Press a session in the list to work in it. **Open as Before** opens Moonship anew with everything, and so does the next time you open it. **Copy Details** copies what Moonship noted as it ended, or where a part of macOS ended it, what macOS noted.
 
 ## What is imitated
 

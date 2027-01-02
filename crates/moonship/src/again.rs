@@ -190,6 +190,19 @@ pub fn helper(bundle: &Path, behind: bool) -> std::process::Command {
     helper
 }
 
+/// The same where the system ends this process for something it did, of which no
+/// panic tells: what is to be started then is made ready now. It opens behind
+/// where `front` does not say that a person has this one before them.
+pub fn leaves(bundle: &Path, front: &'static std::sync::atomic::AtomicBool) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let words = |behind: bool| {
+        let all = [&b"relaunch"[..]].into_iter().chain(behind.then_some(&b"--behind"[..]));
+        let (pid, of) = (std::process::id().to_string(), bundle.as_os_str().as_bytes());
+        all.chain([pid.as_bytes(), of]).map(std::ffi::CString::new).collect::<Result<Vec<_>, _>>()
+    };
+    sys::leaves(&crate::update::back::opener(bundle), [words(false)?, words(true)?], front)
+}
+
 /// `moonship relaunch <pid> <bundle> <keeper> <started>`, which the App
 /// starts as it quits to start the Terminals again: once the App, process
 /// `pid`, is gone, ends that Keeper, which is of another login, and its Core;
