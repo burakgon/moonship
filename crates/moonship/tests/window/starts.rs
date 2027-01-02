@@ -283,6 +283,49 @@ fn an_app_that_ends_twice_as_it_opens_has_a_window_the_third_time_and_says_why_n
     assert!(has(&mut app, &format!("\npane {id} ")) && !described_text(&mut app).contains("start-plain"), "{}", described_text(&mut app));
 }
 
+/// As where somebody types `moonship app` in a shell from which no screen is
+/// reached any more, as one in tmux after its SSH connection ended: it says why,
+/// and the next start at the computer has nothing to make good.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_app_that_reached_no_screen_did_not_end_as_it_opened() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    for _ in 0..2 {
+        let mut nowhere = ms.command(&["app"]);
+        nowhere.env("DISPLAY", ":77").env_remove("WAYLAND_DISPLAY").env("XDG_RUNTIME_DIR", ms.dir.join("home"));
+        let out = nowhere.stdin(Stdio::null()).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && said.contains("cannot open Wayland or X11 display"), "{said}");
+    }
+    let mut app = opens(&mut counted(&ms, "60000"));
+    let has = |app: &mut AppWindow, words: &str| described_text(app).contains(words);
+    assert!(comes(|| has(&mut app, &format!("\npane {id} ")) || has(&mut app, "\nstart-plain ")), "{}", described_text(&mut app));
+    assert!(!has(&mut app, "\nstart-plain "), "{}", described_text(&mut app));
+}
+
+/// On a screen that is there it may be what it opens with that keeps an App from
+/// its window, as the browser, which is in it before there is one.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_app_that_opens_no_window_on_a_screen_that_is_there_ended_as_it_opened() {
+    let ms = Moonship::new();
+    ms.open(&["cat"]);
+    for _ in 0..2 {
+        let mut none = ms.command(&["app"]);
+        // As an earlier GTK reads it, and as a later one does.
+        none.env("GDK_DEBUG", "gl-disable").env("GDK_DISABLE", "gl");
+        let mut none = none.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let ended = comes(|| none.try_wait().unwrap().is_some());
+        let _ = none.kill();
+        let out = none.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(ended && !out.status.success() && said.contains("OpenGL"), "{said}");
+    }
+    let mut app = opens(&mut counted(&ms, "60000"));
+    assert!(comes(|| described_text(&mut app).contains("\nstart-plain ")), "{}", described_text(&mut app));
+}
+
 /// What a person opens from one is what they go to: it comes in front, and has
 /// what they typed meanwhile.
 #[test]

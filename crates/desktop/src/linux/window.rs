@@ -565,6 +565,9 @@ pub fn set_version(number: &'static str) {
     VERSION.set(number);
 }
 
+/// What `App::new` fails with where no screen is reached.
+pub const NO_SCREEN: &str = "cannot open Wayland or X11 display";
+
 impl App {
     pub fn new(policy: Policy) -> Result<Self, String> {
         if gtk().is_none_or(|minor| minor < 14) {
@@ -575,7 +578,7 @@ impl App {
             g_set_prgname(c"moonship".as_ptr());
             g_set_application_name(c"Moonship".as_ptr());
             if gtk_init_check() == 0 {
-                return Err("cannot open Wayland or X11 display".into());
+                return Err(NO_SCREEN.into());
             }
             input::unscale_type();
             HIDDEN.set(policy == Policy::Prohibited);

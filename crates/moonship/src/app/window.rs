@@ -363,6 +363,18 @@ pub enum Mode {
     WindowInput,
 }
 
+/// There is no window, and `why` is said. Where no screen was reached, as from a
+/// shell that outlived the one it was begun under, that is no matter of what an
+/// App opens with, nor of its version. All else may be: the browser is in it by
+/// then.
+#[cfg(target_os = "linux")]
+fn opens_none(why: &str) {
+    if why == desktop::window::NO_SCREEN {
+        super::plain::leaves();
+        crate::update::back::leaves(false);
+    }
+}
+
 /// How long the App waits with its window for the tabs: a person who sees
 /// nothing for longer presses again.
 const FIRST_PICTURE: Duration = Duration::from_millis(1500);
@@ -427,7 +439,10 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     {
         eprintln!("moonship: browser initialization failed: {reason}");
     }
-    let (window, app, waker, controls) = open(mode, APP_SIZE, Role::Main, writer, connection.clone(), Some(bar), |_, _, _| Vec::new())?;
+    let opened = open(mode, APP_SIZE, Role::Main, writer, connection.clone(), Some(bar), |_, _, _| Vec::new());
+    #[cfg(target_os = "linux")]
+    let opened = opened.inspect_err(|why| opens_none(why));
+    let (window, app, waker, controls) = opened?;
     // The Dock's menu, and folders given to the App from outside it; the
     // App comes forward for them, unless a test drives it. Without either, or
     // without the browser, there is a window still.
