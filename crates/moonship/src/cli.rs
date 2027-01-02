@@ -238,23 +238,36 @@ pub fn ask_for_tabs(core: &mut (impl io::Read + io::Write), (argv, cwd, env): (V
 /// tabs that wait to be, as the App does when it opens: asked until it is
 /// answered, for as long as somebody waits for it.
 pub fn bring_back() -> io::Result<Tabs> {
+    let tabs = until_answered(|| {
+        let mut core = local_connection(true)?.ok_or(io::ErrorKind::NotConnected)?;
+        core.reads_within(Some(BACK_WITHIN))?;
+        core.writes_within(Some(BACK_WITHIN))?;
+        ask_for_tabs(&mut core, local_shell(&crate::settings::current()))
+    });
+    // Nothing came, for as long as it may take.
+    tabs.map_err(|e| if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) { io::Error::new(e.kind(), "it does not answer") } else { e })
+}
+
+/// The same for whoever asks for them in a shell, where the answer tells which
+/// Terminals are back. Another computer has a Moonship that runs, or is not
+/// reached at all.
+pub fn restore((argv, cwd, env): (Vec<String>, String, Vec<String>)) -> io::Result<Reply> {
+    let request = Request::Restore { argv, cwd, env };
+    // A test that has the Core end in the middle of it looks at what one ask leaves.
+    let once = cfg!(debug_assertions) && std::env::var_os("MOONSHIP_TEST_ASKS_ONCE").is_some();
+    if once || crate::bridge::selected().is_some() { ask(&request) } else { until_answered(|| ask(&request)) }
+}
+
+/// What `asks` comes to, which is done anew where the line to the Core broke. The
+/// Core of a Keeper that was just ended takes connections for a moment still, and
+/// answers none. What else there is, as a folder that cannot be used, does not pass
+/// in a moment.
+fn until_answered<T>(asks: impl Fn() -> io::Result<T>) -> io::Result<T> {
     let until = Instant::now() + BRINGS;
     loop {
-        let core = local_connection(true).and_then(|core| core.ok_or_else(|| io::ErrorKind::NotConnected.into()));
-        let tabs = core.and_then(|mut core| {
-            core.reads_within(Some(BACK_WITHIN))?;
-            core.writes_within(Some(BACK_WITHIN))?;
-            ask_for_tabs(&mut core, local_shell(&crate::settings::current()))
-        });
-        match tabs {
-            Ok(tabs) => return Ok(tabs),
-            // Nothing came, for as long as it may take.
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return Err(io::Error::new(e.kind(), "it does not answer")),
-            // The Core of a Keeper that was just killed takes connections
-            // for a moment still, and answers none. What else there is, as a
-            // folder that cannot be used, does not pass in a moment.
-            Err(e) if Instant::now() > until || !broke_off(&e) => return Err(e),
-            Err(_) => std::thread::sleep(RECONNECT_PAUSE),
+        match asks() {
+            Err(e) if broke_off(&e) && Instant::now() <= until => std::thread::sleep(RECONNECT_PAUSE),
+            came => return came,
         }
     }
 }

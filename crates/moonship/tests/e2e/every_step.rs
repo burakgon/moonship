@@ -185,7 +185,7 @@ fn at_step(left: &Moonship, falls: Falls, n: usize, right: &str) -> Result<(), S
     let ms = again(left);
     let fall = ms.dir.join("fall");
     fs::write(&fall, format!("core {n} {}", if falls == Falls::Refused { "refuse" } else { "end" })).unwrap();
-    let out = ms.run(&["restore"]);
+    let out = ms.command(&["restore"]).env("MOONSHIP_TEST_ASKS_ONCE", "1").output().unwrap();
     let after = String::from_utf8_lossy(&out.stderr).into_owned();
     // The steps that are done beside come a moment later, or not at all.
     let until = Instant::now() + Duration::from_secs(5);

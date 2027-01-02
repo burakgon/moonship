@@ -625,7 +625,7 @@ fn at_every_step_of_it(falls: &str) {
                     let ms = again();
                     let fall = ms.dir.join("fall");
                     std::fs::write(&fall, format!("core {n} {}", if falls == "disk" { "refuse" } else { "end" })).unwrap();
-                    ms.run(&["restore"]);
+                    ms.command(&["restore"]).env("MOONSHIP_TEST_ASKS_ONCE", "1").output().unwrap();
                     // Some of it is done beside, a moment later.
                     let until = Instant::now() + Duration::from_secs(5);
                     while fall.exists() && Instant::now() < until {

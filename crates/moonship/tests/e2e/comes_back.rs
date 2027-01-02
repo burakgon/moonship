@@ -4,6 +4,7 @@
 use super::*;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 
 fn saved_pair() -> Moonship {
     let ms = Moonship::new();
@@ -440,6 +441,35 @@ fn a_conversation_is_known_by_its_account_whichever_profile_opened_it() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The Core of a Keeper that was just ended takes lines for a moment still, and
+/// lets go of each. Whoever asks for the tabs then asks again until the next one
+/// has them.
+#[test]
+fn the_tabs_come_back_where_one_that_ends_lets_go_of_who_asks_for_them() {
+    let ms = Moonship::with_agents();
+    ms.open(&["claude"]);
+    assert!(comes(|| kept_of(&ms).contains(CONVERSATION)));
+    ms.reboot();
+    let at = ms.dir.join("run/core.sock");
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    fs::set_permissions(at.parent().unwrap(), fs::Permissions::from_mode(0o700)).unwrap();
+    let ends = UnixListener::bind(&at).unwrap();
+    ends.set_nonblocking(true).unwrap();
+    let asked = std::thread::scope(|scope| {
+        let asks = scope.spawn(|| ms.run(&["restore"]));
+        let mut let_go = 0;
+        comes(|| {
+            let_go += usize::from(ends.accept().is_ok());
+            let_go == 3 || asks.is_finished()
+        });
+        fs::remove_file(&at).unwrap();
+        drop(ends);
+        asks.join().unwrap()
+    });
+    assert!(asked.status.success(), "{asked:?}");
+    assert_eq!(String::from_utf8_lossy(&asked.stdout).lines().count(), 1, "{}", ms.ok(&["layout"]));
+}
+
 /// What the file of the tabs says now.
 fn kept_of(ms: &Moonship) -> String {
     String::from_utf8_lossy(&fs::read(ms.dir.join("state/restore")).unwrap_or_default()).into_owned()
@@ -550,7 +580,7 @@ fn one_given_up() -> Moonship {
         ms.ok(&["layout"]);
         std::thread::sleep(Duration::from_millis(2500));
         fs::write(&fall, "core 3 end").unwrap();
-        ms.run(&["restore"]);
+        ms.command(&["restore"]).env("MOONSHIP_TEST_ASKS_ONCE", "1").output().unwrap();
         assert!(comes(|| !fall.exists()));
     }
     let said = || fs::read_to_string(ms.dir.join("run/core.log")).unwrap_or_default();
