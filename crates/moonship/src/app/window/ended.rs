@@ -40,8 +40,8 @@ struct Seen {
     shells: usize,
     /// Nobody meant it to end.
     killed: bool,
-    /// When the next one is begun without a press, where it waits for one; and
-    /// the pause after that.
+    /// When the next one is begun without a press, where it waits for one or is
+    /// gone before the window was at it; and the pause after that.
     again: Option<Instant>,
     pause: Duration,
     /// It was said why the next one does not begin.
@@ -95,6 +95,18 @@ impl Viewer {
             // Begun by another program meanwhile, as by a command. Or it is
             // time to try once more.
             Step::Waits if again.map_or_else(|| Keeper::current().is_ok(), |at| at <= Instant::now()) => self.begin_keeper(view),
+            // It ended too, before the window was at it. One that was shut down
+            // meanwhile is waited for here as well.
+            Step::Returns if again.is_some_and(|at| at <= Instant::now()) && Keeper::gone() => {
+                self.fleet.take_back_visit("local");
+                if Keeper::named().is_ok() {
+                    self.ended.began = Some(Instant::now());
+                    self.begin_keeper(view);
+                } else if let Some(seen) = &mut self.ended.seen {
+                    (seen.step, seen.again) = (Step::Waits, None);
+                    view.request_frame();
+                }
+            }
             // A card in front holds the way over up.
             Step::Returns if front && self.free_to_go(view, "local") => self.fleet.visit(view, "local", Then::Show),
             _ => {}
@@ -150,10 +162,10 @@ impl Viewer {
     pub(super) fn keeper_begun(&mut self, view: View, begun: Result<(), String>, asked: Option<View>) {
         let Some(seen) = self.ended.seen.as_mut().filter(|seen| seen.step == Step::Begins) else { return };
         seen.step = if begun.is_ok() { Step::Returns } else { Step::Waits };
+        seen.again = Some(Instant::now() + seen.pause);
+        view.waker().wake_after(seen.pause + Duration::from_millis(1));
+        seen.pause = (2 * seen.pause).min(LONGEST);
         if let Err(why) = begun {
-            seen.again = Some(Instant::now() + seen.pause);
-            view.waker().wake_after(seen.pause + Duration::from_millis(1));
-            seen.pause = (2 * seen.pause).min(LONGEST);
             // The word at the window's bottom goes on to say it.
             if !std::mem::replace(&mut seen.told, true) {
                 self.failed_where_asked(view, asked, format!("Moonship’s background program does not start: {why}"));

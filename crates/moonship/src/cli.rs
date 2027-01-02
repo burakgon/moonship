@@ -288,9 +288,10 @@ pub fn ends_now(core: &UnixStream) -> bool {
 const ENDS_WITHIN: Duration = Duration::from_millis(500);
 
 /// What `asks` comes to, which is done anew where the line to the Core broke. The
-/// Core of a Keeper that was just ended takes connections for a moment still, and
-/// answers none. What else there is, as a folder that cannot be used, does not pass
-/// in a moment.
+/// Core of a Keeper that was just ended takes connections for a moment still. It
+/// answers none, or says that no tab waits, which `asks` takes for a line that
+/// broke (`ends_now`). What else there is, as a folder that cannot be used, does
+/// not pass in a moment.
 fn until_answered<T>(asks: impl Fn() -> io::Result<T>) -> io::Result<T> {
     let until = Instant::now() + BRINGS;
     loop {

@@ -307,6 +307,12 @@ impl Fleet {
         self.after = None;
     }
 
+    /// The window goes over to a computer no more where that was its own
+    /// doing. What somebody asked for there waits on.
+    pub(super) fn take_back_visit(&mut self, name: &str) {
+        self.after.take_if(|visit| visit.name == name && visit.then == Then::Show);
+    }
+
     /// The ways to the computers that are not in front and answer.
     pub(super) fn answering(&self) -> impl Iterator<Item = &Connection> {
         self.others.values().filter(|parked| parked.ready()).map(|parked| &parked.connection)

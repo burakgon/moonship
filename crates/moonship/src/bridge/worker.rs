@@ -107,6 +107,16 @@ impl Keeper {
         Ok(Self { pid, started })
     }
 
+    /// Whether none runs here, whoever it was: one that was killed is named
+    /// still, and one that was shut down leaves nothing that leads to it. One
+    /// that a full disk left without a name has its socket.
+    pub fn gone() -> bool {
+        match Self::named() {
+            Ok(pid) => !crate::who::is_keeper(pid),
+            Err(_) => !Runtime::locate().socket().exists(),
+        }
+    }
+
     // Check after connect, before the first byte. The socket is fixed
     // now and cannot move to a replacement with recycled Terminal IDs.
     pub fn check(self) -> io::Result<()> {

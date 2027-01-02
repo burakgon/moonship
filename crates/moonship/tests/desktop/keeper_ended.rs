@@ -182,6 +182,50 @@ fn a_keeper_killed_twice_in_a_minute_is_not_begun_over_and_over() {
     watch(&mut app, "the card once more", |scene| scene.contains(CARD) && names(scene) == ["Server"]);
 }
 
+/// The window with one tab, whose Keeper was killed, and the next one with that
+/// tab, which the window is not at yet: its look at the computers is held back.
+fn on_the_way_over(host: &Client) -> (App, super::computers::List) {
+    terminal_in(host, "Orbit", "Server");
+    let list = super::computers::List(host.0.join("list.held"));
+    let mut app = App::launch(host.command(&["app", "--control"]).env("MOONSHIP_TEST_COMPUTERS_GATE", &list.0));
+    app.ask("resize 1280 800");
+    see(&mut app, "\npane 1 ");
+    list.hold();
+    let first = kill_keeper(host);
+    until(|| keeper(host).is_some_and(|next| next != first && runs(&next)) && host.ok(&["layout"]) == "tab 1\n");
+    (app, list)
+}
+
+/// Where the memory runs out, the next one may be ended as well, before the
+/// window is at it. Nobody began a third: the window said that it brings the
+/// tabs back until somebody pressed Try Again.
+#[test]
+fn a_keeper_that_ends_before_the_window_is_at_it_is_followed_by_another() {
+    let host = Client::new();
+    let (mut app, list) = on_the_way_over(&host);
+    let second = kill_keeper(&host);
+    until(|| !runs(&second));
+    list.release();
+    // What was open stands there until the window is at the third.
+    let seen = watch(&mut app, "the card that says what happened", |scene| scene.contains(CARD) && names(scene) == ["Server"]);
+    assert!(keeper(&host).is_some_and(|now| now != second && runs(&now)));
+    assert!(seen.iter().all(|scene| !scene.contains("does not answer")), "{}", seen.last().unwrap());
+}
+
+/// Who shuts it down in that moment wants it to stay so, as at any other time.
+#[test]
+fn a_keeper_that_is_shut_down_before_the_window_is_at_it_is_begun_at_a_press() {
+    let host = Client::new();
+    let (mut app, list) = on_the_way_over(&host);
+    host.ok(&["shutdown"]);
+    list.release();
+    watch(&mut app, "the word that it has ended", |scene| scene.contains("\nbutton begin "));
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(keeper(&host).is_none() && app.scene().contains("\nbutton begin "), "{}", app.scene());
+    app.click("button begin");
+    watch(&mut app, "the card that says what happened", |scene| scene.contains(CARD) && names(scene) == ["Server"]);
+}
+
 /// A window that cannot tell which Keeper it has says so, and after ten
 /// seconds what to do about it, for the programs run on. With the Keeper gone
 /// they do not, and it says that.

@@ -22,7 +22,7 @@ fn both_by(pair: &Pair, command: &mut Command) -> App {
 
 /// The window's look at the list of computers, which it takes once a second:
 /// held back, it is a slow disk's, and the window knows what it knew before.
-pub(super) struct List(PathBuf);
+pub(super) struct List(pub(super) PathBuf);
 
 impl List {
     /// Returns once the window waits for it.
