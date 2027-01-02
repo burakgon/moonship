@@ -1,5 +1,64 @@
 # Moonship release notes
 
+## 0.62.0 · 2027-01-02
+
+- This version has nothing new to play with. It is about one thing: that Moonship is there each time you open it, with all of your work, whatever happened in between.
+
+### After a restart
+
+- Your tabs come back after the computer was restarted, in their order, with their names and splits, whatever happens while they do: a crash, a second restart or a power cut in that very moment. Until now the rest of them could be lost then.
+- A power cut that leaves the file of your tabs half written costs no tab of before, no name and no conversation.
+- More agents come back in their conversation: a Claude Code that you had not written to yet, one that does not say which conversation it has, a Codex that the restart ended before Moonship, and the one you were in last where two were open in one tab.
+- An agent never comes back in another account or in another folder than it had. Where its account was removed or its folder is on a disk that is not there yet, it waits in its tab, says so, and Return wakes it.
+- A chat says that the restart cut it off, and not that its agent failed. A start that waited goes on with the words you gave it, and so does a clone that was on its way.
+- What was over before the restart does not ring again, and what you had not read yet still waits for you. Old chats told every phone that they had finished.
+- A conversation that is open again by then, as from your phone, is not opened a second time beside it.
+- What could not be brought back is named in the notifications, with the reason, and is tried again. The same goes for tabs that your computer had no terminal left for: they were gone.
+
+### When something is wrong
+
+- The window opens whatever is wrong behind it. It says in one sentence what is the matter, goes on trying, and has your tabs again by itself once that is over. Before, Moonship closed again at once or stood there empty.
+- If Moonship ends as it opens, it opens again by itself, the third time with your list alone: no session in front, no other window, no browser. Where something in the list is the cause, as a name that macOS cannot draw, the next one draws plain letters alone. From there you can go on, and Open as Before brings back everything.
+- On a Mac no text ends Moonship any more by beginning with a byte order mark, as tools of Windows write it: a Terminal’s title, a message, an answer or the subject of a commit with one did, and again at each start.
+- If Moonship’s background program hangs, Start It Again is one press away. Your programs run on all the while, and what you typed arrives.
+- Where the background program falls, it is back within a moment and your programs run on. On a Mac nothing says “moonship quit unexpectedly” then any more.
+- Where it ends altogether, as where the memory runs out, the next one brings your tabs back in the window that is open, also where that happens as Moonship opens. The window stood there empty then until you opened it again.
+- A list of projects that cannot be read says why, is asked for again by itself, and offers the last copy or a new list. The file stays as it was.
+
+### Updates
+
+- The version you had stays beside a new one until that has come up. If the new one does not start on your computer, the one before is back by itself, with every program still running.
+- Before an update takes over, it is asked whether it can read everything that Moonship keeps for you. If not, nothing changes, and you read why.
+- New versions come by themselves twelve hours after they are out, and one that is no good can be taken back in that time. Update brings them at once, as before.
+- Where the disk was full or the power went in the middle of an update, a whole Moonship is there: the old one or the new.
+
+### What Moonship keeps for you
+
+- Nothing that cannot be read is written over: your projects, tabs, settings, accounts, computers, phones, MCP servers, notes, drafts, scheduled tasks, and what you chose for a pull request. It is asked for again, and a damaged file is kept beside the new one.
+- One damaged line costs itself alone. One byte could cost every setting, every saved view, every note of a project or every trusted folder.
+- What is said to be saved is on the disk by then, also after a power cut. Where the disk takes nothing, you read that where you type.
+- A project whose folder moves takes along its actions, its setup, its tasks and its work in other repositories.
+- Work whose folder you deleted outside of Moonship stays under its project. Each piece of it became a project of its own in your list.
+- Your home folder stays a project also after you deleted the workspace by which you made it one.
+- Started with sudo in your home, Moonship refuses. What it wrote there was root’s, and your own Moonship could not open it any more.
+
+### Also
+
+- On a Mac you can have as many tabs, windows, chats and phones at once as you like. Each of them takes one of the files that a program may have open, which are 256 there, and with the last of them Moonship’s background program ended.
+- More than a thousand pieces of finished work in one project no longer keep new work from beginning.
+- An agent waits until your login shell has said which account is yours, also while the computer starts and that takes longer. After a restart it could begin in another account.
+- A chat in which an undo was cut off in the middle has all of its messages again.
+- Typing, tiny windows and odd texts can no longer end the window: a press beside the field of a very low chat did, and so did one kind of answer.
+- A scheduled task that ran as the computer went off says how it ended, and none is lost.
+- Moonship works with a home on a network drive that has no locks.
+- A change of your settings file is taken in at once as before, also after its folder was replaced or where a theme of yours cannot be read. A window could stop looking then until you opened it again.
+- On a Mac you can answer a question of Claude Code that has drawings beside its choices from the chat and from your phone again. It always said that Claude Code did not take the answer.
+- On a Mac a press or a command could say that it failed although it was done: now and then its answer had come and was thrown away.
+- Commit, Stage and Unstage wait a moment where another Git looks through the folder just then, as the git status of an agent or an editor does. They did nothing and said that you should finish an operation in Terminal, or check your hooks.
+- Continue and Abort lose nothing where Git was cut short in the middle: a rebase could go on without the commit it was at, and after an abort what Git had put aside before a merge was gone.
+- Start on New Work waits for a computer that was connected a moment ago, and goes on by itself. It did nothing until that computer had said where its projects go.
+- moonship chat list names every chat, also one that is just taking the new version.
+
 ## 0.61.1 · 2027-01-01
 
 ### Your projects after a restart
