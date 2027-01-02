@@ -19,9 +19,11 @@ static RUNS: OnceLock<(PathBuf, Instant)> = OnceLock::new();
 /// Whether a person has a window of it before them.
 static IN_FRONT: AtomicBool = AtomicBool::new(false);
 
-/// An App that ends sooner than this after it began, or after the one before
-/// it ended so, stays closed: it would end again, over and over.
-const RAN: Duration = Duration::from_secs(60);
+/// An App that ends sooner than this after it began has ended as it opened:
+/// how often it opens again by itself then, and how, `app::plain` knows. One
+/// that ends later stays closed where the one before it ended so a while ago:
+/// it would end again, over and over.
+pub const RAN: Duration = Duration::from_secs(60);
 const BEFORE: Duration = Duration::from_secs(600);
 /// How long after a report an App that begins is the one that came back.
 const JUST: Duration = Duration::from_secs(60);
@@ -43,7 +45,7 @@ pub fn report_panics(role: &'static str) {
             let before = last(&logs, role);
             let _ = write(&logs, role, info);
             if let Some((bundle, since)) = RUNS.get()
-                && comes_back(since.elapsed(), before)
+                && crate::app::plain::opens_again().unwrap_or_else(|| comes_back(since.elapsed(), before))
             {
                 let behind = !IN_FRONT.load(Ordering::Relaxed);
                 let _ = crate::again::helper(bundle, behind).arg(std::process::id().to_string()).arg(bundle).spawn();
@@ -118,6 +120,16 @@ fn write(logs: &Path, role: &str, info: &PanicHookInfo<'_>) -> std::io::Result<(
         let _ = std::fs::remove_file(old);
     }
     Ok(())
+}
+
+/// What the newest report says of an App that ended in the last day. Reads
+/// files.
+pub fn newest() -> Option<String> {
+    let logs = logs()?;
+    last(&logs, "app").filter(|ago| *ago < Duration::from_secs(24 * 3600))?;
+    let of_the_app = |path: &PathBuf| path.file_name().is_some_and(|name| name.to_string_lossy().contains("-app-"));
+    let newest = std::fs::read_dir(logs).ok()?.flatten().map(|entry| entry.path()).filter(of_the_app).max()?;
+    std::fs::read_to_string(newest).ok()
 }
 
 /// The year, month and day `days` after 1970-01-01, in the proleptic

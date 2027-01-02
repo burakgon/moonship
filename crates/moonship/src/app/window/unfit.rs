@@ -13,6 +13,7 @@ impl Viewer {
             Command::PreviousMessage | Command::NextMessage | Command::AboutConversation | Command::ChooseModel | Command::LessEffort | Command::MoreEffort | Command::ChooseAccess | Command::NextAccess
         );
         let why = match command {
+            _ if command.browser() && crate::app::plain::is() => "This time Moonship opened without its browser. Quit it, and open it once more.",
             _ if lineless && Self::of_lines(command) => "Open a text file first.",
             _ if opening && (of_chats || matches!(command, Command::GoToSymbol)) => "This chat is still opening.",
             _ if of_chats => "Show a chat first.",

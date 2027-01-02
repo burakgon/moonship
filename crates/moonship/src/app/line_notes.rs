@@ -1833,8 +1833,9 @@ mod tests {
         kept::settle();
         // The lock covers every project. A second process marks the original
         // sent and quits while the lock is busy, leaving a journal.
-        let lock = hold(&folder.join("unrelated-project"), 1);
-        assert!(matches!(lock, Held::Had(_)));
+        // A program that another test begins just now has it too until it runs.
+        let lock = crate::patience::found(|| Some(hold(&folder.join("unrelated-project"), 1)).filter(|lock| matches!(lock, Held::Had(_))));
+        assert!(lock.is_some());
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "app::line_notes::tests::journalled_sent_status_must_not_replace_a_later_edit"])
             .env(CHILD, &place).status().unwrap();

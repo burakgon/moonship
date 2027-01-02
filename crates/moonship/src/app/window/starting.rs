@@ -1415,6 +1415,10 @@ impl Viewer {
         if matches!(bar.window_holds(), sidebar::Holds::Workspace(_)) {
             return;
         }
+        // And one that ended twice as it opened says that.
+        if bar.plain {
+            return;
+        }
         let calm = bar.projects.ready
             && !self.starting.declined
             && self.starting.card.is_none()

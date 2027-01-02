@@ -375,6 +375,8 @@ impl Viewer {
             Button::OpenFolder => Command::OpenFolder,
             Button::CloseWindow => Command::CloseWindow,
             Button::AskAgain => return self.list_action(view, Action::AskAgain(self.connection.name().to_owned())),
+            Button::AsBefore => return self.open_as_before(view),
+            Button::Details => return self.copy_details(view),
             Button::Recover(new) => return self.recover_projects(view, self.connection.name().to_owned(), new),
             Button::Unzoom => Command::ZoomPane,
             Button::Section(panel) => return self.show_panel(view, panel),

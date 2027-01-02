@@ -89,9 +89,15 @@ After ten seconds **Copy Details** copies what somebody who helps you will ask f
 
 Where the list of projects does not come, or cannot be read, the reason stands at its head with **Try Again**, and what it showed before stays. A list that cannot be read has **Use the Last Copy** and **Start a New List** there too, where either can be done: the file as it was stays beside the new one. A window that has nothing else to show says all of that in its middle, and not that there are no projects yet.
 
+### When Moonship ends as it opens
+
+If Moonship ends by an error while it opens, it opens again by itself. If it ends twice in a row like that, something that it opens with is the cause, and the third time it opens with the list alone: no session in front, no other window, no browser, and no other computer until you look for them. Its middle says so. Nothing is lost by that, and what runs goes on, also for your phones.
+
+Press a session in the list to work in it. **Open as Before** opens Moonship anew with everything, and so does the next time you open it. **Copy Details** copies what Moonship noted as it ended.
+
 ## What is imitated
 
-- **Restarts**: a computer of the test's own, which qemu plays with the kernel and the files of the Linux computer it runs on, ends every program and starts again. No Mac was restarted. Where there is no such computer, the test ends every program and starts Moonship again, and the script says so.
+- **Restarts**: a computer of the test's own, which qemu plays with the kernel and the files of the Linux computer it runs on, ends every program and starts again. Where there is no such computer, the test ends every program and starts Moonship again, and the script says so. How a Mac goes down is another matter: it says so first, then asks some programs to end and waits for them, and ends the rest. The tests do that in the same order. A real one was restarted by hand, in a virtual Mac with its own disk: from the Apple menu, by command and by cutting its power, with Claude Code, Codex and Antigravity at work in it.
 - **The power cut**: that computer is ended from outside two seconds after the last change. What it had handed to its disk by then counts as kept: whether a real disk holds what it took is not shown.
 - **The full disk**: a small disk of the test's own that is filled to the last byte, in memory on Linux, a disk image on a Mac.
 - **The forced quit**: macOS ends with an app all that it began, and a test that let it would end whatever the test runs in. So the test reads what macOS counts to the window, finds the programs and the connections outside, and kills the window. On Linux it checks that systemd is asked for units of their own. By hand it was tried on Linux with a unit made for it, and on a Mac with an app made for it.

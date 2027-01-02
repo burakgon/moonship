@@ -621,7 +621,7 @@ fn app_begins_at_a_screen() {
 /// Whether this process has no screen to open a window on, as where its person
 /// is there over SSH: on a Mac by its login, and on Linux as it was told of no
 /// display, and there is none where GTK looks then.
-fn no_screen() -> bool {
+pub fn no_screen() -> bool {
     if cfg!(target_os = "macos") {
         return crate::login::in_the_background();
     }
@@ -697,6 +697,11 @@ fn begins_late() {
             std::thread::sleep(Duration::from_millis(500));
         }
     });
+}
+
+/// Whether this is an App of a version that has not come up yet.
+pub fn rises() -> bool {
+    RISES.get().is_some()
 }
 
 fn core_begins() {

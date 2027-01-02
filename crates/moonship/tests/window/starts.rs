@@ -245,3 +245,69 @@ fn forty_tabs_return_where_the_font_and_the_theme_are_gone() {
     assert_eq!(app.ask("settings appearance"), "ok");
     assert!(described_text(&mut app).contains("setting card"));
 }
+
+/// A start of the App that counts, and has stood after so many milliseconds.
+fn counted(ms: &Moonship, stands: &str) -> Command {
+    let mut app = super::app(ms);
+    app.env("MOONSHIP_TEST_OPENS", stands);
+    app
+}
+
+/// Whatever it is that ends it: with the session in front, its other windows,
+/// the browser and the other computers left out there is a window again.
+#[test]
+fn an_app_that_ends_twice_as_it_opens_has_a_window_the_third_time_and_says_why_nothing_is_in_front() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let falls = || {
+        let mut app = counted(&ms, "60000");
+        app.env("MOONSHIP_CRASH", "app-whole");
+        app
+    };
+    for _ in 0..2 {
+        assert!(!falls().stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success());
+    }
+    let mut app = opens(&mut falls());
+    let has = |app: &mut AppWindow, words: &str| comes(|| described_text(app).contains(words));
+    assert!(has(&mut app, "projects-ready") && has(&mut app, "\nstart-plain "), "{}", described_text(&mut app));
+    let view = described_text(&mut app);
+    assert!(!view.contains("\npane ") && view.contains("Nothing is lost"), "{view}");
+    // What somebody who can help is to read.
+    let button = app.describe().center("button", "start-details");
+    app.click_at(button);
+    assert!(comes(|| app.ask("pasteboard").contains("As its window ended last:")), "{}", app.ask("pasteboard"));
+    assert!(app.ask("pasteboard").contains("MOONSHIP_CRASH"), "{}", app.ask("pasteboard"));
+    // And what runs is there for who goes to it.
+    let row = app.describe().center("workspace", "local.folder");
+    app.click_at(row);
+    assert!(has(&mut app, &format!("\npane {id} ")) && !described_text(&mut app).contains("start-plain"), "{}", described_text(&mut app));
+}
+
+/// One that stood has made good what was before, and a plain one leads back to
+/// all of it.
+#[test]
+fn the_start_after_a_plain_one_has_everything_again_and_one_that_stood_ends_the_count() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let opens_file = ms.dir.join("state/opens");
+    let plain = |app: &mut AppWindow| {
+        assert!(comes(|| ["\npane ", "\nstart-plain "].iter().any(|there| described_text(app).contains(there))), "{}", described_text(app));
+        described_text(app).contains("\nstart-plain ")
+    };
+    // Each of these is ended as it opens, and not in good order.
+    for _ in 0..2 {
+        let mut app = opens(&mut counted(&ms, "60000"));
+        assert!(!plain(&mut app));
+        kill(&app.child.id().to_string(), "-9");
+    }
+    let mut app = opens(&mut counted(&ms, "300"));
+    assert!(plain(&mut app));
+    assert!(comes(|| fs::read_to_string(&opens_file).is_ok_and(|kept| kept.contains(r#""process":0"#))), "{:?}", fs::read_to_string(&opens_file));
+    drop(app);
+    let mut app = opens(&mut counted(&ms, "300"));
+    app.describe_until(|d| d.find("pane", &id).is_some());
+    assert!(comes(|| !opens_file.exists()), "{:?}", fs::read_to_string(&opens_file));
+    drop(app);
+    let mut app = opens(&mut counted(&ms, "60000"));
+    assert!(!plain(&mut app));
+}

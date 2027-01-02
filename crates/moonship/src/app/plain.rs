@@ -1,0 +1,229 @@
+//! An App that twice in a row ended as it opened opens the next time without
+//! what it can do without, and says so (ADR-0097). From inside nobody can tell
+//! which part of it that was: the session in front, a page of the browser, what
+//! another computer tells. A window with the list in it is one from which a
+//! person goes on, and in which a version that is mended reaches them.
+//!
+//! How often it was so stands in `opens` beside the layout, until a start has
+//! stood for a minute.
+
+use crate::chat::js::J;
+use crate::store::{New, Store};
+use crate::sys;
+use crate::update::Version;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// After so many that ended as they opened the next one is plain.
+const FALLS: u32 = 2;
+/// Has an App in a test count its starts, and stand after so many milliseconds.
+const STAND_IN: &str = "MOONSHIP_TEST_OPENS";
+
+/// What is kept: how many starts of a version in a row ended as they opened,
+/// and the last one, of which it is not known yet; nobody where it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Opens {
+    version: Version,
+    falls: u32,
+    by: (sys::Pid, u64),
+}
+
+/// This start: what was kept with it, and since when it runs.
+static THIS: OnceLock<(Opens, Instant)> = OnceLock::new();
+/// Whether it is over that this start can end as it opens.
+static STOOD: AtomicBool = AtomicBool::new(false);
+static DREW: AtomicBool = AtomicBool::new(false);
+
+impl Opens {
+    fn read(bytes: &[u8]) -> Option<Opens> {
+        let told = J::parse(std::str::from_utf8(bytes).ok()?)?;
+        let number = |key: &str| told.num(key).filter(|n| *n >= 0.).unwrap_or_default();
+        Some(Opens { version: Version::parse(told.str("version")?)?, falls: number("falls") as u32, by: (number("process") as sys::Pid, number("since") as u64) })
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let told = J::obj().with("version", self.version.to_string()).with("falls", u64::from(self.falls));
+        told.with("process", self.by.0 as f64).with("since", self.by.1).text().into_bytes()
+    }
+
+    /// The start `me` of `version`, after what was kept. None where another App
+    /// runs beside it, which tells of itself. One that went with the computer,
+    /// which started at `boot`, ended as anything does then. And whatever ended
+    /// another version is no reason to begin this one without anything.
+    fn next(kept: Option<Opens>, version: Version, me: (sys::Pid, u64), boot: u64, lives: impl Fn((sys::Pid, u64)) -> bool) -> Option<Opens> {
+        let falls = match kept.filter(|kept| kept.version == version) {
+            Some(kept) if kept.by.0 > 0 && lives(kept.by) => return None,
+            Some(kept) => kept.falls.saturating_add(u32::from(kept.by.0 > 0 && kept.by.1 >= boot)),
+            None => 0,
+        };
+        Some(Opens { version, falls, by: me })
+    }
+
+    fn plain(&self) -> bool {
+        self.falls >= FALLS
+    }
+
+    /// What is kept of this start once it can end as it opens no more: it
+    /// `stood`, or was quit before that, which says nothing. After a plain one
+    /// the next has everything again, and should that one fall, the one after it
+    /// is plain at once. None where there is nothing to keep.
+    fn over(&self, stood: bool) -> Option<Opens> {
+        let falls = match (self.plain(), stood) {
+            (true, _) => FALLS - 1,
+            (false, true) => 0,
+            (false, false) => self.falls,
+        };
+        (falls > 0).then_some(Opens { falls, by: (0, 0), ..*self })
+    }
+}
+
+fn store() -> Option<Store> {
+    Some(Store::new(crate::restore::path()?.with_file_name("opens")).quick())
+}
+
+fn lives((pid, since): (sys::Pid, u64)) -> bool {
+    sys::process(pid).is_some_and(|process| process.started == since)
+}
+
+/// How long a start has to stand, in a test.
+fn stand_in() -> Option<Duration> {
+    let told = cfg!(debug_assertions).then(|| std::env::var(STAND_IN).ok()).flatten()?;
+    told.parse().ok().map(Duration::from_millis)
+}
+
+/// Called as the program begins, after a version that does not come up here
+/// gave its place back: counts a start of the main window.
+pub fn begins(args: &[&str]) {
+    let counts = match args {
+        ["app", "--control", ..] => stand_in().is_some(),
+        [] => crate::bundled() && !crate::update::back::no_screen(),
+        ["app"] => !crate::update::back::no_screen(),
+        ["app", link] => link.contains("://") && !crate::update::back::no_screen(),
+        _ => false,
+    };
+    if !counts {
+        return;
+    }
+    if stand_in().is_none()
+        && let Some(bundle) = crate::update::running_bundle()
+    {
+        crate::crash::opens_again(&bundle);
+    }
+    let Some(store) = store() else { return };
+    let pid = std::process::id() as sys::Pid;
+    let me = (pid, sys::process(pid).map_or(0, |process| process.started));
+    // What the disk does not take counts all the same for this start.
+    let mut this = None;
+    let kept = store.change(
+        |bytes| Opens::read(bytes).is_some(),
+        |held| {
+            this = Opens::next(held.and_then(Opens::read), Version::current(), me, sys::booted_at().unwrap_or(0), lives);
+            Ok((this.map_or(New::Same, |this| New::Bytes(this.bytes())), ()))
+        },
+    );
+    if let Err(why) = kept {
+        eprintln!("moonship: it is not noted that Moonship opens: {why}");
+    }
+    if let Some(this) = this {
+        let _ = THIS.set((this, Instant::now()));
+    }
+}
+
+/// Whether this App opens without what it can do without.
+pub fn is() -> bool {
+    THIS.get().is_some_and(|(this, _)| this.plain())
+}
+
+/// Whether an App is to be opened again that an error ends now: once more as it
+/// was, and then plain. None where that is no matter of its opening: it stood,
+/// or counts no starts. One that is new here leaves it to who put it there.
+pub fn opens_again() -> Option<bool> {
+    let (this, _) = THIS.get().filter(|_| !STOOD.load(Ordering::Acquire))?;
+    Some(!this.plain() && !crate::update::back::rises())
+}
+
+/// Its window has drawn: from a minute after it began it has opened. A window
+/// that never draws is one that hangs, however long somebody waits before it.
+pub fn drew() {
+    let Some((_, began)) = THIS.get().filter(|_| !DREW.swap(true, Ordering::AcqRel)) else { return };
+    let rests = stand_in().unwrap_or(crate::crash::RAN).saturating_sub(began.elapsed());
+    std::thread::spawn(move || {
+        std::thread::sleep(rests);
+        over(true);
+    });
+}
+
+/// It is quit in good order.
+pub fn leaves() {
+    over(false);
+}
+
+fn over(stood: bool) {
+    let Some((this, _)) = THIS.get().filter(|_| !STOOD.swap(true, Ordering::AcqRel)) else { return };
+    let after = this.over(stood);
+    let kept = store().map(|store| {
+        store.change(
+            |bytes| Opens::read(bytes).is_some(),
+            |held| {
+                let own = held.and_then(Opens::read).is_some_and(|kept| kept.by == this.by);
+                Ok((if !own { New::Same } else { after.map_or(New::Gone, |after| New::Bytes(after.bytes())) }, ()))
+            },
+        )
+    });
+    if let Some(Err(why)) = kept {
+        eprintln!("moonship: it is not noted that Moonship opened: {why}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BOOT: u64 = 1_000;
+
+    fn version(of: &str) -> Version {
+        Version::parse(of).unwrap()
+    }
+
+    /// Starts one after another, each with how it ends: whether each is plain.
+    fn starts(ends: &[&str]) -> Vec<bool> {
+        let (mut kept, mut plain) = (None, Vec::new());
+        for (n, end) in ends.iter().enumerate() {
+            let this = Opens::next(kept, version("1.2.3"), (7, BOOT + n as u64), BOOT, |_| false).unwrap();
+            plain.push(this.plain());
+            kept = match *end {
+                "falls" => Some(this),
+                // The computer went down: its next start is a later one.
+                "down" => Some(Opens { by: (7, BOOT - 1), ..this }),
+                end => this.over(end == "stands"),
+            };
+            kept = kept.map(|kept| Opens::read(&kept.bytes()).unwrap());
+        }
+        plain
+    }
+
+    #[test]
+    fn the_third_start_is_plain_where_two_in_a_row_ended_as_they_opened() {
+        assert_eq!(starts(&["falls", "falls", "stands", "stands", "falls"]), [false, false, true, false, false]);
+        // With everything again it ends again: then one in two stands.
+        assert_eq!(starts(&["falls", "falls", "quit", "falls", "stands", "falls", "falls", "falls"]), [false, false, true, false, true, false, true, true]);
+        // Two that did not follow on each other, and one that was quit at once
+        // or went with the computer, are no reason.
+        assert_eq!(starts(&["falls", "stands", "falls", "stands", "falls"]), [false; 5]);
+        assert_eq!(starts(&["quit", "quit", "quit", "down", "down", "down", "quit"]), [false; 7]);
+        // Nor do they make good what was before.
+        assert_eq!(starts(&["falls", "down", "quit", "falls", "quit"]), [false, false, false, false, true]);
+    }
+
+    #[test]
+    fn another_app_beside_it_is_not_one_that_ended_and_another_version_begins_anew() {
+        let kept = Some(Opens { version: version("1.2.3"), falls: 2, by: (7, BOOT) });
+        assert_eq!(Opens::next(kept, version("1.2.3"), (8, BOOT), BOOT, |by| by == (7, BOOT)), None);
+        assert_eq!(Opens::next(kept, version("1.2.4"), (8, BOOT), BOOT, |_| false).unwrap().falls, 0);
+        assert_eq!(Opens::next(None, version("1.2.3"), (8, BOOT), BOOT, |_| false).unwrap().falls, 0);
+        for odd in ["", "{}", "{\"version\":\"1.2\"}", "\u{0}"] {
+            assert_eq!(Opens::read(odd.as_bytes()), None, "{odd:?}");
+        }
+    }
+}

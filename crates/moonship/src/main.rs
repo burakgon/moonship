@@ -141,6 +141,7 @@ fn main() -> ExitCode {
     // Before anything that can fail: a version that does not come up here
     // gives its place back.
     update::back::begins(&args);
+    app::plain::begins(&args);
     #[cfg(target_os = "linux")]
     if matches!(args.as_slice(), [] | ["app" | "render", ..] | ["--on", _, "app" | "render", ..]) {
         sys::prepare_desktop(desktop::window::gtk());
@@ -179,6 +180,7 @@ fn main() -> ExitCode {
     fall::is(role);
     crash::report_panics(role);
     crash::if_asked(role);
+    crash::if_asked(&format!("{role}-{}", version!()));
     // What drew on the screen leaves by a way of its own on Linux.
     #[cfg(target_os = "linux")]
     let drew = matches!(args, ["app" | "render", ..]) || args.is_empty() && bundled();

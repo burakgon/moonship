@@ -144,6 +144,10 @@ pub enum Button {
     /// In the middle of one whose projects do not read: asks for them once
     /// more, and goes on without that list, with a new one or its last copy.
     AskAgain,
+    /// Opens the App anew, with all that it left out as it opened.
+    AsBefore,
+    /// Copies what it noted as it ended.
+    Details,
     Recover(bool),
     /// The project's action used last, and the caret for the others.
     Run,
@@ -191,7 +195,8 @@ impl Button {
             Button::Close(_) | Button::CloseWindow | Button::BrowserClose => Icon::Close,
             Button::OpenFolder | Button::Turn => Icon::Folder,
             // Buttons of words.
-            Button::AskAgain | Button::Recover(_) => Icon::Refresh,
+            Button::AskAgain | Button::Recover(_) | Button::AsBefore => Icon::Refresh,
+            Button::Details => Icon::Copy,
             Button::Run => Icon::Play,
             Button::OpenIn => Icon::OpenOut,
             Button::Actions | Button::Editors => Icon::Down,
@@ -235,6 +240,8 @@ impl Button {
             Button::OpenFolder => "start-folder".into(),
             Button::CloseWindow => "close-own-window".into(),
             Button::AskAgain => "start-ask-again".into(),
+            Button::AsBefore => "start-as-before".into(),
+            Button::Details => "start-details".into(),
             Button::Recover(new) => if new { "start-recover-new" } else { "start-recover-copy" }.into(),
             Button::Run => "actions.run".into(),
             Button::Actions => "actions.menu".into(),
@@ -286,6 +293,8 @@ impl Button {
             Button::OpenFolder => "Open a project folder",
             Button::CloseWindow => return hint("Close the window", Command::CloseWindow).into(),
             Button::AskAgain => "Ask for your projects once more",
+            Button::AsBefore => "Quit Moonship, and open it with all that it left out",
+            Button::Details => "Copy what Moonship noted as it ended",
             Button::Recover(false) => "Go on with your projects as Moonship could read them last, and keep the file that it cannot read",
             Button::Recover(true) => "Begin with no projects, and keep the file that Moonship cannot read",
             Button::Run | Button::Actions => "Run an action of this project",
@@ -769,6 +778,11 @@ pub struct Bar {
     home: String,
     /// Whether it lists another computer, which does not tell its home.
     pub away: bool,
+    /// Nothing comes in front before somebody goes to it, and the middle says
+    /// why: of an App that twice ended as it opened (ADR-0097).
+    pub plain: bool,
+    /// Whether the App can open itself anew.
+    pub anew: bool,
     /// Whether a page such as New Work stands over the window, or it does
     /// not know what is open here, as on a full disk: the empty page then
     /// says nothing of its own.
@@ -894,6 +908,8 @@ impl Bar {
             asking: Vec::new(),
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
             away: false,
+            plain: false,
+            anew: false,
             covered: Cell::new(false),
             lit: Cell::new(None),
             chat_lines: RefCell::new(Vec::new()),
@@ -1271,8 +1287,19 @@ impl Bar {
         self.projects.unread().filter(|_| self.holds == Holds::Everything && self.nothing() && self.projects.saved().next().is_none())
     }
 
+    /// The same where the App twice ended as it opened.
+    fn plain_alone(&self) -> bool {
+        self.plain && self.holds == Holds::Everything && self.nothing() && self.unread_alone().is_none()
+    }
+
     /// What its middle says of that, under the title: why, and what goes on.
-    fn unread_words(&self) -> Vec<String> {
+    fn middle_words(&self) -> Vec<String> {
+        let room = (self.main_area().width - self.px(48.)).min(self.px(460.));
+        let lines = |says: &str| super::tasks_page::lines_of(says, Style::Message, room, 8, self.scale);
+        if self.plain_alone() {
+            let again = if self.anew { "Open as Before has all of it again." } else { "Quit and open it once more, and all of it is there again." };
+            return lines(&format!("So this time it opened with the list alone: no session in front, no other window, no browser and no other computer. Nothing is lost, and what runs goes on. Press a session in the list to open it. {again}"));
+        }
         let Some((why, _, ways)) = self.unread_alone() else { return Vec::new() };
         // The title says that they cannot be read.
         let why = why.strip_prefix("Cannot read Projects: ").unwrap_or(&why);
@@ -1281,8 +1308,7 @@ impl Bar {
             Recover { new: true, .. } => "You can go on with a new list. That file is kept, and nothing is deleted.",
             _ => "Moonship asks for them again by itself.",
         };
-        let room = (self.main_area().width - self.px(48.)).min(self.px(460.));
-        super::tasks_page::lines_of(&format!("{why} {on}"), Style::Message, room, 8, self.scale)
+        lines(&format!("{why} {on}"))
     }
 
     /// What a window without a Terminal offers: what starts something, and
@@ -1300,6 +1326,7 @@ impl Bar {
         let offered = match self.holds {
             Holds::Workspace(_) => vec![Button::Add, Button::CloseWindow],
             Holds::Project(_) => vec![Button::NewWorkspace, Button::CloseWindow],
+            Holds::Everything if self.plain_alone() => if self.anew { vec![Button::AsBefore, Button::Details] } else { vec![Button::Details] },
             Holds::Everything => match self.unread_alone().map(|(.., ways)| (ways.copy, ways.new)) {
                 Some((true, true)) => vec![Button::Recover(false), Button::Recover(true)],
                 Some((true, false)) => vec![Button::Recover(false), Button::AskAgain],
@@ -1316,7 +1343,7 @@ impl Bar {
         // than a button in a row has.
         let wide = offered.iter().map(|&button| super::look::button_wide(self.empty_words(button), false, self.scale)).max().unwrap_or(0);
         let width = ((area.width - gap * (count - 1) - self.px(32.)) / count).min(wide + self.px(14.));
-        let says = self.unread_room();
+        let says = self.middle_words_room();
         if width < self.px(60.) || area.height < self.px(120.) + says {
             return Vec::new();
         }
@@ -1325,8 +1352,8 @@ impl Bar {
     }
 
     /// The room between the title and the buttons for what stands there.
-    fn unread_room(&self) -> i32 {
-        match self.unread_words().len() {
+    fn middle_words_room(&self) -> i32 {
+        match self.middle_words().len() {
             0 => 0,
             lines => self.px(EMPTY_LINE) * lines as i32 + self.px(6.),
         }
@@ -1342,6 +1369,8 @@ impl Bar {
             // Also that somebody pressed it.
             Button::AskAgain if self.unread_alone().is_some_and(|(_, asks, _)| asks) => "Trying again…",
             Button::AskAgain => super::computers::TRY_AGAIN,
+            Button::AsBefore => "Open as Before",
+            Button::Details => "Copy Details",
             _ => "New Work…",
         }
     }
@@ -1724,6 +1753,9 @@ impl Bar {
     /// at, else the first. One whose workspace nothing tells yet stays in
     /// front where it was looked at; else it is the main window's.
     pub fn focus(&self) -> Option<u32> {
+        if self.plain {
+            return None;
+        }
         let first = |mut row: &Node| loop {
             match row {
                 Node::Terminal(id) => return Some(*id),
@@ -2092,7 +2124,7 @@ impl Bar {
             self.browsers.active = None;
             key
         };
-        self.focus = Some(id);
+        (self.focus, self.plain) = (Some(id), false);
         // Wherever they come from, what they go to is in sight in the list.
         self.open_drawer_of(key);
         self.list.reveal = true;
@@ -2973,12 +3005,13 @@ impl Bar {
         let c = &theme.chrome;
         let area = self.main_area();
         let mut p = Paint { marks, scale: self.scale };
-        let (says, line) = (self.unread_words(), p.px(EMPTY_LINE));
-        let top = first.y - p.px(44.) - self.unread_room();
+        let (says, line) = (self.middle_words(), p.px(EMPTY_LINE));
+        let top = first.y - p.px(44.) - self.middle_words_room();
         for (n, words) in says.iter().enumerate() {
             p.text(Rect { y: top + p.px(30.) + line * n as i32, height: line, ..area }, words, Style::Message, Align::Center, c.secondary);
         }
         let title = match self.holds {
+            _ if self.plain_alone() => "Moonship ended twice as it opened",
             _ if !says.is_empty() => "Moonship cannot read your projects",
             Holds::Workspace(_) => "Start something",
             Holds::Everything if self.projects.saved().next().is_none() => "Open a project to start",
@@ -3084,9 +3117,10 @@ impl Bar {
         self.describe_frame(&mut text);
         self.describe_tabs(&mut text);
         let empty = self.empty_buttons();
-        if let Some((_, first)) = empty.first().filter(|_| self.unread_room() > 0) {
-            let (room, high) = (self.unread_room(), self.px(30.));
-            let _ = writeln!(text, "start-unread {} {} {}", self.list.active, Rect { y: first.y - self.px(44.) - room, height: high + room, ..self.main_area() }, self.unread_words().join(" "));
+        if let Some((_, first)) = empty.first().filter(|_| self.middle_words_room() > 0) {
+            let (room, high) = (self.middle_words_room(), self.px(30.));
+            let what = if self.plain_alone() { "start-plain" } else { "start-unread" };
+            let _ = writeln!(text, "{what} {} {} {}", self.list.active, Rect { y: first.y - self.px(44.) - room, height: high + room, ..self.main_area() }, self.middle_words().join(" "));
         }
         for (button, rect) in empty {
             let _ = writeln!(text, "button {} {rect} {}", button.name(), self.empty_words(button));
@@ -4328,7 +4362,7 @@ mod tests {
                 let marks = bar.marks(&theme);
                 let text = |words: &str| marks.iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text == words));
                 assert!(text("Moonship cannot read your projects") && !text("Open a project to start"));
-                let lines = bar.unread_words();
+                let lines = bar.middle_words();
                 let said = lines.join(" ");
                 assert!(said.starts_with("~/.local/state/moonship/restore.projects was written by a later version") && !said.contains('…') && lines.iter().all(|line| text(line)), "{said}");
                 assert_eq!(said.contains("as Moonship could read them last"), copy, "{said}");
@@ -4352,6 +4386,41 @@ mod tests {
         bar.lay_out((1280, 800), 1.);
         let scene = bar.describe();
         assert!(!scene.contains("start-unread") && ["list-ask-again", "list-recover-copy", "list-recover-new"].iter().all(|way| scene.contains(&format!("button {way} "))), "{scene}");
+    }
+
+    /// An App that twice ended as it opened has the list and nothing in front,
+    /// whatever its Core has there, until somebody presses a row.
+    #[test]
+    fn a_plain_window_has_nothing_in_front_until_somebody_goes_to_it_and_says_why() {
+        let theme = Theme::named("dark").unwrap();
+        for (anew, size) in [(true, (1280, 800)), (false, (1280, 800)), (true, (480, 420))] {
+            let mut bar = Bar::new(Shared::default());
+            (bar.plain, bar.anew) = (true, anew);
+            // As the Core brings them back, one after the other.
+            for ids in [vec![], vec![1], vec![1, 2], vec![1, 2, 3]] {
+                let mut told = lock(&bar.told);
+                told.sidebar.rows = ids.iter().map(|&id| Node::Terminal(id)).collect();
+                (told.sidebar.focus, told.changed) = (ids.last().copied(), true);
+                drop(told);
+                bar.take();
+                bar.lay_out(size, 1.);
+                assert!(bar.nothing() && bar.focus().is_none() && bar.selection().is_none(), "{ids:?}");
+            }
+            let says = |bar: &Bar, words: &str| bar.marks(&theme).iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text == words));
+            assert!(says(&bar, "Moonship ended twice as it opened"), "{}", bar.describe());
+            let words = bar.middle_words().join(" ");
+            assert!(words.contains("what runs goes on") && words.contains("Open as Before") == anew && !words.contains('…'), "{words}");
+            let offers: Vec<_> = bar.empty_buttons().into_iter().map(|(button, _)| button).collect();
+            assert_eq!(offers, if anew { vec![Button::AsBefore, Button::Details] } else { vec![Button::Details] });
+            assert!(bar.describe().contains("start-plain local "));
+            // What comes in front elsewhere stays there.
+            lock(&bar.told).sidebar.focus = Some(2);
+            lock(&bar.told).changed = true;
+            bar.take();
+            assert!(bar.nothing());
+            bar.look_at(3);
+            assert!(!bar.plain && bar.focus() == Some(3) && !bar.nothing() && !bar.describe().contains("start-plain"));
+        }
     }
 
     /// A window can be as low as one likes: where its middle has no room for

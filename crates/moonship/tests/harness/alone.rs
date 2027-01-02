@@ -82,7 +82,8 @@ fn here() -> Option<(PathBuf, String)> {
 fn folder() -> PathBuf {
     static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let thread = std::thread::current();
-    let name = thread.name().unwrap().rsplit("::").next().unwrap().to_owned();
+    // A socket may stand in it, whose whole path a Mac takes up to 103 bytes of.
+    let name: String = thread.name().unwrap().rsplit("::").next().unwrap().chars().take(16).collect();
     let dir = std::env::temp_dir().join(format!("{name}-{}-{}", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     fs::create_dir(&dir).unwrap();
     dir.canonicalize().unwrap()

@@ -183,7 +183,7 @@ impl Viewer {
     }
 
     /// What was tried is gathered beside the window: files are read for it.
-    fn copy_details(&mut self, view: View) {
+    pub(super) fn copy_details(&mut self, view: View) {
         let (tx, rx) = mpsc::channel();
         let (route, waker) = (self.connection.clone(), view.waker());
         self.unreached.details = Some(rx);

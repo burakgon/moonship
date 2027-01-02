@@ -30,6 +30,9 @@ pub(super) struct Fleet {
     hosts: Vec<Computer>,
     /// Whether the list of them was read yet.
     read: bool,
+    /// The App ended twice as it opened: no other computer is looked for, until
+    /// a person does (ADR-0097).
+    rests: bool,
     /// Other computers' Moonship, working on this one over SSH.
     incoming: Vec<Computer>,
     others: HashMap<String, Parked>,
@@ -292,6 +295,10 @@ impl Scan {
 }
 
 impl Fleet {
+    pub(super) fn new(rests: bool) -> Fleet {
+        Fleet { rests, ..Fleet::default() }
+    }
+
     pub(super) fn connecting_to(&self) -> Option<&str> {
         self.after.as_ref().map(|visit| visit.name.as_str())
     }
@@ -328,7 +335,14 @@ impl Fleet {
         }
     }
 
+    /// They are looked for from now on. Whether they were not.
+    fn looks(&mut self) -> bool {
+        self.due = self.due.filter(|_| !self.rests);
+        std::mem::take(&mut self.rests)
+    }
+
     fn awaits(&mut self, view: View, visit: Visit) {
+        self.looks();
         self.due = None;
         self.after = Some(visit);
         view.waker().wake_after(VISIT + Duration::from_millis(1));
@@ -561,6 +575,7 @@ impl Fleet {
     }
 
     pub(super) fn run(&mut self, view: View, name: String, doing: Doing) {
+        self.looks();
         if matches!(doing, Doing::Disconnect | Doing::Remove) {
             // Whoever lets go of a computer waits for it no more.
             self.after.take_if(|visit| visit.name == name);
@@ -841,7 +856,7 @@ impl Fleet {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        if self.scan.is_none() && self.due.is_none_or(|at| Instant::now() >= at) {
+        if self.scan.is_none() && !self.rests && self.due.is_none_or(|at| Instant::now() >= at) {
             let interval = Duration::from_secs(1);
             self.due = Some(Instant::now() + interval);
             view.waker().wake_after(interval + Duration::from_millis(2));
@@ -961,6 +976,7 @@ impl Viewer {
             let marked = marked.map(str::to_owned);
             return self.have_main(view, false, move |main, view| main.open_computers(view, marked.as_deref()));
         }
+        self.fleet.looks();
         // Since 0.30 a section of Settings.
         if self.settings_page().is_none_or(|(section, _)| section != crate::app::settings_screen::Section::Computers) {
             self.settings_section(view, "computers-and-phones");
@@ -1043,6 +1059,10 @@ impl Viewer {
 
     /// A press on the computer button: its menu, over it.
     pub(super) fn show_computers_menu(&mut self, view: View) {
+        // What a menu lists is there as it opens: the page has them as they come.
+        if self.fleet.looks() {
+            return self.open_computers(view, None);
+        }
         let menu = self.computers_menu();
         let over = self.bar.as_ref().and_then(|bar| bar.computers_button());
         self.offer_at(view, menu, over);
@@ -1352,7 +1372,7 @@ impl Viewer {
         let connecting = self.fleet.after.clone().filter(|visit| visit.from.is_none());
         // The first list has every computer in its place, before any of them
         // was heard.
-        let first = self.main() && self.fleet.kept.is_none();
+        let first = self.main() && self.fleet.kept.is_none() && !self.fleet.rests;
         if first {
             self.fleet.kept = Some(Kept::load());
         }

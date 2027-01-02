@@ -2692,6 +2692,34 @@ fn settings_still_take_clicks_while_a_remote_computer_is_offline() {
     assert!(!pair.there.ok(&["read", id.trim()]).contains("private-draft"));
 }
 
+/// The one that opens after two ended as they opened, whatever it was: what
+/// another computer tells comes in once somebody looks for it.
+#[test]
+fn an_app_that_ended_twice_as_it_opened_has_no_other_computer_until_a_person_looks_for_them() {
+    let pair = Pair::new();
+    let id = pair.here.ok(&["open", "--", "cat"]);
+    pair.run(&["bridge", "connect", "studio"]);
+    let app = |falls: bool| {
+        let mut app = pair.here.command(&["app", "--control"]);
+        app.env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).env("MOONSHIP_TEST_OPENS", "60000");
+        if falls {
+            app.env("MOONSHIP_CRASH", "app-whole");
+        }
+        app
+    };
+    for _ in 0..2 {
+        assert!(!app(true).stdin(std::process::Stdio::null()).output().unwrap().status.success());
+    }
+    let mut app = App::launch(&mut app(false));
+    until(|| app.scene().contains("\nstart-plain ") && app.scene().contains("projects-ready"));
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert!(!app.scene().contains("studio"), "{}", app.scene());
+    // The page has them as they come, where a menu would open without.
+    app.click("button computers");
+    until(|| app.scene().lines().any(|line| line.starts_with("computers-row studio ") && line.contains(" online ")));
+    assert!(pair.here.ok(&["layout"]).contains(&format!("tab {}", id.trim())));
+}
+
 #[test]
 fn settings_keep_a_press_through_tracking_events_and_ignore_a_cancelled_click() {
     let pair = Pair::new();

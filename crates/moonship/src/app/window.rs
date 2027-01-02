@@ -373,6 +373,9 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     // Finder installs and manual replacements do not run the updater.
     let connection = Connection::new(crate::bridge::selected().cloned(), false);
     let remote = connection.remote();
+    // One that ended twice as it opened does without what may be what ends it,
+    // and says so in its middle (ADR-0097).
+    let plain = super::plain::is();
     if !control && !remote {
         // Codex is asked for that, and a login shell: nothing waits for it.
         std::thread::spawn(crate::mcp_list::written::freshen);
@@ -395,12 +398,13 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
         opened.recv_timeout(FIRST_PICTURE).ok().flatten()
     };
     // On a full disk the other computers wait for room too.
-    if !remote && !connection.no_room() {
+    if !remote && !plain && !connection.no_room() {
         crate::bridge::renew();
     }
     let told = sidebar::Shared::default();
     let mut bar = Bar::new(told.clone());
     bar.away = connection.remote();
+    (bar.plain, bar.anew) = (plain, crate::update::running_bundle().is_some());
     // Put away as it was left, as Rex keeps it; never in a test, which
     // must leave the user's defaults alone.
     if !control {
@@ -417,7 +421,10 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
         }
     }
     bar.drawers_as_before();
-    if !remote && let Err(reason) = desktop::browser::prepare() {
+    if !remote
+        && !plain
+        && let Err(reason) = desktop::browser::prepare()
+    {
         eprintln!("moonship: browser initialization failed: {reason}");
     }
     let (window, app, waker, controls) = open(mode, APP_SIZE, Role::Main, writer, connection.clone(), Some(bar), |_, _, _| Vec::new())?;
@@ -448,7 +455,10 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     }) {
         eprintln!("moonship: moonship picture goes to no window of this one: {reason}");
     }
-    windows::come_back(connection.name());
+    if !plain {
+        windows::come_back(connection.name());
+        crate::crash::if_asked("app-whole");
+    }
     let line = connection.line(&waker);
     std::thread::spawn(move || sidebar::follow(&told, &line));
     if control {
@@ -584,10 +594,7 @@ fn open(
         (role == Role::Main && crate::bridge::selected().is_none()).then(|| Updater::new(crate::updates::itself::Itself::now().moonship, first)).flatten().unzip();
     // Only what the App runs from as a bundle can be opened anew.
     let again = updater.as_ref().map(|_| again::Again::at_start()).unwrap_or_default();
-    let came_back = !control && updater.is_some() && crate::crash::came_back();
-    if let Some(updater) = updater.as_ref().filter(|_| !control) {
-        crate::crash::opens_again(updater.bundle());
-    }
+    let came_back = !control && updater.is_some() && !super::plain::is() && crate::crash::came_back();
     let option = settings.option;
     let keymap = Rc::new(super::shortcuts::of_settings(&settings));
     let applied = settings.clone();
@@ -603,7 +610,7 @@ fn open(
         (false, _) => (Notifications::Unavailable, None),
     };
     let viewer = Viewer {
-        fleet: Default::default(),
+        fleet: computers::Fleet::new(bar.as_ref().is_some_and(|bar| bar.plain)),
         lost: None,
         unreached: Default::default(),
         connection: connection.clone(),
@@ -5194,6 +5201,7 @@ impl Viewer {
         drawable.present(frame);
         frame.commit();
         crate::update::back::drew(self.connection.none_begins());
+        super::plain::drew();
         if self.control {
             let stats = &mut self.stats;
             stats.first.get_or_insert_with(SystemTime::now);
@@ -5284,6 +5292,7 @@ impl Viewer {
     /// Quits, and all windows with this one. The next start has them again.
     fn quit(&mut self, view: View) {
         crate::update::back::leaves(super::connection::none_came());
+        super::plain::leaves();
         windows::keep_now();
         for other in windows::others(view) {
             windows::have(other, |other, view| other.wind_up(view));
@@ -5354,6 +5363,16 @@ impl Viewer {
         crate::again::helper(bundle, behind).arg(std::process::id().to_string()).args(words).spawn()?;
         self.quit(view);
         Ok(())
+    }
+
+    /// Quits, and has the App opened with all that a plain one leaves out.
+    fn open_as_before(&mut self, view: View) {
+        let Some(bundle) = crate::update::running_bundle().filter(|_| self.relaunched.is_none()) else { return };
+        if let Err(e) = self.open_anew(view, &bundle, None) {
+            eprintln!("moonship: Moonship cannot open itself anew: {e}");
+            self.relaunched = None;
+            self.toast(view, Some(icons::Icon::Problem), "Moonship could not open itself anew. Quit it, and open it once more.", None);
+        }
     }
 
     /// Makes the text of what has the keys `by` points bigger, or smaller if

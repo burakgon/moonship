@@ -69,6 +69,7 @@ mod search;
 mod setting_up;
 mod settings_screen;
 mod place_keys;
+pub mod plain;
 pub mod shortcuts;
 mod shortcuts_page;
 mod looked;

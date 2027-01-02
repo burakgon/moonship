@@ -663,6 +663,10 @@ impl Connection {
         let _ = writeln!(text, "\nWhat was tried:\n{}", if tried.is_empty() { "nothing that failed".to_owned() } else { tried.join("\n") });
         if !self.remote() {
             let _ = writeln!(text, "\nThe end of its log:\n{}", end_of(&runtime.log()).unwrap_or_else(|e| crate::store::words(&e)));
+            if let Some(report) = crate::crash::newest() {
+                let lines: Vec<&str> = report.lines().take(LOG_LINES).collect();
+                let _ = writeln!(text, "\nAs its window ended last:\n{}", lines.join("\n"));
+            }
         }
         text
     }
