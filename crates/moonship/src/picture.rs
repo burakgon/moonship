@@ -16,6 +16,7 @@ pub fn run() -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 mod here {
+    use crate::sys::Waits as _;
     use crate::{runtime::Runtime, sys};
     use std::io::{self, Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
@@ -39,8 +40,8 @@ mod here {
         const NOBODY: &str = "Moonship is not open. Open it, and this puts a picture of a window into your message.";
         let mut app = UnixStream::connect(socket()).map_err(|_| NOBODY)?;
         let asked = || -> io::Result<bool> {
-            app.set_read_timeout(Some(PATIENCE))?;
-            app.set_write_timeout(Some(PATIENCE))?;
+            app.reads_within(Some(PATIENCE))?;
+            app.writes_within(Some(PATIENCE))?;
             app.write_all(ASKS)?;
             app.shutdown(std::net::Shutdown::Write)?;
             let mut answer = Vec::new();
@@ -88,8 +89,8 @@ mod here {
     }
 
     fn hears(stream: &mut UnixStream) -> io::Result<bool> {
-        stream.set_read_timeout(Some(PATIENCE))?;
-        stream.set_write_timeout(Some(PATIENCE))?;
+        stream.reads_within(Some(PATIENCE))?;
+        stream.writes_within(Some(PATIENCE))?;
         let mut asks = [0; ASKS.len()];
         stream.read_exact(&mut asks)?;
         let asked = asks == *ASKS;

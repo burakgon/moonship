@@ -5,6 +5,7 @@
 
 use crate::app::{connection::Connection, sidebar::Bar};
 use crate::consult::{Call, Turn};
+use crate::sys::Waits as _;
 use crate::wire::{self, Reply, Request};
 use desktop::window::View;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -70,8 +71,8 @@ fn summary(route: &Connection) -> Option<Vec<Turn>> {
     let before = route.interruptions();
     let mut stream = route.stream(false).ok()?;
     let most = Some(Duration::from_secs(if route.remote() { 10 } else { 4 }));
-    stream.set_read_timeout(most).ok()?;
-    stream.set_write_timeout(most).ok()?;
+    stream.reads_within(most).ok()?;
+    stream.writes_within(most).ok()?;
     wire::send(&mut stream, &Request::Consult(Call::Overview).encode()).ok()?;
     let reply = Reply::decode(&wire::receive(&mut stream, 8 << 20).ok()?)?;
     // Lost meanwhile and there again, it may be another computer's by now.

@@ -2,6 +2,7 @@
 //! viewer identifies a terminal and a row in the listing. The host
 //! resolves both itself, even when applying a previously reviewed patch.
 use super::*;
+use crate::sys::Waits as _;
 use crate::wire::{self, Reader, Reply, Request, Writer};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -559,8 +560,8 @@ pub(super) fn terminal_folder(
 ) -> Result<String> {
     let wait = Some(Duration::from_secs(3));
     stream.set_nonblocking(false).map_err(|_| OFFLINE)?;
-    stream.set_read_timeout(wait).map_err(|_| OFFLINE)?;
-    stream.set_write_timeout(wait).map_err(|_| OFFLINE)?;
+    stream.reads_within(wait).map_err(|_| OFFLINE)?;
+    stream.writes_within(wait).map_err(|_| OFFLINE)?;
     wire::send(&mut stream, &Request::Sidebar.encode()).map_err(|_| OFFLINE)?;
     let until = Instant::now() + Duration::from_secs(3);
     let mut present = false;
@@ -667,7 +668,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
     let _ = std::thread::Builder::new()
         .name("review".into())
         .spawn(move || {
-            let _ = channel.set_write_timeout(Some(Duration::from_secs(8)));
+            let _ = channel.writes_within(Some(Duration::from_secs(8)));
             let _ = wire::send(&mut channel, &encode(local(core, call)));
         });
 }
@@ -679,10 +680,10 @@ pub fn run(stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
     let mut stream = stream;
     let fail = if call.applying() { UNKNOWN } else { UPDATE };
     stream
-        .set_read_timeout(Some(Duration::from_secs(32)))
+        .reads_within(Some(Duration::from_secs(32)))
         .map_err(|_| OFFLINE)?;
     stream
-        .set_write_timeout(Some(Duration::from_secs(5)))
+        .writes_within(Some(Duration::from_secs(5)))
         .map_err(|_| OFFLINE)?;
     wire::send(&mut stream, &Request::Review(call.clone()).encode()).map_err(|_| fail)?;
     let data = wire::receive(&mut stream, 6 << 20).map_err(|_| fail)?;

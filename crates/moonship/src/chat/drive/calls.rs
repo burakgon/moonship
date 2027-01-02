@@ -4,6 +4,7 @@
 //! connection and a thread of its own, which waits; what came is read here.
 
 use crate::chat::js::J;
+use crate::sys::Waits as _;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
@@ -189,13 +190,13 @@ fn refused(error: Option<J>) -> Failed {
 fn spoken(mut server: TcpStream, asked: &[u8], streams: bool, read: &AtomicUsize, next: impl FnMut(J) -> bool) -> Result<J, Failed> {
     let ask = || -> io::Result<Body<TcpStream>> {
         server.set_nodelay(true)?;
-        server.set_write_timeout(Some(ANSWERS))?;
-        server.set_read_timeout(Some(ANSWERS))?;
+        server.writes_within(Some(ANSWERS))?;
+        server.reads_within(Some(ANSWERS))?;
         server.write_all(asked)?;
         let body = Body::open(server)?;
         // It may have nothing to tell for hours.
         if streams {
-            body.from.get_ref().set_read_timeout(None)?;
+            body.from.get_ref().reads_within(None)?;
         }
         Ok(body)
     };

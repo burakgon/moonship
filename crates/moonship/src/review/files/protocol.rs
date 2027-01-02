@@ -1,6 +1,7 @@
 //! A request always starts on a fresh, terminal-bound stream. A lost
 //! response after a save must never be interpreted as permission to retry.
 use super::*;
+use crate::sys::Waits as _;
 use crate::wire::{self, Reader, Request, Writer};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -291,7 +292,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
     let _ = std::thread::Builder::new()
         .name("project-file".into())
         .spawn(move || {
-            let _ = channel.set_write_timeout(Some(Duration::from_secs(12)));
+            let _ = channel.writes_within(Some(Duration::from_secs(12)));
             let answer = local(core, call.clone());
             let _ = wire::send(&mut channel, &encode(answer, &call));
         });
@@ -307,10 +308,10 @@ pub fn run(mut stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
         Issue::Update
     };
     stream
-        .set_read_timeout(Some(Duration::from_secs(40)))
+        .reads_within(Some(Duration::from_secs(40)))
         .map_err(|_| Issue::Offline)?;
     stream
-        .set_write_timeout(Some(Duration::from_secs(12)))
+        .writes_within(Some(Duration::from_secs(12)))
         .map_err(|_| Issue::Offline)?;
     let bytes = Request::Document(Box::new(call.clone())).encode();
     if bytes.len() > REQUEST_LIMIT + 4 {

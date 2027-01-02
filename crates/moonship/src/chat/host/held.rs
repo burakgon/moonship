@@ -34,6 +34,7 @@
 use super::*;
 use crate::chat::drive::{Recorder, Said};
 use crate::chat::talk::BEGAN;
+use crate::sys::Waits as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -205,8 +206,8 @@ pub(super) fn terminal() -> Option<u32> {
 
 fn core() -> Option<std::os::unix::net::UnixStream> {
     let core = crate::cli::connect_running().ok().flatten()?;
-    let _ = core.set_read_timeout(Some(ASKED));
-    let _ = core.set_write_timeout(Some(ASKED));
+    let _ = core.reads_within(Some(ASKED));
+    let _ = core.writes_within(Some(ASKED));
     Some(core)
 }
 

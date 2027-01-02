@@ -13,6 +13,7 @@ use crate::app::actions::{Action, State};
 use crate::app::editors::{self, Found, Remote, Target};
 use crate::app::projects::Workspace;
 use crate::app::sidebar::Goes;
+use crate::sys::Waits as _;
 use std::collections::HashSet;
 
 /// Where the editor used last is kept, by its place in the list Moonship
@@ -1169,7 +1170,7 @@ fn handable(action: &Action) -> bool {
 /// those scrolled off when `history` is set. None once it is gone.
 pub(super) fn read_rows(route: &Connection, terminal: u32, history: bool) -> Option<Vec<String>> {
     let mut stream = route.stream(false).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    stream.reads_within(Some(Duration::from_secs(10))).ok()?;
     crate::wire::send(&mut stream, &Request::Read { id: terminal, history }.encode()).ok()?;
     match Reply::decode(&crate::wire::receive(&mut stream, crate::wire::MAX_FRAME).ok()?)? {
         Reply::Screen { rows } => Some(rows),

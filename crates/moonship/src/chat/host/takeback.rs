@@ -12,6 +12,7 @@ use crate::chat::several::{self, Backs};
 use crate::chat::talk::{BY_A_PERSON, Back, Files, Mark, Stay};
 use crate::chat::went::Went;
 use crate::chat::turns::{Check, Done, Start, Turns, Way};
+use crate::sys::Waits as _;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
@@ -648,7 +649,7 @@ fn others_working(stream: Option<std::os::unix::net::UnixStream>, folders: &[&Pa
     use crate::wire::{Reply, Request};
     let mut stream = stream.ok_or(())?;
     let until = Instant::now() + Duration::from_secs(2);
-    stream.set_write_timeout(Some(Duration::from_secs(2))).map_err(drop)?;
+    stream.writes_within(Some(Duration::from_secs(2))).map_err(drop)?;
     crate::wire::send(&mut stream, &Request::Sidebar.encode()).map_err(drop)?;
     let mut all: Option<Vec<u32>> = None;
     let mut facts: HashMap<u32, crate::wire::Facts> = HashMap::new();
@@ -659,7 +660,7 @@ fn others_working(stream: Option<std::os::unix::net::UnixStream>, folders: &[&Pa
         // Each read waits as long as is left: one that ends without a
         // frame ends the two seconds.
         let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+        if left.is_zero() || stream.reads_within(Some(left)).is_err() {
             return Err(());
         }
         let frame = crate::wire::receive(&mut stream, crate::wire::MAX_FRAME).map_err(drop)?;

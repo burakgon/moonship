@@ -1,6 +1,7 @@
 //! Timings use the actual control and PTY paths. An acknowledgement
 //! that input was accepted is not a keystroke echo.
 use super::Destination;
+use crate::sys::Waits as _;
 use crate::{
     cli,
     wire::{self, Reply, Request},
@@ -14,8 +15,8 @@ use std::{
 
 fn stream(target: &Destination) -> io::Result<UnixStream> {
     let s = target.stream()?;
-    s.set_read_timeout(Some(Duration::from_secs(15)))?;
-    s.set_write_timeout(Some(Duration::from_secs(15)))?;
+    s.reads_within(Some(Duration::from_secs(15)))?;
+    s.writes_within(Some(Duration::from_secs(15)))?;
     Ok(s)
 }
 fn reply(s: &mut UnixStream) -> io::Result<Reply> {

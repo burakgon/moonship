@@ -3,6 +3,7 @@
 //! Resolve the terminal again for each request. Neither a path supplied by
 //! the caller nor a retry after a lost reply may select another checkout.
 use super::{ship, transport};
+use crate::sys::Waits as _;
 use crate::{
     sys,
     wire::{self, Reader, Request, Writer},
@@ -220,7 +221,7 @@ fn local(core: UnixStream, call: Call) -> Result<Answer> {
 }
 pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
     let _ = std::thread::Builder::new().name("commit-staged".into()).spawn(move || {
-        let _ = channel.set_write_timeout(Some(Duration::from_secs(12)));
+        let _ = channel.writes_within(Some(Duration::from_secs(12)));
         let _ = wire::send(&mut channel, &encode(local(core, call)));
     });
 }
@@ -238,8 +239,8 @@ pub fn run(mut stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
     if bytes.len() > REQUEST_LIMIT + 4 {
         return Err(error(3, "Write a shorter commit message."));
     }
-    stream.set_write_timeout(Some(Duration::from_secs(12))).map_err(|_| fail())?;
-    stream.set_read_timeout(Some(Duration::from_secs(if confirm { 90 } else { 30 }))).map_err(|_| fail())?;
+    stream.writes_within(Some(Duration::from_secs(12))).map_err(|_| fail())?;
+    stream.reads_within(Some(Duration::from_secs(if confirm { 90 } else { 30 }))).map_err(|_| fail())?;
     wire::send(&mut stream, &bytes).map_err(|_| fail())?;
     let bytes = wire::receive(&mut stream, REPLY_LIMIT).map_err(|_| fail())?;
     decode(&bytes, confirm).unwrap_or_else(|| Err(fail()))

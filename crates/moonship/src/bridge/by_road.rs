@@ -14,6 +14,7 @@ use crate::chat::js::J;
 use crate::network::message;
 use crate::network::{me, picture::Kind};
 use crate::road::{helper, way::Way};
+use crate::sys::Waits as _;
 use crate::update::Version;
 use std::io::{self, Read};
 use std::os::unix::net::UnixStream;
@@ -66,9 +67,9 @@ pub(super) fn open(way: &Way, channel: u8, opening: &[u8]) -> io::Result<UnixStr
 /// The one byte that comes first: whether that computer does it.
 pub(super) fn answer(stream: &UnixStream, within: Duration) -> io::Result<u8> {
     let mut answer = [0];
-    stream.set_read_timeout(Some(within))?;
+    stream.reads_within(Some(within))?;
     (&mut &*stream).read_exact(&mut answer)?;
-    stream.set_read_timeout(None)?;
+    stream.reads_within(None)?;
     Ok(answer[0])
 }
 
@@ -85,11 +86,11 @@ pub(super) fn reach(way: &Way) -> io::Result<Reached> {
     if !is_yes(answer(&stream, BEGINS)?) {
         return Err(why(helper::Why::Refused));
     }
-    stream.set_read_timeout(Some(BEGINS))?;
+    stream.reads_within(Some(BEGINS))?;
     let told = J::parse(&message::receive(&mut &stream)?).ok_or(io::ErrorKind::InvalidData)?;
     let mut hello = [0; HELLO];
     (&mut &stream).read_exact(&mut hello)?;
-    stream.set_read_timeout(None)?;
+    stream.reads_within(None)?;
     if !hello.starts_with(MAGIC) {
         return Err(io::Error::other("it has no Terminals to show"));
     }

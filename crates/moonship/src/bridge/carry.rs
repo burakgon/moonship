@@ -4,6 +4,7 @@
 //! end that sshd began asks the Core, which is in the login at the screen, to
 //! begin one there on their connection, and from then on only carries bytes.
 use super::GATES_VAR;
+use crate::sys::Waits as _;
 use crate::{cli, login, network::connection, road, sys, wire, wire::Request};
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -40,16 +41,16 @@ pub(super) fn ask(request: &Request) -> Option<UnixStream> {
         return None;
     }
     let mut core = cli::local_connection(false).ok()??;
-    core.set_read_timeout(Some(PATIENCE)).ok()?;
-    core.set_write_timeout(Some(PATIENCE)).ok()?;
+    core.reads_within(Some(PATIENCE)).ok()?;
+    core.writes_within(Some(PATIENCE)).ok()?;
     wire::send(&mut core, &request.encode()).ok()?;
     let mut first = [0; 4];
     core.read_exact(&mut first).ok()?;
     if first != *FIRST {
         return None;
     }
-    core.set_read_timeout(None).ok()?;
-    core.set_write_timeout(None).ok()?;
+    core.reads_within(None).ok()?;
+    core.writes_within(None).ok()?;
     Some(core)
 }
 

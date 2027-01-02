@@ -7,6 +7,7 @@
 //! minutes. The same names asked for again go on waiting at the same card,
 //! or have what was given meanwhile.
 
+use crate::sys::Waits as _;
 use super::super::js::J;
 use super::super::{hello_as, journal, reach, talk};
 use super::{name_of, valid_name};
@@ -115,7 +116,7 @@ fn asked(terminal: u32, wish: &Wish, wait: Option<Duration>, reaches: &mut dyn F
             line.writer.write_all(format!("{}\n", wish.request(&key).text()).as_bytes()).ok()?;
             loop {
                 let left = ends.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
-                line.reader.get_ref().set_read_timeout(Some(left)).ok()?;
+                line.reader.get_ref().reads_within(Some(left)).ok()?;
                 let said = line.next().ok()?;
                 if said.str("re") == Some(&key) {
                     return Some(said);

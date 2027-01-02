@@ -47,6 +47,7 @@ use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::restore;
 use crate::resume;
 use crate::runtime::Runtime;
+use crate::sys::Waits as _;
 use crate::sys::{self, Kevent, Kqueue, Pid};
 use crate::wire::{self, Queue, Reply, Request};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1358,7 +1359,7 @@ impl Core {
         core.signing = signing::Signing::load(core.owner);
         core.phones.load(core.owner);
         // A Keeper that does not read for this long is not coming back.
-        core.keeper.stream.set_write_timeout(Some(Duration::from_secs(1)))?;
+        core.keeper.stream.writes_within(Some(Duration::from_secs(1)))?;
         core.watch(core.listener.as_raw_fd(), Source::Listener)?;
         core.watch(core.keeper.stream.as_raw_fd(), Source::Keeper)?;
         if let Some(fd) = core.keeping.fd() {
@@ -3527,7 +3528,7 @@ impl Core {
         // Last words are written patiently, but never for ever.
         for peer in self.clients.values_mut().chain([&mut self.keeper]) {
             let _ = peer.stream.set_nonblocking(false);
-            let _ = peer.stream.set_write_timeout(Some(Duration::from_secs(1)));
+            let _ = peer.stream.writes_within(Some(Duration::from_secs(1)));
             let _ = peer.stream.write_all(peer.outbox.as_slice());
         }
         // Its Keeper killed, this one ends by itself, and the next one's may

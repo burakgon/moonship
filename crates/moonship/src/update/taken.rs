@@ -6,6 +6,7 @@
 
 use super::{Lock, Version, back};
 use crate::runtime::Runtime;
+use crate::sys::Waits as _;
 use crate::wire::{Reply, Request};
 use crate::{before, cli};
 use std::os::unix::net::UnixStream;
@@ -50,7 +51,7 @@ enum Core {
 fn core(program: &Path) -> Result<Core, String> {
     let silent = |e: std::io::Error| format!("the Moonship that runs does not answer: {e}");
     let Some(mut core) = cli::local_connection(false).map_err(silent)? else { return Ok(Core::None) };
-    core.set_read_timeout(Some(TOLD)).and_then(|()| core.set_write_timeout(Some(TOLD))).map_err(silent)?;
+    core.reads_within(Some(TOLD)).and_then(|()| core.writes_within(Some(TOLD))).map_err(silent)?;
     let version = match cli::exchange(&mut core, &Request::CoreVersion).map_err(silent)? {
         Reply::Text { text } => before::said(&text),
         _ => None,
@@ -91,7 +92,7 @@ fn asked(held: Option<Lock>, program: &Path, version: Version) -> Result<Taken, 
         Core::Ours(_, Some(runs)) if runs == version && crate::program::of_keeper(&runtime).is_some() => return Ok(Taken::Already),
         Core::Ours(core, _) => core,
     };
-    let _ = core.set_read_timeout(Some(HANDED));
+    let _ = core.reads_within(Some(HANDED));
     let broke = match cli::exchange(&mut core, &Request::Handoff) {
         Ok(Reply::Done) => None,
         Ok(Reply::Failed { reason }) => return Err(reason),

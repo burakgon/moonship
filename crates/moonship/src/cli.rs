@@ -3,6 +3,7 @@
 use crate::runtime::Runtime;
 use crate::settings::Settings;
 use crate::sys;
+use crate::sys::Waits as _;
 use crate::wire::{self, Reply, Request};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -145,8 +146,8 @@ pub const OWNER: Duration = Duration::from_millis(500);
 /// the one the agent's server was first started in.
 pub fn owner() -> Option<u32> {
     let mut stream = connect_running().ok()??;
-    stream.set_write_timeout(Some(OWNER)).ok()?;
-    stream.set_read_timeout(Some(OWNER)).ok()?;
+    stream.writes_within(Some(OWNER)).ok()?;
+    stream.reads_within(Some(OWNER)).ok()?;
     match exchange(&mut stream, &Request::Owner { pid: std::process::id() }) {
         Ok(Reply::Owner { id }) => Some(id),
         _ => None,
@@ -208,8 +209,8 @@ pub fn ask_running(request: &Request) -> io::Result<Option<Reply>> {
 /// The same of this computer's Core, which has `most` to answer.
 pub fn ask_running_within(request: &Request, most: Duration) -> io::Result<Option<Reply>> {
     let Some(mut core) = local_connection(false)? else { return Ok(None) };
-    core.set_read_timeout(Some(most))?;
-    core.set_write_timeout(Some(most))?;
+    core.reads_within(Some(most))?;
+    core.writes_within(Some(most))?;
     exchange(&mut core, request).map(Some)
 }
 
@@ -241,8 +242,8 @@ pub fn bring_back() -> io::Result<Tabs> {
     loop {
         let core = local_connection(true).and_then(|core| core.ok_or_else(|| io::ErrorKind::NotConnected.into()));
         let tabs = core.and_then(|mut core| {
-            core.set_read_timeout(Some(BACK_WITHIN))?;
-            core.set_write_timeout(Some(BACK_WITHIN))?;
+            core.reads_within(Some(BACK_WITHIN))?;
+            core.writes_within(Some(BACK_WITHIN))?;
             ask_for_tabs(&mut core, local_shell(&crate::settings::current()))
         });
         match tabs {
@@ -285,8 +286,8 @@ pub fn stop(answers: Option<Duration>, ends: Duration) -> Result<(), String> {
         .collect();
     let gone = || running.iter().all(|&(pid, started)| sys::process(pid).is_none_or(|process| process.started != started));
     let Some(mut core) = connect_running().map_err(|e| e.to_string())? else { return Ok(()) };
-    let _ = core.set_read_timeout(answers);
-    let _ = core.set_write_timeout(answers);
+    let _ = core.reads_within(answers);
+    let _ = core.writes_within(answers);
     match exchange(&mut core, &Request::Shutdown) {
         Ok(Reply::Done) => {}
         Ok(Reply::Failed { reason }) => return Err(reason),

@@ -8,6 +8,7 @@ use crate::agents::Agent;
 use crate::bridge::Keeper;
 use crate::layout::{Layout, Resume};
 use crate::runtime::Runtime;
+use crate::sys::Waits as _;
 use crate::wire::{Reply, Request};
 use crate::{chat, cli, projects, restore, resume, sys};
 use std::io;
@@ -113,8 +114,8 @@ fn kept(keeper: Keeper) -> Option<Layout> {
 
 fn read(keeper: Keeper) -> io::Result<Held> {
     let mut core = cli::connect_running()?.ok_or(io::ErrorKind::NotConnected)?;
-    core.set_read_timeout(Some(ANSWERS))?;
-    core.set_write_timeout(Some(ANSWERS))?;
+    core.reads_within(Some(ANSWERS))?;
+    core.writes_within(Some(ANSWERS))?;
     let mut ask = |request: &Request| cli::exchange(&mut core, request);
     let odd = || io::Error::other("the Core answered oddly");
     let Reply::Sidebar(sidebar) = ask(&Request::Layout)? else { return Err(odd()) };

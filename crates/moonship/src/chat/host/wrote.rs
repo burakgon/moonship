@@ -21,6 +21,7 @@ pub(super) fn terminal(path: &Path) -> Option<u32> {
 /// does not know the words refuses them, and nothing more comes of that.
 #[cfg(not(test))]
 pub(super) fn ask(words: Vec<String>) {
+    use crate::sys::Waits as _;
     use crate::wire::{MAX_FRAME, Reply, Request, receive, send};
     use std::time::{Duration, Instant};
     const MOST: Duration = Duration::from_secs(2);
@@ -28,7 +29,7 @@ pub(super) fn ask(words: Vec<String>) {
     let until = Instant::now() + MOST;
     loop {
         let answer = crate::cli::local_connection(false).ok().flatten().and_then(|mut core| {
-            core.set_write_timeout(Some(MOST)).and_then(|()| core.set_read_timeout(Some(MOST))).ok()?;
+            core.writes_within(Some(MOST)).and_then(|()| core.reads_within(Some(MOST))).ok()?;
             send(&mut core, &word).ok()?;
             Reply::decode(&receive(&mut core, MAX_FRAME).ok()?)
         });

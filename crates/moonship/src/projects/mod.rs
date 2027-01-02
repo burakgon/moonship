@@ -51,6 +51,7 @@ pub(crate) mod tools;
 pub(crate) mod turn;
 pub(crate) mod turning;
 pub(crate) mod variables;
+use crate::sys::Waits as _;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, DAMAGED, FULL, Place, READABLE, Snapshot, Without, kept_files, read_private, temps_now};
 pub(crate) use creation::{First, creation_slot, first_after, in_each, open_created};
@@ -843,8 +844,8 @@ fn run_listed(mut stream: UnixStream, folder: &str, id: &str, name: &str, env: V
 /// non-blocking, where a read returns at once, before any answer.
 fn ready(stream: &UnixStream, wait: Option<Duration>) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
-    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    stream.set_read_timeout(wait)
+    stream.writes_within(Some(Duration::from_secs(5)))?;
+    stream.reads_within(wait)
 }
 
 /// Why a request asked on a stream has no answer.
@@ -1045,7 +1046,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
             Ok(text) => Reply::Text { text },
             Err(reason) => Reply::Failed { reason },
         };
-        let _ = channel.set_write_timeout(Some(Duration::from_secs(8)));
+        let _ = channel.writes_within(Some(Duration::from_secs(8)));
         let _ = wire::send(&mut channel, &reply.encode());
     });
 }

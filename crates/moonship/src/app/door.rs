@@ -13,6 +13,7 @@ use super::forwards::{Lease, Listener};
 use crate::bridge::preview::{self, Unreached};
 use crate::chat::visuals;
 use crate::sys;
+use crate::sys::Waits as _;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -87,8 +88,8 @@ fn is_network(words: &[String]) -> bool {
 /// Asks the computer there to connect as the page wants, and carries both
 /// ways from then on.
 fn lead(mut client: TcpStream, lease: &Lease, way: &Way) -> io::Result<()> {
-    client.set_read_timeout(Some(Duration::from_secs(10)))?;
-    client.set_write_timeout(Some(Duration::from_secs(10)))?;
+    client.reads_within(Some(Duration::from_secs(10)))?;
+    client.writes_within(Some(Duration::from_secs(10)))?;
     let (host, port) = asked(&mut client)?;
     let until = Instant::now() + WAITS;
     let reached = loop {
@@ -111,7 +112,7 @@ fn lead(mut client: TcpStream, lease: &Lease, way: &Way) -> io::Result<()> {
         Err(Unreached::Away) => 3,
     };
     client.write_all(&[5, word, 0, 1, 0, 0, 0, 0, 0, 0])?;
-    client.set_read_timeout(None)?;
+    client.reads_within(None)?;
     preview::relay(client, reached.map_err(|_| io::ErrorKind::ConnectionRefused)?, preview::HOLDS)
 }
 
@@ -126,15 +127,15 @@ pub(super) fn for_drawn() -> io::Result<Listener> {
 /// Connects a page to the place it asks for, where it `may` go there, and
 /// carries both ways from then on.
 fn let_out(mut client: TcpStream, may: impl Fn(&str, u16) -> bool) -> io::Result<()> {
-    client.set_read_timeout(Some(Duration::from_secs(10)))?;
-    client.set_write_timeout(Some(Duration::from_secs(10)))?;
+    client.reads_within(Some(Duration::from_secs(10)))?;
+    client.writes_within(Some(Duration::from_secs(10)))?;
     let (host, port) = asked(&mut client)?;
     let place = if may(&host, port) { reach(&host, port).map_err(|_| 4) } else { Err(2) };
     // How SOCKS says it: done, not allowed, or no such place.
     client.write_all(&[5, place.as_ref().err().copied().unwrap_or(0), 0, 1, 0, 0, 0, 0, 0, 0])?;
     let Ok(place) = place else { return Ok(()) };
-    client.set_read_timeout(None)?;
-    client.set_write_timeout(None)?;
+    client.reads_within(None)?;
+    client.writes_within(None)?;
     let (from, to) = (place.try_clone()?, client.try_clone()?);
     let back = std::thread::Builder::new().name("page-door".into()).spawn(move || carry(from, to))?;
     carry(client, place);
@@ -256,7 +257,7 @@ mod tests {
     /// there.
     fn wanted(port: u16, host: &str, at: u16) -> (u8, TcpStream) {
         let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-        client.set_read_timeout(Some(crate::patience::PATIENCE)).unwrap();
+        client.reads_within(Some(crate::patience::PATIENCE)).unwrap();
         let name = [&[5, 1, 0, 5, 1, 0, 3, host.len() as u8], host.as_bytes(), &at.to_be_bytes()[..]].concat();
         client.write_all(&name).unwrap();
         let mut said = [0; 12];
@@ -286,7 +287,7 @@ mod tests {
         let (said, mut client) = wanted(open.port(), "127.0.0.1", at);
         assert_eq!(said, 0);
         let (mut there, _) = server.accept().unwrap();
-        there.set_read_timeout(Some(crate::patience::PATIENCE)).unwrap();
+        there.reads_within(Some(crate::patience::PATIENCE)).unwrap();
         client.write_all(b"which font?").unwrap();
         client.shutdown(Shutdown::Write).unwrap();
         let mut heard = String::new();
@@ -319,7 +320,7 @@ mod tests {
     fn nobody_but_our_browser_gets_through() {
         let knock = |door: &Door| {
             let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, door.port())).unwrap();
-            client.set_read_timeout(Some(crate::patience::PATIENCE)).unwrap();
+            client.reads_within(Some(crate::patience::PATIENCE)).unwrap();
             let _ = client.write_all(&[5, 1, 0, 5, 1, 0, 3, 9, b'l', b'o', b'c', b'a', b'l', b'h', b'o', b's', b't', 0, 80]);
             let mut said = Vec::new();
             let _ = client.read_to_end(&mut said);

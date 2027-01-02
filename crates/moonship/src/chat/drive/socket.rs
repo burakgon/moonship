@@ -2,6 +2,7 @@
 //! speaks it: text messages, whole, both ways (RFC 6455, the client's part).
 
 use crate::sys;
+use crate::sys::Waits as _;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -33,7 +34,7 @@ impl Socket {
     /// Connects to the server at `path`.
     pub fn connect(path: &Path) -> io::Result<Socket> {
         let mut stream = UnixStream::connect(path)?;
-        stream.set_read_timeout(Some(HELLO))?;
+        stream.reads_within(Some(HELLO))?;
         let mut key = [0u8; 16];
         sys::random(&mut key)?;
         let key = crate::resume::encoded(&key);
@@ -60,7 +61,7 @@ impl Socket {
         raw.drain(..end);
         // Read only once there is something to: a wake for nothing waits a
         // moment, not for ever.
-        stream.set_read_timeout(Some(Duration::from_millis(50)))?;
+        stream.reads_within(Some(Duration::from_millis(50)))?;
         let (out, given) = mpsc::channel::<Vec<u8>>();
         let mut writer = stream.try_clone()?;
         std::thread::Builder::new().name("socket-out".into()).spawn(move || {
@@ -176,7 +177,7 @@ mod tests {
 
     fn pair() -> (Socket, UnixStream) {
         let (ours, theirs) = UnixStream::pair().unwrap();
-        ours.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+        ours.reads_within(Some(Duration::from_millis(20))).unwrap();
         let (out, given) = mpsc::channel::<Vec<u8>>();
         let mut writer = ours.try_clone().unwrap();
         std::thread::spawn(move || given.iter().for_each(|frame| writer.write_all(&frame).unwrap()));

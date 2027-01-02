@@ -3,6 +3,7 @@
 //! a stream of its connection. The words are those of WIRE.md.
 use super::Heard;
 use crate::chat::js::J;
+use crate::sys::Waits as _;
 use crate::wire::{self, Reply, Request};
 use std::io::Write;
 use std::os::unix::net::UnixStream;
@@ -122,7 +123,7 @@ fn hearing(mut stream: UnixStream, id: &str, language: &str, translate: bool) {
 /// A request but `listen` to the computer at the other end of `stream`:
 /// its JSON, or why not. An older Moonship there is said to be older.
 pub fn ask(stream: &mut UnixStream, words: &[&str]) -> Result<String, String> {
-    stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(|e| e.to_string())?;
+    stream.reads_within(Some(Duration::from_secs(20))).map_err(|e| e.to_string())?;
     wire::send(stream, &Request::Hear(words.iter().map(|w| (*w).to_owned()).collect()).encode()).map_err(|e| e.to_string())?;
     let frame = wire::receive(stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
     match Reply::decode(&frame) {
@@ -151,7 +152,7 @@ pub struct Remote {
 impl Remote {
     /// Begins: answered once the model there is loaded.
     pub fn begin(mut stream: UnixStream, id: &str, language: &str, translate: bool) -> Result<Remote, String> {
-        stream.set_read_timeout(Some(Duration::from_secs(200))).map_err(|e| e.to_string())?;
+        stream.reads_within(Some(Duration::from_secs(200))).map_err(|e| e.to_string())?;
         let words = vec!["listen".to_owned(), id.to_owned(), language.to_owned(), if translate { "1" } else { "0" }.to_owned()];
         wire::send(&mut stream, &Request::Hear(words).encode()).map_err(|e| e.to_string())?;
         let frame = wire::receive(&mut stream, wire::MAX_FRAME).map_err(|e| e.to_string())?;
@@ -166,7 +167,7 @@ impl Remote {
         // Frames are read whole on a thread of their own: a wait that ended
         // inside one would lose the rest of the stream.
         let mut incoming = stream.try_clone().map_err(|e| e.to_string())?;
-        incoming.set_read_timeout(None).map_err(|e| e.to_string())?;
+        incoming.reads_within(None).map_err(|e| e.to_string())?;
         let (tell, heard) = mpsc::channel();
         std::thread::Builder::new()
             .name("hear-remote".into())
@@ -259,7 +260,7 @@ mod tests {
         let (mine, theirs) = UnixStream::pair().unwrap();
         serve(theirs, vec!["listen".into(), "no-such".into(), "en".into(), "0".into()]);
         let mut mine = mine;
-        mine.set_read_timeout(Some(crate::patience::PATIENCE)).unwrap();
+        mine.reads_within(Some(crate::patience::PATIENCE)).unwrap();
         let frame = wire::receive(&mut mine, wire::MAX_FRAME).unwrap();
         let Some(Reply::Text { text }) = Reply::decode(&frame) else { panic!() };
         assert_eq!(read(&text), Heard::Error("No such model.".into()));

@@ -2,6 +2,7 @@
 //! something to do with it for as long as that takes (0.52): each answer is
 //! waited for by its own key, a minute or the hours of a turn, and what the
 //! state says meanwhile is heard.
+use crate::sys::Waits as _;
 use super::{J, Line, hello_as, journal};
 use std::io::{BufRead, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
@@ -53,7 +54,7 @@ impl Spoken {
     fn next(&mut self, until: Option<Instant>) -> Result<J, Unheard> {
         loop {
             let left = until.map_or(LOOKS, |until| until.saturating_duration_since(Instant::now()).min(LOOKS));
-            if left.is_zero() || self.line.reader.get_ref().set_read_timeout(Some(left)).is_err() {
+            if left.is_zero() || self.line.reader.get_ref().reads_within(Some(left)).is_err() {
                 return Err(Unheard::Lost);
             }
             // What came before the time was over stays in `begun`.

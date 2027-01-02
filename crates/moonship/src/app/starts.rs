@@ -10,6 +10,7 @@ use super::{
     sidebar::Bar,
     talk::keyed,
 };
+use crate::sys::Waits as _;
 use crate::{
     chat::js::J,
     projects::{NAME_USED, first_line},
@@ -655,7 +656,7 @@ fn model_said(order: &Order) -> Vec<&str> {
 /// Gives a Terminal its name: nothing is lost where it keeps its own.
 fn call(connection: &Connection, terminal: u32, name: &str) {
     let Ok(mut core) = connection.stream(false) else { return };
-    if core.set_read_timeout(Some(NAMING)).is_ok() && wire::send(&mut core, &Request::Rename { id: terminal, name: name.to_owned() }.encode()).is_ok() {
+    if core.reads_within(Some(NAMING)).is_ok() && wire::send(&mut core, &Request::Rename { id: terminal, name: name.to_owned() }.encode()).is_ok() {
         let _ = wire::receive(&mut core, wire::MAX_FRAME).ok().and_then(|frame| Reply::decode(&frame));
     }
 }

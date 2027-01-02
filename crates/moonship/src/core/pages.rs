@@ -17,6 +17,7 @@ use crate::app::browser_agents::Asker;
 use crate::app::browser_profiles::{DEFAULT, Profiles};
 use crate::browser::{FOREIGN, LIMIT, NOBODY, NO_PAGE};
 use crate::chat::js::J;
+use crate::sys::Waits as _;
 
 /// The timer that looks whether a window that was asked is still there.
 pub(super) const TIMER: usize = (1 << 39) + 3;
@@ -898,8 +899,8 @@ impl Core {
         let _ = std::thread::Builder::new().name("page".into()).spawn(move || {
             for stream in [&from_stream, &to_stream] {
                 let _ = stream.set_nonblocking(false);
-                let _ = stream.set_read_timeout(Some(CARRIES));
-                let _ = stream.set_write_timeout(Some(CARRIES));
+                let _ = stream.reads_within(Some(CARRIES));
+                let _ = stream.writes_within(Some(CARRIES));
             }
             let mut from = io::Cursor::new(came).chain(&mut from_stream);
             let _ = to_stream.write_all(&owed).and_then(|()| carry(&mut from, &mut to_stream));

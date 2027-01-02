@@ -4,6 +4,7 @@
 //! which of them something has.
 use super::catalog::{path_ok, read_private, text};
 use crate::restore;
+use crate::sys::Waits as _;
 use crate::wire::{Reader, Writer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::net::UnixStream;
@@ -398,8 +399,8 @@ pub(crate) fn here(terminal: Option<u32>) -> Option<Here> {
     };
     let terminal = terminal.map(|id| id.to_string()).unwrap_or_default();
     let mut core = crate::cli::connect_running().ok()??;
-    core.set_write_timeout(Some(crate::cli::OWNER)).ok()?;
-    core.set_read_timeout(Some(crate::cli::OWNER)).ok()?;
+    core.writes_within(Some(crate::cli::OWNER)).ok()?;
+    core.reads_within(Some(crate::cli::OWNER)).ok()?;
     Here::read(&super::exchange(&mut core, false, &["ports-in", &terminal, folder.to_str()?, &found]).ok()?)
 }
 

@@ -3,6 +3,7 @@
 //! Switching which one is visible never redirects work already in flight.
 //! All windows onto a computer have one way to it: what begins in one goes
 //! on in another, and also once the first is closed.
+use crate::sys::Waits as _;
 use crate::{
     agents::Agent,
     bridge, cli, directory,
@@ -438,7 +439,7 @@ impl Connection {
         let Some(ends_at) = self.ends_at() else { return false };
         let core = || {
             let mut stream = self.stream(false).ok()?;
-            stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+            stream.reads_within(Some(Duration::from_secs(5))).ok()?;
             match cli::exchange(&mut stream, &Request::CoreVersion).ok()? {
                 Reply::Text { text } => crate::before::said(&text),
                 _ => None,
@@ -448,7 +449,7 @@ impl Connection {
     }
     fn agent_names(&self) -> Option<Vec<String>> {
         let mut stream = self.stream(false).ok()?;
-        stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+        stream.reads_within(Some(Duration::from_secs(10))).ok()?;
         wire::send(&mut stream, &Request::Programs.encode()).ok()?;
         let Reply::Text { text } = Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).ok()?)? else {
             return None;
@@ -497,7 +498,7 @@ impl Connection {
             return Some(crate::models::discover(agent).models);
         }
         let mut stream = self.stream(false).ok()?;
-        stream.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
+        stream.reads_within(Some(Duration::from_secs(20))).ok()?;
         wire::send(&mut stream, &Request::Models { agent: agent.to_owned() }.encode()).ok()?;
         let Reply::Text { text } = Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).ok()?)? else {
             return None;
@@ -625,7 +626,7 @@ impl Connection {
             return crate::usage::of(profile, fresh).ok();
         }
         let mut stream = self.stream(false).ok()?;
-        stream.set_read_timeout(Some(Duration::from_secs(40))).ok()?;
+        stream.reads_within(Some(Duration::from_secs(40))).ok()?;
         wire::send(&mut stream, &Request::Usage { profile: profile.to_owned(), fresh }.encode()).ok()?;
         match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).ok()?)? {
             Reply::Text { text } => Some(text),
@@ -764,7 +765,7 @@ impl Connection {
             return crate::versions::of(profile, fresh).ok();
         }
         let mut stream = self.stream(false).ok()?;
-        stream.set_read_timeout(Some(Duration::from_secs(40))).ok()?;
+        stream.reads_within(Some(Duration::from_secs(40))).ok()?;
         wire::send(&mut stream, &Request::Versions { profile: profile.to_owned(), fresh }.encode()).ok()?;
         match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).ok()?)? {
             Reply::Text { text } => Some(text),
@@ -809,7 +810,7 @@ impl Connection {
     pub fn profiles_within(&self, words: &[String], most: Duration) -> Result<String, String> {
         let mut stream = self.stream(false).map_err(|_| self.unreachable())?;
         let lost = |_| "This computer did not answer.".to_owned();
-        stream.set_read_timeout(Some(most)).map_err(lost)?;
+        stream.reads_within(Some(most)).map_err(lost)?;
         wire::send(&mut stream, &Request::Profiles { words: words.to_vec() }.encode()).map_err(lost)?;
         match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).map_err(lost)?) {
             Some(Reply::Text { text }) => Ok(text),
@@ -836,7 +837,7 @@ impl Connection {
     fn asked(&self, request: &Request) -> Result<String, String> {
         let mut stream = self.stream(false).map_err(|_| self.unreachable())?;
         let lost = |_| "This computer did not answer.".to_owned();
-        stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(lost)?;
+        stream.reads_within(Some(Duration::from_secs(20))).map_err(lost)?;
         wire::send(&mut stream, &request.encode()).map_err(lost)?;
         match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).map_err(lost)?) {
             Some(Reply::Text { text }) => Ok(text),
@@ -859,7 +860,7 @@ impl Connection {
     pub fn voice(&self, words: &[String], payload: &[u8], seconds: u64) -> Result<String, String> {
         let mut stream = self.stream(false).map_err(|_| "it cannot be reached".to_owned())?;
         let lost = |_| "it did not answer".to_owned();
-        stream.set_read_timeout(Some(Duration::from_secs(seconds.max(5)))).map_err(lost)?;
+        stream.reads_within(Some(Duration::from_secs(seconds.max(5)))).map_err(lost)?;
         wire::send(&mut stream, &Request::Voice { words: words.to_vec(), payload: payload.to_vec() }.encode()).map_err(lost)?;
         match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).map_err(lost)?) {
             Some(Reply::Text { text }) => Ok(text),

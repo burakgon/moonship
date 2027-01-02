@@ -514,7 +514,7 @@ impl Connection {
         state.asked = Some(Instant::now());
         drop(state);
         let asked = self.stream(false).and_then(|mut on| {
-            on.set_write_timeout(Some(LOOKS))?;
+            on.writes_within(Some(LOOKS))?;
             wire::send(&mut on, &Request::CoreVersion.encode())?;
             Ok(on)
         });
@@ -689,8 +689,8 @@ impl Connection {
     pub fn patient(&self, stream: UnixStream) -> Patient {
         // Where that cannot be set the other end is gone already, and nothing
         // is waited for.
-        let _ = stream.set_read_timeout(Some(LOOKS));
-        let _ = stream.set_write_timeout(Some(LOOKS));
+        let _ = stream.reads_within(Some(LOOKS));
+        let _ = stream.writes_within(Some(LOOKS));
         Patient(stream, self.clone())
     }
 
@@ -704,7 +704,7 @@ impl Connection {
     /// Never on the window's thread.
     pub fn what_runs(&self) -> io::Result<Option<String>> {
         let mut core = self.stream(false)?;
-        core.set_read_timeout(Some(ANSWERS))?;
+        core.reads_within(Some(ANSWERS))?;
         // One of long ago does not know the question.
         let Reply::Text { text } = cli::exchange(&mut core, &Request::CoreVersion)? else { return Ok(None) };
         self.runs(&text);

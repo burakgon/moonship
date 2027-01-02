@@ -1,6 +1,7 @@
 //! One worktree operation per stream. The server resolves the terminal
 //! on the original Core connection. A lost reply is never replayed.
 use super::*;
+use crate::sys::Waits as _;
 use crate::wire::{self, Reader, Reply, Request, Writer};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -352,7 +353,7 @@ fn launch(core: &mut UnixStream, cwd: &str, argv: Vec<String>, env: Vec<String>)
     // A Bridge's channel comes non-blocking: a folder browsed from home
     // asked nothing on it before.
     core.set_nonblocking(false).map_err(|_| Issue::Offline)?;
-    core.set_read_timeout(Some(Duration::from_secs(5)))
+    core.reads_within(Some(Duration::from_secs(5)))
         .map_err(|_| Issue::Offline)?;
     wire::send(core, &request.encode()).map_err(|_| Issue::Check)?;
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -539,7 +540,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
     let _ = std::thread::Builder::new()
         .name("workspaces".into())
         .spawn(move || {
-            let _ = channel.set_write_timeout(Some(Duration::from_secs(8)));
+            let _ = channel.writes_within(Some(Duration::from_secs(8)));
             let _ = wire::send(&mut channel, &encode(start(core, call, &mut Creation::default())));
         });
 }
@@ -554,10 +555,10 @@ pub fn run(mut stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
         Issue::Old
     };
     stream
-        .set_read_timeout(Some(Duration::from_secs(125)))
+        .reads_within(Some(Duration::from_secs(125)))
         .map_err(|_| Issue::Offline)?;
     stream
-        .set_write_timeout(Some(Duration::from_secs(5)))
+        .writes_within(Some(Duration::from_secs(5)))
         .map_err(|_| Issue::Offline)?;
     wire::send(&mut stream, &Request::Workspace(call.clone()).encode()).map_err(|_| fail)?;
     let bytes = wire::receive(&mut stream, 6 << 20).map_err(|_| fail)?;

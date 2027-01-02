@@ -15,6 +15,7 @@ pub(crate) mod preview;
 pub(crate) mod through;
 mod worker;
 use crate::network::connection::Connection;
+use crate::sys::Waits as _;
 use crate::wire::{self, Reply, Request};
 use profile::Host;
 use crate::update::Version;
@@ -364,7 +365,7 @@ pub fn select(name: &str, cmd: &str) -> Result<(), String> {
 fn ping(host: &Host, count: usize) -> io::Result<()> {
     let target = Destination::connect(host)?;
     let mut stream = target.stream()?;
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+    stream.reads_within(Some(std::time::Duration::from_secs(10)))?;
     let frame = Request::Layout.encode();
     let mut samples = Vec::with_capacity(count);
     for _ in 0..count {

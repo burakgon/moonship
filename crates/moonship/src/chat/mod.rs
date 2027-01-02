@@ -112,6 +112,7 @@ pub use talk::{NO_WORDS, RESTARTED, valid_key};
 pub mod trust;
 
 use crate::projects::begin::{first, place};
+use crate::sys::Waits as _;
 use js::J;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -411,7 +412,7 @@ pub fn holder(chat: &str) -> Option<String> {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(terminal) = name.strip_suffix(".sock") else { continue };
         let Ok(mut stream) = UnixStream::connect(entry.path()) else { continue };
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+        let _ = stream.reads_within(Some(Duration::from_millis(500)));
         if stream.write_all(b"{\"hello\":1,\"app\":\"moonship\",\"last\":0}\n").is_err() {
             continue;
         }
@@ -1227,7 +1228,7 @@ fn ways() -> drive::asleep::Ways {
     };
     let wakes = |terminal| {
         let Ok(Some(mut core)) = crate::cli::local_connection(false) else { return false };
-        let _ = core.set_read_timeout(Some(Duration::from_secs(2)));
+        let _ = core.reads_within(Some(Duration::from_secs(2)));
         crate::asleep::wake(&mut core, &[terminal]);
         true
     };
@@ -1246,7 +1247,7 @@ fn ways() -> drive::asleep::Ways {
 fn gave_way(path: &std::path::Path) -> bool {
     let older = || {
         let mut stream = UnixStream::connect(path).ok()?;
-        stream.set_read_timeout(Some(Duration::from_millis(500))).ok()?;
+        stream.reads_within(Some(Duration::from_millis(500))).ok()?;
         stream.write_all(b"{\"hello\":1,\"app\":\"update\",\"last\":0}\n").ok()?;
         let mut lines = BufReader::new(stream.try_clone().ok()?).lines().map_while(Result::ok).filter_map(|line| J::parse(&line));
         let version = crate::update::Version::parse(lines.next()?.str("version")?)?;
@@ -1442,7 +1443,7 @@ pub fn reach_running(terminal: u32) -> Option<UnixStream> {
 
 /// Whether the chat at the other end of `stream` tells what it is.
 fn tells(stream: UnixStream) -> bool {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.reads_within(Some(Duration::from_secs(5)));
     hello(stream, 0).is_ok()
 }
 
@@ -1698,7 +1699,7 @@ fn hello(stream: UnixStream, last: usize) -> Result<Line, String> {
 /// The first part, read as `by`: who the chat says wrote what is sent,
 /// where it is a program's (`inside`), not the person's.
 fn hello_as(stream: UnixStream, last: usize, by: &str, inside: bool) -> Result<Line, String> {
-    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    stream.reads_within(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
     let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
     let hello = J::obj().with("hello", 1u64).with("app", format!("cli {}", version!())).with("by", by).with("last", last);
     // In a Terminal it says so first: then it may read, send and stop only.
@@ -1743,7 +1744,7 @@ impl Line {
     /// The same for what takes longer than a look, as a file made of all of a
     /// conversation: nothing may come of it for as long as `patience`.
     fn ask_long(&mut self, request: J, patience: Duration) -> Result<J, String> {
-        self.writer.set_read_timeout(Some(patience)).map_err(|e| e.to_string())?;
+        self.writer.reads_within(Some(patience)).map_err(|e| e.to_string())?;
         self.ask_for(request, patience)
     }
 
@@ -1937,7 +1938,7 @@ impl Reading {
     pub fn ask(&mut self, request: J, key: &str, until: Instant) -> Option<Result<J, String>> {
         self.line.writer.write_all(format!("{}\n", request.with("key", key).text()).as_bytes()).ok()?;
         while let Some(left) = until.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()) {
-            self.line.reader.get_ref().set_read_timeout(Some(left)).ok()?;
+            self.line.reader.get_ref().reads_within(Some(left)).ok()?;
             let told = self.line.next().ok()?;
             if told.str("re") == Some(key) {
                 return Some(told.str("error").map_or_else(|| Ok(told.clone()), |why| Err(why.to_owned())));
@@ -2025,7 +2026,7 @@ pub fn give(terminal: u32, words: &str, by: &str) -> Given {
             }
         }
         let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() || line.reader.get_ref().set_read_timeout(Some(left.max(Duration::from_millis(1)))).is_err() {
+        if left.is_zero() || line.reader.get_ref().reads_within(Some(left.max(Duration::from_millis(1)))).is_err() {
             break;
         }
         let Ok(value) = line.next() else { break };

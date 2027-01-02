@@ -4,6 +4,7 @@
 //! and went on with, 1 where it failed, was stopped or never came to be, and 2
 //! as soon as the agent asks something, which is a person's to answer.
 
+use crate::sys::Waits as _;
 use super::js::J;
 use super::{Line, connect, journal, show, talk, visuals};
 use std::io::{BufRead, Read, Write};
@@ -111,9 +112,9 @@ fn asked<'a>(args: &[&'a str]) -> Option<(&'a str, How, &'a str)> {
 fn next(line: &mut Line, patience: Option<Duration>) -> Result<Option<J>, String> {
     use std::io::ErrorKind;
     if line.reader.buffer().is_empty() {
-        line.reader.get_ref().set_read_timeout(patience).map_err(|e| e.to_string())?;
+        line.reader.get_ref().reads_within(patience).map_err(|e| e.to_string())?;
         let came = line.reader.fill_buf().map(drop);
-        line.reader.get_ref().set_read_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
+        line.reader.get_ref().reads_within(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
         match came {
             Ok(()) => {}
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => return Ok(None),

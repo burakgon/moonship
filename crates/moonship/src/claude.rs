@@ -11,6 +11,7 @@
 pub mod background;
 pub mod mods;
 
+use crate::sys::Waits as _;
 use crate::{agents, cli, core, hooks, json, resume, sys, wire};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -54,8 +55,8 @@ fn tell(deadline: Instant) -> Option<()> {
     let body = resume::signed(pid, now, &["claude", "--resume", session], Some(cwd), &token);
     let mut stream = cli::connect_running().ok()??;
     let left = deadline.checked_duration_since(Instant::now()).filter(|left| !left.is_zero())?;
-    stream.set_write_timeout(Some(left)).ok()?;
-    stream.set_read_timeout(Some(left)).ok()?;
+    stream.writes_within(Some(left)).ok()?;
+    stream.reads_within(Some(left)).ok()?;
     wire::send(&mut stream, &wire::Request::Report { id: terminal, body }.encode()).ok()?;
     // Whatever the Core answers, if it answers in time: an older Core does
     // not know the request.

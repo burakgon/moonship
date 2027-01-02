@@ -10,6 +10,7 @@
 //! a launchd or systemd job, a second login over ssh) passes, and a
 //! program of the person's own account can write the files these guard.
 use crate::sys::Pid;
+use crate::sys::Waits as _;
 use crate::wire::Request;
 
 /// Who asked.
@@ -126,8 +127,8 @@ pub fn told(pid: Option<u32>) -> Who {
     }
     let Some(asker) = pid else { return Who::Unseen };
     let Ok(Some(mut core)) = crate::cli::local_connection(false) else { return Who::Silent };
-    let _ = core.set_read_timeout(Some(Duration::from_secs(3)));
-    let _ = core.set_write_timeout(Some(Duration::from_secs(3)));
+    let _ = core.reads_within(Some(Duration::from_secs(3)));
+    let _ = core.writes_within(Some(Duration::from_secs(3)));
     match answered(crate::cli::exchange(&mut core, &Request::Who { pid: asker }).ok()) {
         // Whatever Core the folder holds, the processes tell too.
         Who::Person => judge(pid, &Processes),

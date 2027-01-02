@@ -112,13 +112,14 @@ fn among(worked: Vec<Told>, own: u32, until: f64, folders: &[String]) -> Vec<boo
 /// for two seconds, as a newer one may be taking its place.
 #[cfg(not(test))]
 fn worked(since: f64) -> Result<Vec<Told>, ()> {
+    use crate::sys::Waits as _;
     use crate::wire::{MAX_FRAME, Reply, Request, receive, send};
     const MOST: Duration = Duration::from_secs(2);
     let ask = Request::List(vec!["worked".into(), format!("{:.0}", since.floor())]).encode();
     let until = Instant::now() + MOST;
     loop {
         let answer = crate::cli::local_connection(false).ok().flatten().and_then(|mut core| {
-            core.set_write_timeout(Some(MOST)).and_then(|()| core.set_read_timeout(Some(MOST))).ok()?;
+            core.writes_within(Some(MOST)).and_then(|()| core.reads_within(Some(MOST))).ok()?;
             send(&mut core, &ask).ok()?;
             Reply::decode(&receive(&mut core, MAX_FRAME).ok()?)
         });

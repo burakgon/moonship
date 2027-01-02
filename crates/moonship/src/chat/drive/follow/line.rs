@@ -14,6 +14,7 @@ use super::*;
 use crate::chat::host;
 use crate::chat::js::now_ms;
 use crate::sys;
+use crate::sys::Waits as _;
 use std::io::Write;
 use std::os::fd::{AsFd, AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -123,7 +124,7 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
             forms.comes(pid, stream);
         } else if reads(pid, terminal)
             && stream.set_nonblocking(false).is_ok()
-            && stream.set_write_timeout(Some(TAKES)).is_ok()
+            && stream.writes_within(Some(TAKES)).is_ok()
             && stream.write_all(&kept.all()).is_ok()
         {
             // The one of before gave way.

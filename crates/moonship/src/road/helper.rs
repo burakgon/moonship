@@ -10,6 +10,7 @@
 use super::way::Way;
 use crate::chat::js::J;
 use crate::runtime::Runtime;
+use crate::sys::Waits as _;
 use crate::{apart, cli, sys, within};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -103,8 +104,8 @@ pub fn there() -> bool {
 
 fn connect(within: Duration) -> io::Result<UnixStream> {
     let helper = UnixStream::connect(Runtime::locate().dir.join(SOCKET))?;
-    helper.set_read_timeout(Some(within))?;
-    helper.set_write_timeout(Some(within))?;
+    helper.reads_within(Some(within))?;
+    helper.writes_within(Some(within))?;
     Ok(helper)
 }
 
@@ -150,8 +151,8 @@ pub fn open(way: &Way, channel: u8, opening: &[u8], pack: Option<bool>, within: 
                 byte => line.push(byte),
             }
         }
-        helper.set_read_timeout(None)?;
-        helper.set_write_timeout(None)?;
+        helper.reads_within(None)?;
+        helper.writes_within(None)?;
         let told = J::parse(&String::from_utf8_lossy(&line)).ok_or(io::ErrorKind::InvalidData)?;
         Ok((helper, told))
     };

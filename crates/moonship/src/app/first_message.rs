@@ -9,6 +9,7 @@ use crate::app::{
     talk::keyed::{self, Key},
 };
 use crate::chat::js::J;
+use crate::sys::Waits as _;
 use crate::wire::{self, Request};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -43,7 +44,7 @@ impl Line {
 
     /// Says hello, and reads until the chat is ready.
     fn hello(stream: UnixStream) -> Result<Line, String> {
-        stream.set_read_timeout(Some(ANSWER)).map_err(|e| e.to_string())?;
+        stream.reads_within(Some(ANSWER)).map_err(|e| e.to_string())?;
         let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
         let hello = J::obj().with("hello", 1u64).with("app", format!("{} {}", if cfg!(target_os = "linux") { "linux" } else { "mac" }, version!())).with("by", crate::sys::host_name().unwrap_or_else(|| "this computer".into())).with("last", 0u64);
         writer.write_all(format!("{}\n", hello.text()).as_bytes()).map_err(|_| "The chat could not be reached.".to_owned())?;

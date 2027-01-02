@@ -8,6 +8,7 @@ use super::proto::{Message, Read};
 use super::sdk::{self, Sdk};
 use super::token::Signer;
 use crate::sys;
+use crate::sys::Waits as _;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
@@ -214,7 +215,7 @@ fn open_channel(found: &Found) -> Result<(), String> {
     let failed = |_: io::Error| "The emulator does not let itself be reached.".to_owned();
     let places: [SocketAddr; 2] = [(Ipv4Addr::LOCALHOST, found.console).into(), (Ipv6Addr::LOCALHOST, found.console).into()];
     let mut socket = places.iter().find_map(|place| TcpStream::connect_timeout(place, Duration::from_secs(2)).ok()).ok_or("The emulator does not let itself be reached.")?;
-    socket.set_read_timeout(Some(QUICK)).map_err(failed)?;
+    socket.reads_within(Some(QUICK)).map_err(failed)?;
     let mut said = BufReader::new(socket.try_clone().map_err(failed)?);
     let mut answered = |what: &str| -> Result<(), String> {
         let mut line = String::new();

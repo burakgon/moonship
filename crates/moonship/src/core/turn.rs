@@ -12,6 +12,7 @@ use crate::chat::js::J;
 use crate::conversations::moved;
 use crate::projects::turn::{Listed, Made, Moved, NO_WAY_BACK};
 use crate::projects::Without;
+use crate::sys::Waits as _;
 use restore::waits::Kept;
 
 /// How a chat is told that there is no way back any more, by its socket.
@@ -1045,10 +1046,10 @@ fn tells(id: u32, what: &'static str) {
         let Some(mut stream) = crate::chat::reach_running(id) else { return };
         let key = crate::chat::journal_id();
         let words = format!("{}\n{}\n", J::obj().with("hello", 1u64).with("app", "moonship").with("last", 0u64).text(), J::obj().with("key", key).with("do", what).text());
-        let _ = stream.set_write_timeout(Some(TOLD));
+        let _ = stream.writes_within(Some(TOLD));
         let _ = std::io::Write::write_all(&mut stream, words.as_bytes());
         // It reads what was written before it closes on its side.
-        let _ = stream.set_read_timeout(Some(TOLD));
+        let _ = stream.reads_within(Some(TOLD));
         let _ = stream.shutdown(std::net::Shutdown::Write);
         let _ = std::io::copy(&mut stream, &mut std::io::sink());
     };

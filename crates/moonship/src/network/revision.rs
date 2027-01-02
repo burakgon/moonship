@@ -9,6 +9,7 @@
 //! computer, so does the number: a phone looks whether it is another one,
 //! never whether it is higher.
 
+use crate::sys::Waits as _;
 use crate::{projects::Call, runtime::Runtime, sys, wire::Request};
 use std::fs::{self, File};
 use std::io;
@@ -49,8 +50,8 @@ pub fn rises() {
     // next change, or as they connect again.
     let _ = runtime.ensure_private().and_then(|()| raise(&file()));
     if let Ok(Some(mut core)) = crate::cli::local_connection(false) {
-        let _ = core.set_read_timeout(Some(PATIENCE));
-        let _ = core.set_write_timeout(Some(PATIENCE));
+        let _ = core.reads_within(Some(PATIENCE));
+        let _ = core.writes_within(Some(PATIENCE));
         let _ = crate::cli::exchange(&mut core, &Request::Projects(Call(vec!["list-changed".into()])));
     }
 }

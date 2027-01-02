@@ -9,6 +9,7 @@ use super::elsewhere::{self, Along, Beside, Print};
 use super::told::{How, Told};
 use super::{Server as Whole, asked};
 use crate::bridge::Destination;
+use crate::sys::Waits as _;
 use crate::versions::and;
 use crate::wire::{Reply, Request};
 use std::io::ErrorKind;
@@ -30,7 +31,7 @@ impl Computer {
         let older = || format!("It needs a newer Moonship: moonship bridge install {}", self.name);
         let request = Request::Profiles { words: std::iter::once("mcp").chain(words.iter().copied()).map(str::to_owned).collect() };
         let answer = link.stream().and_then(|mut stream| {
-            stream.set_read_timeout(Some(asked::wait(words)))?;
+            stream.reads_within(Some(asked::wait(words)))?;
             crate::cli::exchange(&mut stream, &request)
         });
         match answer {

@@ -20,6 +20,7 @@ use super::sidebar::Rect;
 use super::theme::Theme;
 use crate::notifications::{Kind, Read, Rings, Ways};
 use crate::rows::Row;
+use crate::sys::Waits as _;
 use crate::wire::{self, Reply, Request};
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker};
 use std::sync::mpsc;
@@ -41,7 +42,7 @@ pub fn ask(connection: &Connection, words: &[String]) -> Result<String, String> 
     }
     let mut stream = connection.stream(false).map_err(|_| connection.unreachable())?;
     let lost = |_| SILENT.to_owned();
-    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(lost)?;
+    stream.reads_within(Some(Duration::from_secs(10))).map_err(lost)?;
     wire::send(&mut stream, &Request::List(words.to_vec()).encode()).map_err(lost)?;
     let answer = Reply::decode(&wire::receive(&mut stream, LARGEST_ANSWER).map_err(lost)?);
     // Its refusal, as 0.29 to 0.30.2 say it ("moonship list rows | …"),

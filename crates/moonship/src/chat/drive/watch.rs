@@ -4,6 +4,7 @@
 use crate::asleep::{TALK_ASLEEP, TALK_NOT_WOKEN, TALK_WAKING};
 use crate::chat::js::J;
 use crate::consult::{Call, Turn};
+use crate::sys::Waits as _;
 use crate::wire::{Reply, Request};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
@@ -228,7 +229,7 @@ pub fn has_its_own(terminal: u32) -> bool {
 
 fn core() -> Option<UnixStream> {
     let core = crate::cli::connect_running().ok().flatten()?;
-    let _ = core.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = core.reads_within(Some(Duration::from_secs(2)));
     Some(core)
 }
 

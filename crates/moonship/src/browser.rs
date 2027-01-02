@@ -1,5 +1,6 @@
 //! A private link from a Terminal to the running App. The Core only
 //! confirms ancestry. Browser data never enters the PTY or Handoff.
+use crate::sys::Waits as _;
 use crate::{
     cli,
     runtime::Runtime,
@@ -132,8 +133,8 @@ fn by_core(terminal: u32, args: &[&str], timeout: Duration) -> Asked {
     let words = ["do".to_owned(), terminal.to_string()].into_iter().chain(args.iter().map(|&arg| arg.to_owned())).collect();
     let mut answer = Answer::default();
     let read = || -> io::Result<Asked> {
-        core.set_read_timeout(Some(timeout))?;
-        core.set_write_timeout(Some(timeout.min(Duration::from_secs(3))))?;
+        core.reads_within(Some(timeout))?;
+        core.writes_within(Some(timeout.min(Duration::from_secs(3))))?;
         wire::send(&mut core, &Request::Browser { words, payload: Vec::new() }.encode())?;
         loop {
             match Reply::decode(&wire::receive(&mut core, RESPONSE as usize + 64)?) {
@@ -170,7 +171,7 @@ fn here(terminal: u32, args: &[&str], timeout: Duration) -> Result<Vec<u8>, Opti
     }
     let Ok(mut s) = UnixStream::connect(socket()) else { return Err(None) };
     let mut asks = || -> io::Result<()> {
-        s.set_write_timeout(Some(timeout.min(Duration::from_secs(3))))?;
+        s.writes_within(Some(timeout.min(Duration::from_secs(3))))?;
         s.write_all(command.as_bytes())?;
         s.shutdown(Shutdown::Write)
     };
@@ -183,7 +184,7 @@ pub(crate) fn told(s: &mut UnixStream, timeout: Duration) -> Result<Vec<u8>, Str
     let mut read = || -> io::Result<(u8, Vec<u8>)> {
         // macOS sets none where the other side has gone already: then all it
         // said is there, and nothing is waited for.
-        let _ = s.set_read_timeout(Some(timeout));
+        let _ = s.reads_within(Some(timeout));
         // A short write must not create a plausible but truncated file.
         let mut header = [0; 5];
         s.read_exact(&mut header)?;
@@ -297,7 +298,7 @@ fn respond(stream: &mut UnixStream, code: u8, data: &[u8]) -> io::Result<()> {
 /// looks again, for as long as `wait`.
 fn whole(stream: &mut UnixStream, wait: Duration) -> Result<String, String> {
     let until = Instant::now() + wait;
-    stream.set_read_timeout(Some(Duration::from_millis(50))).map_err(|e| e.to_string())?;
+    stream.reads_within(Some(Duration::from_millis(50))).map_err(|e| e.to_string())?;
     let (mut command, mut part) = (Vec::new(), [0; 4096]);
     loop {
         match stream.read(&mut part) {
@@ -321,7 +322,7 @@ const BEFORE: &str = "Some browser profiles are closed to some agents, and the p
 
 fn request(stream: &mut UnixStream) -> Result<(), String> {
     let pid = sys::peer_pid(stream.as_raw_fd()).ok_or("cannot identify the browser client")?;
-    stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+    stream.writes_within(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
     let command = whole(stream, Duration::from_secs(3))?;
     let (owner, args) = command.split_once('\0').ok_or("missing browser command")?;
     if args == "status" {

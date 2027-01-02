@@ -20,6 +20,7 @@ use crate::network::connection::Connection;
 use crate::network::message::{self, Way, What};
 use crate::network::records::{Record, Records};
 use crate::network::{me, phone};
+use crate::sys::Waits as _;
 use crate::wire::Request;
 use crate::{road, runtime::Runtime, sys};
 use std::fs::{self, File};
@@ -531,7 +532,7 @@ fn by_road(host: &Host, way: &road::way::Way, what: &What) -> Option<Result<Made
                 if *what == What::Files {
                     return Ok(Made { first: Vec::new(), goes_on: Some(goes_on(stream)?) });
                 }
-                stream.set_read_timeout(Some(ANSWERS_IN))?;
+                stream.reads_within(Some(ANSWERS_IN))?;
                 let mut first = Vec::new();
                 message::send(&mut first, &message::receive(&mut &stream)?)?;
                 Ok(Made { first, goes_on: None })

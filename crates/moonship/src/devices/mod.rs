@@ -17,6 +17,7 @@ pub mod wire;
 
 use crate::chat::js::J;
 use crate::runtime::Runtime;
+use crate::sys::Waits as _;
 use crate::{apart, cli};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -42,10 +43,10 @@ fn who() -> Option<u32> {
 }
 
 fn greeted(stream: &UnixStream) -> Option<u32> {
-    stream.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    stream.reads_within(Some(Duration::from_secs(3))).ok()?;
     // Its first word alone: what follows is for whoever comes in.
     let told = wire::read(&mut &*stream).ok()??;
-    stream.set_read_timeout(None).ok()?;
+    stream.reads_within(None).ok()?;
     match told {
         Said::Json(told) if told.str("is") == Some("hello") => told.num("edition").map(|edition| edition as u32),
         _ => None,
@@ -85,7 +86,7 @@ pub fn connect() -> io::Result<UnixStream> {
 /// Blocks until it is there.
 pub fn over(mut stream: UnixStream) -> io::Result<UnixStream> {
     use crate::wire::{self, Reply, Request};
-    stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+    stream.reads_within(Some(Duration::from_secs(20)))?;
     wire::send(&mut stream, &Request::Devices { look: false }.encode())?;
     // A far end that does not know this ends the stream.
     let answer = match wire::receive(&mut stream, wire::MAX_FRAME) {
@@ -97,7 +98,7 @@ pub fn over(mut stream: UnixStream) -> io::Result<UnixStream> {
         Some(Reply::Failed { reason }) if reason != "malformed request" => return Err(io::Error::other(reason)),
         _ => return Err(io::Error::other("Moonship there is older than 0.61. Update it to see its simulators and emulators.")),
     }
-    stream.set_read_timeout(None)?;
+    stream.reads_within(None)?;
     Ok(stream)
 }
 
@@ -170,7 +171,7 @@ pub fn leave() {
         let _ = wire::say(&mut &stream, &J::obj().with("do", "leave"));
         let _ = stream.shutdown(std::net::Shutdown::Write);
         // It is gone when nothing comes from it any more.
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let _ = stream.reads_within(Some(Duration::from_secs(2)));
         let _ = io::copy(&mut &stream, &mut io::sink());
     }
 }
@@ -239,7 +240,7 @@ impl Asks {
         if within.is_zero() {
             return Ok(false);
         }
-        self.stream.set_read_timeout(Some(within)).map_err(|why| why.to_string())?;
+        self.stream.reads_within(Some(within)).map_err(|why| why.to_string())?;
         match self.from.fill_buf() {
             Ok([]) => Err(ENDED.into()),
             Ok(_) => Ok(true),
@@ -250,7 +251,7 @@ impl Asks {
 
     /// What has begun to come, whole.
     fn reads(&mut self) -> Result<Said, String> {
-        self.stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(|why| why.to_string())?;
+        self.stream.reads_within(Some(Duration::from_secs(20))).map_err(|why| why.to_string())?;
         wire::read(&mut self.from).map_err(|why| why.to_string())?.ok_or_else(|| ENDED.into())
     }
 }

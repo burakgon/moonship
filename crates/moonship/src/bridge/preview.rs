@@ -5,6 +5,7 @@
 //! a person who signs it in there, and only while it does.
 //! The pages of this computer's own browser are another matter: a window over
 //! there draws them, and all they load goes out from here (ADR-0073).
+use crate::sys::Waits as _;
 use crate::wire::{self, Reader, Reply, Request, Writer};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
@@ -273,7 +274,7 @@ impl Known {
             return Known { core: None, folders: Vec::new() };
         };
         let limit = Some(Duration::from_secs(2));
-        if core.set_read_timeout(limit).and(core.set_write_timeout(limit)).is_err() {
+        if core.reads_within(limit).and(core.writes_within(limit)).is_err() {
             return Known { core: None, folders: Vec::new() };
         }
         let list = Request::Projects(crate::projects::Call(vec!["list".into()]));
@@ -524,8 +525,8 @@ fn send(stream: &mut UnixStream, request: Request) -> Result<(), &'static str> {
 }
 fn exchange(stream: &mut UnixStream, request: &[u8], patience: Duration) -> Result<(), &'static str> {
     let mut exchange = || -> io::Result<_> {
-        stream.set_read_timeout(Some(patience))?;
-        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+        stream.reads_within(Some(patience))?;
+        stream.writes_within(Some(Duration::from_secs(5)))?;
         wire::send(stream, request)?;
         wire::receive(stream, 512)
     };
@@ -563,8 +564,8 @@ pub(crate) fn connect(mut stream: UnixStream, server: &Server) -> Result<UnixStr
             service: server.service,
         },
     )?;
-    stream.set_read_timeout(None).map_err(|_| UNREACHABLE)?;
-    stream.set_write_timeout(None).map_err(|_| UNREACHABLE)?;
+    stream.reads_within(None).map_err(|_| UNREACHABLE)?;
+    stream.writes_within(None).map_err(|_| UNREACHABLE)?;
     Ok(stream)
 }
 
@@ -591,7 +592,7 @@ pub(crate) fn reach(mut stream: UnixStream, host: &str, port: u16) -> Result<Uni
         NO_HOST => Unreached::NoHost,
         _ => Unreached::Away,
     })?;
-    let forever = stream.set_read_timeout(None).and_then(|()| stream.set_write_timeout(None));
+    let forever = stream.reads_within(None).and_then(|()| stream.writes_within(None));
     forever.map(|()| stream).map_err(|_| Unreached::Away)
 }
 
@@ -661,7 +662,7 @@ fn go_out(mut channel: UnixStream, may: impl FnOnce() -> Result<(), String> + Se
     let Some(permit) = Permit::of(&OPEN, 128) else { return fail(&mut channel, BUSY) };
     let _ = std::thread::Builder::new().name("page-connection".into()).spawn(move || {
         let _permit = permit;
-        let limits = channel.set_read_timeout(Some(Duration::from_secs(5))).and_then(|()| channel.set_write_timeout(Some(Duration::from_secs(4))));
+        let limits = channel.reads_within(Some(Duration::from_secs(5))).and_then(|()| channel.writes_within(Some(Duration::from_secs(4))));
         let Ok((name, port)) = limits.and_then(|()| whereto(&mut channel)) else { return fail(&mut channel, NO_HOST) };
         if let Err(reason) = may() {
             return drop(channel.write_all(&Reply::Failed { reason }.encode()));
@@ -671,7 +672,7 @@ fn go_out(mut channel: UnixStream, may: impl FnOnce() -> Result<(), String> + Se
             return fail(&mut channel, NO_HOST);
         }
         let Some(tcp) = first(addresses) else { return fail(&mut channel, UNREACHABLE) };
-        if channel.write_all(&Reply::Done.encode()).and_then(|()| channel.set_read_timeout(None)).is_ok() {
+        if channel.write_all(&Reply::Done.encode()).and_then(|()| channel.reads_within(None)).is_ok() {
             let _ = relay(tcp, channel, HOLDS);
         }
     });
@@ -864,7 +865,7 @@ pub(super) fn serve(mut channel: UnixStream, service: Option<[u8; 16]>, may: imp
         .name("server-preview".into())
         .spawn(move || {
             let _permit = permit;
-            let _ = channel.set_write_timeout(Some(Duration::from_secs(4)));
+            let _ = channel.writes_within(Some(Duration::from_secs(4)));
             let ok = Reply::Done.encode();
             let Some(service) = service else {
                 let rows = match inventory() {
@@ -894,8 +895,8 @@ pub(crate) const HOLDS_BACK: Duration = Duration::from_secs(20);
 // WebSockets and keep-alive connections when the tab or route closes.
 pub(crate) fn relay(tcp: TcpStream, stream: UnixStream, holds_back: Duration) -> io::Result<()> {
     tcp.set_nodelay(true)?;
-    tcp.set_write_timeout(Some(holds_back))?;
-    stream.set_write_timeout(Some(holds_back))?;
+    tcp.writes_within(Some(holds_back))?;
+    stream.writes_within(Some(holds_back))?;
     let mut from = tcp.try_clone()?;
     let mut to = stream.try_clone()?;
     let upload = std::thread::Builder::new()

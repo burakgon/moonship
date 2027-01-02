@@ -6,6 +6,7 @@
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::talk::{Fill, Quote};
+use crate::sys::Waits as _;
 
 /// How long a browser page is given to tell what is selected on it.
 const PAGE_WAIT: Duration = Duration::from_secs(3);
@@ -208,7 +209,7 @@ impl Viewer {
         let _ = std::thread::Builder::new().name("page-quote".into()).spawn(move || {
             let read = || -> Result<Vec<u8>, String> {
                 let mut s = mine;
-                s.set_read_timeout(Some(wait)).map_err(|e| e.to_string())?;
+                s.reads_within(Some(wait)).map_err(|e| e.to_string())?;
                 let mut header = [0u8; 5];
                 std::io::Read::read_exact(&mut s, &mut header).map_err(|_| "The page did not answer.".to_owned())?;
                 let len = u32::from_be_bytes([header[1], header[2], header[3], header[4]]) as usize;

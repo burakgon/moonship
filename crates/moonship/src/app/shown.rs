@@ -11,6 +11,7 @@
 use super::connection::Connection;
 use super::door::Door;
 use crate::chat::js::J;
+use crate::sys::Waits as _;
 use crate::update::Version;
 use crate::wire::{self, Reply, Request};
 use desktop::window::{View, Waker};
@@ -400,7 +401,7 @@ impl Answers {
 /// nobody's way.
 fn carry(route: &Connection, call: &str, told: &[u8]) -> io::Result<()> {
     let mut stream = route.stream(false)?;
-    stream.set_write_timeout(Some(Duration::from_secs(40)))?;
+    stream.writes_within(Some(Duration::from_secs(40)))?;
     stream.write_all(&said(&["carries", call], Vec::new()))?;
     for part in told.chunks(LARGE) {
         stream.write_all(&said(&["part"], part.to_vec()))?;
@@ -595,8 +596,8 @@ impl Shown {
 fn talk(route: &Connection, hello: &[u8], queue: mpsc::Receiver<Vec<u8>>, own: &mpsc::Sender<Vec<u8>>, stands: &Arc<AtomicU8>, calls: &Calls, hears: &impl Fn(Word)) -> u8 {
     let begun = || -> io::Result<Option<std::os::unix::net::UnixStream>> {
         let mut stream = route.stream(false)?;
-        stream.set_read_timeout(Some(Duration::from_secs(15)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(15)))?;
+        stream.reads_within(Some(Duration::from_secs(15)))?;
+        stream.writes_within(Some(Duration::from_secs(15)))?;
         stream.write_all(hello)?;
         // One of before this says that it does not know the word, or ends.
         let known = match wire::receive(&mut stream, wire::MAX_FRAME) {
@@ -604,7 +605,7 @@ fn talk(route: &Connection, hello: &[u8], queue: mpsc::Receiver<Vec<u8>>, own: &
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => false,
             Err(e) => return Err(e),
         };
-        stream.set_read_timeout(None)?;
+        stream.reads_within(None)?;
         Ok(known.then_some(stream))
     };
     let mut stream = match begun() {

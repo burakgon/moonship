@@ -14,6 +14,7 @@
 use super::*;
 use crate::chat::drive::{Event, helper};
 use crate::chat::show::asked;
+use crate::sys::Waits as _;
 use std::sync::mpsc;
 
 /// Why Done was not taken, or an answer.
@@ -227,7 +228,7 @@ fn ask_core(request: crate::wire::Request) -> Option<crate::wire::Reply> {
     let (word, until) = (request.encode(), Instant::now() + MOST);
     loop {
         let answer = crate::cli::local_connection(false).ok().flatten().and_then(|mut core| {
-            core.set_write_timeout(Some(MOST)).and_then(|()| core.set_read_timeout(Some(MOST))).ok()?;
+            core.writes_within(Some(MOST)).and_then(|()| core.reads_within(Some(MOST))).ok()?;
             send(&mut core, &word).ok()?;
             Reply::decode(&receive(&mut core, MAX_FRAME).ok()?)
         });
@@ -313,7 +314,7 @@ pub(crate) fn stirs(terminal: u32) {
     }
     let says = move || {
         if let Ok(mut chat) = UnixStream::connect(path) {
-            let _ = chat.set_write_timeout(Some(Duration::from_secs(2)));
+            let _ = chat.writes_within(Some(Duration::from_secs(2)));
             let _ = chat.write_all(b"{\"do\":\"around\"}\n");
         }
     };

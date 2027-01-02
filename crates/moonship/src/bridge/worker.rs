@@ -7,6 +7,7 @@
 use super::{by_road, known, mux, pace::{Pace, Why}, profile::Host};
 use crate::road::way::Way;
 use crate::store::{New, Reason, Store};
+use crate::sys::Waits as _;
 use crate::{cli, network::{me, revision}, road, runtime::Runtime, sys, update::Version, wire::{Reply, Request}};
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -1409,7 +1410,7 @@ impl Tries {
 /// The version of the Core that a link leads to.
 fn serves(socket: &Path) -> Option<Version> {
     let mut core = UnixStream::connect(socket).ok()?;
-    core.set_read_timeout(Some(SAYS)).ok()?;
+    core.reads_within(Some(SAYS)).ok()?;
     match cli::exchange(&mut core, &Request::CoreVersion).ok()? {
         Reply::Text { text } => crate::before::said(&text),
         _ => None,

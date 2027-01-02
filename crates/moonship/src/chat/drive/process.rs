@@ -14,6 +14,7 @@
 //! gone.
 
 use crate::sys;
+use crate::sys::Waits as _;
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
@@ -470,7 +471,7 @@ fn saw() -> Option<UnixStream> {
 fn told(mut saw: UnixStream) -> Seen {
     let mut lines = Vec::new();
     // The program's end of it is closed by now; if not, it is not waited for.
-    let _ = saw.set_read_timeout(Some(LOOK));
+    let _ = saw.reads_within(Some(LOOK));
     let _ = saw.read_to_end(&mut lines);
     let one = |line: &str| line.split_once(' ').and_then(|(pid, at)| Some((pid.parse().ok()?, at.parse().ok()?)));
     String::from_utf8_lossy(&lines).lines().filter_map(one).collect()
@@ -513,11 +514,11 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
                 for &byte in &buffer[..n] {
                     match byte {
                         b'W' => {
-                            let _ = program.set_read_timeout(Some(LOOK));
+                            let _ = program.reads_within(Some(LOOK));
                         }
                         b'Q' => {
                             note(group, leader, &mut seen);
-                            let _ = program.set_read_timeout(None);
+                            let _ = program.reads_within(None);
                         }
                         _ => said.push(byte),
                     }

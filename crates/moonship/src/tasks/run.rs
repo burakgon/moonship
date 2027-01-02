@@ -13,6 +13,7 @@
 //! there as the task's, and go as if the person had typed them then.
 use super::store::{self, End, May, Place, Run, Task};
 use crate::chat::js::J;
+use crate::sys::Waits as _;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -995,7 +996,7 @@ impl Chat {
 
     /// Says hello to the chat on `stream` and reads what it shows.
     fn open(stream: UnixStream) -> Result<Chat, String> {
-        stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+        stream.reads_within(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
         let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
         let hello = J::obj().with("hello", 1u64).with("app", format!("tasks {}", version!())).with("by", "Scheduled task").with("last", 50u64);
         writer.write_all(format!("{}\n", hello.text()).as_bytes()).map_err(|e| e.to_string())?;
@@ -1056,7 +1057,7 @@ impl Chat {
 
     /// Reads what comes for at most `wait`: false once the chat is gone.
     fn pump(&mut self, wait: Duration) -> Result<bool, String> {
-        let _ = self.reader.get_ref().set_read_timeout(Some(wait));
+        let _ = self.reader.get_ref().reads_within(Some(wait));
         match self.line() {
             Ok(Some(line)) => {
                 self.apply(&line);

@@ -8,6 +8,7 @@ use super::connection::Connection;
 use crate::bridge::preview::{self, Server};
 use crate::mcp_list::signing;
 use crate::sys;
+use crate::sys::Waits as _;
 use std::cell::RefCell;
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -259,8 +260,8 @@ fn accept(
 fn unavailable(client: &mut TcpStream, body: &'static str) {
     use std::io::Read;
     let timeout = Some(std::time::Duration::from_millis(500));
-    let _ = client.set_read_timeout(timeout);
-    let _ = client.set_write_timeout(timeout);
+    let _ = client.reads_within(timeout);
+    let _ = client.writes_within(timeout);
     let mut request = [0; 8192];
     let Ok(n) = client.read(&mut request) else {
         return;
@@ -401,7 +402,7 @@ mod tests {
         let pool = Sockets::of(MAX_SOCKETS);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let mut c = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        c.set_read_timeout(Some(crate::patience::PATIENCE))
+        c.reads_within(Some(crate::patience::PATIENCE))
             .unwrap();
         let (socket, _) = listener.accept().unwrap();
         let mut all = (0..MAX_SOCKETS)

@@ -10,6 +10,7 @@ use crate::app::agents::Section;
 use crate::app::connection::Connection;
 use crate::chat::js::J;
 use crate::profiles::elsewhere::{self as carried, Along, Of, Variable};
+use crate::sys::Waits as _;
 use crate::wire::{self, Reply, Request};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -1877,7 +1878,7 @@ fn is_away(connection: &Connection) -> bool {
 /// person would look at there.
 fn said_last(connection: &Connection, id: u32) -> Option<String> {
     let mut stream = connection.stream(false).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    stream.reads_within(Some(Duration::from_secs(10))).ok()?;
     wire::send(&mut stream, &Request::Read { id, history: false }.encode()).ok()?;
     match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).ok()?)? {
         Reply::Screen { rows } => last_line(&rows),

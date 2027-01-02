@@ -8,6 +8,7 @@ pub mod waits;
 pub use setup::{enabled, run};
 pub(crate) use setup::spec;
 
+use crate::sys::Waits as _;
 use crate::sys::{self, Pid};
 use crate::wire::{self, Reader, Writer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -141,8 +142,8 @@ fn forward(provider: Provider, deadline: Instant) -> Option<()> {
     let left = deadline
         .checked_duration_since(Instant::now())
         .filter(|d| !d.is_zero())?;
-    stream.set_write_timeout(Some(left)).ok()?;
-    stream.set_read_timeout(Some(left)).ok()?;
+    stream.writes_within(Some(left)).ok()?;
+    stream.reads_within(Some(left)).ok()?;
     wire::send(
         &mut stream,
         &wire::Request::QuestionEvent { id, event }.encode(),

@@ -14,6 +14,7 @@
 use crate::before;
 use crate::program;
 use crate::runtime::Runtime;
+use crate::sys::Waits as _;
 use crate::sys::{self, Pid};
 use crate::update::Version;
 use crate::wire::{Reply, Request};
@@ -52,8 +53,8 @@ pub fn at_start(heard: impl FnOnce(&str)) -> Forward {
         return Forward::Current;
     }
     let Ok(Some(mut core)) = crate::cli::local_connection(false) else { return Forward::Current };
-    let _ = core.set_read_timeout(Some(TOLD));
-    let _ = core.set_write_timeout(Some(TOLD));
+    let _ = core.reads_within(Some(TOLD));
+    let _ = core.writes_within(Some(TOLD));
     let Ok(told) = crate::cli::exchange(&mut core, &Request::CoreVersion) else { return Forward::Current };
     if let Reply::Text { text } = &told {
         heard(text);
@@ -76,7 +77,7 @@ pub fn at_start(heard: impl FnOnce(&str)) -> Forward {
     if !before::may_come(Version::current()) {
         return left("this version could not start here");
     }
-    let _ = core.set_read_timeout(Some(HANDED));
+    let _ = core.reads_within(Some(HANDED));
     match crate::cli::exchange(&mut core, &Request::Handoff) {
         Ok(Reply::Done) => Forward::Done(format!("moonship: the Terminals of this computer moved from {was} to {} as the App started", Version::current())),
         Ok(Reply::Failed { reason }) => left(&reason),

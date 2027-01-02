@@ -7,9 +7,11 @@
 use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_uint, c_ulong, c_void};
 use std::fs::{File, OpenOptions};
 use std::io;
+use std::net::TcpStream;
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::ptr;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -664,6 +666,38 @@ pub fn window_size(fd: RawFd) -> io::Result<Winsize> {
 
 fn check(ret: c_int) -> io::Result<c_int> {
     if ret == -1 { Err(io::Error::last_os_error()) } else { Ok(ret) }
+}
+
+/// How long each read and each write of a stream waits, or for as long as it
+/// takes. Whoever sets that goes this way, as a Mac refuses it, EINVAL, of a
+/// stream whose other end has gone: what was said last is still in it then, and
+/// none of it may be lost for that. Nothing waits there any more.
+pub trait Waits {
+    fn reads_within(&self, most: Option<Duration>) -> io::Result<()>;
+    fn writes_within(&self, most: Option<Duration>) -> io::Result<()>;
+}
+
+impl Waits for UnixStream {
+    fn reads_within(&self, most: Option<Duration>) -> io::Result<()> {
+        or_gone(self.set_read_timeout(most))
+    }
+    fn writes_within(&self, most: Option<Duration>) -> io::Result<()> {
+        or_gone(self.set_write_timeout(most))
+    }
+}
+
+impl Waits for TcpStream {
+    fn reads_within(&self, most: Option<Duration>) -> io::Result<()> {
+        or_gone(self.set_read_timeout(most))
+    }
+    fn writes_within(&self, most: Option<Duration>) -> io::Result<()> {
+        or_gone(self.set_write_timeout(most))
+    }
+}
+
+fn or_gone(set: io::Result<()>) -> io::Result<()> {
+    const EINVAL: i32 = 22;
+    set.or_else(|e| if e.raw_os_error() == Some(EINVAL) { Ok(()) } else { Err(e) })
 }
 
 /// Whether `fd` is closed when this process executes another program.
@@ -1371,6 +1405,40 @@ pub fn worked() -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Mac sets no time for the reads of a stream whose other end has gone.
+    #[test]
+    fn what_was_said_last_is_read_whenever_its_other_end_went() {
+        use std::io::{Read as _, Write as _};
+        let (mut ours, mut theirs) = UnixStream::pair().unwrap();
+        theirs.write_all(b"the answer").unwrap();
+        drop(theirs);
+        ours.reads_within(Some(Duration::from_secs(5))).unwrap();
+        ours.writes_within(Some(Duration::from_secs(5))).unwrap();
+        let mut said = String::new();
+        ours.read_to_string(&mut said).unwrap();
+        assert_eq!(said, "the answer");
+        assert!(ours.reads_within(Some(Duration::ZERO)).is_err(), "a mistake is told of all the same");
+    }
+
+    /// Whoever sets such a time asks [`Waits`], and not the stream: an answer
+    /// that had come was lost on a Mac, now and then, where the other end had gone.
+    #[test]
+    fn whoever_says_how_long_a_stream_waits_does_it_so_that_none_of_it_is_lost() {
+        fn all(folder: &Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() { all(&path, found) } else if path.extension().is_some_and(|kind| kind == "rs") { found.push(path) }
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        all(&root, &mut files);
+        files.retain(|file| *file != root.join("sys.rs"));
+        let asks = |file: &std::path::PathBuf| std::fs::read_to_string(file).unwrap().contains(".set_read_timeout(") || std::fs::read_to_string(file).unwrap().contains(".set_write_timeout(");
+        files.retain(asks);
+        assert!(files.is_empty(), "`reads_within` and `writes_within` of `sys::Waits` are for that: {files:#?}");
+    }
 
     #[test]
     fn a_process_s_parent_is_told_as_ps_tells_it_for_root_s_processes_too() {

@@ -5,6 +5,7 @@ use crate::chat::drive::{ELSEWHERE, Message};
 use crate::chat::kept::{self, Stretch};
 use crate::chat::show::Show;
 use crate::chat::talk::Talk;
+use crate::sys::Waits as _;
 use std::cell::RefCell;
 use std::io::BufRead;
 use std::rc::Rc;
@@ -1167,7 +1168,7 @@ fn the_program_ends_only_once_files_that_go_back_are_as_they_were() {
         let client = std::thread::spawn(move || {
             let says = |lines: &str| {
                 let mut client = UnixStream::connect(&socket).unwrap();
-                client.set_read_timeout(Some(crate::patience::PATIENCE)).unwrap();
+                client.reads_within(Some(crate::patience::PATIENCE)).unwrap();
                 client.write_all(format!("{{\"hello\":1,\"app\":\"test\",\"last\":0}}\n{lines}").as_bytes()).unwrap();
                 let mut lines = std::io::BufReader::new(client).lines().map_while(Result::ok).filter_map(|line| J::parse(&line));
                 assert!(lines.next().is_some(), "it ended with the files under way");

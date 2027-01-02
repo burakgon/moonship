@@ -15,6 +15,7 @@ use super::tools::tilde;
 use super::turn::{Goes, How, Look, Of, Own, To, Turned, UNSEEN};
 use super::{UNKNOWN, begin, checkout, creation, deletion, exchange, granted_here, made, making, settings};
 use crate::chat::js::J;
+use crate::sys::Waits as _;
 use std::collections::BTreeSet;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -521,7 +522,7 @@ pub(super) fn with_core<T>(work: impl Fn(&mut UnixStream) -> Result<T, String>) 
     loop {
         let came = match crate::cli::local_connection(false) {
             Ok(Some(mut core)) => {
-                let _ = core.set_read_timeout(Some(Duration::from_secs(20)));
+                let _ = core.reads_within(Some(Duration::from_secs(20)));
                 work(&mut core)
             }
             _ => Err(super::UPDATE.to_owned()),
