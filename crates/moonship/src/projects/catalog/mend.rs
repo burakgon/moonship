@@ -84,11 +84,12 @@ fn rest(n: usize, bytes: &[u8]) -> Option<Vec<u8>> {
     Some(kept.encode()).filter(|rest| rest != bytes)
 }
 
-/// Whether another version wrote file `n`: it has another number, or is larger
+/// Whether another version wrote file `n`: it has a later number, or is larger
 /// than any of this one's, and nothing is missing at its end. That stays as it
-/// is, and all else that does not read is damaged ([`mend`]).
+/// is, and all else that does not read is damaged ([`mend`]), as what has no
+/// number: none of them is 0.
 fn of_another(n: usize, bytes: &[u8]) -> bool {
-    !bytes.is_empty() && whole(n, bytes) && (bytes.len() > MAX_BYTES || bytes.get(4) != Some(&VERSION))
+    !bytes.is_empty() && whole(n, bytes) && (bytes.len() > MAX_BYTES || bytes.get(4).is_some_and(|version| *version > VERSION))
 }
 
 /// The list at `list` and what stands beside it, each with what tells whether it
@@ -805,8 +806,8 @@ mod tests {
                         as_it_was(copies);
                         private(&at(&lab, FILES[n]), &left);
                         let catalog = opened(&lab);
-                        // The version is the fifth, and another one is left alone.
-                        if left != whole[n] && left.get(4).is_some_and(|version| *version != whole[n][4]) && restore::whole(&left) {
+                        // The version is the fifth, and a later one is left alone.
+                        if left.get(4).is_some_and(|version| *version > whole[n][4]) && restore::whole(&left) {
                             assert!(catalog.is_unread() && asides(&lab) == 0);
                             continue;
                         }
