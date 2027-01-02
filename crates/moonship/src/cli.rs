@@ -260,27 +260,31 @@ pub fn restore((argv, cwd, env): (Vec<String>, String, Vec<String>)) -> io::Resu
     }
     until_answered(|| {
         let mut core = local_connection(true)?.ok_or(io::ErrorKind::NotConnected)?;
-        let reply = exchange(&mut core, &request)?;
-        match &reply {
-            Reply::Restored { ids } if ids.is_empty() && ends_now(&mut core)? => Err(io::ErrorKind::UnexpectedEof.into()),
-            _ => Ok(reply),
+        match exchange(&mut core, &request)? {
+            Reply::Restored { ids } if ids.is_empty() && ends_now(&core) => Err(io::ErrorKind::UnexpectedEof.into()),
+            reply => Ok(reply),
         }
     })
 }
 
-/// Whether the Core at the other end of this line ends right after its answer.
-/// That of a Keeper that is just ending has all its tabs still, so that it has
-/// none to bring back, and the next one has every one of them.
-fn ends_now(core: &mut UnixStream) -> io::Result<bool> {
-    core.reads_within(Some(ENDS_WITHIN))?;
-    Ok(match io::Read::read(core, &mut [0]) {
-        Ok(read) => read == 0,
-        Err(e) => !matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut),
-    })
+/// Whether the Core that said on this line that no tab waits ends now. That of
+/// a Keeper that is just ending has all its tabs still, and the next one brings
+/// every one of them back.
+pub fn ends_now(core: &UnixStream) -> bool {
+    let (until, mut left) = (Instant::now() + ENDS_WITHIN, ENDS_WITHIN);
+    let mut line = [sys::PollFd { fd: core.as_raw_fd(), events: sys::POLLIN, revents: 0 }];
+    // It says nothing more on it by itself: what comes is its end.
+    while matches!(sys::poll(&mut line, left), Ok(0)) {
+        left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+    }
+    true
 }
 
-/// How long a Keeper that was ended takes until its Core hears of it: what a
-/// person waits for where no tab is to come back.
+/// How long a Keeper takes to end at most, and its Core to hear of it: who asks
+/// in a shell waits as long where no tab is to come back.
 const ENDS_WITHIN: Duration = Duration::from_millis(500);
 
 /// What `asks` comes to, which is done anew where the line to the Core broke. The

@@ -1,5 +1,5 @@
 //! The App opens, and something is wrong with what it is a window of.
-use super::front::{Front, REFUSED, Rule, restore};
+use super::front::{Front, REFUSED, RESTORED, Rule, restore};
 use super::*;
 use std::os::unix::net::UnixListener;
 
@@ -143,6 +143,46 @@ fn a_start_on_a_state_folder_that_takes_nothing_has_its_tabs_once_it_does() {
     mode(&state, 0o700);
     assert!(comes(|| described_text(&mut app).contains("\npane ")), "{}", described_text(&mut app));
     is_as_it_was(&ms, &mut app, &its_tab(&ms));
+}
+
+/// The Core of a Keeper that was killed a moment ago is there still, and has all
+/// its tabs: none wait, it says, and ends. The App took that for its answer, and
+/// stood there for good without a list and without beginning the next one; or
+/// with an empty one where a command had begun that.
+#[test]
+fn a_start_on_the_core_of_a_keeper_that_has_just_ended_has_its_tabs_of_the_next_one() {
+    for begun_by_a_command in [false, true] {
+        let ms = Moonship::new();
+        waits_to_be_back(&ms);
+        let run = private(&ms);
+        // What the file names has ended by now.
+        let mut keeper = Command::new("true").spawn().unwrap();
+        fs::write(run.join("keeper.pid"), keeper.id().to_string()).unwrap();
+        keeper.wait().unwrap();
+        let listener = UnixListener::bind(run.join("core.sock")).unwrap();
+        let core = std::thread::spawn(move || {
+            loop {
+                let (mut app, _) = listener.accept().unwrap();
+                let mut asked = || {
+                    let mut length = [0; 4];
+                    app.read_exact(&mut length).ok()?;
+                    let mut frame = vec![0; u32::from_le_bytes(length) as usize];
+                    app.read_exact(&mut frame).ok().map(|()| frame)
+                };
+                if asked().is_some_and(|frame| restore(&frame)) {
+                    // None of them, and it ends.
+                    return app.write_all(&[5, 0, 0, 0, RESTORED, 0, 0, 0, 0]).unwrap();
+                }
+            }
+        });
+        let mut app = opens(&mut super::app(&ms));
+        core.join().unwrap();
+        if begun_by_a_command {
+            ms.ok(&["layout"]);
+        }
+        assert!(comes(|| described_text(&mut app).contains("\npane ")), "{begun_by_a_command}: {}", described_text(&mut app));
+        is_as_it_was(&ms, &mut app, &its_tab(&ms));
+    }
 }
 
 #[test]

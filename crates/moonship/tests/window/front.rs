@@ -17,9 +17,10 @@ pub enum Rule {
     Answers(Which, u8, String),
 }
 
-/// The kinds of answers: that it was refused, and a text, as a list of
-/// projects is one.
+/// The kinds of answers: that it was refused, which tabs are back, and a text,
+/// as a list of projects is one.
 pub const REFUSED: u8 = 4;
+pub const RESTORED: u8 = 16;
 pub const TEXT: u8 = 18;
 
 /// What asks a Core which version it is, for the tabs of before, and for the

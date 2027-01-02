@@ -601,9 +601,12 @@ impl Connection {
                     continue;
                 }
             }
+            // Whom that leads to, as far as it is known before it is asked.
+            let keeper = if self.remote() { None } else { bridge::Keeper::current().ok() };
             let failed = match core.map(|core| self.patient(core)) {
                 Err(e) => (e, since),
                 Ok(mut core) => match cli::ask_for_tabs(&mut core, self.shell(&crate::settings::current())) {
+                    Ok(Tabs::Back) if !self.remote() && !self.stands(keeper, &core.0) => (io::ErrorKind::UnexpectedEof.into(), Instant::now()),
                     Ok(Tabs::Back) => {
                         self.has_room();
                         self.answers();
@@ -639,6 +642,18 @@ impl Connection {
             opens(None);
             yet.pause(pause);
             pause = (2 * pause).min(LONGEST);
+        }
+    }
+
+    /// Whether `keeper`, whose Core said on this line that the tabs are back, is
+    /// there to have them. That of one that is just ending has all of them still,
+    /// says so and ends. One that ends after this is known to have: the window
+    /// goes over to the next, which brings them back.
+    fn stands(&self, keeper: Option<bridge::Keeper>, line: &UnixStream) -> bool {
+        match keeper {
+            Some(keeper) => keeper.lives() && *self.0.keeper.get_or_init(|| keeper) == keeper,
+            // None that runs is named, as on a full disk.
+            None => !cli::ends_now(line),
         }
     }
 
