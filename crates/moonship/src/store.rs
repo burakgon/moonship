@@ -264,7 +264,7 @@ impl Store {
     /// The same, where an error is no sentence of its own.
     pub fn change_as<T, E: From<Trouble>>(&self, reads: impl Fn(&[u8]) -> bool, mut change: impl FnMut(Option<&[u8]>) -> Result<(New, T), E>) -> Result<T, E> {
         let path = self.itself()?;
-        let _turn = self.take_turn(&path)?;
+        let turn = self.take_turn(&path)?;
         for _ in 0..TRIES {
             let held = self.read_at(&path)?;
             let (new, came) = change(held.as_deref())?;
@@ -287,7 +287,7 @@ impl Store {
                     return Err(Trouble::new(&self.path, Why::Wrong).into());
                 }
             }
-            if self.put(&path, held.as_deref(), new.as_deref())? {
+            if self.put(&path, held.as_deref(), new.as_deref(), turn.alone)? {
                 return Ok(came);
             }
         }
@@ -371,7 +371,7 @@ impl Store {
 
     /// Waits until nobody else changes the file `path`. It is this one's while
     /// what is returned is there.
-    fn take_turn(&self, path: &Path) -> Result<File, Trouble> {
+    fn take_turn(&self, path: &Path) -> Result<Turn, Trouble> {
         let trouble = |why| Trouble::new(&self.path, why);
         let failed = |e: io::Error| trouble(Why::Unwritten(words(&e)));
         // A test that has no state folder of its own (`crate::alone`) leaves
@@ -384,21 +384,21 @@ impl Store {
             File::options().read(true).write(true).create(true).truncate(false).mode(0o600).open(&turn).map_err(failed)?
         };
         let until = Instant::now() + TURN;
-        // A drive of a network may know no locks at all: everybody has the turn
-        // there, and whether another one changed the file meanwhile is looked at
-        // before the new one gets its name.
-        while !crate::sys::try_lock(&file).unwrap_or(true) {
-            if Instant::now() >= until {
-                return Err(trouble(Why::Busy));
+        loop {
+            match crate::sys::try_lock(&file) {
+                Ok(false) if Instant::now() >= until => return Err(trouble(Why::Busy)),
+                Ok(false) => std::thread::sleep(Duration::from_millis(5)),
+                // A drive of a network may know no locks at all: everybody has the
+                // turn there, and whether another one changed the file meanwhile is
+                // looked at before the new one gets its name.
+                locked => return Ok(Turn { _held: file, alone: locked.is_ok() }),
             }
-            std::thread::sleep(Duration::from_millis(5));
         }
-        Ok(file)
     }
 
     /// Puts `new` in the place of `held`, which the file holds: on the disk
     /// before it has the name. False where the file is another one by now.
-    fn put(&self, path: &Path, held: Option<&[u8]>, new: Option<&[u8]>) -> Result<bool, Trouble> {
+    fn put(&self, path: &Path, held: Option<&[u8]>, new: Option<&[u8]>, alone: bool) -> Result<bool, Trouble> {
         let trouble = |why| Trouble::new(&self.path, why);
         let failed = |e: io::Error| trouble(Why::Unwritten(words(&e)));
         // A new name in its folder needs no leave of the file: it is asked for.
@@ -419,7 +419,7 @@ impl Store {
             return Ok(true);
         };
         let mode = path.metadata().ok().map(|meta| meta.permissions().mode() & 0o777).or((!self.theirs).then_some(0o600));
-        let partial = partial_of(path);
+        let partial = partial_of(path, alone);
         let made = self.write(&partial, new, mode, path).map_err(failed);
         let placed = made.and_then(|()| {
             if self.read_at(path)?.as_deref() != held {
@@ -446,7 +446,8 @@ impl Store {
         if let Some(folder) = path.parent() {
             std::fs::DirBuilder::new().recursive(true).mode(if self.theirs { 0o777 } else { 0o700 }).create(folder)?;
         }
-        // What one that ended in the middle left: nobody else has the turn.
+        // What one that ended in the middle left: where others can have the turn
+        // as well, none of them writes under this name.
         let _ = std::fs::remove_file(partial);
         fall::step("begin", partial)?;
         let mut file = File::options().write(true).create_new(true).mode(mode.unwrap_or(0o666)).open(partial)?;
@@ -471,11 +472,24 @@ fn made_folder_of(path: &Path) -> io::Result<()> {
     path.parent().map_or(Ok(()), |folder| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder))
 }
 
+/// The turn of one that changes a file, for as long as this is there.
+struct Turn {
+    _held: File,
+    /// Whether nobody else has it too.
+    alone: bool,
+}
+
 /// What is written before it gets the name of `path`: beside it, out of sight
-/// where that is among a person's own files.
-fn partial_of(path: &Path) -> PathBuf {
+/// where that is among a person's own files. Of who is not `alone` at it that is
+/// a name of its own: under the same one each would put in the place of `path`
+/// what the other only writes yet, and say that its own is there.
+fn partial_of(path: &Path, alone: bool) -> PathBuf {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    path.with_file_name(format!(".{name}.partial"))
+    let mut own = [0; 8];
+    if alone || crate::sys::random(&mut own).is_err() {
+        return path.with_file_name(format!(".{name}.partial"));
+    }
+    path.with_file_name(format!(".{name}.{:016x}.partial", u64::from_le_bytes(own)))
 }
 
 /// What is locked while the file `path` is changed: beside it in `state`, the
@@ -696,6 +710,24 @@ mod tests {
             told
         });
         assert_eq!(changed.join().unwrap(), (Some(37), Ok(()), Ok(()), Ok(()), "one\ntwo\nthree\n".to_owned()));
+    }
+
+    /// Nobody waits for another there, and two computers can have one home: what
+    /// the other writes at the same time is neither taken away nor put in place.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_another_still_writes_on_a_drive_without_locks_is_left_to_it() {
+        let lab = lab("no-locks-two");
+        let changed = std::thread::spawn(move || {
+            crate::sys::has_no_locks();
+            let store = Store::new(lab.join("notes"));
+            let other = super::partial_of(store.path(), true);
+            std::fs::write(&other, "hal").unwrap();
+            let told = (add(&store, "one"), holds(&store), std::fs::read_to_string(&other).ok(), left(&lab).len());
+            std::fs::remove_dir_all(lab).unwrap();
+            told
+        });
+        assert_eq!(changed.join().unwrap(), (Ok(()), "one\n".into(), Some("hal".into()), 2));
     }
 
     #[test]
