@@ -117,8 +117,9 @@ fn claude_code_asks_in_its_own_terminal_whether_it_may_work_there() {
     becomes(&ms, || listed(&ms).1.contains(&format!("[{id}]")));
     let deadline = patience();
     while folder.exists() {
-        let has = std::process::Command::new("sh").args(["-c", "find . | grep -v hooks | head -200; git for-each-ref; git log --all --oneline; git status --porcelain"]).current_dir(&folder).output().unwrap();
-        assert!(Instant::now() < deadline, "{}", String::from_utf8_lossy(&has.stdout));
+        // It may go between the look and this.
+        let has = std::process::Command::new("sh").args(["-c", "find . | grep -v hooks | head -200; git for-each-ref; git log --all --oneline; git status --porcelain"]).current_dir(&folder).output();
+        assert!(Instant::now() < deadline, "{}", has.map(|has| String::from_utf8_lossy(&has.stdout).into_owned()).unwrap_or_default());
         std::thread::sleep(Duration::from_millis(50));
     }
 }

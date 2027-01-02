@@ -356,7 +356,8 @@ fn three_failed_runs_in_a_row_switch_a_task_off() {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["tasks", "history", &task]));
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(newest(&ms, &task).contains("It failed three times in a row, so it switched itself off."));
+    // It is off a moment before its history says why.
+    assert!(comes(|| newest(&ms, &task).contains("It failed three times in a row, so it switched itself off.")));
     // The bell says so once, as a task's, beside each failure.
     let bell = || ms.ok(&["list", "notifications", "--json"]);
     comes(|| bell().contains("switched itself off"));
