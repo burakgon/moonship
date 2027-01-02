@@ -1791,7 +1791,6 @@ pub(super) mod tests {
 
     /// A chat that hears its program's lines as a window does. A `Waker` can
     /// be made by itself on Linux alone.
-    #[cfg(target_os = "linux")]
     pub(in crate::app::talk) mod heard {
         use super::super::super::answers::MOVED;
         use super::super::super::composer::Editing;

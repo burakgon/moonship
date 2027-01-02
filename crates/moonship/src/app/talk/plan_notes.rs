@@ -1252,7 +1252,7 @@ impl Plans {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 pub(super) mod tests {
     use super::super::asking::tests::heard::{hears, refused, tells};
     use super::super::line::Heard;

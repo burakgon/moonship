@@ -328,7 +328,6 @@ mod tests {
     /// A tab is back, as its computer went out of reach or did not end it:
     /// what waits on a plan there is on its lines, or in the field where the
     /// chat had let go of it, and never in both.
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_tab_that_did_not_close_has_what_was_written_in_it_once() {
         use super::super::plan_notes::tests::{Folder, chat, holds, notes};

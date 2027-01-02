@@ -58,7 +58,7 @@ pub(super) fn button(action: &str, lost: bool, lit: bool) -> State {
     State::hover(lit).off(lost && action == WAKE || super::pulls::news::off(action, lost))
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::super::asking::tests::heard::{chat, hears};
     use super::super::composer::Press;

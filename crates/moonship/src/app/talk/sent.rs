@@ -300,7 +300,6 @@ mod tests {
     }
 
     /// What cannot be read is left where it is, said, and there once it can be.
-    #[cfg(target_os = "linux")]
     #[test]
     fn what_was_sent_and_cannot_be_read_now_is_asked_for_again() {
         use super::super::asking::tests::heard::chat;
@@ -334,7 +333,6 @@ mod tests {
     }
 
     /// As a window hears its chat: see `asking::tests::heard`.
-    #[cfg(target_os = "linux")]
     mod heard {
         use super::super::super::asking::tests::heard::{approval, chat, hears, refused, tells};
         use super::*;

@@ -423,7 +423,7 @@ fn agent_from(fields: &mut Fields<'_>) -> Option<Agent> {
 }
 
 /// The computers of a kept list, for a test that damages it.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 pub(in crate::app::sidebar) fn groups_of(text: &str) -> Vec<Group> {
     read(text).into_iter().map(|told| told.group).collect()
 }

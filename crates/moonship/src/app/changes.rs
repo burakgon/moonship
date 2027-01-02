@@ -11,7 +11,7 @@ mod input;
 mod list;
 mod menu;
 mod notes;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod odd;
 mod page;
 mod pictures;

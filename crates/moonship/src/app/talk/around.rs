@@ -290,7 +290,7 @@ fn corners(what: &Beside) -> f64 {
 }
 
 /// The chat of a Terminal can be made by itself on Linux alone.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::super::asking::tests::heard::{hears, question, tells};
     use super::super::long::drawn::draw;

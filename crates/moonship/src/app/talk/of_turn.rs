@@ -172,7 +172,6 @@ impl Talk {
 }
 
 #[cfg(test)]
-#[cfg(target_os = "linux")]
 mod tests {
     use super::super::asking::tests::heard::{chat, hears};
     use super::super::feed::{Body, words};

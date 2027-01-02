@@ -397,7 +397,6 @@ mod tests {
 
     /// One press copies all of it, however little that is and however long it
     /// takes to come.
-    #[cfg(target_os = "linux")]
     #[test]
     fn copy_asks_once_for_all_of_an_output_or_a_change_and_copies_what_comes() {
         use super::super::super::asking::tests::heard::{chat, hears};

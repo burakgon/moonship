@@ -70,7 +70,7 @@ mod listed;
 #[cfg(test)]
 mod long;
 pub(crate) mod looking;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod low;
 mod marking;
 mod messages;
@@ -84,7 +84,7 @@ mod named_on;
 mod nearest;
 mod notices;
 mod now;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 pub(in crate::app) mod odd;
 mod of_turn;
 mod once_ready;

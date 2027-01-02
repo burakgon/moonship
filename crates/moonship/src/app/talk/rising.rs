@@ -199,7 +199,6 @@ mod tests {
         assert!(ways.windows(2).all(|two| two[1] > two[0]));
     }
 
-    #[cfg(target_os = "linux")]
     mod drawn {
         use super::super::super::asking::tests::heard::hears;
         use super::super::super::long::{drawn::{chat, draw, frame}, told};

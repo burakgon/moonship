@@ -538,7 +538,6 @@ mod tests {
         assert_eq!((drawn(110., Rect { height: 15, ..all }), drawn(100. + SOFT, all)), (vec![], vec![]));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_chat_shows_what_it_hears_word_by_word_and_whole_once_it_is_written_or_begins_anew() {
         use super::super::asking::tests::heard::{chat, hears};

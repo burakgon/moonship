@@ -358,7 +358,7 @@ mod tests {
 }
 
 /// The chat of a Terminal can be made by itself on Linux alone.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod drawn {
     use super::*;
     use crate::app::sidebar::Shown;
@@ -383,6 +383,10 @@ mod drawn {
         talk.messages_card(&drawn::frame(talk)).unwrap().card.y
     }
 
+    /// The keys to the first and to the last of them on this system.
+    const FIRST: (u16, usize) = if cfg!(target_os = "linux") { (0x73, modifiers::CONTROL) } else { (0x7e, modifiers::COMMAND) };
+    const LAST: (u16, usize) = if cfg!(target_os = "linux") { (0x77, modifiers::CONTROL) } else { (0x7d, modifiers::COMMAND) };
+
     #[test]
     fn as_somebody_types_the_messages_that_have_it_are_left_and_the_keys_go_among_those() {
         let mut talk = drawn::chat(&told(400, 12));
@@ -403,11 +407,11 @@ mod drawn {
         assert!(presses(&mut talk, 0x7d, 0) && lists(&talk).1 == "u19");
         assert!(presses(&mut talk, 0x7e, 0) && lists(&talk) == (named(13..=19), "u18".into(), "10 of 11".into()));
         assert!(presses(&mut talk, 0x74, 0) && lists(&talk) == (named(11..=17), "u11".into(), "3 of 11".into()));
-        assert!(presses(&mut talk, 0x73, modifiers::CONTROL) && lists(&talk).1 == "u1" && presses(&mut talk, 0x7e, 0) && lists(&talk).2 == "1 of 11");
+        assert!(presses(&mut talk, FIRST.0, FIRST.1) && lists(&talk).1 == "u1" && presses(&mut talk, 0x7e, 0) && lists(&talk).2 == "1 of 11");
         // Home and End are the text's, and a letter goes to the field.
         assert!(!presses(&mut talk, 0x73, 0) && !presses(&mut talk, 0x77, 0) && !presses(&mut talk, 0x00, 0));
         // More letters: the nearest to the one that was gone to.
-        assert!(presses(&mut talk, 0x77, modifiers::CONTROL) && presses(&mut talk, 0x7e, 0));
+        assert!(presses(&mut talk, LAST.0, LAST.1) && presses(&mut talk, 0x7e, 0));
         talk.message_typed("2", false);
         assert_eq!(lists(&talk), (vec!["u12".into()], "u12".into(), "1 of 1".into()));
         talk.message_typed("3", false);

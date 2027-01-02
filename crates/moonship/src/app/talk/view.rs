@@ -1361,7 +1361,7 @@ impl Talk {
         }
         // Told what no Core tells, as of an item that becomes one of another
         // kind, they may be others. Nothing ends by that but this look.
-        #[cfg(all(test, target_os = "linux"))]
+        #[cfg(test)]
         if crate::app::dice::playing() {
             return;
         }
@@ -3938,7 +3938,6 @@ mod tests {
 
     /// A turn is over, and its person waits for the tests it left running: the
     /// line over it counts on, and so does their row; that of a server, too.
-    #[cfg(target_os = "linux")]
     #[test]
     fn what_a_turn_left_going_counts_on() {
         use super::super::asking::tests::heard::{chat, hears};
@@ -3960,7 +3959,6 @@ mod tests {
 
     /// What is chosen of a sub-agent's report is copied as it was written, and
     /// with its looks beside that.
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_sub_agents_report_is_copied_as_it_was_written() {
         use super::super::asking::tests::heard::{chat, hears};
@@ -3979,7 +3977,6 @@ mod tests {
 
     /// Of a long output only the end is here, and why its command failed stands
     /// before that: all of it is asked for as it is opened, and only then.
-    #[cfg(target_os = "linux")]
     #[test]
     fn what_a_failed_command_printed_comes_whole_as_it_is_opened() {
         use super::super::asking::tests::heard::{chat, hears};
@@ -4022,7 +4019,6 @@ mod tests {
     /// A page is asked for again on the next line where the one before was
     /// lost. By then the conversation can have begun anew, with the same ids,
     /// and its last items here: what the page brings lies further back.
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_page_asked_for_before_the_conversation_began_anew_moves_nothing() {
         use super::super::asking::tests::heard::hears;
@@ -4047,7 +4043,6 @@ mod tests {
 
     /// After an update the chat's program is another one, and tells the same
     /// conversation again from its end.
-    #[cfg(target_os = "linux")]
     #[test]
     fn who_reads_further_up_stays_there_with_what_they_opened_as_the_program_begins_anew() {
         use super::super::asking::tests::heard::hears;
@@ -4080,13 +4075,11 @@ mod tests {
     }
 
     /// How a line to a program of version `version` begins, one in `phase`.
-    #[cfg(target_os = "linux")]
     fn begins(talk: &mut Talk, epoch: &str, version: &str, phase: &str) {
         let hello = format!(r#"{{"hello":1,"epoch":"{epoch}","chat":"c","version":"{version}"}}"#);
         super::super::asking::tests::heard::hears(talk, &[hello, tells(phase), r#"{"ready":true}"#.into()]);
     }
 
-    #[cfg(target_os = "linux")]
     fn tells(phase: &str) -> String {
         format!(r#"{{"state":{{"phase":"{phase}"}}}}"#)
     }
@@ -4094,7 +4087,6 @@ mod tests {
     /// The program an older version left behind is asked to give way once it
     /// has held nothing for a moment, not between two messages; at its next
     /// rest again where it was at work by then; and no more where it stays.
-    #[cfg(target_os = "linux")]
     #[test]
     fn an_older_program_is_asked_to_go_once_it_rests_and_again_only_where_it_was_at_work() {
         use super::super::asking::tests::heard::hears;
@@ -4147,7 +4139,6 @@ mod tests {
     /// The new one tells the conversation anew: it waits for a person who
     /// reads further up or has something open there, and for what is on its
     /// way. How much of the work a chat shows is as the settings say after it.
-    #[cfg(target_os = "linux")]
     #[test]
     fn an_older_program_stays_while_something_is_open_that_another_would_close() {
         use super::super::asking::tests::heard::hears;

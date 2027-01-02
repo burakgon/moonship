@@ -74,8 +74,6 @@ pub(super) fn looks(does: impl FnOnce()) -> usize {
     LOOKED.get() - before
 }
 
-/// The chat of a Terminal can be made by itself on Linux alone.
-#[cfg(target_os = "linux")]
 pub(super) mod drawn {
     use super::super::asking::tests::heard::hears;
     use super::super::feed::{Act, ROWS, words};

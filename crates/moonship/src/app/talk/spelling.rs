@@ -197,7 +197,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_word_is_marked_after_a_rest_and_written_anew_as_was_guessed() {
         let mut talk = super::super::stops::tests::drawn::with_items("");

@@ -489,7 +489,7 @@ impl Talk {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::super::asking::tests::heard::{chat, hears};
     use super::super::failure::Helps;

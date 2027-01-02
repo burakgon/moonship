@@ -163,7 +163,6 @@ mod tests {
         assert!(tasks(&conv("{}")).is_empty());
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn another_agent_is_asked_for_and_what_ends_with_the_one_there_is_asked_first() {
         use super::super::asking::tests::heard::{chat, hears};

@@ -26,7 +26,7 @@ pub use closing::Stood;
 mod holds;
 pub use holds::{Holds, Open};
 mod new_work;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod odd;
 mod order;
 mod others;

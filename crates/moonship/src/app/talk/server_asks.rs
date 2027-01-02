@@ -205,7 +205,6 @@ mod tests {
 
     /// A double press on Open Page opens it once, and says nothing to the
     /// server.
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_double_press_on_open_page_is_no_answer() {
         use super::super::asking::{Pick, tests::heard::{chat, hears, tells}};

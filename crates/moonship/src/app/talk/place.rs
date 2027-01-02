@@ -114,7 +114,7 @@ impl Place {
     }
 
     /// For tests: the end is read for a minute.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub fn read_on(&mut self) {
         self.ended = self.ended.map(|since| since - Duration::from_secs(60));
     }

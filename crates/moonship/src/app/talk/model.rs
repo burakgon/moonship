@@ -208,7 +208,7 @@ pub struct Conversation {
     /// How far the clock of the program's computer is ahead of this one's,
     /// in milliseconds.
     pub(super) ahead: f64,
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     fixed: Option<f64>,
     /// When this window first saw each step that runs, by that clock: a step
     /// says no time of its own until it ends.
@@ -358,7 +358,7 @@ impl Conversation {
     }
 
     pub fn now(&self) -> f64 {
-        #[cfg(all(test, target_os = "linux"))]
+        #[cfg(test)]
         if let Some(now) = self.fixed {
             return now;
         }
@@ -367,17 +367,17 @@ impl Conversation {
 
     /// For tests: the clock of the program's computer stands at `now`, or is
     /// so much later; and all is to be built anew, whatever changed.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub fn stands_at(&mut self, now: f64) {
         self.fixed = Some(now);
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub fn later(&mut self, ms: f64) {
         self.fixed = Some(self.now() + ms);
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub fn all_anew(&mut self) {
         self.news.much = true;
     }

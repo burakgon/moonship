@@ -1165,7 +1165,6 @@ mod tests {
         assert_eq!(facts(&line(r#"{"state":"doing","began":2000000000000,"agent":{"type":"general-purpose"}}"#), 2_000_000_005_000.), "Working for 5 s");
     }
 
-    #[cfg(target_os = "linux")]
     mod heard {
         use super::super::super::asking::tests::heard::{chat, hears};
         use super::*;

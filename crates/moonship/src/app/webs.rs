@@ -122,7 +122,7 @@ pub fn prepare() {
 }
 
 /// For tests: pages are drawn in their places, by nobody.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 pub fn stand_in() {
     BY.set(Some(By::StandIn));
 }
@@ -377,17 +377,17 @@ impl Spot {
 
     /// For tests: the page `stamp` is so high here, somebody uses it, or it
     /// ends for good.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub fn says(&self, stamp: &str, across: i64, high: f64) {
         desk(|desk| desk.high(self.0, stamp, across, high, Instant::now()));
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub fn is_used(&self) {
         look(self.0, |look| look.used = Some(Instant::now()));
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub fn ends(&self) {
         look(self.0, |look| (0..2).for_each(|_| look.ended(Duration::ZERO)));
     }
@@ -425,7 +425,7 @@ pub fn want(want: Want) {
 }
 
 /// For tests: what the frame has.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 pub fn wanted() -> Vec<Want> {
     desk(|desk| std::mem::take(&mut desk.wants))
 }

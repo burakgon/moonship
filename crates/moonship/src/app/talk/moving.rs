@@ -219,7 +219,6 @@ mod tests {
     }
 
     /// The chat of a Terminal can be made by itself on Linux alone.
-    #[cfg(target_os = "linux")]
     mod drawn {
         use super::super::super::asking::tests::heard::{approval, hears, question, tells};
         use super::super::super::composer::Press;

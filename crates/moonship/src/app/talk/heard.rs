@@ -472,7 +472,6 @@ mod tests {
         assert_eq!((speech.due(now), speech.next(now + WAITS).as_deref()), (Some(WAITS), Some("12")));
     }
 
-    #[cfg(target_os = "linux")]
     mod drawn {
         use super::super::super::asking::tests::heard::hears;
         use super::super::super::stops::tests::drawn::{answered, with};

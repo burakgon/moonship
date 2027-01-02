@@ -259,7 +259,6 @@ mod tests {
 
     /// The box under a command that was opened is text like an answer: words of
     /// it are chosen, by the letter and by the word, and go to the clipboard.
-    #[cfg(target_os = "linux")]
     #[test]
     fn what_a_command_ran_and_printed_is_chosen_where_it_stands() {
         use crate::app::talk::feed::Body;
@@ -305,7 +304,6 @@ mod tests {
     }
 
     /// A chat can be made by itself on Linux alone.
-    #[cfg(target_os = "linux")]
     #[test]
     fn it_comes_once_the_choice_rests_and_goes_as_it_did_its_work() {
         use crate::app::talk::stops::tests::drawn::{answered, with};

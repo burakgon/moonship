@@ -1099,7 +1099,7 @@ impl Projects {
 
     /// What a computer answers to `projects list`, taken in as a window does;
     /// and whether it reads.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub(in crate::app) fn takes(&mut self, answer: &str) -> bool {
         decode(answer).map(|rows| self.take_in(rows)).is_some()
     }

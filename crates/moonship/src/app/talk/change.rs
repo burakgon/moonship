@@ -792,7 +792,6 @@ mod tests {
 
     /// The rest of a change is asked for where the program told only its
     /// beginning, and comes under what stands there.
-    #[cfg(target_os = "linux")]
     #[test]
     fn the_rest_of_a_change_is_asked_for_once_and_stands_in_place() {
         use super::super::asking::tests::heard::{chat, hears};

@@ -765,7 +765,6 @@ mod tests {
         assert_eq!(said(&first, &Opened::default())[1..6], ["Working for 1 m · 3 steps · 1 failed", LONG, "And the phone", "On both kinds", "Continued · 2 steps · 1 failed"]);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_press_opens_and_shuts_all_of_them() {
         use super::super::super::asking::tests::heard::{chat, hears};
@@ -784,7 +783,6 @@ mod tests {
     }
 
     /// What a search or What Ran goes to is in sight, wherever it lies.
-    #[cfg(target_os = "linux")]
     #[test]
     fn the_line_on_top_opens_and_shuts_what_followed_each_message_too() {
         use super::super::super::asking::tests::heard::{chat, hears};

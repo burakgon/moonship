@@ -839,7 +839,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod typed {
     use super::super::asking::tests::heard::{approval, chat, hears, refused, tells};
     use super::*;

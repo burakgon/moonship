@@ -567,7 +567,6 @@ mod tests {
     /// What a window kept of an answer to a Helper is no message while that
     /// still asks: it waits for its card, and is in the field once nobody asks
     /// it.
-    #[cfg(target_os = "linux")]
     #[test]
     fn words_kept_for_a_helper_wait_for_its_card() {
         use super::super::asking::tests::heard::{chat, hears};
@@ -625,7 +624,7 @@ mod tests {
 }
 
 /// What the next window finds of what was written under questions.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod reopened {
     use super::super::asking::tests::heard::chat;
     use super::super::composer::Composer;

@@ -816,7 +816,6 @@ pub(super) mod tests {
         assert_eq!(line("s3"), [(0, true)]);
     }
 
-    #[cfg(target_os = "linux")]
     mod drawn {
         use super::super::super::asking::tests::heard::hears;
         use super::super::super::long::{

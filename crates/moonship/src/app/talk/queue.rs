@@ -817,7 +817,7 @@ pub fn unquoted(words: &str) -> (String, usize) {
     (rest.join("\n"), quotes)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod held {
     use super::super::asking::tests::heard::{chat, hears};
     use super::*;
@@ -934,7 +934,6 @@ mod tests {
 
     /// All that waits goes as one message where the chat's program makes one
     /// of it, asked for once however often it is pressed; else one by one.
-    #[cfg(target_os = "linux")]
     #[test]
     fn all_that_waits_is_sent_as_one_message_where_the_program_can() {
         use super::super::asking::tests::heard::{chat, hears};

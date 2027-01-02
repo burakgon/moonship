@@ -798,7 +798,6 @@ pub(super) mod tests {
     }
 
     /// The chat of a Terminal can be made by itself on Linux alone.
-    #[cfg(target_os = "linux")]
     pub(in crate::app::talk) mod drawn {
         use super::super::super::asking::tests::heard::hears;
         use super::super::super::long::drawn::{chat, draw, frame};

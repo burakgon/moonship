@@ -576,7 +576,6 @@ mod tests {
 
     /// The form on a card as a window has it, whose `Waker` can be made by
     /// itself on Linux alone.
-    #[cfg(target_os = "linux")]
     mod heard {
         use super::super::super::asking::Pick;
         use super::super::super::asking::tests::heard::{chat, hears, refused, tells};

@@ -64,7 +64,7 @@ impl Awaited {
     }
 
     /// For tests: so long ago.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub fn ago(&mut self, by: Duration) {
         (self.since, self.asked) = (self.since - by, self.asked - by);
     }
@@ -112,12 +112,12 @@ impl Earlier {
     }
 
     /// For tests: a page is on its way under that key.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub fn awaits(&mut self, key: &str) {
         self.asked = Some(Awaited::new(key.to_owned(), Instant::now()));
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub fn awaited(&self) -> Option<&str> {
         self.asked.as_ref().map(|asked| asked.key.as_str())
     }
@@ -487,7 +487,6 @@ mod tests {
     }
 
     /// The chat of a Terminal can be made by itself on Linux alone.
-    #[cfg(target_os = "linux")]
     mod drawn {
         use super::super::super::asking::tests::heard::hears;
         use super::super::super::line::{Heard, Line};
@@ -626,7 +625,9 @@ mod tests {
                 ("nowhere", |_| {}),
             ];
             for (what, goes) in ways {
-                let (mut talk, _) = begun(900);
+                // So many that the end is far from the top in the letters of
+                // every system.
+                let (mut talk, _) = holding(900, if what == "nowhere" { 120 } else { 60 });
                 let stood = talk.top;
                 goes(&mut talk);
                 draw(&mut talk);
