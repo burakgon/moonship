@@ -371,9 +371,11 @@ impl Connection {
 
     /// Ends the Core of this computer that hangs. Its Keeper begins another,
     /// which has everything as the Keeper has it, and the programs in the
-    /// Terminals run on. What was tried is kept beside the reports of crashes.
-    /// The system makes one of a program that it is told to abort, and that has
-    /// in it where this one hangs; where it does not go by that it is ended.
+    /// Terminals run on. What was tried is kept beside the reports of crashes, on
+    /// a Mac with where it hangs. Elsewhere the system makes a report with that in
+    /// it of a program that it is told to abort; on a Mac it would say of each,
+    /// before all windows, that Moonship "quit unexpectedly". Where it does not go
+    /// by that it is ended.
     pub fn end_core(&self) {
         let yet = &self.0.not_yet;
         let mut state = yet.state();
@@ -387,11 +389,16 @@ impl Connection {
             let lives = || sys::process(pid).is_some_and(|process| process.started == started);
             if lives() && sys::arguments(pid).last().is_some_and(|last| last == "core") {
                 route.0.not_yet.tried(format!("its Core, process {pid}, is ended, as it does not answer"));
-                crate::crash::note("core-hung", pid, &route.details());
-                let _ = sys::signal_process(pid, sys::SIGABRT);
-                let until = Instant::now() + LEAVES;
-                while lives() && Instant::now() < until {
-                    std::thread::sleep(PAUSE);
+                let words = route.details();
+                #[cfg(target_os = "macos")]
+                let words = [words, crate::crash::stands(pid)].join("\n");
+                crate::crash::note("core-hung", pid, &words);
+                if cfg!(not(target_os = "macos")) {
+                    let _ = sys::signal_process(pid, sys::SIGABRT);
+                    let until = Instant::now() + LEAVES;
+                    while lives() && Instant::now() < until {
+                        std::thread::sleep(PAUSE);
+                    }
                 }
                 if lives() {
                     let _ = sys::signal_process(pid, sys::SIGKILL);

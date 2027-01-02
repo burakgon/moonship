@@ -1326,6 +1326,13 @@ pub fn utc_offset(at: u64) -> i64 {
     if told.is_null() { 0 } else { tm.gmtoff }
 }
 
+/// Ends this process at once, with `status`: nothing of it runs any more, what
+/// it registered for its end neither.
+pub fn leave(status: c_int) -> ! {
+    // SAFETY: _exit takes a number and does not come back.
+    unsafe { _exit(status) }
+}
+
 /// Reads the computer's time zone again, as it may have changed since this
 /// process started (a laptop that travelled).
 pub fn reread_time_zone() {

@@ -219,6 +219,11 @@ fn a_core_that_hangs_is_ended_by_a_press_and_the_next_has_all_that_runs() {
     for words in [SILENT, "asked it which version it is", &format!("its Core, process {core}, is ended, as it does not answer")] {
         assert!(report.contains(words), "{words:?} is not in:\n{report}");
     }
+    // On a Mac with where it stood, as far as the system said so in time, and
+    // nothing else of that is left.
+    let stood = || report.contains("Call graph:") && report.contains(&format!("(pid {core})")) || report.contains("macOS did not say in time where it hangs.");
+    assert!(!cfg!(target_os = "macos") || stood(), "{report}");
+    assert!(fs::read_dir(&logs).unwrap().all(|entry| entry.unwrap().path().extension().is_some_and(|ext| ext == "txt")));
 }
 
 #[test]

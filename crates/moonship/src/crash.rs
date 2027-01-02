@@ -31,27 +31,40 @@ const JUST: Duration = Duration::from_secs(60);
 /// What a shell says of a command that wrote to a reader that had gone:
 /// 128 and SIGPIPE's number.
 const READER_LEFT: i32 = 141;
+/// And of one that was aborted: 128 and SIGABRT's number.
+const ABORTED: i32 = 134;
 
 /// From now on, a panic of this process, `role` as what it is, writes a
 /// report before it goes on as it would. A command whose reader has had
 /// enough (`moonship agents --json | head`) only ends: that is no crash.
+///
+/// Of whatever aborts macOS says before all windows that "moonship quit
+/// unexpectedly", with Reopen below. Said of the Core, whose next one is there
+/// within a moment, or of an App that opens again, that is not true, and a press
+/// on it helps nobody. So where the report is there and something comes back by
+/// itself, the process leaves without that. An App that stays closed is the
+/// system's to tell of.
 pub fn report_panics(role: &'static str) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if role == "cli" && reader_left(said(info)) {
             std::process::exit(READER_LEFT);
         }
+        let (mut told, mut back) = (false, role != "app");
         if let Some(logs) = logs() {
             let before = last(&logs, role);
-            let _ = write(&logs, role, info);
+            told = write(&logs, role, info).is_ok();
             if let Some((bundle, since)) = RUNS.get()
                 && crate::app::plain::opens_again().unwrap_or_else(|| comes_back(since.elapsed(), before))
             {
                 let behind = !IN_FRONT.load(Ordering::Relaxed);
-                let _ = crate::again::helper(bundle, behind).arg(std::process::id().to_string()).arg(bundle).spawn();
+                back = crate::again::helper(bundle, behind).arg(std::process::id().to_string()).arg(bundle).spawn().is_ok();
             }
         }
         previous(info);
+        if told && back && cfg!(all(target_os = "macos", panic = "abort")) {
+            crate::sys::leave(ABORTED);
+        }
     }));
 }
 
@@ -111,6 +124,37 @@ pub fn note(role: &str, pid: crate::sys::Pid, words: &str) {
     if let Some(logs) = logs() {
         let _ = put(&logs, role, pid, words);
     }
+}
+
+/// How long the system has to say where a process stands.
+#[cfg(target_os = "macos")]
+const LOOKS_AT: Duration = Duration::from_secs(5);
+
+/// Where each thread of process `pid` stands, which does not answer any more, as
+/// the system sees it from outside. It looks for a second.
+#[cfg(target_os = "macos")]
+pub fn stands(pid: crate::sys::Pid) -> String {
+    let said = || {
+        let logs = logs()?;
+        std::fs::create_dir_all(&logs).ok()?;
+        let to = logs.join(format!("{pid}.stands"));
+        let none = std::process::Stdio::null;
+        let mut looks = std::process::Command::new("/usr/bin/sample");
+        let mut looks = looks.args([&pid.to_string(), "1", "-mayDie", "-file"]).arg(&to).stdin(none()).stdout(none()).stderr(none()).spawn().ok()?;
+        let until = Instant::now() + LOOKS_AT;
+        while looks.try_wait().is_ok_and(|ended| ended.is_none()) {
+            if Instant::now() >= until {
+                let _ = looks.kill();
+                let _ = looks.wait();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let says = std::fs::read_to_string(&to).ok();
+        let _ = std::fs::remove_file(&to);
+        says
+    };
+    said().unwrap_or_else(|| "macOS did not say in time where it hangs.".into())
 }
 
 /// Puts a report into `logs`, named by when it came, to the millisecond, so
