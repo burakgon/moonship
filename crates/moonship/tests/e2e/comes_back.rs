@@ -692,6 +692,28 @@ fn a_version_of_before_has_the_tabs_as_they_were_though_one_was_given_up() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A Keeper that was ended closes its lines one after the other, and with many
+/// Terminals that takes a while. Its Core has all its tabs by then still: it
+/// said that none wait, and who had asked was left without any.
+#[test]
+fn who_asks_for_the_tabs_as_their_keeper_ends_has_them_of_the_next_one() {
+    let ms = Moonship::new();
+    let (a, b) = (ms.open(&["cat"]), ms.open(&["cat"]));
+    ms.ok(&["join", &a, &b, "left"]);
+    ms.ok(&["layout"]);
+    let keeper = fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let signal = |how: &str| assert!(Command::new("kill").args([how, keeper.trim()]).status().unwrap().success());
+    // One that closes nothing for now.
+    signal("-STOP");
+    let asks = ms.command(&["restore"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    signal("-KILL");
+    let came = asks.wait_with_output().unwrap();
+    assert!(came.status.success());
+    assert_eq!(String::from_utf8_lossy(&came.stdout).lines().count(), 2, "{}", ms.ok(&["layout"]));
+    assert_eq!(ms.ok(&["restore"]), "");
+}
+
 #[test]
 fn a_state_disk_that_appears_after_startup_still_owns_its_tabs() {
     let ms = saved_pair();

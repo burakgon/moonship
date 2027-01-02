@@ -255,8 +255,33 @@ pub fn restore((argv, cwd, env): (Vec<String>, String, Vec<String>)) -> io::Resu
     let request = Request::Restore { argv, cwd, env };
     // A test that has the Core end in the middle of it looks at what one ask leaves.
     let once = cfg!(debug_assertions) && std::env::var_os("MOONSHIP_TEST_ASKS_ONCE").is_some();
-    if once || crate::bridge::selected().is_some() { ask(&request) } else { until_answered(|| ask(&request)) }
+    if once || crate::bridge::selected().is_some() {
+        return ask(&request);
+    }
+    until_answered(|| {
+        let mut core = local_connection(true)?.ok_or(io::ErrorKind::NotConnected)?;
+        let reply = exchange(&mut core, &request)?;
+        match &reply {
+            Reply::Restored { ids } if ids.is_empty() && ends_now(&mut core)? => Err(io::ErrorKind::UnexpectedEof.into()),
+            _ => Ok(reply),
+        }
+    })
 }
+
+/// Whether the Core at the other end of this line ends right after its answer.
+/// That of a Keeper that is just ending has all its tabs still, so that it has
+/// none to bring back, and the next one has every one of them.
+fn ends_now(core: &mut UnixStream) -> io::Result<bool> {
+    core.reads_within(Some(ENDS_WITHIN))?;
+    Ok(match io::Read::read(core, &mut [0]) {
+        Ok(read) => read == 0,
+        Err(e) => !matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut),
+    })
+}
+
+/// How long a Keeper that was ended takes until its Core hears of it: what a
+/// person waits for where no tab is to come back.
+const ENDS_WITHIN: Duration = Duration::from_millis(500);
 
 /// What `asks` comes to, which is done anew where the line to the Core broke. The
 /// Core of a Keeper that was just ended takes connections for a moment still, and
