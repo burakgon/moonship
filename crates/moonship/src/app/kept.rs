@@ -767,6 +767,7 @@ mod tests {
             ("window/drawn.rs", "a page that Moonship draws, for its browser"),
             ("window/copying.rs", "a file on its way to another computer"),
             ("window/computers.rs", "that a test holds the list back"),
+            ("sidebar.rs", "the same of the first list of a window"),
             ("sounds.rs", "a sound, where a command is told to put it"),
             ("welcome/bring.rs", "a theme of another program"),
             ("mcp_page/computer.rs", "what a test asked"),
