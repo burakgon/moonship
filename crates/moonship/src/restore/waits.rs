@@ -595,6 +595,26 @@ mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    /// As a home on a drive of another computer may be, which answers that it
+    /// flushes nothing, a folder as little as a file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_drive_that_flushes_nothing_at_a_word_keeps_the_next_tabs_and_lets_go_of_those_that_are_back() {
+        let path = lab("no-flush");
+        let done = std::thread::spawn(move || {
+            crate::sys::flushes_nothing();
+            write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
+            let next = super::write(&path, MINE, &path, &tabs(MINE, &[1, 2], &[(BEFORE, &[1, 3])]));
+            let waits = told(&path);
+            let back = super::write(&path, MINE, &path, &tabs(MINE, &[1, 2, 3], &[(BEFORE, &[1, 2, 3])])).map_err(|e| e.to_string());
+            let flushed = flush(&path, says_all).map_err(|e| e.to_string());
+            clear(&path);
+            (next.map_err(|e| e.to_string()), waits, back, flushed, beside_it(&path))
+        });
+        let there = ["restore", "restore.flushed"].map(String::from).to_vec();
+        assert_eq!(done.join().unwrap(), (Ok(()), vec![(50, vec![2])], Ok(()), Ok(()), there));
+    }
+
     /// The power goes as the next Keeper has written its first file, and nothing
     /// of that is on the disk but its name.
     #[test]

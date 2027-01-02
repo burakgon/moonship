@@ -399,7 +399,7 @@ pub(crate) fn flush_folder(path: &Path) -> io::Result<()> {
     if steps::took("flush", folder) {
         return Ok(());
     }
-    std::fs::File::open(folder)?.sync_all()
+    flushed(std::fs::File::open(folder)?.sync_all())
 }
 
 fn put(path: &Path, bytes: &[u8], place: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
