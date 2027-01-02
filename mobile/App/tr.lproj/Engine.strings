@@ -1812,7 +1812,7 @@
 "You gave %1$@ as the Moonship on %2$@. Update it there." = "%2$@ bilgisayarındaki Moonship olarak %1$@ yolunu vermiştiniz. Onu orada güncelleyin.";
 "Moonship %1$@ could not start on %2$@." = "Moonship %1$@, %2$@ bilgisayarında başlayamadı.";
 "The one before goes on there." = "Orada önceki sürüm çalışmaya devam ediyor.";
-"Moonship %1$@ is on %2$@ now, and the terminals there go on in another one, at %3$@." = "Moonship %1$@ artık %2$@ bilgisayarında, ama oradaki terminaller başka bir Moonship’te sürüyor: %3$@.";
+"Moonship %1$@ is on %2$@ now, and the terminals there go on in another one, at %3$@." = "Moonship %1$@ artık %2$@ bilgisayarında, ama oradaki Terminal’ler başka bir Moonship’te sürüyor: %3$@.";
 "Update that one there." = "Onu orada güncelleyin.";
 "There is no room for Moonship on %1$@. It needs %2$@." = "%1$@ bilgisayarında Moonship için yer yok. %2$@ gerekiyor.";
 "The connection to %@ broke on the way." = "%@ bilgisayarıyla bağlantı yarıda kesildi.";

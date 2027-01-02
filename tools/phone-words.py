@@ -17,6 +17,10 @@ look it up by itself, so it has a row of its own or stands in the row of the
 whole. Not read here: other words that begin small, which are parts of a
 sentence or an old protocol's, and one word alone.
 
+What the iPhone's package would be refused for (mobile/Scripts/translations.py)
+is said here too, before one is built: a Terminal in small letters, an ending
+on a place, and other places than the English has.
+
 The phones' own sentences are compared as well: what both say in the same
 English is the same in Turkish, on both and wherever it stands. Those that
 are rightly two stand in tools/phone-words-two.txt, each with why.
@@ -26,6 +30,7 @@ from collections import defaultdict
 from pathlib import Path
 import plistlib
 import re
+import runpy
 import sys
 import xml.etree.ElementTree as XML
 
@@ -35,6 +40,7 @@ ANDROID = HERE / "android/app/src/main/res/raw/engine_words.tsv"
 IPHONE = HERE / "mobile/App/tr.lproj/Engine.strings"
 SILENT = HERE / "tools/phone-words.txt"
 TWO = HERE / "tools/phone-words-two.txt"
+PACKED = HERE / "mobile/Scripts/translations.py"
 OWN_ANDROID = HERE / "android/app/src/main/res"
 OWN_IPHONE = HERE / "mobile/App"
 
@@ -207,6 +213,18 @@ def iphone():
     return rows
 
 
+def refused():
+    """The Turkish that the iPhone's package would be refused for."""
+    rules = runpy.run_path(str(PACKED), run_name="rules")
+    for english, turkish in re.findall(r'^"((?:[^"\\]|\\.)*)" = "((?:[^"\\]|\\.)*)";$', IPHONE.read_text(encoding="utf-8"), re.M):
+        if rules["SMALL"].search(turkish):
+            yield f"{turkish}\n      has a Terminal in small letters"
+        if rules["ENDED"].search(turkish):
+            yield f"{turkish}\n      has an ending on a place"
+        if not turkish.strip() or rules["fields"](english) != rules["fields"](turkish):
+            yield f"{english}\n      has other places in Turkish: {turkish}"
+
+
 def silent():
     """The files and the sentences no phone is told, and the files among them it is told all the same."""
     files, told, left = [], set(), set()
@@ -340,11 +358,15 @@ def main():
         print("The same English has more than one Turkish. Choose one for both phones, or give it a line in")
         print(f"{TWO.relative_to(HERE)} with why it is rightly two:")
         print("\n".join("  " + line for line in own))
+    badly = list(refused())
+    if badly:
+        print("The iPhone's package would be refused for these. Mend them in both tables:")
+        print("\n".join("  " + line for line in badly))
     unfound = numbered()
     if unfound:
         print("The iPhone does not find these: write %@ in the key, and the numbers (%1$@) in the Turkish alone:")
         print("\n".join("  " + key for key in unfound))
-    if apart or TWICE or missing or own or unfound:
+    if apart or TWICE or missing or own or badly or unfound:
         raise SystemExit(1)
     print(f"Turkish • {len(ours)} rows, the same on both phones, and none missing; their own sentences alike")
 
