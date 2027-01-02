@@ -486,7 +486,6 @@ mod tests {
         assert!(said >= Style::Note.wide(FAILED) && (left - (720. - at - wide)).abs() < 0.01);
     }
 
-    /// The chat of a Terminal can be made by itself on Linux alone.
     mod drawn {
         use super::super::super::asking::tests::heard::hears;
         use super::super::super::line::{Heard, Line};

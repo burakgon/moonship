@@ -1350,8 +1350,7 @@ mod tests {
         }
     }
 
-    /// The card as a window has it, whose `Waker` can be made by itself on
-    /// Linux alone.
+    /// The card as a window has it.
     mod heard {
         use super::super::super::asking::tests::heard::{chat, hears, question, tells};
         use super::super::super::view::Want;

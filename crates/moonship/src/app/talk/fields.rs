@@ -574,8 +574,7 @@ mod tests {
         assert_eq!(answers(&told).unwrap().text(), r#"{"name":["Orbit"],"on":["no"],"tags":["b"],"count":["3"],"of":["the long way round"]}"#);
     }
 
-    /// The form on a card as a window has it, whose `Waker` can be made by
-    /// itself on Linux alone.
+    /// The form on a card as a window has it.
     mod heard {
         use super::super::super::asking::Pick;
         use super::super::super::asking::tests::heard::{chat, hears, refused, tells};

@@ -357,7 +357,6 @@ mod tests {
     }
 }
 
-/// The chat of a Terminal can be made by itself on Linux alone.
 #[cfg(test)]
 mod drawn {
     use super::*;

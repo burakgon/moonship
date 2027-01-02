@@ -1789,8 +1789,7 @@ pub(super) mod tests {
         assert_eq!(rows("a.yml", "--- a/a.yml\n+++ /dev/null\n@@ -1 +0,0 @@\n----\n"), ["a.yml", "− ---"]);
     }
 
-    /// A chat that hears its program's lines as a window does. A `Waker` can
-    /// be made by itself on Linux alone.
+    /// A chat that hears its program's lines as a window does.
     pub(in crate::app::talk) mod heard {
         use super::super::super::answers::MOVED;
         use super::super::super::composer::Editing;

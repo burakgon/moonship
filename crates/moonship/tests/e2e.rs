@@ -10933,7 +10933,6 @@ fn an_agent_that_came_back_has_its_name_before_it_tells_a_word_and_takes_it_alon
 /// The sh that waits for an agent which came back collects it a moment after
 /// it ended: looked at in between, it is gone all the same.
 #[test]
-#[cfg(target_os = "linux")]
 fn an_agent_that_came_back_is_gone_before_the_sh_that_waits_has_collected_it() {
     let ms = Moonship::with_agents();
     let works = r"printf '\033]7501;state=working:app=claude-code\033\\'; echo pid $$ of $PPID; read line";

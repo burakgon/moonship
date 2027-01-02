@@ -303,7 +303,6 @@ mod tests {
         assert!(talk.copied().is_none());
     }
 
-    /// A chat can be made by itself on Linux alone.
     #[test]
     fn it_comes_once_the_choice_rests_and_goes_as_it_did_its_work() {
         use crate::app::talk::stops::tests::drawn::{answered, with};

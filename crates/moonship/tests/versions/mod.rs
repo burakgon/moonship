@@ -810,5 +810,4 @@ fn a_core_of_before_that_could_not_run_an_update_is_not_asked_to_open_one() {
     assert!(!runs(&ms).iter().any(|line| line.contains(" update")), "{:?}", runs(&ms));
 }
 
-#[cfg(target_os = "linux")]
 mod kept;
