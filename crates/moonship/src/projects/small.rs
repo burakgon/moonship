@@ -124,7 +124,10 @@ fn put_aside(store: &Store) -> Result<Option<std::path::PathBuf>, String> {
     if !damaged(held(store)) {
         return Ok(None);
     }
-    store.change(|_| true, |bytes| Ok(if damaged(text_of(store.path(), bytes)) { (New::Gone, Some(store.aside()?)) } else { (New::Same, None) }))
+    // A link stays, and what it leads to says nothing: one that led to nothing
+    // would be taken for one to a disk that is away, and refused for good.
+    let anew = || if store.path().is_symlink() { New::Bytes(b"{}\n".to_vec()) } else { New::Gone };
+    store.change(|_| true, |bytes| Ok(if damaged(text_of(store.path(), bytes)) { (anew(), Some(store.aside()?)) } else { (New::Same, None) }))
 }
 
 /// What the folder `of`, which may be in one that moved, was called before.
@@ -327,6 +330,25 @@ mod tests {
                 assert!(!file.exists() && std::fs::read_to_string(lab.join(format!("state/restore.actions.aside-{}", n + 1))).unwrap() == *held);
                 assert!(mend().is_none(), "once");
             }
+        });
+    }
+
+    /// A person keeps it in a folder of their own: a link to nothing is refused
+    /// as one to a disk that is away, and nothing would be changed there again.
+    #[test]
+    fn one_that_a_link_leads_to_begins_anew_where_it_is() {
+        apart(module_path!(), "one_that_a_link_leads_to_begins_anew_where_it_is", |lab| {
+            let (file, theirs) = (lab.join("state/restore.actions"), lab.join("theirs/actions"));
+            [&file, &theirs].iter().for_each(|path| std::fs::create_dir_all(path.parent().unwrap()).unwrap());
+            std::fs::write(&theirs, "[]").unwrap();
+            std::os::unix::fs::symlink(&theirs, &file).unwrap();
+            assert!(mend().is_some() && mend().is_none(), "once");
+            assert_eq!(std::fs::read_to_string(lab.join("theirs/actions.aside-1")).unwrap(), "[]");
+            change(".actions", None, rows, text, |all| {
+                all.insert("/w/a".into(), "A".into());
+                Ok(())
+            }).unwrap();
+            assert!(file.is_symlink() && rows(&std::fs::read_to_string(&theirs).unwrap()).len() == 1);
         });
     }
 
