@@ -960,6 +960,11 @@ impl Keeper {
         let envp = env.iter().map(|e| CString::new(e.as_str())).collect::<Result<Vec<_>, _>>()?;
         let cwd = CString::new(cwd)?;
         let size = sys::Winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+        // A test has the system refuse one more than so many.
+        #[cfg(debug_assertions)]
+        if std::env::var("MOONSHIP_TEST_TERMINALS").ok().and_then(|most| most.parse().ok()).is_some_and(|most: usize| self.terminals.len() >= most) {
+            return Err(io::Error::from_raw_os_error(if cfg!(target_os = "macos") { sys::ENXIO } else { sys::ENOSPC }));
+        }
         let room = (0..ROOM).map(|_| File::open("/dev/null")).collect::<io::Result<Vec<File>>>()?;
         let spawned = sys::spawn_in_pty(&program, &argv, &envp, Some(&cwd), size)?;
         drop(room);

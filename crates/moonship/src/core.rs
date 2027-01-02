@@ -2543,8 +2543,10 @@ impl Core {
                 if let Some(t) = self.terminals.get_mut(&id) {
                     t.pid = pid;
                 }
+                self.opened_of_before();
             }
             ToCore::OpenFailed { id, reason } => {
+                let reason = why_not_opened(&reason);
                 if self.did_not_open(id, &reason) || self.not_back(id, &reason) {
                     return;
                 }
@@ -3645,6 +3647,18 @@ fn speaking(records: &[vt::Record]) -> Option<&vt::Record> {
 /// conversation of another Terminal stands there, which that one tells of.
 fn speaks<'a>(id: u32, t: &'a Terminal, layout: &Layout) -> Option<&'a vt::Record> {
     speaking(t.screen.records()).filter(|_| layout.anothers(id).is_none())
+}
+
+/// Why a Terminal did not open, in words a person can do something with. The
+/// Keeper tells it as the system does, by a number, and one of before too.
+fn why_not_opened(reason: &str) -> String {
+    let number = reason.rsplit_once("(os error ").and_then(|(_, rest)| rest.strip_suffix(')')?.parse().ok());
+    match number {
+        Some(sys::ENXIO | sys::ENOSPC) => "This computer has no Terminal left to give: programs have all of them open. Close some, here or in other programs.".into(),
+        Some(sys::EAGAIN | sys::ENOMEM) => "This computer has no room for another program. End some that you do not need.".into(),
+        Some(sys::EMFILE | sys::ENFILE) => "Programs have as many files open as this computer allows. End some that you do not need.".into(),
+        _ => reason.to_owned(),
+    }
 }
 
 /// How many commands the Agent of this record left running as it ended its

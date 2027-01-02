@@ -62,6 +62,8 @@ So it is with what Moonship keeps beside them: your computers and your phones wi
 
 As a Mac goes down it ends your agents first, and Moonship some seconds after them. The system says so before it ends the first one, and from then on Moonship notes nothing: each agent is back in its conversation after the restart as you left it, and a chat says that the restart cut it off, not that its agent failed.
 
+Where your computer has no terminal left for all of them, as a Mac gives 511 to all programs together, those that have none wait: Moonship says how many and why, an agent sleeps in its place until Return wakes it, and the others come back the next time Moonship opens.
+
 Nothing that was over before rings once more for that it is back. What you had not read yet waits to be read as it did, and is as old as it was. What the restart cut off stands in the list as that, without a sound.
 
 What an agent had at work in the background, its sub-agents and commands, ends with its program, whatever ends that. The chat of Claude Code names each of them, says whether the computer restarted or its Terminal was closed, and **Continue** has it go on with them.
@@ -94,6 +96,8 @@ Where the list of projects does not come, or cannot be read, the reason stands a
 ### When Moonship ends as it opens
 
 If Moonship ends by an error while it opens, it opens again by itself. If it ends twice in a row like that, something that it opens with is the cause, and the third time it opens with the list alone: no session in front, no other window, no browser, and no other computer until you look for them. Its middle says so. Nothing is lost by that, and what runs goes on, also for your phones.
+
+Where that one ends as well, something in the list itself is the cause, as a name in letters that your system cannot draw. The next one draws plain letters alone, with a dot for each other sign. The names stay as they are.
 
 Press a session in the list to work in it. **Open as Before** opens Moonship anew with everything, and so does the next time you open it. **Copy Details** copies what Moonship noted as it ended.
 

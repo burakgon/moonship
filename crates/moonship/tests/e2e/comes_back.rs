@@ -335,6 +335,48 @@ fn before_report(handoff: bool) {
     assert!(next[0].contains(CONVERSATION), "still on disk after change of Core: {after}, next boot: {next:?}");
 }
 
+/// As where a program that runs wild has every Terminal of the computer open, or a
+/// person more tabs than it has. A shell for which none opened stood there as a tab
+/// that is over, and was nowhere any more once the Core began anew.
+#[test]
+fn tabs_that_the_computer_has_no_terminal_for_wait_until_it_has() {
+    let ms = Moonship::with_agents();
+    let (first, second, third) = (ms.open(&["cat"]), ms.open(&["cat"]), ms.open(&["cat"]));
+    ms.ok(&["join", &first, &second, "left"]);
+    for (id, name) in [(&first, "the first"), (&second, "beside it"), (&third, "the last")] {
+        ms.ok(&["rename", id, name]);
+    }
+    let agent = ms.open(&["claude"]);
+    ms.wait_for_screen(&agent, |rows| rows.iter().any(|line| line.starts_with("reported")));
+    assert!(comes(|| [CONVERSATION, "the last"].iter().all(|word| kept_of(&ms).contains(word))));
+    ms.reboot();
+    let out = ms.command(&["restore"]).env("MOONSHIP_TEST_TERMINALS", "1").output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    // The agent sleeps in its place and says why, and the two others wait.
+    let told = || ms.ok(&["list", "notifications", "--json"]);
+    let one_is_back = || {
+        let all = ms.ok(&["layout"]);
+        assert!(comes(|| ms.ok(&["layout"]).matches("tab ").count() == 2 && told().contains("2 tabs are not back yet")), "{all}{}", told());
+        assert!(told().contains("This computer has no Terminal left to give") && told().matches("not back yet").count() == 1, "{}", told());
+    };
+    one_is_back();
+    // One that is opened now says so too, in words.
+    let none = ms.open(&["cat"]);
+    ms.wait_for_screen(&none, |rows| rows.concat().contains("moonship: This computer has no Terminal left to give"));
+    ms.ok(&["close", &none]);
+    let sleeps = ms.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")).any(|id| asleep::state(&ms, id)[0] == "asleep");
+    assert!(sleeps && kept_of(&ms).contains("the first") && !kept_of(&ms).contains("the last"), "{}", ms.ok(&["layout"]));
+    ms.crash_core();
+    one_is_back();
+    // It is asked again and there is none still.
+    ms.ok(&["restore"]);
+    one_is_back();
+    ms.reboot();
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 4, "{}", ms.ok(&["layout"]));
+    assert!(comes(|| ["the first", "beside it", "the last", CONVERSATION].iter().all(|name| kept_of(&ms).contains(name))), "{}", ms.ok(&["layout"]));
+    assert!(comes(|| !told().contains("not back yet") && fs::read_dir(ms.dir.join("state/restore.waits")).map_or(true, |all| all.count() == 0)), "{}", told());
+}
+
 /// As from a phone, before a window asks for the tabs: the conversation is open
 /// by then, and a second agent in it would write into the words of the first.
 #[test]

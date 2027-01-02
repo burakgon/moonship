@@ -74,9 +74,14 @@ class Other(Exception):
     """Something is not as it was."""
 
 
+def most(at_once):
+    """How many Terminals one computer may have: a Mac gives 511 to all programs together."""
+    return int(sp.run(["sysctl", "-n", "kern.tty.ptmx_max"], stdout=sp.PIPE).stdout) * 3 // 4 // at_once if sys.platform == "darwin" else 1000
+
+
 class Computer:
-    def __init__(self, number, moonship, seed, damages):
-        self.number, self.seed, self.damages = number, seed, damages
+    def __init__(self, number, moonship, seed, damages, most):
+        self.number, self.seed, self.damages, self.most = number, seed, damages, most
         self.dice = random.Random(seed)
         self.at = Path(tempfile.mkdtemp(prefix=f"ms-soak-{number}-", dir="/tmp")).resolve()
         self.home, self.done, self.past, self.rounds, self.failed = self.at / "home", [], [], 0, {}
@@ -754,6 +759,8 @@ class Computer:
             raise Other(f"after {said}:\n" + "\n".join(other) + told + self.screens(was, now))
 
     def round(self):
+        while sum(line.startswith("helper ") for line in (self.ms("layout") or "").splitlines()) + len(self.terminals()) > self.most:
+            self.do_close()
         for _ in range(self.dice.choice([0, 1, 2, 3, 5, 8])):
             self.act()
         # What a program wrote of itself is heard a moment later.
@@ -803,7 +810,7 @@ def main():
 
     def one(number):
         try:
-            computer = Computer(number, asked.moonship.resolve(strict=True), seed + number, asked.damage)
+            computer = Computer(number, asked.moonship.resolve(strict=True), seed + number, asked.damage, most(asked.at_once))
         except Exception:
             with lock:
                 fell.append(number)

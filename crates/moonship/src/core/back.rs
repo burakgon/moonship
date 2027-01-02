@@ -58,9 +58,14 @@ pub(super) struct Back {
     /// The file does not say so yet, or not which were tried in vain, as on a
     /// full disk.
     unsaid: bool,
-    /// Those that are on their way, each with its number here: until all that
-    /// was theirs is written under that, they wait where they were.
+    /// Those that are on their way, each with its number here: until they are
+    /// open, and all that was theirs is written under that, they wait where they
+    /// were.
     plan: restore::Each,
+    /// Why those wait that did not come back as the others did.
+    waiting: Vec<String>,
+    /// Those of them that no Terminal could be opened for: not told yet.
+    unopened: bool,
     /// How often one was tried to be brought back and was not.
     tried: restore::Each,
     /// Since when some are on their way.
@@ -398,16 +403,22 @@ impl Core {
         }
     }
 
-    /// Those on their way are back once all that was theirs is written here:
-    /// what is not, the next Core would have to take in again. It is looked
-    /// again until they are.
+    /// Those on their way are back once the Keeper has them open and all that
+    /// was theirs is written here: what is not, the next Core would have to take
+    /// in again. It is looked again until they are.
     fn arrive(&mut self) {
         let since = *self.back.since.get_or_insert_with(Instant::now);
+        let opens = |t: &Terminal| t.pid == 0 && t.rest.sleeper.is_none();
         if !self.list.unwritten() || self.list.shut() && since.elapsed() >= AT_MOST {
             let terminals = &self.terminals;
-            let (waits, came): (BTreeMap<Was, u32>, BTreeMap<Was, u32>) = std::mem::take(&mut self.back.plan).into_iter().partition(|(_, new)| terminals.get(new).is_some_and(|t| !t.rest.is_kept()));
+            let (waits, came): (BTreeMap<Was, u32>, BTreeMap<Was, u32>) = std::mem::take(&mut self.back.plan).into_iter().partition(|(_, new)| terminals.get(new).is_some_and(|t| !t.rest.is_kept() || opens(t)));
             self.back.plan = waits;
             self.back.takes(came.into_keys());
+        }
+        if self.back.unopened && !self.back.plan.values().filter_map(|new| self.terminals.get(new)).any(opens) {
+            self.back.unopened = false;
+            let (waiting, waits) = (self.back.waiting.clone(), self.see_waits());
+            self.tell_waiting(&waiting, &waits, &[]);
         }
         if self.back.plan.is_empty() {
             self.back.since = None;
@@ -799,6 +810,7 @@ impl Core {
         }
         self.leave_empty();
         self.tell_waiting(&waiting, &waits, &damaged);
+        self.back.waiting = waiting;
         Reply::Restored { ids }
     }
 
@@ -917,10 +929,33 @@ impl Core {
         self.restore_changed = true;
     }
 
+    /// The Keeper has one more open. What came back is kept from now on.
+    pub(super) fn opened_of_before(&mut self) {
+        self.restore_changed |= !self.back.plan.is_empty();
+    }
+
     /// What was to run in Terminal `id`, which came back, could not be started,
-    /// for `reason`: its agent sleeps there instead and says so. False where
-    /// nothing came back there, or none that sleeps.
+    /// for `reason`: its agent sleeps there instead and says so. What cannot
+    /// sleep, as a shell or a chat, waits on where it was: a tab without a
+    /// Terminal would be gone with this Core. False where nothing came back
+    /// there.
     pub(super) fn not_back(&mut self, id: u32, reason: &str) -> bool {
+        if self.sleeps_instead(id, reason) {
+            return true;
+        }
+        let Some(was) = self.back.plan.iter().find(|(_, new)| **new == id).map(|(was, _)| *was) else { return false };
+        self.back.plan.remove(&was);
+        self.back.waiting.push(reason.to_owned());
+        self.back.unopened = true;
+        // What is without a project stays in the list for it.
+        self.see_waits();
+        self.list.notices.wait_on(id);
+        self.close(id);
+        self.keep_layout();
+        true
+    }
+
+    fn sleeps_instead(&mut self, id: u32, reason: &str) -> bool {
         let Some(Returned { resume, .. }) = self.returned.get(&id).cloned() else { return false };
         let Some(command) = resume::trusted(&resume.argv) else { return false };
         let folder = [&resume.cwd, &resume.folder].into_iter().find(|folder| !folder.is_empty()).cloned().or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
@@ -937,9 +972,14 @@ impl Core {
         self.list.notices.take_back(WAITING);
         let lost = self.restore_path.as_deref().and_then(|path| waits::give_up(path, damaged).pop()).map(|kept| lost(&kept));
         let part = waits.sessions.iter().any(|session| !session.lives && !session.saved.whole).then(partly);
-        for new in [lost.or(part), told(waiting, &waits.unread)].into_iter().flatten() {
+        let told: Vec<New> = [lost.or(part), told(waiting, &waits.unread)].into_iter().flatten().collect();
+        for new in &told {
             eprintln!("moonship: {}. {}", new.title, new.body);
-            self.list.notices.post(new, String::new(), false, seconds());
+            self.list.notices.post(new.clone(), String::new(), false, seconds());
+        }
+        // Nobody else tells it, should this Core end now.
+        if !told.is_empty() {
+            self.list.settle();
         }
     }
 
@@ -1044,6 +1084,18 @@ mod tests {
         let other = session(60, true, &[(1, "claude@work", 7)]);
         assert!(not_back(&[first.clone(), other.clone()], &[]).is_empty());
         assert_eq!(not_back(&[first, other], &[("claude@work", 7)]), [(60, 1)]);
+    }
+
+    /// As the Keeper tells it, which says what the system said.
+    #[test]
+    fn why_a_terminal_did_not_open_is_said_in_words() {
+        for (number, words) in [(sys::ENXIO, "no Terminal left"), (sys::ENOSPC, "no Terminal left"), (sys::EAGAIN, "another program"), (sys::ENOMEM, "another program"), (sys::EMFILE, "as many files"), (sys::ENFILE, "as many files")] {
+            let said = why_not_opened(&io::Error::from_raw_os_error(number).to_string());
+            assert!(said.contains(words) && !said.contains("os error"), "{number}: {said}");
+        }
+        for other in ["Permission denied (os error 13)", "nul byte found in provided data at position: 3", ""] {
+            assert_eq!(why_not_opened(other), other);
+        }
     }
 
     /// An agent may be set up, or started with words of its own.

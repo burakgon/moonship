@@ -3113,6 +3113,11 @@ The file that has them was damaged. What could be read of it is back.	Onları tu
 1 tab is not back yet	1 sekme henüz geri gelmedi
 %s tabs are not back yet	%s sekme henüz geri gelmedi
 Nothing of it is lost: Moonship tries again the next time it opens.	Hiçbiri kaybolmadı: Moonship bir sonraki açılışında yeniden dener.
+This computer has no Terminal left to give: programs have all of them open.	Bu bilgisayarda açılacak Terminal kalmadı: hepsini programlar açık tutuyor.
+Close some, here or in other programs.	Burada ya da başka programlarda birkaçını kapatın.
+This computer has no room for another program.	Bu bilgisayarda bir program için daha yer yok.
+End some that you do not need.	İhtiyacınız olmayanlardan birkaçını sonlandırın.
+Programs have as many files open as this computer allows.	Programlar bu bilgisayarın izin verdiği kadar dosyayı açık tutuyor.
 Moonship ended each time it opened it.	Moonship onu her açtığında kapandı.
 What was kept of the agent that sleeps there cannot be read now.	Orada uyuyan ajanın saklanmış ekranı ve konuşması şu an okunamıyor.
 What runs goes on, but after a restart the tabs opened since would be missing.	Çalışanlar sürer, ama yeniden başlatınca bu andan sonra açılan sekmeler eksik olur.

@@ -416,6 +416,18 @@ impl Notices {
         }
     }
 
+    /// Terminal `id`, which a Restore opened, waits again to be brought back:
+    /// what is said of it belongs to none until it is.
+    pub fn wait_on(&mut self, id: u32) {
+        let mut any = false;
+        for notice in self.list.iter_mut().filter(|notice| notice.terminal == id) {
+            (notice.terminal, any) = (0, true);
+        }
+        if any {
+            self.changed();
+        }
+    }
+
     /// Where they are kept: beside Restore's file.
     pub fn path() -> Option<PathBuf> {
         crate::restore::path().map(|path| path.with_file_name("notifications"))

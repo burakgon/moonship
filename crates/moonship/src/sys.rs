@@ -123,8 +123,14 @@ pub const NOTE_EXITSTATUS: u32 = 0x0400_0000;
 
 pub const ESRCH: c_int = 3;
 /// The computer, or this process, has as many files open as it may.
-const ENFILE: c_int = 23;
-const EMFILE: c_int = 24;
+pub const ENFILE: c_int = 23;
+pub const EMFILE: c_int = 24;
+/// No Terminal is left to open, as a Mac says it and as Linux does.
+pub const ENXIO: c_int = 6;
+pub const ENOSPC: c_int = 28;
+/// And no room for another process.
+pub const EAGAIN: c_int = if cfg!(target_os = "macos") { 35 } else { 11 };
+pub const ENOMEM: c_int = 12;
 /// And no memory for what goes through a socket.
 const ENOBUFS: c_int = if cfg!(target_os = "macos") { 55 } else { 105 };
 pub const SIGHUP: c_int = 1;
