@@ -468,6 +468,14 @@ fn files_that_stand_in_the_field_alone_outlive_a_moment_in_which_they_cannot_be_
             drop(t);
             assert_eq!(files(&Talk::open_then(&chat, |_| ()).unwrap()), 1);
         }
+        // So does another picture, and the one that is there is there once.
+        let other = J::obj().with("path", "/work/other.png").with("name", "other.png").with("type", "image/png");
+        for _ in 0..2 {
+            let mut t = unread_for_a_moment(&path, || Talk::open_then(&chat, |_| ()).unwrap());
+            assert!(ask(&mut t, &mut d, &one("c", "Look at this").with("files", J::Arr(vec![other.clone()])).text()).flag("ok"));
+            let paths: Vec<_> = t.draft.as_ref().unwrap().arr("files").iter().filter_map(|file| file.str("path").map(str::to_owned)).collect();
+            assert_eq!(paths, ["/work/pasted.png", "/work/other.png"]);
+        }
     });
 }
 

@@ -565,12 +565,14 @@ fn has_something(draft: &J) -> bool {
 }
 
 /// Two drafts for one field as one: what stood there first, then the other, an
-/// empty line between their words.
+/// empty line between their words. Where they say the same it is said once, with
+/// the files of both.
 fn joined(first: &J, then: &J) -> J {
     let words = |draft: &J| draft.str("text").unwrap_or_default().trim().to_owned();
     if words(first) == words(then) && first.arr("quotes") == then.arr("quotes") {
-        let files = first.get("files").filter(|_| then.arr("files").is_empty());
-        return files.into_iter().fold(then.clone(), |then, files| then.with("files", files.clone()));
+        let there = |file: &&J| then.arr("files").iter().any(|one| one == *file || one.str("path").is_some() && one.str("path") == file.str("path"));
+        let more: Vec<J> = first.arr("files").iter().filter(|file| !there(file)).chain(then.arr("files")).cloned().collect();
+        return if more.is_empty() { then.clone() } else { then.clone().with("files", J::Arr(more)) };
     }
     let both = crate::app::talk::chips::together(first, then);
     both.members().iter().fold(then.clone(), |joined, (key, value)| joined.with(key, value.clone()))
