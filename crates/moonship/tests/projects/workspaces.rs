@@ -28,9 +28,11 @@ fn names_and_shared_workspaces_are_kept_beside_the_catalog_earlier_versions_read
     // Without that file, and the copy that would be taken in its place, this is
     // what an earlier version sees and changes.
     let away = host.0.join("state/away");
-    std::fs::rename(&beside, &away).unwrap();
-    std::fs::remove_file(beside.with_extension("names.flushed")).unwrap();
-    host.ok(&["handoff"]);
+    // A Core that runs writes again what is gone under it.
+    host.next_core_finds(|| {
+        std::fs::rename(&beside, &away).unwrap();
+        std::fs::remove_file(beside.with_extension("names.flushed")).unwrap();
+    });
     let old = host.ok(&["projects", "list"]);
     assert_eq!(old.matches(r#""folder":"#).count(), 2, "{old}");
     assert!(old.contains(r#""name":"ms/sidebar-review""#) && !old.contains("Reading list"), "{old}");
@@ -40,8 +42,7 @@ fn names_and_shared_workspaces_are_kept_beside_the_catalog_earlier_versions_read
     host.ok(&["projects", "add", added.to_str().unwrap()]);
     assert!(!beside.exists(), "nothing to keep there");
 
-    std::fs::rename(&away, &beside).unwrap();
-    host.ok(&["handoff"]);
+    host.next_core_finds(|| std::fs::rename(&away, &beside).unwrap());
     let after = host.ok(&["projects", "list"]);
     assert_eq!((named(&after, "Sidebar review"), named(&after, "Reading list")), (&*review, &*reading));
     assert!(after.contains(r#""project":"Atlas""#), "{after}");

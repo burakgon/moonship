@@ -91,6 +91,18 @@ impl Host {
         String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
     }
 
+    /// Ends the Core, and has the next one find the files as `does` leaves
+    /// them: one that runs looks at them too, and writes what is gone again.
+    fn next_core_finds(&self, does: impl FnOnce()) {
+        let pid = || std::fs::read_to_string(self.0.join("r/core.pid")).unwrap_or_default().trim().to_owned();
+        let core = pid();
+        let signal = |signal: &str| assert!(Command::new("kill").args([signal, &core]).status().unwrap().success());
+        signal("-STOP");
+        does();
+        signal("-KILL");
+        until(|| !pid().is_empty() && pid() != core);
+    }
+
     /// Keeps a person's Allow of the repository `repo`'s own Git programs,
     /// as they are now, the way the window keeps it: no command line
     /// allows them, and what is kept is a plain file of the person's.
