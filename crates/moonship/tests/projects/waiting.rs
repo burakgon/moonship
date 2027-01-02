@@ -401,6 +401,22 @@ fn a_start_that_waits_is_there_again_though_its_program_of_before_still_ends() {
     assert!(state(&shown(&host, the_chat(&host))).contains(r#""held":"clone""#));
 }
 
+/// What was kept of its order is damaged, and never reads again. The conversation
+/// is there all the same, with what was written in it, and nothing of that goes
+/// to an agent without a word of its person.
+#[test]
+fn a_chat_is_there_again_though_the_order_of_its_start_is_damaged() {
+    let host = at_the_gate();
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&host.0.join("gum"), &start("chat:claude", "Read the README", ""))]);
+    Talker::at(&host, integer(&said, "terminal"), "This Mac").0.sends("Then run the tests");
+    host.ok(&["shutdown"]);
+    fs::write(host.0.join("state/restore.projects.begun").join(key(1)), "").unwrap();
+    host.ok(&["restore"]);
+    let shown = shown(&host, the_chat(&host));
+    assert!(shown.contains("Read the README") && shown.contains("Then run the tests"), "{shown}");
+    assert!(!host.0.join("claude.log").exists());
+}
+
 /// The Terminal of the one chat there is, whatever its number is by now.
 #[track_caller]
 fn the_chat(host: &Host) -> u64 {

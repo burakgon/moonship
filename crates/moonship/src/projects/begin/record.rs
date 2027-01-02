@@ -8,7 +8,7 @@
 use super::super::small;
 use crate::chat::journal;
 use crate::chat::js::J;
-use crate::store::{Store, Trouble};
+use crate::store::{Store, Trouble, Why};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -91,6 +91,11 @@ impl Record {
         let Some(bytes) = Store::new(&path).at_most(4 << 20).read()? else { return Ok(None) };
         let j = std::str::from_utf8(&bytes).ok().and_then(J::parse).filter(|j| j.str("key") == Some(key));
         j.map(|j| Some(Record { key: key.to_owned(), j })).ok_or_else(|| small::strange(&path, small::NOT_OURS))
+    }
+
+    /// As `known`, where one that is damaged is none: it never reads again.
+    pub fn whole(key: &str) -> Result<Option<Record>, Trouble> {
+        Self::known(key).or_else(|trouble| if trouble.why == Why::Unread(small::NOT_OURS.into()) { Ok(None) } else { Err(trouble) })
     }
 
     /// On the disk before anything that it says is done.

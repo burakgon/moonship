@@ -61,12 +61,14 @@ pub(crate) fn seat(key: &str) -> Option<Seat> {
 
 /// What the program of the start `key` is told as it begins, or begins again:
 /// none where nothing waits there any more. An error where that cannot be read
-/// now: its agent would begin where a clone goes on, or unasked.
+/// now: its agent would begin where a clone goes on, or unasked. Where it is
+/// damaged for good its conversation goes on as any other: what waits in that
+/// is held then, until its person says that it goes.
 pub(crate) fn waiting(key: &str) -> Result<Option<Waiting>, String> {
-    let Some(record) = Record::known(key)?.filter(|record| record.step() == step::COMING && !record.str("chat").is_empty()) else { return Ok(None) };
+    let Some(record) = Record::whole(key)?.filter(|record| record.step() == step::COMING && !record.str("chat").is_empty()) else { return Ok(None) };
     let Some(order) = Order::parse(record.str("order")).ok().filter(|order| order.start.is_some()) else { return Ok(None) };
     // What stayed behind is known by the order that cloned it.
-    let asked = Record::known(record.str("asked"))?;
+    let asked = Record::whole(record.str("asked"))?;
     let behind = || Order::parse(asked?.str("order")).ok()?.from;
     let clone = record.flag("clone");
     Ok(Some(Waiting {
