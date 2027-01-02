@@ -1700,3 +1700,59 @@ fn a_second_continue_after_one_cut_at_its_time_limit_leaves_no_commit_out() {
         assert_eq!(repo.git(&["rev-parse", "HEAD"]), c);
     });
 }
+
+/// Has another Git take the index each time a hook of `name` is called with what
+/// `when` finds in its arguments and its input, and give it back soon after.
+fn taken(repo: &Repo, root: &str, name: &str, when: &str) {
+    let hook = repo.0.join(".git/hooks").join(name);
+    let lock = repo.0.join(".git/index.lock");
+    fs::write(&hook, format!("#!/bin/sh\n{{ echo \"$@\"; cat; }} | grep -q '{when}' || exit 0\n[ -e '{0}.once' ] && exit 0\n: > '{0}.once'\n: > '{0}'\n(sleep 0.5; rm -f '{0}') > /dev/null 2>&1 < /dev/null &\n", lock.display())).unwrap();
+    fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    allow(root, &programs(root).unwrap().hex()).unwrap();
+}
+
+/// Git takes a commit of a cherry-pick off its list, and only then the index for
+/// it. Where another Git has that just then, a second run would hold the commit
+/// for settled, and go on without it.
+#[test]
+fn a_cherry_pick_that_finds_the_index_taken_on_its_way_leaves_no_commit_out() {
+    isolated(|repo, root| {
+        quiet(repo);
+        allowed_in_git(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["checkout", "-qb", "from"]);
+        repo.save("a", "theirs\n");
+        repo.git(&["commit", "-qam", "one"]);
+        for name in ["two", "three"] {
+            repo.save(name, name);
+            repo.git(&["add", name]);
+            repo.git(&["commit", "-qm", name]);
+        }
+        repo.git(&["checkout", "-q", "topic"]);
+        repo.save("a", "mine\n");
+        repo.git(&["commit", "-qam", "mine"]);
+        assert!(!typed(repo, &["cherry-pick", "topic..from"]).status.success());
+        // Settled as the branch has it, the first brings nothing: it is left out,
+        // and as Git is through with it, another has the index.
+        repo.save("a", "mine\n");
+        repo.git(&["add", "a"]);
+        taken(repo, root, "reference-transaction", "committed.*CHERRY_PICK_HEAD\\|CHERRY_PICK_HEAD");
+        let went = resume_preview(root).and_then(proceed);
+        let made = repo.git(&["log", "--format=%s", "topic"]);
+        assert!(repo.0.join(".git/index.lock.once").exists(), "nothing was in its way: {went:?}\n{made}");
+        assert!(went.is_err() || made.contains("two"), "{went:?}, and “two” is missing:\n{made}");
+        assert_eq!(went, Err(paused::NOT_BEGUN));
+        assert!(resume_preview(root).and_then(proceed).is_err(), "a second press went on");
+        // As that says: the one by hand, and then on.
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while repo.0.join(".git/index.lock").exists() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let two = repo.git(&["rev-parse", "from~1"]);
+        assert!(typed(repo, &["cherry-pick", two.trim()]).status.success());
+        assert!(typed(repo, &["cherry-pick", "--continue"]).status.success());
+        assert_eq!(repo.git(&["log", "--format=%s", "topic"]), "three\ntwo\nmine\nbase\n");
+    });
+}

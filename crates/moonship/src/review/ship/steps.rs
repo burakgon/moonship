@@ -4,7 +4,7 @@
 //! Each refuses where it would write over what is not saved, and each step
 //! that makes a commit or checks one out runs the repository's own hooks
 //! only once a person allowed them.
-use super::{Result, command, oid, read, safe, update, with_new};
+use super::{Result, command, in_turn, oid, read, safe, update, with_new};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -170,7 +170,7 @@ pub(crate) fn checkout(root: &str, hash: &str) -> Result<String> {
     gated(root)?;
     let mut git = command(root)?;
     git.args(["checkout", "--quiet", "--detach", hash]);
-    update(&mut git, None, 120, FAILED)?;
+    in_turn(&mut git, None, 120, FAILED)?;
     Ok(format!("Checked out {}. You are on no branch now: Switch Branch goes back to one.", &hash[..7]))
 }
 
@@ -292,13 +292,13 @@ pub(crate) fn init(folder: &str) -> Result<String> {
     let inner: Vec<&str> = names.split(|byte| *byte == 0).filter_map(|path| std::str::from_utf8(path).ok()?.strip_suffix('/')).collect();
     let mut add = command(folder)?;
     add.args(["-c", "core.hooksPath=/dev/null", "add", "-A", "--", "."]).args(inner.iter().map(|path| format!(":(exclude,literal){path}")));
-    update(&mut add, None, 300, FAILED)?;
+    in_turn(&mut add, None, 300, FAILED)?;
     // What looks like a key stays out of the first commit; where it cannot
     // be taken out, there is no first commit.
     let specs = secret_specs();
     let mut leave = command(folder)?;
     leave.args(["rm", "--cached", "-r", "-q", "--ignore-unmatch", "--"]).args(&specs);
-    if update(&mut leave, None, 60, FAILED).is_err() {
+    if in_turn(&mut leave, None, 60, FAILED).is_err() {
         return Ok("Made a Git repository here. Nothing was committed yet: look at what it holds, stage what belongs in it, then commit.".into());
     }
     let left: Vec<String> = read(folder, &[&["ls-files", "--others", "--exclude-standard", "-z", "--"][..], &specs.iter().map(String::as_str).collect::<Vec<_>>()].concat())
@@ -309,7 +309,7 @@ pub(crate) fn init(folder: &str) -> Result<String> {
         .collect();
     let mut commit = command(folder)?;
     commit.args(["-c", "user.useConfigOnly=true", "commit", "--quiet", "--allow-empty", "-m", "First commit"]);
-    if update(&mut commit, None, 120, FAILED).is_err() {
+    if in_turn(&mut commit, None, 120, FAILED).is_err() {
         return Ok("Made a Git repository here. Set your Git name and email, then commit what is in it.".into());
     }
     let mut said = "Made a Git repository here, with a first commit of its files.".to_owned();
@@ -376,7 +376,7 @@ pub(crate) fn branch_here(root: &str, name: &str) -> Result<()> {
     }
     let mut git = command(root)?;
     git.args(["-c", "core.hooksPath=/dev/null", "switch", "--quiet", "-c", name]);
-    update(&mut git, None, 30, FAILED)
+    in_turn(&mut git, None, 30, FAILED)
 }
 
 /// The names of files that likely hold a key, a password or a token: kept

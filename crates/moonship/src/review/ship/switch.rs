@@ -156,7 +156,7 @@ fn switched(preview: Branches, to: &str, new: bool, keep: bool, lost: &mut Vec<S
     }
     let mut git = command(&root)?;
     git.args(&args);
-    if update(&mut git, None, 120, FAILED).is_err() {
+    if in_turn(&mut git, None, 120, FAILED).is_err() {
         let Some(entry) = entry else { return Err(if preview.changed > 0 { DIFFERS } else { FAILED }) };
         // Still on the branch it was kept on: that entry, and only it,
         // comes back. On another, it stays where it is, and that is said.

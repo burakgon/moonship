@@ -143,7 +143,7 @@ fn settle(root: &str) {
     let names: Vec<_> = names.split_terminator('\0').collect();
     let Ok(mut git) = command(root) else { return };
     git.args(["reset", "-q", "--pathspec-file-nul"]).arg(listed_in("-".as_ref()));
-    let _ = update(&mut git, Some(&patterns(&names)), 20, READ);
+    let _ = in_turn(&mut git, Some(&patterns(&names)), 20, READ);
 }
 
 /// Refuses a path Git has never heard of. Any other is unchanged.
@@ -174,7 +174,7 @@ fn announce(root: &str, files: &[&str]) -> Result<()> {
     }
     let mut git = command(root)?;
     git.args(["add", "--intent-to-add", "--pathspec-file-nul"]).arg(listed_in("-".as_ref()));
-    update(&mut git, Some(&patterns(files)), 20, STALE).inspect_err(|_| withdraw(root, files))
+    in_turn(&mut git, Some(&patterns(files)), 20, STALE).inspect_err(|_| withdraw(root, files))
 }
 
 /// Takes those names out again. A file someone staged meanwhile stays.
@@ -184,7 +184,7 @@ fn withdraw(root: &str, files: &[&str]) {
     if !names.is_empty()
         && let Ok(mut git) = command(root)
     {
-        let _ = update(git.args(["update-index", "--force-remove", "-z", "--stdin"]), Some(names.as_bytes()), 20, READ);
+        let _ = in_turn(git.args(["update-index", "--force-remove", "-z", "--stdin"]), Some(names.as_bytes()), 20, READ);
     }
 }
 

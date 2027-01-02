@@ -5,7 +5,7 @@
 //! panel lists are ever named; a submodule, and a repository inside the
 //! folder, are left as they are.
 use super::super::changed;
-use super::{Result, command, programs, update};
+use super::{Result, command, in_turn, programs, update};
 use std::path::Path;
 
 /// The patch no longer fits what is there.
@@ -82,7 +82,7 @@ pub(crate) fn stage(root: &str, paths: &[&str]) -> Result<()> {
     }
     let mut git = command(root)?;
     git.args(["-c", "core.hooksPath=/dev/null", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"]);
-    update(&mut git, Some(&pathspecs(&names)), 60, FAILED)
+    in_turn(&mut git, Some(&pathspecs(&names)), 60, FAILED)
 }
 
 /// Takes each file out of the index, back to the last commit; the file in
@@ -98,7 +98,7 @@ pub(crate) fn unstage(root: &str, paths: &[&str]) -> Result<()> {
     } else {
         git.args(["-c", "core.hooksPath=/dev/null", "rm", "--cached", "-q", "-r", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"]);
     }
-    update(&mut git, Some(&pathspecs(&names)), 60, FAILED)
+    in_turn(&mut git, Some(&pathspecs(&names)), 60, FAILED)
 }
 
 /// Every file the panel lists, and no other.
@@ -179,7 +179,7 @@ pub(crate) fn apply(root: &str, patch: &str, into: Into) -> Result<()> {
     update(&mut check, Some(patch.as_bytes()), 30, MOVED)?;
     let mut git = command(root)?;
     git.args([&args[..], &["-"]].concat());
-    update(&mut git, Some(patch.as_bytes()), 30, FAILED)
+    in_turn(&mut git, Some(patch.as_bytes()), 30, FAILED)
 }
 
 /// The name in a `---` or `+++` line, as Git writes it: after `a/` or

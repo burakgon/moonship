@@ -263,6 +263,20 @@ fn update(
     seconds: u64,
     failure: &'static str,
 ) -> Result<()> {
+    capture(
+        git,
+        data,
+        Duration::from_secs(seconds),
+        LIMIT,
+        false,
+        failure,
+    )
+    .map(|_| ())
+    .map_err(|_| failure)
+}
+
+/// As `update`, for a command that `told_in_turn` can run again.
+fn in_turn(git: &mut Command, data: Option<&[u8]>, seconds: u64, failure: &'static str) -> Result<()> {
     told_in_turn(git, data, Duration::from_secs(seconds)).0.map_err(|_| failure)
 }
 
@@ -285,8 +299,11 @@ fn taken_for_long(lock: &Path) -> Result<bool> {
     Ok(false)
 }
 
-/// As `told`, and once more where another Git had the index just then: that is
-/// the first thing that Git takes, so nothing was done.
+/// As `told`, and once more where another Git had the index just then. Only for
+/// one plain command, which takes the index before it does anything: a commit, an
+/// add, a reset, a switch. What goes on with a list of commits has taken one off
+/// it by then, and run again it would go on without that one; an abort has taken
+/// away the name of what Git stashed before; and the stash has kept the files.
 fn told_in_turn(git: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<()>, String) {
     let until = Instant::now() + INDEX;
     let mut pause = Duration::from_millis(10);

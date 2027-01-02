@@ -236,7 +236,7 @@ fn stage_as(root: &str, copy: Option<&Path>, source: &str, paths: &[&str], failu
         if let Some(copy) = copy {
             git.env("GIT_INDEX_FILE", copy);
         }
-        update(&mut git, Some(&literal(paths)), 60, failure)
+        in_turn(&mut git, Some(&literal(paths)), 60, failure)
     };
     // Another Git can hold the lock of the index for a moment.
     once().or_else(|_| {

@@ -141,6 +141,10 @@ pub(crate) const IN_THE_WAY: &str = "Aborting would throw away files that are no
 /// commit off its list and not applied it: another Continue here would go
 /// on without it.
 pub(crate) const CUT: &str = "Git was stopped at its time limit as it went on, and the commit it was on may not be applied: a Continue here could leave it out. Go on in Terminal (git status, git log), or Abort.";
+/// Git took a commit off the list of a cherry-pick or a revert and did not begin
+/// it, as another Git had the index or a file was in its way: it would go on
+/// without it.
+pub(crate) const NOT_BEGUN: &str = "Git stopped before the next commit of its list and did not apply it: going on from here would leave it out. Apply that one in Terminal first (git status, git log, git cherry-pick or git revert), then go on there.";
 /// An abort that failed, or was stopped at its time limit in the middle of
 /// setting files back, which only Terminal can finish.
 const BACK_FAILED: &str = "Git did not abort, or was stopped in the middle of it, so some files may be set back and others not. Look at the folder in Terminal: git status says where it is.";
@@ -543,7 +547,7 @@ fn unsettle(preview: &Resume, path: &str) -> Result<String> {
             let _ = fs::remove_file(beside);
         }
     };
-    if let Err(reason) = update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "update-index", "--unresolve", "--", path]), None, 30, ON_FAILED) {
+    if let Err(reason) = in_turn(command(root)?.args(["-c", "core.hooksPath=/dev/null", "update-index", "--unresolve", "--", path]), None, 30, ON_FAILED) {
         drop(&back);
         return Err(reason);
     }
@@ -564,7 +568,7 @@ fn unsettle(preview: &Resume, path: &str) -> Result<String> {
                         (true, false) => "--ours",
                         _ => "--theirs",
                     };
-                    update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "checkout", side, "--", &name]), None, 30, ON_FAILED)
+                    in_turn(command(root)?.args(["-c", "core.hooksPath=/dev/null", "checkout", side, "--", &name]), None, 30, ON_FAILED)
                 }
             }
         }
@@ -575,9 +579,9 @@ fn unsettle(preview: &Resume, path: &str) -> Result<String> {
         // a text that is not the one it had.
         let name = format!(":(literal){path}");
         let _ = if took == Took::Deleted {
-            update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "update-index", "--force-remove", "--", path]), None, 30, ON_FAILED)
+            in_turn(command(root)?.args(["-c", "core.hooksPath=/dev/null", "update-index", "--force-remove", "--", path]), None, 30, ON_FAILED)
         } else {
-            update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "add", "--", &name]), None, 30, ON_FAILED)
+            in_turn(command(root)?.args(["-c", "core.hooksPath=/dev/null", "add", "--", &name]), None, 30, ON_FAILED)
         };
         return Err(reason);
     }
@@ -589,7 +593,7 @@ fn unsettle(preview: &Resume, path: &str) -> Result<String> {
 /// is asked before.
 fn reopen(root: &str, path: &str) -> Result<String> {
     let name = format!(":(literal){path}");
-    update(command(root)?.args(["-c", "core.hooksPath=/dev/null", "checkout", "-m", "--", &name]), None, 30, ON_FAILED)?;
+    in_turn(command(root)?.args(["-c", "core.hooksPath=/dev/null", "checkout", "-m", "--", &name]), None, 30, ON_FAILED)?;
     Ok(format!("Put {} back in conflict.", path.rsplit('/').next().unwrap_or(path)))
 }
 
@@ -922,6 +926,15 @@ fn already_in(root: &str, operation: Operation) -> bool {
         && read(root, &[&["diff", "--cached"][..], &flags, &["HEAD", "--"]].concat()).is_ok()
 }
 
+/// Whether Git took the next commit of a cherry-pick or a revert off its list and
+/// went no further: nothing of it is there, and Git's own Continue goes on with
+/// the one after it.
+fn not_begun(root: &str) -> bool {
+    dir(root).is_some_and(|git| git.join("sequencer/todo").is_file())
+        && paused(root).operation.is_none()
+        && read(root, &["diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "HEAD", "--"]).is_ok()
+}
+
 /// How many commands a paused rebase still runs between its commits.
 pub(crate) fn runs_commands(root: &str) -> usize {
     if paused(root).operation == Some(Operation::Rebase) { todo(root).runs } else { 0 }
@@ -1041,7 +1054,7 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
         let names: Vec<u8> = preview.resolved.iter().flat_map(|path| [":(literal)", path.as_str(), "\0"]).flat_map(str::bytes).collect();
         let mut git = command(&root)?;
         git.args(["-c", "core.hooksPath=/dev/null", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"]);
-        update(&mut git, Some(&names), 30, ON_FAILED)?;
+        in_turn(&mut git, Some(&names), 30, ON_FAILED)?;
     }
     let verb = preview.operation.word();
     let mut git = onward(&root)?;
@@ -1051,7 +1064,7 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
         Operation::Merge => git.args(["-c", "user.useConfigOnly=true", "commit", "--no-edit", "--no-status", "--cleanup=strip"]),
         _ => git.args(["-c", "user.useConfigOnly=true", verb, "--continue"]),
     };
-    let (went, said) = super::told_in_turn(&mut git, None, Duration::from_secs(going_on()));
+    let (went, said) = super::told(&mut git, None, Duration::from_secs(going_on()));
     // Stopped at its time limit, Git may have taken a commit off its list
     // and not applied it: nothing is left out, nothing is called failed,
     // and where it was is said.
@@ -1078,13 +1091,18 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
         if skips && !super::hidden(&root)?.is_empty() {
             return Err(super::HIDDEN);
         } else if skips {
-            update(onward(&root)?.args([verb, "--skip"]), None, going_on(), ON_FAILED).inspect_err(|&reason| if reason == super::super::BUSY { cut(&root) })?;
+            let (went, _) = super::told(onward(&root)?.args([verb, "--skip"]), None, Duration::from_secs(going_on()));
+            if went.is_err() {
+                return Err(if not_begun(&root) { NOT_BEGUN } else { ON_FAILED });
+            }
         } else if let Some((_, command)) = command {
             return Ok(if uncommitted(&root) {
                 format!("The rebase stopped where its command “{}” failed. What it changed is kept: commit it (git commit, or git commit --amend to add it to the last commit) or stash it, then Continue.", shown(&command))
             } else {
                 format!("The rebase stopped where its command “{}” failed. Nothing it changed is left to commit: Continue goes on with the next step.", shown(&command))
             });
+        } else if not_begun(&root) {
+            return Err(NOT_BEGUN);
         } else if !further && preview.hooks_said(&said) {
             super::refusal::keep(&root, &said);
             return Err(super::REFUSED);
@@ -1193,7 +1211,7 @@ pub(crate) fn settle(preview: Resume, path: &str, how: Settle) -> Result<String>
         Settle::Ours | Settle::Theirs => {
             let side = if how == Settle::Ours { "--ours" } else { "--theirs" };
             git.args(["-c", "core.hooksPath=/dev/null", "checkout", side, "--", &name]);
-            update(&mut git, None, 30, ON_FAILED)?;
+            in_turn(&mut git, None, 30, ON_FAILED)?;
             git = command(&root)?;
             git.args(["-c", "core.hooksPath=/dev/null", "add", "--", &name]);
         }
@@ -1204,7 +1222,7 @@ pub(crate) fn settle(preview: Resume, path: &str, how: Settle) -> Result<String>
             git.args(["-c", "core.hooksPath=/dev/null", "rm", "--force", "--quiet", "--", &name]);
         }
     }
-    update(&mut git, None, 30, ON_FAILED)?;
+    in_turn(&mut git, None, 30, ON_FAILED)?;
     let file = path.rsplit('/').next().unwrap_or(path);
     Ok(match how {
         Settle::Ours | Settle::Theirs => {
