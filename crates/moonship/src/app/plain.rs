@@ -189,7 +189,7 @@ pub fn leaves() {
 
 fn over(stood: bool) {
     let Some((this, _)) = THIS.get().filter(|_| !STOOD.swap(true, Ordering::AcqRel)) else { return };
-    sys::leaves_nobody();
+    sys::heir::leaves_nobody();
     let after = this.over(stood);
     let kept = store().map(|store| {
         store.change(

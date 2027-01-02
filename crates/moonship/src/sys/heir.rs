@@ -39,6 +39,7 @@ struct Hears {
 unsafe extern "C" {
     static environ: *const *const c_char;
     fn sigaction(signal: c_int, new: *const Hears, old: *mut Hears) -> c_int;
+    fn raise(signal: c_int) -> c_int;
     fn posix_spawnattr_init(attributes: *mut *mut c_void) -> c_int;
     fn posix_spawnattr_setflags(attributes: *mut *mut c_void, flags: c_short) -> c_int;
     fn posix_spawn(pid: *mut Pid, path: *const c_char, actions: *const c_void, attributes: *const *mut c_void, argv: *const *const c_char, envp: *const *const c_char) -> c_int;
@@ -126,7 +127,7 @@ impl Heir {
 
 /// The program does once more what it was ended for as this returns, and is ended
 /// as ever then: with the system's own report, which says where that was.
-extern "C" fn fell(_: c_int) {
+extern "C" fn fell(signal: c_int) {
     let Some(heir) = HEIR.get() else { return };
     heir.unheard();
     if OWED.swap(false, Ordering::AcqRel) {
@@ -134,6 +135,11 @@ extern "C" fn fell(_: c_int) {
         // SAFETY: on both systems this asks for no lock and no memory of this
         // program's, and all that it is given was made before and stays.
         unsafe { posix_spawn(ptr::null_mut(), heir.path.as_ptr(), ptr::null(), heir.attributes.as_ptr(), words.as_ptr(), environ) };
+    }
+    // That one is asked for, and it may be another program that does.
+    if signal == SIGABRT {
+        // SAFETY: it waits until this returns.
+        unsafe { raise(signal) };
     }
 }
 
@@ -151,6 +157,10 @@ mod tests {
             // SAFETY: it is there to be ended by it.
             "reads what is not there" => unsafe { ptr::without_provenance_mut::<u8>(8).write_volatile(1) },
             "gives up" => std::process::abort(),
+            "is told to" => {
+                std::process::Command::new("kill").args(["-ABRT", &std::process::id().to_string()]).status().unwrap();
+                std::thread::sleep(crate::patience::PATIENCE);
+            }
             "has no stack left" => {
                 fn deeper(n: u64) -> u64 {
                     let held = std::hint::black_box([n; 128]);
@@ -180,6 +190,7 @@ mod tests {
             for (how, signals, says) in [
                 ("reads what is not there", &[11, 10, 7][..], Some("behind")),
                 ("gives up", &[SIGABRT], Some("in front")),
+                ("is told to", &[SIGABRT], Some("behind")),
                 ("has no stack left", &[SIGABRT, 11, 10, 7], Some("behind")),
                 ("is over in order", &[SIGABRT], None),
             ] {

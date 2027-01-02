@@ -200,7 +200,7 @@ pub fn leaves(bundle: &Path, front: &'static std::sync::atomic::AtomicBool) -> i
         let (pid, of) = (std::process::id().to_string(), bundle.as_os_str().as_bytes());
         all.chain([pid.as_bytes(), of]).map(std::ffi::CString::new).collect::<Result<Vec<_>, _>>()
     };
-    sys::leaves(&crate::update::back::opener(bundle), [words(false)?, words(true)?], front)
+    sys::heir::leaves(&crate::update::back::opener(bundle), [words(false)?, words(true)?], front)
 }
 
 /// `moonship relaunch <pid> <bundle> <keeper> <started>`, which the App

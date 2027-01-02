@@ -60,7 +60,7 @@ pub fn report_panics(role: &'static str) {
                 let behind = !IN_FRONT.load(Ordering::Relaxed);
                 back = crate::again::helper(bundle, behind).arg(std::process::id().to_string()).arg(bundle).spawn().is_ok();
                 if back {
-                    crate::sys::leaves_nobody();
+                    crate::sys::heir::leaves_nobody();
                 }
             }
         }

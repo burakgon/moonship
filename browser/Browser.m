@@ -15,6 +15,7 @@
 #include <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 #include <dlfcn.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
@@ -1380,7 +1381,15 @@ static NSString *startChromium(void) {
   options.browser_subprocess_path = string([frameworks
       stringByAppendingPathComponent:@"Moonship Helper.app/Contents/MacOS/Moonship Helper"]);
   retainCEF(&application.value);
+  // Chromium has nobody hear these any more, and with one of them the App is
+  // opened again that the system ends as it opens.
+  static const int falls[] = {SIGILL, SIGTRAP, SIGABRT, SIGFPE, SIGBUS, SIGSEGV};
+  struct sigaction heard[sizeof falls / sizeof *falls];
+  for (size_t i = 0; i < sizeof falls / sizeof *falls; i++)
+    sigaction(falls[i], NULL, &heard[i]);
   started = fn_cef_initialize(&argv, &options, &application.value, NULL);
+  for (size_t i = 0; i < sizeof falls / sizeof *falls; i++)
+    sigaction(falls[i], &heard[i], NULL);
   atomic_store(&allocating, false);
   free(options.root_cache_path.str);
   free(options.cache_path.str);

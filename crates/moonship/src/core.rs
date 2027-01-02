@@ -2543,7 +2543,7 @@ impl Core {
                 if let Some(t) = self.terminals.get_mut(&id) {
                     t.pid = pid;
                 }
-                self.opened_of_before();
+                self.keeper_answered();
             }
             ToCore::OpenFailed { id, reason } => {
                 let reason = why_not_opened(&reason);

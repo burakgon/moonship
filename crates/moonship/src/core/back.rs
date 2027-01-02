@@ -947,9 +947,10 @@ impl Core {
         self.restore_changed = true;
     }
 
-    /// The Keeper has one more open. With the last of those that came back all of
-    /// them are kept from now on, and what was theirs is written now as it is.
-    pub(super) fn opened_of_before(&mut self) {
+    /// The Keeper opened one more, or said that it cannot. With the last of those
+    /// that came back all of them are kept from now on, and what was theirs is
+    /// written now as it is.
+    pub(super) fn keeper_answered(&mut self) {
         if !self.back.plan.is_empty() && !self.one_opens() {
             self.list.settle();
             self.restore_changed = true;
@@ -962,18 +963,18 @@ impl Core {
     /// Terminal would be gone with this Core. False where nothing came back
     /// there.
     pub(super) fn not_back(&mut self, id: u32, reason: &str) -> bool {
-        if self.sleeps_instead(id, reason) {
-            return true;
+        if !self.sleeps_instead(id, reason) {
+            let Some(was) = self.back.plan.iter().find(|(_, new)| **new == id).map(|(was, _)| *was) else { return false };
+            self.back.plan.remove(&was);
+            self.back.waiting.push(reason.to_owned());
+            self.back.unopened = true;
+            // What is without a project stays in the list for it.
+            self.see_waits();
+            self.list.notices.wait_on(id);
+            self.close(id);
+            self.keep_layout();
         }
-        let Some(was) = self.back.plan.iter().find(|(_, new)| **new == id).map(|(was, _)| *was) else { return false };
-        self.back.plan.remove(&was);
-        self.back.waiting.push(reason.to_owned());
-        self.back.unopened = true;
-        // What is without a project stays in the list for it.
-        self.see_waits();
-        self.list.notices.wait_on(id);
-        self.close(id);
-        self.keep_layout();
+        self.keeper_answered();
         true
     }
 
