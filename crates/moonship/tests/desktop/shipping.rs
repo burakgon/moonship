@@ -143,8 +143,12 @@ impl Ship {
         git_in(&self.folder, &self.host.0, args)
     }
 
+    /// In one step, as an editor saves: a file that is written in place is empty
+    /// for a moment, and the panel looks whenever it likes.
     fn write(&self, path: &str, text: &str) {
-        std::fs::write(self.folder.join(path), text).unwrap();
+        let whole = self.folder.with_extension("saved");
+        std::fs::write(&whole, text).unwrap();
+        std::fs::rename(whole, self.folder.join(path)).unwrap();
     }
 
     /// A command runs in the shell and ends.

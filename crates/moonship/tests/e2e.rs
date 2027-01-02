@@ -16771,17 +16771,17 @@ fn command_digits_jump_to_the_rows_of_the_list_pinned_first() {
     // With three, a number past the last does nothing.
     let ms = Moonship::new();
     let ids: Vec<String> = (0..3).map(|n| open_in(&ms, &format!("work-{n}"), &program)).collect();
-    ms.ok(&["focus", &ids[1]]);
     let mut app = AppWindow::open_app(&ms);
-    focused(&ms, &mut app, &ids[1]);
     app.describe_until(|d| d.0.iter().filter(|(kind, ..)| kind == "workspace").count() == 3);
+    // They stand by the second in which each was begun, and two may have one.
     let rows = app.numbered();
-    let last = &ids[rows[2].strip_prefix("local.work-").unwrap().parse::<usize>().unwrap()];
-    assert_ne!(last, &ids[1], "the one in front was looked at last");
+    let [front, last] = [1, 2].map(|at: usize| &ids[rows[at].strip_prefix("local.work-").unwrap().parse::<usize>().unwrap()]);
+    ms.ok(&["focus", front]);
+    focused(&ms, &mut app, front);
     for &(code, d, _, shifted) in &digits[3..] {
         key(&mut app, "down", code, COMMAND, [d, d, shifted]);
         app.describe();
-        assert!(ms.ok(&["layout"]).contains(&format!("focus {}", ids[1])), "⌘{d} led away");
+        assert!(ms.ok(&["layout"]).contains(&format!("focus {front}")), "⌘{d} led away");
     }
     key(&mut app, "down", 0x14, COMMAND, ["3", "3", "^"]);
     focused(&ms, &mut app, last);
