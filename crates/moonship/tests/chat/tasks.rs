@@ -180,7 +180,7 @@ fn a_run_whose_profile_now_lets_its_agent_do_more_than_its_task_says_starts_no_a
 
 /// A conversation of Claude Code in `folder`, as it keeps one, where the
 /// stand-in finds it too.
-fn conversation(ms: &Moonship, folder: &str, id: &str) {
+pub(super) fn conversation(ms: &Moonship, folder: &str, id: &str) {
     let turned: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_string() } else { "-".repeat(c.len_utf16()) }).collect();
     let lines = [
         format!(r#"{{"type":"user","uuid":"u1","timestamp":"2026-12-17T10:00:00.000Z","cwd":{folder:?},"sessionId":"{id}","entrypoint":"cli","message":{{"role":"user","content":"Look at the bridge"}}}}"#),

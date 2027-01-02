@@ -710,6 +710,27 @@ fn one_that_ends_as_it_comes_back_leaves_a_shell_and_one_that_is_reached_from_el
     wait("it to ring", || wanted(rang() == 3 && states() == [format!("{} done", back[1])], || format!("{} {}", ms.ok(&["status"]), ms.ok(&["notifications", "--json"]))));
 }
 
+/// A phone opens a conversation as a chat. The tab of before had it in its agent's
+/// own program, which would write beside the chat's.
+#[test]
+fn a_conversation_that_goes_on_as_a_chat_since_the_restart_comes_back_in_no_terminal_beside_it() {
+    let (ms, id) = (person(), "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d");
+    std::fs::create_dir_all(ms.dir.join("folder")).unwrap();
+    super::tasks::conversation(&ms, ms.dir.join("folder").canonicalize().unwrap().to_str().unwrap(), id);
+    ms.open(&["sh"]);
+    let typed = ms.open(&["claude", "--resume", id]);
+    ms.wait_for_screen(&typed, |rows| rows.iter().any(|row| row.contains("Stand-in Claude Code in a terminal")));
+    let kept = || String::from_utf8_lossy(&std::fs::read(ms.dir.join("state/restore")).unwrap_or_default()).into_owned();
+    wait("its way back to be kept", || wanted(kept().contains(id), kept));
+    ms.reboot();
+    let opened = ms.ok(&["projects", "resume", "claude", id, "chat"]);
+    let (mut client, _) = Client::hello(&ms, &super::number(&opened, "terminal").unwrap().to_string(), r#"{"hello":1,"app":"test","last":40}"#);
+    send(&mut client, "hello");
+    client.until(|l| l.contains("You said: hello"));
+    let back = ms.ok(&["restore"]);
+    assert_eq!(back.lines().count(), 1, "the shell alone, as the chat has the other: {}", ms.ok(&["layout"]));
+}
+
 /// Two of Pi in their Terminals. One that is killed leaves its turn open in its
 /// file, and one that hears its Terminal go writes there that it was stopped, as
 /// where a person stops it: the Core knows that both were at work, and each goes

@@ -621,9 +621,10 @@ impl Core {
         back.into_iter().chain(self.layout.resumes(id).cloned()).chain(found).filter(|told| told.uid == sys::uid()).filter_map(|told| resume::trusted(&told.argv)).collect()
     }
 
-    /// The conversations that are open here: in each an agent runs or sleeps. One
-    /// that ended has none open any more, though its way back is kept for a moment
-    /// yet: a tab of before that were left out for it would be nowhere.
+    /// The conversations that are open here: in each an agent runs or sleeps, or a
+    /// chat goes on with it. One that ended has none open any more, though its way
+    /// back is kept for a moment yet: a tab of before that were left out for it
+    /// would be nowhere.
     fn open_now(&self, with: &With) -> Vec<Talks> {
         let runs = |pid: Pid, told: &Resume| told.uid == sys::uid() && sys::process(pid).is_some_and(|process| process.started == told.started);
         let found: Vec<(u32, Pid, Resume)> = self.claudes_kept().collect();
@@ -640,7 +641,12 @@ impl Core {
             let found = found.iter().filter(|(there, ..)| *there == id).map(|(_, pid, told)| (*pid, told));
             for (pid, told) in self.layout.resumes_by(id).chain(found).filter(|(pid, told)| runs(*pid, told)) {
                 let Some(command) = resume::trusted(&told.argv) else { continue };
-                open.extend(Talks::of(&command, profile, |agent| crate::profiles::kept_by_program(agent, pid)));
+                let kept = |agent| crate::profiles::kept_by_program(agent, pid);
+                open.extend(Talks::of(&command, profile, kept));
+                let goes_on_with = crate::chat::opened_by(&command).and_then(crate::chat::journal::session);
+                if let Some((agent, session)) = goes_on_with.and_then(|(agent, session)| Some((Agent::offered(&agent)?, session))) {
+                    open.push(Talks { agent: Some(agent), id: session, profile: profile.to_owned(), home: kept(agent) });
+                }
             }
         }
         open
