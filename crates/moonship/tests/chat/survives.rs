@@ -444,6 +444,63 @@ fn a_chat_that_went_on_while_the_core_did_not_look_is_told_as_cut_off_no_more() 
     });
 }
 
+/// The tabs in their order: of each whether it waits to be looked at.
+fn unseen(ms: &Moonship) -> Vec<bool> {
+    let layout = ms.ok(&["layout"]);
+    let unseen: Vec<&str> = layout.lines().find_map(|line| line.strip_prefix("unseen ")).unwrap_or_default().split(' ').collect();
+    tabs(ms).iter().map(|id| unseen.contains(&id.as_str())).collect()
+}
+
+fn tabs(ms: &Moonship) -> Vec<String> {
+    ms.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")).map(str::to_owned).collect()
+}
+
+/// All that was posted: its second, what it says and whether it was read.
+fn posted(ms: &Moonship) -> Vec<String> {
+    let all = ms.ok(&["notifications", "--json"]);
+    all.split(r#"{"number":"#).skip(1).map(|one| {
+        let of = |name: &str| one.split_once(&format!(r#""{name}":"#)).map_or_else(String::new, |(_, rest)| rest.split([',', '}']).next().unwrap().to_owned());
+        format!("{} {} {}", of("at"), of("title"), of("read"))
+    }).collect()
+}
+
+/// What each agent is, and its words.
+fn states(ms: &Moonship) -> Vec<String> {
+    ms.ok(&["status"]).lines().map(|line| line.split('\t').skip(1).step_by(3).collect::<Vec<_>>().join(" ")).collect()
+}
+
+/// A chat to which something was said, and which is done with it.
+fn chat_at_rest(ms: &Moonship) -> String {
+    let id = ms.open(&[ms.dir.join("moonship").to_str().unwrap(), "chat", "--agent", "claude"]);
+    says_and_rests(ms, &id);
+    id
+}
+
+fn says_and_rests(ms: &Moonship, id: &str) {
+    let (mut client, _) = Client::hello(ms, id, r#"{"hello":1,"app":"test","last":40}"#);
+    let before = log(ms).matches("turn hello").count();
+    send(&mut client, "hello");
+    wait("its turn", || wanted(log(ms).matches("turn hello").count() > before, || log(ms)));
+    super::claude::quiet(&mut client);
+}
+
+/// It says so in its own words: “It is done.”, “It failed.”
+const DONE: &str = "done msg=SXQgaXMgZG9uZS4=";
+const FAILED: &str = "error msg=SXQgZmFpbGVkLg==";
+
+/// Claude Code in the Terminal `id` works, and `ends` so.
+fn works_and(ms: &Moonship, id: &str, ends: &str) {
+    let told = ms.ok(&["read", id]).lines().filter(|row| row.trim() == "told").count();
+    say(ms, id, "status working", "told", told + 1);
+    say(ms, id, &format!("status {ends}"), "told", told + 2);
+}
+
+fn claude_that(ms: &Moonship, ends: &str) -> String {
+    let id = claude_terminal(ms);
+    works_and(ms, &id, ends);
+    id
+}
+
 /// Two chats and four of Claude Code in their Terminals, whose turns were over
 /// before the computer restarted, one of each looked at, and one that is marked
 /// as unread. None of that is news once they are back, and what nobody had read
@@ -451,55 +508,13 @@ fn a_chat_that_went_on_while_the_core_did_not_look_is_told_as_cut_off_no_more() 
 /// once.
 #[test]
 fn what_was_over_before_a_restart_is_no_news_after_it_and_waits_to_be_read_where_nobody_had() {
-    /// The tabs in their order: of each whether it waits to be looked at.
-    fn unseen(ms: &Moonship) -> Vec<bool> {
-        let layout = ms.ok(&["layout"]);
-        let unseen: Vec<&str> = layout.lines().find_map(|line| line.strip_prefix("unseen ")).unwrap_or_default().split(' ').collect();
-        tabs(ms).iter().map(|id| unseen.contains(&id.as_str())).collect()
-    }
-    fn tabs(ms: &Moonship) -> Vec<String> {
-        ms.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")).map(str::to_owned).collect()
-    }
-    /// All that was posted: its second, what it says and whether it was read.
-    fn posted(ms: &Moonship) -> Vec<String> {
-        let all = ms.ok(&["notifications", "--json"]);
-        all.split(r#"{"number":"#).skip(1).map(|one| {
-            let of = |name: &str| one.split_once(&format!(r#""{name}":"#)).map_or_else(String::new, |(_, rest)| rest.split([',', '}']).next().unwrap().to_owned());
-            format!("{} {} {}", of("at"), of("title"), of("read"))
-        }).collect()
-    }
     let ms = person();
     // No number is that of the same after the restart.
     let first = ms.open(&["sh"]);
-    let exe = ms.dir.join("moonship");
-    let says_and_rests = |id: &str| {
-        let (mut client, _) = Client::hello(&ms, id, r#"{"hello":1,"app":"test","last":40}"#);
-        let before = log(&ms).matches("turn hello").count();
-        send(&mut client, "hello");
-        wait("its turn", || wanted(log(&ms).matches("turn hello").count() > before, || log(&ms)));
-        super::claude::quiet(&mut client);
-    };
-    // It says so in its own words: “It is done.”, “It failed.”
-    let works_and = |id: &str, ends: &str| {
-        let told = ms.ok(&["read", id]).lines().filter(|row| row.trim() == "told").count();
-        say(&ms, id, "status working", "told", told + 1);
-        say(&ms, id, &format!("status {ends}"), "told", told + 2);
-    };
-    let (done, failed) = ("done msg=SXQgaXMgZG9uZS4=", "error msg=SXQgZmFpbGVkLg==");
-    let chat = || {
-        let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
-        says_and_rests(&id);
-        id
-    };
-    let typed = |ends: &str| {
-        let id = claude_terminal(&ms);
-        works_and(&id, ends);
-        id
-    };
-    let read = [chat(), typed(done)];
-    chat();
-    typed(done);
-    typed(failed);
+    let read = [chat_at_rest(&ms), claude_that(&ms, DONE)];
+    chat_at_rest(&ms);
+    claude_that(&ms, DONE);
+    claude_that(&ms, FAILED);
     wait("each to be told of", || wanted(posted(&ms).len() == 5, || posted(&ms).join("\n")));
     for id in &read {
         ms.ok(&["list", "seen", id]);
@@ -514,20 +529,38 @@ fn what_was_over_before_a_restart_is_no_news_after_it_and_waits_to_be_read_where
     // As one comes back it works for a moment by itself, as the real one does
     // that reads of a command which ended with it.
     std::fs::write(ms.dir.join("home/comes-back"), "").unwrap();
-    for end in ["a restart", "a Mac that goes down", "a restart, and an engine that ends before one of them said a word"] {
+    // The engine may end right after that, whatever each of them is at then.
+    let ends = [
+        ("a restart", None, ""),
+        ("a Mac that goes down", None, ""),
+        ("a restart, and an engine that ends before one of them said a word", None, "now"),
+        ("a restart, and an engine that ends while they work by themselves", Some("0 3"), "works as it is back"),
+        ("a restart, and an engine that ends right before they work by themselves", Some("3 0.3"), "rests as it is back"),
+    ];
+    for (end, slowly, engine) in ends {
         // What the Core heard is kept a moment later, and the clock goes on.
         std::thread::sleep(Duration::from_millis(2500));
         if end == "a Mac that goes down" { goes_down::as_a_mac_does(&ms) } else { ms.reboot() }
+        match slowly {
+            Some(slowly) => std::fs::write(ms.dir.join("home/comes-back-slowly"), slowly).unwrap(),
+            None => drop(std::fs::remove_file(ms.dir.join("home/comes-back-slowly"))),
+        }
+        let said = || log(&ms).matches(engine).count();
+        let before_it = said();
         let back: Vec<String> = ms.ok(&["restore"]).split_whitespace().map(str::to_owned).collect();
         assert_eq!(back.len(), 6, "{end}: {back:?}");
-        if end.ends_with("a word") {
+        if slowly.is_some() {
+            wait(end, || wanted(said() == before_it + 4, || log(&ms)));
+            // And the Core heard it.
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        if !engine.is_empty() {
             ms.crash_core();
         }
         let stands = |after: &str| {
-            let states = || ms.ok(&["status"]).lines().map(|line| line.split('\t').skip(1).step_by(3).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
-            wait("each to say what it came to", || wanted(states() == ["done You said: hello", "idle ", "done You said: hello", "done It is done.", "error It failed.", "done "], || format!("{after}: {:?}", states())));
+            wait("each to say what it came to", || wanted(states(&ms) == ["done You said: hello", "idle ", "done You said: hello", "done It is done.", "error It failed.", "done "], || format!("{after}: {:?}", states(&ms))));
             std::thread::sleep(Duration::from_millis(1500));
-            assert_eq!((posted(&ms), unseen(&ms), states().len()), (before.clone(), waited.clone(), 6), "{after}: {:?}", states());
+            assert_eq!((posted(&ms), unseen(&ms), states(&ms).len()), (before.clone(), waited.clone(), 6), "{after}: {:?}", states(&ms));
         };
         stands(end);
         // The next engine finds each at its prompt.
@@ -535,11 +568,100 @@ fn what_was_over_before_a_restart_is_no_news_after_it_and_waits_to_be_read_where
         stands(&format!("{end}, and a later end of the engine"));
     }
     for (n, id) in tabs(&ms).iter().enumerate() {
-        if [0, 2].contains(&n) { says_and_rests(id) } else { works_and(id, done) }
+        if [0, 2].contains(&n) { says_and_rests(&ms, id) } else { works_and(&ms, id, DONE) }
         wait("its next turn to ring", || wanted(posted(&ms).len() == 6 + n, || posted(&ms).join("\n")));
     }
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!((posted(&ms).len(), unseen(&ms)), (11, vec![true; 6]), "{}", posted(&ms).join("\n"));
+}
+
+/// The same where the engine, the computer or the disk fails at any one step of
+/// it: nothing rings, and what nobody had read waits.
+fn at_every_step_of_it(falls: &str) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let left = person();
+    let read = [chat_at_rest(&left), claude_that(&left, DONE)];
+    chat_at_rest(&left);
+    claude_that(&left, DONE);
+    claude_that(&left, FAILED);
+    wait("each to be told of", || wanted(posted(&left).len() == 5, || posted(&left).join("\n")));
+    for id in &read {
+        left.ok(&["list", "seen", id]);
+    }
+    std::fs::write(left.dir.join("home/comes-back"), "").unwrap();
+    let right = (posted(&left), unseen(&left), ["done You said: hello", "idle ", "done You said: hello", "done It is done.", "error It failed."].map(str::to_owned).to_vec());
+    assert_eq!(right.1, [false, false, true, true, true]);
+    std::thread::sleep(Duration::from_millis(2500));
+    left.reboot();
+    let again = || {
+        let ms = person();
+        for folder in ["state", "home"] {
+            let _ = std::fs::remove_dir_all(ms.dir.join(folder));
+            assert!(Command::new("cp").arg("-R").arg(left.dir.join(folder)).arg(ms.dir.join(folder)).status().unwrap().success());
+        }
+        ms
+    };
+    let stands = |ms: &Moonship| {
+        let at = Instant::now();
+        while states(ms) != right.2 && at.elapsed() < Duration::from_secs(40) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // What one does by itself as it is back is over by then.
+        std::thread::sleep(Duration::from_millis(1500));
+        (posted(ms), unseen(ms), states(ms))
+    };
+    let sound = again();
+    std::fs::write(sound.dir.join("fall"), "core count").unwrap();
+    sound.ok(&["restore"]);
+    assert_eq!(stands(&sound), right);
+    let steps = std::fs::read_to_string(sound.dir.join("fall.steps")).unwrap();
+    let steps: Vec<&str> = steps.lines().collect();
+    assert!(steps.len() > 20, "{steps:#?}");
+    let (next, wrong) = (AtomicUsize::new(1), std::sync::Mutex::new(Vec::new()));
+    std::thread::scope(|scope| {
+        for _ in 0..6 {
+            scope.spawn(|| {
+                while let n = next.fetch_add(1, Ordering::Relaxed) && n <= steps.len() {
+                    let ms = again();
+                    let fall = ms.dir.join("fall");
+                    std::fs::write(&fall, format!("core {n} {}", if falls == "disk" { "refuse" } else { "end" })).unwrap();
+                    ms.run(&["restore"]);
+                    // Some of it is done beside, a moment later.
+                    let until = Instant::now() + Duration::from_secs(5);
+                    while fall.exists() && Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    let _ = std::fs::remove_file(&fall);
+                    if falls == "computer" {
+                        ms.end_programs();
+                        std::fs::remove_dir_all(ms.dir.join("run")).unwrap();
+                    }
+                    comes(|| ms.run(&["restore"]).status.success());
+                    let now = stands(&ms);
+                    if now != right {
+                        wrong.lock().unwrap().push(format!("step {n} of {}, {}: {now:#?}", steps.len(), steps[n - 1]));
+                    }
+                }
+            });
+        }
+    });
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "it was {right:#?}\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_engine_that_ends_at_any_step_of_a_restore_rings_for_nothing_and_leaves_unread_what_was() {
+    at_every_step_of_it("engine");
+}
+
+#[test]
+fn a_computer_that_goes_off_at_any_step_of_a_restore_rings_for_nothing_and_leaves_unread_what_was() {
+    at_every_step_of_it("computer");
+}
+
+#[test]
+fn a_disk_that_refuses_any_step_of_a_restore_has_nothing_ring_and_leaves_unread_what_was() {
+    at_every_step_of_it("disk");
 }
 
 /// Of two that had come to something before the restart, and that nobody looked

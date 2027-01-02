@@ -23,6 +23,11 @@ use vt::Status;
 /// works has this long since it was opened.
 const OPENS: u64 = 10;
 
+/// How long after its Terminal was opened one that came back may still say its
+/// first words, also where many open at once: how often a Core that takes over
+/// by then has to ask whether it did all it does by itself.
+const COMES: u64 = 60;
+
 /// What one that came back is still.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Before {
@@ -39,6 +44,20 @@ pub(super) struct Before {
     spoke: bool,
     /// How often it had begun to work as it was looked at last.
     began: u32,
+}
+
+/// Whether an agent stands as it did before the restart still, by what the Core
+/// before this one left of it: it came to rest before its Terminal was `opened`.
+/// Where nobody knows when it did, a `young` Terminal tells; one that was cut off
+/// stands so since it is back. And one that `waits` to be looked at and is at work
+/// is at work by itself, as it opens: for anybody else nothing would wait there.
+fn of_before(stands: Option<(Phase, u64)>, opened: u64, young: bool, cut: bool, waits: bool) -> bool {
+    match stands {
+        Some((Phase::Rests | Phase::Failed, 0)) => young,
+        Some((Phase::Rests | Phase::Failed, since)) => since < opened || cut,
+        Some((Phase::Works, _)) => young && waits,
+        _ => false,
+    }
 }
 
 /// What a report of one that came back is.
@@ -99,6 +118,11 @@ impl Core {
                 self.stood.remove(&id);
                 continue;
             }
+            // Also while it is at work by itself, as it opens.
+            if let Some(Before { phase, since, .. }) = t.rest.before {
+                self.stood.insert(id, Stood { phase, since, came_to: self.layout.came_to(id), unseen: self.layout.unseen(id) });
+                continue;
+            }
             match self.layout.since_of(id) {
                 Some((phase, _)) if at_work(Some(phase), t) => drop(self.stood.remove(&id)),
                 Some((Phase::Rests | Phase::Failed, _)) if t.exit_status.is_none() => self.stood.extend(self.layout.stands(id).map(|stood| (id, stood))),
@@ -129,34 +153,50 @@ impl Core {
         };
         self.layout.stand(id, stood);
         (self.layout_changed, self.memory_changed) = (true, true);
-        self.stands_on(id, agent, false);
+        self.stands_on(id, agent, seconds(), false);
     }
 
-    /// The same of Terminal `id` for a Core that takes over: where nothing was
-    /// said there since it came back, or where its agent is at its prompt and
-    /// waits to be looked at all the same.
+    /// The same of Terminal `id` for a Core that takes over: where it stands as
+    /// before the restart still, or where its agent is at its prompt and waits to
+    /// be looked at all the same.
     pub(super) fn stands_as_it_did(&mut self, id: u32) {
-        if self.layout.unseen(id) {
+        let unseen = self.layout.unseen(id);
+        if unseen {
             self.list.marked.insert(id);
         }
         let Some(t) = self.terminals.get(&id).filter(|t| !t.ended && t.exit_status.is_none() && t.rest.sleeper.is_none()) else { return };
-        let came_to = self.layout.came_to(id).is_some();
+        let (now, came_to) = (seconds(), self.layout.came_to(id));
         let says = speaks(id, t, &self.layout);
+        let status = says.map(|record| does(record, t));
         let back = self.goes_back_into(id);
-        match (says.map(|record| does(record, t)), back) {
-            (None, Some(agent)) if came_to || self.returned.contains_key(&id) => self.stands_on(id, agent, false),
+        let opened = sys::process(t.pid).map_or(0, |first| first.started / 1_000_000);
+        let young = now < opened + COMES;
+        let as_before = of_before(self.layout.since_of(id), opened, young, self.list.rows.is_cut(id), unseen || came_to.is_some());
+        let from = if young { now } else { 0 };
+        match (status, back) {
+            // What works later than that does so for somebody.
+            (_, Some(agent)) if as_before && (young || status != Some(Status::Working)) => {
+                if self.layout.stands(id).is_none() {
+                    let phase = if came_to == Some(Status::Error) { Phase::Failed } else { Phase::Rests };
+                    self.layout.stand(id, Stood { phase, since: 0, came_to, unseen });
+                }
+                self.stands_on(id, agent, from, status.is_some_and(|status| status != Status::Working));
+            }
+            // Nothing was said there since it came back.
+            (None, Some(agent)) if came_to.is_some() || self.returned.contains_key(&id) => self.stands_on(id, agent, now, false),
             // It needs no way back into its conversation for that.
-            (Some(Status::Idle), back) if self.layout.unseen(id) => {
+            (Some(Status::Idle), back) if unseen => {
                 let agent = back.unwrap_or_else(|| says.and_then(|record| record.app.as_deref()).and_then(Agent::offered));
-                self.stands_on(id, agent, true);
+                self.stands_on(id, agent, from, true);
             }
             _ => {}
         }
     }
 
     /// The `agent` of Terminal `id`, none of a chat, is as the layout has it from
-    /// here on; it was opened now, or is there for long and `spoke`.
-    fn stands_on(&mut self, id: u32, agent: Option<Agent>, spoke: bool) {
+    /// here on. What it does by itself as it opens it does soon after the second
+    /// `from`, or after its first word, where it did not say one.
+    fn stands_on(&mut self, id: u32, agent: Option<Agent>, from: u64, spoke: bool) {
         let Some(stood) = self.layout.stands(id) else { return };
         let posted = self.list.notices.waits_at(id);
         let failed = || posted.is_some_and(|notice| matches!(notice.kind, crate::notifications::Kind::Failed | crate::notifications::Kind::Limit));
@@ -167,7 +207,7 @@ impl Core {
         });
         let cut = agent.is_none() && self.list.rows.is_cut(id);
         let Some(t) = self.terminals.get_mut(&id) else { return };
-        t.rest.before = Some(Before { phase: stood.phase, since: stood.since, agent, cut, from: if spoke { 0 } else { seconds() }, spoke, began: t.screen.times_worked() });
+        t.rest.before = Some(Before { phase: stood.phase, since: stood.since, agent, cut, from, spoke, began: t.screen.times_worked() });
         t.rest.unread = unread;
         if stood.unseen {
             self.list.marked.insert(id);
@@ -250,6 +290,22 @@ mod tests {
         let quiet = of(Agent::offered("claude"));
         assert_eq!(quiet.clone().hears(Some(Working), Some(Done), None, 1, 1005), Old);
         assert_eq!(quiet.clone().hears(Some(Working), Some(Done), None, 1, 1011), Worked);
+    }
+
+    /// What a Core that takes over makes of what the one before it left.
+    #[test]
+    fn what_came_to_rest_before_its_terminal_was_opened_stands_as_before() {
+        let (rests, failed, works) = (|since| Some((Phase::Rests, since)), |since| Some((Phase::Failed, since)), |since| Some((Phase::Works, since)));
+        for young in [true, false] {
+            assert!(of_before(rests(100), 1000, young, false, false) && of_before(failed(999), 1000, young, false, true));
+            // Any other came to rest here, also in the second in which it was opened.
+            assert!(!of_before(rests(1000), 1000, young, false, true) && !of_before(failed(1001), 1000, young, false, true));
+            assert!(of_before(failed(1001), 1000, young, true, true), "a chat that was cut off");
+            assert_eq!(of_before(rests(0), 1000, young, false, true), young, "a version of before did not say since when");
+            assert_eq!(of_before(works(1002), 1000, young, false, true), young, "by itself, as it opens");
+            assert!(!of_before(works(1002), 1000, young, false, false), "at work for somebody");
+            assert!(!of_before(Some((Phase::Asks, 1002)), 1000, young, false, true) && !of_before(None, 1000, young, false, true));
+        }
     }
 
     #[test]

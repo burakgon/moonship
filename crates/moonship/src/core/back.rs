@@ -941,14 +941,14 @@ mod tests {
                 layout.set_resume(id, 70 + id as Pid, Resume { started: 9, depth: 1, uid: sys::uid(), time: 8, argv, cwd: String::new(), folder: String::new() });
             }
         }
-        restore::Saved { whole, ..restore::decode(&restore::encode((owner as _, u64::from(owner) * 10), &layout, &[], &Took::new(), &BTreeMap::new())).unwrap() }
+        restore::Saved { whole, ..restore::decode(&restore::encode((owner, u64::from(owner) * 10), &layout, &[], &Took::new(), &BTreeMap::new())).unwrap() }
     }
 
     /// Those of `sessions`, the oldest first, that do not come back while `open` is
     /// here: each by the number of its Keeper and its own.
     fn not_back(sessions: &[restore::Saved], open: &[(&str, u32)]) -> Vec<(u32, u32)> {
         let open = open.iter().map(|(profile, figure)| (profile.to_string(), vec!["claude".into(), "--resume".into(), format!("00000000-0000-4000-8000-{figure:012}")])).collect();
-        twice(sessions.iter(), open).into_iter().map(|((pid, _), id)| (pid as u32, id)).collect()
+        twice(sessions.iter(), open).into_iter().map(|((pid, _), id)| (pid, id)).collect()
     }
 
     #[test]

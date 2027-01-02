@@ -625,11 +625,15 @@ impl Core {
         for &id in ids {
             self.stands_as_it_did(id);
         }
+        // One that came back may ask by now, or have failed.
+        for &id in ids {
+            let status = self.terminals.get(&id).and_then(|t| speaks(id, t, &self.layout).map(|record| does(record, t)));
+            if !self.is_as_before(id, status) {
+                self.layout.judge(id, status);
+            }
+        }
         let (updates, signing) = (&self.updates, &self.signing);
         for (&id, t) in self.terminals.iter().filter(|(id, _)| !updates.hides(**id) && !signing.hides(**id)) {
-            if t.rest.before.is_none() {
-                self.layout.judge(id, speaks(id, t, &self.layout).map(|record| does(record, t)));
-            }
             // Nothing tells since when one is as it is that the Core before
             // this one did not know of.
             let seen = if self.layout.stamped(id) { seconds() } else { 0 };
@@ -3762,9 +3766,10 @@ fn left(id: u32, t: &Terminal, layout: &Layout) -> bool {
 }
 
 /// Whether an agent that is so is cut off in something where its program ends:
-/// not by that it only starts, as in a chat that came back.
+/// not by that it only starts, as in a chat that came back, nor in what it does
+/// by itself as it comes back.
 fn at_work(phase: Option<Phase>, t: &Terminal) -> bool {
-    matches!(phase, Some(Phase::Works | Phase::Asks)) && !speaking(t.screen.records()).is_some_and(|record| record.starts || leaves(record).is_some())
+    matches!(phase, Some(Phase::Works | Phase::Asks)) && t.rest.before.is_none() && !speaking(t.screen.records()).is_some_and(|record| record.starts || leaves(record).is_some())
 }
 
 /// Seconds since 1970, by this computer's clock.

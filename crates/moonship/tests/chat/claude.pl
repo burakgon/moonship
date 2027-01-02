@@ -786,9 +786,14 @@ unless (grep { $_ eq '-p' } @ARGV) {
         require POSIX;
         my $now = POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime) . sprintf '.%03dZ', Time::HiRes::time() * 1000 % 1000;
         $write->(join '', map { s/NOW/$now/gr } <$back>);
-        # It works for as long as it reads that.
+        # It works for as long as it reads that. `comes-back-slowly` in its
+        # home: how long it stands at its prompt before, and how long it works.
+        my ($rests, $works) = (0, 0.3);
+        if (open my $slowly, '<', "$ENV{HOME}/comes-back-slowly") { ($rests, $works) = split ' ', <$slowly> }
+        if ($rests) { print "\e]7501;state=idle:app=claude-code\e\\"; logged('rests as it is back'); select(undef, undef, undef, $rests) }
         print "\e]7501;state=working:app=claude-code\e\\";
-        select(undef, undef, undef, 0.3);
+        logged('works as it is back');
+        select(undef, undef, undef, $works);
         print "\e]7501;state=idle:app=claude-code\e\\";
     }
     # `asks` in its home: a question stands where its prompt does as it begins.
