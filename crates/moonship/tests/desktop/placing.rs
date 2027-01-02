@@ -437,17 +437,15 @@ fn cancel_stops_it_on_the_way_and_leaves_nothing() {
 
 /// The program of `version` for this lab's other computers, as a Moonship of
 /// that version would send it, with the real one in it.
-#[cfg(target_os = "linux")]
 fn serves_as(here: &Client, version: &str) {
     let servers = here.0.join("servers");
     for name in ["linux-x86_64", "macos-arm64"] {
         crate::program::packed_as(&servers.join(format!("moonship-server-{name}.gz")), version);
     }
-    let list = "for n in linux-x86_64 macos-arm64; do f=moonship-server-$n.gz; printf '%s %s %s\\n' $n $(wc -c < $f) $(sha256sum $f | cut -d ' ' -f 1); done > servers.txt";
+    let list = "for n in linux-x86_64 macos-arm64; do f=moonship-server-$n.gz; printf '%s %s %s\\n' $n $(wc -c < $f) $(openssl dgst -sha256 -r $f | cut -d ' ' -f 1); done > servers.txt";
     assert!(Command::new("/bin/sh").args(["-ec", list]).current_dir(&servers).status().unwrap().success());
 }
 
-#[cfg(target_os = "linux")]
 impl Bare {
     /// With the real program of `version` there, as Moonship put it there, and
     /// this version as the one that is sent.
@@ -475,14 +473,19 @@ impl Bare {
     /// The program that the Core there runs, by its name.
     fn runs(&self) -> String {
         let pid = std::fs::read_to_string(self.there.0.join("r/core.pid")).unwrap();
-        let file = std::fs::read_link(format!("/proc/{}/exe", pid.trim())).unwrap();
+        let file = if cfg!(target_os = "macos") {
+            let out = Command::new("/usr/sbin/lsof").args(["-a", "-p", pid.trim(), "-d", "txt", "-F", "n"]).output().unwrap();
+            // Its own text comes first, before the libraries.
+            String::from_utf8(out.stdout).unwrap().lines().find_map(|line| Some(std::path::PathBuf::from(line.strip_prefix('n')?))).unwrap()
+        } else {
+            std::fs::read_link(format!("/proc/{}/exe", pid.trim())).unwrap()
+        };
         file.file_name().unwrap().to_string_lossy().trim_end_matches(" (deleted)").to_owned()
     }
 }
 
 /// A handover that was refused is no update that went well: whoever asked for
 /// it reads why, and the next press brings it, where only that is left.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_moonship_there_that_could_not_go_on_as_the_new_one_says_so_and_does_with_the_next_press() {
     let bare = Bare::with("0.60.9");
@@ -509,7 +512,6 @@ fn a_moonship_there_that_could_not_go_on_as_the_new_one_says_so_and_does_with_th
 
 /// Two computers bring one up to date at the same time, and the one that is
 /// older comes to its end later: the newer one stays.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_slow_sender_puts_no_older_moonship_over_a_newer_one() {
     let bare = Bare::with("0.60.9");
@@ -533,7 +535,6 @@ fn a_slow_sender_puts_no_older_moonship_over_a_newer_one() {
 
 /// A person put the program among those of their account by hand: it goes to
 /// where Moonship puts its own, and with it what runs.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_moonship_that_was_put_there_by_hand_becomes_the_new_one() {
     let bare = Bare::with("0.60.9");

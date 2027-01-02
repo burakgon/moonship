@@ -1,8 +1,10 @@
 //! A server's Moonship, which is one program alone, and a second copy on one
 //! computer.
 use super::*;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::PathBuf;
 
+#[cfg(target_os = "linux")]
 fn candidate(ms: &Moonship, after_check: &str) {
     let real = ms.dir.join("moonship.real");
     program::place(&real, 1);
@@ -12,6 +14,7 @@ fn candidate(ms: &Moonship, after_check: &str) {
     ).as_bytes());
 }
 
+#[cfg(target_os = "linux")]
 fn job(ms: &Moonship) -> String {
     let id = ms.open(&["sh", "-c", "echo $$ > \"$HOME/job\"; echo ready; exec cat"]);
     ms.wait_for_screen(&id, |lines| lines.contains(&"ready"));
@@ -20,6 +23,8 @@ fn job(ms: &Moonship) -> String {
     pid
 }
 
+/// A package of Linux.
+#[cfg(target_os = "linux")]
 #[test]
 fn installing_one_copy_does_not_activate_a_different_one() {
     let ms = Moonship::new();
@@ -73,11 +78,17 @@ impl Server {
     /// Puts out `next`, whose package `packs` writes, in place of what is there.
     pub(super) fn releases_as(&self, next: &str, packs: impl FnOnce(&std::path::Path)) {
         let release = self.ms.dir.join("release");
-        let name = if cfg!(target_arch = "aarch64") { "linux-aarch64" } else { "linux-x86_64" };
+        let name = match (cfg!(target_os = "macos"), cfg!(target_arch = "aarch64")) {
+            (true, _) => "macos-arm64",
+            (false, true) => "linux-aarch64",
+            (false, false) => "linux-x86_64",
+        };
         let _ = std::fs::remove_file(release.join(format!("moonship-server-{name}.gz")));
         packs(&release.join(format!("moonship-server-{name}.gz")));
+        // That of macOS itself knows no such key.
         let signs = format!(
-            "printf 'moonship-servers-v1 {next}\\n{name} %s %s\\n' $(wc -c < moonship-server-{name}.gz) $(sha256sum moonship-server-{name}.gz | cut -d ' ' -f 1) > servers.txt
+            "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH
+            printf 'moonship-servers-v1 {next}\\n{name} %s %s\\n' $(wc -c < moonship-server-{name}.gz) $(openssl dgst -sha256 -r moonship-server-{name}.gz | cut -d ' ' -f 1) > servers.txt
             [ -e secret.pem ] || openssl genpkey -algorithm ed25519 -out secret.pem; openssl pkey -in secret.pem -pubout -out public.pem
             openssl pkeyutl -sign -rawin -inkey secret.pem -in servers.txt -out servers.txt.sig"
         );
@@ -120,7 +131,7 @@ impl Server {
     /// Whether the Core runs what stands there. It runs a file by another name
     /// once that gave its place to a new one.
     pub(super) fn runs_it(&self) -> bool {
-        std::fs::read_link(format!("/proc/{}/exe", self.ms.core_pid().trim())).unwrap() == self.program
+        executable_inode(self.ms.core_pid().trim()) == std::fs::metadata(&self.program).unwrap().ino()
     }
 
     /// The book of updates, as it is on the disk.
@@ -194,7 +205,8 @@ fn what_came_out_just_now_does_not_come_by_itself_yet_and_does_with_a_press() {
     let server = Server::new("99.0.0");
     std::fs::write(server.ms.dir.join("looks-after"), "100").unwrap();
     server.opens();
-    let heard = server.ms.dir.join("home/.cache/moonship/updates/heard");
+    let cache = if cfg!(target_os = "macos") { "home/Library/Caches/com.bgnresearch.moonship/updates" } else { "home/.cache/moonship/updates" };
+    let heard = server.ms.dir.join(cache).join("heard");
     let deadline = patience();
     while !(heard.exists() && server.book().contains(r#""looked":"#)) {
         assert!(Instant::now() < deadline, "it never looked: {} {}", heard.display(), server.book());

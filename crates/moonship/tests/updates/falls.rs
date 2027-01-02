@@ -75,10 +75,10 @@ fn an_app_whose_next_core_falls_or_hangs_is_the_one_before_again_with_every_term
     }
 }
 
-#[cfg(target_os = "linux")]
 mod server {
     use super::*;
     use crate::updates::servers::Server;
+    use std::os::unix::fs::MetadataExt as _;
     use std::path::PathBuf;
 
     #[test]
@@ -149,7 +149,7 @@ mod server {
         std::fs::rename(&new, &place).unwrap();
         let (went, said) = run(&place, &["update", "--place"]);
         assert!(went && said.contains("placed"), "{said}");
-        assert_eq!(std::fs::read_link(format!("/proc/{}/exe", ms.core_pid().trim())).unwrap(), place, "{said}");
+        assert_eq!(executable_inode(ms.core_pid().trim()), std::fs::metadata(&place).unwrap().ino(), "{said}");
         assert!(still_running(pid.trim()) && run(&place, &["layout"]).1 == format!("tab {}\n", id.trim()), "{said}");
     }
 }

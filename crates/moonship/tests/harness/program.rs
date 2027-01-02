@@ -36,12 +36,16 @@ pub fn place(to: &Path, n: usize) {
 pub fn place_as(to: &Path, version: &str) {
     let file = made(version, |file| {
         let new = temporary(&format!("{version}.new"));
-        assert!(Command::new("strip").arg("-o").args([&new, Path::new(BUILT)]).status().unwrap().success());
+        assert!(Command::new("strip").arg("-o").args([&new, Path::new(BUILT)]).stderr(std::process::Stdio::null()).status().unwrap().success());
         let (was, mut bytes) = (version!().as_bytes(), std::fs::read(&new).unwrap());
         assert_eq!(was.len(), version.len(), "give the other version a number as long");
         let at: Vec<usize> = bytes.windows(was.len()).enumerate().filter(|(_, at)| *at == was).map(|(at, _)| at).collect();
         at.iter().for_each(|&at| bytes[at..at + was.len()].copy_from_slice(version.as_bytes()));
         std::fs::write(&new, bytes).unwrap();
+        // A Mac ends a program at once that is not as it was signed.
+        if cfg!(target_os = "macos") {
+            assert!(Command::new("codesign").args(["--force", "--sign", "-"]).arg(&new).stderr(std::process::Stdio::null()).status().unwrap().success());
+        }
         // Written by a child, as `copy` says.
         by_a_child(r#"cat "$0" > "$1" && chmod 755 "$1" && rm "$0""#, &new, file);
     });
