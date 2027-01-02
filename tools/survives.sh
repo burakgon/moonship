@@ -111,8 +111,9 @@ trap 'exit 130' INT TERM
 
 list | sed "s|/$(uname -s) | |" | grep -v '^  [a-z,]*  [a-z0-9]*/' > "$work/list"
 
-# The rows the page has, each with the columns it promises something in.
-awk -F ' *[|] *' '/^[|]/ && !/^[|]-/ && $2 != "What happens" {
+# The rows the page has, each with the columns it promises something in. What it
+# says of other things stands in tables of their own.
+awk -F ' *[|] *' '!/^[|]/ { here = 0 } $2 == "What happens" { here = 1; next } here && !/^[|]-/ {
     split("programs chats words waits", names, " "); has = ""
     for (n = 1; n <= 4; n++) if ($(n + 2) != "–") has = has " " names[n]
     print $2 ":" has
