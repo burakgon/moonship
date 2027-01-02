@@ -14,7 +14,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::ptr;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]
@@ -123,8 +123,10 @@ pub const NOTE_EXITSTATUS: u32 = 0x0400_0000;
 
 pub const ESRCH: c_int = 3;
 /// The computer, or this process, has as many files open as it may.
-pub const ENFILE: c_int = 23;
-pub const EMFILE: c_int = 24;
+const ENFILE: c_int = 23;
+const EMFILE: c_int = 24;
+/// And no memory for what goes through a socket.
+const ENOBUFS: c_int = if cfg!(target_os = "macos") { 55 } else { 105 };
 pub const SIGHUP: c_int = 1;
 pub const SIGABRT: c_int = 6;
 pub const SIGKILL: c_int = 9;
@@ -191,6 +193,8 @@ unsafe extern "C" {
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
     fn statvfs(path: *const c_char, buf: *mut u64) -> c_int;
     fn setpriority(which: c_int, who: u32, priority: c_int) -> c_int;
+    fn getrlimit(what: c_int, files: *mut Files) -> c_int;
+    fn setrlimit(what: c_int, files: *const Files) -> c_int;
 }
 
 /// What the kernel tells of a process: its name, its parent, the process
@@ -253,6 +257,56 @@ pub fn given_since(shell: Pid) -> Option<Pid> {
 /// Whether process `pid` is in group `group`.
 pub fn in_group(pid: Pid, group: Pid) -> bool {
     process(pid).is_some_and(|process| process.group > 0 && process.group == group)
+}
+
+/// How many files a process may have open: as it is now, which it may raise by
+/// itself as far as the second (`struct rlimit`).
+#[repr(C)]
+struct Files {
+    now: u64,
+    most: u64,
+}
+
+/// RLIMIT_NOFILE.
+const FILES: c_int = if cfg!(target_os = "macos") { 8 } else { 7 };
+
+/// How many one of Moonship's has: what a Mac takes at the most of a program
+/// that asks for a number (OPEN_MAX).
+const MANY: u64 = 10240;
+
+/// How many this process was begun with, where it has more by now.
+static GIVEN: AtomicU64 = AtomicU64::new(0);
+
+/// Lets this process have more files open than it was begun with. A Mac gives
+/// 256 to what an app or launchd begins, and each window, pane, phone and agent
+/// that is connected takes one for as long as it is there. Called only by main.
+pub fn more_files() {
+    let mut files = Files { now: 0, most: 0 };
+    // SAFETY: one whole `struct rlimit`, of two numbers of 64 bits on both
+    // systems, which the first writes and the second reads.
+    unsafe {
+        if getrlimit(FILES, &mut files) == 0 && files.now < MANY.min(files.most) {
+            let given = std::mem::replace(&mut files.now, MANY.min(files.most));
+            if setrlimit(FILES, &files) == 0 {
+                GIVEN.store(given, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// Gives what this process is about to become as many as it was begun with
+/// itself: what a person starts in a Terminal has as many as in any other.
+/// Async-signal-safe, for the child of a fork.
+fn as_many_files_as_before() {
+    let given = GIVEN.load(Ordering::Relaxed);
+    let mut files = Files { now: 0, most: 0 };
+    // SAFETY: as in `more_files`.
+    unsafe {
+        if given > 0 && getrlimit(FILES, &mut files) == 0 {
+            files.now = given.min(files.most);
+            setrlimit(FILES, &files);
+        }
+    }
 }
 
 /// The session process `pid` is in: the pid of the one that began it.
@@ -470,6 +524,12 @@ pub fn free_bytes(path: &Path) -> io::Result<u64> {
 /// it, is full.
 pub fn is_full(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
+}
+
+/// Whether the computer had no process, no memory or no file for one more, which
+/// it may have in a moment.
+pub fn short_of_room(e: &io::Error) -> bool {
+    matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::OutOfMemory) || [EMFILE, ENFILE, ENOBUFS].map(Some).contains(&e.raw_os_error())
 }
 
 /// Whether something on this computer has TCP port `port`, at any address
@@ -1142,9 +1202,12 @@ pub fn detached(command: &mut std::process::Command) -> io::Result<std::process:
     use std::os::unix::process::CommandExt;
     #[cfg(target_os = "linux")]
     restore_desktop_env(command);
-    // SAFETY: detach only calls setsid, which is async-signal-safe.
+    // SAFETY: setsid, getrlimit and setrlimit are async-signal-safe.
     unsafe {
-        command.pre_exec(detach);
+        command.pre_exec(|| {
+            as_many_files_as_before();
+            detach()
+        });
     }
     command.spawn()
 }

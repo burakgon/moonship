@@ -551,6 +551,62 @@ fn terminals_leave_their_keeper_what_the_next_core_and_the_next_version_need() {
     assert_eq!(keeper(&ms), keeper_was);
 }
 
+/// Moonship as an app begins it that may have only so many files open, by what
+/// `ulimit` is told: a Mac gives one 256.
+fn with_files(ms: &Moonship, limit: &str) -> String {
+    let run = format!("ulimit {limit}; exec \"$0\" open -- sh -c 'echo \"may have $(ulimit -n)\"; exec cat'");
+    let out = ms.command_from("/bin/sh".as_ref(), &["-c", &run, ms.dir.join("moonship").to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// `count` lines to the Core, as the windows, the phones and the agents have.
+fn lines(ms: &Moonship, count: usize) -> Vec<UnixStream> {
+    (0..count).map(|_| UnixStream::connect(ms.dir.join("run/core.sock")).unwrap()).collect()
+}
+
+/// Whether the Core holds each of them still: one that is gone reads as ended.
+fn all_open(lines: &[UnixStream]) -> bool {
+    use std::io::Read;
+    lines.iter().all(|mut line| line.set_nonblocking(true).is_ok() && line.read(&mut [0; 1]).is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock))
+}
+
+/// Each window, each phone and each agent that is connected takes a file of the
+/// Core's. What a person starts has as many as it ever had.
+#[test]
+fn a_core_has_files_for_more_lines_than_it_was_begun_with() {
+    let ms = Moonship::new();
+    let id = with_files(&ms, "-S -n 64");
+    ms.wait_for_screen(&id, |rows| rows.contains(&"may have 64"));
+    let core = ms.core_pid();
+    let lines = lines(&ms, 120);
+    assert!(ms.ok(&["layout"]).contains("tab "));
+    assert_eq!(ms.core_pid(), core, "{}", std::fs::read_to_string(ms.dir.join("run/core.log")).unwrap());
+    assert!(all_open(&lines));
+}
+
+/// Where the system gives it no more, whoever comes next waits until one of the
+/// others has gone. It was the end of the Core, and of the next ones, to which
+/// all of them came again: after three the layout was left out, and after six
+/// the version before came in its place.
+#[test]
+fn a_core_without_a_file_left_serves_those_it_has_and_the_next_one_once_there_is_room() {
+    let ms = Moonship::new();
+    let id = with_files(&ms, "-n 64");
+    ms.wait_for_screen(&id, |rows| rows.contains(&"may have 64"));
+    let core = ms.core_pid();
+    let lines = lines(&ms, 100);
+    let mut next = ms.command(&["layout"]).stdout(Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let said = || std::fs::read_to_string(ms.dir.join("run/core.log")).unwrap();
+    assert!(all_open(&lines), "{}", said());
+    assert!(next.try_wait().unwrap().is_none(), "{}", said());
+    drop(lines);
+    assert!(comes(|| next.try_wait().unwrap().is_some()));
+    assert!(String::from_utf8(next.wait_with_output().unwrap().stdout).unwrap().contains("tab "));
+    assert_eq!(ms.core_pid(), core);
+}
+
 /// The releases have 99.0.0, as in the test in which that comes.
 #[test]
 fn a_version_that_fell_does_not_come_again_by_itself_and_another_does() {

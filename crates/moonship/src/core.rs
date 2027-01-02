@@ -1492,6 +1492,7 @@ impl Core {
             (sys::EVFILT_TIMER, _) if ev.ident == rise::TIMER => self.does_without(),
             (sys::EVFILT_TIMER, _) if ev.ident == pages::TIMER => self.window_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == KEEP => self.restore_changed = true,
+            (sys::EVFILT_TIMER, _) if ev.ident == DOOR => self.door(true)?,
             (sys::EVFILT_TIMER, _) if ev.ident == alerts::TIMER => self.phones.wakes(),
             (sys::EVFILT_TIMER, _) if ev.ident == projects::TIMER => self.look_for_projects(),
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
@@ -1508,18 +1509,37 @@ impl Core {
 
     fn accept(&mut self) -> io::Result<()> {
         loop {
-            match self.listener.accept() {
+            // There is to be room before anybody is let in: a Mac ends the line
+            // of whoever comes where it has no file for it.
+            let room = (0..=ROOM).map(|_| self.listener.try_clone()).collect::<io::Result<Vec<_>>>();
+            match room.and_then(|mut room| {
+                // The line's own.
+                room.pop();
+                self.listener.accept()
+            }) {
                 Ok((stream, _)) => {
-                    stream.set_nonblocking(true)?;
+                    // One that cannot be heard is let go, and costs nobody else
+                    // anything.
                     let fd = stream.as_raw_fd();
-                    self.watch(fd, Source::Client)?;
-                    self.clients.insert(fd, Peer::new(stream));
+                    if stream.set_nonblocking(true).and_then(|()| self.watch(fd, Source::Client)).is_ok() {
+                        self.clients.insert(fd, Peer::new(stream));
+                    }
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted) => {}
+                // Whoever comes waits at the door, which is looked at again in
+                // a moment: those who are in go on, and one of them may leave.
+                Err(e) if sys::short_of_room(&e) => {
+                    return self.kq.after(DOOR, DOOR_AGAIN).and_then(|()| self.door(false));
+                }
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    /// Whether it is heard that somebody comes.
+    fn door(&mut self, open: bool) -> io::Result<()> {
+        self.kq.change(self.listener.as_raw_fd() as usize, sys::EVFILT_READ, if open { sys::EV_ADD } else { sys::EV_DELETE }, 0)
     }
 
     fn read_client(&mut self, fd: RawFd) {
@@ -4077,6 +4097,15 @@ const SETTLE: usize = 0;
 /// long that is.
 const KEEP: usize = 1 << 38;
 const KEEP_AGAIN: Duration = Duration::from_secs(5);
+
+/// How many files a line that is let in leaves this Core, for what it reads and
+/// writes itself.
+const ROOM: usize = 8;
+
+/// The timer after which the Core hears again who comes, where there was no room
+/// for one more; and how long that is.
+const DOOR: usize = (1 << 38) + 1;
+const DOOR_AGAIN: Duration = Duration::from_millis(100);
 
 /// The timers that look for what a Terminal shows: the first is this, then
 /// one for each Terminal, above every process's number.

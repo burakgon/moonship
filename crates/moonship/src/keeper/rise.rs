@@ -122,12 +122,6 @@ impl CoreLink {
     }
 }
 
-/// Whether the computer could not begin one more process just now, which says
-/// nothing of the program: no process, no memory or no file is left.
-fn passes(e: &io::Error) -> bool {
-    matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::OutOfMemory) || [sys::EMFILE, sys::ENFILE].map(Some).contains(&e.raw_os_error())
-}
-
 impl Keeper {
     /// Starts a Core and tells it everything it needs to rebuild every
     /// screen. Never fails the Keeper: a Core that cannot start is retried.
@@ -168,7 +162,7 @@ impl Keeper {
         };
         let Err(e) = self.try_start_core(&program, fell) else { return };
         eprintln!("moonship keeper: could not start a Core: {e}");
-        if passes(&e) {
+        if sys::short_of_room(&e) {
             self.rise.next = Some(Instant::now() + Duration::from_secs(1));
         } else {
             self.core_fell(Duration::from_millis(50));
