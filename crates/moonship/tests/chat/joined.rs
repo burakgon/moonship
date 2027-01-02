@@ -2,6 +2,7 @@
 //! the server in the background that Codex shares (ADR 0023). `shared.pl`
 //! stands in for both.
 use super::claude::send;
+use super::doors::{killed, reader};
 use super::follow::say;
 use super::*;
 
@@ -43,21 +44,9 @@ pub(super) fn listed(ms: &Moonship, id: &str) -> bool {
 /// Ends the program that shows the conversation in Terminal `id`, to whom
 /// `client` speaks: a client of the one that comes then, and its first part.
 pub(super) fn anew(ms: &Moonship, id: &str, mut client: Client) -> (Client, Vec<String>) {
-    let follower = || {
-        let found = Command::new("pgrep").args(["-f", &format!("^{} chat follow {id}$", ms.dir.join("moonship").display())]).output().unwrap();
-        String::from_utf8_lossy(&found.stdout).split_whitespace().map(str::to_owned).collect::<Vec<_>>()
-    };
-    for pid in follower() {
-        assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
-    }
-    assert!(client.ends());
-    // A busy computer closes the socket of a program that was killed a while
-    // after it left the list of processes and its client was let go: whoever
-    // comes meanwhile is taken, and answered nothing.
-    let socket = ms.dir.join(format!("run/chat/{id}.sock"));
-    while !follower().is_empty() || UnixStream::connect(&socket).is_ok() {
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let reader = reader(ms, id);
+    killed(ms, id);
+    assert!(client.ends(), "{reader} was ended, and the chat of {id} goes on");
     Client::reach(ms, id)
 }
 

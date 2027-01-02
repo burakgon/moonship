@@ -352,7 +352,9 @@ fn an_account_of_another_computer_is_set_up_and_signed_in_to_on_this_one() {
     furnish(&pair.there, &theirs, &[(".claude", "alex@example.com"), (".claude-work", "alex@northwind.example")]);
     let mut app = on_both(&pair);
     use_elsewhere(&mut app, "studio.claude@work");
-    let said = row_so(&mut app, "claude@work", |now| now.contains("ANTHROPIC_API_KEY"));
+    // Whose it is there is read a moment after the rest, and it is signed in to
+    // with that here.
+    let said = row_so(&mut app, "claude@work", |now| now.contains("ANTHROPIC_API_KEY") && now.contains("alex@northwind.example"));
     assert!(said.ends_with(&format!(" | Orange | Copy ANTHROPIC_API_KEY to {} too | Stays on studio", this())), "{said}");
     app.click("button agents-elsewhere-add");
     row_so(&mut app, "claude@work", |now| now.starts_with("asks | "));

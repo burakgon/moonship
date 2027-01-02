@@ -2,6 +2,7 @@
 //! without stopping it: `moonship chat follow`, started by whoever wants
 //! the chat of a Terminal that holds none.
 use super::claude::{STAND_IN, log, send};
+use super::doors::reader;
 use super::*;
 use std::sync::atomic::AtomicBool;
 
@@ -1869,16 +1870,6 @@ fn what_a_session_in_the_background_runs_is_the_terminals_that_shows_it() {
     assert_eq!(ms.ok(&["layout"]).matches("helper ").count(), 2, "{}", ms.ok(&["layout"]));
 }
 
-/// The program that follows the conversation in Terminal `id`. Other tests
-/// have one for a Terminal of that number, too.
-fn follower(ms: &Moonship, id: &str) -> String {
-    let run = ms.dir.display().to_string();
-    let found = Command::new("pgrep").args(["-f", &format!("chat follow {id}$")]).output().unwrap();
-    let with = if cfg!(target_os = "macos") { "-Eww" } else { "eww" };
-    let its = |pid: &&str| String::from_utf8_lossy(&Command::new("ps").args([with, "-o", "command=", "-p", pid]).output().unwrap().stdout).contains(&run);
-    String::from_utf8_lossy(&found.stdout).split_whitespace().find(its).expect("nothing follows it").to_owned()
-}
-
 #[test]
 fn a_chat_ends_also_where_another_conversation_came_before_it_could_look() {
     let ms = agents();
@@ -1887,7 +1878,7 @@ fn a_chat_ends_also_where_another_conversation_came_before_it_could_look() {
     say(&ms, &id, "start Burns early burns", "started", 1);
     let mut client = reads(&ms, &id, "begun in the terminal", &["early burns"]);
     // What follows has no turn meanwhile, as on a busy computer.
-    let follower = follower(&ms, &id);
+    let follower = reader(&ms, &id);
     let signal = |what: &str| assert!(Command::new("kill").args([what, &follower]).status().unwrap().success());
     signal("-STOP");
     ms.ok(&["write", &id, "park\r"]);
@@ -2406,7 +2397,7 @@ fn messages_that_wait_beside_a_terminal_are_there_once_after_the_computer_restar
             assert!(shown.len() == 1 && shown[0].contains(r#""state":"failed""#) && shown[0].contains(r#""why":"The chat of its Terminal ended before it was typed there.""#), "{shown:?}");
         }
         assert!(one_sent(&told_of(&lines, "this goes at once")), "{lines:?}");
-        let pid = follower(&ms, &again);
+        let pid = reader(&ms, &again);
         assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
         while still_running(&pid) {
             std::thread::sleep(Duration::from_millis(10));

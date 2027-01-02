@@ -106,6 +106,17 @@ pub(super) fn readers(ms: &Moonship, id: &str) -> Vec<String> {
     String::from_utf8_lossy(&found.stdout).split_whitespace().map(str::to_owned).collect()
 }
 
+/// The one that reads it for whoever is connected to it, and so runs. Where the
+/// system names none, what runs is told.
+#[track_caller]
+pub(super) fn reader(ms: &Moonship, id: &str) -> String {
+    crate::patience::found(|| readers(ms, id).pop()).unwrap_or_else(|| {
+        let all = Command::new("ps").args(["-axww", "-o", "pid,ppid,stat,lstart,args"]).output().unwrap();
+        let all = String::from_utf8_lossy(&all.stdout).lines().filter(|line| line.contains("moonship chat ")).map(str::to_owned).collect::<Vec<_>>();
+        panic!("nobody reads the chat of {id} in {}:\n{}", ms.dir.display(), all.join("\n"))
+    })
+}
+
 /// It ends at once, as with the computer or an update gone wrong. It has no
 /// name any more a moment before its socket closes, so that is waited for too.
 pub(super) fn killed(ms: &Moonship, id: &str) {

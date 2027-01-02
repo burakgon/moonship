@@ -105,8 +105,10 @@ pub(super) fn let_go_on(host: &Client) {
     std::fs::remove_file(host.0.join("waits")).unwrap();
 }
 
-/// Types words at an agent's prompt, and sends none of them.
+/// Types words at an agent's prompt, once it has drawn that, and sends none of
+/// them. One that wakes can sleep again before it has.
 pub(super) fn type_there(host: &Client, id: &str, words: &str) {
+    until(|| host.ok(&["read", id]).trim_end().lines().last().is_some_and(|row| row.starts_with(NOTHING_TYPED)));
     host.ok(&["write", id, words]);
     until_written(host, id, &format!("› {words}"));
 }
@@ -499,6 +501,8 @@ fn a_workspace_and_chosen_rows_sleep_at_one_press_and_undo_wakes_them() {
     for id in [&login, &guide] {
         until_offered(&mut app, &format!("agent local.{id}"), "Put to Sleep");
     }
+    // What one says again it says after that, and only then it can be unread.
+    until(|| agent_row(&mut app, &format!("local.{guide}")).is_some_and(|row| row.ends_with("| Two parts are written.")));
     // Rows chosen, one of another project among them.
     for (at, id) in [&guide, &atlas].iter().enumerate() {
         super::list::press_with_command(&mut app, &format!("agent local.{id}"));

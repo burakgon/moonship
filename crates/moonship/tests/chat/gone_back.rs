@@ -3,7 +3,7 @@
 //! up to before the message, and the conversation it was stays whole.
 use super::claude::{STAND_IN, log};
 use super::copies::{answer, copy, cut, goes_on, record};
-use super::doors::{Keys, last_message, one_more, rounds, typed_meanwhile};
+use super::doors::{Keys, last_message, one_more, reader, rounds, typed_meanwhile};
 use super::follow::{LIST, boxed, claude_terminal, from_the_list, known_there, logged_once, say, shows};
 use super::*;
 
@@ -286,11 +286,9 @@ fn undo_outlives_the_program_that_read_the_conversation() {
     let (id, mut client, first) = said(&ms, &["the second"]);
     let old = began_with(&ms);
     back(&mut client, &message(&first, "the second"));
-    let reader = Command::new("pgrep").args(["-f", &format!("{}/moonship chat follow {id}", ms.dir.display())]).output().unwrap();
-    for pid in String::from_utf8_lossy(&reader.stdout).lines() {
-        assert!(Command::new("kill").arg(pid).status().unwrap().success());
-    }
-    assert!(client.ends());
+    let reader = reader(&ms, &id);
+    assert!(Command::new("kill").arg(&reader).status().unwrap().success());
+    assert!(client.ends(), "{reader} was told to end, and the chat of {id} goes on");
     // It draws itself at work for a moment as it opens one, which only the
     // program that asked for it knows.
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("? for shortcuts")));
