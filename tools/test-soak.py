@@ -285,12 +285,13 @@ class Computer:
         # Work without a project that is a shell alone goes with its tab, and
         # that with its program (docs/projects.md).
         goes = {row["id"] for row in listed.get("temps", []) if not tells & {str(id) for id in row["terminals"]}}
+        alone = sum(len(row["terminals"]) for row in listed.get("temps", []) if row["id"] in goes)
         agents = {}
         for path in (self.home / "agents").iterdir():
             terminal, _, pid = path.read_text().strip().partition(" ")
             if terminal in names and pid and self.runs(int(pid)):
                 agents[names[terminal]] = path.name
-        return {"agents": agents, "goes": goes, "workspaces": rows("workspaces"), "temps": rows("temps"), "layout": shape, "chats": chats, "ids": ids, "raw": layout, "names": names}
+        return {"agents": agents, "goes": goes, "alone": alone, "workspaces": rows("workspaces"), "temps": rows("temps"), "layout": shape, "chats": chats, "ids": ids, "raw": layout, "names": names}
 
     def back(self, limit=60):
         """Until all that comes back is there."""
@@ -660,7 +661,9 @@ class Computer:
             if "names" in but:
                 # A tab is told by the name of its workspace.
                 but |= {"layout", "agents"}
-                if len(was["ids"]) > len(now["ids"]) + len(was["goes"]) * 9:
+                # All that were shells alone without a project, as each is that came
+                # back from a damaged file of the tabs, go with this start.
+                if len(was["ids"]) > len(now["ids"]) + was["alone"]:
                     raise Other(f"{said}: {len(was['ids'])} tabs are {len(now['ids'])}")
             self.compare(was, now, said, False, but=but)
         self.settled(looks)
