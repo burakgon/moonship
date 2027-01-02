@@ -728,6 +728,15 @@ impl Aim {
         }
     }
 
+    /// Whether the page is still for what it was for as it was `pressed`: a
+    /// folder becomes the project it is in by itself, and all else a person
+    /// chose or wrote since.
+    pub fn stays(&self, pressed: &Aim, world: &World<'_>) -> bool {
+        let its = |folder: &str| world.find(&self.at).and_then(|there| there.row(folder)).is_some_and(|ws| self.on == On::Project(ws.root.clone()));
+        let same = self.on == pressed.on || matches!(&pressed.on, On::Folder(folder) if its(folder));
+        same && (self.kind, &self.at, &self.name.value) == (pressed.kind, &pressed.at, &pressed.name.value)
+    }
+
     /// What it stands on may be in the list of its computer by now: a folder
     /// that was added, a repository that was cloned. Whether it was.
     pub fn settle(&mut self, world: &World<'_>) -> bool {

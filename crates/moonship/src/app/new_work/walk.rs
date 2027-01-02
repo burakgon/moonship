@@ -301,6 +301,29 @@ fn a_new_project_waits_for_where_it_goes_and_not_for_another_name() {
     assert!(page.ready("Create") && !page.aim.unplaced(&world(&page.computers)));
 }
 
+/// A press that waits is for what was pressed. A folder that was added becomes
+/// its project by itself; another project is chosen, and a name is written.
+#[test]
+fn what_was_pressed_is_the_project_of_its_folder_and_no_other() {
+    let folder = "/Users/ada/Developer/kite";
+    let mut page = Page::new();
+    let stays = |page: &Page, pressed: &Aim| page.aim.stays(pressed, &world(&page.computers));
+    page.does(Do::Folder(HERE.into(), folder.into()));
+    let pressed = page.aim.clone();
+    assert!(stays(&page, &pressed));
+    page.does(Do::Project(HERE.into(), "/Users/ada/Developer/orbit".into()));
+    assert!(!stays(&page, &pressed));
+    page.does(Do::Folder(HERE.into(), folder.into()));
+    page.computers[0].add("kite", "main", "", "");
+    assert!(page.aim.settle(&world(&page.computers)) && page.aim.on == On::Project(folder.into()) && stays(&page, &pressed));
+    page.does(Do::Kind(Kind::New));
+    page.name("Ki");
+    let pressed = page.aim.clone();
+    assert!(stays(&page, &pressed));
+    page.name("Kit");
+    assert!(!stays(&page, &pressed));
+}
+
 #[test]
 fn a_name_that_is_taken_leads_to_another_name_and_never_into_the_old_one() {
     let mut page = Page::new();

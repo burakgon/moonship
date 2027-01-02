@@ -570,6 +570,29 @@ fn a_press_that_waited_clones_nothing_that_is_there_already() {
     assert!(!pair.there.0.join("gum").exists());
 }
 
+/// Whoever writes on is not through: what is half-written does not start, and
+/// waits for the next press.
+#[test]
+fn a_press_that_waits_is_taken_back_by_whoever_writes_on() {
+    let pair = Pair::new();
+    let (mut app, gate) = held_back(&pair);
+    app.menu_from("chip computer");
+    app.choose("studio");
+    until(|| start_says(&mut app).starts_with("Clone"));
+    pick(&mut app, "agent", "As a Chat");
+    app.ask("commit Read the README");
+    app.ask(RETURN);
+    until(|| start_says(&mut app) == "next Starting…");
+    app.ask("commit  and th");
+    std::fs::remove_file(&gate).unwrap();
+    until(|| start_says(&mut app) != "next Starting…");
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    assert_eq!((start_says(&mut app).as_str(), words(&mut app).as_str()), ("Clone & Start", "Read the README and th"), "{}", app.scene());
+    app.ask("commit en the license");
+    app.ask(RETURN);
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-") && line.contains("Read the README and then the license")));
+}
+
 /// The list under the name of the page has the keys while it is open, and
 /// gives them back where they were. A press beside it, as on the button, only
 /// shuts it: nothing starts behind an open list.

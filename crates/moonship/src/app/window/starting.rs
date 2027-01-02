@@ -29,8 +29,9 @@ const TELLING: Duration = Duration::from_secs(20);
 struct Waits {
     behind: bool,
     since: Instant,
-    /// What was on the page then.
+    /// What the page was for then, and what was written on it.
     aim: Aim,
+    words: String,
 }
 
 /// What a page is wanted for while its computer has yet to tell what it has:
@@ -1143,7 +1144,7 @@ impl Viewer {
         if card.untold(&world) {
             card.wait();
             let route = world.find(&card.aim.at).map(|there| there.route.clone());
-            self.starting.waits = Some(Waits { behind, since: Instant::now(), aim: card.aim.clone() });
+            self.starting.waits = Some(Waits { behind, since: Instant::now(), aim: card.aim.clone(), words: card.draft().words });
             if let Some(route) = route {
                 self.starting.known.ask_again(view, &card.aim.at, &route);
             }
@@ -1450,11 +1451,11 @@ impl Viewer {
     fn tend_waits(&mut self, view: View) {
         let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
         let Some(card) = &mut self.starting.card else { return };
-        let Some(Waits { behind, since, aim }) = &self.starting.waits else { return };
+        let Some(Waits { behind, since, aim, words }) = &self.starting.waits else { return };
         let (behind, at) = (*behind, &card.aim.at);
-        // A folder becomes the project it is in by itself. All else a person
-        // chose since, and nothing starts there without a press.
-        let same = (&aim.at, aim.kind) == (at, card.aim.kind) && (aim.on == card.aim.on || matches!(aim.on, On::Folder(_)));
+        // Whoever chose something else since, or wrote on, presses again:
+        // nothing starts that was not there at the press.
+        let same = card.aim.stays(aim, &world) && card.draft().words == *words;
         let there = world.find(at).filter(|there| !there.off());
         if same && there.is_some() && card.untold(&world) {
             if since.elapsed() < TELLING && !self.starting.known.is_silent(at) {
