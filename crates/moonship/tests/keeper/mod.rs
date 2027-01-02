@@ -536,7 +536,7 @@ fn terminals_leave_their_keeper_what_the_next_core_and_the_next_version_need() {
         let id = ms.open(&["sh", "-c", "echo ready; exec cat"]);
         let mut refused = false;
         ms.wait_for_screen(&id, |rows| {
-            refused = rows.iter().any(|row| row.contains("Too many open files"));
+            refused = rows.iter().any(|row| row.contains("Programs have as many files open"));
             refused || rows.contains(&"ready")
         });
         refused

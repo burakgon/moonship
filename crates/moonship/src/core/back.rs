@@ -403,28 +403,44 @@ impl Core {
         }
     }
 
-    /// Those on their way are back once the Keeper has them open and all that
+    /// Those on their way are back once the Keeper has all of them open and what
     /// was theirs is written here: what is not, the next Core would have to take
-    /// in again. It is looked again until they are.
+    /// in again. They are so together. Were the computer to go off with some of
+    /// them back alone, these would stand before the others after that. It is
+    /// looked again until they are.
     fn arrive(&mut self) {
-        let since = *self.back.since.get_or_insert_with(Instant::now);
-        let opens = |t: &Terminal| t.pid == 0 && t.rest.sleeper.is_none();
-        if !self.list.unwritten() || self.list.shut() && since.elapsed() >= AT_MOST {
+        let late = self.back.since.get_or_insert_with(Instant::now).elapsed() >= AT_MOST;
+        if !self.one_opens() || late {
             let terminals = &self.terminals;
-            let (waits, came): (BTreeMap<Was, u32>, BTreeMap<Was, u32>) = std::mem::take(&mut self.back.plan).into_iter().partition(|(_, new)| terminals.get(new).is_some_and(|t| !t.rest.is_kept() || opens(t)));
+            let (waits, came): (BTreeMap<Was, u32>, BTreeMap<Was, u32>) = if !self.list.unwritten() || self.list.shut() && late {
+                std::mem::take(&mut self.back.plan).into_iter().partition(|(_, new)| terminals.get(new).is_some_and(|t| !t.rest.is_kept() || opens(t)))
+            } else {
+                (std::mem::take(&mut self.back.plan), BTreeMap::new())
+            };
             self.back.plan = waits;
+            let (arrived, unopened) = (!came.is_empty(), std::mem::take(&mut self.back.unopened));
             self.back.takes(came.into_keys());
-        }
-        if self.back.unopened && !self.back.plan.values().filter_map(|new| self.terminals.get(new)).any(opens) {
-            self.back.unopened = false;
-            let (waiting, waits) = (self.back.waiting.clone(), self.see_waits());
-            self.tell_waiting(&waiting, &waits, &[]);
+            if arrived || unopened {
+                // What is without a project lasts by its tabs from now on, and no
+                // more as what waits.
+                let waits = self.see_waits();
+                self.leave_empty();
+                if unopened {
+                    let waiting = self.back.waiting.clone();
+                    self.tell_waiting(&waiting, &waits, &[]);
+                }
+            }
         }
         if self.back.plan.is_empty() {
             self.back.since = None;
         } else {
             self.keeps_again();
         }
+    }
+
+    /// Whether the Keeper is yet to open one of those on their way.
+    fn one_opens(&self) -> bool {
+        self.back.plan.values().filter_map(|new| self.terminals.get(new)).any(opens)
     }
 
     /// The layout as the next Core takes it.
@@ -929,9 +945,13 @@ impl Core {
         self.restore_changed = true;
     }
 
-    /// The Keeper has one more open. What came back is kept from now on.
+    /// The Keeper has one more open. With the last of those that came back all of
+    /// them are kept from now on, and what was theirs is written now as it is.
     pub(super) fn opened_of_before(&mut self) {
-        self.restore_changed |= !self.back.plan.is_empty();
+        if !self.back.plan.is_empty() && !self.one_opens() {
+            self.list.settle();
+            self.restore_changed = true;
+        }
     }
 
     /// What was to run in Terminal `id`, which came back, could not be started,
@@ -997,6 +1017,11 @@ impl Core {
         let shell = env.iter().find_map(|s| s.strip_prefix("SHELL=")).or_else(|| argv.first().map(String::as_str))?;
         resume::wrapped(shell, &self.launch_argv(argv, false).ok()?, command, theirs)
     }
+}
+
+/// Whether the Keeper is yet to open this one.
+fn opens(t: &Terminal) -> bool {
+    t.pid == 0 && t.rest.sleeper.is_none()
 }
 
 /// The Keeper knows what it was told by now, and `next` is what follows: a test
