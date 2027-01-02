@@ -38,6 +38,9 @@ static THIS: OnceLock<(Opens, Instant)> = OnceLock::new();
 /// Whether it is over that this start can end as it opens.
 static STOOD: AtomicBool = AtomicBool::new(false);
 static DREW: AtomicBool = AtomicBool::new(false);
+/// Whether it is noted that this start opens: where the disk did not take that,
+/// the next one begins as this one did.
+static NOTED: AtomicBool = AtomicBool::new(false);
 
 impl Opens {
     fn read(bytes: &[u8]) -> Option<Opens> {
@@ -126,7 +129,18 @@ pub fn begins(args: &[&str]) {
     {
         crate::crash::opens_again(&bundle);
     }
-    let Some(store) = store() else { return };
+    let Some(this) = counted() else { return };
+    if this.bare() {
+        desktop::font::only_plain_letters();
+    }
+    if opens_again() == Some(true) {
+        crate::crash::opens_again_whatever_ends_it();
+    }
+}
+
+/// Counts this start and notes it. None where it counts none.
+fn counted() -> Option<Opens> {
+    let store = store()?;
     let pid = std::process::id() as sys::Pid;
     let me = (pid, sys::process(pid).map_or(0, |process| process.started));
     // What the disk does not take counts all the same for this start.
@@ -138,18 +152,12 @@ pub fn begins(args: &[&str]) {
             Ok((this.map_or(New::Same, |this| New::Bytes(this.bytes())), ()))
         },
     );
-    if let Err(why) = kept {
+    if let Err(why) = &kept {
         eprintln!("moonship: it is not noted that Moonship opens: {why}");
     }
-    if let Some(this) = this {
-        if this.bare() {
-            desktop::font::only_plain_letters();
-        }
-        let _ = THIS.set((this, Instant::now()));
-        if opens_again() == Some(true) {
-            crate::crash::opens_again_whatever_ends_it();
-        }
-    }
+    NOTED.store(kept.is_ok(), Ordering::Release);
+    let _ = THIS.set((this?, Instant::now()));
+    this
 }
 
 /// Whether this App opens without what it can do without.
@@ -165,10 +173,11 @@ pub fn bare() -> bool {
 /// Whether an App is to be opened again that an error ends now: once more as it
 /// was, then plain, and then bare. None where that is no matter of its opening:
 /// it stood, or counts no starts. One that is new here leaves it to who put it
-/// there.
+/// there. And none follows one that is not noted, as on a full disk: each would
+/// begin as the first, and a person have a window that comes and goes without end.
 pub fn opens_again() -> Option<bool> {
     let (this, _) = THIS.get().filter(|_| !STOOD.load(Ordering::Acquire))?;
-    Some(this.has_another() && !crate::update::back::rises())
+    Some(NOTED.load(Ordering::Acquire) && this.has_another() && !crate::update::back::rises())
 }
 
 /// Its window has drawn: from a minute after it began it has opened. A window
@@ -253,6 +262,30 @@ mod tests {
         assert_eq!(starts(&["falls", "falls", "falls", "stands", "falls", "quit", "falls", "down", "falls"]), ["whole", "whole", "plain", "bare", "whole", "bare", "whole", "bare", "bare"]);
         // Until all of it has stood.
         assert_eq!(starts(&["falls", "falls", "falls", "stands", "stands", "falls", "falls", "stands"]), ["whole", "whole", "plain", "bare", "whole", "whole", "whole", "plain"]);
+    }
+
+    /// Begins where the disk does as `fall` says, in a process of its own: whether
+    /// it is opened again where an error ends it then.
+    fn begins_with(fall: &str, again: Option<bool>) {
+        crate::alone::alone(|dir| {
+            crate::fall::is("test");
+            std::fs::write(dir.join("fall"), fall).unwrap();
+            assert!(counted().is_some());
+            assert_eq!(opens_again(), again);
+            // Once it has stood it is as with any other.
+            over(true);
+            assert_eq!(opens_again(), None);
+        });
+    }
+
+    #[test]
+    fn an_app_that_ends_as_it_opens_is_opened_again_once_that_is_noted() {
+        begins_with("", Some(true));
+    }
+
+    #[test]
+    fn an_app_whose_start_the_disk_did_not_note_is_not_opened_again_and_again() {
+        begins_with("test every", Some(false));
     }
 
     #[test]
