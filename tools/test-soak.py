@@ -580,6 +580,21 @@ class Computer:
                 found.append(int(pid))
         return sorted(found)
 
+    def closed(self):
+        """Until what was closed a moment ago has ended, its chat too: on a busy computer that takes
+        longer than the next look, and who counted it then missed it after the Core fell."""
+        until = time.time() + 20
+        while True:
+            layout = (self.ms("layout") or "").splitlines()
+            there = set(self.terminals()) | {line.split()[1] for line in layout if line.startswith("helper ")}
+            chats = {line.split("\t")[0] for line in (self.ms("chat", "list") or "").splitlines()} - there
+            more = len(self.programs()) - len(there)
+            if not chats and more <= 0:
+                return
+            if time.time() > until:
+                raise Other(f"what was closed is there still after 20 s: chats of Terminals {sorted(chats)}, and {more} programs more than there are Terminals")
+            time.sleep(0.02)
+
     def midst(self):
         """The power goes as a person does something that adds to what there is: that is there or not, and all else is."""
         was = self.told()
@@ -765,6 +780,7 @@ class Computer:
             self.act()
         # What a program wrote of itself is heard a moment later.
         time.sleep(self.dice.choice([0, 0.05, 1.2]))
+        self.closed()
         was = self.told()
         said, lives = self.end()
         self.settled(lambda: self.compare(was, self.told(), said, lives))
