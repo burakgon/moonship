@@ -98,7 +98,8 @@ fn a_picture_of_the_window_in_front_stands_beside_what_is_written_in_the_chat_an
     }
     // One goes on writing where it stands: nothing was sent.
     app.ask("commit  And here?");
-    assert_eq!(composer(&mut app), "What is missing here? [Safari · Groceries.png]  And here? | files Safari · Groceries.png");
+    // It is on its way to the chat for a moment.
+    until(|| composer(&mut app) == "What is missing here? [Safari · Groceries.png]  And here? | files Safari · Groceries.png");
     let said = || host.ok(&["chat", "read", &id, "--json"]).lines().filter(|line| line.contains(r#""kind":"user""#) && line.contains("What is missing here?")).map(str::to_owned).collect::<Vec<_>>();
     assert_eq!(said(), Vec::<String>::new());
     press(&mut app, 0x24, 0, ["\r"; 3]);

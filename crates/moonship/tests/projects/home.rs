@@ -7,9 +7,11 @@ use super::*;
 use std::io::{BufRead, BufReader};
 
 /// The catalog as a version of before left it: nothing says that a person made
-/// a project of their home folder.
+/// a project of their home folder, by either of its names.
 fn as_before(host: &Host) {
-    std::fs::remove_file(host.0.join("state/restore.projects.home")).unwrap();
+    for name in ["restore.projects.home", "restore.projects.home.flushed"] {
+        std::fs::remove_file(host.0.join("state").join(name)).unwrap();
+    }
 }
 
 fn trusted(host: &Host) {
