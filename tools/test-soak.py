@@ -151,16 +151,20 @@ class Computer:
         except ProcessLookupError:
             pass
 
-    def runs(self, pid):
-        """Whether it is one of this computer still: a Mac has given its number to another
-        within minutes here, and tells of a shell only what it runs."""
+    def runs(self, file):
+        """Whether the agent that wrote this file about itself still runs, and in which
+        Terminal. A Mac gives its number to another within minutes here: that one began later."""
+        terminal, _, pid = file.read_text().strip().partition(" ")
         try:
-            os.kill(pid, 0)
+            os.kill(int(pid), 0)
             if sys.platform == "linux":
-                return f"HOME={self.home}".encode() in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
-            return f"{self.at}/".encode() in sp.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], stdout=sp.PIPE).stdout
-        except OSError:
-            return False
+                own = f"HOME={self.home}".encode() in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+            else:
+                told = sp.run(["ps", "-ww", "-o", "lstart=,command=", "-p", pid], env={"LC_ALL": "C"}, stdout=sp.PIPE).stdout.decode("utf-8", "replace")
+                own = f"{self.at}/" in told and time.mktime(time.strptime(told[:24], "%a %b %d %H:%M:%S %Y")) < file.stat().st_mtime + 2
+        except (OSError, ValueError):
+            return None
+        return terminal if own else None
 
     def pid_of(self, name):
         try:
@@ -292,8 +296,7 @@ class Computer:
         alone = sum(len(row["terminals"]) for row in listed.get("temps", []) if row["id"] in goes)
         agents = {}
         for path in (self.home / "agents").iterdir():
-            terminal, _, pid = path.read_text().strip().partition(" ")
-            if terminal in names and pid and self.runs(int(pid)):
+            if (terminal := self.runs(path)) in names:
                 agents[names[terminal]] = path.name
         return {"agents": agents, "goes": goes, "alone": alone, "workspaces": rows("workspaces"), "temps": rows("temps"), "layout": shape, "chats": chats, "ids": ids, "raw": layout, "names": names}
 
@@ -459,8 +462,7 @@ class Computer:
         """Those that run, by their Terminals."""
         found = {}
         for path in (self.home / "agents").iterdir():
-            terminal, _, pid = path.read_text().strip().partition(" ")
-            if pid and self.runs(int(pid)):
+            if terminal := self.runs(path):
                 found[terminal] = path
         return found
 
@@ -567,7 +569,7 @@ class Computer:
     def programs(self):
         """What runs in the Terminals, which goes on where only the Core is another."""
         keeper, found = self.pid_of("keeper"), []
-        for line in sp.run(["ps", "-A", "-o", "pid=,ppid=,comm="], stdout=sp.PIPE, text=True).stdout.splitlines():
+        for line in sp.run(["ps", "-A", "-o", "pid=,ppid=,comm="], stdout=sp.PIPE).stdout.decode("utf-8", "replace").splitlines():
             pid, parent, name = line.split(None, 2)
             if int(parent) == keeper and int(pid) != self.pid_of("core") and "moonship" not in name:
                 found.append(int(pid))
@@ -707,7 +709,7 @@ class Computer:
         if was["agents"] != now["agents"]:
             for id in now["ids"]:
                 said += f"\n  Terminal {id}: {(self.ms('read', id) or '').strip()[-200:]!r}"
-        runs = sp.run(["ps", "-A", "-o", "pid=,ppid=,etime=,args="], stdout=sp.PIPE, text=True).stdout.splitlines()
+        runs = sp.run(["ps", "-A", "-o", "pid=,ppid=,etime=,args="], stdout=sp.PIPE).stdout.decode("utf-8", "replace").splitlines()
         return said + "".join(f"\n  runs: {line[:170]}" for line in runs if str(self.at) in line and " chat " in line)
 
     def loosely(self, of, goes, torn):
