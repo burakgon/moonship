@@ -35,7 +35,9 @@ impl Catalog {
     pub(super) fn leave_home(&mut self, home: &str, name: Option<&str>) {
         let there: Vec<Workspace> = self.data.workspaces.iter().filter(|w| w.folder == home).cloned().collect();
         let Some(first) = there.first() else { return };
-        let meant = self.path.as_deref().is_none_or(|path| !matches!(read_private(&file(path), 64), Ok(None)));
+        // Either of its two names says so, as does one that does not read now.
+        let says = |file: &Path| !matches!(read_private(file, 64), Ok(None));
+        let meant = self.path.as_deref().is_none_or(|path| says(&file(path)) || says(&beside(&file(path), restore::FLUSHED)));
         let has_repositories = self.repositories.kept().of_row(&first.id, home).beside().next().is_some();
         if has_repositories || meant {
             return;

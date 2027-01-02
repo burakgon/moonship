@@ -1637,7 +1637,8 @@ yours and deletes nothing of it; one of another version is left as it
 is, and each project goes on with one repository.
 `restore.projects.roots` holds which project a workspace with a folder of its
 own is of, by which it stays with that project while its folder or the
-project's is away, moved or deleted. An earlier Moonship leaves it alone, and
+project's is away, moved or deleted. Where it is gone or damaged its copy goes
+on, `.flushed` behind the name. An earlier Moonship leaves it alone, and
 lists such a workspace as a project of its own. `restore.projects.moving` is
 there only while a project goes to another folder, and says from where to where,
 and `restore.projects.leaving` while one leaves with work in its folder, and

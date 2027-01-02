@@ -30,22 +30,28 @@ pub(super) fn encode(rows: &BTreeMap<String, String>) -> Vec<u8> {
 /// The rows of another project. None where another version wrote it, which is
 /// whole then: what is damaged says what it still can.
 pub(super) fn decode(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
-    let mut rows = said(bytes)?;
+    let mut rows = said(bytes)?.0;
     rows.retain(|_, root| !root.is_empty());
     Some(rows)
 }
 
-/// All that it says and reads.
-fn said(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
+/// All that it says and reads, and whether that is all that it had to say.
+fn said(bytes: &[u8]) -> Option<(BTreeMap<String, String>, bool)> {
     let mut rows = BTreeMap::new();
-    let Some((mut r, _)) = framed(bytes, VERSION) else { return (!restore::whole(bytes)).then_some(rows) };
-    for _ in 0..r.u32().unwrap_or(0) {
-        let Some((id, root)) = r.bytes().zip(r.bytes()) else { break };
-        if let Some((id, root)) = text(id).zip(text(root)).filter(|(id, root)| super::super::valid_id(id) && (root.is_empty() || path_ok(root))) {
-            rows.insert(id, root);
+    let Some((mut r, mut whole)) = framed(bytes, VERSION) else {
+        let later = restore::whole(bytes) && bytes.get(4).is_some_and(|version| *version > VERSION);
+        return (!later).then_some((rows, false));
+    };
+    let count = r.u32();
+    whole &= count.is_some();
+    for _ in 0..count.unwrap_or(0) {
+        let Some((id, root)) = r.bytes().zip(r.bytes()) else { return Some((rows, false)) };
+        match text(id).zip(text(root)).filter(|(id, root)| super::super::valid_id(id) && (root.is_empty() || path_ok(root))) {
+            Some((id, root)) => drop(rows.insert(id, root)),
+            None => whole = false,
         }
     }
-    Some(rows)
+    Some((rows, whole && !zeros(r.0)))
 }
 
 /// Whether work that was of the project at `was` stays with it although its Git
@@ -60,26 +66,40 @@ pub(in crate::projects) fn stays(listed: &BTreeSet<&str>, was: &str, is: &str) -
 /// The same for another process than the Core.
 pub(in crate::projects) fn now() -> BTreeMap<String, String> {
     let list = restore::path().map(|restore| beside(&restore, ".projects"));
-    list.and_then(|list| read(&list).ok()).and_then(|bytes| decode(&bytes)).unwrap_or_default()
+    list.and_then(|list| read(&list).ok()).and_then(|(bytes, _)| decode(&bytes)).unwrap_or_default()
 }
 
-fn read(catalog: &Path) -> io::Result<Vec<u8>> {
+/// What the file holds, or its copy where the file is gone or says less than
+/// all, and whether it is that: a folder that is no Git repository says nothing
+/// of its project by itself.
+fn read(catalog: &Path) -> io::Result<(Vec<u8>, bool)> {
     let file = file(catalog);
-    close(&file);
-    match read_private(&file, MAX_BYTES) {
-        // It is none of Moonship's, and the folders say it all again.
-        Err(e) if e.kind() == io::ErrorKind::FileTooLarge => Ok(Vec::new()),
-        read => read.map(Option::unwrap_or_default),
+    let copy = beside(&file, restore::FLUSHED);
+    [&file, &copy].into_iter().for_each(|file| close(file));
+    let here = match read_private(&file, MAX_BYTES) {
+        // It is none of Moonship's.
+        Err(e) if e.kind() == io::ErrorKind::FileTooLarge => Vec::new(),
+        read => read?.unwrap_or_default(),
+    };
+    if said(&here).is_none_or(|(_, whole)| whole) {
+        return Ok((here, false));
     }
+    let copy = read_private(&copy, MAX_BYTES).ok().flatten().filter(|copy| said(copy).is_some_and(|(_, whole)| whole));
+    Ok(copy.map_or((here, false), |copy| (copy, true)))
 }
 
 /// What the file beside `catalog` holds and says: no bytes where it did not
 /// read or is a later version's, and nothing is written over it then.
 pub(super) fn load(catalog: &Path) -> (io::Result<Option<Vec<u8>>>, BTreeMap<String, String>) {
-    match read(catalog) {
-        Ok(bytes) => decode(&bytes).map_or_else(|| (Ok(None), BTreeMap::new()), |rows| (Ok(Some(bytes)), rows)),
-        Err(e) => (Err(e), BTreeMap::new()),
+    let (bytes, copied) = match read(catalog) {
+        Ok(read) => read,
+        Err(e) => return (Err(e), BTreeMap::new()),
+    };
+    let Some(rows) = decode(&bytes) else { return (Ok(None), BTreeMap::new()) };
+    if copied && let Err(e) = restore::keep(&file(catalog), &bytes) {
+        eprintln!("moonship: the projects of work elsewhere are not put right: {e}");
     }
+    (Ok(Some(bytes)), rows)
 }
 
 impl Catalog {
@@ -93,7 +113,7 @@ impl Catalog {
     /// The projects' own rows, as somebody saw since this start or, where nobody
     /// has looked yet, before it.
     fn own(&self) -> impl Iterator<Item = &Workspace> {
-        let before = self.rooted.as_deref().and_then(said).unwrap_or_default();
+        let before = self.rooted.as_deref().and_then(said).unwrap_or_default().0;
         self.data.workspaces.iter().filter(move |w| !w.additional && self.known(w).map_or_else(|| before.get(&w.id).is_some_and(String::is_empty), |root| root == w.folder))
     }
 
@@ -148,7 +168,7 @@ mod tests {
     }
 
     fn now_in(lab: &Path) -> BTreeMap<String, String> {
-        decode(&read(&lab.join("restore.projects")).unwrap()).unwrap()
+        decode(&read(&lab.join("restore.projects")).unwrap().0).unwrap()
     }
 
     #[test]
@@ -168,12 +188,25 @@ mod tests {
             }
             w.finish()
         };
+        let copy = beside(&its, restore::FLUSHED);
         for held in [rows(&[("", "/work/orbit"), (&"b".repeat(32), "work")]), good[..].to_vec()] {
+            let _ = std::fs::remove_file(&copy);
             std::fs::write(&its, &held).unwrap();
             assert_eq!(opened(&lab).root(&first), Some("/work/orbit"));
         }
-        // What says nothing any more is written anew as soon as somebody looked.
+        // What says nothing any more goes on with its copy, and is that again.
+        let zeros = |at: usize| [&good[..at], &vec![0; good.len() - at]].concat();
+        let cut = (0..good.len()).flat_map(|at| [Some(good[..at].to_vec()), Some(zeros(at))]);
+        for held in cut.chain([None, Some(vec![9; 40]), Some(vec![b'x'; MAX_BYTES + 1])]) {
+            let _ = std::fs::remove_file(&its);
+            std::fs::write(&copy, &good).unwrap();
+            held.iter().for_each(|held| std::fs::write(&its, held).unwrap());
+            let catalog = opened(&lab);
+            assert_eq!((catalog.root(&first), std::fs::read(&its).unwrap() == good), (Some("/work/orbit"), true), "{held:?}");
+        }
+        // And without one is written anew as soon as somebody looked.
         for held in [good[..3].to_vec(), vec![9; 40], vec![b'x'; MAX_BYTES + 1]] {
+            let _ = std::fs::remove_file(&copy);
             std::fs::write(&its, &held).unwrap();
             let mut catalog = opened(&lab);
             assert!(catalog.root(&first).is_none());
