@@ -570,6 +570,28 @@ impl Core {
         back.into_iter().chain(self.layout.resumes(id).cloned()).chain(found).filter(|told| told.uid == sys::uid()).filter_map(|told| resume::trusted(&told.argv)).collect()
     }
 
+    /// The conversations that are open here: in each an agent runs or sleeps. One
+    /// that ended has none open any more, though its way back is kept for a moment
+    /// yet: a tab of before that were left out for it would be nowhere.
+    fn open_now(&self) -> BTreeSet<Talks> {
+        let runs = |pid: Pid, told: &Resume| told.uid == sys::uid() && sys::process(pid).is_some_and(|process| process.started == told.started);
+        let found: Vec<(u32, Pid, Resume)> = self.claudes_kept().collect();
+        let mut open = BTreeSet::new();
+        for (&id, t) in &self.terminals {
+            let ways: Vec<Vec<String>> = match &t.rest.sleeper {
+                Some(sleeper) => vec![sleeper.command.clone()],
+                None => {
+                    let back = self.returned.get(&id).filter(|_| goes_on(t)).map(|returned| &returned.resume);
+                    let found = found.iter().filter(|(there, ..)| *there == id).map(|(_, pid, told)| (*pid, told));
+                    let told = self.layout.resumes_by(id).chain(found).filter(|(pid, told)| runs(*pid, told)).map(|(_, told)| told);
+                    back.into_iter().chain(told).filter_map(|told| resume::trusted(&told.argv)).collect()
+                }
+            };
+            open.extend(ways.into_iter().map(|command| (self.layout.profile(id).to_owned(), command)));
+        }
+        open
+    }
+
     /// Whether the agent runs that came back in Terminal `id`, or did a moment
     /// ago.
     pub(super) fn stays_back(&self, id: u32) -> bool {
@@ -636,8 +658,7 @@ impl Core {
         // What the Keeper has until all of them are there.
         let before = self.layout_alone();
         let (mut came, mut over, mut waiting) = (BTreeMap::new(), Vec::new(), Vec::new());
-        let open = self.terminals.keys().flat_map(|&id| self.ways_back_of(id).into_iter().map(move |command| (id, command))).map(|(id, command)| (self.layout.profile(id).to_owned(), command)).collect();
-        let twice = twice(sessions.iter().filter(|session| !session.lives).map(|session| &session.saved), open);
+        let twice = twice(sessions.iter().filter(|session| !session.lives).map(|session| &session.saved), self.open_now());
         self.opens = Some(Vec::new());
         // The latest first: what of an earlier one was not back by then comes
         // behind what was, as it would have there.

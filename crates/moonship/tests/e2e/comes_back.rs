@@ -356,6 +356,24 @@ fn a_conversation_that_was_opened_again_by_hand_is_not_opened_once_more() {
     assert_eq!(ms.ok(&["restore"]).lines().count(), 2, "{}", ms.ok(&["layout"]));
 }
 
+/// It was opened by hand, and ended there a moment before: it is open nowhere, and
+/// the tab it had before is the only one that has it.
+#[test]
+fn a_conversation_that_was_opened_by_hand_and_is_over_there_comes_back() {
+    let ms = Moonship::with_agents();
+    let id = ms.open(&["claude"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|line| line.starts_with("reported")));
+    assert!(comes(|| kept_of(&ms).contains(CONVERSATION)));
+    ms.reboot();
+    let shell = ms.open(&["sh", "-i"]);
+    ms.ok(&["write", &shell, &format!("claude --resume {CONVERSATION}\r")]);
+    ms.wait_for_screen(&shell, |rows| rows.iter().any(|line| line.starts_with("reported")));
+    assert!(comes(|| kept_of(&ms).contains(CONVERSATION)));
+    ms.ok(&["write", &shell, "\recho it is over\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.contains(&"it is over"));
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 1, "{}", ms.ok(&["layout"]));
+}
+
 /// What the file of the tabs says now.
 fn kept_of(ms: &Moonship) -> String {
     String::from_utf8_lossy(&fs::read(ms.dir.join("state/restore")).unwrap_or_default()).into_owned()
