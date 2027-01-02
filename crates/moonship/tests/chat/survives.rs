@@ -711,24 +711,112 @@ fn one_that_ends_as_it_comes_back_leaves_a_shell_and_one_that_is_reached_from_el
 }
 
 /// A phone opens a conversation as a chat. The tab of before had it in its agent's
-/// own program, which would write beside the chat's.
+/// own program, which would write beside the chat's. Another account has a copy of
+/// it: opened through that one it is another, and the tab comes back.
 #[test]
 fn a_conversation_that_goes_on_as_a_chat_since_the_restart_comes_back_in_no_terminal_beside_it() {
-    let (ms, id) = (person(), "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d");
-    std::fs::create_dir_all(ms.dir.join("folder")).unwrap();
-    super::tasks::conversation(&ms, ms.dir.join("folder").canonicalize().unwrap().to_str().unwrap(), id);
-    ms.open(&["sh"]);
-    let typed = ms.open(&["claude", "--resume", id]);
-    ms.wait_for_screen(&typed, |rows| rows.iter().any(|row| row.contains("Stand-in Claude Code in a terminal")));
-    let kept = || String::from_utf8_lossy(&std::fs::read(ms.dir.join("state/restore")).unwrap_or_default()).into_owned();
-    wait("its way back to be kept", || wanted(kept().contains(id), kept));
-    ms.reboot();
-    let opened = ms.ok(&["projects", "resume", "claude", id, "chat"]);
-    let (mut client, _) = Client::hello(&ms, &super::number(&opened, "terminal").unwrap().to_string(), r#"{"hello":1,"app":"test","last":40}"#);
-    send(&mut client, "hello");
-    client.until(|l| l.contains("You said: hello"));
-    let back = ms.ok(&["restore"]);
-    assert_eq!(back.lines().count(), 1, "the shell alone, as the chat has the other: {}", ms.ok(&["layout"]));
+    let id = "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d";
+    for (through, come_back) in [("", 1), ("claude@work", 2)] {
+        let ms = person();
+        std::fs::create_dir_all(ms.dir.join("folder")).unwrap();
+        super::tasks::conversation(&ms, ms.dir.join("folder").canonicalize().unwrap().to_str().unwrap(), id);
+        for folder in std::fs::read_dir(ms.dir.join("home/.claude/projects")).unwrap().flatten() {
+            let copy = ms.dir.join("home/work/projects").join(folder.file_name());
+            std::fs::create_dir_all(&copy).unwrap();
+            std::fs::copy(folder.path().join(format!("{id}.jsonl")), copy.join(format!("{id}.jsonl"))).unwrap();
+        }
+        std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+        std::fs::write(ms.dir.join("config/profiles"), format!("[claude@work]\nhome = {}/home/work\n", ms.dir.display())).unwrap();
+        ms.open(&["sh"]);
+        let typed = ms.open(&["claude", "--resume", id]);
+        ms.wait_for_screen(&typed, |rows| rows.iter().any(|row| row.contains("Stand-in Claude Code in a terminal")));
+        let kept = || String::from_utf8_lossy(&std::fs::read(ms.dir.join("state/restore")).unwrap_or_default()).into_owned();
+        wait("its way back to be kept", || wanted(kept().contains(id), kept));
+        ms.reboot();
+        let opened = ms.ok(&["projects", "resume", "claude", id, "chat", "through", through]);
+        let (mut client, _) = Client::hello(&ms, &super::number(&opened, "terminal").unwrap().to_string(), r#"{"hello":1,"app":"test","last":40}"#);
+        send(&mut client, "hello");
+        client.until(|l| l.contains("You said: hello"));
+        let back = ms.ok(&["restore"]);
+        assert_eq!(back.lines().count(), come_back, "through {through:?}, with the shell beside it: {}", ms.ok(&["layout"]));
+    }
+}
+
+/// An agent that never came back is as it ever was, in whatever it is as the engine
+/// ends: what it comes to after that rings once, also where nobody types there.
+#[test]
+fn an_agent_that_did_not_come_back_rings_as_ever_whatever_it_is_at_as_the_engine_ends() {
+    let ms = person();
+    let status = |id: &str| ms.ok(&["status"]).lines().find_map(|line| line.strip_prefix(&format!("{id}\t")).map(|said| said.split('\t').next().unwrap().to_owned())).unwrap_or_default();
+    let says = |(id, terminal): &(String, String), state: &str| {
+        let mut terminal = std::fs::OpenOptions::new().write(true).open(terminal).unwrap();
+        std::io::Write::write_all(&mut terminal, format!("\x1b]7501;state={state}:app=claude-code\x1b\\").as_bytes()).unwrap();
+        wait(state, || wanted(status(id) == state, || ms.ok(&["status"])));
+    };
+    let each: Vec<(Vec<&str>, (String, String))> = ["", "idle", "working", "working done", "working done working", "working done seen working", "working done seen idle", "working blocked"].into_iter().enumerate().map(|(n, before)| {
+        let id = ms.open(&["sh", "-c", &format!("tty > $HOME/tty-{n}; exec claude")]);
+        ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("Stand-in Claude Code in a terminal")));
+        let agent = (id, std::fs::read_to_string(ms.dir.join(format!("home/tty-{n}"))).unwrap().trim().to_owned());
+        let before: Vec<&str> = before.split_whitespace().collect();
+        for state in &before {
+            match *state {
+                "seen" => drop(ms.ok(&["list", "seen", &agent.0])),
+                state => says(&agent, state),
+            }
+        }
+        (before, agent)
+    }).collect();
+    wait("each to ring", || wanted(posted(&ms).len() == 5, || posted(&ms).join("\n")));
+    for end in ["the first end", "a second one"] {
+        // What was posted is written a moment later.
+        std::thread::sleep(Duration::from_millis(1500));
+        let rang = posted(&ms).len();
+        ms.crash_core();
+        for (rings, (before, agent)) in (rang + 1..).zip(&each) {
+            // One at work goes on with that.
+            if end != "the first end" || before.last() != Some(&"working") {
+                says(agent, "working");
+            }
+            says(agent, "done");
+            wait("it to ring", || wanted(posted(&ms).len() == rings, || format!("{end}, {before:?}: {rings} wanted\n{}", posted(&ms).join("\n"))));
+        }
+    }
+}
+
+/// The file of the tabs says how each stood at rest since 0.62, under the number it
+/// had. The version before reads that file as its own, and this one reads what that
+/// one wrote: whoever of them wrote it, each tab is back in its conversation, and
+/// here none of that is news.
+#[test]
+#[ignore = "builds an older release from local history"]
+fn a_version_of_before_and_this_one_bring_back_what_the_other_one_kept() {
+    let older = std::fs::read(version_at("v0.61.1")).unwrap();
+    let ms = person();
+    chat_at_rest(&ms);
+    claude_that(&ms, DONE);
+    claude_that(&ms, FAILED);
+    let works = claude_terminal(&ms);
+    say(&ms, &works, "status working", "told", 1);
+    let talks = || {
+        let kept = String::from_utf8_lossy(&std::fs::read(ms.dir.join("state/restore")).unwrap_or_default()).into_owned();
+        let name = |word: &&str| word.len() == 32 && !word.contains('-') || word.len() == 36 && word.matches('-').count() == 4;
+        kept.split(|letter: char| !matches!(letter, '0'..='9' | 'a'..='f' | '-')).filter(name).map(str::to_owned).collect::<std::collections::BTreeSet<_>>()
+    };
+    std::thread::sleep(Duration::from_millis(2500));
+    let had = talks();
+    assert!(had.len() >= 4, "{had:?}");
+    for (turn, back_to_before) in [true, false, true, false].into_iter().enumerate() {
+        let rang = posted(&ms).len();
+        ms.reboot();
+        if back_to_before { ms.install(&older) } else { ms.install_update() }
+        let back = ms.ok(&["restore"]);
+        assert_eq!(back.lines().count(), 4, "turn {turn}: {}", ms.ok(&["layout"]));
+        wait("each in its conversation", || wanted(talks() == had, || format!("turn {turn}: {had:#?} {:#?}", talks())));
+        std::thread::sleep(Duration::from_millis(2500));
+        assert_eq!(talks(), had, "turn {turn}");
+        // That one tells of what was over before the restart as of news.
+        assert!(back_to_before || posted(&ms).len() == rang, "turn {turn}: {}", posted(&ms).join("\n"));
+    }
 }
 
 /// Two of Pi in their Terminals. One that is killed leaves its turn open in its
