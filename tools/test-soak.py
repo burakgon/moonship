@@ -290,7 +290,7 @@ class Computer:
             terminal, _, pid = path.read_text().strip().partition(" ")
             if terminal in names and pid and self.runs(int(pid)):
                 agents[names[terminal]] = path.name
-        return {"agents": agents, "goes": goes, "workspaces": rows("workspaces"), "temps": rows("temps"), "layout": shape, "chats": chats, "ids": ids, "raw": layout}
+        return {"agents": agents, "goes": goes, "workspaces": rows("workspaces"), "temps": rows("temps"), "layout": shape, "chats": chats, "ids": ids, "raw": layout, "names": names}
 
     def back(self, limit=60):
         """Until all that comes back is there."""
@@ -664,6 +664,13 @@ class Computer:
                     raise Other(f"{said}: {len(was['ids'])} tabs are {len(now['ids'])}")
             self.compare(was, now, said, False, but=but)
         self.settled(looks)
+        if may:
+            # Anything may be other, and so nothing says when all is there: an
+            # agent tells of its conversation a moment after its tab is back.
+            until, last = time.time() + 20, None
+            while (now := {**self.told(), "raw": None}) != last and time.time() < until:
+                last = now
+                time.sleep(1.5)
         if self.pid_of("core") != core or b"keeps dying" in log.read_bytes()[began:]:
             raise Other(f"{said}: the Core fell")
         # What a hand closed is opened again, and the work goes on from here.
@@ -696,12 +703,26 @@ class Computer:
         runs = sp.run(["ps", "-A", "-o", "pid=,ppid=,etime=,args="], stdout=sp.PIPE, text=True).stdout.splitlines()
         return said + "".join(f"\n  runs: {line[:170]}" for line in runs if str(self.at) in line and " chat " in line)
 
+    def loosely(self, of, goes, torn):
+        """The tabs and the agents of them but those that go, and of each in `torn` how many."""
+        among = lambda line: next((whose for whose in sorted(torn) if whose in line), None)
+        names = [name for name in of["names"].values() if not goes(name)]
+        layout = [line for line in of["layout"] if not goes(line) and not among(line)]
+        agents = {(among(name) + id if among(name) else name): id for name, id in of["agents"].items() if not goes(name)}
+        return {"layout": layout + [f"{sum(name.startswith(whose) for name in names)} of {whose}" for whose in sorted(torn)], "agents": agents}
+
     def compare(self, was, now, said, lives, adds=False, but=()):
-        other = []
+        other, before = [], was
         if not lives:
             marks = [f"~{id[:4]}#" for id in was["goes"]]
-            was = {**was, "agents": {name: id for name, id in was["agents"].items() if not any(mark in name for mark in marks)}}
-            was = {**was, "temps": [row for row in was["temps"] if row["id"] not in was["goes"]], "layout": [line for line in was["layout"] if not any(mark in line for mark in marks)]}
+            goes = lambda line: any(mark in line for mark in marks)
+            # What is left of a split that loses a Terminal so is a row of
+            # another kind, and can be at another place: of whose it is no more
+            # is told than how many there are.
+            splits = [[was["names"][id] for id in re.findall(r"[(,](\d+):", line)] for line in was["raw"] if line.startswith("split ")]
+            torn = {name.rpartition("#")[0] + "#" for names in splits if any(map(goes, names)) for name in names if not goes(name)}
+            was = {**was, "temps": [row for row in was["temps"] if row["id"] not in was["goes"]]}
+            was, now = ({**of, **self.loosely(of, goes if of is was else lambda _: False, torn)} for of in (was, now))
         for key in ("workspaces", "temps", "layout", "chats", "agents"):
             if key in but:
                 continue
@@ -720,7 +741,8 @@ class Computer:
         if left and not self.damages:
             other.append(f"set aside: {left}")
         if other:
-            raise Other(f"after {said}:\n" + "\n".join(other) + self.screens(was, now))
+            told = "".join(f"\n  {when}: {of['raw']}, without a project {[(row['id'][:4], row['folder']) for row in of['temps']]}, and of those without a conversation {[id[:4] for id in of['goes']]}" for when, of in (("before", before), ("now", now)))
+            raise Other(f"after {said}:\n" + "\n".join(other) + told + self.screens(was, now))
 
     def round(self):
         for _ in range(self.dice.choice([0, 1, 2, 3, 5, 8])):
