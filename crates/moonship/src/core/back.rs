@@ -33,9 +33,9 @@ const SOON: Duration = Duration::from_secs(120);
 /// that is full for a moment is none of theirs.
 const TELLS: Duration = Duration::from_secs(5);
 
-/// How long those that came back wait for what was put away to be written,
-/// where that cannot be while it does not read: a tab is worth more as it is
-/// now than what was put away of it.
+/// How long those that came back wait for the last of them to be open, and for
+/// what was put away to be written, where that cannot be while it does not
+/// read: a tab is worth more as it is now than what was put away of it.
 const AT_MOST: Duration = Duration::from_secs(10);
 
 /// By what these entries of the list are found again.
