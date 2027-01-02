@@ -249,6 +249,12 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
                 assert!(waits_by_the_page(&scene, "file-tab notes.txt"), "{tool} at {width} hid the file: {scene}");
             }
             assert!(scene.contains("behind notes.txt ") || new_work || tool == "review-changes", "{tool} at {width} hid the file: {scene}");
+            // What connects a phone lies over the page that phone will stand
+            // on: the first leads there.
+            if tool == "command 66" {
+                send_key(&mut app, 0x35, 0);
+                see(&mut app, "\ncomputers card ");
+            }
             escape_to_the_file(&mut app, tool);
             app.ask("commit .");
             typed += 1;

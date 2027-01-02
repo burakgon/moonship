@@ -80,9 +80,10 @@ fn a_press_near_the_top_of_a_long_message_moves_neither_its_words_nor_the_chat()
     assert_eq!(stood(&mut app), before);
     app.ask("commit X");
     assert_eq!(stood(&mut app), before);
-    // The press was on the line that was under the pointer.
+    // The press was on the line that was under the pointer: between which of its
+    // letters is as wide as those are here.
     let third = |app: &mut App| written(&app.scene()).and_then(|words| words.split('⏎').nth(2).map(str::to_owned)).unwrap_or_default();
-    assert!(third(&mut app).contains("3 is measured") && third(&mut app).contains('X'), "{}", app.scene());
+    assert!(third(&mut app).replace('X', "").contains("3 is measured") && third(&mut app).contains('X'), "{}", app.scene());
     app.ask(&format!("mouse down 0 {x} {y}"));
     app.ask(&format!("mouse up 0 {x} {y}"));
     app.ask("commit Y");

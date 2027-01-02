@@ -427,6 +427,9 @@ fn settings_says_what_macos_has_still_to_allow_for_a_picture_of_a_window() {
     assert_eq!((front.asked().as_str(), forwarded(&mut app).as_str()), ("", "1"));
     // Off, it wants nothing.
     assert!(!app.scene().contains("\nsetting allow-pictures "), "{}", app.scene());
+    // Each row gets two lines more than it has now: with room under it for them.
+    let card = rect_of(&app.scene(), "setting card ");
+    app.ask(&format!("wheel {} {} -16", card[0] + card[2] * 3 / 4, card[1] + card[3] / 2));
     app.click("setting window-picture");
     until(|| app.scene().lines().any(|line| line.starts_with("setting allow-pictures ") && line.ends_with(" Allow…")));
     assert!(!app.scene().contains("\nsetting allow-words "), "{}", app.scene());
@@ -435,7 +438,10 @@ fn settings_says_what_macos_has_still_to_allow_for_a_picture_of_a_window() {
     assert_eq!(std::fs::read_to_string(direct.join("asked")).unwrap().trim(), r#"{"do":"allow","access":"screens"}"#);
     app.click("setting window-picture-words");
     until(|| app.scene().lines().any(|line| line.starts_with("setting allow-words ") && line.ends_with(" Allow…")));
-    // Allowed, there is no button any more.
+    // Allowed, there is no button any more as one comes back to the window.
+    app.ask("focus out");
     told("yes", "yes");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    app.ask("focus in");
     until(|| !app.scene().contains("\nsetting allow-"));
 }

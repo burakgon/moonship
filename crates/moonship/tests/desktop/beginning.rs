@@ -478,7 +478,8 @@ fn what_stayed_behind_goes_along_with_the_yes_to_the_folder() {
     until(|| page_of(&mut app).as_deref() == Some("Orbit"));
     app.menu_from("chip computer");
     app.choose("studio");
-    until(|| start_says(&mut app).starts_with("Clone") && note_of(&mut app).is_some_and(|(_, says)| says == "1 commit, 2 changed files and .env stay on this computer."));
+    let here = if cfg!(target_os = "macos") { "This Mac" } else { "this computer" };
+    until(|| start_says(&mut app).starts_with("Clone") && note_of(&mut app).is_some_and(|(_, says)| says == format!("1 commit, 2 changed files and .env stay on {here}.")));
     pick(&mut app, "agent", "As a Chat");
     app.ask("commit Read the README");
     app.ask(RETURN);
@@ -593,7 +594,8 @@ fn a_computer_without_githubs_program_says_so_where_the_sign_in_would_be() {
     new_card(&mut app);
     open_list(&mut app);
     press_row(&mut app, "Clone Repository…");
-    let has = std::path::Path::new("/usr/bin/gh").exists();
+    // On a Mac Homebrew has it, and it is looked for there.
+    let has = ["/usr/bin/gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"].iter().any(|at| std::path::Path::new(at).exists());
     see(&mut app, "\nnew-list-none page ");
     let says = app.scene().lines().find(|line| line.starts_with("new-list-none page ")).unwrap().to_owned();
     assert_eq!(says.contains("Paste a repository’s address. Install GitHub CLI (gh) on This "), !has, "{says}");

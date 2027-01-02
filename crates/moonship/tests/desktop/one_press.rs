@@ -495,7 +495,9 @@ fn what_is_typed_there_while_its_moonship_is_updated_arrives() {
     until(|| there.ok(&["read", &id]).contains("ready"));
     let mut app = window(&lab.here);
     tells(&mut app, &format!("Update studio · {VERSION}"));
-    app.click("workspace studio.moonship");
+    // It is called as the folder these tests were built in.
+    let row = app.scene().lines().find_map(|line| line.strip_prefix("workspace studio.")?.split(' ').next().map(str::to_owned)).unwrap();
+    app.click(&format!("workspace studio.{row}"));
     see(&mut app, "active-computer studio ");
     app.click(&format!("tab {id}"));
     see(&mut app, &format!("\npane {id} "));

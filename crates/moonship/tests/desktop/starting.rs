@@ -2195,7 +2195,7 @@ fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which
     let scene = app.scene();
     assert!(!scene.contains("\npane ") && !scene.contains("\nbutton start-folder "), "{scene}");
     assert_eq!((heading(&mut app).as_str(), halves(&mut app).len()), ("Choose a Project", 0));
-    let (computer, open) = if cfg!(target_os = "macos") { ("this Mac", "⌘O") } else { ("this computer", "Ctrl+Shift+L") };
+    let (computer, open) = if cfg!(target_os = "macos") { ("This Mac", "⌘O") } else { ("this computer", "Ctrl+Shift+L") };
     let ways = ["New Project… | An empty folder, with Git".to_owned(), format!("Open Folder… | Any folder on {computer}, with or without Git | {open}"), "Clone Repository… | From your GitHub or any address".to_owned()];
     assert_eq!(lines_under(&mut app), ways, "{scene}");
     // Its strip has the page's tab alone, and the row on top of the list is

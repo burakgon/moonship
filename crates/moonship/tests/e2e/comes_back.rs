@@ -425,6 +425,11 @@ fn a_conversation_is_known_by_its_account_whichever_profile_opened_it() {
         // The person's shell says where it is, each time.
         (By::Variable, By::Variable, ONE_HAS_IT, 0),
     ] {
+        // A Mac tells nobody the variables of a program of its own, as the shell
+        // is that plays the agent here. Those of the agents it tells.
+        if cfg!(target_os = "macos") && matches!(since, By::Variable) {
+            continue;
+        }
         opens(before, id);
         assert!(comes(|| kept_of(&ms).contains(id)));
         ms.reboot();

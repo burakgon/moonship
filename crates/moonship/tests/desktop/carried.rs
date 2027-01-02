@@ -147,13 +147,17 @@ fn a_conversation_in_a_terminal_goes_on_as_another_account_from_its_chat() {
     let there = tabs(&host).pop().unwrap();
     see(&mut app, &format!("\npane {there} "));
     until(|| host.ok(&["read", &there]).contains("Stand-in Claude Code in a terminal"));
-    // It shows as a chat with nothing pressed, as the one it is of does.
-    see(&mut app, &format!("\ntalk-more {there} "));
-    see(&mut app, "Terminal answer to: begun in a terminal");
-    host.ok(&["write", &there, "box\r"]);
-    until(|| host.ok(&["read", &there]).contains("boxed"));
-    says(&mut app, "said there", "Terminal answer to: said there");
-    assert!(!host.ok(&["read", &id]).contains("said there"));
+    // It shows as a chat with nothing pressed, as the one it is of does. Its
+    // conversation is found by the variables of its agent: a Mac tells nobody
+    // those of a program of its own, as the one is that plays the agent here.
+    if !cfg!(target_os = "macos") {
+        see(&mut app, &format!("\ntalk-more {there} "));
+        see(&mut app, "Terminal answer to: begun in a terminal");
+        host.ok(&["write", &there, "box\r"]);
+        until(|| host.ok(&["read", &there]).contains("boxed"));
+        says(&mut app, "said there", "Terminal answer to: said there");
+        assert!(!host.ok(&["read", &id]).contains("said there"));
+    }
     host.ok(&["focus", &id]);
     until(|| over_the_field(&mut app).as_deref() == Some("Goes on as Personal."));
     // The other answer of the question is a new chat that is told of it.

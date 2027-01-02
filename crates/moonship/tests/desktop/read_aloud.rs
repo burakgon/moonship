@@ -61,8 +61,13 @@ fn bar_says(app: &mut App, says: &str) {
 /// Nothing is read, lit or said of it, and the command begins it again.
 #[track_caller]
 fn nothing_is_read(app: &mut App) {
-    until(|| !["\naloud ", "\ntalk-read ", " aloud | ", "\naloud-sign "].iter().any(|says| app.scene().contains(says)));
+    nothing_says_so(app);
     assert_eq!(app.ask("menu-title read-aloud").trim(), "ok Read Aloud");
+}
+
+#[track_caller]
+fn nothing_says_so(app: &mut App) {
+    until(|| !["\naloud ", "\ntalk-read ", " aloud | ", "\naloud-sign "].iter().any(|says| app.scene().contains(says)));
 }
 
 /// The sign: in the strip or at the window's foot, where its name stands, and
@@ -400,7 +405,8 @@ fn one_is_read_in_all_windows_and_goes_with_its_chat_to_another() {
     see(&mut app, "\ntalk-text i5 ");
     app.ask(READ);
     reads(&mut app);
-    within(&mut app, own, nothing_is_read);
+    // The menu of a Mac is one for all windows, and speaks of the one in front.
+    within(&mut app, own, if cfg!(target_os = "macos") { nothing_says_so } else { nothing_is_read });
 }
 
 /// A long answer: its beginning comes to sight as it is read, and every word

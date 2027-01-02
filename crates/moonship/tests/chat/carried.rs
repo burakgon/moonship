@@ -97,6 +97,12 @@ fn a_conversation_in_a_terminal_goes_on_in_another_ones_under_another_account() 
     let (to, there) = opened(&client.ask(r#"{"do":"carry","profile":"claude@work"}"#));
     ms.wait_for_screen(&there, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
     assert!(!started(&ms, &to).contains("-p "), "{}", started(&ms, &to));
+    // Its chat finds the folder this account keeps its conversations in by the
+    // variables of its agent. A Mac tells nobody those of a program of its own,
+    // as the one is that plays the agent here; those of the agents it tells.
+    if cfg!(target_os = "macos") {
+        return;
+    }
     // Its chat is there with all that was said, and what is said there stays
     // there.
     let (mut second, copy) = Client::reach(&ms, &there);

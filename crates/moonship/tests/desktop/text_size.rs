@@ -27,6 +27,21 @@ fn opened(host: &Client) -> App {
     app
 }
 
+/// Goes down the page of Settings until `what` is in sight: on a Mac it has more
+/// rows than elsewhere.
+#[track_caller]
+fn down_to(app: &mut App, what: &str) {
+    until(|| {
+        let scene = app.scene();
+        let there = scene.contains(&format!("\n{what} "));
+        if !there {
+            let card = rect_of(&scene, "setting card ");
+            app.ask(&format!("wheel {} {} -2", card[0] + card[2] * 3 / 4, card[1] + card[3] / 2));
+        }
+        there
+    });
+}
+
 /// The rows and columns the program of a Terminal is told, once it is told
 /// the same twice and `wanted` likes it.
 #[track_caller]
@@ -116,8 +131,7 @@ fn the_chats_text_is_as_large_as_settings_say_and_ends_at_twenty() {
     assert_eq!(file(), "chat-text-size = 19\n");
     // Settings go on from what they keep, not from the window's.
     app.ask("settings chat");
-    see(&mut app, "\nsetting-row text-size ");
-    see(&mut app, "\nsetting chat-larger ");
+    down_to(&mut app, "setting chat-larger");
     app.click("setting chat-larger");
     until(|| file() == "chat-text-size = 20\n");
     is_large(&mut app, &id, usual, 20.);
@@ -154,9 +168,7 @@ fn lines_contrast_and_code_of_the_chats_are_set_beside_the_texts_size() {
     let high = |app: &mut App, name: &str| rect_of(&app.scene(), &format!("{name} "))[3];
     let (words, code) = (high(&mut app, "talk-text i5"), high(&mut app, "talk-box i4"));
     app.ask("settings chat");
-    see(&mut app, "\nsetting-row text-size ");
-    let list = rect_of(&app.scene(), "setting-row text-size ");
-    app.ask(&format!("wheel {} {} -40", list[0] + list[2] / 2, list[1]));
+    down_to(&mut app, "setting chat-code-size-more");
     for (name, value) in [("chat-line-height", "1.6"), ("chat-contrast", "100%"), ("chat-code-size", "12.5")] {
         see(&mut app, &format!("\nsetting-row {} ", name.trim_start_matches("chat-")));
         assert!(app.scene().contains(value), "{value} of {name} in {}", app.scene());
