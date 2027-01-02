@@ -13,8 +13,9 @@ use crate::app::updater::Mode;
 use desktop::window::OptionKey;
 use std::fmt;
 use std::fs::File;
+use std::io::ErrorKind;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -1013,21 +1014,25 @@ const SETTLE: Duration = Duration::from_millis(50);
 /// still.
 const SETTLE_AT_MOST: Duration = Duration::from_millis(500);
 
-/// How many files in the themes folder `watching` opens with `O_EVTONLY` at
-/// once, so a crowded folder cannot exhaust file descriptors.
+/// How many files in the themes folder are opened with `O_EVTONLY` at once,
+/// so a crowded folder cannot exhaust file descriptors.
 const WATCHED_THEMES: usize = 128;
 
-/// Watches the settings file, its themes folder and its nearest existing
-/// ancestor, calling `changed` when the settings file or an imported theme
-/// file has changed and been still for `SETTLE`, or for `SETTLE_AT_MOST`.
-/// It begins from `seen`, the `snapshot` whoever watches took before it
-/// read them: what was saved since, before the watching began, is told at
-/// once. Returns only if it cannot watch.
-pub fn watch(path: &Path, seen: Snapshot, changed: impl Fn()) -> std::io::Result<()> {
-    let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 4];
-    let mut watched = watching(path)?;
-    let mut last = seen;
+/// How long it is between two looks where the system lets nobody watch: on
+/// Linux a person may have only so many watches, which other programs can
+/// have taken all.
+const UNWATCHED: Duration = Duration::from_secs(5);
+
+/// Watches the settings file, its themes folder and the folders it is in,
+/// calling `changed` when the settings file or an imported theme file has
+/// changed and been still for `SETTLE`, or for `SETTLE_AT_MOST`. It begins
+/// from `seen`, the `snapshot` whoever watches took before it read them:
+/// what was saved since, before the watching began, is told at once. It never
+/// ends: what cannot be watched now is looked at again in a while.
+pub fn watch(path: &Path, seen: Snapshot, changed: impl Fn()) -> ! {
+    let (mut last, mut said) = (seen, false);
     loop {
+        let watched = opened(path, places(path)).and_then(Opened::watched);
         // Watched before it is read: no change goes unseen. Another file
         // written beside the settings file leaves everything as it was,
         // and wakes nobody.
@@ -1036,19 +1041,19 @@ pub fn watch(path: &Path, seen: Snapshot, changed: impl Fn()) -> std::io::Result
             last = now;
             changed();
         }
-        let Some((kqueue, _files)) = &watched else { return Ok(()) };
-        kqueue.wait(&mut events, None)?;
-        let until = std::time::Instant::now() + SETTLE_AT_MOST;
-        while std::time::Instant::now() < until && kqueue.wait(&mut events, Some(SETTLE))? > 0 {}
-        // Watched anew, the file or themes folder being perhaps another now.
-        watched = watching(path)?;
+        if let Err(e) = watched.and_then(|watched| watched.change()) {
+            if !std::mem::replace(&mut said, true) {
+                eprintln!("moonship: cannot watch {}, which is looked at every {} s: {e}", path.display(), UNWATCHED.as_secs());
+            }
+            std::thread::sleep(UNWATCHED);
+        }
     }
 }
 
 /// What the settings file and its themes folder hold, for `watch` to compare.
 #[derive(PartialEq, Eq)]
 pub struct Snapshot {
-    settings: Result<Vec<u8>, std::io::ErrorKind>,
+    settings: Result<Vec<u8>, ErrorKind>,
     themes: Vec<(String, Vec<u8>)>,
 }
 
@@ -1066,33 +1071,84 @@ pub fn snapshot(path: &Path) -> Snapshot {
     Snapshot { settings, themes }
 }
 
-/// A queue of the changes to the settings file, the themes folder and its
-/// files, and the nearest folder above the settings file that exists: what is
-/// watched is what was opened, which a rename or a deletion leaves behind.
-/// None if nothing is there.
-fn watching(path: &Path) -> std::io::Result<Option<(Kqueue, Vec<File>)>> {
-    let open = |path: &Path| std::fs::OpenOptions::new().read(true).custom_flags(O_EVTONLY).open(path);
-    let folder = path.ancestors().skip(1).find_map(|folder| open(folder).ok());
-    let mut files: Vec<File> = open(path).ok().into_iter().chain(folder).collect();
-    if let Some(dir) = theme::folder_for(path)
-        && let Ok(themes_dir) = open(&dir)
-    {
-        files.push(themes_dir);
-        for (_, theme_path) in theme::imported_files(&dir).into_iter().take(WATCHED_THEMES) {
-            if let Ok(file) = open(&theme_path) {
-                files.push(file);
-            }
+/// What there is to watch of the settings file: itself, the nearest folder
+/// above it that exists and the one above that, and the themes folder with
+/// its files. The second one, as a folder that is held open tells nothing on
+/// Linux when it is taken away itself.
+fn places(path: &Path) -> Vec<PathBuf> {
+    let folders = path.ancestors().skip(1).filter(|folder| folder.exists()).take(2);
+    let themes = theme::folder_for(path);
+    let files = themes.iter().flat_map(|themes| theme::imported_files(themes)).take(WATCHED_THEMES).map(|(_, file)| file);
+    [path].into_iter().chain(folders).chain(themes.as_deref()).map(Path::to_owned).chain(files).filter(|place| place.exists()).collect()
+}
+
+/// What was opened to be watched, which a rename or a deletion leaves behind.
+struct Opened {
+    path: PathBuf,
+    /// All there was, also what nobody may open.
+    places: Vec<PathBuf>,
+    files: Vec<(PathBuf, File)>,
+    /// Whether none of them had gone by then.
+    whole: bool,
+}
+
+fn opened(path: &Path, places: Vec<PathBuf>) -> std::io::Result<Opened> {
+    let (mut files, mut whole) = (Vec::new(), true);
+    for place in &places {
+        match std::fs::OpenOptions::new().read(true).custom_flags(O_EVTONLY).open(place) {
+            Ok(file) => files.push((place.clone(), file)),
+            // What nobody may open leaves all the others watched.
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => {}
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => whole = false,
+            Err(e) => return Err(e),
         }
     }
-    if files.is_empty() {
-        return Ok(None);
+    Ok(Opened { path: path.to_owned(), places, files, whole })
+}
+
+/// A queue of the changes to what was opened.
+struct Watched {
+    queue: Kqueue,
+    _files: Vec<(PathBuf, File)>,
+    /// Whether all that is there now is what is watched.
+    whole: bool,
+}
+
+impl Opened {
+    fn watched(self) -> std::io::Result<Watched> {
+        let (queue, mut none) = (Kqueue::new()?, true);
+        for (_, file) in &self.files {
+            let all = NOTE_DELETE | NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_LINK | NOTE_RENAME | NOTE_REVOKE;
+            match queue.change(file.as_raw_fd() as usize, EVFILT_VNODE, EV_ADD | EV_CLEAR, all) {
+                Ok(()) => none = false,
+                // On Linux one that may not be read is opened all the same.
+                Err(e) if e.kind() == ErrorKind::PermissionDenied => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if none {
+            return Err(ErrorKind::NotFound.into());
+        }
+        // Something else can have come to stand in the place of one between
+        // its opening and now, and nothing would ever tell of that one.
+        let which = |meta: std::io::Result<std::fs::Metadata>| meta.ok().map(|meta| (meta.dev(), meta.ino()));
+        let same = self.files.iter().all(|(place, file)| which(file.metadata()) == which(std::fs::metadata(place)));
+        let whole = self.whole && same && places(&self.path) == self.places;
+        Ok(Watched { queue, _files: self.files, whole })
     }
-    let kqueue = Kqueue::new()?;
-    for file in &files {
-        let all = NOTE_DELETE | NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_LINK | NOTE_RENAME | NOTE_REVOKE;
-        kqueue.change(file.as_raw_fd() as usize, EVFILT_VNODE, EV_ADD | EV_CLEAR, all)?;
+}
+
+impl Watched {
+    /// Waits until something changed there, and has been still since. Where
+    /// not all is watched it is not waited for long: whoever asked looks
+    /// again, and watches what is there then.
+    fn change(&self) -> std::io::Result<()> {
+        let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 4];
+        self.queue.wait(&mut events, (!self.whole).then_some(SETTLE))?;
+        let until = std::time::Instant::now() + SETTLE_AT_MOST;
+        while std::time::Instant::now() < until && self.queue.wait(&mut events, Some(SETTLE))? > 0 {}
+        Ok(())
     }
-    Ok(Some((kqueue, files)))
 }
 
 /// The `settings` command: prints the settings the App applies, as a
@@ -1789,3 +1845,6 @@ mod tests {
 
 #[cfg(test)]
 mod kept;
+
+#[cfg(test)]
+mod watched;

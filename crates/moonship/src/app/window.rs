@@ -859,9 +859,7 @@ fn open(
                 reload.store(true, Ordering::Release);
                 saved.wake();
             };
-            if let Err(e) = settings::watch(&path, seen, changed) {
-                eprintln!("moonship: cannot watch {}: {e}", path.display());
-            }
+            settings::watch(&path, seen, changed)
         });
     }
     Ok((window, app, waker, controls))
