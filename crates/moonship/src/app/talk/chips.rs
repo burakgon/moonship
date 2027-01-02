@@ -228,9 +228,7 @@ pub fn pasted_lines(lines: usize) -> String {
 /// The folder of what is put aside for later and of long pastes: beside
 /// the drafts, this user's alone.
 fn folder(kind: &str) -> Option<PathBuf> {
-    #[cfg(test)]
-    std::env::var_os("MOONSHIP_RESTORE")?;
-    Some(crate::restore::path()?.parent()?.join("drafts").join(kind))
+    Some(crate::restore::own()?.parent()?.join("drafts").join(kind))
 }
 
 /// Writes a long paste to a file of its own among the drafts, where it

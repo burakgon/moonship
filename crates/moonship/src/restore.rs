@@ -73,6 +73,16 @@ pub fn path() -> Option<PathBuf> {
     path_of(restore.as_deref(), state.as_deref(), home.as_deref())
 }
 
+/// The same for what a window or a chat keeps. Of the tests of the program's parts
+/// one alone has any, that runs in a process of its own and is told where
+/// (`crate::alone`): what the person who runs them has written is none of theirs,
+/// and no more is what another one writes beside it.
+pub fn own() -> Option<PathBuf> {
+    #[cfg(test)]
+    std::env::var_os("MOONSHIP_RESTORE").filter(|_| std::env::args().any(|word| word == "--exact"))?;
+    path()
+}
+
 /// The file `MOONSHIP_RESTORE`, `XDG_STATE_HOME` and `HOME` say.
 pub(crate) fn path_of(restore: Option<&OsStr>, state: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
     if let Some(path) = restore {
@@ -415,7 +425,13 @@ fn to_disk(path: &Path) -> io::Result<()> {
     if steps::took("flush", path) {
         return Ok(());
     }
-    flushed(std::fs::File::open(path)?.sync_all())
+    synced(&std::fs::File::open(path)?)
+}
+
+/// Of the tests of the program's parts some flush file after file, and a Mac
+/// takes some milliseconds for each: Linux does it in them, and the whole program.
+fn synced(file: &std::fs::File) -> io::Result<()> {
+    if cfg!(all(test, target_os = "macos")) && std::env::var_os("MOONSHIP_TEST_DISK").is_none() { Ok(()) } else { flushed(file.sync_all()) }
 }
 
 /// What a flush came to. Some file systems, as those of other computers, flush
@@ -432,7 +448,7 @@ pub(crate) fn flush_folder(path: &Path) -> io::Result<()> {
     if steps::took("flush", folder) {
         return Ok(());
     }
-    flushed(std::fs::File::open(folder)?.sync_all())
+    synced(&std::fs::File::open(folder)?)
 }
 
 fn put(path: &Path, bytes: &[u8], place: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
@@ -852,7 +868,7 @@ mod tests {
 
     /// What flushing costs, told and not judged: a disk is as fast as it is.
     #[test]
-    #[ignore = "tells how long a flush takes on this disk: run it by name"]
+    #[ignore = "tells how long a flush takes on the disk of MOONSHIP_TEST_DISK: run it by name"]
     fn what_a_flush_of_the_layout_costs_on_this_disk() {
         let dir = std::env::var_os("MOONSHIP_TEST_DISK").map_or_else(|| folder("cost"), PathBuf::from);
         let path = dir.join("restore");

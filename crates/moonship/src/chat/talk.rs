@@ -539,7 +539,7 @@ const SAID: &str = "said";
 /// folder.
 fn draft_path(chat: &str) -> Option<std::path::PathBuf> {
     #[cfg(test)]
-    std::env::var_os("MOONSHIP_RESTORE")?;
+    crate::restore::own()?;
     journal::valid(chat).then(|| journal::folder().map(|folder| folder.join(chat).join("draft.json")))?
 }
 

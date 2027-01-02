@@ -694,9 +694,7 @@ fn track(p: &mut Paint<'_, '_>, r: Rect, now: &Now, ink: [u8; 3], rest: [u8; 4])
 /// what was not played for two days goes.
 fn folder() -> Option<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
-    #[cfg(test)]
-    std::env::var_os("MOONSHIP_RESTORE")?;
-    let folder = crate::restore::path()?.parent()?.join("films");
+    let folder = crate::restore::own()?.parent()?.join("films");
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).ok()?;
     for old in std::fs::read_dir(&folder).ok()?.flatten() {
         if old.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT)) {

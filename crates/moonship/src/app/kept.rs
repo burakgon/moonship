@@ -71,9 +71,7 @@ fn folder(kind: &str) -> Option<PathBuf> {
     if let Some(own) = TESTS.with(|t| t.borrow().clone()) {
         return Some(own.join(kind));
     }
-    #[cfg(test)]
-    std::env::var_os("MOONSHIP_RESTORE")?;
-    Some(crate::restore::path()?.parent()?.join(kind))
+    Some(crate::restore::own()?.parent()?.join(kind))
 }
 
 /// Where what is written `of` something is: a workspace of a computer.

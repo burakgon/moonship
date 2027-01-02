@@ -295,9 +295,7 @@ impl DraftFiles {
         if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
             return None;
         }
-        #[cfg(test)]
-        std::env::var_os("MOONSHIP_RESTORE")?;
-        Some(Self::in_folder(&crate::restore::path()?.parent()?.join("drafts"), chat))
+        Some(Self::in_folder(&crate::restore::own()?.parent()?.join("drafts"), chat))
     }
 }
 
